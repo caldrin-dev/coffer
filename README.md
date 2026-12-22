@@ -1,6 +1,6 @@
 # coffer
 
-[![CI on main](https://github.com/pecheriere/coffer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pecheriere/coffer/actions/workflows/ci.yml?query=branch%3Amain)
+[![CI on main](https://github.com/caldrin-dev/coffer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/caldrin-dev/coffer/actions/workflows/ci.yml?query=branch%3Amain)
 
 coffer is a self-hosted household financial hub: a backend that holds a
 family's accounts, balances, transactions and spending plan, and that AI agents
@@ -50,7 +50,7 @@ What exists and what comes next:
   worth and review queue as tools under their token's own access; and end-to-end tests
   on a staging stack with made-up data.
 - **Next:** a forecast across currencies and more MCP tools. Planned work is
-  tracked in beads, not in the [issues](https://github.com/pecheriere/coffer/issues), which
+  tracked in beads, not in the [issues](https://github.com/caldrin-dev/coffer/issues), which
   are open for reports.
 
 Configuration is in [docs/configuration.md](docs/configuration.md); to run

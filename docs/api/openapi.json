@@ -5,11 +5,11 @@
     "description": "The JSON API of a coffer server, a self-hosted household finance hub. Every operation but this document's takes an agent token as `Authorization: Bearer coffer_…`. Errors are `application/problem+json` bodies whose `type` is `urn:coffer:problem:<code>`.",
     "contact": {
       "name": "coffer",
-      "url": "https://github.com/pecheriere/coffer"
+      "url": "https://github.com/caldrin-dev/coffer"
     },
     "license": {
       "name": "MIT OR Apache-2.0",
-      "url": "https://github.com/pecheriere/coffer#license"
+      "url": "https://github.com/caldrin-dev/coffer#license"
     },
     "version": "0.4.0"
   },
