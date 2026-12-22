@@ -140,7 +140,7 @@ pub(super) fn window_start(
     overlap_days: i64,
 ) -> Date {
     let earliest = days_before(today, max_days);
-    let day = |at: Timestamp| at.to_zoned(timezone.clone()).date();
+    let day = |at: Timestamp| at.to_zoned_datetime(timezone.clone()).date();
     let start = |at: Option<Timestamp>| match at {
         None => earliest,
         // A time later than today came from a clock that ran ahead: unknown.

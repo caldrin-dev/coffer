@@ -240,7 +240,7 @@ async fn bind_dates_a_future_balance_today() {
         .server
         .clock
         .now()
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .date()
         .to_string();
     assert_eq!(account["latest_balance"]["on"], json!(today));

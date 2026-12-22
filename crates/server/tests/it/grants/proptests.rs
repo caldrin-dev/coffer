@@ -338,7 +338,12 @@ async fn seed_net_worth(
         foreign.push(seed_hidden_bucket(world, marker, hidden).await);
     }
     world.display("USD").await;
-    let today = world.server.clock.now().to_zoned(TimeZone::UTC).date();
+    let today = world
+        .server
+        .clock
+        .now()
+        .to_zoned_datetime(TimeZone::UTC)
+        .date();
     world.rebuild(&today.to_string()).await;
     foreign
 }

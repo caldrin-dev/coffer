@@ -35,7 +35,7 @@ impl World {
         self.server
             .clock
             .now()
-            .to_zoned(self.server.config.default_timezone.clone())
+            .to_zoned_datetime(self.server.config.default_timezone.clone())
             .date()
     }
 

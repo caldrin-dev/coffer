@@ -140,7 +140,9 @@ fn report_account(record: &AccountRecord, zone: &TimeZone) -> ReportAccount {
         currency: record.currency,
         liquidity: record.liquidity,
         include_in_net_worth: record.include_in_net_worth,
-        closed_on: record.closed_at.map(|at| at.to_zoned(zone.clone()).date()),
+        closed_on: record
+            .closed_at
+            .map(|at| at.to_zoned_datetime(zone.clone()).date()),
         belongs_to: record.belongs_to,
         beneficiary: record
             .beneficiary

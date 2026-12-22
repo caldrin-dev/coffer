@@ -70,7 +70,7 @@ impl HouseholdTime {
     /// The household's day right now, in `zone`.
     #[must_use]
     pub fn today_in(&self, zone: &TimeZone) -> Date {
-        self.clock.now().to_zoned(zone.clone()).date()
+        self.clock.now().to_zoned_datetime(zone.clone()).date()
     }
 
     /// The zone that applies now.
