@@ -3,15 +3,18 @@
 The `Dockerfile` builds a small image (`FROM scratch`) holding one static
 binary for `linux/arm64` or `linux/amd64`.
 
-Each release (a `vX.Y.Z` tag on `main`) publishes it as
-`ghcr.io/pecheriere/coffer:X.Y.Z` for both platforms, after CI and the
+Releases through `v0.4.0` used `ghcr.io/pecheriere/coffer` and the
+`pecheriere/coffer` repository identity for attestations.
+
+New releases (a `vX.Y.Z` tag on `main`) publish the image as
+`ghcr.io/caldrin-dev/coffer:X.Y.Z` for both platforms, after CI and the
 dependency-age check pass again on the tagged commit, with a build-provenance
 attestation. Pin the digest and verify the attestation before deploying:
 
 ```sh
-docker buildx imagetools inspect ghcr.io/pecheriere/coffer:X.Y.Z   # the digest
-gh attestation verify oci://ghcr.io/pecheriere/coffer@sha256:<digest> \
-  --repo pecheriere/coffer --source-ref refs/tags/vX.Y.Z
+docker buildx imagetools inspect ghcr.io/caldrin-dev/coffer:X.Y.Z   # the digest
+gh attestation verify oci://ghcr.io/caldrin-dev/coffer@sha256:<digest> \
+  --repo caldrin-dev/coffer --source-ref refs/tags/vX.Y.Z
 ```
 
 Or build it yourself:
