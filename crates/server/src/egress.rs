@@ -242,7 +242,7 @@ impl fmt::Debug for OutboundResponse {
 }
 
 impl Egress {
-    /// Builds the client: rustls with the `ring` provider and the platform
+    /// Builds the client with rustls, the AWS-LC provider and the platform
     /// verifier (the system CA bundle; `SSL_CERT_FILE` is honoured on Linux),
     /// TLS 1.2 or 1.3, no redirects, a 10 s connect and 60 s total timeout,
     /// no cookies, no proxy read from the environment, and `proxy` (from
@@ -349,7 +349,7 @@ impl Egress {
         relay: SocketAddr,
         extra_root: rustls::pki_types::CertificateDer<'static>,
     ) -> Egress {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = tls_provider();
         let verifier = rustls_platform_verifier::Verifier::new_with_extra_roots(
             [extra_root],
             Arc::clone(&provider),
@@ -456,6 +456,10 @@ impl Egress {
     }
 }
 
+fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
 /// The TLS settings every client shares, up to the choice of verifier.
 fn tls_versions(
     provider: Arc<rustls::crypto::CryptoProvider>,
@@ -466,7 +470,7 @@ fn tls_versions(
 }
 
 fn platform_tls() -> Result<rustls::ClientConfig, EgressError> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = tls_provider();
     Ok(tls_versions(provider)?
         .with_platform_verifier()
         .map_err(|_| EgressError::Config("no CA certificate could be loaded"))?

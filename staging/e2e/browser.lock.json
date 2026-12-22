@@ -1,25 +1,25 @@
 {
-  "playwright": "1.64.1",
+  "playwright": "1.66.0",
   "archives": {
     "darwin-arm64": {
-      "url": "https://cdn.playwright.dev/builds/cft/156.0.8078.4/mac-arm64/chrome-headless-shell-mac-arm64.zip",
-      "sha256": "94e4337b70cbc5638f0935fbc46b9f242bc7416f657e3fbe924baf348404b53d",
-      "published": "2026-09-30"
+      "url": "https://cdn.playwright.dev/builds/cft/160.0.8195.19/mac-arm64/chrome-headless-shell-mac-arm64.zip",
+      "sha256": "b3d3f679305164de15141ae6d47ee77684aeaf27df18385e0e511601e38ca3da",
+      "published": "2026-12-08"
     },
     "darwin-x64": {
-      "url": "https://cdn.playwright.dev/builds/cft/156.0.8078.4/mac-x64/chrome-headless-shell-mac-x64.zip",
-      "sha256": "8a9e4a32ba5b1a796f8b16d01896e355cf6662544d9743296394fd999d782331",
-      "published": "2026-09-30"
+      "url": "https://cdn.playwright.dev/builds/cft/160.0.8195.19/mac-x64/chrome-headless-shell-mac-x64.zip",
+      "sha256": "629f2a6151218b408261348f195c113d604ef6483b8f0d687b725c8f998b14fb",
+      "published": "2026-12-09"
     },
     "linux-x64": {
-      "url": "https://cdn.playwright.dev/builds/cft/156.0.8078.4/linux64/chrome-headless-shell-linux64.zip",
-      "sha256": "c3e50596aef52c58f8fda3c6b3411c33d34c88b177b3ed1c2243359fd3b8ba20",
-      "published": "2026-09-30"
+      "url": "https://cdn.playwright.dev/builds/cft/160.0.8195.19/linux64/chrome-headless-shell-linux64.zip",
+      "sha256": "0809928b7d89fff5fbb0f135afd93b950be8d4260631eda83f9ab7bda23e5e2b",
+      "published": "2026-12-08"
     },
     "linux-arm64": {
-      "url": "https://cdn.playwright.dev/builds/cft/156.0.8078.4/linux-arm64/chrome-headless-shell-linux-arm64.zip",
-      "sha256": "81ab9d4d3c301dc5fdfb6c541b9e6632b16fc819a6a854460f40a76fe2b2c476",
-      "published": "2026-09-30"
+      "url": "https://cdn.playwright.dev/builds/cft/160.0.8195.19/linux-arm64/chrome-headless-shell-linux-arm64.zip",
+      "sha256": "ed459b696ed0f854e19facbd7f231b2282f1d707fe0c48d153e8ba4e872c846b",
+      "published": "2026-12-08"
     }
   }
 }

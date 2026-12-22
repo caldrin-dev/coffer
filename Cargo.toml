@@ -5,7 +5,7 @@ members = ["crates/domain", "crates/store", "crates/server"]
 [workspace.package]
 version = "0.4.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/caldrin-dev/coffer"
 
@@ -86,12 +86,10 @@ url = "2.5.8"
 # stringprep already names it.
 unicode-properties = { version = "0.1.4", default-features = false, features = ["general-category"] }
 percent-encoding = "2.3.2"
-# Outbound HTTPS (crates/server/src/egress.rs). rustls with the ring provider
-# and the platform verifier; reqwest gets a preconfigured rustls client, so
-# aws-lc-rs is never built, and no default feature (system proxy, HTTP/2,
-# charset) is enabled.
+# Outbound HTTPS uses AWS-LC and the platform verifier. Pass the configured
+# client to reqwest without its default system proxy, HTTP/2 or charset features.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 
 # HTML and CLI
