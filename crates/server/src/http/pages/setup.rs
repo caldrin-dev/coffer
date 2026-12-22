@@ -46,7 +46,7 @@ async fn link_page(
                 label.field {
                     "Display name"
                     input #display-name .input name="display_name" type="text" maxlength="64"
-                        value=(display_name.as_ref().map(DisplayName::as_str).unwrap_or_default());
+                        value=(display_name.as_ref().map_or_default(DisplayName::as_str));
                 }
             }
             InvitePreview::Reenroll => {

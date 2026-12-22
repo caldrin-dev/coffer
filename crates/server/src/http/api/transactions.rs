@@ -148,12 +148,12 @@ impl TransactionQuery {
             page.limit = limit;
         }
         TransactionQueryInput {
-            accounts: self.account.map(|Listed(ids)| ids).unwrap_or_default(),
+            accounts: self.account.map_or_default(|Listed(ids)| ids),
             from: self.from,
             to: self.to,
             review: self.review,
             assignee: self.assignee.map(|Assignee(filter)| filter),
-            categories: self.category.map(|Listed(ids)| ids).unwrap_or_default(),
+            categories: self.category.map_or_default(|Listed(ids)| ids),
             uncategorized: self.uncategorized.unwrap_or(false),
             unmatched_transfer: self.unmatched_transfer.unwrap_or(false),
             rule: self.rule,

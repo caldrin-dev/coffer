@@ -83,8 +83,7 @@ fn sentence(message: &str) -> String {
     let mut chars = message.chars();
     let mut out: String = chars
         .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default();
+        .map_or_default(|first| first.to_uppercase().chain(chars).collect());
     if !out.ends_with('.') {
         out.push('.');
     }
