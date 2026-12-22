@@ -159,7 +159,7 @@ async fn scripted() -> (TestServer, Arc<Scripted>, FxService) {
 
 fn noon(day: Date) -> Timestamp {
     day.at(12, 0, 0, 0)
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .unwrap()
         .timestamp()
 }

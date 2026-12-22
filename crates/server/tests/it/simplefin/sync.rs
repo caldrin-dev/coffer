@@ -298,14 +298,14 @@ async fn balance_age_is_counted_in_the_household_time_zone() {
             world.server.clock.set(now);
             let connection = world.seeded().await;
             let household = TimeZone::get(zone).unwrap();
-            let today = now.to_zoned(household.clone()).date();
+            let today = now.to_zoned_datetime(household.clone()).date();
             world
                 .script
                 .bridge_reply(Reply::ok(&balance_dated(now.as_second(), "12.34")));
             world.sync(connection).await;
             let account = world.bind("ACT-0001", AccountKind::Checking).await;
             let day = today.checked_sub(Span::new().days(age)).unwrap();
-            let moment = day.at(hour, 0, 0, 0).to_zoned(household).unwrap();
+            let moment = day.at(hour, 0, 0, 0).to_zoned_datetime(household).unwrap();
             world.script.bridge_reply(Reply::ok(&balance_dated(
                 moment.timestamp().as_second(),
                 "56.78",
@@ -335,7 +335,7 @@ async fn a_date_from_1970_lands_at_the_edge_in_the_household_time_zone() {
         let now: Timestamp = now.parse().unwrap();
         world.server.clock.set(now);
         let connection = world.seeded().await;
-        let today = now.to_zoned(TimeZone::get(zone).unwrap()).date();
+        let today = now.to_zoned_datetime(TimeZone::get(zone).unwrap()).date();
         let edge = today.checked_sub(Span::new().days(31)).unwrap();
         world
             .script

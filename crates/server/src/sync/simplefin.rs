@@ -179,7 +179,7 @@ impl SimpleFin {
             .window_start
             .ok_or_else(|| ProviderError::Invalid(NO_WINDOW.into()))?;
         let start_seconds = start
-            .to_zoned(request.timezone.clone())
+            .to_zoned_datetime(request.timezone.clone())
             .map_err(|_| ProviderError::Invalid(NO_WINDOW.into()))?
             .timestamp()
             .as_second();
@@ -554,7 +554,7 @@ fn day(seconds: i64, timezone: &TimeZone) -> Option<Date> {
     Some(
         Timestamp::from_second(seconds)
             .ok()?
-            .to_zoned(timezone.clone())
+            .to_zoned_datetime(timezone.clone())
             .date(),
     )
 }

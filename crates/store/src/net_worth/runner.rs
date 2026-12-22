@@ -50,7 +50,7 @@ impl RunsThrough {
             Self::HouseholdDay { at, default_zone } => {
                 let chosen = fetch_household_zone(&mut *tx.tx).await?;
                 let zone = chosen.as_ref().map_or(default_zone, |zone| zone.zone());
-                Ok(at.to_zoned(zone.clone()).date())
+                Ok(at.to_zoned_datetime(zone.clone()).date())
             }
         }
     }

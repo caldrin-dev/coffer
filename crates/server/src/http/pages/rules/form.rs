@@ -45,7 +45,7 @@ pub(super) fn fields(target: Target, rule: Option<&RuleView>, names: &Names, csr
         ),
     };
     let amount = rule.and_then(|rule| rule.amount);
-    let shown = rule.map(Shown::of).unwrap_or_default();
+    let shown = rule.map_or_default(Shown::of);
     html! {
         form method="post" action=(action) {
             (csrf_field(csrf))
@@ -218,8 +218,7 @@ impl Shown {
         let decimal = |minor: Option<i64>| {
             minor
                 .zip(amount)
-                .map(|(minor, amount)| format_minor_units(minor, amount.currency))
-                .unwrap_or_default()
+                .map_or_default(|(minor, amount)| format_minor_units(minor, amount.currency))
         };
         Self {
             match_kind: rule.match_kind.as_str().to_owned(),

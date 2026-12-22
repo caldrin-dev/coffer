@@ -255,7 +255,7 @@ fn moment(at: Option<Timestamp>, timezone: &TimeZone) -> String {
     at.map_or_else(
         || "never".to_owned(),
         |at| {
-            at.to_zoned(timezone.clone())
+            at.to_zoned_datetime(timezone.clone())
                 .strftime("%Y-%m-%d %H:%M")
                 .to_string()
         },

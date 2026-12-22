@@ -54,8 +54,7 @@ impl World {
         let (shown, records) = self
             .held_cursor()
             .await
-            .map(|held| (held.provider_accounts, held.records))
-            .unwrap_or_default();
+            .map_or_default(|held| (held.provider_accounts, held.records));
         self.server
             .sync
             .release_held_cursor(&self.alice, self.connection, &shown, records)

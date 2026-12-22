@@ -204,7 +204,7 @@ fn details_card(transaction: &TransactionView, names: &Names, csrf: &str) -> Mar
                 input type="hidden" name="payee_was" value=(transaction.payee.as_deref().unwrap_or_default());
                 input type="hidden" name="notes_was" value=(transaction.notes.as_deref().unwrap_or_default());
                 input type="hidden" name="assignee_was"
-                    value=(transaction.assignee.map(|member| member.to_string()).unwrap_or_default());
+                    value=(transaction.assignee.map_or_default(|member| member.to_string()));
                 label.field {
                     "Payee"
                     input.input type="text" name="payee" maxlength="200" autocomplete="off"

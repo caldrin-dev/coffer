@@ -142,19 +142,19 @@ fn simplefin_first_window_is_within_the_bridge_limit_in_every_time_zone() {
         let timezone = TimeZone::get(name.as_str()).unwrap();
         for day in 0..800 {
             let midnight = first
-                .to_zoned(timezone.clone())
+                .to_zoned_datetime(timezone.clone())
                 .date()
                 .checked_add(jiff::Span::new().days(day + 1))
                 .unwrap()
-                .to_zoned(timezone.clone())
+                .to_zoned_datetime(timezone.clone())
                 .unwrap();
             let now = midnight
                 .timestamp()
                 .checked_sub(jiff::Span::new().seconds(1))
                 .unwrap();
-            let today = now.to_zoned(timezone.clone()).date();
+            let today = now.to_zoned_datetime(timezone.clone()).date();
             let start = window_start(&[], None, today, &timezone, max_days, 14)
-                .to_zoned(timezone.clone())
+                .to_zoned_datetime(timezone.clone())
                 .unwrap()
                 .timestamp();
             worst = worst.max(now.as_second() - start.as_second());

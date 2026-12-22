@@ -1,0 +1,3 @@
+[registry]
+# Match the crate-age check when resolving new dependencies locally.
+global-min-publish-age = "7 days"

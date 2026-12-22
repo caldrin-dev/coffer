@@ -24,7 +24,7 @@ impl RecordInstants {
     /// only for a record with neither instant.
     #[must_use]
     pub fn days_in(self, zone: &TimeZone) -> (Option<Date>, Option<Date>) {
-        let day = |at: Timestamp| at.to_zoned(zone.clone()).date();
+        let day = |at: Timestamp| at.to_zoned_datetime(zone.clone()).date();
         let posted = self.posted.map(day);
         let transacted = self.transacted.map(day);
         let dated = if self.pending {

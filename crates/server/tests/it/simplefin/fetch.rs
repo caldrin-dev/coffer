@@ -28,7 +28,7 @@ async fn fetch_sends_window_and_basic_auth() {
     assert_eq!(request.path, "/simplefin/accounts");
     // The first sync asks for 88 days before today (2027-01-15, UTC).
     let start = date(2026, 10, 19)
-        .to_zoned(TimeZone::UTC)
+        .to_zoned_datetime(TimeZone::UTC)
         .unwrap()
         .timestamp()
         .as_second();

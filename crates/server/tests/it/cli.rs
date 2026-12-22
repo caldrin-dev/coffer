@@ -480,7 +480,10 @@ async fn rebuild_net_worth_names_the_day_it_rebuilt_to() {
         .unwrap()
         .filled_through
         .unwrap();
-    let in_west = SystemClock.now().to_zoned(west.zone().clone()).date();
+    let in_west = SystemClock
+        .now()
+        .to_zoned_datetime(west.zone().clone())
+        .date();
     assert_eq!(last, in_west, "the zone at the time it wrote");
     assert!(
         done.out

@@ -48,7 +48,7 @@ async fn first_window_is_max_then_overlap() {
         "the first run asks for the provider's maximum window"
     );
     let success_day = first_success
-        .to_zoned(world.server.config.default_timezone.clone())
+        .to_zoned_datetime(world.server.config.default_timezone.clone())
         .date();
     assert_eq!(
         requests[1].window_start,
