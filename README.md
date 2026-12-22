@@ -67,7 +67,8 @@ worth and exchange rates as described in [docs/agent-net-worth.md](docs/agent-ne
 
 Every crate version in `Cargo.lock` must have been published on crates.io at
 least 7 days before it is added, so a compromised or broken release has time to
-be noticed and yanked. On each pull request,
+be noticed and yanked. [Cargo's project settings](.cargo/config.toml) apply
+the same waiting period when resolving updates locally. On each pull request,
 [`.github/scripts/crate_age.py`](.github/scripts/crate_age.py) compares
 `Cargo.lock` with the base branch's, looks up the publish date of every registry
 crate version that is new or changed, and fails the build for one younger than

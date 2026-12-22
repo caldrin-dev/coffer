@@ -66,8 +66,9 @@ Traefik) that meets the list above works the same way.
 
 ## Outbound network
 
-coffer is no longer an offline service: to sync provider connections it
-makes outbound https requests. It connects only to:
+For provider sync and exchange rates, coffer uses HTTPS with rustls and
+AWS-LC. It verifies server certificates using the platform trust store
+and supports TLS 1.3 and 1.2. It connects only to:
 
 - the hosts in `COFFER_SIMPLEFIN_HOSTS` (by default `bridge.simplefin.org`
   and `beta-bridge.simplefin.org`), on port 443;
