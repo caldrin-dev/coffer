@@ -110,8 +110,7 @@ pub(super) struct Figures {
     pub(super) over: i128,
     /// What was planned and will not be spent: a bill paid for less, or skipped.
     saved: i128,
-    /// Whether it may still spend what it is given: a bill with nothing to pay needs nothing.
-    open: bool,
+    is_budget: bool,
 }
 
 impl Figures {
@@ -123,7 +122,7 @@ impl Figures {
             left: (planned - spent).max(0),
             over: (spent - planned).max(0),
             saved: 0,
-            open: true,
+            is_budget: true,
         }
     }
 
@@ -158,33 +157,34 @@ impl Figures {
                     figures.over += (paid - planned).max(0);
                     figures.saved += (planned - paid).max(0);
                 }
-                (None, None) => {
-                    figures.left += planned;
-                    figures.open = true;
-                }
+                (None, None) => figures.left += planned,
             }
         }
         figures
     }
 
-    /// The same after `moves`. What it was given absorbs its excess first, and the rest is left to
-    /// spend. What it gave comes out of what was left, then of what it saved, and past both it is
-    /// over: it spent money that it no longer has.
+    /// The same after `moves`. What it gave comes first out of what it was given. What it still
+    /// has of that absorbs its excess, and a budget has the rest left to spend, while a bill, which
+    /// needs its unpaid occurrences and no more, has it saved. What it gave past that comes out of
+    /// what was left, then of what it saved, and past both it is over: it spent money that it no
+    /// longer has.
     pub(super) fn after(self, moves: &Moves) -> Self {
-        let absorbed = moves.into.min(self.over);
-        let extra = moves.into - absorbed;
-        let (left, saved) = if self.open {
-            (self.left + extra, self.saved)
+        let kept = (moves.into - moves.out_of).max(0);
+        let gave = (moves.out_of - moves.into).max(0);
+        let absorbed = kept.min(self.over);
+        let extra = kept - absorbed;
+        let (more_left, more_saved) = if self.is_budget {
+            (extra, 0)
         } else {
-            (self.left, self.saved + extra)
+            (0, extra)
         };
-        let from_left = moves.out_of.min(left);
-        let from_saved = (moves.out_of - from_left).min(saved);
+        let from_left = gave.min(self.left);
+        let from_saved = (gave - from_left).min(self.saved);
         Self {
-            planned: self.planned + moves.into - moves.out_of,
-            left: left - from_left,
-            over: self.over - absorbed + moves.out_of - from_left - from_saved,
-            saved: saved - from_saved,
+            planned: self.planned + kept - gave,
+            left: self.left + more_left - from_left,
+            over: self.over - absorbed + gave - from_left - from_saved,
+            saved: self.saved + more_saved - from_saved,
             ..self
         }
     }

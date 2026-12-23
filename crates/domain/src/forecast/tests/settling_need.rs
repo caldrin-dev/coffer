@@ -261,6 +261,22 @@ fn the_floor_keeps_only_what_the_budget_could_use() {
     assert_eq!(need(&input), 1_000);
 }
 
+/// A cover of `minor` made on 14 November.
+fn covered(from: &ItemInput, to: &ItemInput, minor: i64) -> CoverInput {
+    let id = |item: &ItemInput| match item.source {
+        LineSource::PlannedItem { id } => id,
+        LineSource::Hypothetical { .. } => panic!("a stored item"),
+    };
+    CoverInput {
+        id: CoverId::new(),
+        month: month("2026-11"),
+        on: date(2026, 11, 14),
+        from: CoverSource::Bucket(id(from)),
+        to: id(to),
+        amount: usd(minor),
+    }
+}
+
 /// The household behind the committed seed, by hand. A course of 1,000 on 5 November that nothing
 /// paid, and an upkeep budget of 500 with 900 spent, whose 400 over the course covered. The two
 /// plan 1,500 and 900 of it is spent, so 600 is needed, all of it the course's. Settling the course
@@ -277,18 +293,7 @@ fn a_settled_bill_that_lent_takes_no_more_than_it_had_left() {
         .insert(month("2026-11"), SettlementKind::Paid);
     let mut upkeep = budget(monthly("Upkeep", usd(500), date(2026, 11, 20), home));
     upkeep.tier = Some(PlanTier::Flexible);
-    let id = |item: &ItemInput| match item.source {
-        LineSource::PlannedItem { id } => id,
-        LineSource::Hypothetical { .. } => panic!("a stored item"),
-    };
-    let cover = CoverInput {
-        id: CoverId::new(),
-        month: month("2026-11"),
-        on: date(2026, 11, 14),
-        from: CoverSource::Bucket(id(&course)),
-        to: id(&upkeep),
-        amount: usd(400),
-    };
+    let cover = covered(&course, &upkeep, 400);
     let input = ForecastInput {
         items: vec![course, upkeep],
         category_spent: vec![spent(home, 900)],
@@ -302,6 +307,46 @@ fn a_settled_bill_that_lent_takes_no_more_than_it_had_left() {
     let notes = run_as_given(&input).settled_budgets;
     assert_eq!(notes.len(), 1, "one budget");
     assert_eq!(notes[0].amount, usd(300));
+}
+
+/// The second committed seed, by hand. Lessons of 1,000 on 10, 17 and 24 November, a one-off of
+/// 1,000 on the 9th, and hobbies of 100 that covered 50 for the lessons. The 1,000 of the 3rd pays
+/// the 9th and the 1,050 of the 9th the first lesson, 50 over, which the cover absorbs: two lessons
+/// and the 50 of hobbies left, 2,050. Skip the one-off and the 1,000 pays the first lesson, which
+/// is no longer over. The 50 aren't owed to the lessons for that: two of 1,000 are still to pay,
+/// and the need stays at 2,050.
+#[test]
+fn a_bill_needs_no_more_than_its_unpaid_occurrences_whatever_it_was_given() {
+    let (school, fun) = (CategoryId::new(), CategoryId::new());
+    let mut once = one_off("Once", usd(1_000), date(2026, 11, 9), school);
+    once.settled
+        .insert(month("2026-11"), SettlementKind::Skipped);
+    let weekly = PlanSchedule::Recurring {
+        every: 1,
+        unit: IntervalUnit::Weeks,
+        anchor_on: date(2026, 11, 10),
+        end_on: Some(date(2026, 11, 24)),
+    };
+    let mut lessons = stored("Lessons", usd(1_000), weekly);
+    lessons.category = Some(school);
+    lessons.tier = Some(PlanTier::Flexible);
+    let mut hobbies = budget(monthly("Hobbies", usd(100), date(2026, 11, 20), fun));
+    hobbies.tier = Some(PlanTier::Flexible);
+    let cover = covered(&hobbies, &lessons, 50);
+    let input = ForecastInput {
+        items: vec![once, lessons, hobbies],
+        category_spent: vec![spent(school, 2_050)],
+        spent_transactions: vec![
+            paid_on(school, usd(1_000), date(2026, 11, 3)),
+            paid_on(school, usd(1_050), date(2026, 11, 9)),
+        ],
+        horizon_months: 1,
+        emergency_funds: fixed_fund(usd(0)),
+        covers: vec![cover],
+        ..household()
+    };
+    assert_eq!(need(&unsettled(&input)), 2_050);
+    assert_eq!(need(&input), 2_050);
 }
 
 /// Dates where a month's length matters, an ordinary one, and a bill's own day.

@@ -19,7 +19,7 @@ use crate::forecast::{
 };
 use crate::ids::{CoverId, PlannedItemId};
 use crate::money::{Currency, Money};
-use crate::plan::{CalendarMonth, CoverSource, PlanDirection, PlanSchedule};
+use crate::plan::{CalendarMonth, CoverSource, PlanDirection, PlanSchedule, PlanTier, may_lend};
 
 /// Which item gives, which gets, how much, how long ago and on which day.
 pub(in crate::forecast::tests) type CoverPick = (usize, usize, i64, i32, i32);
@@ -27,24 +27,60 @@ pub(in crate::forecast::tests) type CoverPick = (usize, usize, i64, i32, i32);
 pub(in crate::forecast::tests) fn cover_picks() -> impl Strategy<Value = Vec<CoverPick>> {
     collection::vec(
         (0..28_usize, 0..26_usize, 0..MAX_AMOUNT, 0..10, 0..31),
-        0..10,
+        0..14,
     )
 }
 
-/// Which of `items` a pick is: mostly one with something planned in `month`, so that many covers
-/// move money, and now and then one that is gone.
-fn position(pick: usize, items: &[ItemInput], month: CalendarMonth) -> usize {
-    let planned = |item: &ItemInput| {
-        let goal = matches!(item.schedule, PlanSchedule::Goal { .. });
-        goal || (item.direction == PlanDirection::Outflow && !item.occurrences_in(month).is_empty())
-    };
-    let in_month: Vec<usize> = (0..items.len())
-        .filter(|&index| items.get(index).is_some_and(planned))
+/// Every two of `items` that a cover of `month` may name as source and target, by position: stored
+/// outflows planned in it and in one currency, whose tiers allow it.
+fn lending(items: &[ItemInput], month: CalendarMonth) -> Vec<(usize, usize)> {
+    let is_goal = |item: &ItemInput| matches!(item.schedule, PlanSchedule::Goal { .. });
+    let planned: Vec<(usize, &ItemInput)> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| {
+            item.direction == PlanDirection::Outflow
+                && matches!(item.source, LineSource::PlannedItem { .. })
+                && (is_goal(item) || !item.occurrences_in(month).is_empty())
+        })
         .collect();
-    match pick {
-        0..18 if !in_month.is_empty() => in_month[pick % in_month.len()],
-        0..24 if !items.is_empty() => pick % items.len(),
-        _ => items.len(),
+    let tier = |item: &ItemInput| match item.tier {
+        _ if is_goal(item) => PlanTier::SavingToward,
+        tier => tier.unwrap_or(PlanTier::MustPay),
+    };
+    let mut pairs = Vec::new();
+    for &(from, source) in &planned {
+        for &(to, target) in &planned {
+            let lends = from != to
+                && !is_goal(target)
+                && source.amount.currency == target.amount.currency
+                && may_lend(tier(source), tier(target));
+            pairs.extend(lends.then_some((from, to)));
+        }
+    }
+    pairs
+}
+
+/// Which of `items` a pick names as source and target: mostly two that may lend, so that many
+/// covers move money, and otherwise any two, now and then one that is gone.
+fn sides(from: usize, to: usize, items: &[ItemInput], pairs: &[(usize, usize)]) -> (usize, usize) {
+    let any = |pick: usize| {
+        if pick < 24 && !items.is_empty() {
+            pick % items.len()
+        } else {
+            items.len()
+        }
+    };
+    let is_bucket = |&&(source, _): &&(usize, usize)| {
+        !matches!(items[source].schedule, PlanSchedule::Goal { .. })
+    };
+    let buckets: Vec<_> = pairs.iter().filter(is_bucket).copied().collect();
+    if from < 14 && !buckets.is_empty() {
+        buckets[(from * 26 + to) % buckets.len()]
+    } else if from < 20 && !pairs.is_empty() {
+        pairs[(from * 26 + to) % pairs.len()]
+    } else {
+        (any(from), any(to))
     }
 }
 
@@ -60,18 +96,13 @@ pub(in crate::forecast::tests) fn covers_of(
         Some(LineSource::PlannedItem { id }) => id,
         _ => PlannedItemId::new(),
     };
+    let pairs = lending(items, CalendarMonth::of(as_of).unwrap());
     picks
         .iter()
         .map(|&(from, to, minor, ago, day)| {
             let fund = from >= 26;
-            (
-                fund,
-                position(from, items, CalendarMonth::of(as_of).unwrap()),
-                position(to, items, CalendarMonth::of(as_of).unwrap()),
-                minor,
-                ago,
-                day,
-            )
+            let (from, to) = sides(from, to, items, &pairs);
+            (fund, from, to, minor, ago, day)
         })
         .filter(|&(fund, from, to, ..)| fund || from != to)
         .map(|(fund, from, to, minor, ago, day)| {
@@ -216,6 +247,6 @@ fn random_covers_cover_the_cases() {
         count("short", !reduction.cover_cautions.is_empty());
     }
     for (name, count) in counts {
-        assert!(count >= 10, "{name}: {count} of 512");
+        assert!(count >= 25,"{name}: {count} of 512");
     }
 }
