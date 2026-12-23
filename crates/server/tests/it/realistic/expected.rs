@@ -7,7 +7,7 @@ use std::fmt::Debug;
 use jiff::civil::{Date, date};
 use serde_json::Value;
 
-use super::model::{Acct, Cat, Entry, Filing, Household, LATE_RULE, RULES, TODAY};
+use super::model::{Acct, Cat, Entry, Filing, Household, LATE_RULE, Pending, RULES, TODAY};
 use super::world::World;
 
 /// The last day someone reviewed: what posted later still waits.
@@ -81,6 +81,30 @@ pub(super) fn filed(entry: &Entry, reviewed: Date) -> &[(Cat, i64)] {
     match entry.filing {
         Filing::Hand if entry.posted > reviewed => &[],
         _ => &entry.parts,
+    }
+}
+
+/// Tells a purchase that nothing near it can be mistaken for: no other record of its account
+/// has its amount within nine days, twice what matching allows between two dates and a day.
+pub(super) fn lone(home: &Household) -> impl Fn(Acct, Date, i64) -> bool {
+    let mut days: HashMap<(Acct, i64), Vec<Date>> = HashMap::new();
+    let mut add = |account, amount, day| days.entry((account, amount)).or_default().push(day);
+    for entry in &home.entries {
+        add(entry.account, entry.amount, entry.posted);
+        if let Pending::OtherId { held } = entry.pending
+            && held != entry.amount
+        {
+            add(entry.account, held, entry.made);
+        }
+    }
+    for void in &home.voids {
+        add(void.account, void.amount, void.made);
+    }
+    move |account, day, amount| {
+        let near = days[&(account, amount)]
+            .iter()
+            .filter(|other| (**other - day).get_days().abs() <= 9);
+        near.count() == 1
     }
 }
 

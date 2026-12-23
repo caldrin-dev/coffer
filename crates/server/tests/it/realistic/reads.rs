@@ -99,7 +99,10 @@ async fn ask(world: &World<'_>, over: Over, name: &str, path: &str, query: Value
             format!("{key}={value}")
         });
         let written = written.collect::<Vec<_>>().join("&");
-        return world.get(&format!("{path}?{written}")).await;
+        let started = std::time::Instant::now();
+        let answer = world.get(&format!("{path}?{written}")).await;
+        eprintln!("TIME {path}?{written} {:?}", started.elapsed());
+        return answer;
     }
     match tool(&world.server, &world.token, name, query).await {
         Answer::Value(value) => value,
@@ -178,7 +181,7 @@ async fn accounts_hold_their_balances(world: &World<'_>, over: Over, listed: &[V
             .sum();
         let growth = world.home.growth.iter().filter(|g| g.account == account);
         let grown: i64 = growth.map(|growth| growth.amount).sum();
-        let held = minor(&found["balance"]["balance"]);
+        let held = minor(&found["latest_balance"]["balance"]);
         assert_eq!(held, account.opening() + sum + grown, "{account:?}");
         assert_eq!(held, world.home.balance(account, TODAY), "{account:?}");
     }

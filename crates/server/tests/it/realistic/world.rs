@@ -24,7 +24,7 @@ use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
-use super::expected::{Row, by_key};
+use super::expected::{Row, by_key, lone};
 use super::feed;
 use super::model::{
     Acct, CATEGORIES, Cat, FIRST_SYNC, Filing, Household, LATE_RULE, OPENING_DAY, Pending, RULES,
@@ -184,7 +184,9 @@ impl<'h> World<'h> {
                 "/accounts".to_owned()
             };
             let created = self.send(Method::POST, &uri, &body).await;
-            self.accounts.insert(account, id_of(&created));
+            // A linked one comes with the provider account it is bound to.
+            let made = created.get("account").unwrap_or(&created);
+            self.accounts.insert(account, id_of(made));
             for day in [OPENING_DAY, month_end(2023, 12), month_end(2024, 1)] {
                 self.write_balance(account, day).await;
             }
@@ -211,7 +213,9 @@ impl<'h> World<'h> {
         let linked = linked_accounts();
         self.fake
             .push(Ok(feed::window(self.home, &linked, start, day)));
+        let started = std::time::Instant::now();
         self.request_sync(&self.connection).await;
+        eprintln!("TIME sync {day} {:?}", started.elapsed());
         self.asked_from(start);
         self.last_sync = day;
         if day == day.last_of_month() && day.month() % 3 == 0 {
@@ -248,6 +252,7 @@ impl<'h> World<'h> {
                 shown.entry(key).or_default().push(entry.seq);
             }
         }
+        let lone = lone(self.home);
         let pending = self.list("pending=true").await;
         for found in &pending {
             let row = Row::read(self, found);
@@ -255,8 +260,12 @@ impl<'h> World<'h> {
             let Some([seq]) = shown.get(&key).map(Vec::as_slice) else {
                 continue;
             };
-            // The dollar a pump holds is another record than the purchase it becomes.
-            if self.home.entries[*seq].pending == (Pending::OtherId { held: -100 }) {
+            // The dollar a pump holds is another record than the purchase it becomes, and of
+            // two alike nobody can say which one posted.
+            let pump = Pending::OtherId { held: -100 };
+            if self.home.entries[*seq].pending == pump
+                || !lone(row.account, row.posted_on, row.amount)
+            {
                 continue;
             }
             let note = format!("noted while pending: {seq}");

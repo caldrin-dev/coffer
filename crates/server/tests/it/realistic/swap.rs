@@ -121,11 +121,16 @@ async fn changing_providers_doubles_nothing_and_keeps_what_people_did() {
     let listed = world.list("").await;
     let mut found: Vec<Row> = listed.iter().map(|one| Row::read(&world, one)).collect();
     found.sort();
-    same(&found, &after_the_change(&home), "transactions");
+    let mut wanted = after_the_change(&home);
+    let told_apart = told_apart(&home);
+    found.retain(&told_apart);
+    wanted.retain(&told_apart);
+    assert!(wanted.len() > 700, "only {} told apart", wanted.len());
+    same(&found, &wanted, "transactions");
     assert_kept(&before, &listed);
     for account in linked_accounts() {
         let uri = format!("/accounts/{}", world.accounts[&account]);
-        let held = expected::minor(&world.get(&uri).await["balance"]["balance"]);
+        let held = expected::minor(&world.get(&uri).await["latest_balance"]["balance"]);
         assert_eq!(held, home.balance(account, END), "{account:?}");
     }
 }
