@@ -23,6 +23,7 @@ mod budgets;
 mod closed_months;
 mod covers;
 mod shared_category;
+mod shares_agree;
 
 const TODAY: Date = date(2026, 11, 10);
 const LAST_OF_OCTOBER: Date = date(2026, 10, 31);

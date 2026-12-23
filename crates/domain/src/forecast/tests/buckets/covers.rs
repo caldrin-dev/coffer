@@ -37,7 +37,7 @@ fn made(on: Date, from: CoverSource, to: &ItemInput, amount: Money) -> CoverInpu
     }
 }
 
-fn from_item(from: &ItemInput, to: &ItemInput, minor: i64) -> CoverInput {
+pub(super) fn from_item(from: &ItemInput, to: &ItemInput, minor: i64) -> CoverInput {
     made(TODAY, CoverSource::Bucket(id(from)), to, usd(minor))
 }
 
@@ -55,7 +55,7 @@ fn with_covers(
     input
 }
 
-fn on(
+pub(super) fn on(
     as_of: Date,
     items: &[ItemInput],
     rows: &[SpentTransaction],
@@ -64,7 +64,7 @@ fn on(
     compute_buckets(&with_covers(as_of, items, rows, covers)).unwrap()
 }
 
-fn free(answer: &Buckets) -> i64 {
+pub(super) fn free(answer: &Buckets) -> i64 {
     let dollars = answer
         .totals
         .iter()

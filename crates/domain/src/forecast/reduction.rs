@@ -14,8 +14,9 @@
 //! `as_of`'s month, before `as_of` too, go into its line and the first bucket, so what it
 //! has not spent is still needed. Later months count only inside the window. Each
 //! category and currency has one pool: the month's spending less what paid a bill, floored at
-//! 0. The pool then pays for the month's budget occurrences in date order, so one purchase never
-//! reduces two items, and a paid bill never eats a budget.
+//! 0. The pool then pays for the month's budget occurrences, those of budgets repeating monthly or
+//! more often first and the rest after, each in date order ([`spend_on_budgets`], the one place
+//! that says so). So one purchase never reduces two items, and a paid bill never eats a budget.
 //!
 //! A settled occurrence (R9a) is out of all of this: it owes no gap and pays no transaction away
 //! from another bill. One settled as paid does keep what it was paid with off a budget, but never
@@ -35,6 +36,7 @@ use jiff::civil::Date;
 use super::bill_matching::{
     BILL_EARLY_PAYMENT_DAYS, Bill, Matching, Seen, bills_looked_at_from, match_bills,
 };
+use super::buckets::is_long_budget;
 use super::covers::{CoverMoves, Moves};
 use super::months::MonthsRecord;
 use super::settled::settlement_of;
@@ -57,6 +59,8 @@ pub(super) struct Occurrence {
     pub(super) index: usize,
     pub(super) key: PoolKey,
     pub(super) amount: i128,
+    /// Of a budget that repeats less often than monthly, which only gets what is past the others.
+    is_long: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -148,17 +152,21 @@ pub(super) fn counts_from(item: &ItemInput, as_of: Date) -> Date {
     }
 }
 
+/// The occurrences on `dates` of `item`, at `index`, whose spending is in the pool `key`.
 pub(super) fn occurrences(
     dates: Vec<Date>,
     index: usize,
+    item: &ItemInput,
     key: PoolKey,
-    amount: i128,
-) -> impl Iterator<Item = Occurrence> {
+) -> impl Iterator<Item = Occurrence> + use<> {
+    let amount = i128::from(item.amount.minor_units);
+    let is_long = is_long_budget(item);
     dates.into_iter().map(move |on| Occurrence {
         on,
         index,
         key,
         amount,
+        is_long,
     })
 }
 
@@ -304,7 +312,7 @@ pub(super) fn bills_and_budgets(
         let amount = i128::from(item.amount.minor_units);
         if is_stored_budget(item) {
             let dates = item.occurrences(month_start, reducible_until);
-            month_budgets.extend(occurrences(dates, index, key, amount));
+            month_budgets.extend(occurrences(dates, index, item, key));
         } else {
             // A goal has no occurrences, so this is recurring bills and one-offs. One dated
             // `as_of`, or within the week after, may be what a payment already made paid, so it
@@ -527,13 +535,15 @@ fn record(
     Ok(())
 }
 
-/// Spends each pool on its budgets, earliest first and in input order on the same day, and says
-/// what each item took. A pool below 0 is empty. `pools` keeps what is past its budgets.
+/// Spends each pool on its budgets and says what each item took: those repeating monthly or more
+/// often first (money redesign §10.10), the earliest first and in input order on the same day. A
+/// pool below 0 is empty. `pools` keeps what is past its budgets. The order decides whose the
+/// spending is, and never how much of it the budgets take together.
 pub(super) fn spend_on_budgets(
     mut budgets: Vec<Occurrence>,
     pools: &mut BTreeMap<PoolKey, i128>,
 ) -> BTreeMap<usize, i128> {
-    budgets.sort_by_key(|budget| budget.on);
+    budgets.sort_by_key(|budget| (budget.is_long, budget.on));
     let mut taken_by: BTreeMap<usize, i128> = BTreeMap::new();
     for budget in budgets {
         if let Some(pool) = pools.get_mut(&budget.key) {

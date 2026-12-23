@@ -1027,8 +1027,9 @@ on its line and in the first month. Later months count only inside the window, a
 occurrence before the budget's start or after its end date does not count. Each category
 and currency has one pool: the month's actual spending, minus the transactions in it that
 paid a recurring bill or a one-off (R9b), floored at 0. It reduces the month's budget
-occurrences in date order, and then in the deterministic order items load in, since applied
-per item, one purchase would reduce every item in the category. So this month's budget
+occurrences, those of budgets repeating monthly or more often first and the others after, as the
+buckets do (redesign §10.10), each in date order and then in the deterministic order items load
+in, since applied per item, one purchase would reduce every item in the category. So this month's budget
 amount, less the category's spending that paid no bill, floored at 0, is still needed. A paid
 bill therefore never eats a budget. A recurring bill or a one-off, a specific expected
 payment, counts in full until its date passes, so one dated `as_of` counts in full even if

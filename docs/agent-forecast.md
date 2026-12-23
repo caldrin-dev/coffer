@@ -830,7 +830,8 @@ one pool of spending:
    `as_of` that nothing paid still counts, all of it, shows as `unpaid` on its item and
    raises `bill_not_seen` or, from last month, `bill_unpaid_last_month`. What is
    left of the pool, floored at 0, reduces the budgets' occurrences in the current
-   month in date order (`reduced_by`). A budget counts its whole month, whatever day
+   month (`reduced_by`): budgets repeating monthly or more often first, then the
+   others, each in date order, as the buckets do. A budget counts its whole month, whatever day
    it is anchored on, so for a stored budget `first_on`, `occurrences` and `gross`
    can include days before `as_of`, in `as_of`'s month only; later months count
    only inside the window, and never before the budget's start or after its

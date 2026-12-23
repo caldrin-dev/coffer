@@ -152,10 +152,7 @@ fn monthly_budgets(items: &[ItemInput], month: CalendarMonth) -> Vec<Occurrence>
         .enumerate()
         .filter(|(_, item)| is_stored_budget(item) && !is_long_budget(item))
         .filter_map(|(index, item)| Some((index, item, pool_key(item)?)))
-        .flat_map(|(index, item, key)| {
-            let amount = i128::from(item.amount.minor_units);
-            occurrences(item.occurrences_in(month), index, key, amount)
-        })
+        .flat_map(|(index, item, key)| occurrences(item.occurrences_in(month), index, item, key))
         .collect()
 }
 

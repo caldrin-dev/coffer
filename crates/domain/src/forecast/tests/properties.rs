@@ -24,7 +24,7 @@ use crate::plan::{
 mod covers;
 mod oracle;
 
-pub(super) use covers::{cover_picks, covers_of};
+pub(super) use covers::{CoverPick, cover_picks, covers_of};
 use oracle::{check_reduction, check_settled_list, dated, unsettled};
 
 pub(super) const MAX_AMOUNT: i64 = 1_000_000_000;

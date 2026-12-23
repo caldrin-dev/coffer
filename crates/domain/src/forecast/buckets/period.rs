@@ -72,7 +72,7 @@ pub fn long_budgets(
 }
 
 /// Whether `item` is a stored budget whose occurrences are always further apart than a month.
-pub(super) fn is_long_budget(item: &ItemInput) -> bool {
+pub(in crate::forecast) fn is_long_budget(item: &ItemInput) -> bool {
     let PlanSchedule::Recurring { every, unit, .. } = item.schedule else {
         return false;
     };
