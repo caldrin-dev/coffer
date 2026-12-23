@@ -1,8 +1,3 @@
-#![expect(
-    clippy::unwrap_used,
-    reason = "test helpers outside #[test] functions panic to fail the test"
-)]
-
 use std::collections::BTreeSet;
 
 use jiff::civil::Date;
@@ -186,7 +181,7 @@ fn another_persons_money_is_only_said_apart() {
 
     let found = only(&input(vec![elsewhere]));
 
-    assert!(found.spending.lines.is_empty());
+    assert_eq!(found.spending.lines.len(), 0);
     assert_eq!(found.not_the_households.net.minor_units, -900);
 }
 
@@ -297,7 +292,7 @@ fn partial_months_are_those_partly_covered_or_not_over() {
             .collect()
     };
 
-    assert!(partial("2026-09-01", "2026-10-31", "2026-11-01").is_empty());
+    assert_eq!(partial("2026-09-01", "2026-10-31", "2026-11-01").len(), 0);
     assert_eq!(
         partial("2026-09-02", "2026-10-30", "2026-11-15"),
         ["2026-09-01", "2026-10-01"]

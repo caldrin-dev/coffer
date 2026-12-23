@@ -239,7 +239,7 @@ async fn linked_money_only_moved() {
 
     let found = world.october().await.unwrap();
 
-    assert!(found.spending.lines.is_empty());
+    assert_eq!(found.spending.lines.len(), 0);
     assert_eq!(
         found.moved_between_counted_accounts.money_out.minor_units,
         500
@@ -259,7 +259,7 @@ async fn another_persons_account_is_said_apart() {
 
     let found = world.october().await.unwrap();
 
-    assert!(found.spending.lines.is_empty());
+    assert_eq!(found.spending.lines.len(), 0);
     assert_eq!(found.not_the_households.net.minor_units, -500);
 }
 
