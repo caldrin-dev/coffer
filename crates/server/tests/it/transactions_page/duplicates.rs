@@ -291,7 +291,7 @@ async fn merged_entry(world: &mut World) -> (Feed, TransactionId) {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    apply(&world, &feed, vec![record("pending-1", 11, true)]).await;
+    apply(world, &feed, vec![record("pending-1", 11, true)]).await;
     let listed = world
         .api(
             "/api/v1/transactions?flag=possible_duplicate",
