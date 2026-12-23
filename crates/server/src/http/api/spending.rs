@@ -95,7 +95,9 @@ impl From<SpendingQuery> for SpendingRequest {
                    household's spendable accounts, which are never spending, and \
                    `uncategorized_inflows` the deposits with none there, which are never in \
                    `income` though they may be pay, so an `income` of 0 beside one doesn't mean \
-                   nothing came in; `moved_between_counted_accounts` says what left and what \
+                   nothing came in. Both count a transaction whose provider removed it and a \
+                   possible duplicate, so a deposit may be in `income` and, as its unfiled \
+                   copy, in `uncategorized_inflows`. `moved_between_counted_accounts` says what left and what \
                    arrived; `not_the_households` the net of categorized money on accounts that \
                    aren't the household's, whatever its flags.\n\n\
                    Reported nowhere here: what is in a `transfer` category, pending \

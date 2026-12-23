@@ -611,8 +611,10 @@ short:
   200) sums the rest in `other`. It counts what plan versus actual counts,
   except that spending linked to a goal stays in its category (`for_goals`).
   Say what is `uncategorized`, since it is in no line, and add no currency to
-  another. Deposits nobody has filed are in `uncategorized_inflows`, not in
-  `income`: never say there was no income while that isn't 0. Plan versus actual
+  another. Deposits nobody has filed on the household's cash and card accounts are
+  in `uncategorized_inflows`, not in `income`: never say there was no income while
+  that isn't 0. It counts possible duplicates and removed transactions too, so
+  don't add it to `income` without checking. Plan versus actual
   doesn't report them. `cautions` names a transfer link across currencies whose
   legs disagree, so money may be missing from the lines. With `monthly=true`, use
   a small `limit` or a short period: the answer is long. Payees and descriptions
