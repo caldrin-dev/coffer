@@ -322,8 +322,10 @@ change something above, this section wins.
 2. **Covers from a goal or the emergency fund.** A cover from a Saving toward bucket is a **draw
    on the goal**: it lowers what the goal has set aside by that amount, exactly as goal-linked
    spending already does (`plan/goal.rs`), so the goal shows "$N short" until the accrual catches
-   up or the target date moves. A cover from the emergency fund is a **record that changes no
-   number** (the fund is stateless, §4.4); it exists so the owner's choice is visible and the
+   up or the target date moves: the goal still needs its whole target by that date, so the
+   shortfall shrinks evenly to nothing from the day of the draw to the due date. A bill that was
+   given cover money owes only its unpaid occurrences, and what is past its excess is saved. A
+   cover from the emergency fund is a **record that changes no number** (the fund is stateless, §4.4); it exists so the owner's choice is visible and the
    overspend leaves Needs a look. Undo deletes the cover.
 3. **Plan history.** Planned items get **effective-dated versions** of amount, category, tier and
    spending kind (one row per change, effective from a month). Past months read the version in

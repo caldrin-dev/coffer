@@ -1,7 +1,7 @@
 //! What to say when a bill settled as paid shares a category with a budget that spending
 //! reduced (spec §8.9 R9a). Settled as paid, a bill's amount comes out of the category's
 //! spending whether or not a transaction fits it, so the money past that is left to the budget,
-//! and it may be the bill's too. Nothing else shows it but the budget's `reduced_by`, which reads
+//! and it may be the bill's too. Nothing else shows it but the budget's need, which reads
 //! low with no caution. A settled bill is a person's decision, so this is a note on the answer
 //! and never a caution: it cannot make a forecast `provisional`.
 

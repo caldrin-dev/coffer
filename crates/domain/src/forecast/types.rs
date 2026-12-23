@@ -510,7 +510,8 @@ pub struct SettledBudget {
     #[cfg_attr(feature = "openapi", schema(required))]
     pub category: Option<CategoryId>,
     pub month: CalendarMonth,
-    /// What came off the budget's need: its `reduced_by`, a positive amount.
+    /// What spending took off the budget's need, covers counted: its `reduced_by` when no cover
+    /// moved it. A positive amount.
     pub amount: Money,
 }
 

@@ -529,7 +529,8 @@ spending lowers the category's budgets. When no transaction pays the bill that i
 guess, and it can read low: rent of 2,000 charged 2,300 fits no transaction, so 300
 lowers a budget of 500 to a need of 200, where the truth may be 500. `settled_budgets`
 has an entry per such budget, with `source`, `name`, `category`, `month` (always `as_of`'s,
-the only one spending reduces) and `amount`, the budget's `reduced_by` there, which
+the only one spending reduces) and `amount`, what spending took off the budget's need
+there, covers counted (its `reduced_by` when no cover moved it), which
 the budget may need more of, up to that much. It is empty when nothing was lowered that way,
 and a settled bill that a transaction fits leaves it empty. Say it when you report a
 surplus, since reading low overstates what can be invested.
@@ -1140,6 +1141,10 @@ of today and a past one as of its last day, with the plan in force that month.
   means it is being spent faster than the month goes by.
 - `goals` says what each goal has set aside, `spent` and `remaining`, as `goal` does on
   `GET /plan-items`. Goals are not in `totals`.
+- **A cover** moves planned money from one bucket to another for a month. A budget that repeats
+  less often than monthly, used as the source in a month it has no occurrence in, holds no
+  money then, so covering from it frees none. A finished month keeps its covers. Plan versus
+  actual stays the plan against what happened: covers move nothing there.
 - `emergency_funds` and `free_money` in `totals` are this month's only, and `null` for a past
   month.
 - `left` in `totals` isn't free money's `still_need.total`. It is this month's plan alone, with
