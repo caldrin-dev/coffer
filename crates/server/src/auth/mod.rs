@@ -9,8 +9,8 @@ pub mod sessions;
 pub mod staging_fixture;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
-use coffer_domain::identity::IdentityError;
-use coffer_domain::policy::{AreaError, Denied, DenyReason, GrantError, WriteArea};
+use coffer_domain::identity::{IdentityError, Scope};
+use coffer_domain::policy::{Action, AreaError, Denied, DenyReason, GrantError, WriteArea};
 use coffer_store::{StoreError, StoreTx};
 use jiff::Timestamp;
 use webauthn_rs::prelude::WebauthnError;
@@ -19,7 +19,7 @@ pub use access::AccessResolver;
 pub use agent_tokens::AgentTokens;
 pub use identity::{Identity, InvitePreview};
 pub use passkeys::{CeremonyId, Passkeys};
-pub use sessions::{COOKIE_NAME, Sessions, clear_session_cookie, session_cookie};
+pub use sessions::{COOKIE_NAME, Sessions, SignedIn, clear_session_cookie, session_cookie};
 
 /// Why an identity operation failed. Every message is safe to show the
 /// person who attempted it: none echoes input, tokens or internal detail.
@@ -110,6 +110,13 @@ impl From<StoreError> for AuthError {
     fn from(err: StoreError) -> Self {
         match err {
             StoreError::NotFound => Self::NotFound,
+            StoreError::ActorGone => Self::Unauthenticated,
+            StoreError::NoLongerAdmin => Self::Denied(Denied {
+                action: Action::ManageMembers,
+                reason: DenyReason::InsufficientScope {
+                    needed: Scope::Admin,
+                },
+            }),
             other => Self::Store(other),
         }
     }

@@ -7,13 +7,13 @@ use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::ids::{MemberId, SessionId};
 use coffer_domain::time::Clock;
-use coffer_store::{NewSession, Store, StoreError};
+use coffer_store::{NewSession, Store, StoreError, StoreTx};
 use http::HeaderValue;
 use jiff::{SignedDuration, Timestamp};
 use secrecy::ExposeSecret as _;
 use subtle::ConstantTimeEq as _;
 
-use super::AuthError;
+use super::{AuthError, audit};
 use crate::config::Config;
 use crate::secrets::{SecretToken, ServerKey, TokenKind, mint};
 
@@ -25,6 +25,14 @@ const TOUCH_INTERVAL: SignedDuration = SignedDuration::from_mins(1);
 
 /// Cookie attributes shared by setting and clearing the cookie.
 const COOKIE_ATTRIBUTES: &str = "HttpOnly; Secure; SameSite=Strict; Path=/";
+
+/// A member who has just signed in or enrolled, and the session that started.
+#[derive(Debug)]
+pub struct SignedIn {
+    pub member: MemberId,
+    /// The session's cookie value, shown only here.
+    pub cookie: SecretToken,
+}
 
 /// The session service.
 pub struct Sessions {
@@ -52,26 +60,15 @@ impl Sessions {
         }
     }
 
-    /// Starts a session for `member` and returns its cookie value, which is
-    /// shown only here. Creation is audited by the sign-in that precedes it.
+    /// Starts a session for `member` without a ceremony, for tests.
     ///
     /// # Errors
     ///
-    /// Storage failures; [`AuthError::Internal`] if a lifetime overflows.
+    /// A session lifetime out of range; storage failures.
+    #[cfg(feature = "testkit")]
     pub async fn create(&self, member: MemberId) -> Result<SecretToken, AuthError> {
-        let now = self.clock.now();
-        let absolute_expires_at = add(now, self.config.session_absolute)?;
-        let idle_expires_at = add(now, self.config.session_idle)?.min(absolute_expires_at);
-        let token = mint(TokenKind::Session);
         let mut tx = self.store.begin().await?;
-        tx.insert_session(NewSession {
-            token_hash: self.key.hash(TokenKind::Session, token.expose_secret()),
-            member,
-            created_at: now,
-            idle_expires_at,
-            absolute_expires_at,
-        })
-        .await?;
+        let token = start(&mut tx, &self.key, &self.config, self.clock.now(), member).await?;
         tx.commit().await?;
         Ok(token)
     }
@@ -104,7 +101,7 @@ impl Sessions {
                 add(now, self.config.session_idle)?.min(session.absolute_expires_at);
             tracing::debug!(session = %session.id, "recording session activity");
             match self.touch(session.id, now, idle_expires_at).await {
-                // Logged out or disabled meanwhile: nothing to extend.
+                // Ended meanwhile: nothing to extend.
                 Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
                 // Recording activity is best effort: the session is valid.
                 // It only slides the idle expiry, which the next request
@@ -118,7 +115,7 @@ impl Sessions {
         Ok(Actor {
             member: member.id,
             role: member.role,
-            via: Via::Session,
+            via: Via::Session(session.id),
         })
     }
 
@@ -174,7 +171,7 @@ impl Sessions {
             Err(StoreError::NotFound) => return Ok(()),
             Err(err) => return Err(err.into()),
         };
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_ceremony().await?;
         match tx.delete_session(session.id).await {
             Ok(()) => {}
             Err(StoreError::NotFound) => return Ok(()),
@@ -197,6 +194,63 @@ impl Sessions {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Starts a session for `member` in `tx`, the transaction of the ceremony that earned it:
+/// one committed after it could outlive a removal that came between. Returns the cookie
+/// value, which is shown only here. The ceremony's own audit entry records it.
+///
+/// # Errors
+///
+/// Storage failures; [`AuthError::Internal`] if a lifetime overflows.
+pub(super) async fn start(
+    tx: &mut StoreTx,
+    key: &ServerKey,
+    config: &Config,
+    now: Timestamp,
+    member: MemberId,
+) -> Result<SecretToken, AuthError> {
+    let absolute_expires_at = add(now, config.session_absolute)?;
+    let idle_expires_at = add(now, config.session_idle)?.min(absolute_expires_at);
+    let token = mint(TokenKind::Session);
+    tx.insert_session(NewSession {
+        token_hash: key.hash(TokenKind::Session, token.expose_secret()),
+        member,
+        created_at: now,
+        idle_expires_at,
+        absolute_expires_at,
+    })
+    .await?;
+    Ok(token)
+}
+
+/// Ends every session of `member` but `keep` in `tx`, and audits `session.end` with how many
+/// were live, never which. Ending none is not audited.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(super) async fn end_all_but(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    actor: &AuditActor,
+    member: MemberId,
+    keep: Option<SessionId>,
+) -> Result<(), AuthError> {
+    let ended = tx.delete_sessions_for_member(member, keep, now).await?;
+    if ended == 0 {
+        return Ok(());
+    }
+    audit(
+        tx,
+        now,
+        actor,
+        "session.end",
+        "member",
+        member,
+        AuditChanges::new().set("sessions", i64::from(ended)),
+    )
+    .await
 }
 
 fn add(time: Timestamp, by: SignedDuration) -> Result<Timestamp, AuthError> {

@@ -151,7 +151,7 @@ impl Ledger {
     ) -> Result<SettlementView, LedgerError> {
         self.authorize_plan_write(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
         validate_settlement_month(month, today).map_err(invalid)?;
         let item = tx
@@ -188,7 +188,7 @@ impl Ledger {
             kind,
             member: actor.member,
             agent: match actor.via {
-                Via::Session => None,
+                Via::Session(_) => None,
                 Via::Agent { token, .. } => Some(token),
             },
             settled_at: now,
@@ -226,7 +226,7 @@ impl Ledger {
         self.authorize_plan_write(actor).await?;
         validate_as_of(month.first_day()).map_err(invalid)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
         tx.get_planned_item(
             id,

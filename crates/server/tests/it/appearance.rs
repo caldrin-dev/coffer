@@ -21,7 +21,7 @@ fn session(member: MemberId, role: Role) -> Actor {
     Actor {
         member,
         role,
-        via: Via::Session,
+        via: Via::Session(coffer_server::testkit::session_of(member)),
     }
 }
 
@@ -282,7 +282,20 @@ async fn member_scheme(server: &TestServer, id: MemberId) -> ColorScheme {
 #[tokio::test]
 async fn write_token_changes_only_its_own_member() {
     let (server, alice, bob) = household().await;
-    let token = AgentTokenId::new();
+    let token = server
+        .agent_tokens
+        .create(
+            &session(bob, Role::Member),
+            coffer_domain::identity::TokenName::parse("agent").unwrap(),
+            Scope::Write,
+            None,
+            Vec::new(),
+            coffer_domain::policy::TokenAreas::Everything,
+        )
+        .await
+        .unwrap()
+        .0
+        .id;
     let agent = Actor {
         member: bob,
         role: Role::Member,

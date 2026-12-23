@@ -163,7 +163,7 @@ async fn production_wiring_refuses_unlisted_setup_token() {
     let alice = Actor {
         member,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_server::testkit::session_of(member)),
     };
     let (_, token) = state
         .agent_tokens
@@ -253,7 +253,7 @@ async fn serve_creates_account_and_transaction_end_to_end() {
     let alice = Actor {
         member,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_server::testkit::session_of(member)),
     };
     let (_, token) = server
         .agent_tokens

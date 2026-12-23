@@ -18,7 +18,7 @@ mod validation;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use coffer_domain::accounts::{AccountKind, ConnectionLabel};
-use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
+use coffer_domain::identity::{Actor, Role, Scope, TokenName};
 use coffer_domain::ids::{CategoryId, ConnectionId, MemberId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::policy::TokenGrant;
@@ -63,11 +63,12 @@ async fn world() -> World {
     let link = server.identity.bootstrap_link().await.unwrap().unwrap();
     let member = server.authenticator().enroll(&link, "alice", "Alice").await;
     let ledger = server.app_state().ledger;
-    let alice = Actor {
-        member,
-        role: Role::Admin,
-        via: Via::Session,
-    };
+    let cookie = server.sessions.create(member).await.unwrap();
+    let alice = server
+        .sessions
+        .resolve(secrecy::ExposeSecret::expose_secret(&cookie))
+        .await
+        .unwrap();
     let (_, write) = server
         .agent_tokens
         .create(

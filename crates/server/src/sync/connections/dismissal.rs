@@ -53,7 +53,7 @@ impl SyncService {
         let access = self.access.resolve(actor).await?;
         authorize_every_account(actor, &access, AccountLevel::Write)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_provider_account(provider_account).await?;
         // No visibility check: passing the every-account check above means the actor sees
         // every provider account, bound or not.

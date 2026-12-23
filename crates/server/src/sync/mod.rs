@@ -91,6 +91,9 @@ impl From<StoreError> for SyncError {
         match err {
             StoreError::NotFound => Self::NotFound,
             StoreError::Conflict(message) => Self::Conflict(message),
+            err @ (StoreError::ActorGone | StoreError::NoLongerAdmin) => {
+                Self::from(AuthError::from(err))
+            }
             other => Self::Store(other),
         }
     }
