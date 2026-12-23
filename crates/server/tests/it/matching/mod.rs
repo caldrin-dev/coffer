@@ -10,6 +10,7 @@
 
 mod exactly_once;
 mod floods;
+mod kept_apart;
 mod ownership;
 mod pending;
 mod regrouping;

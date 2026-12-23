@@ -132,6 +132,10 @@ pub struct Candidate {
     /// It has no source left: it stayed for what a person did to it.
     pub orphaned: bool,
     pub reported: Reported,
+    /// The transactions someone said are another purchase than this one, that have lost
+    /// what a new record may bring back while this one has not: a record alike may be
+    /// theirs, so it never joins this one while one of them has none.
+    pub apart_from_lost: Vec<TransactionId>,
 }
 
 /// Where a new record goes.

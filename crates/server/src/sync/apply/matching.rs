@@ -298,12 +298,30 @@ impl Apply<'_> {
             .checked_add(tolerance)
             .map_err(|_| SyncError::Invalid(DATE_OUT_OF_RANGE))?;
         let rows = self.tx.match_candidates(account.id, from, to).await?;
-        let candidates = rows.iter().map(|row| self.candidate(row)).collect();
+        let pairs = self.pairs_kept_apart(account).await?;
+        let lost = rows.iter().filter(|row| self.lost_its_record(row));
+        let lost: HashSet<TransactionId> = lost.map(|row| row.transaction).collect();
+        let candidates = rows.iter().map(|row| {
+            let apart = pairs.of(row.transaction).filter(|one| lost.contains(one));
+            let apart = apart.filter(|_| !lost.contains(&row.transaction));
+            self.candidate(row, apart.collect())
+        });
+        let candidates = candidates.collect();
         let rows = rows.into_iter().map(|row| (row.transaction, row)).collect();
         Ok(Around { rows, candidates })
     }
 
-    fn candidate(&self, row: &CandidateRow) -> Candidate {
+    /// Whether all that this connection reported of it is gone, or all that anyone did.
+    fn lost_its_record(&self, row: &CandidateRow) -> bool {
+        let own = row.sources.iter();
+        let mut own = own.filter(|one| one.connection == self.connection);
+        match own.next() {
+            None => row.sources.is_empty(),
+            Some(first) => self.is_vanished(&first.id) && own.all(|one| self.is_vanished(&one.id)),
+        }
+    }
+
+    fn candidate(&self, row: &CandidateRow, apart_from_lost: Vec<TransactionId>) -> Candidate {
         let own = |source: &&SourceRecord| source.connection == self.connection;
         let vanished = |source: &&SourceRecord| self.is_vanished(&source.id);
         let live = || row.sources.iter().filter(|source| !vanished(source));
@@ -314,8 +332,10 @@ impl Apply<'_> {
             .max_by_key(|source| (source.first_seen_at, source.id));
         let own_form = form_of(live().filter(own));
         let live_own = own_form != Reported::Nothing;
-        // Every record it has came after it, so it was made for one that is gone.
-        let own_hold_posted = own_form == Reported::Posted
+        // Every record it has came after it, so it was made for one that is gone: a hold, or
+        // a posted one that came back under a new id.
+        let own_hold_posted = row.began_as_hold
+            && own_form == Reported::Posted
             && row
                 .sources
                 .iter()
@@ -336,6 +356,7 @@ impl Apply<'_> {
                 && (last_own.is_some() || row.sources.is_empty()),
             orphaned: row.sources.is_empty(),
             reported: form_of(live()),
+            apart_from_lost,
         }
     }
 
@@ -372,6 +393,7 @@ impl Apply<'_> {
         let listing = self.tx.listed_as_candidate(one.transaction).await?;
         let mut known: HashSet<TransactionId> = listing.into_iter().collect();
         known.extend(&current.duplicate_candidates);
+        known.extend(self.tx.kept_apart_from(one.transaction).await?);
         // One connection reports a purchase once: two it posted are two.
         let posted = posted_connections(&current.sources, &[&self.vanished, self.vanishing]);
         let posted = posted.into_iter().collect();

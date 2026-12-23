@@ -38,7 +38,7 @@ what is below is their scope, not their plan.
 `main` ends at `0029_rules.sql`. Each unit that adds a migration owns its number, reserved here, so
 units running in parallel can never pick the same one. A unit that turns out to need no migration
 leaves its number unused (sqlx doesn't mind gaps); a unit that needs one it wasn't given takes the
-next free number above `0038` and adds it to this table in its PR.
+next free number above `0039` and adds it to this table in its PR.
 
 | Number | Unit | What |
 |---|---|---|
@@ -51,6 +51,7 @@ next free number above `0038` and adds it to this table in its PR.
 | `0036` | 07r | `currency_thresholds.invest_minimum_minor`, `invest_dismissals` |
 | `0037` | 07t | `future_settings` (target, growth, monthly saving override, house) |
 | `0038` | 07u | `future_what_ifs` |
+| `0039` | cof-42t | `transactions_kept_apart`, `transactions.began_as_hold` |
 
 Since the dependency graph below orders every pair of units that own migrations, they also merge in
 number order.

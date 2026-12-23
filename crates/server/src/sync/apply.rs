@@ -38,6 +38,7 @@ use super::SyncError;
 use super::dating::{RecordDating, may_precede_window};
 use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
 
+mod kept_apart;
 mod matching;
 mod regrouping;
 

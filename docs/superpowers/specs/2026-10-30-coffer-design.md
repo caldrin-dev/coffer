@@ -720,6 +720,30 @@ A flag set on a transaction that was already there, by a new amount or by M7, is
 `transaction.possible_duplicate` with the candidates added; one set on a new transaction
 is part of its `transaction.import`.
 
+**What someone answered is remembered.** Two transactions a member or an agent said are two
+purchases, by dismissing the question or by un-merging them, are stored as a pair without an
+order (`transactions_kept_apart`), in the transaction of that change and its audit entry. No
+sync flags the pair again, for a new amount (M1, M2) or under M7; a new transaction is in no
+pair yet, so a question about it is a new one.
+- Under M7, a transaction told apart from any other is a purchase only some providers report,
+  and each day's new purchase of its amount looks like it until the others report that too. So
+  a question with such a transaction on either side waits until, for each of the two, a
+  connection of the other has a record of the account more than a day later, was removed or no
+  longer feeds the account. Every apply looks again at the pairs of the last 94 days, so what waited is
+  asked at a later fetch even if nothing of its amount changes.
+- A new record doesn't join (M3 to M5) a transaction told apart from one that has just lost its
+  own record of the connection, or has none left, before that one has one again: it is more
+  likely that one's, under a new id, and joining would merge the two again.
+- A dismissed pair can still be merged by hand, which forgets it. The merged-away
+  transaction's other pairs become the target's: what it isn't, the target isn't. Where the target has a
+  question or an answer of its own about a transaction, that one stands. An un-merge gives
+  the new transaction one pair, with the one it left. Deleting a transaction forgets its pairs.
+
+A transaction that is or was pending is remembered as having begun as a hold
+(`transactions.began_as_hold`). One it posted from has no other form left, so M6 doesn't flag a
+pending record beside it; a posted one that came back under a new id is flagged. Transactions posted before
+migration 0039 count as never having been a hold, which can only ask a question too many.
+
 When a member lets the cursor pass failing records, the records of a delta are applied one
 by one, so M3 to M5 don't see the rest of the fetch. A record and the one it names are
 applied together, and one by one only if that fails.
@@ -733,17 +757,17 @@ stays where it was written. A posted purchase someone wrote on, which the bank t
 gives what they wrote to the next one of its amount and key within 4 days, unflagged (M3):
 that can't be told from the same purchase under a new id. A record whose description has no
 usable words takes a hold of its amount that has just gone, another shop's included, with what
-someone wrote on it, unflagged. Nothing stored says that a posted transaction began as a hold, so a
-pending record beside a posted one that came back under a new id isn't flagged. Two tipped bills at one place whose holds fit both are flagged
+someone wrote on it, unflagged. Two tipped bills at one place whose holds fit both are flagged
 for a person. A provider that dates purchases later than another, over more than 90 days of
 alike purchases of one amount never more than 4 days apart, may leave a second transaction unflagged.
 With three providers on one account, two transactions left apart that both hold a record of
 one of them are not flagged: that provider lists two purchases.
 While one provider is ahead of another, a repeated purchase may be flagged under M7 until
-the other reports it too. A dismissed pair isn't remembered, nor is an un-merged one: any later sync that creates or
-changes a transaction of that amount, linked to the pair by others at most 4 days apart, can
-flag it again, so where two providers report a daily purchase the same question can come back
-each day for weeks, until the old ones are more than 90 days away. When a named hold and its
+the other reports it too. After an answer, a second transaction can go unasked for as long as
+a purchase of that amount is made every day and the provider that has one more never reports first two days
+running, or while the other provider is stalled. A provider that dates purchases two days or more after
+the other can still have a new question each day. A transaction deleted because its provider dropped it
+takes its answers along, so if the purchase comes back in a later fetch it is matched anew. When a named hold and its
 posted form fail together and are applied one by one, the posted one goes first, so the hold
 is a second transaction until it is removed, unflagged when the amounts are more than 20 %
 apart. In a delta applied one by one, each record reads the 94 days around it when another

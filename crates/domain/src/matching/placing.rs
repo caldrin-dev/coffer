@@ -131,6 +131,13 @@ impl<'a> Fetch<'a> {
         one.own_form == Reported::Nothing && !self.taken.contains_key(&one.transaction)
     }
 
+    /// Whether a record that looks like `candidate` may rather be a purchase someone said
+    /// is another one, which has just lost its own and got none back yet.
+    fn may_be_the_lost_one(&self, candidate: usize) -> bool {
+        let mut lost = self.candidates[candidate].apart_from_lost.iter();
+        lost.any(|one| !self.taken.contains_key(one))
+    }
+
     /// M2: a record naming the one it replaces joins that one's transaction. One
     /// it names in the same fetch goes where it goes. Several naming the same one
     /// are several purchases: the first takes it, the others go on.
@@ -194,6 +201,7 @@ impl<'a> Fetch<'a> {
         for (place, candidate) in self.candidates.iter().enumerate() {
             let key = (candidate.amount_minor, key_of(candidate).as_str());
             if self.open(place)
+                && !self.may_be_the_lost_one(place)
                 && likeness.is_of_candidate(candidate)
                 && let Some(group) = alike.get_mut(&key)
             {
@@ -261,6 +269,9 @@ impl<'a> Fetch<'a> {
                 let [(_, only)] = matches[..] else {
                     return None;
                 };
+                if self.may_be_the_lost_one(only) {
+                    return None;
+                }
                 let may_be = |record| self.may_pair(record, only);
                 let wanted = records.nearest(&self.known[only], Pending::Itself, 2, may_be);
                 (wanted.len() == 1).then_some((record, only))

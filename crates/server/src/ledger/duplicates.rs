@@ -20,8 +20,13 @@
 //!   become the target's, and transactions listing it list the target
 //!   instead.
 //!
+//! - So do the pairs someone said are two purchases: what the duplicate isn't,
+//!   the target isn't either. Where the target has a question or an answer of
+//!   its own about a transaction, that one stands and the duplicate's goes.
+//!
 //! Stale candidate pairs are forgotten after a merge; see
-//! [`crate::canonical`].
+//! [`crate::canonical`]. Dismissing a pair and un-merging one are remembered,
+//! so no sync asks about it again; merging the two forgets it.
 
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::Actor;
@@ -132,38 +137,55 @@ fn merged_away(
 
 /// Deletes `duplicate`, merged into `target`, moving its candidacies to
 /// the target: its own candidates become the target's and transactions
-/// listing it list the target instead. Sets or clears the target's
-/// `PossibleDuplicate` flag to match its candidates, appending both to
+/// listing it list the target instead, apart from those the target is known
+/// not to be. The pairs it was kept apart in become the target's too, apart
+/// from those the target has a question about. Sets or clears the target's
+/// `PossibleDuplicate` flag to match its candidates, appending all to
 /// `changes`. Returns them with the transactions that listed the
-/// duplicate, each with whether it already listed the target.
+/// duplicate, each with whether it only loses it: it already listed the
+/// target, or isn't to.
 async fn delete_into(
     tx: &mut StoreTx,
     target: &TransactionRecord,
     duplicate: &TransactionRecord,
     mut changes: AuditChanges,
 ) -> Result<(AuditChanges, Vec<(TransactionId, bool)>), StoreError> {
-    let mut listers = Vec::new();
-    for lister in tx.listed_as_candidate(duplicate.id).await? {
-        if lister != target.id {
-            let listed_target = tx
-                .get_transaction(lister)
-                .await?
-                .duplicate_candidates
-                .contains(&target.id);
-            listers.push((lister, listed_target));
-        }
-    }
+    let answered = tx.kept_apart_from(target.id).await?;
+    let asking = tx.listed_as_candidate(target.id).await?;
+    let listers: Vec<(TransactionId, bool)> = tx
+        .listed_as_candidate(duplicate.id)
+        .await?
+        .into_iter()
+        .filter(|lister| *lister != target.id)
+        .map(|lister| {
+            let only_loses = asking.contains(&lister) || answered.contains(&lister);
+            (lister, only_loses)
+        })
+        .collect();
     let inherited: Vec<TransactionId> = duplicate
         .duplicate_candidates
         .iter()
         .copied()
-        .filter(|candidate| *candidate != target.id)
+        .filter(|candidate| *candidate != target.id && !answered.contains(candidate))
         .collect();
+    let mut kept_apart = tx.kept_apart_from(duplicate.id).await?;
+    kept_apart.retain(|other| {
+        *other != target.id
+            && !answered.contains(other)
+            && !asking.contains(other)
+            && !target.duplicate_candidates.contains(other)
+    });
     // Deleting it forgets every pair it was in.
     tx.delete_transaction(duplicate.id).await?;
     tx.add_duplicate_candidates(target.id, &inherited).await?;
-    for (lister, _) in &listers {
-        tx.add_duplicate_candidates(*lister, &[target.id]).await?;
+    for (lister, only_loses) in &listers {
+        if !only_loses {
+            tx.add_duplicate_candidates(*lister, &[target.id]).await?;
+        }
+    }
+    tx.keep_apart(target.id, &kept_apart).await?;
+    if let Some(others) = listed(&kept_apart) {
+        changes = changes.set("kept_apart_from", others);
     }
     let merged = tx.get_transaction(target.id).await?;
     if merged.duplicate_candidates != target.duplicate_candidates {
@@ -288,20 +310,21 @@ impl Ledger {
             changes,
         )
         .await?;
-        // A lister that already listed the target only lost the duplicate.
-        for (lister, listed_target) in listers {
-            let (action, changes) = if listed_target {
-                (
-                    "transaction.candidate_removed",
-                    AuditChanges::new().unset("duplicate_candidate", duplicate.id),
-                )
-            } else {
-                (
-                    "transaction.candidate_replaced",
-                    AuditChanges::new().change("duplicate_candidate", duplicate.id, target.id),
-                )
-            };
-            audit(&mut tx, now, actor, action, "transaction", lister, changes).await?;
+        for (lister, only_loses) in listers {
+            if only_loses {
+                drop_candidate(&mut tx, now, &actor.into(), lister, duplicate.id).await?;
+                continue;
+            }
+            audit(
+                &mut tx,
+                now,
+                actor,
+                "transaction.candidate_replaced",
+                "transaction",
+                lister,
+                AuditChanges::new().change("duplicate_candidate", duplicate.id, target.id),
+            )
+            .await?;
         }
         drop_stale_candidates(&mut tx, now, &actor.into(), target.id, &[]).await?;
         let record = tx.get_transaction(target.id).await?;
@@ -318,7 +341,7 @@ impl Ledger {
     /// the fields of its remaining records (a posted one before a pending
     /// one, then the one seen last); a single split follows a new amount.
     /// Later syncs keep them apart: a record stays on the transaction that
-    /// holds it. With `slot`, the idempotency key is completed with the
+    /// holds it, and the pair is remembered as two purchases. With `slot`, the idempotency key is completed with the
     /// response in the same transaction.
     ///
     /// # Errors
@@ -367,6 +390,7 @@ impl Ledger {
             })
             .await?;
         tx.attach_source(source, created.id).await?;
+        tx.keep_apart(current.id, &[created.id]).await?;
         let changes = AuditChanges::new()
             .unset("source", source)
             .set("unmerged_into", created.id);
@@ -420,7 +444,7 @@ impl Ledger {
     }
 
     /// Clears a transaction's `PossibleDuplicate` flag and forgets its
-    /// candidates; a candidate that lists it back forgets it too, its own
+    /// candidates, each remembered as another purchase; a candidate that lists it back forgets it too, its own
     /// flag clearing when no candidate is left. A transaction neither flagged
     /// nor listing candidates is returned as it is, and nothing is recorded.
     ///
@@ -443,6 +467,8 @@ impl Ledger {
         let mut changes = AuditChanges::new();
         if let Some(candidates) = listed(&current.duplicate_candidates) {
             tx.clear_duplicate_candidates(current.id).await?;
+            tx.keep_apart(current.id, &current.duplicate_candidates)
+                .await?;
             changes = changes.unset("duplicate_candidates", candidates);
         }
         if flagged {
