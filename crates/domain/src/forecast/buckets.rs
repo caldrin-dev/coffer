@@ -13,16 +13,17 @@
 //! A past month's spending and payments are read from the record of closed months
 //! ([`months`](super::months)), the same for every answer about it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
 
 use super::bills_paid::occurrences_paid;
 use super::free_money::{self, set_aside};
+use super::lines::not_counted;
 use super::reduction::{ItemAdjustment, is_stored_budget, reduce_with};
 use super::{
-    Blocker, Caution, ForecastError, ForecastInput, ForecastStatus, FreeMoney, ItemInput,
-    LineSource, MonthsRecord, count, forecast_with, money, months_after,
+    AccountInput, Blocker, Caution, ForecastError, ForecastInput, ForecastStatus, FreeMoney,
+    ItemInput, LineSource, MonthsRecord, count, forecast_with, money, months_after,
 };
 use crate::ids::PlannedItemId;
 use crate::money::{Currency, Money};
@@ -129,7 +130,7 @@ pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
     });
     goals.sort_by(|one, other| (&one.name, one.item).cmp(&(&other.name, other.item)));
 
-    let (status, blockers, cautions) = doubts(forecast, free_money, closed)?;
+    let (status, blockers, cautions) = doubts(forecast, &buckets, free_money, closed)?;
     Ok(Buckets {
         month,
         as_of,
@@ -302,10 +303,22 @@ fn emergency_funds(free_money: &FreeMoney) -> Vec<EmergencyFundBucket> {
         .collect()
 }
 
+/// Whether an account in `currency` that is closed now counted while it was open.
+fn once_counted(input: &ForecastInput, currency: Currency) -> bool {
+    input.accounts.iter().any(|account| {
+        let open = AccountInput {
+            closed: false,
+            ..account.clone()
+        };
+        account.closed && account.currency == currency && not_counted(&open).is_none()
+    })
+}
+
 /// How far to trust the month: what free money says of it, or for a past month the forecast on
 /// its last day by the same rules, without what is only about today or the emergency fund.
 fn doubts(
     input: &ForecastInput,
+    buckets: &[Bucket],
     free_money: Option<&FreeMoney>,
     closed: Option<&MonthsRecord>,
 ) -> Result<(ForecastStatus, Vec<Blocker>, Vec<Caution>), ForecastError> {
@@ -319,11 +332,22 @@ fn doubts(
         ..input.clone()
     };
     let forecast = forecast_with(&with_buckets_window, closed)?;
+    let planned: BTreeSet<Currency> = buckets.iter().map(|row| row.planned.currency).collect();
+    let mut blockers =
+        free_money::currency_blockers(forecast.blockers, input, planned.iter().copied());
+    if !current {
+        // What was spent on an account closed since still counts in a month that is over.
+        blockers.retain(|blocker| {
+            !matches!(blocker, Blocker::NoCountedAccountInCurrency { currency }
+                if once_counted(input, *currency))
+        });
+    }
     let any_number = forecast
         .totals
         .iter()
-        .any(|row| free_money::has_number(input, &forecast.blockers, row.currency));
-    let blockers = free_money::blockers_apart(forecast.blockers);
+        .map(|row| row.currency)
+        .chain(planned)
+        .any(|currency| free_money::has_number(&blockers, input, currency));
     let mut cautions = forecast.cautions;
     if !current {
         cautions.retain(|caution| {

@@ -2,7 +2,10 @@
 //! plan says against what happened. Pure and exact: amounts add up in `i128`, and any
 //! total that doesn't fit in `i64` refuses the answer.
 //!
-//! What `actual` holds, so that money is never silently absent:
+//! What `actual` holds, and where the report says what it doesn't. Three things it says
+//! nowhere: a deposit with no splits (the spending report's `uncategorized_inflows`,
+//! [`crate::spending`]), what is in a `transfer` category, and money with no splits on an
+//! invested or illiquid account or one that isn't the household's.
 //!
 //! - Money a flagged transaction would add to `actual`, a charge in an `expense`
 //!   category or a deposit in an `income` one, stays out of it when the provider removed
@@ -190,7 +193,7 @@ pub struct PlanReport {
     pub cautions: Vec<ReportCaution>,
 }
 
-/// Something in the reported months worth a look.
+/// Something in the reported period worth a look.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -198,7 +201,7 @@ pub enum ReportCaution {
     /// The legs of this transfer link between counted accounts in two currencies differ by
     /// more than the tolerance at the rate for the day they posted, such as for a slipped
     /// decimal point. The link still counts as moved money, so spending may be missing from
-    /// the rows above until a person checks it.
+    /// the report until a person checks it.
     TransferLinkRateMismatch {
         link: TransferLinkId,
         /// What left, negative.
@@ -382,6 +385,8 @@ pub fn plan_vs_actual(input: &PlanReportInput) -> Result<PlanReport, ForecastErr
         .copied()
         .filter(|&month| month <= today_month)
         .collect();
+    let in_reported =
+        |day: Date| CalendarMonth::of(day).is_ok_and(|month| reported.contains(&month));
     Ok(PlanReport {
         rows,
         goals: goal_rows(input, reported)?,
@@ -441,21 +446,22 @@ pub fn plan_vs_actual(input: &PlanReportInput) -> Result<PlanReport, ForecastErr
             .copied()
             .filter(|&month| month == today_month)
             .collect(),
-        cautions: rate_cautions(input, reported),
+        cautions: rate_cautions(
+            input
+                .cross_currency_links
+                .iter()
+                .filter(|link| in_reported(link.outflow_on) || in_reported(link.inflow_on)),
+            &input.rates,
+        ),
     })
 }
 
-/// The links of the reported months whose legs disagree at the day's rate, by link.
-fn rate_cautions(input: &PlanReportInput, reported: &[CalendarMonth]) -> Vec<ReportCaution> {
-    let in_reported =
-        |day: Date| CalendarMonth::of(day).is_ok_and(|month| reported.contains(&month));
-    let mut found = mismatches(
-        input
-            .cross_currency_links
-            .iter()
-            .filter(|link| in_reported(link.outflow_on) || in_reported(link.inflow_on)),
-        &input.rates,
-    );
+/// The links of `links` whose legs disagree at the day's rate, by link.
+pub(crate) fn rate_cautions<'a>(
+    links: impl IntoIterator<Item = &'a CrossCurrencyLink>,
+    rates: &RateBook,
+) -> Vec<ReportCaution> {
+    let mut found = mismatches(links, rates);
     found.sort_by_key(|found| found.link);
     found
         .into_iter()

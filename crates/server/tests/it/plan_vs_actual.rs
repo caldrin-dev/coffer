@@ -17,6 +17,8 @@ mod rollover;
 mod rule_numbers;
 mod same_answer;
 mod settled;
+mod spending;
+mod spending_agrees;
 mod transfer_links;
 mod versions;
 

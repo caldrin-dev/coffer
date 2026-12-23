@@ -26,14 +26,16 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   behind the cash forecast and plan versus actual (`forecast.rs` computes it; its
   `book.rs`, `lines.rs` and `cautions.rs` hold the running amounts, the line each
   account, item and goal gets, and what makes the answer provisional; `free_money.rs`
-  computes free money per currency from the same pieces, so the two can't disagree,
-  `bills_paid.rs` says what paid each bill of a month,
+  computes free money per currency from the same pieces, and `projection.rs` the cash
+  projection, day by day over 3 months with its low point and, in `projection/causes.rs`, what caused it, so the three can't disagree;
+  `bills_paid.rs` says what paid each occurrence of a bill,
   `months.rs` keeps the one record of closed months (spec R9c) that past buckets, long budgets and
   `plan_report/rollover.rs` read, with `months/pairing.rs` matching its payments once and
   `months/this_month.rs` keeping it in step with the forecast, and `buckets.rs` says what each
   bill, budget and goal planned, spent and has left in one month, from the same pieces again, with
   `buckets/period.rs` for a budget that repeats less often than monthly and `buckets/shares.rs`
-  for which budget of a category each purchase counts on, never two); `fx`, exchange rates held
+  for which budget of a category each purchase counts on, never two); `spending`,
+  the report of where money went over a period; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
   periods and the report). No I/O.
@@ -50,13 +52,15 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   or, past 25,000 rows, asks for a rebuild that runs in short transactions,
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
-  with the SQL fragments both share in `spending_sql.rs`.
+  with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
+  (`spending.rs`) uses too.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies, identity, sessions, agent tokens); `http` (router, request
   extractors, problem bodies, idempotency keys, `api/` JSON v1 and, in `api/mcp/`, its tools over
-  MCP at `/mcp` (`tools.rs`, one row per tool, each calling its operation's handler; `schema.rs`,
-  a tool's schemas read from the OpenAPI document), `health`,
+  MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
+  then by what they change `write.rs`, `categories.rs` and `plan.rs`, with what creates share in
+  `create.rs`; `schema.rs`, a tool's schemas read from the OpenAPI document), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,
   Activity, More: inline links on a wide screen, a bar fixed to the bottom of a phone's),
   whose `home.rs` is Home at `/`, read-only (net worth with its change this month and
@@ -88,10 +92,11 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `settlements` (one month of a planned item marked paid or skipped), the
   household forecast `settings`, `emergency_funds` (one currency's target set or removed by an
   admin, audited, and read only with the forecast's access), the `forecast` and its what-if,
-  `free_money` (the same read and input as the forecast, with its access), `buckets` (a month's,
-  from that input and, for budgets that repeat less often than monthly, the months of their
-  periods, all from the store's one read in `forecast/months.rs`), the
-  `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
+  the `spending` report (the forecast's access),
+  `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
+  input and access, `buckets` (a month's, from that input and access and, for budgets that repeat
+  less often than monthly, the months of their periods, all from the store's one read in
+  `forecast/months.rs`), the `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
   what the actor sees at `balances`, and hands it to the domain's report),
   `manual_rates` (exchange rates an admin enters: validated, audited and marked),
   transactions and their splits, `review_count` (how many wait for a review, in the accounts

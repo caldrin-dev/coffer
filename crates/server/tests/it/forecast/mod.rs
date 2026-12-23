@@ -16,6 +16,7 @@ mod budget_month;
 mod charges;
 mod free_money;
 mod goal_progress;
+mod projection;
 mod rule_numbers;
 pub(crate) mod settled;
 mod settlement_changes;

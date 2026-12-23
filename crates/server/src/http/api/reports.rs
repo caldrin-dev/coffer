@@ -22,13 +22,19 @@ use crate::ledger::plan_report::PlanReportQuery;
     description = "Per category and month, what the plan says against what happened. `planned` \
                    is the occurrences of today's active items falling in the month, not spread \
                    across months, at the amount, category and spending kind the item had that \
-                   month, on today's schedule. `actual` is posted splits on any account: positive for spending in an \
+                   month, on today's schedule. `actual` is posted splits on any of the \
+                   household's accounts: positive for spending in an \
                    `expense` category and for income in an `income` one, net of refunds, so it \
                    can be negative. `transfer` categories don't count. `difference` is `planned` \
                    minus `actual`, and `rolling_average` the mean of `actual` over the \
                    `average_months` calendar months ending at that month, zeros included.\n\n\
-                   Money that isn't in `actual` is still reported, at what its splits say, not the \
-                   transaction's revised amount. A charge, or a deposit in an \
+                   Most money that isn't in `actual` is reported beside it, at what its splits say, \
+                   not the transaction's revised amount. Not reported here: a deposit with no \
+                   splits, which may be income (`getSpending` has it in `uncategorized_inflows`), \
+                   what is in a `transfer` category, pending transactions, and money with no splits \
+                   on invested or illiquid accounts or on accounts that aren't the household's \
+                   (`listTransactions` has them). `not_the_households` is the net of categorized \
+                   money on those last ones, whatever its flags. A charge, or a deposit in an \
                    `income` category, whose provider removed it or revised it away from its \
                    splits stays out of `actual`, with the amount in `left_out`; a refund on such \
                    a transaction keeps counting. A possible duplicate stays in `actual`, with the \

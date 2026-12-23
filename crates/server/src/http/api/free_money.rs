@@ -37,7 +37,8 @@ use crate::http::problem::{CommonProblems, Problem};
                    are never added together or converted: each has its own row, sorted by \
                    currency. A blocker leaves a currency without a number (`free_money`, \
                    `emergency_fund_held` and `shortfall` are `null`): an account without a \
-                   balance blocks its own currency, and no account counting as cash blocks all \
+                   balance blocks its own currency, `no_counted_account_in_currency` blocks one \
+                   with no open account that counts as cash, and `no_counted_accounts` blocks all \
                    of them. `status` is `unavailable` when no currency has a number, \
                    `provisional` with any blocker or caution, and `firm` otherwise; the \
                    cautions are the forecast's, as `getForecast` describes them.\n\n\

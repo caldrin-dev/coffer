@@ -68,6 +68,12 @@ fn cautions() -> Vec<Caution> {
         transaction: TransactionId::new(),
         transaction_amount: usd(11_000),
     });
+    all.push(Caution::IncomeDueSoon {
+        item,
+        name: "Salary".to_owned(),
+        on: ON,
+        amount: usd(400_000),
+    });
     all
 }
 
@@ -197,6 +203,9 @@ fn blockers() -> Vec<Blocker> {
         Blocker::BalanceMissing {
             account: AccountId::new(),
             name: "Rainy day".to_owned(),
+        },
+        Blocker::NoCountedAccountInCurrency {
+            currency: Currency::parse("EUR").unwrap(),
         },
     ]
 }

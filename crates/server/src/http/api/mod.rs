@@ -17,10 +17,12 @@ mod me;
 mod members;
 pub mod openapi;
 mod plan_items;
+mod projection;
 mod provider_accounts;
 mod reports;
 mod router;
 mod rules;
+mod spending;
 mod transactions;
 mod transfer_links;
 
@@ -91,8 +93,10 @@ fn routes() -> ApiRouter {
         .op(routes!(forecast::what_if))
         .op(routes!(free_money::get))
         .op(routes!(buckets::get))
+        .op(routes!(projection::get))
         .op(routes!(reports::plan_vs_actual))
         .op(routes!(reports::net_worth))
+        .op(routes!(spending::get))
         .op(routes!(fx::coverage))
         .op(routes!(fx::rates))
         .op(routes!(fx::manual_rates))

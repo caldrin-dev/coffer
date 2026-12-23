@@ -1,5 +1,5 @@
-//! `POST /mcp`: the JSON API's reads and review actions as tools for an agent, over MCP's
-//! streamable HTTP.
+//! `POST /mcp`: the JSON API's reads and some of its changes as tools for an agent, over
+//! MCP's streamable HTTP.
 //!
 //! There is no second way in. A request is authenticated exactly as `/api/v1` is
 //! ([`ApiActor`], a bearer token and never the session cookie), and every tool calls the

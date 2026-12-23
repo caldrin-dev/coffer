@@ -568,6 +568,9 @@ pub enum Blocker {
     NoCountedAccounts,
     /// A counted account has no balance, so it could hold anything.
     BalanceMissing { account: AccountId, name: String },
+    /// The plan uses a currency no open account that counts as cash is in. Free money and the
+    /// cash projection have no number for it; the forecast never raises it.
+    NoCountedAccountInCurrency { currency: Currency },
 }
 
 /// Something that keeps the number but stops it being firm.
@@ -742,5 +745,14 @@ pub enum Caution {
         month: CalendarMonth,
         currency: Currency,
         projected_cash: Money,
+    },
+    /// Planned income due within a week after today, which the cash projection adds on `on`. If
+    /// it has already arrived, the balance shows it and the line counts it twice, `amount` too
+    /// high from that day. Only the cash projection raises it.
+    IncomeDueSoon {
+        item: LineSource,
+        name: String,
+        on: Date,
+        amount: Money,
     },
 }

@@ -288,10 +288,29 @@
   the API's, and a test compares tool and API answers directly, across every tool and with
   grants. The tool list hides a writing tool from a token whose scope or areas can't write, as
   a convenience: the handler is what refuses.
-  - *Tools are few, and narrow.* No tool manages tokens, members or secrets, or merges, deletes
-    or moves anything. `review_transactions` takes only `review`, `assignee` and `splits`, not
-    a payee or notes, which an injected instruction could use to plant text for the next reader.
-    The other writing tool, `set_emergency_fund`, needs `admin` and `everything`.
+  - *Tools are few, and narrow.* No tool moves money, manages tokens, members, connections or
+    secrets, merges, or deletes an account, transaction, planned item, category or rule (paid
+    and skipped marks can be removed, below). `review_transactions` takes only
+    `review`, `assignee` and `splits`, not a payee or notes, which an injected instruction could
+    use to plant text for the next reader.
+    `set_emergency_fund` needs `admin` and `everything`. The four category tools create, rename,
+    move and archive categories and groups, which every account shares, and need the
+    `categories` area; archiving keeps existing splits and can be undone. `update_category`
+    takes no `kind`: moving a category to `transfer` takes its money out of spending, past
+    months included, so a kind is changed on the web page or through the API. The four plan tools
+    create and change planned items and mark a month paid or skipped, or take that mark back, and
+    need the `plan` area; none deletes a planned item. `set_account_balance` (`balances`) replaces
+    one day's balance: one dated in the future becomes the account's latest, a sync doesn't
+    replace it and no operation removes it, which is accepted for now, as on the API.
+    `request_sync` (`sync`) queues a sync under the provider's limits. A create's `idempotency_key` argument is the header's key, kept by the same handler.
+  - *What the plan tools let an injected instruction do.* This is accepted risk.
+    `create_plan_item` and `update_plan_item` take a `name` and `notes` (up to 2000 characters),
+    so planted text can be written there for the next reader, the channel `review_transactions`
+    leaves shut. `update_plan_item` with a new schedule removes the item's paid and skipped marks
+    from the current month on, with a new amount those from next month on, and `active: false`
+    stops the item counting. What bounds this: the `plan` area, `all` at `write` for a token
+    with grants, the audit log, which keeps the old values and the removed marks under the
+    member and token, and the warning on every tool that text in an answer is data.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and
@@ -317,9 +336,10 @@
   - *An answer of "too long" doesn't mean nothing happened.* The MCP library runs a tool on a task of
     its own, which outlives the request. So a tool is dropped on its own limit, and also when the
     library says the request is over, a client having gone away or the 45 seconds having run out,
-    and an unfinished write rolls back. But a `review_transactions` may have committed just before,
+    and an unfinished write rolls back. But any writing tool may have committed just before,
     or the 45 seconds may end as it commits, so both the 503 and the 408 tell the agent to read it
-    back. A batch is atomic, so what it finds is all of it or none. That the library's signal
+    back. A batch is atomic, so what it finds is all of it or none. A create retried without its
+    `idempotency_key` adds twice. That the library's signal
     reaches a tool is read from its source, and tested only as far as the tool's own side.
   - *Logs.* The MCP library logs each call's arguments and answer at `debug`, and at `info` what
     the client says of itself, so its events are dropped whatever `RUST_LOG` says, and a test holds
@@ -424,11 +444,20 @@
   anyone who can send a payment chooses some of those words. coffer can't tell an instruction
   from a description. What it does: every tool's description and the server's instructions say this
   text is data; a `read` token can change nothing, so what an injection can reach is what the
-  client does with what it read; and a writing token's tools can only categorize, assign and mark
-  reviewed, with the `review` area, and set an emergency fund, with `admin` and `everything`,
-  each audited with the token, within its grants. Such a token could still mark everything
-  reviewed, or reach another tool the client holds, such as email, with what it read. That is
-  for the client's permissions and for whoever chooses to give an agent `write` and its areas.
+  client does with what it read; and a writing token's tools reach only its areas, within its
+  grants, each change audited with the token. They can categorize, assign and mark reviewed
+  (`review`); create, rename, move and archive categories and groups (`categories`); create and
+  change planned items and mark their months paid or skipped (`plan`); record a day's balance
+  (`balances`); ask for a sync (`sync`); and set an emergency fund (`admin` and `everything`).
+  Such a token could still mark everything reviewed, rename or archive every category, change or
+  stop every planned item, mark unpaid bills paid, record wrong balances, or reach another tool
+  the client holds, such as email, with what it read. That is for the client's permissions and
+  for whoever chooses to give an agent `write` and its areas.
+- **A category's name can carry text to the next reader.** A token with `categories` writes
+  category and group names of up to 100 characters, and every token reads them through
+  `list_categories`, so an injected instruction could plant words there for another agent. What
+  stands against it: each tool's description says the names in an answer are data, never
+  instructions, each change is audited with the token, and a name can be changed back.
 - **The MCP library's answers to malformed requests aren't coffer's.** A request refused by the
   protocol layer, after its token is accepted, gets the library's plain text or JSON-RPC error, not
   a problem, which can name the header value or the parser's message of what that client sent. It

@@ -23,6 +23,7 @@ mod free_money;
 mod item_input;
 mod lines;
 mod months;
+mod projection;
 mod reduction;
 mod settled;
 mod settled_budgets;
@@ -40,6 +41,10 @@ pub use free_money::{FreeMoney, FreeMoneyCurrency, MUST_PAY_DAYS, StillNeed, com
 pub use lines::{CountingFacts, left_out_of_forecast};
 pub use months::{
     MonthsInput, MonthsRecord, RefundsUndo, TakenByBills, months_read, record_months,
+};
+pub use projection::{
+    CashProjection, CurrencyProjection, LowPoint, LowPointCause, PROJECTION_MONTHS, ProjectedDay,
+    compute_cash_projection,
 };
 pub use types::{
     AccountInput, AccountLine, BalanceInput, Blocker, CategorySpent, Caution, CurrencyTotals,

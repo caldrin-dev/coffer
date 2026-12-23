@@ -167,6 +167,13 @@ The projection reuses the forecast engine. It needs the **low point and its date
 builder decides whether to add day-level resolution to the forecast's month buckets or compute
 the low point separately; either way it comes from the domain crate and is in the API.
 
+Its **reason** is what took the line down since its last peak: the largest outflows due since, and
+what goals set aside since, so a small income or a goal's daily step in between never hides the
+property tax. A later month's budgets come off on that month's first day, as this month's come off
+today, since when they are spent is unknown. A currency with no open account that counts as cash
+has no line, and no free money either: income in it would have nowhere to land, and a line rising
+from 0 would look firm.
+
 ### 4.6 Overspend and cover
 
 When a bucket's spent exceeds its planned amount this month:

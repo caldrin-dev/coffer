@@ -17,7 +17,7 @@ const REFUSAL: &str = "this action needs transactions access to every account";
 impl World {
     /// The household's day moved to 15 January 2027, with checking holding `minor_units` at the
     /// end of the 14th.
-    async fn on_january_15(&self, minor_units: i64) -> AccountId {
+    pub(super) async fn on_january_15(&self, minor_units: i64) -> AccountId {
         self.server
             .clock
             .set("2027-01-15T12:00:00Z".parse().unwrap());
@@ -26,6 +26,38 @@ impl World {
             .await;
         self.balance(checking, "2027-01-14", minor_units).await;
         checking
+    }
+
+    /// A read token without grants of bob's, who is a member and no admin.
+    pub(super) async fn member_token(&self) -> SecretToken {
+        let invite = self
+            .server
+            .identity
+            .create_invite(&self.alice, Role::Member, None)
+            .await
+            .unwrap();
+        let bob = Actor {
+            member: self
+                .server
+                .authenticator()
+                .enroll(&invite, "bob", "Bob")
+                .await,
+            role: Role::Member,
+            via: Via::Session,
+        };
+        self.server
+            .agent_tokens
+            .create(
+                &bob,
+                TokenName::parse("bobs").unwrap(),
+                Scope::Read,
+                None,
+                Vec::new(),
+                coffer_server::testkit::unlimited_areas(Scope::Read),
+            )
+            .await
+            .unwrap()
+            .1
     }
 
     /// Free money as `token` sees it.
@@ -146,34 +178,7 @@ async fn a_member_reads_it() {
     let world = world().await;
     world.on_january_15(1_000_000).await;
     world.emergency_fund(300_000).await;
-    let invite = world
-        .server
-        .identity
-        .create_invite(&world.alice, Role::Member, None)
-        .await
-        .unwrap();
-    let bob = Actor {
-        member: world
-            .server
-            .authenticator()
-            .enroll(&invite, "bob", "Bob")
-            .await,
-        role: Role::Member,
-        via: Via::Session,
-    };
-    let (_, token) = world
-        .server
-        .agent_tokens
-        .create(
-            &bob,
-            TokenName::parse("bobs").unwrap(),
-            Scope::Read,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Read),
-        )
-        .await
-        .unwrap();
+    let token = world.member_token().await;
 
     let (status, text) = world.free_money_as(&token).await;
 

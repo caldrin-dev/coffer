@@ -57,7 +57,7 @@ impl<'de, T: FromStr> Deserialize<'de> for Listed<T> {
 
 /// `none`, or a member id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Assignee(AssigneeFilter);
+pub(super) struct Assignee(pub(super) AssigneeFilter);
 
 impl<'de> Deserialize<'de> for Assignee {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

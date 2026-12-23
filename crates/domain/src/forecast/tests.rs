@@ -37,6 +37,8 @@ mod item_cautions;
 mod late_payments;
 mod newer_spending;
 mod paid_early;
+mod projection;
+mod projection_properties;
 mod properties;
 mod reduction;
 mod rule_filed_transfers;

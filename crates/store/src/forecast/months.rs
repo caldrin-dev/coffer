@@ -7,7 +7,9 @@ use super::{
     ForecastData, LooseEndsRow, SpentTransactionRow, loose_ends_from_row, read_forecast,
     spent_transaction_from_row,
 };
-use crate::spending_sql::{adds_to_category, left_out_of_category, splits_hold, uncategorized};
+use crate::spending_sql::{
+    adds_to_category, left_out_of_category, splits_hold, uncategorized, without_splits,
+};
 use crate::transfer_links::{
     after_moved, both_counted_when_posted, counted_when_posted, link_amount, link_legs,
     link_stands, moved_minor,

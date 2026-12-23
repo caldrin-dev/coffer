@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::Span;
 use jiff::civil::Date;
 
-use super::lines::still_needed;
+use super::lines::{not_counted, still_needed};
 use super::reduction::{self, ItemAdjustment};
 use super::{
     Blocker, Caution, ForecastError, ForecastInput, ForecastStatus, ItemInput, compute_forecast,
@@ -94,6 +94,7 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
         }
     }
 
+    let blockers = currency_blockers(forecast.blockers, input, rows.keys().copied());
     let in_forecast: BTreeSet<Currency> = forecast.totals.iter().map(|row| row.currency).collect();
     // With income off, the forecast raises nothing about income, so each of its cautions
     // speaks to free money too.
@@ -110,11 +111,10 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
             currency,
             &row,
             fund.minor_units,
-            has_number(input, &forecast.blockers, currency),
+            has_number(&blockers, input, currency),
         )?);
     }
 
-    let blockers = blockers_apart(forecast.blockers);
     let any_number = currencies.iter().any(|row| row.free_money.is_some());
     Ok(FreeMoney {
         as_of: today,
@@ -124,24 +124,6 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
         blockers,
         cautions,
     })
-}
-
-/// Whether `blockers`, a forecast's from `input`, leave `currency` a number of its own.
-pub(super) fn has_number(input: &ForecastInput, blockers: &[Blocker], currency: Currency) -> bool {
-    !blockers.iter().any(|blocker| match blocker {
-        Blocker::NoCountedAccounts => true,
-        Blocker::BalanceMissing { account, .. } => input
-            .accounts
-            .iter()
-            .any(|found| found.id == *account && found.currency == currency),
-        Blocker::MixedCurrencies { .. } => false,
-    })
-}
-
-/// A forecast's `blockers`, for an answer with a number per currency: having several is no blocker.
-pub(super) fn blockers_apart(mut blockers: Vec<Blocker>) -> Vec<Blocker> {
-    blockers.retain(|blocker| !matches!(blocker, Blocker::MixedCurrencies { .. }));
-    blockers
 }
 
 /// How far to trust an answer with a number per currency, `any_number` when one has its own.
@@ -177,6 +159,56 @@ pub(super) fn set_aside(item: &ItemInput, at: Date) -> i64 {
         PlanSchedule::Goal { .. }
         | PlanSchedule::Recurring { .. }
         | PlanSchedule::OneOff { .. } => 0,
+    }
+}
+
+/// The blockers of answers given per currency, free money's and the cash projection's, from the
+/// `forecast`'s: several currencies block nothing, and each one `in_use` with no open account that
+/// counts is blocked by itself, unless no currency has one, which the forecast already said.
+pub(super) fn currency_blockers(
+    forecast: Vec<Blocker>,
+    input: &ForecastInput,
+    in_use: impl Iterator<Item = Currency>,
+) -> Vec<Blocker> {
+    let mut blockers = forecast;
+    blockers.retain(|blocker| !matches!(blocker, Blocker::MixedCurrencies { .. }));
+    if blockers.contains(&Blocker::NoCountedAccounts) {
+        return blockers;
+    }
+    // A closed card's debt counts, but it is nowhere cash could be or arrive.
+    let held: BTreeSet<Currency> = input
+        .accounts
+        .iter()
+        .filter(|account| !account.closed && not_counted(account).is_none())
+        .map(|account| account.currency)
+        .collect();
+    blockers.extend(
+        in_use
+            .filter(|currency| !held.contains(currency))
+            .map(|currency| Blocker::NoCountedAccountInCurrency { currency }),
+    );
+    blockers
+}
+
+/// Whether `blockers`, from [`currency_blockers`], leave `currency` a number of its own.
+pub(super) fn has_number(blockers: &[Blocker], input: &ForecastInput, currency: Currency) -> bool {
+    !blockers
+        .iter()
+        .any(|blocker| blocks_currency(blocker, input, currency))
+}
+
+/// Whether `blocker` leaves `currency` without a number, here, in the cash projection and in the
+/// buckets: no counted account leaves every one, none in one currency only that one, and a missing
+/// balance only its account's.
+fn blocks_currency(blocker: &Blocker, input: &ForecastInput, currency: Currency) -> bool {
+    match blocker {
+        Blocker::NoCountedAccounts => true,
+        Blocker::BalanceMissing { account, .. } => input
+            .accounts
+            .iter()
+            .any(|found| found.id == *account && found.currency == currency),
+        Blocker::NoCountedAccountInCurrency { currency: found } => *found == currency,
+        Blocker::MixedCurrencies { .. } => false,
     }
 }
 

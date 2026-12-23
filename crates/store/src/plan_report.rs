@@ -17,8 +17,8 @@ use crate::forecast::{SpentTransactionRow, earliest_transaction, spent_transacti
 use crate::planned_items::read_all as read_planned_items;
 use crate::settlements;
 use crate::spending_sql::{
-    adds_to_category, count, counts_against_goal, left_out_of_category, spendable, splits_hold,
-    summed, the_households, uncategorized,
+    adds_to_category, count, counts_against_goal, left_out_of_category, not_the_households,
+    spendable, splits_hold, summed, the_households, uncategorized, without_splits,
 };
 use crate::transfer_links::{
     after_moved, both_counted_when_posted, counted_when_posted, link_amount, link_legs,
@@ -109,18 +109,16 @@ const REPORT_SPENT_TRANSACTIONS: &str = concat!(
      ORDER BY t.posted_on, t.id, s.category_id"
 );
 
-/// What [`REPORT_ACTUALS`] leaves out for being on an account that isn't the household's:
-/// posted splits in `expense` and `income` categories linked to no goal, by month. Flags
-/// are ignored, since it says what is left out, not what it meant.
+/// What [`REPORT_ACTUALS`] leaves out for being on an account that isn't the household's, by
+/// month: [`not_the_households`].
 const REPORT_NOT_HOUSEHOLD: &str = concat!(
     "SELECT substr(t.posted_on, 1, 7) AS month, t.currency AS currency, \
      SUM(s.minor_units) AS net_minor \
      FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
      JOIN transactions t ON t.id = s.transaction_id \
      JOIN accounts a ON a.id = t.account_id \
-     WHERE s.goal_id IS NULL AND t.pending = 0 AND t.posted_on >= ?1 AND t.posted_on < ?2 \
-     AND c.kind IN ('expense', 'income') AND NOT ",
-    the_households!(),
+     WHERE t.pending = 0 AND t.posted_on >= ?1 AND t.posted_on < ?2 AND ",
+    not_the_households!(),
     " GROUP BY month, t.currency ORDER BY month, t.currency"
 );
 
