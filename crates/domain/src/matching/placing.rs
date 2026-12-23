@@ -134,6 +134,12 @@ impl<'a> Fetch<'a> {
         one.own_form == Reported::Nothing && !self.taken.contains_key(&one.transaction)
     }
 
+    /// Whether someone said `record` is another purchase than `candidate`.
+    fn told_apart(&self, record: usize, candidate: usize) -> bool {
+        let apart = &self.records[record].apart;
+        apart.contains(&self.candidates[candidate].transaction)
+    }
+
     /// Whether `record`, which looks like `candidate`, may rather be a purchase someone said
     /// is another one, which lost its own and got none back yet.
     fn may_be_a_lost_one(&self, record: usize, candidate: usize) -> bool {
@@ -230,7 +236,9 @@ impl<'a> Fetch<'a> {
             if self.open(place)
                 && likeness.is_of_candidate(candidate)
                 && let Some(group) = alike.get_mut(&key)
-                && !(group.new.iter()).any(|&record| self.may_be_a_lost_one(record, place))
+                && !(group.new.iter()).any(|&record| {
+                    self.told_apart(record, place) || self.may_be_a_lost_one(record, place)
+                })
             {
                 group.open.push(place);
             }
@@ -254,6 +262,9 @@ impl<'a> Fetch<'a> {
     /// Whether M4 or M5 may pair a record with a candidate near it, of its amount or
     /// a hold it may have posted from.
     fn may_pair(&self, record: usize, place: usize) -> bool {
+        if self.told_apart(record, place) {
+            return false;
+        }
         let (candidate, known) = (&self.candidates[place], &self.known[place]);
         let bought = &self.bought[record];
         if known.amount == bought.amount {
@@ -335,7 +346,9 @@ impl<'a> Fetch<'a> {
             for &one in [record].iter().chain(holds) {
                 let bought = &self.bought[one];
                 for (apart, place) in
-                    open.nearest(bought, Pending::Others, MOST_CANDIDATES, |_| true)
+                    open.nearest(bought, Pending::Others, MOST_CANDIDATES, |place| {
+                        !self.told_apart(record, place)
+                    })
                 {
                     let transaction = self.candidates[place].transaction;
                     add(
@@ -352,7 +365,9 @@ impl<'a> Fetch<'a> {
             let bought = &self.bought[record];
             for (apart, place) in
                 form.candidates
-                    .nearest(bought, looked_for, MOST_CANDIDATES, |_| true)
+                    .nearest(bought, looked_for, MOST_CANDIDATES, |place| {
+                        !self.told_apart(record, place)
+                    })
             {
                 let transaction = self.candidates[place].transaction;
                 add(

@@ -1,0 +1,349 @@
+//! The held records of a provider account just bound (spec §8.4). Those that left a
+//! transaction when it was unbound come before any matching:
+//!
+//! 1. That transaction is in the account: they go back to it, whatever their words.
+//! 2. It is in another account and has no record: it moves here with everything entered on
+//!    it, and they go back to it. Matching then says whether the purchase is here already: if
+//!    so and a person touched only one of the two, that one takes the other's records; if
+//!    they touched both, both stay, flagged.
+//! 3. It is in another account and still has records: it stays, and they are placed as new.
+//!
+//! The others are placed as new, as on a first binding.
+
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashSet};
+
+use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
+use coffer_domain::ids::{AccountId, SourceRecordId, TransactionId};
+use coffer_domain::transactions::TransactionFlag;
+use coffer_store::{
+    AccountRecord, KeptApart, ProviderAccountRecord, SourceRecord, StoreTx, TransactionRecord,
+};
+use jiff::Timestamp;
+
+use super::kept_apart::look_again_without;
+use super::matching::{Repriced, Unplaced};
+use super::{Apply, ApplyReport, BINDING_MISMATCH, Record, latest_of_owner, sync_actor};
+use crate::canonical::{drop_candidate, posted_connections};
+use crate::ledger::duplicates::absorb;
+use crate::sync::SyncError;
+
+const OTHER_LEG_HERE: &str = "a transaction that would move to this account is linked with one \
+                              in it as a transfer: remove that link first";
+
+/// A transaction of another account that moves here, and the records that left it.
+pub(super) struct Moving {
+    pub(super) transaction: TransactionRecord,
+    records: Vec<SourceRecord>,
+}
+
+/// What moving transactions here changes in the account they were in.
+struct OldAccount {
+    /// Its answers before.
+    told: Vec<KeptApart>,
+    /// The transactions that asked about one that left.
+    asked: Vec<TransactionId>,
+}
+
+/// Runs the held records of a provider account just bound to `account` through the rules
+/// above and matching. `by` is who bound it: a move to another account is theirs, and the
+/// rest is audited as the sync's.
+///
+/// # Errors
+///
+/// [`SyncError::Invalid`] when `account` is not the provider account's
+/// binding or a posting date is out of range; [`SyncError::Conflict`] when a transaction
+/// would move to the account its transfer's other leg is in; storage failures.
+pub async fn apply_held(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    by: &AuditActor,
+    provider_account: ProviderAccountRecord,
+    account: AccountRecord,
+) -> Result<ApplyReport, SyncError> {
+    if provider_account.account != Some(account.id) {
+        return Err(SyncError::Invalid(BINDING_MISMATCH));
+    }
+    let held = tx.held_sources(provider_account.id).await?;
+    let vanishing = HashSet::new();
+    let mut apply = Apply::new(tx, now, &provider_account, &vanishing);
+    apply.told = apply.tx.kept_apart(account.id, &[]).await?;
+    let (new, repriced) = apply.rejoin_or_move(&account, held).await?;
+    let old = apply.move_here(&account, by, &new).await?;
+    apply.place_new(&account, new, repriced).await?;
+    let id = provider_account.id;
+    apply.tx.answers_follow(id, account.id).await?;
+    apply.flag_regroupable(&account).await?;
+    let report = apply.report;
+    for (old, OldAccount { told, asked }) in old {
+        let fed = ProviderAccountRecord {
+            account: Some(old),
+            ..provider_account.clone()
+        };
+        look_again_without(tx, now, &fed, (told, None), &asked).await?;
+    }
+    Ok(report)
+}
+
+/// The record that says what a transaction of these shows: a posted one first, then the
+/// latest.
+fn latest(records: &[SourceRecord]) -> Option<&SourceRecord> {
+    let latest = |one: &&SourceRecord| (!one.fields.pending, one.first_seen_at, one.id);
+    records.iter().max_by_key(latest)
+}
+
+impl Apply<'_> {
+    /// `source`, a new held record, says it replaces the one its provider calls `named`: if
+    /// that is held too, it left the same transaction, unless another record that is still
+    /// reported does already. Several naming one record are several purchases.
+    pub(super) async fn leave_as_named(
+        &mut self,
+        source: SourceRecordId,
+        named: &str,
+    ) -> Result<(), SyncError> {
+        let earlier = self.tx.find_source(self.connection, named).await?;
+        let Some(earlier) = earlier else {
+            return Ok(());
+        };
+        if earlier.provider_account != self.provider_account || earlier.id == source {
+            return Ok(());
+        }
+        let others = self.tx.left_with(earlier.id).await?;
+        if others.iter().all(|other| self.is_vanished(other)) {
+            self.tx.leave_as(earlier.id, source).await?;
+        }
+        Ok(())
+    }
+
+    /// Puts back each of `held` whose transaction is in the account. Returns the rest, with
+    /// the transactions to move here, and those that took another amount.
+    async fn rejoin_or_move(
+        &mut self,
+        account: &AccountRecord,
+        held: Vec<SourceRecord>,
+    ) -> Result<(Vec<Unplaced>, Vec<Repriced>), SyncError> {
+        let left = self.tx.left_transactions(self.provider_account).await?;
+        let mut by_transaction: BTreeMap<TransactionId, Vec<SourceRecord>> = BTreeMap::new();
+        // Read while every record is still held: a transaction someone said is another
+        // purchase may be waiting for its own, and must not be taken for this one.
+        let apart = self.tx.told_apart_from_held(self.provider_account).await?;
+        let apart_from = |source: &SourceRecord| apart.get(&source.id).cloned().unwrap_or_default();
+        let as_new = |source: SourceRecord| Unplaced {
+            apart: apart_from(&source),
+            held: Some(source.id),
+            moving: None,
+            record: Record::from_held(source),
+        };
+        let mut new = Vec::new();
+        for source in held {
+            match left.get(&source.id) {
+                Some(transaction) => by_transaction.entry(*transaction).or_default().push(source),
+                None => new.push(as_new(source)),
+            }
+        }
+        let shown = self.tx.shown_when_left(self.provider_account).await?;
+        let mut repriced = Vec::new();
+        for (transaction, records) in by_transaction {
+            let transaction = self.tx.get_transaction(transaction).await?;
+            if transaction.account == account.id {
+                let posted = posted_connections(&transaction.sources, &[]);
+                if !posted.contains(&self.connection) {
+                    repriced.extend(self.rejoin(&transaction, &records, &shown).await?);
+                    self.report.rejoined += 1;
+                    continue;
+                }
+            } else if transaction.sources.is_empty()
+                && let Some(says) = latest(&records)
+            {
+                if let Some(link) = &transaction.transfer_link {
+                    let other = self.tx.get_transaction(link.other).await?;
+                    if other.account == account.id {
+                        return Err(SyncError::Conflict(OTHER_LEG_HERE));
+                    }
+                }
+                new.push(Unplaced {
+                    record: Record::from_held(says.clone()),
+                    held: Some(says.id),
+                    apart: records.iter().flat_map(apart_from).collect(),
+                    moving: Some(Box::new(Moving {
+                        transaction,
+                        records,
+                    })),
+                });
+                continue;
+            }
+            for source in records {
+                self.tx.forget_answers_merged_since(source.id).await?;
+                new.push(as_new(source));
+            }
+        }
+        Ok((new, repriced))
+    }
+
+    /// Puts `records` back in `current`, which they left. It shows what those in `shown` say
+    /// where their connection owns the imported fields, as if they had never left. Returns it
+    /// if that is another amount.
+    async fn rejoin(
+        &mut self,
+        current: &TransactionRecord,
+        records: &[SourceRecord],
+        shown: &HashSet<SourceRecordId>,
+    ) -> Result<Option<Repriced>, SyncError> {
+        for source in records {
+            self.tx.attach_source(source.id, current.id).await?;
+        }
+        if current.sources.is_empty() {
+            self.tx.answers_are_about_records(current.id).await?;
+        }
+        let ids: Vec<String> = records.iter().map(|one| one.id.to_string()).collect();
+        let mut changes = AuditChanges::new()
+            .set("source", ids.join(","))
+            .set("provider_account", self.provider_account);
+        let of_shown = records.iter().filter(|one| shown.contains(&one.id));
+        let of_shown: Vec<SourceRecord> = of_shown.cloned().collect();
+        let mut repriced = None;
+        if let Some(says) = latest(&of_shown) {
+            let sources = self.tx.sources_of(current.id).await?;
+            if self.owns_imported_fields(&sources).await? {
+                changes = self
+                    .imported_changes(current, &says.fields, changes)
+                    .await?;
+                if current.amount_minor != says.fields.amount_minor {
+                    let record = Record::from_held(says.clone());
+                    repriced = Some(Repriced::new(current.id, &record));
+                }
+            }
+        }
+        if current.flags.contains(&TransactionFlag::SourceRemoved) {
+            self.tx
+                .set_flag(current.id, TransactionFlag::SourceRemoved, false)
+                .await?;
+            changes = changes.change("source_removed", true, false);
+        }
+        self.audit("transaction.attach_source", current.id, changes)
+            .await?;
+        self.report.attached += u32::try_from(records.len()).unwrap_or(u32::MAX);
+        self.touched.insert(current.id);
+        self.drop_stale_candidates(current.id).await?;
+        Ok(repriced)
+    }
+
+    /// Moves here each transaction among `new` that comes from another account, with its
+    /// records back. Its answers come too, those about a transaction that stays behind
+    /// waiting unchanged, and the questions between two accounts are dropped.
+    async fn move_here(
+        &mut self,
+        account: &AccountRecord,
+        by: &AuditActor,
+        new: &[Unplaced],
+    ) -> Result<BTreeMap<AccountId, OldAccount>, SyncError> {
+        let mut old: BTreeMap<AccountId, OldAccount> = BTreeMap::new();
+        let moving: Vec<&Moving> = new.iter().filter_map(|one| one.moving.as_deref()).collect();
+        if moving.is_empty() {
+            return Ok(old);
+        }
+        let shown = self.tx.shown_when_left(self.provider_account).await?;
+        for one in &moving {
+            let from = one.transaction.account;
+            if let Entry::Vacant(place) = old.entry(from) {
+                let told = self.tx.kept_apart(from, &[]).await?;
+                place.insert(OldAccount {
+                    told,
+                    asked: Vec::new(),
+                });
+            }
+        }
+        for one in &moving {
+            let id = one.transaction.id;
+            self.tx.move_transaction(id, account.id, self.now).await?;
+            let changes =
+                AuditChanges::new().change("account", one.transaction.account, account.id);
+            self.audit_by(by, "transaction.move", id, changes).await?;
+            self.report.moved += 1;
+        }
+        // Once all are here, so that a question between two of them stays.
+        for one in &moving {
+            let id = one.transaction.id;
+            let asked_by = self.tx.listed_as_candidate(id).await?;
+            let asks = one.transaction.duplicate_candidates.iter();
+            let pairs = asks.map(|other| (id, *other));
+            for (asking, other) in pairs.chain(asked_by.into_iter().map(|asking| (asking, id))) {
+                let away = if asking == id { other } else { asking };
+                if self.tx.get_transaction(away).await?.account == account.id {
+                    continue;
+                }
+                drop_candidate(self.tx, self.now, by, asking, other).await?;
+                if let Some(old) = old.get_mut(&one.transaction.account) {
+                    old.asked.push(away);
+                }
+            }
+        }
+        for one in &moving {
+            let current = self.tx.get_transaction(one.transaction.id).await?;
+            // Another amount needs no look of its own: its record is placed next.
+            self.rejoin(&current, &one.records, &shown).await?;
+        }
+        let id = self.provider_account;
+        self.tx.answers_follow(id, account.id).await?;
+        Ok(old)
+    }
+
+    /// `moved` came here, and matching says `found`, here already, is the same purchase. The
+    /// one a person did nothing with goes into the other; flagged when they touched both.
+    /// Returns the transaction the moved records are in, and the one that is gone, if any.
+    pub(super) async fn settle(
+        &mut self,
+        moved: TransactionId,
+        found: TransactionId,
+    ) -> Result<(TransactionId, Option<TransactionId>), SyncError> {
+        let moved = self.tx.get_transaction(moved).await?;
+        let found = self.tx.get_transaction(found).await?;
+        let (kept, gone) = if found.user_state().is_empty() {
+            (moved, found)
+        } else if moved.user_state().is_empty() {
+            (found, moved)
+        } else {
+            self.flag_apart(moved.id, [found.id].into_iter()).await?;
+            return Ok((moved.id, None));
+        };
+        let sources: Vec<String> = gone.sources.iter().map(|one| one.id.to_string()).collect();
+        let mut changes = AuditChanges::new()
+            .set("merged", gone.id)
+            .set("sources", sources.join(","));
+        let all: Vec<SourceRecord> = kept.sources.iter().chain(&gone.sources).cloned().collect();
+        let live = self.live_sources(&all).await?;
+        if let Some(says) = latest_of_owner(&live) {
+            changes = self.imported_changes(&kept, &says.fields, changes).await?;
+        }
+        if kept.flags.contains(&TransactionFlag::SourceRemoved) && !gone.sources.is_empty() {
+            self.tx
+                .set_flag(kept.id, TransactionFlag::SourceRemoved, false)
+                .await?;
+            changes = changes.change("source_removed", true, false);
+        }
+        let asking = self.tx.listed_as_candidate(gone.id).await?;
+        absorb(self.tx, self.now, &sync_actor(), &kept, &gone, changes).await?;
+        self.touched.extend(asking);
+        self.touched.remove(&gone.id);
+        self.touched.insert(kept.id);
+        Ok((kept.id, Some(gone.id)))
+    }
+
+    async fn audit_by(
+        &mut self,
+        by: &AuditActor,
+        action: &str,
+        transaction: TransactionId,
+        changes: AuditChanges,
+    ) -> Result<(), SyncError> {
+        let entry = AuditEntry {
+            actor: by.clone(),
+            action: action.to_owned(),
+            entity_type: "transaction".to_owned(),
+            entity_id: transaction.to_string(),
+            changes,
+        };
+        self.tx.append_audit(self.now, &entry).await?;
+        Ok(())
+    }
+}

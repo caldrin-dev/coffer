@@ -284,7 +284,7 @@ impl Apply<'_> {
 
     /// Flags `transaction` with the first of `others` it has room for, apart from
     /// those one of the two already lists.
-    async fn flag_apart(
+    pub(super) async fn flag_apart(
         &mut self,
         transaction: TransactionId,
         others: impl Iterator<Item = TransactionId>,

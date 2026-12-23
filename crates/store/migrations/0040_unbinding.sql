@@ -10,6 +10,23 @@ ALTER TABLE transaction_sources
 CREATE INDEX transaction_sources_left_transaction_id
     ON transaction_sources (left_transaction_id);
 
+-- Whether that transaction showed what this record says when it left, or the record has
+-- changed since: put back, it is what the transaction shows if its provider owns the fields.
+ALTER TABLE transaction_sources
+    ADD COLUMN left_shown INTEGER NOT NULL DEFAULT 0
+        CHECK (left_shown = 0 OR (left_shown = 1 AND transaction_id IS NULL));
+
+-- The transactions a provider took back its held record of: nothing points at them any more,
+-- and the next binding counts those that got no record back.
+CREATE TABLE transactions_left_behind (
+    provider_account_ref TEXT NOT NULL REFERENCES provider_accounts (id),
+    transaction_id       TEXT NOT NULL REFERENCES transactions (id) ON DELETE CASCADE,
+    PRIMARY KEY (provider_account_ref, transaction_id)
+) STRICT;
+
+CREATE INDEX transactions_left_behind_transaction_id
+    ON transactions_left_behind (transaction_id);
+
 -- The provider account that reported a balance, so that unbinding it takes back its own and
 -- no other's.
 ALTER TABLE balance_snapshots

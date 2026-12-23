@@ -14,6 +14,7 @@ mod floods;
 mod kept_apart;
 mod ownership;
 mod pending;
+mod rebinding;
 mod regrouping;
 mod reimport;
 mod sequences;

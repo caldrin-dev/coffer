@@ -26,7 +26,7 @@
 //! (see `coffer_store`'s `kept_apart`). When a merge or an un-merge ends one,
 //! what it kept from being asked is looked at again there and then.
 
-use coffer_domain::audit::AuditChanges;
+use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{SourceRecordId, TransactionId};
 use coffer_domain::policy::{AccountLevel, authorize_account};
@@ -219,6 +219,47 @@ async fn delete_into(
     Ok((changes, listers))
 }
 
+/// Merges `duplicate`, as it is now, into `target` for `by`: see [`Ledger::merge`], which
+/// checks first that they may be merged, and what the target then shows. `changes` is what
+/// is known of the target's. The caller looks again at what ends with it.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(crate) async fn absorb(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    by: &AuditActor,
+    target: &TransactionRecord,
+    duplicate: &TransactionRecord,
+    changes: AuditChanges,
+) -> Result<(), LedgerError> {
+    let entry = |action: &str, id: TransactionId, changes: AuditChanges| AuditEntry {
+        actor: by.clone(),
+        action: action.to_owned(),
+        entity_type: "transaction".to_owned(),
+        entity_id: id.to_string(),
+        changes,
+    };
+    let discarded = merged_away(duplicate, target.id)?;
+    let (changes, listers) = delete_into(tx, target, duplicate, changes).await?;
+    tx.append_audit(now, &entry("transaction.merged", duplicate.id, discarded))
+        .await?;
+    tx.append_audit(now, &entry("transaction.merge", target.id, changes))
+        .await?;
+    for (lister, only_loses) in listers {
+        if only_loses {
+            drop_candidate(tx, now, by, lister, duplicate.id).await?;
+            continue;
+        }
+        let replaced = AuditChanges::new().change("duplicate_candidate", duplicate.id, target.id);
+        let replaced = entry("transaction.candidate_replaced", lister, replaced);
+        tx.append_audit(now, &replaced).await?;
+    }
+    drop_stale_candidates(tx, now, by, target.id, &[]).await?;
+    Ok(())
+}
+
 impl Ledger {
     /// Merges `duplicate` into `target`: the duplicate's source records
     /// move to the target and the duplicate is deleted (see the module
@@ -272,7 +313,6 @@ impl Ledger {
                 MERGE_CONFLICT,
             ));
         }
-        let discarded = merged_away(&duplicate, target.id)?;
         if let Some(side) = &duplicate.transfer_link {
             discard_in_merge(&mut tx, now, actor, &access, side, target.id).await?;
         }
@@ -300,39 +340,7 @@ impl Ledger {
         }
 
         let told = tx.kept_apart(target.account, &[]).await?;
-        let (changes, listers) = delete_into(&mut tx, &target, &duplicate, changes).await?;
-
-        audit(
-            &mut tx,
-            now,
-            actor,
-            "transaction.merged",
-            "transaction",
-            duplicate.id,
-            discarded,
-        )
-        .await?;
-        audit(
-            &mut tx,
-            now,
-            actor,
-            "transaction.merge",
-            "transaction",
-            target.id,
-            changes,
-        )
-        .await?;
-        for (lister, only_loses) in listers {
-            if only_loses {
-                drop_candidate(&mut tx, now, &actor.into(), lister, duplicate.id).await?;
-                continue;
-            }
-            let replaced =
-                AuditChanges::new().change("duplicate_candidate", duplicate.id, target.id);
-            let action = "transaction.candidate_replaced";
-            audit(&mut tx, now, actor, action, "transaction", lister, replaced).await?;
-        }
-        drop_stale_candidates(&mut tx, now, &actor.into(), target.id, &[]).await?;
+        absorb(&mut tx, now, &actor.into(), &target, &duplicate, changes).await?;
         // Either side's record names the account; a side someone wrote on may have none left.
         let held = duplicate.sources.first().or(target.sources.first());
         if let Some(source) = held {

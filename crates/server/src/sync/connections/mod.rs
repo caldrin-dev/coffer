@@ -222,6 +222,21 @@ pub struct LinkedAccountView {
     pub provider_account: ProviderAccountView,
 }
 
+/// A provider account just bound, and what its held records found of a binding undone before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct BoundView {
+    #[serde(flatten)]
+    pub provider_account: ProviderAccountView,
+    /// Transactions of the account that got back the records that had left them.
+    pub rejoined: u32,
+    /// Transactions moved here from the account it was bound to before, with everything
+    /// entered on them.
+    pub moved: u32,
+    /// Transactions kept when it was unbound whose record the provider took back since. They
+    /// stay where they are, flagged `source_removed`, and may show a purchase twice.
+    pub left_behind: u32,
+}
+
 /// Whether an actor holding `access` may see `provider_account`: a bound
 /// one follows its account (visible at any level); an unbound one could be
 /// bound to any account, so only an actor seeing every account's

@@ -408,8 +408,8 @@ impl StoreTx {
         transaction: TransactionId,
     ) -> Result<(), StoreError> {
         let result = sqlx::query(
-            "UPDATE transaction_sources SET transaction_id = ?, left_transaction_id = NULL \
-             WHERE id = ?",
+            "UPDATE transaction_sources SET transaction_id = ?, left_transaction_id = NULL, \
+             left_shown = 0 WHERE id = ?",
         )
         .bind(transaction.to_string())
         .bind(id.to_string())
@@ -419,12 +419,22 @@ impl StoreTx {
         expect_one(result.rows_affected())
     }
 
-    /// Delete a source record, detaching it from its transaction.
+    /// Delete a source record, detaching it from its transaction. One that was held leaves
+    /// the transaction it was in behind (see [`StoreTx::left_behind`]).
     ///
     /// # Errors
     ///
     /// `NotFound` if the record does not exist.
     pub async fn delete_source(&mut self, id: SourceRecordId) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT OR IGNORE INTO transactions_left_behind (provider_account_ref, transaction_id) \
+             SELECT provider_account_ref, left_transaction_id FROM transaction_sources \
+             WHERE id = ? AND left_transaction_id IS NOT NULL",
+        )
+        .bind(id.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         let result = sqlx::query("DELETE FROM transaction_sources WHERE id = ?")
             .bind(id.to_string())
             .execute(&mut *self.tx)

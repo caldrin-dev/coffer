@@ -262,7 +262,7 @@ async fn binding_a_dismissed_account_ends_the_dismissal() {
         .await
         .unwrap();
 
-    assert!(bound.dismissed_at.is_none());
+    assert!(bound.provider_account.dismissed_at.is_none());
     assert!(
         world
             .provider_account("acct-1")

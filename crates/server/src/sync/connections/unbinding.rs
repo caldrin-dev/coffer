@@ -81,11 +81,10 @@ impl Plan {
         account: AccountId,
     ) -> Result<Self, SyncError> {
         let told = tx.kept_apart(account, &[]).await?;
-        let answered: HashSet<TransactionId> = told
-            .iter()
-            .filter(|side| side.stands)
-            .map(|side| side.transaction)
-            .collect();
+        let answered = told.iter().filter(|side| side.stands);
+        let mut needed: HashSet<TransactionId> = answered.map(|side| side.transaction).collect();
+        // One that another provider account's held record left is where that goes back to.
+        needed.extend(tx.awaited_by_others(fed.id).await?);
         let days = tx.reported_days(fed.id, account).await?;
         let all = tx.transactions_fed_by(fed.id).await?;
         let mut plan = Self {
@@ -104,7 +103,7 @@ impl Plan {
                 plan.left_to_another.push(transaction);
             } else if own == 1
                 && transaction.user_state().is_empty()
-                && !answered.contains(&transaction.id)
+                && !needed.contains(&transaction.id)
             {
                 plan.deleted.push(transaction);
             } else {

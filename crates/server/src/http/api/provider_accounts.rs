@@ -137,12 +137,11 @@ pub(super) async fn bind(
     TypedPath(path): TypedPath<ProviderAccountPath>,
     TypedJson(body): TypedJson<BindRequest>,
 ) -> Result<Json<ProviderAccountView>, Problem> {
-    Ok(Json(
-        state
-            .sync
-            .bind(&actor, path.provider_account_id, body.account)
-            .await?,
-    ))
+    let bound = state
+        .sync
+        .bind(&actor, path.provider_account_id, body.account)
+        .await?;
+    Ok(Json(bound.provider_account))
 }
 
 /// Creates an account for a provider account and binds it.

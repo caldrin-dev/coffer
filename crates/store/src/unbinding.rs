@@ -2,7 +2,7 @@
 //! again, each remembering the transaction it left, and that transaction gone where nobody
 //! needs it. Its balances go back in [`crate::kept_balances`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use coffer_domain::ids::{ProviderAccountId, SourceRecordId, TransactionId};
 use sqlx::{QueryBuilder, Sqlite};
@@ -92,8 +92,13 @@ impl StoreTx {
         .await
         .map_err(StoreError::from_sqlx)?;
         sqlx::query(
-            "UPDATE transaction_sources \
-             SET left_transaction_id = transaction_id, transaction_id = NULL \
+            "UPDATE transaction_sources AS s \
+             SET left_transaction_id = transaction_id, transaction_id = NULL, \
+                 left_shown = EXISTS (SELECT 1 FROM transactions t \
+                     WHERE t.id = s.transaction_id AND t.posted_on = s.posted_on \
+                     AND t.transacted_on IS s.transacted_on AND t.pending = s.pending \
+                     AND t.amount_minor = s.amount_minor AND t.raw_description = s.description \
+                     AND t.imported_payee IS s.payee AND t.memo IS s.memo) \
              WHERE provider_account_ref = ? AND transaction_id IS NOT NULL",
         )
         .bind(id.to_string())
@@ -145,7 +150,7 @@ impl StoreTx {
                 return Err(StoreError::NotFound);
             }
         }
-        let gone: std::collections::HashSet<_> = ids.iter().copied().collect();
+        let gone: HashSet<_> = ids.iter().copied().collect();
         listing.retain(|(transaction, _)| !gone.contains(transaction));
         Ok(listing)
     }

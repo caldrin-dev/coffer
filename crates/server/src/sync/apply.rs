@@ -34,8 +34,8 @@ use jiff::civil::Date;
 
 pub(crate) use self::kept_apart::look_again;
 pub(super) use self::kept_apart::{look_again_without, stop_waiting_for};
-use self::matching::Unplaced;
 use self::regrouping::Changed;
+pub use self::rejoining::apply_held;
 use super::SyncError;
 use super::dating::{RecordDating, may_precede_window};
 use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
@@ -43,6 +43,7 @@ use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candida
 mod kept_apart;
 mod matching;
 mod regrouping;
+mod rejoining;
 
 /// The reason every sync change is attributed to.
 pub const SYNC_REASON: &str = "system:sync";
@@ -157,6 +158,10 @@ pub struct ApplyReport {
     /// provider id, an amount that is not a decimal text, or a record the
     /// caller could not use).
     pub skipped: u32,
+    /// Transactions that got back the records that had left them.
+    pub rejoined: u32,
+    /// Transactions that came from another account, with the records that had left them.
+    pub moved: u32,
 }
 
 impl ApplyReport {
@@ -170,6 +175,8 @@ impl ApplyReport {
         self.source_removed += other.source_removed;
         self.held += other.held;
         self.skipped += other.skipped;
+        self.rejoined += other.rejoined;
+        self.moved += other.moved;
     }
 }
 
@@ -441,37 +448,6 @@ pub(super) async fn apply_account_batch_beside(
     Ok(apply.report)
 }
 
-/// Runs the held records of a provider account just bound to `account`
-/// through matching.
-///
-/// # Errors
-///
-/// [`SyncError::Invalid`] when `account` is not the provider account's
-/// binding or a posting date is out of range; storage failures.
-pub async fn apply_held(
-    tx: &mut StoreTx,
-    now: Timestamp,
-    provider_account: ProviderAccountRecord,
-    account: AccountRecord,
-) -> Result<ApplyReport, SyncError> {
-    if provider_account.account != Some(account.id) {
-        return Err(SyncError::Invalid(BINDING_MISMATCH));
-    }
-    let held = tx.held_sources(provider_account.id).await?;
-    let vanishing = HashSet::new();
-    let mut apply = Apply::new(tx, now, &provider_account, &vanishing);
-    apply.told = apply.tx.kept_apart(account.id, &[]).await?;
-    let held = held.into_iter().map(|source| Unplaced {
-        held: Some(source.id),
-        record: Record::from_held(source),
-    });
-    apply
-        .place_new(&account, held.collect(), Vec::new())
-        .await?;
-    apply.flag_regroupable(&account).await?;
-    Ok(apply.report)
-}
-
 /// The connection owning the imported fields of a transaction with these
 /// live sources (spec §8.4): that of the earliest posted record, or without
 /// one, of the earliest record. Earliest is by first sighting, the record id
@@ -494,6 +470,13 @@ pub(super) fn handed_over<'s>(
     if owner_of(&before) == Some(owner) {
         return None;
     }
+    latest_of_owner(live)
+}
+
+/// Of these `live` sources, the latest of the connection that owns the imported fields, a
+/// posted one first.
+fn latest_of_owner<'s>(live: &[&'s SourceRecord]) -> Option<&'s SourceRecord> {
+    let owner = owner_of(live)?;
     let its = live.iter().filter(|source| source.connection == owner);
     its.min_by_key(|source| {
         (
@@ -611,8 +594,14 @@ impl Apply<'_> {
             self.tx
                 .update_source(existing.id, record.update(self.now))
                 .await?;
+            if existing.fields != record.fields {
+                self.tx.show_when_back(existing.id).await?;
+            }
         } else {
-            self.insert_source(&record, None).await?;
+            let source = self.insert_source(&record, None).await?;
+            if let Some(named) = record.replaces.as_deref() {
+                self.leave_as_named(source, named).await?;
+            }
             self.report.held += 1;
         }
         Ok(())

@@ -85,6 +85,9 @@ pub struct Incoming {
     pub pending: bool,
     /// The earlier record the provider says this one replaces.
     pub replaces: Option<Replaced>,
+    /// The transactions someone said are another purchase than this record, which it neither
+    /// joins nor is flagged with. Only a record held since it left a transaction has any.
+    pub apart: Vec<TransactionId>,
 }
 
 /// Where the record that another one replaces is.

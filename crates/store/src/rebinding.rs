@@ -1,0 +1,307 @@
+//! Binding a provider account again after it was unbound (spec §8.4): its held records find the
+//! transactions they left, which may move to another account, with what someone said of them.
+
+use std::collections::{HashMap, HashSet};
+
+use coffer_domain::ids::{AccountId, ProviderAccountId, SourceRecordId, TransactionId};
+use jiff::Timestamp;
+
+use crate::convert::parsed;
+use crate::members::expect_one;
+use crate::{StoreError, StoreTx};
+
+impl StoreTx {
+    /// The held records of `provider_account` that say what the transaction they left shows,
+    /// or that have changed since: put back, they are what it shows.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn shown_when_left(
+        &mut self,
+        provider_account: ProviderAccountId,
+    ) -> Result<HashSet<SourceRecordId>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT id FROM transaction_sources WHERE provider_account_ref = ? AND left_shown = 1",
+        )
+        .bind(provider_account.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| parsed(row, "id")).collect()
+    }
+
+    /// The held record `source` is what the transaction it left shows once it is back: of
+    /// those of its provider account that left it, it changed last.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn show_when_back(&mut self, source: SourceRecordId) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE transaction_sources SET left_shown = (id = ?1) \
+             WHERE (provider_account_ref, left_transaction_id) = \
+                 (SELECT provider_account_ref, left_transaction_id \
+                  FROM transaction_sources WHERE id = ?1)",
+        )
+        .bind(source.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        Ok(())
+    }
+
+    /// The other held records of `source`'s provider account that left the transaction it
+    /// left. None if it left none.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn left_with(
+        &mut self,
+        source: SourceRecordId,
+    ) -> Result<Vec<SourceRecordId>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT other.id AS id FROM transaction_sources own JOIN transaction_sources other \
+             ON other.left_transaction_id = own.left_transaction_id \
+             AND other.provider_account_ref = own.provider_account_ref AND other.id <> own.id \
+             WHERE own.id = ?",
+        )
+        .bind(source.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| parsed(row, "id")).collect()
+    }
+
+    /// The held record `replacement` left the transaction `source` left, if any, and is what
+    /// that shows once it is back: their provider names the one as the other's earlier form.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn leave_as(
+        &mut self,
+        source: SourceRecordId,
+        replacement: SourceRecordId,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE transaction_sources SET left_transaction_id = \
+             (SELECT left_transaction_id FROM transaction_sources WHERE id = ?) \
+             WHERE id = ? AND transaction_id IS NULL",
+        )
+        .bind(source.to_string())
+        .bind(replacement.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        self.show_when_back(replacement).await
+    }
+
+    /// The transactions that a held record of another provider account than
+    /// `provider_account` left.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn awaited_by_others(
+        &mut self,
+        provider_account: ProviderAccountId,
+    ) -> Result<HashSet<TransactionId>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT left_transaction_id FROM transaction_sources \
+             WHERE left_transaction_id IS NOT NULL AND provider_account_ref <> ?",
+        )
+        .bind(provider_account.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter()
+            .map(|row| parsed(row, "left_transaction_id"))
+            .collect()
+    }
+
+    /// How many transactions lost the held record of `provider_account` that left them, taken
+    /// back by the provider, and have no record nor any that left them. Those that got one
+    /// back are forgotten.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn left_behind(
+        &mut self,
+        provider_account: ProviderAccountId,
+    ) -> Result<u32, StoreError> {
+        sqlx::query(
+            "DELETE FROM transactions_left_behind WHERE provider_account_ref = ? \
+             AND EXISTS (SELECT 1 FROM transaction_sources s \
+                 WHERE s.transaction_id = transactions_left_behind.transaction_id)",
+        )
+        .bind(provider_account.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        sqlx::query_scalar(
+            "SELECT count(*) FROM transactions_left_behind b WHERE b.provider_account_ref = ? \
+             AND NOT EXISTS (SELECT 1 FROM transaction_sources s \
+                 WHERE s.left_transaction_id = b.transaction_id)",
+        )
+        .bind(provider_account.to_string())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)
+    }
+
+    /// Move a transaction without records to `account`, with all it holds. The caller has
+    /// checked its currency and the other leg of its transfer link, and drops the questions
+    /// it leaves across two accounts.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if there is no such transaction, or it holds a record; backend failures.
+    pub async fn move_transaction(
+        &mut self,
+        id: TransactionId,
+        account: AccountId,
+        now: Timestamp,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query(
+            "UPDATE transactions SET account_id = ?2, updated_at = ?3 WHERE id = ?1 \
+             AND NOT EXISTS (SELECT 1 FROM transaction_sources WHERE transaction_id = ?1)",
+        )
+        .bind(id.to_string())
+        .bind(account.to_string())
+        .bind(now.as_millisecond())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
+    }
+
+    /// The answers given about `transaction` while it had no record are about the records it
+    /// has now: the caller has just put back those that left it.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn answers_are_about_records(
+        &mut self,
+        transaction: TransactionId,
+    ) -> Result<(), StoreError> {
+        for statement in [
+            "INSERT INTO kept_apart_records \
+             (answer_id, account_id, side, transaction_id, source_id) \
+             SELECT k.answer_id, k.account_id, k.side, k.transaction_id, s.id \
+             FROM kept_apart_records k \
+             JOIN transaction_sources s ON s.transaction_id = k.transaction_id \
+             WHERE k.transaction_id = ? AND k.source_id IS NULL",
+            "DELETE FROM kept_apart_records WHERE transaction_id = ? AND source_id IS NULL",
+        ] {
+            sqlx::query(statement)
+                .bind(transaction.to_string())
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        }
+        Ok(())
+    }
+
+    /// Each side of an answer that is now whole in `account`, which `provider_account` was
+    /// just bound to, is one of that account. An answer counts while both its sides are of
+    /// one account, so one whose other side stayed elsewhere waits, unchanged, for it.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn answers_follow(
+        &mut self,
+        provider_account: ProviderAccountId,
+        account: AccountId,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE kept_apart_records SET account_id = ?1 WHERE account_id <> ?1 \
+             AND (answer_id, side) IN ( \
+                 SELECT k.answer_id, k.side FROM kept_apart_records k \
+                 JOIN transaction_sources s ON s.id = k.source_id \
+                 WHERE s.provider_account_ref = ?2 \
+                 UNION SELECT k.answer_id, k.side FROM kept_apart_records k \
+                 JOIN transactions t ON t.id = k.transaction_id \
+                 WHERE k.source_id IS NULL AND t.account_id = ?1) \
+             AND (answer_id, side) NOT IN ( \
+                 SELECT k.answer_id, k.side FROM kept_apart_records k \
+                 LEFT JOIN transaction_sources s ON s.id = k.source_id \
+                 LEFT JOIN transactions t ON t.id = CASE WHEN k.source_id IS NULL \
+                     THEN k.transaction_id ELSE s.transaction_id END \
+                 WHERE t.account_id IS NOT ?1)",
+        )
+        .bind(account.to_string())
+        .bind(provider_account.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        Ok(())
+    }
+
+    /// For each held record of `provider_account`, the transactions someone said are another
+    /// purchase than it: those that a record on the other side of an answer is in, or left.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn told_apart_from_held(
+        &mut self,
+        provider_account: ProviderAccountId,
+    ) -> Result<HashMap<SourceRecordId, Vec<TransactionId>>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT source, place FROM ( \
+                 SELECT own.id AS source, own.left_transaction_id AS own_place, \
+                     CASE WHEN other.source_id IS NULL THEN other.transaction_id \
+                         ELSE COALESCE(s.transaction_id, s.left_transaction_id) END AS place \
+                 FROM transaction_sources own \
+                 JOIN kept_apart_records mine ON mine.source_id = own.id \
+                 JOIN kept_apart_records other ON other.answer_id = mine.answer_id \
+                     AND other.side <> mine.side \
+                 LEFT JOIN transaction_sources s ON s.id = other.source_id \
+                 WHERE own.provider_account_ref = ? AND own.transaction_id IS NULL) \
+             WHERE place IS NOT NULL AND place IS NOT own_place ORDER BY source, place",
+        )
+        .bind(provider_account.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let mut apart: HashMap<SourceRecordId, Vec<TransactionId>> = HashMap::new();
+        for row in &rows {
+            let from = apart.entry(parsed(row, "source")?).or_default();
+            from.push(parsed(row, "place")?);
+        }
+        Ok(apart)
+    }
+
+    /// Forget the answers that the held record `source` is another purchase than a record
+    /// still in the transaction it left, or that left it too. Someone merged the two after
+    /// answering, and `source` is about to go elsewhere: apart again, but not said to be two.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn forget_answers_merged_since(
+        &mut self,
+        source: SourceRecordId,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "DELETE FROM kept_apart_records WHERE answer_id IN ( \
+                 SELECT mine.answer_id FROM transaction_sources own \
+                 JOIN kept_apart_records mine ON mine.source_id = own.id \
+                 JOIN kept_apart_records other ON other.answer_id = mine.answer_id \
+                     AND other.side <> mine.side \
+                 JOIN transaction_sources s ON s.id = other.source_id \
+                 WHERE own.id = ? AND own.left_transaction_id IS NOT NULL \
+                 AND COALESCE(s.transaction_id, s.left_transaction_id) = own.left_transaction_id)",
+        )
+        .bind(source.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        Ok(())
+    }
+}

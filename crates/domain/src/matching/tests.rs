@@ -18,6 +18,7 @@ fn posted(id: &str, day: i8, amount_minor: i64, description: &str) -> Incoming {
         description_key: description_key(description),
         pending: false,
         replaces: None,
+        apart: Vec::new(),
     }
 }
 
@@ -629,6 +630,7 @@ fn fetch_of(drafts: Vec<Draft>, candidates: &[Candidate]) -> Vec<Incoming> {
             description_key: key,
             pending,
             replaces: naming.and_then(|(by_record, index)| named(by_record, index)),
+            apart: Vec::new(),
         })
         .collect()
 }
