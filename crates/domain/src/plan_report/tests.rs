@@ -370,6 +370,7 @@ fn goal_split_counts_against_the_goal_not_the_category() {
     let mut roof = goal(home, 1_000, date(2020, 1, 1), date(2021, 1, 1));
     roof.goal_spent = vec![GoalMonth {
         month: month("2026-01"),
+        currency: usd(),
         spent_minor: 300,
         left_out_minor: 20,
     }];
@@ -406,6 +407,7 @@ fn an_inactive_goal_accrues_nothing_but_keeps_its_spending() {
     roof.active = false;
     roof.goal_spent = vec![GoalMonth {
         month: month("2026-01"),
+        currency: usd(),
         spent_minor: 300,
         left_out_minor: 0,
     }];
@@ -416,6 +418,35 @@ fn an_inactive_goal_accrues_nothing_but_keeps_its_spending() {
 
     assert_eq!(answer.goals[0].accrued, dollars(0));
     assert_eq!(answer.goals[0].spent_against, dollars(300));
+}
+
+/// Paused, so nothing but what is linked in another currency gives it a line. A charge flagged as a
+/// duplicate is said with it: it was never in the goal's own `left_out`.
+#[test]
+fn a_goals_money_in_another_currency_is_said_apart() {
+    let mut roof = goal(CategoryId::new(), 620, date(2026, 1, 1), date(2026, 3, 4));
+    roof.active = false;
+    let yen = Currency::parse("JPY").unwrap();
+    roof.goal_spent = vec![GoalMonth {
+        month: month("2026-01"),
+        currency: yen,
+        spent_minor: 300,
+        left_out_minor: 20,
+    }];
+    let mut asked = input(1);
+    asked.items = vec![roof];
+
+    let answer = report(&asked);
+
+    assert_eq!(answer.goals.len(), 1, "the line stays");
+    assert_eq!(answer.goals[0].currency, usd());
+    assert_eq!(answer.goals[0].spent_against, dollars(0));
+    assert_eq!(answer.goals[0].left_out, dollars(0));
+    let said = Money {
+        minor_units: 320,
+        currency: yen,
+    };
+    assert_eq!(answer.goals[0].other_currencies, [said]);
 }
 
 #[test]

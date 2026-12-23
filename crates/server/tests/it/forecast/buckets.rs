@@ -243,6 +243,42 @@ async fn a_yearly_budget_covers_its_year() {
     assert_eq!(bucket(&april, "Wardrobe")["planned"], usd(120_000));
 }
 
+/// A goal planned in dollars until October and in yen from November. 10,000 yen of October are
+/// linked to it, as an earlier release took them: October, still planned in dollars, spent none and
+/// says the yen apart.
+#[tokio::test]
+async fn a_goals_past_month_never_reads_another_currency_as_its_own() {
+    let world = world().await;
+    let dollars = world.on_november_10().await;
+    world.balance(dollars, "2026-10-31", 1_000_000).await;
+    let yen = world
+        .account_with("Yen", "checking", "JPY", json!({}))
+        .await;
+    world.balance(yen, "2026-10-31", 500_000).await;
+    let travel = world.expense("Travel").await;
+    world.server.clock.set(noon("2026-10-01"));
+    let schedule = goal_schedule("2026-07-15", "2027-07-15");
+    let trip = world
+        .item(&outflow("Trip", 73_000, travel, &schedule))
+        .await;
+    world.server.clock.set(noon("2026-11-10"));
+    let in_yen = json!({"amount": {"minor_units": 100_000, "currency": "JPY"}});
+    let uri = format!("/api/v1/plan-items/{}", trip.as_str().unwrap());
+    world.admin_send(Method::PATCH, &uri, &in_yen).await;
+    world
+        .force_linked(yen, "2026-10-20", 10_000, travel, &trip)
+        .await;
+
+    let october = world.buckets("?month=2026-10").await;
+
+    let goal = &october["goals"][0];
+    assert_eq!(goal["target"], usd(73_000), "October's version");
+    assert!(goal["spent"] == usd(0), "no dollars were spent");
+    let apart = json!([{"minor_units": 10_000, "currency": "JPY"}]);
+    assert!(goal["other_currencies"] == apart, "the yen are said");
+    assert!(goal["remaining"] == usd(73_000), "all of it remains");
+}
+
 /// Clothes had no bill until July. The yearly budget doesn't count what paid it.
 #[tokio::test]
 async fn a_bill_in_an_earlier_month_is_off_the_yearly_budget() {

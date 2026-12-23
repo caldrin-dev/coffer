@@ -182,6 +182,7 @@ fn stored(name: &str, amount: Money, schedule: PlanSchedule) -> ItemInput {
             spending_applies(direction, &schedule).then_some(PlanSpending::Bill),
         ),
         goal_spent_minor: 0,
+        goal_other_currencies: Vec::new(),
         goal_linked_both_sides: false,
         settled: BTreeMap::new(),
         in_force: MonthSpan::ALWAYS,

@@ -136,8 +136,11 @@ pub struct GoalBucket {
     /// What should be set aside by `as_of`, less what was spent and drawn, as free money counts it:
     /// 0 once the goal is completed.
     pub set_aside: Money,
-    /// The spending linked to it, never below 0.
+    /// The spending linked to it in `target`'s currency, never below 0.
     pub spent: Money,
+    /// What is linked to it in another currency than `target`'s, which is `month`'s, one amount
+    /// per currency: it is not in `spent` and changes no other number.
+    pub other_currencies: Vec<Money>,
     /// What covers took from it for overspent buckets, in `month` or before.
     pub drawn: Money,
     /// How much less it has set aside than without those covers: 0 once it is completed.
