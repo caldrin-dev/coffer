@@ -5,7 +5,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::nearby::{Apart, Nearby, Pending, Purchase};
 use super::pairing::pair_by_day;
-use super::{Candidate, Incoming, MOST_CANDIDATES, Other, Placement, Replaced, Reported};
+use super::{
+    Candidate, DATE_TOLERANCE_DAYS, Incoming, MOST_CANDIDATES, Other, Placement, Replaced,
+    Reported, within_successor_tolerance,
+};
 use crate::ids::TransactionId;
 
 /// Where each of `records` goes, in their order: the new records of one fetch
@@ -131,6 +134,37 @@ impl<'a> Fetch<'a> {
         one.own_form == Reported::Nothing && !self.taken.contains_key(&one.transaction)
     }
 
+    /// Whether `record`, which looks like `candidate`, may rather be a purchase someone said
+    /// is another one, which lost its own and got none back yet.
+    fn may_be_a_lost_one(&self, record: usize, candidate: usize) -> bool {
+        let mut lost = self.candidates[candidate].apart_from_lost.iter();
+        lost.any(|one| {
+            let place = |&place: &usize| self.candidates[place].transaction;
+            !self.taken.contains_key(one)
+                && self
+                    .by_transaction
+                    .binary_search_by_key(one, place)
+                    .is_ok_and(|found| self.may_come_back_to(self.by_transaction[found], record))
+        })
+    }
+
+    /// Whether `record` may be what the transaction at `place` lost, under a new id: near it
+    /// in days, and of its amount or posted from it. What this fetch lost may come back in
+    /// other words; what was gone already is known by its words only, as in M3 to M5.
+    fn may_come_back_to(&self, place: usize, record: usize) -> bool {
+        let (candidate, known) = (&self.candidates[place], &self.known[place]);
+        let bought = &self.bought[record];
+        if (known.day - bought.day).abs() > DATE_TOLERANCE_DAYS {
+            return false;
+        }
+        if known.amount == bought.amount {
+            return !candidate.orphaned || known.shares_key(bought);
+        }
+        self.may_pair(record, place)
+            && known.shares_key(bought)
+            && within_successor_tolerance(known.amount, bought.amount)
+    }
+
     /// M2: a record naming the one it replaces joins that one's transaction. One
     /// it names in the same fetch goes where it goes. Several naming the same one
     /// are several purchases: the first takes it, the others go on.
@@ -196,6 +230,7 @@ impl<'a> Fetch<'a> {
             if self.open(place)
                 && likeness.is_of_candidate(candidate)
                 && let Some(group) = alike.get_mut(&key)
+                && !(group.new.iter()).any(|&record| self.may_be_a_lost_one(record, place))
             {
                 group.open.push(place);
             }
@@ -261,6 +296,9 @@ impl<'a> Fetch<'a> {
                 let [(_, only)] = matches[..] else {
                     return None;
                 };
+                if self.may_be_a_lost_one(record, only) {
+                    return None;
+                }
                 let may_be = |record| self.may_pair(record, only);
                 let wanted = records.nearest(&self.known[only], Pending::Itself, 2, may_be);
                 (wanted.len() == 1).then_some((record, only))

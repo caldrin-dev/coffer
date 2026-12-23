@@ -11,6 +11,7 @@ use secrecy::SecretString;
 
 use super::{CONNECTION_CHANGED, audit};
 use crate::sync::SyncError;
+use crate::sync::apply::stop_waiting_for;
 use crate::sync::engine::{CONNECTION_REMOVED, SyncService, ensure_not_removed};
 use crate::sync::provider::{Provider, ProviderError, ProviderKind};
 use crate::vault::{SealedCredentials, VaultError};
@@ -91,6 +92,7 @@ impl SyncService {
             ),
         )
         .await?;
+        stop_waiting_for(&mut tx, now, id).await?;
         tx.commit().await?;
         tracing::info!(connection = %id, "connection removed");
         Ok(())

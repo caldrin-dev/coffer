@@ -11,11 +11,12 @@ use coffer_domain::matching::{
     DATE_TOLERANCE_DAYS, MOST_CANDIDATES, REGROUPED_DAYS, Regrouping, Shared,
 };
 use coffer_domain::transactions::TransactionFlag;
-use coffer_store::{AccountRecord, CandidateRow};
+use coffer_store::{AccountRecord, CandidateRow, StoreError};
 use jiff::Span;
 use jiff::civil::Date;
 
 use super::Apply;
+use super::kept_apart::{Answers, Side};
 use crate::sync::SyncError;
 
 /// A transaction this apply created or changed.
@@ -69,6 +70,15 @@ impl Known {
         })
     }
 
+    fn side(&self) -> Side {
+        let days = self.records.iter().map(|record| record.posted_on);
+        Side {
+            transaction: self.row.transaction,
+            connections: self.connections(),
+            last_day: days.fold(self.row.posted_on, Date::max),
+        }
+    }
+
     /// How many days apart the two are shown.
     fn days_from(&self, other: &Self) -> i32 {
         (self.row.posted_on - other.row.posted_on).get_days().abs()
@@ -78,34 +88,52 @@ impl Known {
 /// The transactions of the amounts of one apply, and where their records could go.
 struct Alternatives<'a> {
     known: &'a HashMap<TransactionId, Known>,
+    /// What isn't to be asked about.
+    answers: &'a Answers,
     by_amount: HashMap<i64, Vec<&'a Known>>,
     groups: HashMap<(ConnectionId, i64), Regrouping>,
     /// What was asked before: many records are of one day.
-    answers: HashMap<(ConnectionId, i64, Date), Vec<TransactionId>>,
+    reached: HashMap<(ConnectionId, i64, Date), Vec<TransactionId>>,
 }
 
 impl<'a> Alternatives<'a> {
-    fn new(known: &'a HashMap<TransactionId, Known>) -> Self {
+    fn new(known: &'a HashMap<TransactionId, Known>, answers: &'a Answers) -> Self {
         let mut by_amount: HashMap<i64, Vec<&Known>> = HashMap::new();
         for one in known.values() {
             by_amount.entry(one.row.amount_minor).or_default().push(one);
         }
         Self {
             known,
+            answers,
             by_amount,
             groups: HashMap::new(),
-            answers: HashMap::new(),
+            reached: HashMap::new(),
         }
+    }
+
+    /// Whether the two may be one purchase that no connection reports in both, and nobody
+    /// has said otherwise.
+    fn may_be_one(&self, one: TransactionId, other: TransactionId) -> bool {
+        let (Some(one), Some(other)) = (self.known.get(&one), self.known.get(&other)) else {
+            return false;
+        };
+        let (one, other) = (one.side(), other.side());
+        one.connections.is_disjoint(&other.connections) && self.answers.leave_open(&one, &other)
     }
 
     /// Where `record`, of a transaction of `amount`, could go instead.
     fn reached_from(&mut self, amount: i64, record: &Reported) -> &[TransactionId] {
         let connection = record.connection;
         let asked = (connection, amount, record.posted_on);
-        self.answers.entry(asked).or_insert_with(|| {
+        self.reached.entry(asked).or_insert_with(|| {
             let group = self.groups.entry((connection, amount)).or_insert_with(|| {
-                let of_amount = self.by_amount.get(&amount).into_iter().flatten();
-                Regrouping::new(of_amount.filter_map(|one| one.shared(connection)))
+                let of_amount = || self.by_amount.get(&amount).into_iter().flatten();
+                let answered = of_amount().map(|one| self.answers.about(one.row.transaction));
+                let answered = answered.max().unwrap_or(0);
+                Regrouping::new(
+                    of_amount().filter_map(|one| one.shared(connection)),
+                    answered,
+                )
             });
             group.reached_from(record.posted_on)
         })
@@ -136,12 +164,9 @@ impl<'a> Alternatives<'a> {
             }
             places.push(its);
         }
-        let connections =
-            |id: &TransactionId| self.known.get(id).map_or_default(Known::connections);
-        let here = one.connections();
         let reached = places.iter().flatten().copied();
         let whole: Vec<TransactionId> = reached
-            .filter(|other| connections(other).is_disjoint(&here))
+            .filter(|other| self.may_be_one(one.row.transaction, *other))
             .collect();
         if !whole.is_empty() {
             return vec![(one.row.transaction, whole)];
@@ -155,8 +180,7 @@ impl<'a> Alternatives<'a> {
         let mut left: Vec<TransactionId> = rest.iter().flatten().copied().collect();
         let mut pairs = Vec::new();
         for one in first {
-            let its = connections(one);
-            let fits = |other: &TransactionId| other != one && connections(other).is_disjoint(&its);
+            let fits = |other: &TransactionId| other != one && self.may_be_one(*one, *other);
             if let Some(place) = left.iter().position(fits) {
                 let other = left.remove(place);
                 // The later one is flagged with the earlier.
@@ -175,20 +199,27 @@ impl Apply<'_> {
         account: &AccountRecord,
     ) -> Result<(), SyncError> {
         let mut changed = std::mem::take(&mut self.created);
+        let answers = self.answers(account).await?;
+        self.touched.extend(&answers.ended);
         for transaction in std::mem::take(&mut self.touched) {
-            let current = self.tx.get_transaction(transaction).await?;
+            let current = match self.tx.get_transaction(transaction).await {
+                // One side of an answer that ended.
+                Err(StoreError::NotFound) => continue,
+                current => current?,
+            };
             changed.push(Changed {
                 transaction,
                 amount_minor: current.amount_minor,
                 posted_on: current.posted_on,
             });
         }
+        changed.extend(answers.waiting(self.latest_before));
         let known = self.known_alike(account, &changed).await?;
         let connections: BTreeSet<_> = known.values().flat_map(Known::connections).collect();
         if connections.len() < 2 {
             return Ok(());
         }
-        let mut alternatives = Alternatives::new(&known);
+        let mut alternatives = Alternatives::new(&known, &answers);
         let mut apart: BTreeMap<TransactionId, BTreeSet<TransactionId>> = BTreeMap::new();
         let changed: BTreeSet<TransactionId> = changed.iter().map(|one| one.transaction).collect();
         for one in changed.iter().filter_map(|one| known.get(one)) {

@@ -41,6 +41,7 @@ fn known(day: i8, amount_minor: i64, description: &str) -> Candidate {
         own_hold: false,
         orphaned: false,
         reported: Reported::Posted,
+        apart_from_lost: Vec::new(),
     }
 }
 
@@ -593,6 +594,7 @@ fn a_candidate() -> impl Strategy<Value = Candidate> {
                 own_hold: own_hold && !live,
                 orphaned: own_hold && !live && reported == Reported::Nothing,
                 reported,
+                apart_from_lost: Vec::new(),
             },
         )
 }

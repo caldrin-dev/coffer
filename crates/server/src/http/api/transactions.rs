@@ -485,7 +485,9 @@ pub(super) async fn batch(
                    discarded values are recorded in the audit log. A transfer link is user \
                    state, and discarding it needs `write` on the other leg's account too. Its \
                    candidacies move \
-                   here, and `possible_duplicate` clears once no candidate is left. Two \
+                   here, and `possible_duplicate` clears once no candidate is left. So do \
+                   the answers that it is not a duplicate of others, until its record is \
+                   un-merged. Two \
                    transactions that each hold a posted record of the same connection are \
                    distinct purchases and are refused. Needs `write` on the account.",
     security(("bearer" = [])),
@@ -527,9 +529,12 @@ pub(super) async fn merge(
     tag = tags::TRANSACTIONS,
     description = "Moves one of this transaction's source records into a new imported \
                    transaction of the same account, with the record's fields and no notes, \
-                   splits, review, assignee or flags. This transaction keeps its user state \
+                   splits, review or assignee. This transaction keeps its user state \
                    and shows the fields of its remaining records; a single split follows a \
-                   new amount. Later syncs keep them apart. Needs `write` on the account. \
+                   new amount. Later syncs keep the two apart, unless a provider takes back a \
+                   record of one or gives it a new id. Either may come back with \
+                   `possible_duplicate` set about another transaction. Needs `write` on the \
+                   account. \
                    With an `Idempotency-Key`, a retry of the same request within 24 hours \
                    returns the first response.",
     security(("bearer" = [])),
@@ -590,7 +595,10 @@ pub(super) async fn unmerge(
     tag = tags::TRANSACTIONS,
     description = "Clears the `possible_duplicate` flag and forgets the duplicate \
                    candidates: the transaction is not a duplicate of them, and a candidate \
-                   listing it back forgets it too. Dismissing a \
+                   listing it back forgets it too. The answer is remembered: no sync asks \
+                   about the pair again, unless a provider takes back a record of one of \
+                   the two or gives it a new id, or a record is un-merged from one. They can \
+                   still be merged. Dismissing a \
                    transaction that is not flagged changes and records nothing. Needs \
                    `write` on the account.",
     security(("bearer" = [])),
