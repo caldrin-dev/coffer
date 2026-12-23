@@ -386,7 +386,10 @@ impl<'h> World<'h> {
 pub(super) async fn token(server: &TestServer, actor: &Actor, scope: Scope) -> SecretToken {
     let name = TokenName::parse("household tests").unwrap();
     let tokens = &server.agent_tokens;
-    let made = tokens.create(actor, name, scope, None, Vec::new()).await;
+    let areas = coffer_server::testkit::unlimited_areas(scope);
+    let made = tokens
+        .create(actor, name, scope, None, Vec::new(), areas)
+        .await;
     made.unwrap().1
 }
 
