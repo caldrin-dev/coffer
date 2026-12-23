@@ -3,8 +3,10 @@
 //! The two are never joined without a person: [`ask_about_entered`] flags the pairs that
 //! `coffer_domain::matching::pair_by_hand` finds. Once a person merges a bank's record into the
 //! one they entered, [`hold_records`], it is an imported transaction like any other, which
-//! remembers what they entered. [`return_to_person`] makes it theirs again when its last record
-//! is gone: a bank that takes its record back never deletes what a person entered.
+//! remembers what they entered. [`return_to_person`] makes it theirs again when a person takes its
+//! last record out, by un-merging it or unbinding the account. When a bank takes that record back,
+//! it stays as the bank last showed it, like any hold a person worked on, so that what the bank
+//! reports next finds it.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -131,8 +133,8 @@ pub(crate) async fn hold_records(
     Ok(changes.change("origin", from.as_str(), to.as_str()))
 }
 
-/// Makes `transaction`, which a person entered by hand and whose last record is gone, theirs
-/// again: a manual transaction of the day, amount, description and memo they entered, with
+/// Makes `transaction`, which a person entered by hand and whose last record a person took out,
+/// theirs again: a manual transaction of the day, amount, description and memo they entered, with
 /// everything they did to it since. `apart` are the ones it was told apart from while it held
 /// a record, which it still is. Appends what changed to `changes`.
 ///

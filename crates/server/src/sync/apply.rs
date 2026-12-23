@@ -39,7 +39,7 @@ use self::regrouping::Changed;
 pub use self::rejoining::apply_held;
 use super::SyncError;
 use super::dating::{RecordDating, may_precede_window};
-use crate::canonical::{apply_imported_fields, by_hand, drop_candidate, drop_stale_candidates};
+use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
 
 mod holding;
 mod kept_apart;
@@ -667,8 +667,9 @@ impl Apply<'_> {
     }
 
     /// Step 3 for one vanished record: deletes it; a transaction left
-    /// without records is deleted when it holds no user state, otherwise
-    /// kept and flagged `SourceRemoved`.
+    /// without records is deleted when it holds nothing a person did, otherwise
+    /// kept and flagged `SourceRemoved`. So one entered by hand still shows what
+    /// the bank last said: a later record finds it as it finds any such hold.
     async fn remove(&mut self, source: SourceRecord) -> Result<(), SyncError> {
         let Some(transaction) = source.transaction else {
             return Ok(self.tx.delete_source(source.id).await?);
@@ -679,21 +680,6 @@ impl Apply<'_> {
         for one in &remaining {
             if one.provider_account == source.provider_account {
                 self.tx.parted_like(source.id, one.id).await?;
-            }
-        }
-        if remaining.is_empty() {
-            let current = self.tx.get_transaction(transaction).await?;
-            if current.entered_by_hand {
-                let apart = self.tx.kept_apart_from(transaction).await?;
-                self.tx.delete_source(source.id).await?;
-                let by = sync_attribution(self.now);
-                let changes = AuditChanges::new().unset("source", source.id);
-                let changes =
-                    by_hand::return_to_person(self.tx, &current, &apart, changes, &by).await?;
-                self.report.updated += 1;
-                self.touched.insert(transaction);
-                let action = "transaction.returned_to_person";
-                return self.audit(action, transaction, changes).await;
             }
         }
         self.tx.delete_source(source.id).await?;
@@ -707,7 +693,7 @@ impl Apply<'_> {
                 .await;
         }
         let current = self.tx.get_transaction(transaction).await?;
-        if current.user_state().is_empty() {
+        if !current.is_someones() {
             let listing = self.tx.listed_as_candidate(transaction).await?;
             self.tx.delete_transaction(transaction).await?;
             self.touched.remove(&transaction);

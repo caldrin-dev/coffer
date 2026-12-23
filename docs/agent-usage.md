@@ -458,7 +458,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   entered by hand is kept whichever you name as the target, so read the `id` in the answer. It keeps the
   member's work and follows the bank from then on. If the bank's one holds work too, only a merge into the
   one entered by hand, with `discard_duplicate_state`, can discard it: the other way round is always a 409.
-  When the bank's record leaves it, it is as it was entered. Those that already stood twice before coffer
+  Un-merge the bank's record, or unbind the account, and it is as it was entered. If the bank takes the
+  record back instead, it stays as the bank last showed it, flagged `source_removed`, for the next record to
+  find. Those that already stood twice before coffer
   asked are flagged at the next sync of their account, once.
 - `POST /api/v1/transactions/{transaction_id}/dismiss-duplicate`
   (`write`) clears `possible_duplicate` when the candidates are distinct

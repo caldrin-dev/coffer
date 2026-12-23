@@ -1,6 +1,8 @@
 //! A purchase entered by hand that a bank reports too (spec §8.4, M9): a sync asks about it, so
 //! does entering it, and merging the two keeps what the person did, whatever the bank does later.
 
+mod withdrawn;
+
 use axum::http::StatusCode;
 use coffer_domain::ids::TransactionId;
 use coffer_domain::time::Clock as _;
@@ -374,45 +376,6 @@ async fn work_on_both_sides_is_never_dropped_unasked() {
     let (status, merged) = merge(&world, entered, body).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(merged["notes"], "with Sam");
-}
-
-/// A hold merged into it that the bank then drops, with nothing in its place.
-#[tokio::test]
-async fn a_record_taken_back_leaves_what_the_person_entered() {
-    let world = world().await;
-    let checking = account(&world, "Checking").await;
-    let input = NewManualTransactionInput {
-        account: checking.id,
-        posted_on: date(2026, 10, 2),
-        minor_units: -1_250,
-        description: "Lunch".into(),
-        payee: None,
-        memo: None,
-        notes: None,
-    };
-    let entered = world
-        .ledger
-        .create_manual_transaction(&world.alice, input, None);
-    let entered = entered.await.unwrap();
-    let link = link(&world, &checking).await;
-    apply(&world, &link, vec![record("a", 3, -1_250, "CAFE", true)]).await;
-    let imported = holding(&world, &link, "a").await.id;
-    merge(&world, entered.id, json!({"duplicate": imported})).await;
-    apply(&world, &link, vec![record("a", 3, -1_300, "CAFE", true)]).await;
-    assert_eq!(get(&world, entered.id).await.amount_minor, -1_300);
-
-    take_back(&world, &link, "a").await;
-
-    let all = transactions(&world, checking.id).await;
-    assert_eq!(all.len(), 1, "a bank deletes nothing a person entered");
-    let left = &all[0];
-    assert_eq!(left.origin, TransactionOrigin::Manual);
-    assert!(left.flags.is_empty() && !left.pending);
-    assert_eq!(left.amount_minor, entered.amount.minor_units);
-    assert_eq!(left.posted_on, entered.posted_on);
-    assert_eq!(left.raw_description.as_str(), "Lunch");
-    let deleted = world.ledger.delete_transaction(&world.alice, left.id);
-    deleted.await.unwrap();
 }
 
 #[tokio::test]

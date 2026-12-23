@@ -791,10 +791,15 @@ asked about with another transaction that comes or changes later.
   review, assignee, goal, transfer link and payee. If the bank's side holds work of a person too, that is a 409
   `merge_conflict`, and it is discarded only by a merge into the one entered by hand that says so.
 - It then holds the bank's records, shows what they say, and is an imported transaction to every rule
-  here. What was entered is kept (`entered_by_hand`, migration 0043) and no record that goes deletes it: once
-  its last one is gone, withdrawn, unbound or un-merged, it is a manual transaction again, with the day,
-  amount, description and memo that were entered, and what it was told apart from.
-- Its only record can be un-merged. It can't be deleted by hand while it holds one.
+  here. What was entered is kept (`entered_by_hand`, migration 0043) and no record that goes deletes it.
+- **When a sync withdraws its last record, it is a hold a person worked on, like any other:** it stays as
+  the bank last showed it, flagged `source_removed`, even without a note, so what posts later joins it or is
+  flagged with it by the rules above (M3 to M6), a tip included. Back at the day and amount that were
+  entered, it would be out of their reach and the purchase would stand twice in silence.
+- Un-merging its last record or unbinding its account is a person's act: it is a manual transaction again,
+  with the day, amount, description and memo that were entered, and what it was told apart from.
+- Its only record can be un-merged. It can't be deleted by hand while it is an imported one, whether or not
+  the bank took its record back.
 - Unbound, it stays in its account; bound to another account, its record takes it along, as any
   transaction a person worked on.
 

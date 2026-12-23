@@ -19061,7 +19061,7 @@
           },
           "origin": {
             "$ref": "#/components/schemas/TransactionOrigin",
-            "description": "`manual` while it holds no bank's record, `imported` once it does."
+            "description": "`manual` until a bank's record is merged into it, `imported` from then on."
           },
           "payee": {
             "type": [

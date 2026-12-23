@@ -219,7 +219,7 @@ pub struct TransactionView {
     /// In order; empty when uncategorized.
     pub splits: Vec<SplitView>,
     pub flags: Vec<TransactionFlag>,
-    /// `manual` while it holds no bank's record, `imported` once it does.
+    /// `manual` until a bank's record is merged into it, `imported` from then on.
     pub origin: TransactionOrigin,
     /// A person entered it, even if a bank's record was merged into it since and it is
     /// `imported` now: it goes back to `manual` when that record leaves it.
