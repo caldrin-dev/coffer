@@ -729,7 +729,8 @@ it replaces, and a record joins at most one transaction.
   transaction has another live source of the connection than the one named, or
   another record of the fetch took it, the record goes on to M3. When the one named is
   new in the same fetch, it joins the transaction the naming record goes to. A name says
-  nothing where a person said the two are two purchases.
+  nothing where a person said the two are two purchases, nor when the bill they said it of
+  is gone from the same fetch and this one, a new id for it, names the same record.
 - **M3 Same amount, same non-empty key.** Records and candidates of one amount and
   key pair one for one: as many pairs as the 4 days allow, then the fewest days
   apart in total, then the earliest. A posted record goes to a hold of its connection

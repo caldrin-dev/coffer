@@ -12,6 +12,7 @@ use crate::ids::{ConnectionId, TransactionId};
 
 mod alike_holds;
 mod asking;
+mod naming;
 
 fn posted(id: &str, day: i8, amount_minor: i64, description: &str) -> Incoming {
     Incoming {
@@ -162,35 +163,6 @@ fn m2_a_record_of_the_same_fetch_goes_with_the_one_that_names_it() {
         ..held
     };
     assert_eq!(place(&[circular, named], &[]), [new(), new()]);
-}
-
-#[test]
-fn m2_a_name_joins_nothing_a_person_told_apart() {
-    let earlier = hold(4, -90, "CITY FUEL");
-    let names = |id: &str, replaces, apart: &[&Candidate]| Incoming {
-        replaces: Some(replaces),
-        apart: apart.iter().map(|one| one.transaction).collect(),
-        ..posted(id, 7, -4_000, "HARBOR TABLE")
-    };
-    let to_earlier = || Replaced::Transaction(earlier.transaction);
-    let to_held = || Replaced::Record("held".into());
-    let around = std::slice::from_ref(&earlier);
-    let told = names("posted", to_earlier(), &[&earlier]);
-    assert_eq!(place(&[told], around), [new()], "by its own name");
-    let held = names("held", to_earlier(), &[]);
-    let told = names("posted", to_held(), &[&earlier]);
-    assert_eq!(
-        place(&[held, told], around),
-        [join(&earlier), new()],
-        "by the name of the one it names"
-    );
-    let held = names("held", to_earlier(), &[&earlier]);
-    let named = names("posted", to_held(), &[]);
-    assert_eq!(
-        place(&[held, named], around),
-        [Placement::With(1), new()],
-        "along with the one it names"
-    );
 }
 
 #[test]

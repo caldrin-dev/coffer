@@ -250,27 +250,10 @@ impl Apply<'_> {
             repriced,
             ..Placed::default()
         };
-        for (place, (one, placement)) in new.iter().zip(&placements).enumerate() {
-            if let (Placement::Join(found), Some(moving)) = (placement, &one.moving) {
-                // On the heap: only a binding needs it, and every sync holds this future.
-                let (kept, gone) = Box::pin(self.settle(moving.transaction.id, *found)).await?;
-                let before = around.rows.get(found).map(|row| row.amount_minor);
-                if before != Some(one.record.fields.amount_minor) {
-                    placed.repriced.push(Repriced {
-                        transaction: kept,
-                        by: incoming[place].clone(),
-                    });
-                }
-                if let Some(gone) = gone {
-                    placed.merge(gone, kept);
-                }
-                placed.becomes.insert(place, kept);
-            } else if let Placement::Join(transaction) = placement {
-                self.join(&mut placed, *transaction, (place, one), &incoming)
-                    .await?;
-            }
-        }
+        self.join_found(&new, &placements, &incoming, &around, &mut placed)
+            .await?;
         if new.iter().any(|one| one.moving.is_some()) {
+            // On the heap: only a binding needs it, and every sync holds this future.
             Box::pin(self.settle_named(&new, &placements, &incoming, &mut placed)).await?;
         }
         let mut joined: HashSet<TransactionId> = placed.becomes.values().copied().collect();
@@ -336,6 +319,41 @@ impl Apply<'_> {
         }
         self.flag_all_repriced(account, &around, &joined, placed.repriced)
             .await
+    }
+
+    /// Puts each of `new` that joins a transaction of the account in it. One that moved here
+    /// with its own is settled with it.
+    async fn join_found(
+        &mut self,
+        new: &[Unplaced],
+        placements: &[Placement],
+        incoming: &[Incoming],
+        around: &Around,
+        placed: &mut Placed,
+    ) -> Result<(), SyncError> {
+        for (place, (one, placement)) in new.iter().zip(placements).enumerate() {
+            let Placement::Join(found) = placement else {
+                continue;
+            };
+            let Some(moving) = &one.moving else {
+                self.join(placed, *found, (place, one), incoming).await?;
+                continue;
+            };
+            // On the heap, as above.
+            let (kept, gone) = Box::pin(self.settle(moving.transaction.id, *found)).await?;
+            let before = around.rows.get(found).map(|row| row.amount_minor);
+            if before != Some(one.record.fields.amount_minor) {
+                placed.repriced.push(Repriced {
+                    transaction: kept,
+                    by: incoming[place].clone(),
+                });
+            }
+            if let Some(gone) = gone {
+                placed.merge(gone, kept);
+            }
+            placed.becomes.insert(place, kept);
+        }
+        Ok(())
     }
 
     /// Puts the new record `one`, at `place`, in `transaction`.
@@ -482,9 +500,36 @@ impl Apply<'_> {
                     && source.connection == self.connection
                     && !self.is_vanished(&source.id)
             });
-            found.push(free.then_some(Replaced::Transaction(transaction)));
+            let joins = free
+                && !self
+                    .lost_what_it_was_told_from(transaction, &one.record)
+                    .await?;
+            found.push(joins.then_some(Replaced::Transaction(transaction)));
         }
         Ok(found)
+    }
+
+    /// Whether someone said `transaction` is another purchase than one that loses, in this
+    /// fetch, a record naming what `record` names: `record` is that one under a new id.
+    async fn lost_what_it_was_told_from(
+        &mut self,
+        transaction: TransactionId,
+        record: &Record,
+    ) -> Result<bool, SyncError> {
+        let told = self.told.iter();
+        let told = told.filter(|side| side.transaction == transaction);
+        let others: Vec<TransactionId> = told.map(|side| side.from).collect();
+        for other in others {
+            let sources = self.tx.sources_of(other).await?;
+            if sources.iter().any(|source| {
+                source.connection == self.connection
+                    && source.replaces == record.replaces
+                    && self.is_vanished(&source.id)
+            }) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The account's imported transactions near the days from `first` to `last`.

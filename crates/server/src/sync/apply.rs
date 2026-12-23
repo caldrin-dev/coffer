@@ -578,10 +578,14 @@ impl Apply<'_> {
                 currency: record.currency,
             })
             .await?;
-        // What was said of the record it names is said of it: that is the same purchase.
+        // What was said of the record it names is said of it: that is the same purchase, unless
+        // it was placed in another transaction.
         if let Some(named) = record.replaces.as_deref()
             && let Some(earlier) = self.tx.find_source(self.connection, named).await?
             && earlier.provider_account == self.provider_account
+            && (transaction.is_none()
+                || earlier.transaction.is_none()
+                || transaction == earlier.transaction)
         {
             self.tx.follow_replacement(earlier.id, source.id).await?;
         }
