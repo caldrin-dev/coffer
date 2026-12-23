@@ -1,0 +1,248 @@
+//! Made-up purchases reported by two providers over weeks, each with its own delay, its own
+//! dates, holds and ids: at the end each is held once or flagged, and a note is on what it was
+//! written on.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::exactly_once::{flagged, note, notes, records};
+use super::{World, account, advance, apply, bound_link, record, transactions, window, world};
+use coffer_domain::ids::TransactionId;
+use coffer_server::sync::apply::{Coverage, NormalizedTransaction};
+use coffer_store::TransactionRecord;
+
+/// How many sequences are tried. All of them take a few seconds.
+const SEQUENCES: u64 = 120;
+
+const SHOPS: [(&str, i64, i64); 5] = [
+    ("METRO TRANSIT FARE", -290, -290),
+    ("METRO TRANSIT FARE", -290, -290),
+    ("CITY PARKING METER", -500, -500),
+    ("BREAKROOM VENDING", -500, -500),
+    ("HARBOR TABLE", -5_000, -5_900),
+];
+
+/// Repeatable chance (`SplitMix64`).
+struct Chance(u64);
+
+impl Chance {
+    /// A number from 0 to `most`.
+    fn upto(&mut self, most: i8) -> i8 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mixed = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        let among = u64::from(most.unsigned_abs()) + 1;
+        i8::try_from((mixed ^ (mixed >> 31)) % among).unwrap_or(0)
+    }
+
+    fn one_in(&mut self, many: i8) -> bool {
+        self.upto(many - 1) == 0
+    }
+}
+
+#[derive(Debug)]
+struct Purchase {
+    shop: usize,
+    made: i8,
+    /// When it posts or, for one given up, goes.
+    settled: i8,
+    void: bool,
+    /// The day someone writes on it, if it is there then.
+    noted: Option<i8>,
+}
+
+#[derive(Debug)]
+struct Provider {
+    name: char,
+    /// How many days after the fact it knows, and how many later it dates it.
+    lag: i8,
+    skew: i8,
+    holds: bool,
+    new_ids: bool,
+    names_holds: bool,
+    delta: bool,
+}
+
+impl Provider {
+    fn any(name: char, chance: &mut Chance) -> Self {
+        Self {
+            name,
+            lag: chance.upto(2),
+            skew: chance.upto(2),
+            holds: !chance.one_in(3),
+            new_ids: !chance.one_in(3),
+            names_holds: chance.one_in(3),
+            delta: chance.one_in(2),
+        }
+    }
+
+    /// What it lists at the end of `day`, each with its purchase.
+    fn lists(&self, purchases: &[Purchase], day: i8) -> Vec<NormalizedTransaction> {
+        let known = day - self.lag;
+        let mut listed = Vec::new();
+        for (number, one) in purchases.iter().enumerate() {
+            let (text, held, billed) = SHOPS[one.shop];
+            let hold = format!("{}{number}-hold", self.name);
+            if one.made <= known && known < one.settled && self.holds {
+                listed.push(record(&hold, one.made + self.skew, held, text, true));
+            } else if one.settled <= known && !one.void {
+                let id = if self.new_ids {
+                    format!("{}{number}", self.name)
+                } else {
+                    hold.clone()
+                };
+                let mut posted = record(&id, one.settled + self.skew, billed, text, false);
+                if self.names_holds && self.new_ids && self.holds {
+                    posted.replaces_provider_id = Some(hold);
+                }
+                listed.push(posted);
+            }
+        }
+        listed
+    }
+}
+
+/// The purchase a record is of, from its id.
+fn purchase_of(id: &str) -> usize {
+    let digits: String = id.chars().filter(char::is_ascii_digit).collect();
+    digits.parse().unwrap_or(usize::MAX)
+}
+
+fn purchases_in(one: &TransactionRecord) -> BTreeSet<usize> {
+    records(one).into_iter().map(purchase_of).collect()
+}
+
+/// Lives one sequence; what is wrong at its end, if anything.
+async fn live(seed: u64) -> Option<String> {
+    let mut chance = Chance(seed);
+    let count = 2 + i8::try_from(seed % 7).unwrap_or(0);
+    let purchases: Vec<Purchase> = (0..count)
+        .map(|_| {
+            let made = 1 + chance.upto(9);
+            Purchase {
+                shop: usize::from(chance.upto(4).unsigned_abs()),
+                made,
+                settled: made + chance.upto(3),
+                void: chance.one_in(6),
+                noted: chance.one_in(3).then(|| made + chance.upto(4)),
+            }
+        })
+        .collect();
+    let providers = ['a', 'b'].map(|name| Provider::any(name, &mut chance));
+
+    let world = world().await;
+    let checking = account(&world).await;
+    let links = [
+        bound_link(&world, &checking).await,
+        bound_link(&world, &checking).await,
+    ];
+    let mut reported = [BTreeSet::new(), BTreeSet::new()];
+    let mut noted: BTreeMap<TransactionId, usize> = BTreeMap::new();
+    for day in 1..=18 {
+        let second_first = chance.one_in(2);
+        for turn in [usize::from(second_first), usize::from(!second_first)] {
+            // Some days a provider isn't asked; on the last both are.
+            if day < 18 && chance.one_in(4) {
+                continue;
+            }
+            let listed = providers[turn].lists(&purchases, day);
+            let ids: BTreeSet<String> = listed.iter().map(|one| one.provider_id.clone()).collect();
+            let gone: Vec<&str> = reported[turn]
+                .difference(&ids)
+                .map(String::as_str)
+                .collect();
+            if providers[turn].delta {
+                apply(&world, &links[turn], listed, &gone, Coverage::Delta).await;
+            } else {
+                apply(&world, &links[turn], listed, &[], window()).await;
+            }
+            reported[turn] = ids;
+            advance(&world);
+        }
+        let all = transactions(&world, checking.id).await;
+        for (number, one) in purchases.iter().enumerate() {
+            let its = |held: &&TransactionRecord| purchases_in(held) == BTreeSet::from([number]);
+            if one.noted == Some(day)
+                && let Some(held) = all.iter().find(its)
+                && notes(held).is_none()
+            {
+                note(&world, held.id, "mine").await;
+                noted.insert(held.id, number);
+            }
+        }
+    }
+    let all = transactions(&world, checking.id).await;
+    let wrong = judge(&world, &purchases, &all, &noted)?;
+    Some(format!("{wrong}: {purchases:?} {providers:?}"))
+}
+
+/// Every purchase is in one transaction, or in several of which one is flagged. Alike ones may
+/// have swapped records: followed from one to the next, they still take one each.
+fn judge(
+    _: &World,
+    purchases: &[Purchase],
+    all: &[TransactionRecord],
+    noted: &BTreeMap<TransactionId, usize>,
+) -> Option<&'static str> {
+    let held: Vec<BTreeSet<usize>> = all.iter().map(purchases_in).collect();
+    let mut left: BTreeSet<usize> = (0..purchases.len())
+        .filter(|n| !purchases[*n].void)
+        .collect();
+    while let Some(first) = left.pop_first() {
+        let mut together = BTreeSet::from([first]);
+        let mut places = BTreeSet::new();
+        loop {
+            let holding = held.iter().enumerate();
+            let holding = holding.filter(|(_, held)| !held.is_disjoint(&together));
+            let found: BTreeSet<usize> = holding.map(|(place, _)| place).collect();
+            if found == places {
+                break;
+            }
+            together.extend(found.iter().flat_map(|place| &held[*place]));
+            places = found;
+        }
+        left.retain(|one| !together.contains(one));
+        if places.len() < together.len() {
+            return Some("a purchase is lost");
+        }
+        if places.len() > together.len() && !places.iter().any(|place| flagged(&all[*place])) {
+            return Some("a purchase is doubled without a flag");
+        }
+    }
+    for (transaction, number) in noted {
+        let Some(place) = all.iter().position(|one| one.id == *transaction) else {
+            return Some("a note is lost");
+        };
+        let alike =
+            |other: &usize| SHOPS[purchases[*other].shop].0 == SHOPS[purchases[*number].shop].0;
+        if notes(&all[place]).is_none()
+            || !(held[place].is_empty() || held[place].iter().any(alike))
+        {
+            return Some("a note is on another purchase");
+        }
+    }
+    None
+}
+
+async fn all_hold(seeds: impl Iterator<Item = u64>) {
+    let mut wrong = Vec::new();
+    for seed in seeds {
+        if let Some(what) = live(seed).await {
+            wrong.push((what.len(), seed, what));
+        }
+    }
+    wrong.sort();
+    let smallest = wrong
+        .first()
+        .map(|(_, seed, what)| format!("sequence {seed}, {what}"));
+    assert!(wrong.is_empty(), "{} go wrong, {smallest:?}", wrong.len());
+}
+
+#[tokio::test]
+async fn every_purchase_is_held_once_or_flagged() {
+    all_hold(0..SEQUENCES / 2).await;
+}
+
+#[tokio::test]
+async fn every_purchase_is_held_once_or_flagged_in_more_sequences() {
+    all_hold(SEQUENCES / 2..SEQUENCES).await;
+}

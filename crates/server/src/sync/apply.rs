@@ -291,8 +291,8 @@ struct Apply<'a> {
     rules: Option<Vec<Rule>>,
     /// The transactions created beside another connection's of their amount.
     created_apart: Vec<Apart>,
-    /// The transactions a removed record left to other records.
-    left_behind: BTreeSet<TransactionId>,
+    /// The transactions already there that a record joined, changed or left.
+    touched: BTreeSet<TransactionId>,
 }
 
 impl<'a> Apply<'a> {
@@ -312,7 +312,7 @@ impl<'a> Apply<'a> {
             report: ApplyReport::default(),
             rules: None,
             created_apart: Vec::new(),
-            left_behind: BTreeSet::new(),
+            touched: BTreeSet::new(),
         }
     }
 }
@@ -633,6 +633,7 @@ impl Apply<'_> {
         self.audit("transaction.attach_source", transaction, changes)
             .await?;
         self.report.attached += 1;
+        self.touched.insert(transaction);
         self.drop_stale_candidates(transaction).await?;
         Ok(current.amount_minor)
     }
@@ -723,7 +724,7 @@ impl Apply<'_> {
         };
         let remaining = self.tx.sources_of(transaction).await?;
         if !remaining.is_empty() {
-            self.left_behind.insert(transaction);
+            self.touched.insert(transaction);
             let changes = AuditChanges::new().unset("source", source.id);
             self.audit("transaction.detach_source", transaction, changes)
                 .await?;

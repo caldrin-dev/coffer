@@ -117,6 +117,7 @@ impl Apply<'_> {
         if let Some(transaction) = known.transaction
             && known.fields != record.fields
         {
+            self.touched.insert(transaction);
             let current = self.tx.get_transaction(transaction).await?;
             if self.owns_imported_fields(&current.sources).await? {
                 self.update_imported_fields(&current, &record.fields)

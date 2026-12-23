@@ -128,6 +128,38 @@ async fn a_posted_record_joins_the_pending_one_its_delta_removes() {
     assert_eq!(after[0].sources[0].provider_txn_id, "posted");
 }
 
+/// A hold and the posted record that names it, both new in a released delta, are one
+/// purchase, as when the delta applies at once. If the posted one can't be stored it costs
+/// only itself.
+#[tokio::test]
+async fn a_new_hold_and_the_record_that_names_it_are_released_as_one() {
+    for posted_id in ["posted", INJECTED_FAILURE_RECORD_ID] {
+        let world = world().await;
+        let checking = world.bound(LINE).await;
+        world.server.inject_source_insert_failure().await;
+        let mut pending = record("pending", LINE, "1");
+        pending["pending"] = json!(true);
+        let mut posted = record(posted_id, LINE, "42.1");
+        posted["pending_transaction_id"] = json!("pending");
+        let mut listed = vec![pending, posted];
+        if posted_id != INJECTED_FAILURE_RECORD_ID {
+            listed.push(record(INJECTED_FAILURE_RECORD_ID, LINE, "9"));
+        }
+        let delta = page(&listed, &[], &[], "cursor-1", false);
+        world.script.always(SYNC, StatusCode::OK, delta);
+        world.holds_then_releases().await;
+
+        let run = world.sync().await;
+
+        assert!(run.detail.unwrap().contains("1 skipped"));
+        let after = world.transactions(checking).await;
+        assert_eq!(after.len(), 1, "one purchase");
+        let both = posted_id == "posted";
+        assert_eq!(after[0].sources.len(), if both { 2 } else { 1 });
+        assert_eq!(after[0].pending, !both);
+    }
+}
+
 /// A refusal that differs from what the member saw takes the release back,
 /// however long it lasts: nothing is given up until the member asks again.
 #[tokio::test]

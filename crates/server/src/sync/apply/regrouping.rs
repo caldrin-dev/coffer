@@ -62,14 +62,15 @@ impl Apply<'_> {
         account: &AccountRecord,
     ) -> Result<(), SyncError> {
         let mut apart = std::mem::take(&mut self.created_apart);
-        for transaction in std::mem::take(&mut self.left_behind) {
+        for transaction in std::mem::take(&mut self.touched) {
             let sources = self.tx.sources_of(transaction).await?;
             let live: Vec<_> = sources
                 .iter()
                 .filter(|source| !self.is_vanished(&source.id))
                 .collect();
-            // Gone since, or a record of this connection joined it again.
-            if live.is_empty() || live.iter().any(|one| one.connection == self.connection) {
+            // Gone since, or both this connection and another report it.
+            let own = |source: &&SourceRecord| source.connection == self.connection;
+            if live.is_empty() || (live.iter().any(own) && !live.iter().all(own)) {
                 continue;
             }
             let current = self.tx.get_transaction(transaction).await?;

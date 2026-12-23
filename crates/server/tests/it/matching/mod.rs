@@ -13,6 +13,7 @@ mod ownership;
 mod pending;
 mod regrouping;
 mod reimport;
+mod sequences;
 mod split_amounts;
 mod two_forms;
 
