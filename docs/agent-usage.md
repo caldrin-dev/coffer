@@ -825,8 +825,8 @@ still gets a balance, dated 31 days back. The audit entry
 `balances_first_day` and `balances_last_day`, `balances_other_currency` for those
 dropped, and `balances_already_there` for those skipped. It holds no amount.
 Removing or forgetting a connection deletes what was
-kept for its unbound accounts. There is no way to unbind: a bound provider
-account stays bound. coffer syncs every connection on a schedule
+kept for its unbound accounts. A provider account bound to the wrong account can be unbound and bound to the right
+one: see [Undoing a wrong binding](#undoing-a-wrong-binding). coffer syncs every connection on a schedule
 (`COFFER_SYNC_INTERVAL_HOURS`), and you can ask for a sync.
 
 A balance's date may honestly be old: it can be the day the balance last changed.
@@ -937,6 +937,60 @@ the connection when it is next due. For SimpleFin, ask the owner for a new setup
 it to `POST /api/v1/connections/{connection_id}/simplefin/reconnect` as
 `{"setup_token": "..."}`: the connection becomes `active` again and keeps
 its provider accounts, bindings and history.
+
+#### Undoing a wrong binding
+
+A provider account bound to the wrong account is unbound, then bound to the right one. A member
+decides, since it rewrites the history of both accounts. It needs `write` and `everything`, with
+`all` at `write` for a token with grants. It is an API call only: no MCP tool and no page does it.
+
+1. `GET /api/v1/provider-accounts/{provider_account_id}/unbind-preview` says what would happen and
+   changes nothing. `transactions_deleted` leave the account, the oldest dated `oldest_deleted_on`,
+   with the balances of `balance_days_taken_back` days. `transactions_kept` stay, flagged
+   `source_removed`: a person worked on them, merged them or told them apart from another.
+   `transactions_left_to_another` stay too, since another provider reports them.
+   `balance_days_unattributed` are balances from before coffer kept which provider account
+   reported them: they stay, and only a person can correct them. `text` says it in words: show the
+   member the counts and that text. Two things the next bind doesn't bring back as they were: a
+   category only a rule filled comes back only if a rule that is still enabled fills it, and a
+   balance this provider account's sync wrote over one from another provider or a person, for the
+   same day, isn't restored (the day stays empty until a balance is reported or recorded for it
+   again). The counts are of now: what a sync adds before the unbind and nobody worked on leaves
+   too, and returns with the next bind.
+2. `POST .../unbind` with `{"account": "<id>"}`, the account it is bound to now, does it and
+   answers the same counts. If it was bound elsewhere meanwhile, or isn't bound any more, the answer
+   is a 409 `conflict` and nothing changes: ask for the preview again. It takes no
+   `Idempotency-Key`; sent twice, the second is that 409.
+3. `POST .../bind` with the right account, or `.../create-account` when it doesn't exist yet. The
+   answer (`provider_account` of a create) says what the held records found: `rejoined`,
+   transactions that got their records back; `moved`, those that came over from the wrong account
+   with their notes, splits, review and links; `left_behind`, those that got no record back and are
+   still in the account they were in, where a purchase may now show twice; and
+   `records_other_currency`, records that stay held because they are in another currency. Tell the
+   member about the last two when they aren't 0. A transaction whose transfer is linked with one in
+   the right account can't move there: the bind is a 409 until a member unlinks them.
+
+Two accounts bound the wrong way round are **both unbound before either is bound**, whether or not
+they are on one connection. A transaction a person worked on waits for the record that left it only
+once that record's provider account is unbound: bind one of the two while the other is still in
+the wrong place, and a purchase alike in both accounts can take the other's note, with nothing
+flagged. (On one connection, the bind would also be a 409 while the other still feeds the account.)
+
+The same bank account under a new connection, the old one still there: **remove the old connection,
+or bind the new one before unbinding the old**. Unbound first and not removed, the old one is still
+waited for, so each purchase a person worked on comes twice, flagged as a possible duplicate.
+
+Until the bind, the account lacks what left it, and reports and forecasts change with it. Don't
+remove the connection in between: its records could then never be bound.
+
+**A bank that gives an account a new id is not a wrong binding.** The new id shows as another provider
+account, and the connection's old one still feeds the account. Unbinding the old one to make room takes
+out all the history nobody worked on, and the new one brings back only what its provider still
+reports, often about three months. Older history comes back only when the old one is bound again.
+`oldest_deleted_on` says how far back it goes: tell the member before they decide.
+
+When the connection was removed, unbinding only ends the binding (`history_stays: true`): every
+transaction and balance stays, and the account takes transactions entered by hand again.
 
 ## Connecting over MCP
 

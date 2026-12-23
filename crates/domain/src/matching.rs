@@ -83,8 +83,27 @@ pub struct Incoming {
     pub amount_minor: i64,
     pub description_key: String,
     pub pending: bool,
+    /// It posted a hold of its connection before its provider account was unbound: another
+    /// pending record of that connection is another purchase, as beside one that joins a hold.
+    pub took_hold: bool,
     /// The earlier record the provider says this one replaces.
     pub replaces: Option<Replaced>,
+    /// The transactions someone said are another purchase than this record, which it neither
+    /// joins nor is flagged with. Only a record held since it left a transaction has any.
+    pub apart: Vec<TransactionId>,
+    /// [`ByLooks::Asks`] when someone told the transaction it left apart from another.
+    pub by_looks: ByLooks,
+}
+
+/// What becomes of a record and a transaction that look like one purchase (M3 to M5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ByLooks {
+    /// They pair.
+    Joins,
+    /// Either was told apart from something, which a new pairing could undo, or the
+    /// transaction waits for its own record: the new one becomes a transaction, flagged with
+    /// it, and a person says.
+    Asks,
 }
 
 /// Where the record that another one replaces is.
@@ -136,6 +155,10 @@ pub struct Candidate {
     /// what a new record may bring back while this one has not. A record that may be
     /// theirs never joins this one while they have none.
     pub apart_from_lost: Vec<TransactionId>,
+    /// [`ByLooks::Asks`] when someone told it apart from another and the records are those
+    /// of a provider account being bound, or when it waits for the held record of another
+    /// provider account: it is that bank account's purchase.
+    pub by_looks: ByLooks,
 }
 
 /// Where a new record goes.

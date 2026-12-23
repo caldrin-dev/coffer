@@ -553,6 +553,30 @@ impl StoreTx {
         self.refresh_account(account, first_day, kept.through).await
     }
 
+    /// An unbind took a provider account's balances back, the earliest of `first_day`. The
+    /// rows from that day on go first, since days that no balance reaches any more have no
+    /// value to write.
+    pub(crate) async fn refresh_after_take_back(
+        &mut self,
+        account: AccountId,
+        first_day: Date,
+    ) -> Result<(), StoreError> {
+        let Some(kept) = self
+            .kept_current()
+            .await?
+            .filter(|kept| kept.covers(account))
+        else {
+            return Ok(());
+        };
+        sqlx::query("DELETE FROM account_daily_values WHERE account_id = ? AND on_date >= ?")
+            .bind(account.to_string())
+            .bind(first_day.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        self.refresh_account(account, first_day, kept.through).await
+    }
+
     async fn refresh_account(
         &mut self,
         account: AccountId,

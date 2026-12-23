@@ -284,7 +284,7 @@
   - Whatever spans every account needs an `all` grant at `transactions` to
     read (the audit log, unbound provider accounts, a connection's sync
     runs, whose counts and errors cover all its accounts) or at `write` to
-    change (creating an account, binding a provider account, requesting a
+    change (creating an account, binding or unbinding a provider account, requesting a
     sync, adding, reconnecting or removing a connection, creating or
     changing a category or group), and is refused with a 403
     that names no account otherwise.
@@ -297,11 +297,25 @@
     accounts' snapshots (`kept_balances`), and no route, page, report or audit
     entry reads them. Only the bind does, which needs `all` at `write`; it
     turns them into the account's snapshots, in its transaction, and deletes
-    them. A removed or forgotten connection's go in the same transaction as
+    them. An unbind puts back there what the provider account reported. A removed or forgotten connection's go in the same transaction as
     the removal. They do stay in a backup, like everything else in the database.
     Reconnecting a connection keeps them, as it keeps held records: new
     credentials may be a different login at the provider, and what the old one
     reported stays until a bind brings it in or the connection is removed.
+  - **Unbinding takes history out of an account** (spec §8.4), so it and its preview need what
+    binding needs: `write`, `everything`, and `all` at `write` for a token with grants. All of it is
+    decided before anything is looked up, so a provider account feeding a hidden account is refused
+    exactly like one that doesn't exist. The request names the account it is bound to now, and a
+    stale one changes nothing. What a person entered is never deleted, the provider's records are
+    held, and each transaction deleted, kept or handed over is audited with the member and
+    token. There is no MCP tool for it, so an instruction hidden in a bank's text can't
+    reach it through one. A token holding that access can still unbind and then remove the
+    connection. The records of the deleted transactions then stay in the database, but nothing in
+    coffer can bind them again: only a backup brings those transactions back.
+  - **A bind after an unbind moves what was written.** The kept transactions go to the account
+    it names with their notes and splits, so a token granted only that account can then read
+    them, whatever account they were written on. The member who binds decides that, and the
+    bind's API description says it.
   - Idempotency keys belong to the credential that sent them, so a token
     never receives a stored response another token (or the member's
     session) earned, and a create is authorized before its key is

@@ -353,6 +353,7 @@ impl World {
                 provider_account,
                 dated_in: None,
                 transacted_in: None,
+                currency: Some(record.currency),
                 provider_txn_id: format!("txn-{}", record.id),
                 transaction: Some(record.id),
                 fields: ImportedFields {
