@@ -1,7 +1,7 @@
 # coffer agent access: permissions by area
 
-Date: 2026-12-22. Status: **draft for the owner's approval**. It is written around permission areas,
-the recommended option; the owner has not chosen yet (§9). Nothing here is built.
+Date: 2026-12-22. Status: permission areas chosen by the owner on 2026-12-22 (§9). Plan:
+`docs/superpowers/plans/2026-12-22-coffer-08-agent-access.md`.
 
 It extends §6.3, §6.12 and §8.2 of `2026-10-30-coffer-design.md`. Account grants don't change.
 
@@ -122,13 +122,10 @@ the API.
 
 ## 9. Decisions
 
-For the owner:
+**How much an agent may change without asking: only the areas its token names** (owner's decision,
+2026-12-22). Not chosen: a person approving every change, and adding tools under today's scopes.
 
-1. **How much an agent may change without asking.** Recommended: areas, as written here. The alternatives
-   are proposing every change for approval, which would replace §3 to §5, or keeping today's scopes and
-   adding only the tools of §6.
-
-Calls made in this draft, open to override:
+Designer's calls, open to override:
 
 - Existing tokens keep today's access and are marked, instead of being cut off at the upgrade.
 - `review` includes payee and notes on the API but not over MCP.
