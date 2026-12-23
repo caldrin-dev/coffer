@@ -181,14 +181,17 @@ async fn an_id_the_caller_cannot_see_answers_as_an_unknown_one() {
     let hidden = enter(&world, &hidden, 3, -1_250).await;
     let created = world.server.agent_tokens.create(
         &world.alice,
-        TokenName::parse("one account").unwrap(),
-        Scope::Write,
-        None,
-        vec![TokenGrant {
-            target: GrantTarget::Account(shown),
-            level: AccountLevel::Write,
-        }],
-        coffer_server::testkit::unlimited_areas(Scope::Write),
+        coffer_server::auth::Check::AssumedForTests,
+        coffer_server::auth::NewToken {
+            name: TokenName::parse("one account").unwrap(),
+            scope: Scope::Write,
+            lifetime: None,
+            grants: vec![TokenGrant {
+                target: GrantTarget::Account(shown),
+                level: AccountLevel::Write,
+            }],
+            areas: coffer_server::testkit::unlimited_areas(Scope::Write),
+        },
     );
     let (_, token) = created.await.unwrap();
     let uri = format!("/api/v1/transactions/{reported}/dismiss-duplicate");
