@@ -59,6 +59,28 @@ pub fn goal_need(
     goal_remaining(target_minor, spent_minor).min(unspent.max(0))
 }
 
+/// What has left a goal's money: what was spent on it and what covers drew from it, each never
+/// below 0, so that a refund doesn't hide a draw. [`goal_need`] takes it as what was spent.
+#[must_use]
+pub fn goal_used(spent_minor: i64, drawn_minor: i64) -> i64 {
+    spent_minor.max(0).saturating_add(drawn_minor.max(0))
+}
+
+/// How far short covers leave a goal at `at`: what it would hold back without `drawn_minor`, less
+/// what it does. Never more than was drawn, and 0 where nothing it had accrued is missing.
+#[must_use]
+pub fn goal_short(
+    target_minor: i64,
+    spent_minor: i64,
+    drawn_minor: i64,
+    start_on: Date,
+    due_on: Date,
+    at: Date,
+) -> i64 {
+    let need = |used| goal_need(target_minor, used, start_on, due_on, at);
+    need(spent_minor) - need(goal_used(spent_minor, drawn_minor))
+}
+
 #[cfg(test)]
 mod tests {
     use jiff::ToSpan;
