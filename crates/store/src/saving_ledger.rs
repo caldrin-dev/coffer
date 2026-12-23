@@ -18,6 +18,7 @@ use crate::transfer_rates;
 
 const ACCOUNTS: &str = "SELECT a.id AS account, a.kind AS kind, a.liquidity AS liquidity, \
      a.include_in_net_worth AS in_net_worth, a.belongs_to AS belongs_to, \
+     a.closed_at IS NOT NULL AS closed, \
      (SELECT MIN(t.posted_on) FROM transactions t WHERE t.account_id = a.id AND t.pending = 0) \
      AS first_on FROM accounts a";
 
@@ -25,7 +26,8 @@ const ACCOUNTS: &str = "SELECT a.id AS account, a.kind AS kind, a.liquidity AS l
 /// still pending, since the money is as good as gone. A deposit isn't there until it posts, and a
 /// pending charge its provider took back never happened. One with a link that stands, or that no
 /// longer adds up to its splits, is read whole whatever its splits say, but for money from an
-/// account that isn't the household's: its splits say what that was.
+/// account that isn't the household's: its splits say what that was. An account closed since is
+/// read past `?2` too: what left it this month isn't in it any more.
 const LINES: &str = "WITH moved AS ( \
      SELECT t.id, substr(t.posted_on, 1, 7) AS month, t.currency, t.account_id, t.amount_minor, \
      t.flag_source_removed AS removed, t.flag_split_mismatch AS revised, \
@@ -40,7 +42,8 @@ const LINES: &str = "WITH moved AS ( \
      LEFT JOIN transactions o ON o.id = \
      CASE WHEN lk.outflow_id = t.id THEN lk.inflow_id ELSE lk.outflow_id END \
      LEFT JOIN accounts ao ON ao.id = o.account_id \
-     WHERE t.posted_on >= ?1 AND t.posted_on < ?2 AND a.include_in_net_worth = 1 \
+     WHERE t.posted_on >= ?1 AND (t.posted_on < ?2 OR a.closed_at IS NOT NULL) \
+     AND a.include_in_net_worth = 1 \
      AND (t.pending = 0 OR (t.amount_minor < 0 AND t.flag_source_removed = 0))) \
      SELECT m.month AS month, m.currency AS currency, m.account_id AS account, c.kind AS filed, \
      m.other AS other, m.stands AS stands, m.removed AS removed, m.revised AS revised, \
@@ -64,6 +67,7 @@ fn account_from_row(row: &SqliteRow) -> Result<(AccountId, SavingAccount), Store
         liquidity: parsed(row, "liquidity")?,
         in_net_worth: flag(row, "in_net_worth")?,
         belongs_to: parsed(row, "belongs_to")?,
+        closed: flag(row, "closed")?,
         first_on: parsed_opt(row, "first_on")?,
     };
     Ok((parsed(row, "account")?, account))

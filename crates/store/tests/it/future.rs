@@ -17,8 +17,8 @@ use coffer_domain::transactions::{
     CategoryGroupName, CategoryKind, CategoryName, Description, SplitInput, TransactionOrigin,
 };
 use coffer_store::{
-    Attribution, NewAccount, NewCategory, NewCategoryGroup, NewMember, NewTransaction,
-    NewTransferLink, StoreTx,
+    AccountChanges, Attribution, NewAccount, NewCategory, NewCategoryGroup, NewMember,
+    NewTransaction, NewTransferLink, StoreTx,
 };
 use jiff::civil::{Date, date};
 
@@ -89,6 +89,16 @@ async fn cash(world: &World, code: &str) -> AccountId {
 async fn sisters(world: &World) -> AccountId {
     let sort = (AccountKind::Checking, LiquidityClass::Cash);
     account(world, "USD", sort, BelongsTo::SomeoneElse, false).await
+}
+
+async fn close(world: &World, account: AccountId) {
+    let mut tx = world.store.begin().await.unwrap();
+    let changes = AccountChanges {
+        closed_at: Some(Some(at(0))),
+        ..AccountChanges::default()
+    };
+    tx.update_account(account, changes).await.unwrap();
+    tx.commit().await.unwrap();
 }
 
 async fn category(world: &World, kind: CategoryKind) -> CategoryId {
@@ -339,6 +349,31 @@ async fn what_changes_no_counted_account_is_not_read() {
     transaction(&world, (world.account, "USD"), on, -500, food, true).await;
     let pending = in_may(Some(CategoryKind::Expense), -500);
     assert_eq!(lines(&world).await, [pending], "a pending charge");
+}
+
+/// What left an account this month isn't in it when it closes, though no average holds it.
+#[tokio::test]
+async fn a_closed_account_is_read_to_its_end() {
+    let world = world().await;
+    let old = cash(&world, "USD").await;
+    let in_january = date(2027, 1, 9);
+    for holder in [old, world.account] {
+        let holder = (holder, "USD");
+        transaction(&world, holder, in_january, -700, Filed::Nowhere, false).await;
+    }
+    assert_eq!(lines(&world).await, [], "both open");
+
+    close(&world, old).await;
+    assert_eq!(lines(&world).await, [("2027-01".into(), None, -700)]);
+    let accounts = world
+        .store
+        .future_data(TODAY)
+        .await
+        .unwrap()
+        .saving
+        .accounts;
+    assert!(accounts[&old].closed, "the one closed");
+    assert!(!accounts[&world.account].closed, "the one open");
 }
 
 /// Two legs of a link that stands are read whole, with what they differ by on the outflow.

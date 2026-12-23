@@ -47,6 +47,7 @@ enum Part {
     ToUncounted,
     // From here on, what the saving may hold that nobody saved.
     LoanPayments,
+    ToClosed,
     Unlinked,
     LinksDiffer,
     LeftOut,
@@ -55,7 +56,7 @@ enum Part {
 
 /// One sum for each [`Part`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Sums([i128; 9]);
+struct Sums([i128; 10]);
 
 impl Index<Part> for Sums {
     type Output = i128;
@@ -75,11 +76,14 @@ impl IndexMut<Part> for Sums {
 type SayMonthly = fn(Money) -> FutureCaution;
 
 /// Each doubtful part with the caution that says it.
-const DOUBTS: [(Part, SayMonthly); 5] = {
+const DOUBTS: [(Part, SayMonthly); 6] = {
     use FutureCaution as C;
     [
         (Part::LoanPayments, |monthly| {
             C::LoanPaymentsCountedAsSaved { monthly }
+        }),
+        (Part::ToClosed, |monthly| C::MovedToClosedAccounts {
+            monthly,
         }),
         (Part::Unlinked, |monthly| C::UnlinkedTransfers { monthly }),
         (Part::LinksDiffer, |monthly| C::LinkedTransfersDiffer {
@@ -115,6 +119,10 @@ pub(super) fn averages(input: &FutureInput, display: Currency) -> Result<Average
     for line in &input.saving.lines {
         if months.contains(&line.month) {
             tally.take(line);
+        }
+        // An account closed this month was emptied this month: later lines say so.
+        if months.first().is_some_and(|first| line.month >= *first) {
+            tally.take_closed(line);
         }
     }
 
@@ -225,8 +233,8 @@ struct Tally<'a> {
     sums: BTreeMap<Currency, Sums>,
     /// What left as a transfer to nobody knows where, less what came in from nobody knows where.
     unlinked: BTreeMap<(Currency, CalendarMonth), i128>,
-    /// What was paid into each loan and taken as saved, less the interest and fees it records.
-    loans: BTreeMap<(Currency, AccountId), i128>,
+    /// What the lines left in each account closed since.
+    closed: BTreeMap<(Currency, AccountId), i128>,
     /// The links across currencies whose legs were taken as one movement.
     moved_across: BTreeSet<TransferLinkId>,
     /// The months with anything on cash or a card.
@@ -240,7 +248,7 @@ impl<'a> Tally<'a> {
             include_house: input.settings.include_house,
             sums: BTreeMap::new(),
             unlinked: BTreeMap::new(),
-            loans: BTreeMap::new(),
+            closed: BTreeMap::new(),
             moved_across: BTreeSet::new(),
             months_seen: BTreeSet::new(),
         }
@@ -254,8 +262,25 @@ impl<'a> Tally<'a> {
         *(self.unlinked.entry((line.currency, line.month))).or_default() += out;
     }
 
-    fn add_to_loan(&mut self, line: &SavingLine, loan: AccountId, paid: i128) {
-        *self.loans.entry((line.currency, loan)).or_default() += paid;
+    /// Net worth stops counting a closed account whatever it held, so what is still in it was
+    /// taken as only moved, or as saved, and is in no line.
+    fn take_closed(&mut self, line: &SavingLine) {
+        let Some(account) = (self.accounts.get(&line.account))
+            .filter(|account| account.is_in_the_lines(self.include_house))
+            .filter(|account| account.closed && !account.is_owed())
+        else {
+            return;
+        };
+        let left = if account.is_cash_or_card() {
+            // A deposit its provider took back never was there.
+            !line.removed || line.minor < 0
+        } else {
+            stays_in_investment(line)
+        };
+        if left {
+            *(self.closed.entry((line.currency, line.account))).or_default() +=
+                i128::from(line.minor);
+        }
     }
 
     fn take(&mut self, line: &SavingLine) {
@@ -300,7 +325,7 @@ impl<'a> Tally<'a> {
             self.moved_across.extend(leg.across);
             // One loan paid off with another only moved what is owed.
             if goes_out && other.is_loan() && !account.is_loan() {
-                self.add_to_loan(line, leg.account, size);
+                self.add(line, Part::LoanPayments, size);
             }
             true
         } else if goes_out {
@@ -330,12 +355,9 @@ impl<'a> Tally<'a> {
                     self.add_unlinked(line, size);
                 }
             }
-            Some(CategoryKind::Expense) | None => {
-                self.add(line, Part::Spending, size);
-                if account.is_loan() {
-                    self.add_to_loan(line, line.account, -size);
-                }
-            }
+            // On a loan too: whether it is interest or something the loan paid for can't be told,
+            // so it takes nothing off what is said of its payments.
+            Some(CategoryKind::Expense) | None => self.add(line, Part::Spending, size),
             Some(CategoryKind::Income) => {
                 if account.is_cash_or_card() || account.is_loan() {
                     self.add(line, Part::Income, -size);
@@ -352,7 +374,7 @@ impl<'a> Tally<'a> {
                 self.add_unlinked(line, -size);
             }
             if account.is_loan() {
-                self.add_to_loan(line, line.account, size);
+                self.add(line, Part::LoanPayments, size);
             }
             return;
         }
@@ -377,11 +399,33 @@ impl<'a> Tally<'a> {
         for (&(currency, _), out) in &self.unlinked {
             sums.entry(currency).or_default()[Part::Unlinked] += out.max(&0);
         }
-        // Loan by loan: the interest one records says nothing of what another's payments held.
-        for (&(currency, _), paid) in &self.loans {
-            sums.entry(currency).or_default()[Part::LoanPayments] += paid.max(&0);
+        // Account by account: one emptied of an older balance says nothing of another.
+        for (&(currency, _), left) in &self.closed {
+            sums.entry(currency).or_default()[Part::ToClosed] += left.max(&0);
         }
         sums
+    }
+}
+
+/// Whether `line` changed what the saving takes an investment to hold: a link that stands, or
+/// money the saving took as gone or a caution names. Its trades and what it earns aren't in the
+/// saving, so neither is losing them.
+fn stays_in_investment(line: &SavingLine) -> bool {
+    if line.linked.is_some_and(|leg| leg.stands) {
+        return true;
+    }
+    if line.minor < 0 {
+        line.revised
+            || match line.filed {
+                Some(CategoryKind::Expense | CategoryKind::Transfer) => true,
+                Some(CategoryKind::Income) => line.removed,
+                None => false,
+            }
+    } else {
+        // It evened out a transfer that left another account, so nothing was said of that one.
+        line.filed == Some(CategoryKind::Transfer)
+            && line.linked.is_none()
+            && !(line.removed || line.revised || line.possible_duplicate)
     }
 }
 

@@ -56,6 +56,7 @@ fn holding(kind: AccountKind) -> SavingAccount {
         liquidity: default_liquidity(kind),
         in_net_worth: true,
         belongs_to: BelongsTo::Household,
+        closed: false,
         first_on: Some(date(2025, 6, 10)),
     }
 }

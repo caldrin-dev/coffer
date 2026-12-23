@@ -240,11 +240,37 @@ async fn a_mortgages_own_interest_is_not_taken_twice() {
     says(&answer, "firm", &json!([]), "the house left out");
 
     // Counted, 500.00 of the payment lowers the debt and the interest is spent. Whether that
-    // is all the interest isn't known, so the rest is still said.
+    // is all the interest isn't known, so the whole payment is said.
     let answer = world.choose(&json!({"include_house": true})).await;
     assert_eq!(monthly(&answer), [500_000, 570_000, 0, 0, -70_000]);
-    let repaid = one("loan_payments_counted_as_saved", 50_000);
+    let repaid = one("loan_payments_counted_as_saved", 200_000);
     says(&answer, "provisional", &repaid, "the house counted");
+}
+
+/// 600.00 a month to a loan that records what it bought and not the 150.00 of interest in each
+/// payment. The purchase is spending, and says nothing of the interest.
+#[tokio::test]
+async fn what_a_loan_bought_does_not_hide_its_interest() {
+    // 800.00 - 30,000.00 ÷ 12 = -1,700.00, and 800.00 - 20,000.00 ÷ 12 = -866.67. The right
+    // savings are 150.00 lower, and the caution covers that.
+    for (kind, bought, paid, saved, case) in [
+        ("loan", 3_000_000, 60_000, -170_000, "a car"),
+        ("other_liability", 2_000_000, 40_000, -86_667, "a roof"),
+    ] {
+        let (world, checking) = household().await;
+        let transfer = world.category("Moves", "transfer").await;
+        let goods = world.category("Goods", "expense").await;
+        let loan = world.worth("Loan", kind, -bought).await;
+        world.moved(loan, "2026-01-02", -bought, Some(&goods)).await;
+        for on in each_month(3) {
+            let (out, into) = ((checking, paid), (loan, paid));
+            world.linked(&on, out, into, &transfer).await;
+        }
+        let answer = world.future().await;
+        assert_eq!(monthly(&answer)[4], saved, "{case}");
+        let payments = one("loan_payments_counted_as_saved", paid);
+        says(&answer, "provisional", &payments, case);
+    }
 }
 
 /// A link says the money is still there, whoever filed what.
@@ -376,4 +402,29 @@ async fn a_link_that_cannot_be_checked_is_said() {
     let caution = &answer["cautions"][0];
     assert_eq!(caution["kind"], "transfer_link_rate_unchecked");
     assert_eq!(caution["outflow"], usd(-125_000));
+}
+
+/// 12,500.00 dollars linked to 10.00 euros, both still pending: the charge is in the saving as
+/// only moved, so its legs are compared as if they had posted.
+#[tokio::test]
+async fn a_link_pending_on_both_sides_is_checked() {
+    for (day, kind) in [
+        ("2026-06-10", "transfer_link_rate_mismatch"),
+        ("2027-01-14", "transfer_link_rate_unchecked"),
+    ] {
+        let (world, checking) = household().await;
+        world.rates("USD", &[(day, "1.25")]).await;
+        let euros = world.worth_in("Euros", "savings", "EUR", 1_000).await;
+        let outflow = world.moved(checking, "2026-06-10", -1_250_000, None).await;
+        let inflow = world.moved(euros, "2026-06-10", 1_000, None).await;
+        world.link(&outflow, &inflow).await;
+        for leg in [&outflow, &inflow] {
+            world.plant(PENDING, leg).await;
+        }
+        let answer = world.future().await;
+        assert_eq!(monthly(&answer)[4], 80_000, "{kind}");
+        assert_eq!(answer["status"], "provisional", "{kind}");
+        let cautions = answer["cautions"].as_array().unwrap();
+        assert!(cautions.iter().any(|said| said["kind"] == kind), "{kind}");
+    }
 }

@@ -19,6 +19,7 @@ use crate::transfer_rate::CrossCurrencyLink;
 pub struct SavingLedger {
     /// Every account, whoever it belongs to: a line and the leg it is linked to name theirs.
     pub accounts: BTreeMap<AccountId, SavingAccount>,
+    /// The year averaged, and on an account closed since, everything after it too.
     pub lines: Vec<SavingLine>,
     /// The transfer links across currencies between accounts net worth counts.
     pub cross_currency_links: Vec<CrossCurrencyLink>,
@@ -34,6 +35,8 @@ pub struct SavingAccount {
     /// Net worth counts it. Never so for money that isn't the household's.
     pub in_net_worth: bool,
     pub belongs_to: BelongsTo,
+    /// Closed since: net worth stops counting what it holds, though not what it owes.
+    pub closed: bool,
     /// The day of its first posted transaction, whenever it was.
     pub first_on: Option<Date>,
 }
@@ -93,6 +96,11 @@ impl SavingAccount {
             self.liquidity,
             LiquidityClass::Cash | LiquidityClass::ShortTermLiability
         )
+    }
+
+    /// A debt: money into it lowers what is owed, and closing it loses nothing.
+    pub(super) fn is_owed(&self) -> bool {
+        self.liquidity == LiquidityClass::ShortTermLiability || self.is_loan()
     }
 
     pub(super) fn is_loan(&self) -> bool {

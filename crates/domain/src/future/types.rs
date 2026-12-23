@@ -253,9 +253,14 @@ pub enum FutureCaution {
     /// recorded: this much is owed beyond what the lines show.
     HouseOwesMoreThanItsWorth { owed: Money },
     /// This much a month was paid into loans the lines count and is taken as saved. The part
-    /// that repaid the loan is; the interest isn't, and coffer can't tell them apart.
-    /// Interest and fees the loan's own account records are spending, and not in here.
+    /// that repaid the loan is; the interest isn't, and coffer can't tell them apart. These are
+    /// the whole payments: what the loan's own account records as spent, interest or a purchase,
+    /// is spending, and isn't taken off them.
     LoanPaymentsCountedAsSaved { monthly: Money },
+    /// This much a month of what went into accounts closed since never left them, as far as the
+    /// transactions say. Net worth stops counting a closed account, so it isn't in the lines,
+    /// and the saving takes it as still there.
+    MovedToClosedAccounts { monthly: Money },
     /// This much a month left the accounts the lines start from as transfers that no link says
     /// arrived, over what came in the same way in the same month. What a loan grew by, filed
     /// nowhere, is in it too. It is taken as still there.

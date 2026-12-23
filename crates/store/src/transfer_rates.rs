@@ -18,11 +18,17 @@ use crate::transfer_links::{
 };
 use crate::{Store, StoreError, StoreTx};
 
+/// For counts that no pending amount is in: a link needs a leg posted to say anything of them.
+macro_rules! a_leg_posted {
+    () => {
+        " AND (lo.pending = 0 OR li.pending = 0)"
+    };
+}
+
 /// The links still standing between accounts that are `$counted`, in two currencies, with a
-/// leg posted from `?1` and `$until` `?2`, and at least one leg posted: pending amounts
-/// are in no count, so there is nothing to caution about.
+/// leg dated from `?1` and `$until` `?2`, and `$pending`, the clause on legs still pending.
 macro_rules! cross_currency_links {
-    ($counted:ident, $until:literal) => {
+    ($counted:ident, $until:literal, $pending:expr) => {
         concat!(
             "SELECT lk.id AS link, lo.amount_minor AS out_minor, lo.currency AS out_currency, \
              lo.posted_on AS out_on, li.amount_minor AS in_minor, li.currency AS in_currency, \
@@ -32,7 +38,8 @@ macro_rules! cross_currency_links {
             link_stands!(),
             " AND ",
             $counted!(),
-            " AND (lo.pending = 0 OR li.pending = 0) AND ((lo.posted_on >= ?1 AND lo.posted_on ",
+            $pending,
+            " AND ((lo.posted_on >= ?1 AND lo.posted_on ",
             $until,
             " ?2) OR (li.posted_on >= ?1 AND li.posted_on ",
             $until,
@@ -43,10 +50,10 @@ macro_rules! cross_currency_links {
 
 /// For a forecast: both accounts counted now, and a leg from the month's start up to and
 /// including `as_of`.
-const FOR_FORECAST: &str = cross_currency_links!(both_counted, "<=");
+const FOR_FORECAST: &str = cross_currency_links!(both_counted, "<=", a_leg_posted!());
 
 /// For a report: both accounts counted when their legs posted, and a leg in `[?1, ?2)`.
-const FOR_REPORT: &str = cross_currency_links!(both_counted_when_posted, "<");
+const FOR_REPORT: &str = cross_currency_links!(both_counted_when_posted, "<", a_leg_posted!());
 
 macro_rules! both_in_net_worth {
     () => {
@@ -54,8 +61,9 @@ macro_rules! both_in_net_worth {
     };
 }
 
-/// For a monthly saving: net worth counts both accounts, so what moved may still be there.
-const FOR_SAVING: &str = cross_currency_links!(both_in_net_worth, "<");
+/// For a monthly saving: net worth counts both accounts, so what moved may still be there. A
+/// charge still pending is in it, so a link pending on both sides is too.
+const FOR_SAVING: &str = cross_currency_links!(both_in_net_worth, "<", "");
 
 fn link_from_row(row: &SqliteRow) -> Result<CrossCurrencyLink, StoreError> {
     let money = |amount: &str, currency: &str| -> Result<Money, StoreError> {

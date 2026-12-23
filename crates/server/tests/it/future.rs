@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use super::net_worth::{World, world, world_on};
 
 mod careful;
+mod closed;
 mod edge;
 
 const FUTURE: &str = "/api/v1/future";

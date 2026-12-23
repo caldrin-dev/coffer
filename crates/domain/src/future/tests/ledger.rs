@@ -161,6 +161,97 @@ fn one_loans_interest_says_nothing_of_anothers() {
     assert_eq!(answer(&home).cautions, [said]);
 }
 
+/// What is said of 100.00 a month linked into an account closed since, with `more` on it.
+fn left_after(kind: K, more: impl IntoIterator<Item = SavingLine>) -> Vec<FutureCaution> {
+    let closed = SavingAccount {
+        closed: true,
+        ..holding(kind)
+    };
+    let mut home = with(closed);
+    // Another one, emptied of what it held before, makes up for nothing.
+    home.saving.accounts.insert(id(3), closed);
+    let swept = monthly(-900_000, None, 3, Some(super::CHECKING));
+    let paid = monthly(-10_000, None, super::CHECKING, Some(OTHER));
+    let arrived = monthly(10_000, None, OTHER, Some(super::CHECKING));
+    home.saving.lines.extend(swept.chain(paid).chain(arrived));
+    home.saving.lines.extend(more);
+    let inputs = answer(&home).inputs.unwrap();
+    assert_eq!(inputs.monthly_to_house, money(0, "USD"));
+    answer(&home).cautions
+}
+
+#[test]
+fn only_what_a_closed_account_still_held_is_said() {
+    let on_it = |month, minor, filed| SavingLine {
+        account: id(OTHER),
+        ..line(month, "USD", minor, filed)
+    };
+    let (june, this_month) = (date(2026, 6, 1), date(2027, 1, 1));
+    let expense = Some(CategoryKind::Expense);
+    let income = Some(CategoryKind::Income);
+    let left = |minor| {
+        vec![FutureCaution::MovedToClosedAccounts {
+            monthly: money(minor, "USD"),
+        }]
+    };
+    for (kind, more, said, case) in [
+        (K::Brokerage, None, left(10_000), "never touched"),
+        (K::Savings, None, left(10_000), "never touched"),
+        (
+            K::Brokerage,
+            Some(on_it(june, -60_000, expense)),
+            left(5_000),
+            "half of it spent",
+        ),
+        (
+            K::Brokerage,
+            Some(on_it(june, -60_000, None)),
+            left(10_000),
+            "a trade",
+        ),
+        (
+            K::Brokerage,
+            Some(on_it(june, 60_000, income)),
+            left(10_000),
+            "a dividend",
+        ),
+        (
+            K::Savings,
+            Some(on_it(june, -60_000, None)),
+            left(5_000),
+            "half of it gone",
+        ),
+        (
+            K::Savings,
+            Some(on_it(this_month, -120_000, expense)),
+            vec![],
+            "emptied this month",
+        ),
+        (K::CreditCard, None, vec![], "a card paid off"),
+    ] {
+        assert_eq!(left_after(kind, more), said, "{kind:?}: {case}");
+    }
+}
+
+/// Filed as transfers on both sides, they even out: only the closing says the money is gone.
+#[test]
+fn an_unlinked_transfer_into_a_closed_account_is_said() {
+    let transfer = Some(CategoryKind::Transfer);
+    for kind in [K::Brokerage, K::Savings] {
+        let mut home = with(SavingAccount {
+            closed: true,
+            ..holding(kind)
+        });
+        let out = monthly(-50_000, transfer, super::CHECKING, None);
+        let into = monthly(50_000, transfer, OTHER, None);
+        home.saving.lines.extend(out.chain(into));
+        let said = FutureCaution::MovedToClosedAccounts {
+            monthly: money(50_000, "USD"),
+        };
+        assert_eq!(answer(&home).cautions, [said], "{kind:?}");
+    }
+}
+
 #[test]
 fn a_house_that_owes_more_than_its_worth_is_said() {
     let mut home = with(holding(K::Savings));
