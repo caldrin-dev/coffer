@@ -129,7 +129,7 @@ pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
     });
     goals.sort_by(|one, other| (&one.name, one.item).cmp(&(&other.name, other.item)));
 
-    let (status, blockers, cautions) = doubts(forecast, free_money, current)?;
+    let (status, blockers, cautions) = doubts(forecast, free_money, closed)?;
     Ok(Buckets {
         month,
         as_of,
@@ -307,16 +307,18 @@ fn emergency_funds(free_money: &FreeMoney) -> Vec<EmergencyFundBucket> {
 fn doubts(
     input: &ForecastInput,
     free_money: Option<&FreeMoney>,
-    current: bool,
+    closed: Option<&MonthsRecord>,
 ) -> Result<(ForecastStatus, Vec<Blocker>, Vec<Caution>), ForecastError> {
     if let Some(free) = free_money {
         return Ok((free.status, free.blockers.clone(), free.cautions.clone()));
     }
-    let forecast = compute_forecast(&ForecastInput {
+    let current = closed.is_none();
+    let with_buckets_window = ForecastInput {
         horizon_months: 1,
         include_income: false,
         ..input.clone()
-    })?;
+    };
+    let forecast = forecast_with(&with_buckets_window, closed)?;
     let any_number = forecast
         .totals
         .iter()
