@@ -21,6 +21,8 @@ use coffer_store::{
 };
 use jiff::Timestamp;
 
+pub(crate) mod by_hand;
+
 /// The connections of which `sources` hold a posted record, leaving out
 /// `ignored` ones.
 pub(crate) fn posted_connections(

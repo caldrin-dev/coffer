@@ -9,13 +9,15 @@
 //!
 //! `placing` holds the rules, `pairing` pairs purchases nothing but their day
 //! tells apart, `nearby` finds what lies near a record, `elsewhere` finds another
-//! provider's purchases of an amount just taken, and `regrouping` finds what purchases
-//! of one amount could have been paired with instead.
+//! provider's purchases of an amount just taken, `regrouping` finds what purchases
+//! of one amount could have been paired with instead, and `by_hand` finds which purchase
+//! entered by hand a reported one may be.
 
 use jiff::civil::Date;
 
 use crate::ids::TransactionId;
 
+mod by_hand;
 mod elsewhere;
 mod nearby;
 mod pairing;
@@ -24,6 +26,7 @@ mod regrouping;
 #[cfg(test)]
 mod tests;
 
+pub use by_hand::{Shown, pair_by_hand, words_of};
 pub use elsewhere::Elsewhere;
 pub use placing::place;
 pub use regrouping::{REGROUPED_DAYS, Regrouping, Shared};

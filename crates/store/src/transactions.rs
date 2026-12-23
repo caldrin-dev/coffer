@@ -34,7 +34,8 @@ macro_rules! columns {
          categorized_by_member, categorized_by_agent, categorized_by_system, \
          categorized_by_rule, categorized_at, assigned_by_member, assigned_by_agent, \
          assigned_by_system, assigned_by_rule, assigned_at, flag_possible_duplicate, flag_source_removed, flag_split_mismatch, created_at, \
-         updated_at"
+         updated_at, origin = 'manual' OR EXISTS (SELECT 1 FROM entered_by_hand e \
+         WHERE e.transaction_id = transactions.id) AS entered_by_hand"
     };
 }
 pub(crate) use columns;
@@ -66,6 +67,9 @@ pub struct TransactionRecord {
     pub id: TransactionId,
     pub account: AccountId,
     pub origin: TransactionOrigin,
+    /// A person entered it: it is a manual one, or one that holds a bank's record since they
+    /// merged the two.
+    pub entered_by_hand: bool,
     pub posted_on: Date,
     pub transacted_on: Option<Date>,
     pub pending: bool,
@@ -119,6 +123,13 @@ impl TransactionRecord {
             payee_edited: self.payee_edited,
             transfer_link: self.transfer_link.is_some(),
         }
+    }
+
+    /// Whether it holds anything a person did, entering it included: then nothing deletes it
+    /// but a person.
+    #[must_use]
+    pub fn is_someones(&self) -> bool {
+        self.entered_by_hand || !self.user_state().is_empty()
     }
 
     /// What rules read of it.
@@ -473,6 +484,7 @@ pub(crate) fn transaction_from_row(row: &SqliteRow) -> Result<TransactionRecord,
         id: parsed(row, "id")?,
         account: parsed(row, "account_id")?,
         origin: parsed(row, "origin")?,
+        entered_by_hand: flag(row, "entered_by_hand")?,
         posted_on: parsed(row, "posted_on")?,
         transacted_on: parsed_opt(row, "transacted_on")?,
         pending: flag(row, "pending")?,
