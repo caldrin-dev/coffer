@@ -68,13 +68,13 @@ pub use members::{Member, NewMember};
 pub use net_worth::{NetWorthData, NetWorthState, RebuildBatch, RunsThrough};
 pub use passkeys::{NewPasskey, PasskeyRecord};
 pub use plan_report::PlanReportData;
-pub use spending::{SpendingData, SpendingFilter};
 pub use planned_items::{NewPlannedItem, PlannedItemChanges, PlannedItemRecord};
 pub use provider_accounts::{ProviderAccountRecord, ProviderAccountUpsert, RawBalance};
 pub use rules::{RuleFields, RuleRecord};
 pub use sessions::{NewSession, SessionRecord};
 pub use settlements::SettlementRecord;
 pub use sources::{CandidateRow, ImportedFields, NewSource, SourceRecord, SourceUpdate};
+pub use spending::{SpendingData, SpendingFilter};
 pub use sync_runs::{NewSyncRun, QueuedRun, RunCounts, SyncRunRecord};
 pub use transactions::{
     AssigneeChange, AssigneeFilter, Attribution, NewTransaction, PayeeChange, ReviewChange,

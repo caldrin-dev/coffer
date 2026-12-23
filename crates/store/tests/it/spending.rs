@@ -240,8 +240,14 @@ async fn linked_money_only_moved() {
     let found = world.october().await.unwrap();
 
     assert!(found.spending.lines.is_empty());
-    assert_eq!(found.moved_between_counted_accounts.money_out.minor_units, 500);
-    assert_eq!(found.moved_between_counted_accounts.money_in.minor_units, 500);
+    assert_eq!(
+        found.moved_between_counted_accounts.money_out.minor_units,
+        500
+    );
+    assert_eq!(
+        found.moved_between_counted_accounts.money_in.minor_units,
+        500
+    );
 }
 
 #[tokio::test]

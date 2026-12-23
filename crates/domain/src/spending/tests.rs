@@ -113,7 +113,10 @@ fn lines_past_the_limit_are_summed_in_other() {
 
     let found = only(&asked);
 
-    assert_eq!(names_and_amounts(&found.spending), [(Some("Category 1"), 500)]);
+    assert_eq!(
+        names_and_amounts(&found.spending),
+        [(Some("Category 1"), 500)]
+    );
     assert_eq!(found.spending.other.lines, 2);
     assert_eq!(found.spending.other.amount.minor_units, 500);
     assert_eq!(found.spending.other.count, 2);
@@ -139,7 +142,10 @@ fn income_is_positive_beside_spending_and_transfers_are_neither() {
     let found = only(&input(vec![pay, sweep, split(3, 3, -100)]));
 
     assert_eq!(found.income.total.amount.minor_units, 3_000);
-    assert_eq!(names_and_amounts(&found.spending), [(Some("Category 3"), 100)]);
+    assert_eq!(
+        names_and_amounts(&found.spending),
+        [(Some("Category 3"), 100)]
+    );
 }
 
 #[test]
@@ -328,9 +334,15 @@ fn each_currency_is_answered_on_its_own() {
     assert_eq!(first.spending.total.amount.minor_units, 200);
     assert_eq!(first.uncategorized.count, 2);
     assert_eq!(first.uncategorized.total.minor_units, 70);
-    assert_eq!(first.moved_between_counted_accounts.money_out.minor_units, 0);
+    assert_eq!(
+        first.moved_between_counted_accounts.money_out.minor_units,
+        0
+    );
     assert_eq!(second.spending.total.amount.minor_units, 300);
-    assert_eq!(second.moved_between_counted_accounts.money_in.minor_units, 30);
+    assert_eq!(
+        second.moved_between_counted_accounts.money_in.minor_units,
+        30
+    );
 }
 
 #[test]

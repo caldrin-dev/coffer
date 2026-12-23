@@ -17,7 +17,12 @@ const NOBODY_KNOWS: &str = "01990000-0000-7000-8000-000000000000";
 impl World {
     async fn spending(&self, query: &str) -> Value {
         let (status, text) = self
-            .send(Method::GET, &format!("{SPENDING}?{query}"), &self.admin, None)
+            .send(
+                Method::GET,
+                &format!("{SPENDING}?{query}"),
+                &self.admin,
+                None,
+            )
             .await;
         assert_eq!(status, StatusCode::OK, "{text}");
         serde_json::from_str(&text).unwrap()
@@ -82,7 +87,10 @@ async fn spending_and_income_by_category_and_group() {
         assert_eq!(found["spending"]["total"]["amount"], usd(22_500));
         assert_eq!(found["spending"]["total"]["count"], 3);
         assert_eq!(lines(&found["income"]), [(json!("Pay"), 300_000)]);
-        assert_eq!(found["uncategorized"], json!({"count": 1, "total": usd(700)}));
+        assert_eq!(
+            found["uncategorized"],
+            json!({"count": 1, "total": usd(700)})
+        );
         assert_eq!(report["partial_months"], json!([]));
     }
 }
@@ -259,7 +267,12 @@ async fn refusals_of_a_query() {
     ];
     for query in unknown.iter().chain(&out_of_range) {
         let (status, _) = world
-            .send(Method::GET, &format!("{SPENDING}?{query}"), &world.admin, None)
+            .send(
+                Method::GET,
+                &format!("{SPENDING}?{query}"),
+                &world.admin,
+                None,
+            )
             .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
     }
@@ -271,7 +284,12 @@ async fn refusals_of_a_query() {
         format!("{OCTOBER}&currency=USD"),
     ] {
         let (status, _) = world
-            .send(Method::GET, &format!("{SPENDING}?{query}"), &world.admin, None)
+            .send(
+                Method::GET,
+                &format!("{SPENDING}?{query}"),
+                &world.admin,
+                None,
+            )
             .await;
         assert!(status.is_client_error(), "{query}: {status}");
     }
