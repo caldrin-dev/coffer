@@ -307,7 +307,7 @@ that changes one line per version, each with its `effective_from`, counting only
 is in force for, and raises the item's cautions once. A bill is matched to a payment within
 10% of any amount it held during that month, so lowering a bill already paid doesn't make it
 unpaid: the payment's `difference` shows what it paid over the new amount. Plan versus actual
-reads, for each month, the version in force then. A change from this month also applies
+reads, for each month, the version in force then, but a one-off as it is now. A change from this month also applies
 its fields to a change already pending for next month, as a second version for next month
 (audited with `next_month_` fields), so next month keeps its rise with the new values.
 
@@ -346,8 +346,8 @@ objects in its `settlements`, ordered by month.
   payment for is what `bill_not_seen` is for.
 - **What may be settled:** a recurring `bill` and a one-off, going out. A budget is
   reduced by spending and a goal has links, so each answers 422, as does income. What
-  counts is what the item is in the month you settle: a bill that becomes a budget next
-  month can be settled for this month and not for that one.
+  counts is what a bill is in the month you settle: one that becomes a budget next
+  month can be settled for this month and not for that one. A one-off counts as it is now.
   An item settled for this month can't become a budget or income this month: that
   `PATCH` is a 409 `conflict` until the settlement is deleted.
 - **Changing the item:** a settlement was made on what the item then owed and when.
@@ -1201,7 +1201,7 @@ low point         = the earliest day of the lowest projected cash
 `GET /api/v1/buckets` (MCP `get_buckets`; `read`, and `all` at `transactions` for a token with
 grants) answers "how is each part of the plan doing this month?". `month` (`YYYY-MM`) is this
 month by default, or one of the 36 before it; any other is a 422. This month is worked out as
-of today and a past one as of its last day, with the plan in force that month.
+of today and a past one as of its last day, with the plan in force that month (a one-off as it is now).
 
 - Each planned outflow with an occurrence in the month is a bucket, with `planned`, `spent`,
   `left` (what it still needs) and `over` (how far spending went past the plan). None is ever

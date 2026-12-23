@@ -161,7 +161,7 @@ fn bills_paid(
         let read_from = payments_read_from(today);
         ForecastInput::to_match_bills(
             today,
-            items_at(&active, today, &settled),
+            items_at(&active, today, today, &settled),
             spent,
             payments
                 .iter()
@@ -176,7 +176,7 @@ fn bills_paid(
         today,
         from,
         through,
-        items: items_over(&active, months_read(from, through, today), &settled),
+        items: items_over(&active, months_read(from, through, today), today, &settled),
         spent_transactions: payments,
         // The months are reported as one, so a payment refunded in any of them paid nothing, as
         // `actual` nets the two (R6).
@@ -225,7 +225,10 @@ fn input(
                     .remove(&item.id)
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|&(month, _)| terms(&item).may_settle(month))
+                    .filter(|&(month, _)| {
+                        CalendarMonth::of(today)
+                            .is_ok_and(|this_month| terms(&item).may_settle(month, this_month))
+                    })
                     .collect(),
                 id: item.id,
                 name: item.name.as_str().to_owned(),

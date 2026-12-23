@@ -166,7 +166,8 @@ pub(super) fn refused(err: ForecastError) -> LedgerError {
 /// A period out of range reads no more here: the calculation refuses it.
 fn first_month(data: &ForecastData, asked: Asked) -> Option<CalendarMonth> {
     let days = (asked.month.first_day(), asked.as_of);
-    let items = items_over(&data.items, days, &settled_months(&data.settlements));
+    let settled = settled_months(&data.settlements);
+    let items = items_over(&data.items, days, asked.today, &settled);
     let long = long_budgets(&items, asked.month).ok()?;
     let first = long
         .iter()
@@ -212,7 +213,7 @@ pub(super) fn gather(asked: Asked, data: BucketsData) -> Result<BucketsInput, Fo
                 today,
                 from,
                 through: month,
-                items: items_over(&items, months_read(from, month, today), &settled),
+                items: items_over(&items, months_read(from, month, today), today, &settled),
                 spent_transactions: data
                     .spent_transactions
                     .iter()

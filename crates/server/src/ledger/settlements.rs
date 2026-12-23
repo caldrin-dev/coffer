@@ -154,14 +154,10 @@ impl Ledger {
         let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
         validate_settlement_month(month, today).map_err(invalid)?;
-        let item = tx
-            .get_planned_item(
-                id,
-                CalendarMonth::of(today).map_err(|_| LedgerError::NotFound)?,
-            )
-            .await?;
+        let this_month = CalendarMonth::of(today).map_err(|_| LedgerError::NotFound)?;
+        let item = tx.get_planned_item(id, this_month).await?;
         // What the item is in the month settled, which a pending change may make something else.
-        if !terms(&item).may_settle(month) {
+        if !terms(&item).may_settle(month, this_month) {
             return Err(LedgerError::Invalid(NOT_SETTLEABLE));
         }
         if occurrences_in(&item.schedule, month).is_empty() {
