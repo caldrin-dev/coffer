@@ -7,6 +7,8 @@
 //! its money keeps off the budgets what it would have kept without lending, and settling it may
 //! raise the need by up to what it lent, which its bucket shows as `over`. Counting covers would
 //! leave its budgets that much spending instead, and free money too high with nothing to say so.
+//! A budget a cover gave money, beside a settled bill, may need more too, by up to what it was
+//! given: the floor reads what budgets plan before covers, so it errs towards holding more.
 
 use std::collections::{BTreeMap, BTreeSet};
 

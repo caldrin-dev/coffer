@@ -319,8 +319,8 @@ async fn the_emergency_fund_covers_without_freeing_money() {
 }
 
 /// A course of 1,000.00 lent 400.00 to the upkeep budget of its category, 900.00 spent of 500.00.
-/// Settled as paid, it takes the 600.00 it had left off the budget's spending, and with no cover
-/// all 900.00.
+/// Settled as paid, it takes all 900.00 off the budget's spending, what it lent included, as with
+/// no cover.
 #[tokio::test]
 async fn plan_versus_actual_reads_what_a_settled_bill_lent() {
     let world = world().await;
@@ -348,7 +348,7 @@ async fn plan_versus_actual_reads_what_a_settled_bill_lent() {
         row.unwrap()["spent"].clone()
     };
 
-    assert_eq!(spent().await, usd(30_000));
+    assert_eq!(spent().await, usd(0));
     world.take_back(&made).await;
     assert_eq!(spent().await, usd(0));
 }

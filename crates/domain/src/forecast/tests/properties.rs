@@ -24,7 +24,7 @@ use crate::plan::{
 mod covers;
 mod oracle;
 
-pub(super) use covers::{CoverPick, cover_picks, covers_of, held, lent_by_settled};
+pub(super) use covers::{CoverPick, cover_picks, covers_of, held, settling_allowance};
 use oracle::{check_reduction, check_settled_list, dated, unsettled};
 
 pub(super) const MAX_AMOUNT: i64 = 1_000_000_000;
@@ -465,19 +465,21 @@ proptest! {
 
     /// A settled occurrence owes nothing, so spending moves on to other bills and budgets, and
     /// what it keeps off a budget is no more than settling saved: the need can only fall,
-    /// whatever the plan. Only a settled bill that lent may raise it, by what covers took from it.
+    /// whatever the plan. Covers may raise it, by what they took from settled bills and gave the
+    /// budgets sharing a category with one.
     #[test]
     fn settling_never_raises_the_need_nor_touches_cash_or_the_emergency_fund(input in input()) {
         let settled = compute_forecast(&input).unwrap();
         let plain = compute_forecast(&unsettled(&input)).unwrap();
-        let lent = lent_by_settled(&input);
+        let allowed = settling_allowance(&input);
         for row in &settled.totals {
             let before = plain.totals.iter().find(|other| other.currency == row.currency);
             let Some(before) = before else {
                 panic!("settling never adds a currency");
             };
-            let lent = lent.get(&row.currency).copied().unwrap_or_default();
-            prop_assert!(wide(row.cash_needed) <= wide(before.cash_needed) + lent, "need");
+            let allowed = allowed.get(&row.currency).copied().unwrap_or_default();
+            let most = wide(before.cash_needed) + allowed;
+            prop_assert!(wide(row.cash_needed) <= most, "need");
             prop_assert_eq!(row.cash_available, before.cash_available, "cash");
             prop_assert_eq!(row.emergency_fund, before.emergency_fund, "emergency fund");
         }

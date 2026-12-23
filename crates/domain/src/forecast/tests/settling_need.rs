@@ -262,16 +262,16 @@ fn the_floor_keeps_only_what_the_budget_could_use() {
     assert_eq!(need(&input), 1_000);
 }
 
-/// A cover of `minor` made on 14 November.
-fn covered(from: &ItemInput, to: &ItemInput, minor: i64) -> CoverInput {
+/// A cover of `minor` made on `on`, for its month.
+fn covered(from: &ItemInput, to: &ItemInput, minor: i64, on: Date) -> CoverInput {
     let id = |item: &ItemInput| match item.source {
         LineSource::PlannedItem { id } => id,
         LineSource::Hypothetical { .. } => panic!("a stored item"),
     };
     CoverInput {
         id: CoverId::new(),
-        month: month("2026-11"),
-        on: date(2026, 11, 14),
+        month: CalendarMonth::of(on).unwrap(),
+        on,
         from: CoverSource::Bucket(id(from)),
         to: id(to),
         amount: usd(minor),
@@ -320,7 +320,7 @@ fn a_course_that_lent() -> ForecastInput {
         .insert(month("2026-11"), SettlementKind::Paid);
     let mut upkeep = budget(monthly("Upkeep", usd(500), date(2026, 11, 20), home));
     upkeep.tier = Some(PlanTier::Flexible);
-    let cover = covered(&course, &upkeep, 400);
+    let cover = covered(&course, &upkeep, 400, date(2026, 11, 14));
     ForecastInput {
         items: vec![course, upkeep],
         category_spent: vec![spent(home, 900)],
@@ -354,7 +354,7 @@ fn a_bill_needs_no_more_than_its_unpaid_occurrences_whatever_it_was_given() {
     lessons.tier = Some(PlanTier::Flexible);
     let mut hobbies = budget(monthly("Hobbies", usd(100), date(2026, 11, 20), fun));
     hobbies.tier = Some(PlanTier::Flexible);
-    let cover = covered(&hobbies, &lessons, 50);
+    let cover = covered(&hobbies, &lessons, 50, date(2026, 11, 14));
     let input = ForecastInput {
         items: vec![once, lessons, hobbies],
         category_spent: vec![spent(school, 2_050)],
@@ -369,6 +369,44 @@ fn a_bill_needs_no_more_than_its_unpaid_occurrences_whatever_it_was_given() {
     };
     assert_eq!(need(&unsettled(&input)), 2_050);
     assert_eq!(need(&input), 2_050);
+}
+
+/// The third committed seed, by hand. As of 28 February 2027 to 28 March: Lessons of 950 on the
+/// 28th, February's settled as paid, an upkeep budget of 1,000 in their category and a hobbies
+/// budget of 300 in another, with 3,100 spent in the first. With no cover the need is 1,600
+/// settled or not. Hobbies covering 200 for upkeep lowers it to 1,400 unsettled, but to 1,450
+/// settled: the settled bill may have taken what upkeep was given. It errs towards holding more,
+/// by no more than the 200 given.
+#[test]
+fn a_budget_given_money_beside_a_settled_bill_may_need_more_of_it() {
+    let (school, fun) = (CategoryId::new(), CategoryId::new());
+    let mut lessons = monthly("Lessons", usd(950), date(2026, 10, 29), school);
+    lessons
+        .settled
+        .insert(month("2027-02"), SettlementKind::Paid);
+    let mut upkeep = budget(monthly("Upkeep", usd(1_000), date(2026, 10, 1), school));
+    upkeep.tier = Some(PlanTier::Flexible);
+    let hobbies = budget(monthly("Hobbies", usd(300), date(2026, 10, 1), fun));
+    let cover = covered(&hobbies, &upkeep, 200, date(2027, 2, 28));
+    let mut input = ForecastInput {
+        today: date(2027, 2, 28),
+        as_of: date(2027, 2, 28),
+        items: vec![lessons, upkeep, hobbies],
+        category_spent: vec![spent(school, 3_100)],
+        spent_transactions: vec![
+            paid_on(school, usd(1_000), date(2027, 2, 27)),
+            paid_on(school, usd(950), date(2027, 2, 28)),
+            paid_on(school, usd(950), date(2027, 2, 28)),
+        ],
+        horizon_months: 1,
+        emergency_funds: fixed_fund(usd(0)),
+        ..household()
+    };
+    assert_eq!(need(&unsettled(&input)), 1_600);
+    assert_eq!(need(&input), 1_600);
+    input.covers = vec![cover];
+    assert_eq!(need(&unsettled(&input)), 1_400);
+    assert_eq!(need(&input), 1_450);
 }
 
 /// Dates where a month's length matters, an ordinary one, and a bill's own day.
@@ -500,10 +538,11 @@ proptest! {
         );
     }
 
-    /// With covers between its bills and budgets, and from a goal, a settled bill that lent may
-    /// raise the need, by what covers took from it at most. Without one it still never rises.
+    /// With covers between its bills and budgets, and from a goal, settling may raise the need by
+    /// what they took from settled bills and gave the budgets sharing a category with one at most.
+    /// Without such covers it still never rises.
     #[test]
-    fn settling_raises_the_need_by_no_more_than_settled_bills_lent(
+    fn settling_raises_the_need_by_no_more_than_its_covers_allow(
         crowded in crowded_household(),
         picks in super::properties::cover_picks(),
     ) {
@@ -515,11 +554,11 @@ proptest! {
         }
         input.items.push(trip);
         input.covers = super::properties::covers_of(&picks, &input.items, input.as_of);
-        let lent = super::properties::lent_by_settled(&input);
-        let lent = lent.get(&usd(0).currency).copied().unwrap_or_default();
+        let allowed = super::properties::settling_allowance(&input);
+        let allowed = allowed.get(&usd(0).currency).copied().unwrap_or_default();
         prop_assert!(
-            i128::from(need(&input)) <= i128::from(need(&unsettled(&input))) + lent,
-            "settling raised the need by more than was lent"
+            i128::from(need(&input)) <= i128::from(need(&unsettled(&input))) + allowed,
+            "settling raised the need by more than its covers allow"
         );
     }
 }

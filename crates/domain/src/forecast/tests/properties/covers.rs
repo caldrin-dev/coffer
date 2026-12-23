@@ -13,7 +13,7 @@ use proptest::{collection, proptest};
 use super::super::with_cover_months;
 use super::{MAX_AMOUNT, input, wide};
 use crate::forecast::covers::Moves;
-use crate::forecast::reduction::reduce;
+use crate::forecast::reduction::{is_stored_budget, pool_key, reduce};
 use crate::forecast::{
     CoverInput, ForecastInput, ItemInput, LineSource, compute_cash_projection, compute_forecast,
     compute_free_money, long_budgets,
@@ -155,19 +155,32 @@ fn moves(input: &ForecastInput) -> Vec<Moves> {
     by_item.map(|adjustment| adjustment.moves).collect()
 }
 
-/// What covers took in each currency from the bills settled in `as_of`'s month: the most settling
-/// them may raise the need by.
-pub(in crate::forecast::tests) fn lent_by_settled(
+/// The most settling may raise the need by in each currency: what covers took from the bills
+/// settled in `as_of`'s month, and what they gave the budgets sharing a category with one.
+pub(in crate::forecast::tests) fn settling_allowance(
     input: &ForecastInput,
 ) -> BTreeMap<Currency, i128> {
     let month = CalendarMonth::of(input.as_of).unwrap();
-    let mut lent = BTreeMap::new();
+    let is_settled = |item: &ItemInput| item.settled.contains_key(&month);
+    let settled: Vec<_> = input
+        .items
+        .iter()
+        .filter(|item| is_settled(item))
+        .filter_map(pool_key)
+        .collect();
+    let mut allowed = BTreeMap::new();
     for (item, moves) in input.items.iter().zip(moves(input)) {
-        if item.settled.contains_key(&month) {
-            *lent.entry(item.amount.currency).or_default() += moves.out_of;
-        }
+        let allowance = if is_settled(item) {
+            moves.out_of
+        } else if is_stored_budget(item) && pool_key(item).is_some_and(|key| settled.contains(&key))
+        {
+            moves.into
+        } else {
+            continue;
+        };
+        *allowed.entry(item.amount.currency).or_default() += allowance;
     }
-    lent
+    allowed
 }
 
 /// What free money holds back in each currency: what the plan still needs, and what goals have.

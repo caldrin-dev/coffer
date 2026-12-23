@@ -855,7 +855,8 @@ one pool of spending:
    transaction that fits, or else up to its amount of the pool, never so far that settling
    raises the need before covers. A bill that lent its money keeps off as much as if it had
    not, so settling it may raise the need by up to what it lent, which its bucket shows as
-   `over`. A budget can then read low with no caution, and only its `reduced_by`
+   `over`. A budget a cover gave money, in a settled bill's category, may need more too, by up
+   to what it was given: this errs towards holding more. A budget can then read low with no caution, and only its `reduced_by`
    shows it: rent of 2,000 charged 2,300 doesn't fit, so 300 reduces a budget of 500. Its
    other months are as ever.
 5. A bill or one-off dated `as_of` or within the next 7 days that a payment already
