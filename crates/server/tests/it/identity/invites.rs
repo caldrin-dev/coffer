@@ -68,7 +68,12 @@ async fn invite_creates_member_with_invite_role() {
     let (server, _, alice) = with_admin().await;
     let link = server
         .identity
-        .create_invite(&session(alice, Role::Admin), Role::Member, None)
+        .create_invite(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     assert!(
@@ -161,6 +166,7 @@ async fn invite_display_name_is_the_fallback() {
         .identity
         .create_invite(
             &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
             Role::Admin,
             Some(display("Bobby")),
         )
@@ -189,7 +195,12 @@ async fn new_member_needs_a_free_username() {
     let (server, _, alice) = with_admin().await;
     let link = server
         .identity
-        .create_invite(&session(alice, Role::Admin), Role::Member, None)
+        .create_invite(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let token = link_token(&link);
@@ -224,7 +235,12 @@ async fn invite_consumed_once_under_race() {
     let (server, _, alice) = with_admin().await;
     let link = server
         .identity
-        .create_invite(&session(alice, Role::Admin), Role::Member, None)
+        .create_invite(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let token = link_token(&link);
@@ -264,7 +280,12 @@ async fn expired_invite_rejected() {
     let (server, _, alice) = with_admin().await;
     let link = server
         .identity
-        .create_invite(&session(alice, Role::Admin), Role::Member, None)
+        .create_invite(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     server.clock.advance(server.config.invite_ttl);
@@ -286,7 +307,12 @@ async fn revoked_invite_rejected_and_no_longer_pending() {
     let admin = session(alice, Role::Admin);
     let link = server
         .identity
-        .create_invite(&admin, Role::Member, None)
+        .create_invite(
+            &admin,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let pending = server.identity.list_pending_invites(&admin).await.unwrap();
@@ -336,7 +362,12 @@ async fn member_cannot_create_invite() {
 
     let err = server
         .identity
-        .create_invite(&bob_session, Role::Member, None)
+        .create_invite(
+            &bob_session,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap_err();
     assert!(
@@ -353,7 +384,11 @@ async fn member_cannot_create_invite() {
     assert!(matches!(err, AuthError::Denied(_)), "{err:?}");
     let err = server
         .identity
-        .create_reenroll(&bob_session, alice)
+        .create_reenroll(
+            &bob_session,
+            coffer_server::auth::Check::AssumedForTests,
+            alice,
+        )
         .await
         .unwrap_err();
     assert!(
@@ -362,7 +397,12 @@ async fn member_cannot_create_invite() {
     );
     let err = server
         .identity
-        .set_role(&bob_session, bob, Role::Admin)
+        .set_role(
+            &bob_session,
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+            Role::Admin,
+        )
         .await
         .unwrap_err();
     assert!(matches!(err, AuthError::Denied(_)), "{err:?}");
@@ -387,12 +427,22 @@ async fn bob_admin_with_invite(
     let (_, bob) = with_bob(server, alice).await;
     server
         .identity
-        .set_role(&session(alice, Role::Admin), bob, Role::Admin)
+        .set_role(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+            Role::Admin,
+        )
         .await
         .unwrap();
     let link = server
         .identity
-        .create_invite(&session(bob, Role::Admin), Role::Member, None)
+        .create_invite(
+            &session(bob, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let invite = server
@@ -457,7 +507,12 @@ async fn disabling_an_admin_revokes_their_pending_invites() {
     let (bob, link, invite) = bob_admin_with_invite(&server, alice).await;
     let alices_invite = server
         .identity
-        .create_invite(&session(alice, Role::Admin), Role::Member, None)
+        .create_invite(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
 
@@ -476,13 +531,23 @@ async fn demoting_an_admin_revokes_their_pending_invites() {
     let (bob, link, invite) = bob_admin_with_invite(&server, alice).await;
     let alices_invite = server
         .identity
-        .create_invite(&session(alice, Role::Admin), Role::Member, None)
+        .create_invite(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
 
     server
         .identity
-        .set_role(&session(alice, Role::Admin), bob, Role::Member)
+        .set_role(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+            Role::Member,
+        )
         .await
         .unwrap();
 

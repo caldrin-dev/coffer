@@ -351,11 +351,14 @@ async fn call(
         .agent_tokens
         .create(
             &world.alice,
-            TokenName::parse("claude").unwrap(),
-            Scope::Write,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Write),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("claude").unwrap(),
+                scope: Scope::Write,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Write),
+            },
         )
         .await
         .unwrap();

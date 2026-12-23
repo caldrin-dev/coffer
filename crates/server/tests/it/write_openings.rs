@@ -146,8 +146,9 @@ fn every_ceremony_is_known() {
     assert_eq!(
         calls_of(SERVER, ".begin_ceremony("),
         known(&[
-            // Finishing an enrollment and a sign-in.
-            ("auth/identity.rs", 2),
+            // Finishing an enrollment, then a sign-in.
+            ("auth/identity.rs", 1),
+            ("auth/identity/passkey_use.rs", 1),
             // Signing out.
             ("auth/sessions.rs", 1),
         ])

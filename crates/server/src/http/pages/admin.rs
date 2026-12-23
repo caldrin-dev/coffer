@@ -17,12 +17,13 @@ use maud::{Markup, html};
 use serde::Deserialize;
 use url::Url;
 
+use super::account::passkey_check::{Step, step};
 use super::account::{token_item, viewer};
 use super::areas::{areas_editor, areas_summary};
 use super::grants::{Back, grants_editor, grants_summary};
 use super::layout::{Frame, Nav, csrf_field, empty_state, once, page};
 use super::{PageError, PageForm, PageSession};
-use crate::auth::AuthError;
+use crate::auth::{AuthError, Guarded};
 use crate::http::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -95,8 +96,10 @@ async fn render_members(
         @if let Some(link) = link {
             (once("Re-enroll link created.", "new-link", link.as_str()))
         }
+        p #result role="status" {}
         section.card {
             h2 { "People" }
+            p.item-meta { "Making someone an admin or a re-enroll link asks for your passkey." }
             ul.items {
                 @for member in &members {
                     li.item {
@@ -110,19 +113,9 @@ async fn render_members(
                         } @else {
                             span.chip { "active" }
                             div.item-actions {
-                                form method="post" action={ "/admin/members/" (member.id) "/role" } {
-                                    (csrf_field(csrf))
-                                    select.input name="role"
-                                        aria-label={ "Role for " (member.username.as_str()) } {
-                                        @for role in [Role::Member, Role::Admin] {
-                                            option value=(role.as_str()) selected[role == member.role] {
-                                                (role.as_str())
-                                            }
-                                        }
-                                    }
-                                    button.btn type="submit" { "Set role" }
-                                }
-                                form method="post" action={ "/admin/members/" (member.id) "/reenroll" } {
+                                (role_form(member, csrf))
+                                form method="post" action={ "/admin/members/" (member.id) "/reenroll" }
+                                    data-passkey-check {
                                     (csrf_field(csrf))
                                     button.btn type="submit" { "Re-enroll link" }
                                 }
@@ -167,10 +160,26 @@ async fn render_members(
     Ok(page(&frame, "Members", &content))
 }
 
+fn role_form(member: &coffer_store::Member, csrf: &str) -> Markup {
+    html! {
+        form method="post" action={ "/admin/members/" (member.id) "/role" } data-passkey-check {
+            (csrf_field(csrf))
+            select.input name="role" aria-label={ "Role for " (member.username.as_str()) } {
+                @for role in [Role::Member, Role::Admin] {
+                    option value=(role.as_str()) selected[role == member.role] { (role.as_str()) }
+                }
+            }
+            button.btn type="submit" { "Set role" }
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct RoleForm {
     #[serde(default)]
     csrf: String,
+    #[serde(default)]
+    passkey_check: String,
     role: String,
 }
 
@@ -178,6 +187,14 @@ struct RoleForm {
 struct CsrfOnly {
     #[serde(default)]
     csrf: String,
+}
+
+#[derive(Deserialize)]
+struct CheckedForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    passkey_check: String,
 }
 
 fn parse_id<T: std::str::FromStr>(id: &str) -> Result<T, PageError> {
@@ -189,12 +206,17 @@ async fn set_role(
     session: PageSession,
     Path(id): Path<String>,
     PageForm(form): PageForm<RoleForm>,
-) -> Result<Redirect, PageError> {
+) -> Result<Response, PageError> {
     let actor = session.verify(&state, &form.csrf)?;
     let member: MemberId = parse_id(&id)?;
     let role = Role::from_str(&form.role).map_err(AuthError::Invalid)?;
-    state.identity.set_role(&actor, member, role).await?;
-    Ok(Redirect::to("/admin/members"))
+    let what = Guarded::SetRole { member, role };
+    let check = match step(&state, &actor, what, &form.passkey_check).await? {
+        Step::Asked(answer) => return Ok(answer),
+        Step::Act(check) => check,
+    };
+    state.identity.set_role(&actor, check, member, role).await?;
+    Ok(Redirect::to("/admin/members").into_response())
 }
 
 async fn disable(
@@ -228,11 +250,19 @@ async fn reenroll(
     State(state): State<AppState>,
     session: PageSession,
     Path(id): Path<String>,
-    PageForm(form): PageForm<CsrfOnly>,
+    PageForm(form): PageForm<CheckedForm>,
 ) -> Result<Response, PageError> {
     let actor = session.verify(&state, &form.csrf)?;
     let member: MemberId = parse_id(&id)?;
-    let link = state.identity.create_reenroll(&actor, member).await?;
+    let what = Guarded::CreateReenroll(member);
+    let check = match step(&state, &actor, what, &form.passkey_check).await? {
+        Step::Asked(answer) => return Ok(answer),
+        Step::Act(check) => check,
+    };
+    let link = state
+        .identity
+        .create_reenroll(&actor, check, member)
+        .await?;
     Ok(render_members(&state, &session, Some(&link))
         .await?
         .into_response())
@@ -262,9 +292,10 @@ async fn render_invites(
         @if let Some(link) = link {
             (once("Invite link created.", "new-link", link.as_str()))
         }
+        p #result role="status" {}
         section.card {
             h2 { "Invite someone" }
-            form method="post" action="/admin/invites" {
+            form method="post" action="/admin/invites" data-passkey-check {
                 (csrf_field(csrf))
                 label.field {
                     "Role"
@@ -278,6 +309,7 @@ async fn render_invites(
                     input #invite-name .input type="text" name="display_name" maxlength="64";
                 }
                 button.btn.btn-primary type="submit" { "Create invite link" }
+                p.fine { "Asks for your passkey." }
             }
         }
         section.card {
@@ -328,6 +360,8 @@ async fn render_invites(
 struct InviteForm {
     #[serde(default)]
     csrf: String,
+    #[serde(default)]
+    passkey_check: String,
     role: String,
     #[serde(default)]
     display_name: String,
@@ -345,9 +379,17 @@ async fn create_invite(
         .then(|| DisplayName::parse(name))
         .transpose()
         .map_err(AuthError::Invalid)?;
+    let what = Guarded::CreateInvite {
+        role,
+        display_name: display_name.clone(),
+    };
+    let check = match step(&state, &actor, what, &form.passkey_check).await? {
+        Step::Asked(answer) => return Ok(answer),
+        Step::Act(check) => check,
+    };
     let link = state
         .identity
-        .create_invite(&actor, role, display_name)
+        .create_invite(&actor, check, role, display_name)
         .await?;
     Ok(render_invites(&state, &session, Some(&link))
         .await?

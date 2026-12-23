@@ -35,7 +35,17 @@ impl Household {
         let (record, secret) = self
             .server
             .agent_tokens
-            .create(&self.alice, name, Scope::Write, None, Vec::new(), areas)
+            .create(
+                &self.alice,
+                coffer_server::auth::Check::AssumedForTests,
+                coffer_server::auth::NewToken {
+                    name,
+                    scope: Scope::Write,
+                    lifetime: None,
+                    grants: Vec::new(),
+                    areas,
+                },
+            )
             .await
             .unwrap();
         (record.id, secret)
@@ -216,7 +226,12 @@ async fn a_token_that_lost_the_area_is_refused_before_any_replay() {
     household
         .server
         .agent_tokens
-        .replace_areas(&household.alice, id, TokenAreas::only([WriteArea::Plan]))
+        .replace_areas(
+            &household.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            id,
+            TokenAreas::only([WriteArea::Plan]),
+        )
         .await
         .unwrap();
 

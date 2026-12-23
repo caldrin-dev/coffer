@@ -28,6 +28,9 @@ emergency fund are also tools over [MCP](#connecting-over-mcp), with the same to
    that level or above is refused, because the better level would win and
    the token would still reach every account. `none` everywhere is refused
    too.
+   Creating the token asks for your passkey again, as widening its accounts or
+   areas later does (narrowing and revoking don't), so these forms need
+   JavaScript.
 4. Copy the token now. It starts with `coffer_` and is shown exactly once;
    coffer keeps only a keyed hash. The form's `POST` answers with `/account/tokens`
    showing it, so copy it from that page: reloading it loses it. Revoke it from

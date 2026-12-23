@@ -85,6 +85,9 @@ pub struct Browser {
     router: Router,
     /// The session cookie value the jar holds, if any.
     pub cookie: Option<String>,
+    /// The authenticator that answers when a page asks for the passkey again: the one last
+    /// enrolled or signed in with here.
+    pub passkey: Option<SoftAuthenticator>,
 }
 
 impl Browser {
@@ -94,6 +97,7 @@ impl Browser {
         Self {
             router: router(server.app_state()),
             cookie: None,
+            passkey: None,
         }
     }
 
@@ -163,8 +167,12 @@ impl Browser {
         let body = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs(fields)
             .finish();
+        // As the pages' script does when it asks for a challenge.
+        let asking = fields.contains(&("passkey_check", "ask"));
+        let accept = if asking { "application/json" } else { "*/*" };
         let request = self
             .builder(Method::POST, path)
+            .header(header::ACCEPT, accept)
             .header(header::ORIGIN, TEST_PUBLIC_URL)
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(Body::from(body))
@@ -242,6 +250,7 @@ impl Browser {
         username: &str,
         display_name: &str,
     ) -> Reply {
+        self.passkey = Some(auth.clone());
         let begun = self
             .post_json(
                 "/auth/enroll/begin",
@@ -268,12 +277,125 @@ impl Browser {
         .await
     }
 
+    /// Submits a form as the pages' script does one that may need the passkey again: asks for
+    /// a challenge, has [`Browser::passkey`] answer it, and posts the form with the answer.
+    /// Without a challenge, the form is posted as it is.
+    ///
+    /// # Panics
+    ///
+    /// If a challenge comes and the browser has no passkey to answer it.
+    pub async fn submit(&mut self, path: &str, fields: &[(&str, &str)]) -> Reply {
+        let guarded = ["/role", "/reenroll", "/remove", "/grants", "/areas"]
+            .iter()
+            .any(|end| path.ends_with(end))
+            || ["/account/tokens", "/admin/invites"].contains(&path);
+        if !guarded {
+            return self.post_form(path, fields).await;
+        }
+        let Some(answer) = self.answer_for(path, fields).await else {
+            return self.post_form(path, fields).await;
+        };
+        let mut sent = fields.to_vec();
+        sent.push(("passkey_check", &answer));
+        self.post_form(path, &sent).await
+    }
+
+    /// Submits `fields`, given without an anti-forgery token, to a form that needs the passkey
+    /// again, with a good check each time: once without the token and once with a forged one.
+    /// Only the token can be what refuses them.
+    ///
+    /// # Panics
+    ///
+    /// If either is answered with anything but the refusal of the token, or no challenge comes.
+    pub async fn assert_needs_csrf(&mut self, path: &str, fields: &[(&str, &str)]) {
+        let csrf = self.get("/account").await.csrf();
+        for forged in [None, Some("AAAA")] {
+            let mut asking = fields.to_vec();
+            asking.push(("csrf", &csrf));
+            let answer = self.answer_for(path, &asking).await.expect("a challenge");
+            let mut sent = fields.to_vec();
+            sent.push(("passkey_check", &answer));
+            sent.extend(forged.map(|csrf| ("csrf", csrf)));
+            let refused = self.post_form(path, &sent).await;
+            // The path holds ids; its last part says which form.
+            let form = path.rsplit('/').next().unwrap_or_default();
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{form}: {forged:?}");
+            let token_refused = refused.body.contains("the request could not be verified");
+            assert!(token_refused, "{form}: {forged:?}: refused for its token");
+        }
+    }
+
+    /// The answer of [`Browser::passkey`] to a challenge for submitting `fields` to `path`, as
+    /// the form's `passkey_check` field takes it, or `None` when no challenge comes.
+    ///
+    /// # Panics
+    ///
+    /// If a challenge comes and the browser has no passkey to answer it.
+    pub async fn answer_for(&mut self, path: &str, fields: &[(&str, &str)]) -> Option<String> {
+        let mut asking = fields.to_vec();
+        asking.push(("passkey_check", "ask"));
+        let asked = self.post_form(path, &asking).await;
+        let asked: Value = serde_json::from_str(&asked.body).ok()?;
+        let check = asked.get("check").filter(|check| !check.is_null())?;
+        Some(self.answer(check).to_string())
+    }
+
+    /// The answer of [`Browser::passkey`] to `check`, a challenge as the server sends it.
+    ///
+    /// # Panics
+    ///
+    /// If the browser has no passkey or the challenge cannot be read.
+    pub fn answer(&mut self, check: &Value) -> Value {
+        let options: RequestChallengeResponse =
+            serde_json::from_value(check["options"].clone()).expect("options");
+        let credential = self.passkey.as_mut().expect("a passkey").sign(options);
+        json!({ "ceremony": check["ceremony"], "credential": credential })
+    }
+
+    /// Adds the passkey `new` holds to the signed-in member, named `label`, answering the
+    /// challenge with [`Browser::passkey`].
+    ///
+    /// # Panics
+    ///
+    /// If the begin step fails or its options cannot be read.
+    pub async fn add_passkey(&mut self, new: &mut SoftAuthenticator, label: &str) -> Reply {
+        let csrf = self.get("/account").await.csrf();
+        let origin = Some(TEST_PUBLIC_URL);
+        let begun = self
+            .post_json_with(
+                "/auth/passkeys/begin",
+                origin,
+                Some(&csrf),
+                &json!({ "label": label }),
+            )
+            .await;
+        assert_eq!(begun.status, StatusCode::OK, "`begun` status");
+        let begun = begun.json();
+        let check = self.answer(&begun["check"]);
+        let options: CreationChallengeResponse =
+            serde_json::from_value(begun["options"].clone()).expect("options");
+        let credential = new.register(options).expect("register");
+        self.post_json_with(
+            "/auth/passkeys/finish",
+            origin,
+            Some(&csrf),
+            &json!({
+                "ceremony": begun["ceremony"],
+                "label": label,
+                "credential": credential,
+                "check": check,
+            }),
+        )
+        .await
+    }
+
     /// Signs in as `username` with `auth`: begin, sign, finish.
     ///
     /// # Panics
     ///
     /// If the begin step fails or its options cannot be read.
     pub async fn login(&mut self, auth: &mut SoftAuthenticator, username: &str) -> Reply {
+        self.passkey = Some(auth.clone());
         let begun = self
             .post_json("/auth/login/begin", &json!({ "username": username }))
             .await;

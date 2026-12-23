@@ -195,6 +195,24 @@ fn names_are_read_back_and_written_in_a_fixed_order() {
 }
 
 #[test]
+fn areas_widen_only_when_they_allow_something_new() {
+    let plan = TokenAreas::only([WriteArea::Plan]);
+    let both = TokenAreas::only([WriteArea::Plan, WriteArea::Sync]);
+    let sync = TokenAreas::only([WriteArea::Sync]);
+    for (before, after, widens) in [
+        (plan, plan, false),
+        (both, plan, false),
+        (plan, both, true),
+        (plan, sync, true),
+        (every_area(), TokenAreas::Everything, true),
+        (TokenAreas::Everything, every_area(), false),
+        (TokenAreas::Everything, TokenAreas::Everything, false),
+    ] {
+        assert_eq!(after.widen(before), widens, "{before} to {after}");
+    }
+}
+
+#[test]
 fn only_a_token_that_writes_takes_areas_and_needs_one() {
     let some = TokenAreas::only([WriteArea::Plan]);
     assert_eq!(validate_areas(Scope::Read, TokenAreas::NONE), Ok(()));

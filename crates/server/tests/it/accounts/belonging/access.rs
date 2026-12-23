@@ -22,11 +22,14 @@ async fn granted(
         .agent_tokens
         .create(
             &world.alice,
-            TokenName::parse("restricted").unwrap(),
-            scope,
-            None,
-            vec![TokenGrant { target, level }],
-            coffer_server::testkit::unlimited_areas(scope),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("restricted").unwrap(),
+                scope,
+                lifetime: None,
+                grants: vec![TokenGrant { target, level }],
+                areas: coffer_server::testkit::unlimited_areas(scope),
+            },
         )
         .await
         .unwrap();

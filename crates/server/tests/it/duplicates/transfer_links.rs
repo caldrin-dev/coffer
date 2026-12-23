@@ -123,14 +123,17 @@ async fn a_merge_cant_discard_a_link_the_token_cant_touch() {
         .agent_tokens
         .create(
             &world.alice,
-            TokenName::parse("one side").unwrap(),
-            Scope::Write,
-            None,
-            vec![TokenGrant {
-                target: GrantTarget::Account(checking.id),
-                level: AccountLevel::Write,
-            }],
-            coffer_server::testkit::unlimited_areas(Scope::Write),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("one side").unwrap(),
+                scope: Scope::Write,
+                lifetime: None,
+                grants: vec![TokenGrant {
+                    target: GrantTarget::Account(checking.id),
+                    level: AccountLevel::Write,
+                }],
+                areas: coffer_server::testkit::unlimited_areas(Scope::Write),
+            },
         )
         .await
         .unwrap();

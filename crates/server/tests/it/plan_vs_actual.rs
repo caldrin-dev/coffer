@@ -74,11 +74,14 @@ async fn world_on(server: TestServer) -> World {
         .agent_tokens
         .create(
             &alice,
-            TokenName::parse("admin").unwrap(),
-            Scope::Admin,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("admin").unwrap(),
+                scope: Scope::Admin,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Admin),
+            },
         )
         .await
         .unwrap();
@@ -172,11 +175,14 @@ impl World {
             .agent_tokens
             .create(
                 &self.alice,
-                TokenName::parse("claude").unwrap(),
-                scope,
-                None,
-                grants,
-                coffer_server::testkit::unlimited_areas(scope),
+                coffer_server::auth::Check::AssumedForTests,
+                coffer_server::auth::NewToken {
+                    name: TokenName::parse("claude").unwrap(),
+                    scope,
+                    lifetime: None,
+                    grants,
+                    areas: coffer_server::testkit::unlimited_areas(scope),
+                },
             )
             .await
             .unwrap()

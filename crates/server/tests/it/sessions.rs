@@ -259,7 +259,12 @@ async fn resolve_uses_current_role_and_refuses_disabled_member() {
     };
     let link = server
         .identity
-        .create_invite(&admin, Role::Admin, None)
+        .create_invite(
+            &admin,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Admin,
+            None,
+        )
         .await
         .unwrap();
     let mut bob_auth = server.authenticator();
@@ -277,7 +282,12 @@ async fn resolve_uses_current_role_and_refuses_disabled_member() {
     );
     server
         .identity
-        .set_role(&admin, bob, Role::Member)
+        .set_role(
+            &admin,
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+            Role::Member,
+        )
         .await
         .unwrap();
     assert_eq!(

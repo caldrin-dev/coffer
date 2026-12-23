@@ -1,6 +1,10 @@
-//! The identity service: bootstrap, invites, enrollment, re-enroll, login and
-//! member management. Every mutation and its audit entry share one
-//! [`StoreTx`].
+//! The identity service: bootstrap, invites, enrollment, re-enroll and member
+//! management here, a member's passkeys and signing in with them in
+//! `passkey_use.rs`. Every mutation and its audit entry share one
+//! [`StoreTx`]. What could outlive the session asking for it needs a
+//! [`Check`].
+
+mod passkey_use;
 
 use std::sync::Arc;
 
@@ -12,16 +16,17 @@ use coffer_domain::ids::{InviteId, MemberId, PasskeyId};
 use coffer_domain::policy::{Action, Denied, DenyReason, authorize};
 use coffer_domain::time::Clock;
 use coffer_store::{
-    Invite, InviteKind, NewInvite, NewMember, NewPasskey, PasskeyRecord, Store, StoreError, StoreTx,
+    Invite, InviteKind, NewInvite, NewMember, NewPasskey, Store, StoreError, StoreTx,
 };
 use jiff::Timestamp;
 use secrecy::ExposeSecret as _;
 use url::Url;
 use webauthn_rs::prelude::{
-    CreationChallengeResponse, CredentialID, Passkey, PublicKeyCredential,
-    RegisterPublicKeyCredential, RequestChallengeResponse, WebauthnError,
+    CreationChallengeResponse, CredentialID, Passkey, RegisterPublicKeyCredential,
 };
 
+use super::checks::{Check, Guarded, PasskeyChecks};
+use super::credentials::{decode_passkey, encode_passkey};
 use super::passkeys::{Ceremony, CeremonyId, EnrollTarget, Passkeys};
 use super::sessions::{self, SignedIn};
 use super::staging_fixture::{is_staging_fixture, on_localhost};
@@ -51,7 +56,8 @@ pub enum InvitePreview {
 pub struct Identity {
     store: Store,
     key: Arc<ServerKey>,
-    passkeys: Passkeys,
+    passkeys: Arc<Passkeys>,
+    checks: Arc<PasskeyChecks>,
     clock: Arc<dyn Clock>,
     config: Config,
 }
@@ -75,14 +81,27 @@ impl Identity {
         clock: Arc<dyn Clock>,
         config: Config,
     ) -> Result<Self, AuthError> {
-        let passkeys = Passkeys::new(&config.public_url)?;
+        let passkeys = Arc::new(Passkeys::new(&config.public_url)?);
+        let checks = Arc::new(PasskeyChecks::new(
+            store.clone(),
+            Arc::clone(&passkeys),
+            Arc::clone(&clock),
+        ));
         Ok(Self {
             store,
             key,
             passkeys,
+            checks,
             clock,
             config,
         })
+    }
+
+    /// The passkey checks, whose challenges this service and the agent token
+    /// service share.
+    #[must_use]
+    pub fn checks(&self) -> Arc<PasskeyChecks> {
+        Arc::clone(&self.checks)
     }
 
     /// A fresh first-admin setup link, or `None` once an admin exists. Any
@@ -130,21 +149,29 @@ impl Identity {
     }
 
     /// An invite link for a new member with `role`; `display_name` is a
-    /// suggestion the invitee may override.
+    /// suggestion the invitee may override. `check` is for
+    /// [`Guarded::CreateInvite`].
     ///
     /// # Errors
     ///
     /// [`AuthError::Denied`] without [`Action::IssueEnrollmentLink`] (agents
-    /// never have it); storage failures.
+    /// never have it); the refusals of [`PasskeyChecks`]; storage
+    /// failures.
     pub async fn create_invite(
         &self,
         actor: &Actor,
+        check: Check,
         role: Role,
         display_name: Option<DisplayName>,
     ) -> Result<Url, AuthError> {
         authorize(actor, Action::IssueEnrollmentLink)?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
+        let what = Guarded::CreateInvite {
+            role,
+            display_name: display_name.clone(),
+        };
+        self.checks.pass(&mut tx, actor, now, &what, check).await?;
         let kind = InviteKind::NewMember { role, display_name };
         let link = self
             .issue_invite(
@@ -160,21 +187,25 @@ impl Identity {
         Ok(link)
     }
 
-    /// A re-enroll link that adds a passkey to `member`.
+    /// A re-enroll link that adds a passkey to `member`. `check` is for
+    /// [`Guarded::CreateReenroll`].
     ///
     /// # Errors
     ///
     /// [`AuthError::Denied`] without [`Action::IssueEnrollmentLink`] (agents
     /// never have it); [`AuthError::NotFound`]; [`AuthError::MemberDisabled`];
-    /// storage failures.
-    pub async fn create_reenroll(&self, actor: &Actor, member: MemberId) -> Result<Url, AuthError> {
+    /// the refusals of [`PasskeyChecks`]; storage failures.
+    pub async fn create_reenroll(
+        &self,
+        actor: &Actor,
+        check: Check,
+        member: MemberId,
+    ) -> Result<Url, AuthError> {
         authorize(actor, Action::IssueEnrollmentLink)?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
-        let target = tx.get_member(member).await?;
-        if target.disabled_at.is_some() {
-            return Err(AuthError::MemberDisabled);
-        }
+        let what = Guarded::CreateReenroll(member);
+        self.checks.pass(&mut tx, actor, now, &what, check).await?;
         let link = self
             .issue_invite(
                 &mut tx,
@@ -514,232 +545,31 @@ impl Identity {
         Ok(SignedIn { member, cookie })
     }
 
-    /// Starts registering another passkey for the actor.
-    ///
-    /// # Errors
-    ///
-    /// [`AuthError::Denied`] without [`Action::ManageOwnCredentials`] (agents
-    /// never have it); [`AuthError::MemberDisabled`]; [`AuthError::Busy`];
-    /// storage failures.
-    pub async fn begin_add_passkey(
-        &self,
-        actor: &Actor,
-    ) -> Result<(CeremonyId, CreationChallengeResponse), AuthError> {
-        authorize(actor, Action::ManageOwnCredentials)?;
-        let now = self.clock.now();
-        let member = self.store.get_member(actor.member).await?;
-        if member.disabled_at.is_some() {
-            return Err(AuthError::MemberDisabled);
-        }
-        let exclude = self.credential_ids(member.id).await?;
-        let (options, state) = self.passkeys.start_registration(
-            member.id,
-            &member.username,
-            &member.display_name,
-            exclude,
-        )?;
-        let ceremony = Ceremony::AddPasskey {
-            member: member.id,
-            state: Box::new(state),
-        };
-        Ok((self.passkeys.insert(ceremony, now)?, options))
-    }
-
-    /// Finishes registering another passkey for the actor.
-    ///
-    /// # Errors
-    ///
-    /// [`AuthError::Denied`]; [`AuthError::CeremonyExpired`] (also for a
-    /// ceremony begun by someone else); [`AuthError::PasskeyRejected`];
-    /// [`AuthError::MemberDisabled`]; [`AuthError::PasskeyAlreadyRegistered`];
-    /// [`AuthError::PasskeyPublic`];
-    /// storage failures.
-    pub async fn finish_add_passkey(
-        &self,
-        actor: &Actor,
-        ceremony: CeremonyId,
-        label: TokenName,
-        cred: RegisterPublicKeyCredential,
-    ) -> Result<PasskeyId, AuthError> {
-        authorize(actor, Action::ManageOwnCredentials)?;
-        let now = self.clock.now();
-        let Ceremony::AddPasskey { member, state } = self.passkeys.take(&ceremony, now)? else {
-            return Err(AuthError::CeremonyExpired);
-        };
-        if member != actor.member {
-            return Err(AuthError::CeremonyExpired);
-        }
-        let passkey = self.passkeys.finish_registration(&cred, &state)?;
-        let mut tx = self.store.begin_for(actor, now).await?;
-        if tx.get_member(member).await?.disabled_at.is_some() {
-            return Err(AuthError::MemberDisabled);
-        }
-        let id = add_passkey(&mut tx, &self.config, now, member, &label, &passkey, None).await?;
-        tx.commit().await?;
-        Ok(id)
-    }
-
-    /// Removes one of the actor's passkeys, never the last one, and, in the
-    /// same transaction, ends every session of the member but the actor's
-    /// own: whoever holds the passkey's device may be signed in on it. Agent
-    /// tokens stay.
-    ///
-    /// # Errors
-    ///
-    /// [`AuthError::Denied`]; [`AuthError::NotFound`] (also for another
-    /// member's passkey); [`AuthError::LastPasskey`]; storage failures.
-    pub async fn remove_passkey(&self, actor: &Actor, id: PasskeyId) -> Result<(), AuthError> {
-        authorize(actor, Action::ManageOwnCredentials)?;
-        let now = self.clock.now();
-        let mut tx = self.store.begin_for(actor, now).await?;
-        let removed = tx.get_passkey(actor.member, id).await?;
-        tx.delete_passkey(actor.member, id).await?;
-        if tx.count_passkeys(actor.member).await? == 0 {
-            return Err(AuthError::LastPasskey);
-        }
-        audit(
-            &mut tx,
-            now,
-            &actor.into(),
-            "passkey.remove",
-            "passkey",
-            id,
-            AuditChanges::new().unset("label", removed.label),
-        )
-        .await?;
-        sessions::end_all_but(&mut tx, now, &actor.into(), actor.member, actor.session()).await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
-    /// Starts signing in `username`. Sign-in is username-first: the options
-    /// list that member's credentials.
-    ///
-    /// # Errors
-    ///
-    /// [`AuthError::LoginFailed`] for an unknown or disabled member, or one
-    /// without passkeys; [`AuthError::Busy`]; storage failures.
-    pub async fn begin_login(
-        &self,
-        username: &Username,
-    ) -> Result<(CeremonyId, RequestChallengeResponse), AuthError> {
-        let now = self.clock.now();
-        let member = match self.store.get_member_by_username(username).await {
-            Ok(member) if member.disabled_at.is_none() => member,
-            Ok(_) | Err(StoreError::NotFound) => return Err(AuthError::LoginFailed),
-            Err(err) => return Err(err.into()),
-        };
-        let passkeys = self
-            .store
-            .list_passkeys(member.id)
-            .await?
-            .iter()
-            .map(decode_passkey)
-            .collect::<Result<Vec<_>, _>>()?;
-        if passkeys.is_empty() {
-            return Err(AuthError::LoginFailed);
-        }
-        let (options, state) = self.passkeys.start_authentication(&passkeys)?;
-        let ceremony = Ceremony::Login {
-            member: member.id,
-            state: Box::new(state),
-        };
-        Ok((self.passkeys.insert(ceremony, now)?, options))
-    }
-
-    /// Verifies a sign-in assertion and, in one transaction, stores the
-    /// credential's new state, starts the session and audits
-    /// `session.login`.
-    ///
-    /// # Errors
-    ///
-    /// [`AuthError::CeremonyExpired`]; [`AuthError::LoginFailed`] for any
-    /// assertion that does not verify or a member disabled meanwhile;
-    /// [`AuthError::Webauthn`] for a verification failure on the server's
-    /// side; storage failures.
-    pub async fn finish_login(
-        &self,
-        ceremony: CeremonyId,
-        cred: PublicKeyCredential,
-    ) -> Result<SignedIn, AuthError> {
-        let now = self.clock.now();
-        let Ceremony::Login { member, state } = self.passkeys.take(&ceremony, now)? else {
-            return Err(AuthError::CeremonyExpired);
-        };
-        let result = match self.passkeys.finish_authentication(&cred, &state) {
-            Ok(result) => result,
-            Err(AuthError::PasskeyRejected(cause)) => {
-                if matches!(cause, WebauthnError::CredentialPossibleCompromise) {
-                    self.warn_counter_regression(member, &cred).await;
-                }
-                return Err(AuthError::LoginFailed);
-            }
-            Err(err) => return Err(err),
-        };
-        let passkey_id = self
-            .store
-            .list_passkeys(member)
-            .await?
-            .into_iter()
-            .find(|record| record.credential_id.as_slice() == result.cred_id().as_ref())
-            .ok_or(AuthError::LoginFailed)?
-            .id;
-
-        let mut tx = self.store.begin_ceremony().await?;
-        match tx.get_member(member).await {
-            Ok(current) if current.disabled_at.is_none() => {}
-            Ok(_) | Err(StoreError::NotFound) => return Err(AuthError::LoginFailed),
-            Err(err) => return Err(err.into()),
-        }
-        // Re-read inside the transaction so a concurrent sign-in's update is
-        // not lost; `update_credential` only ever raises the counter.
-        let record = match tx.get_passkey(member, passkey_id).await {
-            Ok(record) => record,
-            Err(StoreError::NotFound) => return Err(AuthError::LoginFailed),
-            Err(err) => return Err(err.into()),
-        };
-        let mut passkey = decode_passkey(&record)?;
-        passkey.update_credential(&result);
-        tx.update_passkey_after_use(record.id, encode_passkey(&passkey)?, now)
-            .await?;
-        audit(
-            &mut tx,
-            now,
-            &member_actor(member),
-            "session.login",
-            "member",
-            member,
-            AuditChanges::new().set("passkey", record.id),
-        )
-        .await?;
-        let cookie = sessions::start(&mut tx, &self.key, &self.config, now, member).await?;
-        tx.commit().await?;
-        Ok(SignedIn { member, cookie })
-    }
-
     /// Changes `member`'s role, refusing to demote the last active admin.
     /// Demoting an admin revokes, in the same transaction, the invites they
     /// issued that are still pending: only an admin's links may be redeemed.
+    /// Making an admin needs `check`, for [`Guarded::SetRole`].
     ///
     /// # Errors
     ///
     /// [`AuthError::Denied`] without [`Action::ManageMembers`];
-    /// [`AuthError::NotFound`]; [`AuthError::LastAdmin`]; storage failures.
+    /// [`AuthError::NotFound`]; [`AuthError::LastAdmin`]; the refusals of
+    /// [`PasskeyChecks`]; storage failures.
     pub async fn set_role(
         &self,
         actor: &Actor,
+        check: Check,
         member: MemberId,
         role: Role,
     ) -> Result<(), AuthError> {
         authorize(actor, Action::ManageMembers)?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
+        let what = Guarded::SetRole { member, role };
+        self.checks.pass(&mut tx, actor, now, &what, check).await?;
         let target = tx.get_member(member).await?;
         if target.role == role {
             return Ok(());
-        }
-        if is_active_admin(&target) && tx.count_active_admins().await? <= 1 {
-            return Err(AuthError::LastAdmin);
         }
         tx.set_member_role(member, role).await?;
         if target.role == Role::Admin {
@@ -796,23 +626,6 @@ impl Identity {
         .await?;
         tx.commit().await?;
         Ok(())
-    }
-
-    /// Logs a signature counter that went backwards: the credential may have
-    /// been cloned. Only ids are logged, never credential data.
-    async fn warn_counter_regression(&self, member: MemberId, cred: &PublicKeyCredential) {
-        let passkey = match self.store.list_passkeys(member).await {
-            Ok(records) => records
-                .into_iter()
-                .find(|record| record.credential_id.as_slice() == cred.raw_id.as_ref())
-                .map(|record| record.id.to_string()),
-            Err(_) => None,
-        };
-        tracing::warn!(
-            member = %member,
-            passkey = passkey.as_deref().unwrap_or("unknown"),
-            "passkey signature counter went backwards; the credential may be cloned"
-        );
     }
 
     /// Mints an invite token, stores its hash with `kind`, audits
@@ -881,7 +694,7 @@ async fn admin_exists(tx: &mut StoreTx) -> Result<bool, AuthError> {
     Ok(tx.count_active_admins().await? > 0)
 }
 
-fn is_active_admin(member: &coffer_store::Member) -> bool {
+pub(super) fn is_active_admin(member: &coffer_store::Member) -> bool {
     member.role == Role::Admin && member.disabled_at.is_none()
 }
 
@@ -984,31 +797,5 @@ fn passkey_insert_error(err: StoreError) -> AuthError {
     }
 }
 
-fn decode_passkey(record: &PasskeyRecord) -> Result<Passkey, AuthError> {
-    serde_json::from_str(&record.credential_json)
-        .map_err(|_| AuthError::Internal("stored passkey unreadable"))
-}
-
-fn encode_passkey(passkey: &Passkey) -> Result<String, AuthError> {
-    serde_json::to_string(passkey).map_err(|_| AuthError::Internal("passkey not encodable"))
-}
-
 #[cfg(test)]
-mod tests {
-    use coffer_store::StoreError;
-
-    use super::passkey_insert_error;
-    use crate::auth::AuthError;
-
-    #[test]
-    fn duplicate_credential_is_a_client_error() {
-        assert!(matches!(
-            passkey_insert_error(StoreError::Conflict("unique constraint violated")),
-            AuthError::PasskeyAlreadyRegistered
-        ));
-        assert!(matches!(
-            passkey_insert_error(StoreError::InvalidCursor),
-            AuthError::Store(_)
-        ));
-    }
-}
+mod tests;

@@ -369,11 +369,14 @@ async fn an_agent_token_cannot_forget_and_the_api_delete_stays_refused() {
         .agent_tokens
         .create(
             &world.alice,
-            TokenName::parse("claude").unwrap(),
-            Scope::Admin,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("claude").unwrap(),
+                scope: Scope::Admin,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Admin),
+            },
         )
         .await
         .unwrap();
@@ -404,7 +407,12 @@ async fn a_member_cannot_forget_anothers_connection() {
     let invite = world
         .server
         .identity
-        .create_invite(&world.alice, Role::Member, None)
+        .create_invite(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let mut bob = Browser::new(&world.server);

@@ -95,7 +95,12 @@ impl World {
         let invite = self
             .server
             .identity
-            .create_invite(&self.alice, Role::Member, None)
+            .create_invite(
+                &self.alice,
+                coffer_server::auth::Check::AssumedForTests,
+                Role::Member,
+                None,
+            )
             .await
             .unwrap();
         let bob = self
@@ -113,11 +118,14 @@ impl World {
             .agent_tokens
             .create(
                 &actor,
-                TokenName::parse("bobs").unwrap(),
-                Scope::Write,
-                None,
-                Vec::new(),
-                coffer_server::testkit::unlimited_areas(Scope::Write),
+                coffer_server::auth::Check::AssumedForTests,
+                coffer_server::auth::NewToken {
+                    name: TokenName::parse("bobs").unwrap(),
+                    scope: Scope::Write,
+                    lifetime: None,
+                    grants: Vec::new(),
+                    areas: coffer_server::testkit::unlimited_areas(Scope::Write),
+                },
             )
             .await
             .unwrap();

@@ -376,7 +376,12 @@ async fn member_cannot_remove_others_connection_via_page() {
     let invite = world
         .server
         .identity
-        .create_invite(&world.alice, Role::Member, None)
+        .create_invite(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let mut bob = Browser::new(&world.server);

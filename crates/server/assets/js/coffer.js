@@ -129,11 +129,16 @@
 
   // --- WebAuthn ---------------------------------------------------------------
 
+  // Leaves `options` as received, so a refused creation can be asked for again.
   const createCredential = async (options) => {
-    const publicKey = options.publicKey;
-    publicKey.challenge = fromB64u(publicKey.challenge);
-    publicKey.user.id = fromB64u(publicKey.user.id);
-    for (const cred of publicKey.excludeCredentials || []) cred.id = fromB64u(cred.id);
+    const received = options.publicKey;
+    const publicKey = {
+      ...received,
+      challenge: fromB64u(received.challenge),
+      user: { ...received.user, id: fromB64u(received.user.id) },
+      excludeCredentials: (received.excludeCredentials || [])
+        .map((excluded) => ({ ...excluded, id: fromB64u(excluded.id) })),
+    };
     const cred = await navigator.credentials.create({ publicKey });
     return {
       id: cred.id,
@@ -180,15 +185,49 @@
     report('passkey', `${name}: ${what}`);
   };
 
-  // Runs `ceremony` behind a button: disables it meanwhile and reports errors.
+  // What a failed ceremony says: the server's own words, never the browser's.
+  const said = (error) => {
+    if (error.status) return error.message;
+    if (error.name === 'NotAllowedError' || error.name === 'AbortError') {
+      return 'Not confirmed, nothing was changed.';
+    }
+    if (error.name === 'InvalidStateError') return 'This device already holds a passkey of yours.';
+    return 'That did not work. Reload the page and try again.';
+  };
+
+  // A page the browser brings back can come as it was left, or loaded anew with its buttons
+  // still disabled (Firefox): either way they work again.
+  // The event also ends a page's first load, which can come after a press: a button whose
+  // ceremony runs then stays disabled.
+  const running = new WeakSet();
+  const usableWhenBack = (button) => {
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted || !running.has(button)) letGo(button);
+    });
+  };
+
+  // Disables a button for as long as its ceremony runs.
+  const hold = (button) => {
+    running.add(button);
+    button.disabled = true;
+  };
+
+  const letGo = (button) => {
+    running.delete(button);
+    button.disabled = false;
+  };
+
+  // Runs `ceremony` behind a button: disables it from then on, but for an error, which it
+  // shows and reports.
   const guarded = (button, name, ceremony) => {
+    usableWhenBack(button);
     button.addEventListener('click', async () => {
-      button.disabled = true;
+      hold(button);
       try {
         await ceremony();
       } catch (error) {
-        show(error.message, false);
-        button.disabled = false;
+        show(said(error), false);
+        letGo(button);
         reportCeremony(name, error);
       }
     });
@@ -234,21 +273,144 @@
     });
   };
 
+  // How long the server keeps a begun ceremony and its check.
+  const CEREMONY_MILLISECONDS = 120000;
+
+  // Some browsers (Safari) open one passkey prompt per click, and refuse to create the new
+  // passkey right after the check. This offers one button that runs `create` from a fresh
+  // click, for as long as the check is good; after that `start` works again.
+  const offerCreate = (start, expiresAt, create) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = start.className;
+    button.textContent = 'Create the new passkey';
+    let timer = 0;
+    const withdraw = (message) => {
+      window.clearTimeout(timer);
+      button.remove();
+      letGo(start);
+      show(message, false);
+    };
+    const expire = () => {
+      // A prompt still open decides for itself: the server refuses a late answer.
+      if (button.disabled) return;
+      withdraw('That took too long. Press “Add a passkey” to start again.');
+    };
+    button.addEventListener('click', async () => {
+      if (Date.now() >= expiresAt) {
+        expire();
+        return;
+      }
+      button.disabled = true;
+      try {
+        await create();
+        window.clearTimeout(timer);
+        button.remove();
+      } catch (error) {
+        reportCeremony('add passkey', error);
+        if (error.name !== 'NotAllowedError') {
+          withdraw(said(error));
+          return;
+        }
+        button.disabled = false;
+        show('The passkey was not created. Press “Create the new passkey” to try again.', false);
+        if (Date.now() >= expiresAt) expire();
+      }
+    });
+    timer = window.setTimeout(expire, Math.max(0, expiresAt - Date.now()));
+    start.after(button);
+    show('Your passkey is confirmed. Press “Create the new passkey” to go on.', true);
+  };
+
   const setupAddPasskey = () => {
     const button = document.getElementById('add-passkey');
     if (!button) return;
     const csrf = button.dataset.csrf;
     guarded(button, 'add passkey', async () => {
-      const begun = await post('/auth/passkeys/begin', {}, csrf);
-      show('Create the passkey on this device…', true);
-      const credential = await createCredential(begun.options);
-      const done = await post(
-        '/auth/passkeys/finish',
-        { ceremony: begun.ceremony, label: value('passkey-label') || 'passkey', credential },
-        csrf,
-      );
-      go(done);
+      const label = value('passkey-label') || 'passkey';
+      const expiresAt = Date.now() + CEREMONY_MILLISECONDS;
+      const begun = await post('/auth/passkeys/begin', { label }, csrf);
+      show('First confirm with a passkey you already have…', true);
+      const check = await answer(begun.check);
+      const create = async () => {
+        show('Now create the new passkey on this device…', true);
+        const credential = await createCredential(begun.options);
+        const done = await post(
+          '/auth/passkeys/finish',
+          { ceremony: begun.ceremony, label, credential, check },
+          csrf,
+        );
+        go(done);
+      };
+      try {
+        await create();
+      } catch (error) {
+        // A refusal for want of a click looks like any other of the browser's.
+        if (error.name !== 'NotAllowedError') throw error;
+        reportCeremony('add passkey', error);
+        offerCreate(button, expiresAt, create);
+      }
     });
+  };
+
+  const answer = async (check) => ({
+    ceremony: check.ceremony,
+    credential: await getAssertion(check.options),
+  });
+
+  // Forms whose action needs the passkey again. The form is first sent as it stands with
+  // `passkey_check` set to `ask`, which changes nothing and answers a challenge for exactly
+  // that, or null when it needs none; then it is submitted with the answer. What the server
+  // would refuse is refused then, and shown here with the form as it was filled in.
+  const setupPasskeyChecks = () => {
+    for (const form of document.querySelectorAll('form[data-passkey-check]')) {
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const button = form.querySelector('button[type="submit"]');
+        if (button.disabled) return;
+        hold(button);
+        try {
+          const fields = new URLSearchParams(new FormData(form));
+          fields.set('passkey_check', 'ask');
+          const response = await fetch(form.getAttribute('action'), {
+            method: 'POST',
+            credentials: 'same-origin',
+            // A refusal comes back to be shown here, and the form stays as it is.
+            headers: { Accept: 'application/json' },
+            body: fields,
+          });
+          const type = response.headers.get('Content-Type') || '';
+          let sent = '';
+          if (type.includes('json')) {
+            const asked = await response.json();
+            if (!response.ok) {
+              const refused = new Error(asked.detail || asked.title || `HTTP ${response.status}`);
+              refused.status = response.status;
+              throw refused;
+            }
+            if (asked.check) {
+              show('Confirm with your passkey…', true);
+              sent = JSON.stringify(await answer(asked.check));
+            }
+          }
+          let field = form.querySelector('input[name="passkey_check"]');
+          if (!field) {
+            field = document.createElement('input');
+            field.type = 'hidden';
+            field.name = 'passkey_check';
+            form.append(field);
+          }
+          field.value = sent;
+          form.submit();
+        } catch (error) {
+          show(said(error), false);
+          document.getElementById('result')?.scrollIntoView({ block: 'center' });
+          reportCeremony('passkey check', error);
+          letGo(button);
+        }
+      });
+      usableWhenBack(form.querySelector('button[type="submit"]'));
+    }
   };
 
   const setupCopy = () => {
@@ -270,6 +432,7 @@
     setupEnrollment();
     setupLogin();
     setupAddPasskey();
+    setupPasskeyChecks();
     setupCopy();
   });
 })();

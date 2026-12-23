@@ -90,7 +90,12 @@ async fn member_cannot_remove_or_reconnect_others_connection() {
     let invite = world
         .server
         .identity
-        .create_invite(&world.alice, Role::Member, None)
+        .create_invite(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let bob_member = world

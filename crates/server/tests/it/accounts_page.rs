@@ -49,11 +49,14 @@ async fn world() -> World {
         .agent_tokens
         .create(
             &alice,
-            TokenName::parse("reader").unwrap(),
-            Scope::Read,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Read),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("reader").unwrap(),
+                scope: Scope::Read,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+            },
         )
         .await
         .unwrap();
@@ -149,7 +152,12 @@ impl World {
         let invite = self
             .server
             .identity
-            .create_invite(&self.alice, Role::Member, None)
+            .create_invite(
+                &self.alice,
+                coffer_server::auth::Check::AssumedForTests,
+                Role::Member,
+                None,
+            )
             .await
             .unwrap();
         let mut bob = Browser::new(&self.server);

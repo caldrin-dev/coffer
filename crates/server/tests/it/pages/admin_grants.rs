@@ -21,7 +21,12 @@ use jiff::SignedDuration;
 pub(super) async fn enrolled_member(server: &TestServer, admin: &Actor) -> (Browser, Actor) {
     let invite = server
         .identity
-        .create_invite(admin, Role::Member, None)
+        .create_invite(
+            admin,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let mut bob = Browser::new(server);
@@ -123,7 +128,7 @@ async fn admin_edit_changes_the_members_token_and_is_audited() {
     let csrf = admin.get("/admin/members").await.csrf();
     let field = format!("account_{checking}");
     let saved = admin
-        .post_form(
+        .submit(
             &edit_path(id),
             &[
                 ("csrf", &csrf),
@@ -175,7 +180,7 @@ async fn return_target_is_an_allow_list() {
         "",
     ] {
         let saved = admin
-            .post_form(
+            .submit(
                 &edit_path(id),
                 &[("csrf", &csrf), ("back", back), ("all", "balances")],
             )
@@ -191,7 +196,7 @@ async fn return_target_is_an_allow_list() {
     // A member cannot use the members page, so is not sent there.
     let csrf = bob.get("/account").await.csrf();
     let saved = bob
-        .post_form(
+        .submit(
             &edit_path(id),
             &[
                 ("csrf", &csrf),
@@ -226,7 +231,7 @@ async fn non_admin_cannot_see_or_use_the_members_page() {
 
     let csrf = bob.get("/account").await.csrf();
     let refused = bob
-        .post_form(
+        .submit(
             &edit_path(alices),
             &[("csrf", &csrf), ("back", "members"), ("all", "write")],
         )
@@ -250,7 +255,7 @@ async fn admin_edit_refuses_what_the_account_page_refuses() {
 
     // Every level none.
     let empty = admin
-        .post_form(
+        .submit(
             &edit_path(id),
             &[
                 ("csrf", &csrf),
@@ -265,7 +270,7 @@ async fn admin_edit_refuses_what_the_account_page_refuses() {
     // An account at or below All accounts.
     for (all, level) in [("transactions", "balances"), ("balances", "balances")] {
         let refused = admin
-            .post_form(
+            .submit(
                 &edit_path(id),
                 &[
                     ("csrf", &csrf),
@@ -300,11 +305,17 @@ async fn inactive_tokens_offer_no_form_on_the_members_page() {
         .agent_tokens
         .create(
             &bob,
-            TokenName::parse("short").unwrap(),
-            Scope::Read,
-            Some(server.clock.now() + SignedDuration::from_hours(1)),
-            only(checking, AccountLevel::Balances),
-            coffer_server::testkit::unlimited_areas(Scope::Read),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("short").unwrap(),
+                scope: Scope::Read,
+                lifetime: Some(
+                    (server.clock.now() + SignedDuration::from_hours(1))
+                        .duration_since(coffer_domain::time::Clock::now(&*server.clock)),
+                ),
+                grants: only(checking, AccountLevel::Balances),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+            },
         )
         .await
         .unwrap();
@@ -344,15 +355,8 @@ async fn members_page_grants_edit_requires_csrf() {
     let (_, bob) = enrolled_member(&server, &alice).await;
     let original = only(checking, AccountLevel::Balances);
     let id = grants_token(&server, &bob, Scope::Write, original.clone()).await;
-    let path = edit_path(id);
-    let forms: [&[(&str, &str)]; 2] = [
-        &[("back", "members"), ("all", "write")],
-        &[("csrf", "forged"), ("back", "members"), ("all", "write")],
-    ];
-    for fields in forms {
-        let refused = admin.post_form(&path, fields).await;
-        assert_eq!(refused.status, StatusCode::FORBIDDEN, "csrf is required");
-    }
+    let wider = [("back", "members"), ("all", "write")];
+    admin.assert_needs_csrf(&edit_path(id), &wider).await;
     assert_eq!(server.store.token_grants(id).await.unwrap(), original);
 }
 
@@ -365,11 +369,14 @@ async fn account_and_token_names_on_the_members_page_are_escaped() {
         .agent_tokens
         .create(
             &bob,
-            TokenName::parse("<i>tok</i>").unwrap(),
-            Scope::Write,
-            None,
-            only(checking, AccountLevel::Balances),
-            coffer_server::testkit::unlimited_areas(Scope::Write),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("<i>tok</i>").unwrap(),
+                scope: Scope::Write,
+                lifetime: None,
+                grants: only(checking, AccountLevel::Balances),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Write),
+            },
         )
         .await
         .unwrap();

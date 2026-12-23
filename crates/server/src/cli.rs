@@ -382,7 +382,12 @@ pub async fn open_state(config: Config) -> Result<AppState, CliError> {
     ));
     let idempotency = Arc::new(RequestHasher::new(&key));
     let vault = Arc::new(CredentialVault::new(&key));
-    let agent_tokens = Arc::new(AgentTokens::new(store.clone(), key, clock.clone()));
+    let agent_tokens = Arc::new(AgentTokens::new(
+        store.clone(),
+        key,
+        clock.clone(),
+        identity.checks(),
+    ));
     let appearance = Arc::new(Appearance::new(store.clone(), clock.clone()));
     let access = Arc::new(AccessResolver::new(store.clone()));
     let ledger = Arc::new(Ledger::new(

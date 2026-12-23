@@ -1,22 +1,21 @@
 //! Agent API tokens: creation, listing, revocation and resolution of a
 //! presented bearer token to an actor. Only the keyed hash of a token is
-//! stored, and the token itself is shown once, at creation.
+//! stored, and the token itself is shown once, at creation. Creating one and
+//! widening one need the member's passkey again (see [`super::checks`]).
 
 use std::sync::Arc;
 
 use coffer_domain::audit::{AuditChanges, AuditEntry};
-use coffer_domain::identity::{Actor, Scope, TokenName, Via};
+use coffer_domain::identity::{Actor, Via};
 use coffer_domain::ids::AgentTokenId;
-use coffer_domain::policy::{
-    Action, GrantTarget, TokenAreas, TokenGrant, authorize, check_token_scope, validate_areas,
-    validate_grants,
-};
+use coffer_domain::policy::{Action, GrantTarget, TokenAreas, TokenGrant, authorize};
 use coffer_domain::time::Clock;
 use coffer_store::{AgentTokenRecord, Member, NewAgentToken, Store, StoreError, StoreTx};
 use jiff::{SignedDuration, Timestamp};
 use secrecy::ExposeSecret as _;
 
 use super::AuthError;
+use super::checks::{Check, Guarded, NewToken, PasskeyChecks};
 use crate::secrets::{SecretToken, ServerKey, TokenKind, agent_token_prefix, mint};
 
 /// `last_used_at` is recorded at most this often per token.
@@ -27,6 +26,7 @@ pub struct AgentTokens {
     store: Store,
     key: Arc<ServerKey>,
     clock: Arc<dyn Clock>,
+    checks: Arc<PasskeyChecks>,
 }
 
 impl std::fmt::Debug for AgentTokens {
@@ -36,60 +36,70 @@ impl std::fmt::Debug for AgentTokens {
 }
 
 impl AgentTokens {
-    /// The service over `store`.
+    /// The service over `store`, with the identity service's `checks`.
     #[must_use]
-    pub fn new(store: Store, key: Arc<ServerKey>, clock: Arc<dyn Clock>) -> Self {
-        Self { store, key, clock }
+    pub fn new(
+        store: Store,
+        key: Arc<ServerKey>,
+        clock: Arc<dyn Clock>,
+        checks: Arc<PasskeyChecks>,
+    ) -> Self {
+        Self {
+            store,
+            key,
+            clock,
+            checks,
+        }
     }
 
     /// Creates a token for the acting member and returns it with its record.
     /// The secret is returned only here; listings carry just its prefix.
-    /// Without `grants` the token has uniform access at its scope; with
+    /// Without grants the token has uniform access at its scope; with
     /// them, only the accounts they name, at their levels. It changes only
-    /// what `areas` name: at least one for a scope that writes, none for
-    /// `read`.
+    /// what its areas name: at least one for a scope that writes, none for
+    /// `read`. `check` is for [`Guarded::CreateToken`].
     ///
     /// # Errors
     ///
     /// [`AuthError::Denied`] unless the actor signed in with a passkey
-    /// ([`Action::ManageOwnCredentials`]) and `scope` is within the member's
-    /// role ceiling; [`AuthError::InvalidAreas`] when `areas` break a rule
-    /// of [`validate_areas`]; [`AuthError::InvalidGrants`] when `grants`
-    /// break a rule of [`validate_grants`];
+    /// ([`Action::ManageOwnCredentials`]) and the scope is within the member's
+    /// role ceiling; [`AuthError::InvalidAreas`] when the areas break a rule
+    /// of [`validate_areas`](coffer_domain::policy::validate_areas);
+    /// [`AuthError::InvalidGrants`] when the grants break a rule of
+    /// [`validate_grants`](coffer_domain::policy::validate_grants);
     /// [`AuthError::UnknownGrantedAccount`] when one names an account that
-    /// does not exist; storage failures.
+    /// does not exist; the refusals of [`PasskeyChecks`]; storage
+    /// failures.
     pub async fn create(
         &self,
         actor: &Actor,
-        name: TokenName,
-        scope: Scope,
-        expires_at: Option<Timestamp>,
-        grants: Vec<TokenGrant>,
-        areas: TokenAreas,
+        check: Check,
+        new: NewToken,
     ) -> Result<(AgentTokenRecord, SecretToken), AuthError> {
         authorize(actor, Action::ManageOwnCredentials)?;
-        check_token_scope(actor.role, scope)?;
-        validate_areas(scope, areas).map_err(AuthError::InvalidAreas)?;
-        if !grants.is_empty() {
-            validate_grants(scope, &grants).map_err(AuthError::InvalidGrants)?;
-        }
         let now = self.clock.now();
-        let secret = mint(TokenKind::Agent);
+        let expires_at = new
+            .lifetime
+            .map(|lifetime| now.checked_add(lifetime))
+            .transpose()
+            .map_err(|_| AuthError::Internal("token expiry out of range"))?;
         let mut tx = self.store.begin_for(actor, now).await?;
-        accounts_exist(&mut tx, &grants).await?;
+        let what = Guarded::CreateToken(new.clone());
+        self.checks.pass(&mut tx, actor, now, &what, check).await?;
+        let secret = mint(TokenKind::Agent);
         let record = tx
             .insert_agent_token(NewAgentToken {
                 member: actor.member,
-                name,
-                scope,
-                areas,
+                name: new.name,
+                scope: new.scope,
+                areas: new.areas,
                 token_hash: self.key.hash(TokenKind::Agent, secret.expose_secret()),
                 prefix: agent_token_prefix(secret.expose_secret()),
                 created_at: now,
                 expires_at,
             })
             .await?;
-        tx.replace_token_grants(record.id, &grants).await?;
+        tx.replace_token_grants(record.id, &new.grants).await?;
         tx.append_audit(
             now,
             &AuditEntry {
@@ -97,10 +107,10 @@ impl AgentTokens {
                 action: "token.create".to_owned(),
                 entity_type: "agent_token".to_owned(),
                 entity_id: record.id.to_string(),
-                changes: if grants.is_empty() {
+                changes: if new.grants.is_empty() {
                     token_changes(&record)
                 } else {
-                    token_changes(&record).set("grants", grants_text(&grants))
+                    token_changes(&record).set("grants", grants_text(&new.grants))
                 },
             },
         )
@@ -112,7 +122,9 @@ impl AgentTokens {
     /// Replaces the grants of a token: the actor's own, or anyone's with
     /// [`Action::ManageMembers`]. Only a member signed in with a passkey may
     /// do either; agents never manage tokens. The change applies at the
-    /// token's next request. The same grants again record nothing.
+    /// token's next request. The same grants again record nothing. Reaching
+    /// anything new needs `check`, for [`Guarded::ReplaceGrants`]; narrowing
+    /// needs none.
     ///
     /// The list can never be emptied: no grants means uniform access, so an
     /// empty list would silently widen a restricted token. To widen one,
@@ -125,21 +137,26 @@ impl AgentTokens {
     /// member's token when the actor may not manage members, so existence
     /// is not revealed; [`AuthError::TokenInactive`] for a revoked or
     /// expired one; [`AuthError::InvalidGrants`] when `grants` break a rule
-    /// of [`validate_grants`], an empty list included;
+    /// of [`validate_grants`](coffer_domain::policy::validate_grants), an
+    /// empty list included;
     /// [`AuthError::UnknownGrantedAccount`] when one names an account that
-    /// does not exist; storage failures.
+    /// does not exist; the refusals of [`PasskeyChecks`]; storage
+    /// failures.
     pub async fn replace_grants(
         &self,
         actor: &Actor,
+        check: Check,
         id: AgentTokenId,
         grants: Vec<TokenGrant>,
     ) -> Result<(), AuthError> {
         authorize(actor, Action::ManageOwnCredentials)?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
-        let record = token_to_change(&mut tx, actor, id, now).await?;
-        validate_grants(record.scope, &grants).map_err(AuthError::InvalidGrants)?;
-        accounts_exist(&mut tx, &grants).await?;
+        let what = Guarded::ReplaceGrants {
+            token: id,
+            grants: grants.clone(),
+        };
+        self.checks.pass(&mut tx, actor, now, &what, check).await?;
         let before = tx.token_grants(id).await?;
         let after_text = grants_text(&grants);
         if grants_text(&before) == after_text {
@@ -166,7 +183,8 @@ impl AgentTokens {
     }
 
     /// Replaces the areas of a token that writes, by whom and when
-    /// [`Self::replace_grants`] allows. They can't be emptied: a token that
+    /// [`Self::replace_grants`] allows, a new area needing `check`, for
+    /// [`Guarded::ReplaceAreas`]. They can't be emptied: a token that
     /// should change nothing is made with the `read` scope. The same areas
     /// again record nothing.
     ///
@@ -175,18 +193,21 @@ impl AgentTokens {
     /// [`AuthError::Denied`], [`AuthError::NotFound`] and
     /// [`AuthError::TokenInactive`] as [`Self::replace_grants`];
     /// [`AuthError::InvalidAreas`] when `areas` break a rule of
-    /// [`validate_areas`]; storage failures.
+    /// [`validate_areas`](coffer_domain::policy::validate_areas); the refusals
+    /// of [`PasskeyChecks`]; storage failures.
     pub async fn replace_areas(
         &self,
         actor: &Actor,
+        check: Check,
         id: AgentTokenId,
         areas: TokenAreas,
     ) -> Result<(), AuthError> {
         authorize(actor, Action::ManageOwnCredentials)?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
-        let record = token_to_change(&mut tx, actor, id, now).await?;
-        validate_areas(record.scope, areas).map_err(AuthError::InvalidAreas)?;
+        let what = Guarded::ReplaceAreas { token: id, areas };
+        self.checks.pass(&mut tx, actor, now, &what, check).await?;
+        let record = tx.get_agent_token(id).await?;
         if record.areas == areas {
             return Ok(());
         }
@@ -355,7 +376,7 @@ impl AgentTokens {
 
 /// The working token `id`, for `actor` to change: its own, or anyone's when it may
 /// manage members. Another member's is otherwise missing.
-async fn token_to_change(
+pub(super) async fn token_to_change(
     tx: &mut StoreTx,
     actor: &Actor,
     id: AgentTokenId,
@@ -377,7 +398,10 @@ async fn token_to_change(
 }
 
 /// Checks that every account `grants` names exists.
-async fn accounts_exist(tx: &mut StoreTx, grants: &[TokenGrant]) -> Result<(), AuthError> {
+pub(super) async fn accounts_exist(
+    tx: &mut StoreTx,
+    grants: &[TokenGrant],
+) -> Result<(), AuthError> {
     for grant in grants {
         if let GrantTarget::Account(account) = grant.target {
             match tx.get_account(account).await {

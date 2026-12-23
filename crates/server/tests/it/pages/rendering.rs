@@ -37,7 +37,12 @@ async fn every_page() -> Vec<(&'static str, Reply)> {
         .unwrap();
     let for_bob = server
         .identity
-        .create_invite(&actor, Role::Member, None)
+        .create_invite(
+            &actor,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let mut bob = Browser::new(&server);
@@ -46,7 +51,12 @@ async fn every_page() -> Vec<(&'static str, Reply)> {
     assert_eq!(done.status, StatusCode::OK, "`done` status");
     let pending = server
         .identity
-        .create_invite(&actor, Role::Member, None)
+        .create_invite(
+            &actor,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     pages.push(("/invite/<token>", visitor.get(pending.path()).await));
@@ -265,6 +275,7 @@ async fn error_page_with_a_stale_cookie_still_renders() {
                 .resolve(admin.cookie.as_deref().unwrap())
                 .await
                 .unwrap(),
+            coffer_server::auth::Check::AssumedForTests,
             Role::Member,
             None,
         )
@@ -304,9 +315,10 @@ async fn error_page_with_a_stale_cookie_still_renders() {
 
 #[tokio::test]
 async fn conflict_pages_are_themed() {
-    let (_server, mut admin, _) = with_admin().await;
+    let (server, mut admin, _) = with_admin().await;
     let account = admin.get("/account").await;
-    let id = account.between("action=\"/account/passkeys/", "/remove\"");
+    let member = server.store.list_members().await.unwrap()[0].id;
+    let id = server.store.list_passkeys(member).await.unwrap()[0].id;
 
     let reply = admin
         .post_form(
