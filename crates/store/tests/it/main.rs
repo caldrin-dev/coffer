@@ -4,6 +4,7 @@
 mod account_belonging;
 mod covers;
 mod duplicates;
+mod earlier_zone;
 mod emergency_funds;
 mod entered_by_hand;
 mod forecast;

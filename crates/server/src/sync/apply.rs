@@ -39,7 +39,7 @@ use self::regrouping::Changed;
 pub use self::rejoining::apply_held;
 pub(super) use self::retiring::retire;
 use super::SyncError;
-use super::dating::{RecordDating, may_precede_window};
+use super::dating::{RecordDating, Zones};
 use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
 
 mod holding;
@@ -277,18 +277,20 @@ pub async fn apply_account_batch(
     connection: ConnectionId,
     batch: AccountBatch,
 ) -> Result<ApplyReport, SyncError> {
-    apply_account_batch_beside(tx, now, connection, batch, &HashSet::new()).await
+    apply_account_batch_beside(tx, now, connection, batch, &HashSet::new(), None).await
 }
 
 /// [`apply_account_batch`] for one batch of a fetch applied in several:
 /// `vanishing` are the sources another of them deletes, which matching takes
-/// as gone and this batch leaves in place.
+/// as gone and this batch leaves in place. `zones` are those a window's first
+/// midnight and the stored days are read in: without them, both are in one.
 pub(super) async fn apply_account_batch_beside(
     tx: &mut StoreTx,
     now: Timestamp,
     connection: ConnectionId,
     batch: AccountBatch,
     vanishing: &HashSet<SourceRecordId>,
+    zones: Option<&Zones>,
 ) -> Result<ApplyReport, SyncError> {
     let provider_account = &batch.provider_account;
     if provider_account.connection != connection {
@@ -351,14 +353,13 @@ pub(super) async fn apply_account_batch_beside(
         Coverage::Delta => None,
     };
     if let Some((start, silent)) = window {
-        let zone_now = apply.tx.household_zone().await?;
         for source in apply
             .tx
             .pending_sources_since(provider_account.id, start)
             .await?
         {
             if !present.contains(source.provider_txn_id.as_str())
-                && !may_precede_window(&source, start, zone_now.as_ref())
+                && !zones.is_some_and(|zones| zones.may_precede_window(&source, start))
             {
                 if silent
                     .as_ref()
@@ -567,6 +568,7 @@ impl Apply<'_> {
                 connection: self.connection,
                 provider_account: self.provider_account,
                 provider_txn_id: record.provider_id.clone(),
+                replaces: record.replaces.clone(),
                 transaction,
                 fields: record.fields.clone(),
                 amount_raw: record.amount_raw.clone(),
@@ -576,10 +578,14 @@ impl Apply<'_> {
                 currency: record.currency,
             })
             .await?;
-        // What was said of the record it names is said of it: that is the same purchase.
+        // What was said of the record it names is said of it: that is the same purchase, unless
+        // it was placed in another transaction.
         if let Some(named) = record.replaces.as_deref()
             && let Some(earlier) = self.tx.find_source(self.connection, named).await?
             && earlier.provider_account == self.provider_account
+            && (transaction.is_none()
+                || earlier.transaction.is_none()
+                || transaction == earlier.transaction)
         {
             self.tx.follow_replacement(earlier.id, source.id).await?;
         }

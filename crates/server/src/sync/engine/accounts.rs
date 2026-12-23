@@ -7,7 +7,8 @@ use coffer_store::{
     ConnectionRecord, ConnectionStatus, ConnectionStatusChange, ProviderAccountRecord,
     ProviderAccountUpsert, RawBalance, StoreError, StoreTx, SyncRunRecord,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use jiff::Timestamp;
 
@@ -18,8 +19,9 @@ use super::results::{AccountOutcome, Totals, joined_errors, outcome};
 use super::{ReportedBalance, SyncService, record_balance, same_credentials, still_current};
 use crate::sync::SyncError;
 use crate::sync::apply::{
-    AccountBatch, ApplyReport, Coverage, apply_account_batch, sync_actor, valid_provider_id,
+    AccountBatch, ApplyReport, Coverage, apply_account_batch_beside, sync_actor, valid_provider_id,
 };
+use crate::sync::dating::Zones;
 use crate::sync::provider::{
     FetchResult, LeftOut, ProviderAccountData, ProviderBalance, sanitize_provider_message,
 };
@@ -489,21 +491,14 @@ impl SyncService {
         };
         // Everything this transaction writes is dated in the zone it sees. A balance's day
         // comes from the fetch, but `record_balance` never dates one after this today.
-        let chosen = tx.household_zone().await?;
-        let zone = self.time.applying(chosen.as_ref());
-        let today = self.time.today_in(&zone);
+        let zones = Arc::new(Zones::seen_by(&mut tx, self.time.default_zone()).await?);
+        let zone = zones.now.zone();
+        let today = self.time.today_in(zone);
         let Converted {
             transactions,
             unusable,
-        } = convert(
-            data.transactions,
-            data.unusable,
-            currency,
-            today,
-            &self.time,
-            chosen.as_ref(),
-        );
-        let balance_on = data.balance.as_ref().map(|balance| balance.day_in(&zone));
+        } = convert(data.transactions, data.unusable, currency, today, &zones);
+        let balance_on = data.balance.as_ref().map(|balance| balance.day_in(zone));
         let (balance, note) = readable_balance(data.balance, currency);
         if record.error != note {
             tx.set_provider_account_error(record.id, note).await?;
@@ -529,7 +524,7 @@ impl SyncService {
                 transactions: &transactions,
                 now,
                 today,
-                zone: &zone,
+                zone,
             };
             answer.hear(&mut tx, &record).await?
         } else {
@@ -537,7 +532,7 @@ impl SyncService {
         };
         let provider_account = record.id;
         let bound = account.as_ref().map(|account| account.id);
-        let report = apply_account_batch(
+        let report = apply_account_batch_beside(
             &mut tx,
             now,
             connection,
@@ -549,6 +544,8 @@ impl SyncService {
                 coverage,
                 unusable,
             },
+            &HashSet::new(),
+            Some(&zones),
         )
         .await?;
         if let Some(balance) = balance {

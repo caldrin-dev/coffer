@@ -8,6 +8,7 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod alike_holds;
 mod answered;
 mod exactly_once;
 mod floods;

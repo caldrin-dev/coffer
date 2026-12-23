@@ -150,6 +150,7 @@ impl Apply<'_> {
             .map(|source| (source.id, self.by_looks(left.get(&source.id))))
             .collect();
         let as_new = |source: SourceRecord| Unplaced {
+            left: left.get(&source.id).copied(),
             apart: apart_from(&source),
             by_looks: by_looks[&source.id],
             held: Some(source.id),
@@ -204,6 +205,7 @@ impl Apply<'_> {
                 new.push(Unplaced {
                     record: Record::from_held(says.clone()),
                     held: Some(says.id),
+                    left: Some(id),
                     took_hold: says.took_hold,
                     by_looks: by_looks[&says.id],
                     apart: records.iter().flat_map(apart_from).collect(),
