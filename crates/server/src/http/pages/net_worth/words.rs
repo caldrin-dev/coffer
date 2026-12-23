@@ -271,6 +271,10 @@ fn worded_caution(caution: &NetWorthCaution, names: &Names<'_>, words: &CautionW
             names.account_first(*account),
             stretch(*first_on, *last_on),
         ),
+        NetWorthCaution::BalanceMissing { account } => format!(
+            "{} has no balance yet, so it could hold or owe anything. Nothing here includes it.",
+            names.account_first(*account),
+        ),
         NetWorthCaution::NothingCountedAfterLastPoint { from, to } => format!(
             "{} {}, since {}. {} from before that, not the value now.",
             words.nothing_open,
@@ -427,6 +431,7 @@ mod tests {
                 first_on: ON,
                 last_on: ON,
             },
+            NetWorthCaution::BalanceMissing { account },
             NetWorthCaution::NothingCountedAfterLastPoint {
                 from: date(2026, 10, 1),
                 to: ON,

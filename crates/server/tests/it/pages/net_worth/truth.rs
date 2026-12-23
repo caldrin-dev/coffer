@@ -39,6 +39,17 @@ pub(super) async fn hole_today(world: &World, holder: coffer_domain::ids::Accoun
 }
 
 #[tokio::test]
+async fn a_card_nobody_recorded_a_balance_for_is_said_to_be_left_out() {
+    let world = world().await;
+    with_a_card(&world).await;
+
+    let answer = text_of(section(&page(&world, "?range=3m").await.body, "answer"));
+
+    assert!(answer.contains("Provisional:"));
+    assert!(answer.contains("Card has no balance yet"));
+}
+
+#[tokio::test]
 async fn a_closed_card_paid_off_is_not_said_to_still_owe() {
     let world = world().await;
     let card = with_a_card(&world).await;

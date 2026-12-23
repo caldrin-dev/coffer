@@ -389,6 +389,9 @@ pub enum NetWorthCaution {
         first_on: Date,
         last_on: Date,
     },
+    /// An open account that counts has never had a balance up to `through`, so nothing here
+    /// says what it holds or owes, and every sum is without it. Its `first_on` is `null`.
+    BalanceMissing { account: AccountId },
     /// From `from` up to `to` the range's periods hold nothing counted, so the
     /// last point is older than the range's end and is not the value now: every
     /// account counted by then has closed, and a closed account's `closed_on`

@@ -4,7 +4,7 @@
 use jiff::civil::{Date, date};
 
 use super::{TODAY, cash, holding, id, input, money, point_on};
-use crate::accounts::LiquidityClass;
+use crate::accounts::{BelongsTo, LiquidityClass};
 use crate::fx::RateBook;
 use crate::net_worth::{
     LiquidityLine, NetWorthBlocker, NetWorthCaution, NetWorthInput, NetWorthInterval,
@@ -20,6 +20,61 @@ const NOV_1: Date = date(2026, 11, 1);
 
 fn no_rates() -> RateBook {
     RateBook::default()
+}
+
+/// The number stays, without the mortgage nobody valued, and the caution names it.
+#[test]
+fn an_account_that_never_had_a_balance_is_named() {
+    let held = [
+        cash(1, "USD", &[(OCT_26, 100)]),
+        holding(2, "USD", LiquidityClass::LongTermLiability, &[]),
+    ];
+    let report = net_worth_report(&input(&held, Some("USD"), &no_rates())).unwrap();
+    assert_eq!(report.status, NetWorthStatus::Provisional);
+    assert_eq!(
+        report.cautions,
+        [NetWorthCaution::BalanceMissing { account: id(2) }]
+    );
+    let point = point_on(&report, NOV_1);
+    assert_eq!(point.total, Some(money(100, "USD")));
+    assert!(point.unconverted.is_empty());
+}
+
+/// A balance after the range is one all the same: its account only started late.
+#[test]
+fn an_account_whose_first_balance_comes_later_is_not_named() {
+    let held = [
+        cash(1, "USD", &[(OCT_26, 100)]),
+        cash(2, "USD", &[(TODAY, 40)]),
+    ];
+    let report = net_worth_report(&input(&held, Some("USD"), &no_rates())).unwrap();
+    assert_eq!(report.status, NetWorthStatus::Firm);
+}
+
+#[test]
+fn an_account_that_is_closed_or_switched_out_needs_no_balance() {
+    let mut closed = cash(2, "USD", &[]);
+    closed.line.closed_on = Some(OCT_27);
+    let mut excluded = cash(3, "USD", &[]);
+    excluded.line.include_in_net_worth = false;
+    let held = [cash(1, "USD", &[(OCT_26, 100)]), closed, excluded];
+    let report = net_worth_report(&input(&held, Some("USD"), &no_rates())).unwrap();
+    assert_eq!(report.status, NetWorthStatus::Firm);
+}
+
+/// Of a bucket's account, only the bucket says so.
+#[test]
+fn a_bucket_s_missing_balance_leaves_the_household_firm() {
+    let mut college = cash(2, "USD", &[]);
+    college.line.belongs_to = BelongsTo::SomeoneElse;
+    college.line.include_in_net_worth = false;
+    let held = [cash(1, "USD", &[(OCT_26, 100)]), college];
+    let report = net_worth_report(&input(&held, Some("USD"), &no_rates())).unwrap();
+    assert_eq!(report.status, NetWorthStatus::Firm);
+    assert_eq!(
+        report.buckets[0].cautions,
+        [NetWorthCaution::BalanceMissing { account: id(2) }]
+    );
 }
 
 fn without_row(asked: &mut NetWorthInput, n: u128, on: Date) {

@@ -14490,6 +14490,25 @@
           },
           {
             "type": "object",
+            "description": "An open account that counts has never had a balance up to `through`, so nothing here\nsays what it holds or owes, and every sum is without it. Its `first_on` is `null`.",
+            "required": [
+              "account",
+              "kind"
+            ],
+            "properties": {
+              "account": {
+                "$ref": "#/components/schemas/AccountId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "balance_missing"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "From `from` up to `to` the range's periods hold nothing counted, so the\nlast point is older than the range's end and is not the value now: every\naccount counted by then has closed, and a closed account's `closed_on`\nsays when.",
             "required": [
               "from",

@@ -99,6 +99,7 @@ async fn no_word_in_a_bucket_says_it_counts() {
         reached,
         BTreeSet::from([
             "amount_too_large",
+            "balance_missing",
             "balance_stale",
             "closed_account_owing",
             "daily_value_missing",

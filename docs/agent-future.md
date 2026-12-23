@@ -159,7 +159,7 @@ the data has.
 
 | Caution | What it means |
 |---|---|
-| `net_worth_provisional` | Net worth isn't firm, so neither is the start: an old balance, an old or missing rate, or another caution of `get_net_worth` over the whole history. An account that never had a balance raises it too; there, its `first_on` is `null`. |
+| `net_worth_provisional` | Net worth isn't firm, so neither is the start: an old balance, an old or missing rate, or another caution of `get_net_worth` over the whole history. An account that never had a balance raises it too: there, `balance_missing` names it. |
 | `house_owes_more_than_its_worth` (`owed`) | The house is left out, and more is owed on it than it is worth, or its value isn't recorded. The household owes this much beyond what the lines show. |
 | `loan_payments_counted_as_saved` (`monthly`) | Paid into loans the lines count, and taken as saved: the whole payments. The part that repaid the loan is saved; the interest isn't, and coffer can't tell them apart. What the loan's own account records as an expense, interest or a purchase, is spending already and isn't taken off this. |
 | `moved_to_closed_accounts` (`monthly`) | Went into accounts closed since and never left them, as far as the transactions say. Net worth stops counting a closed account, so this isn't in the lines, while the saving takes it as still there. Link the transfer that emptied the account, or file it as spending if it was. |

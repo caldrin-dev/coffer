@@ -424,8 +424,8 @@ bucket's own accounts and numbers alone.
   net worth. Setting `include_in_net_worth` to `false` changes nothing, since it
   already is: if it was paid off, record its balance as 0.
 - `rate_missing`, `rate_stale`, `amount_too_large`, `balance_stale`,
-  `to_date_not_yet_filled`, `daily_value_missing`, `nothing_counted_after_last_point`
-  and `liability_balance_positive` mean what the table says, and call for the same
+  `to_date_not_yet_filled`, `daily_value_missing`, `balance_missing`,
+  `nothing_counted_after_last_point` and `liability_balance_positive` mean what the table says, and call for the same
   step, with "counted" meaning in the bucket's sums.
 
 ### Status, blockers and cautions
@@ -497,6 +497,7 @@ point are left out; each class's `amount` is `null` as well):
 | `balance_stale` (`account`, `on`, `age_days`) | On the latest point, that counted account's balance dates from `on`, older than `stale_after_days`. | Sync, or ask the owner for a current balance. The total may have changed. |
 | `to_date_not_yet_filled` (`through`) | The daily values stop at `through`, before the range's end or today. | Right after midnight, ask again in a minute. If it persists for hours, tell the owner: the job that fills the days is failing. Say the date the number is for. |
 | `daily_value_missing` (`account`, `first_on`, `last_on`) | From the point `first_on` to the point `last_on`, an included account that had values before has none, so the total and its class are `null`, `unconverted` names it and `by_currency` leaves its balance out. **A hole in coffer's daily values, not money leaving.** | Don't report a fall. Tell the owner: `coffer rebuild-net-worth` on the host recomputes the table. Don't work around it by adding balances yourself. |
+| `balance_missing` (`account`) | An open account that counts has never had a balance up to `through` (its `first_on` is `null`), so nothing says what it holds or owes, and **every total and `by_currency` is without it**. No point names it in `unconverted`. It is said whatever the range, and not of an account whose first balance is only later than the range. | Say which account is left out, next to the number: a mortgage or a card left out makes net worth look higher than it is. Sync a linked account, or ask the owner for its balance and record it with `PUT /accounts/{id}/balances/{on}`. Never guess one from its transactions. |
 | `nothing_counted_after_last_point` (`from`, `to`) | The periods from `from` to `to` hold nothing counted, so the last point is older than the range's end and is **not the value now**: every account counted by then has closed. | Say the date of the last point, not "now". Look at the accounts' `closed_on`. If a closed account still owes money, `closed_account_owing` is also raised. Never read the last point as today's value. |
 | `liability_balance_positive` (`account`, `balance`) | A liability (a credit card, a loan) shows money in hand, perhaps entered with the wrong sign. It was added as it stands, from the last point where it did. | Ask the owner whether the sign is right. A debt is negative. Correct it with `PUT /accounts/{id}/balances/{on}`. |
 | `closed_account_owing` (`account`, `balance`) | A closed account still owes money, which keeps counting. | If it was paid off, record its balance as 0. If it shouldn't count, set `include_in_net_worth` to `false` (`PATCH /accounts/{id}`). |

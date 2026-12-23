@@ -17,9 +17,7 @@ use coffer_domain::future::{
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::AccountId;
 use coffer_domain::money::{Currency, Money};
-use coffer_domain::net_worth::{
-    AccountSeries, MIN_VALUE_DATE, NetWorthInterval, NetWorthReport, NetWorthStatus,
-};
+use coffer_domain::net_worth::{MIN_VALUE_DATE, NetWorthInterval, NetWorthReport, NetWorthStatus};
 use coffer_domain::policy::WriteArea;
 use coffer_store::{AccountRecord, StoreError};
 use jiff::ToSpan as _;
@@ -194,12 +192,6 @@ fn history(
         .collect()
 }
 
-/// Whether net worth counts this account and has never had a balance for it: the total is
-/// without it, which the report itself has no caution for.
-fn never_had_a_balance(series: &AccountSeries) -> bool {
-    series.counted && series.first_on.is_none() && series.closed_on.is_none()
-}
-
 impl Ledger {
     /// Net worth 25 years ahead in today's money, with a range, and when it reaches the
     /// household's target.
@@ -284,8 +276,7 @@ impl Ledger {
             display: report.display_currency,
             settings: data.settings,
             history: history(&report, &accounts)?,
-            net_worth_provisional: report.status != NetWorthStatus::Firm
-                || report.accounts.iter().any(never_had_a_balance),
+            net_worth_provisional: report.status != NetWorthStatus::Firm,
             saving: data.saving,
             rates: data.rates,
         })
