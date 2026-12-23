@@ -122,6 +122,45 @@ fn a_bill_that_lent_is_settled_as_paid() {
     }
 }
 
+/// Upkeep of 300 a quarter from October has 50 left and lends them to Big. Then 30 more are spent,
+/// the hobbies cover them, and the 30 are filed elsewhere. The upkeep is over by nothing without
+/// the hobbies' 30, so they are free, and said to be.
+#[test]
+fn a_longer_budget_that_lent_and_is_no_longer_over_needs_no_cover() {
+    let (home, play, other) = (CategoryId::new(), CategoryId::new(), CategoryId::new());
+    let first = date(2026, 10, 1);
+    let upkeep = budget(ItemInput {
+        schedule: every(3, IntervalUnit::Months, first),
+        ..monthly("Upkeep", usd(300), first, home)
+    });
+    let hobbies = budget(monthly("Hobbies", usd(100), first, play));
+    let big = budget(monthly("Big", usd(100), first, other));
+    let lent = from_item(&upkeep, &big, 50);
+    let given = from_item(&hobbies, &upkeep, 30);
+    let items = [upkeep, hobbies, big];
+    let mut rows = vec![
+        paid_on(other, usd(150), date(2026, 11, 7)),
+        paid_on(home, usd(250), date(2026, 11, 8)),
+        paid_on(home, usd(30), date(2026, 11, 9)),
+    ];
+    let needed = on(TODAY, &items, &rows, &[lent, given]);
+    assert_eq!(figures(&needed, "Upkeep"), [280, 280, 0, 0]);
+    assert_eq!(needed.cautions, []);
+
+    rows.pop();
+    let unused = on(TODAY, &items, &rows, &[lent, given]);
+    assert_eq!(figures(&unused, "Upkeep"), [280, 250, 30, 0]);
+    let said = Caution::CoverNotNeeded {
+        cover: given.id,
+        to: given.to,
+        unused: usd(30),
+    };
+    assert_eq!(unused.cautions, [said]);
+    let taken_back = on(TODAY, &items, &rows, &[lent]);
+    assert_eq!(figures(&taken_back, "Upkeep"), [250, 250, 0, 0]);
+    assert_eq!(free(&unused) - free(&taken_back), 30);
+}
+
 /// What a stored outflow becomes: 0 a budget of three months, 1 a monthly one, from this day of the
 /// month this many months before `as_of`'s; anything else leaves it alone.
 type Remade = (u8, i8, i32);

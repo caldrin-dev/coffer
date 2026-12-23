@@ -98,7 +98,14 @@ pub(in crate::forecast) fn not_needed(
         };
         // A longer budget's earlier covers are done: only what it is over by after them is needed.
         let into = of_month(&|cover| cover.to == id);
-        let out_of = of_month(&|cover| cover.from == CoverSource::Bucket(id));
+        // What one gives in a month with nothing held for it comes out of what it had left first,
+        // so only what it gave past that needs a cover.
+        let is_held = !is_stored_budget(item) || !item.occurrences_in(month).is_empty();
+        let out_of = if is_held {
+            of_month(&|cover| cover.from == CoverSource::Bucket(id))
+        } else {
+            0
+        };
         let before = figures.after(&Moves {
             into: moves.into - into,
             out_of: moves.out_of - out_of,
