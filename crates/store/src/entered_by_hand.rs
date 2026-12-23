@@ -41,6 +41,19 @@ const QUESTIONS: &str = "SELECT t.id AS entered, d.candidate_id AS other FROM tr
     CROSS JOIN duplicate_candidates d ON d.candidate_id = t.id \
     WHERE t.origin = 'manual' AND t.account_id = ?1";
 
+/// How many of the bound pairs, one JSON text, have both sides in the bound account.
+const PAIRS_WITHIN: &str = "SELECT COUNT(*) FROM json_each(?) pair \
+    CROSS JOIN transactions later ON later.id = pair.value ->> 0 \
+    CROSS JOIN transactions earlier ON earlier.id = pair.value ->> 1 \
+    WHERE later.account_id = ? AND earlier.account_id = ?";
+
+const FLAG_FIRST_OF_PAIRS: &str = "UPDATE transactions SET flag_possible_duplicate = 1 \
+    WHERE id IN (SELECT value ->> 0 FROM json_each(?)) AND flag_possible_duplicate = 0";
+
+/// `WHERE true` tells the upsert from a join (`SQLite`'s parsing ambiguity).
+const LIST_SECOND_OF_PAIRS: &str = "INSERT INTO duplicate_candidates (transaction_id, candidate_id) \
+    SELECT value ->> 0, value ->> 1 FROM json_each(?) WHERE true ON CONFLICT DO NOTHING";
+
 fn shown(row: &SqliteRow, changed: bool) -> Result<Shown, StoreError> {
     let description = text(row, "raw_description")?;
     let payee = text_opt(row, "payee")?;
@@ -163,6 +176,50 @@ impl StoreTx {
         rows.iter()
             .map(|row| Ok((parsed(row, "entered")?, parsed(row, "other")?)))
             .collect()
+    }
+
+    /// Asks about each of `questions`, two transactions of `account` that may be one purchase:
+    /// the first is flagged and lists the second. Returns how many weren't flagged before. As
+    /// setting the flag and adding the candidate one by one, in three statements for them all.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Invalid`] if one isn't in `account`, checked before anything is written: a
+    /// pair never spans two accounts. Otherwise backend failures.
+    pub async fn ask_by_hand(
+        &mut self,
+        account: AccountId,
+        questions: &[(TransactionId, TransactionId)],
+    ) -> Result<u32, StoreError> {
+        let pairs: Vec<String> = questions
+            .iter()
+            .map(|(later, earlier)| format!("[\"{later}\",\"{earlier}\"]"))
+            .collect();
+        let pairs = format!("[{}]", pairs.join(","));
+        let account = account.to_string();
+        let within: i64 = sqlx::query_scalar(PAIRS_WITHIN)
+            .bind(&pairs)
+            .bind(&account)
+            .bind(&account)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        if usize::try_from(within).ok() != Some(questions.len()) {
+            return Err(StoreError::Invalid(
+                "a question about transactions of another account",
+            ));
+        }
+        let flagged = sqlx::query(FLAG_FIRST_OF_PAIRS)
+            .bind(&pairs)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        sqlx::query(LIST_SECOND_OF_PAIRS)
+            .bind(&pairs)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        u32::try_from(flagged.rows_affected()).map_err(StoreError::backend)
     }
 
     /// `transaction`, entered by hand, holds a bank's record from now on, so it is an imported

@@ -8,15 +8,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use coffer_domain::audit::{AuditActor, AuditChanges};
+use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{AccountId, SourceRecordId, TransactionId};
 use coffer_domain::matching::{DATE_TOLERANCE_DAYS, Shown, pair_by_hand};
-use coffer_domain::transactions::{TransactionFlag, TransactionOrigin};
+use coffer_domain::transactions::TransactionOrigin;
 use coffer_store::{Attribution, StoreError, StoreTx, TransactionRecord};
 use jiff::civil::Date;
 use jiff::{Span, Timestamp};
 
-use super::{apply_imported_fields, record_audit};
+use super::apply_imported_fields;
 
 /// The days a purchase shown on one of `shown` may be shown on by the other side.
 fn days_around(shown: &[Shown]) -> Option<(Date, Date)> {
@@ -93,22 +93,25 @@ pub(crate) async fn ask_about_entered(
     let pairs = pair_by_hand(&near_reported, &near_entered, |one, other| {
         apart.contains(&(one, other))
     });
-    let mut flagged = 0;
-    for (entered, reported) in pairs {
-        let (later, earlier) = (entered.max(reported), entered.min(reported));
-        let before = tx.get_transaction(later).await?;
-        if !before.flags.contains(&TransactionFlag::PossibleDuplicate) {
-            tx.set_flag(later, TransactionFlag::PossibleDuplicate, true)
-                .await?;
-            flagged += 1;
-        }
-        tx.add_duplicate_candidates(later, &[earlier]).await?;
-        let asked_about = AuditChanges::new()
-            .set("possible_duplicate", true)
-            .set("duplicate_candidates", earlier);
-        let action = "transaction.possible_duplicate";
-        record_audit(tx, now, actor, action, later, asked_about).await?;
-    }
+    // All at once: the first look at years of them would hold the write lock for as many writes.
+    let questions: Vec<_> = pairs
+        .into_iter()
+        .map(|(entered, reported)| (entered.max(reported), entered.min(reported)))
+        .collect();
+    let flagged = tx.ask_by_hand(account, &questions).await?;
+    let audited: Vec<AuditEntry> = questions
+        .iter()
+        .map(|&(later, earlier)| AuditEntry {
+            actor: actor.clone(),
+            action: "transaction.possible_duplicate".to_owned(),
+            entity_type: "transaction".to_owned(),
+            entity_id: later.to_string(),
+            changes: AuditChanges::new()
+                .set("possible_duplicate", true)
+                .set("duplicate_candidates", earlier),
+        })
+        .collect();
+    tx.append_audits(now, &audited).await?;
     Ok(flagged)
 }
 

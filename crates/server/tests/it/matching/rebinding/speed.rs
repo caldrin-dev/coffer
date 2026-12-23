@@ -64,19 +64,20 @@ async fn enter_all(fed: &Fed, account: &AccountRecord, purchases: Vec<Normalized
 #[expect(clippy::print_stdout, reason = "the times are what it is run for")]
 async fn ten_thousand_records_are_unbound_and_bound_in_time() {
     let mut slow = Vec::new();
+    // A person who enters their purchases by hand links the bank after a few hundred, not years.
+    let few = years("m").into_iter().step_by(50).collect();
     for (case, others, noted, by_hand) in [
-        ("untouched", Vec::new(), false, false),
-        ("noted", Vec::new(), true, false),
-        ("shared", years("b"), false, false),
-        ("entered by hand too", Vec::new(), false, true),
+        ("untouched", Vec::new(), false, Vec::new()),
+        ("noted", Vec::new(), true, Vec::new()),
+        ("shared", years("b"), false, Vec::new()),
+        ("200 entered by hand too", Vec::new(), false, few),
+        ("all entered by hand too", Vec::new(), false, years("m")),
     ] {
         for elsewhere in [false, true] {
             let mut fed = fed().await;
             let to = if elsewhere { &fed.right } else { &fed.wrong };
             let to = to.clone();
-            if by_hand {
-                enter_all(&fed, &to, years("m")).await;
-            }
+            enter_all(&fed, &to, by_hand.clone()).await;
             let listed = years("a");
             let started = Instant::now();
             fed.tell(0, listed, &[]).await;
