@@ -1397,8 +1397,8 @@ count it until the month ends. A settlement records that one item's occurrences 
 calendar month are `paid` or `skipped`, with who and when, in a table keyed by item and
 month. It never changes the item and is deleted with it. Only a recurring bill or a one-off
 going out may be settled: a budget is reduced by spending, a goal has links, and income has
-no bill to mark paid. What the item is, is read from the version in force in the month settled,
-not today's. An item settled for this month can't become a budget or income in it until that
+no bill to mark paid. What a bill is, is read from the version in force in the month settled,
+not today's; a one-off is read as said below. An item settled for this month can't become a budget or income in it until that
 settlement is deleted, so a settlement never says what its item can't have said. One stored
 against a month that is a budget's or income's all the same is ignored by every calculation: a
 budget needs what is unspent.

@@ -19,7 +19,8 @@ use crate::ledger::buckets::BucketsQuery;
     tag = tags::FORECAST,
     description = "For one month, what each planned outflow planned, spent and has left. This \
                    month is answered as of today, and one of the 36 months before it as of its \
-                   last day, with the plan in force that month; a later or older month is 422.\n\n\
+                   last day, with the plan in force that month (a one-off as it is now); a later \
+                   or older month is 422.\n\n\
                    Every outflow with an occurrence in the month is a bucket. `left` is what it \
                    still needs and `over` how far spending went past the plan, neither below 0. A \
                    `bill` or `one_off` is spent by the payment matched to it, as the forecast \

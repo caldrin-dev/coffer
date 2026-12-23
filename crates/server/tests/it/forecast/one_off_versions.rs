@@ -1,6 +1,6 @@
 //! A one-off whose values changed after the day a forecast is asked from (spec §8.9): it is read at
-//! the values of the month it falls in, so what a person said of that month is said of what the
-//! forecast counts.
+//! the values of the later of the month it falls in and the month asked in, by every answer, so
+//! what a person said of its month is said of what the forecast counts.
 
 use axum::http::Method;
 use serde_json::{Value, json};
