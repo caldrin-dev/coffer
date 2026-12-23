@@ -567,6 +567,7 @@ impl Apply<'_> {
                 connection: self.connection,
                 provider_account: self.provider_account,
                 provider_txn_id: record.provider_id.clone(),
+                replaces: record.replaces.clone(),
                 transaction,
                 fields: record.fields.clone(),
                 amount_raw: record.amount_raw.clone(),

@@ -27,7 +27,7 @@ macro_rules! columns {
         "id, connection_id, provider_account_ref, provider_txn_id, transaction_id, posted_on, \
          transacted_on, amount_raw, amount_minor, description, payee, memo, pending, \
          fingerprint, fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in, \
-         currency, took_hold"
+         currency, took_hold, replaces_provider_txn_id"
     };
 }
 
@@ -54,6 +54,8 @@ pub struct SourceRecord {
     pub provider_account: ProviderAccountId,
     /// The provider's id for the record, unique within its connection.
     pub provider_txn_id: String,
+    /// The provider's id of the earlier record this one says it replaces, stored or not.
+    pub replaces: Option<String>,
     /// The canonical transaction; `None` while held.
     pub transaction: Option<TransactionId>,
     pub fields: ImportedFields,
@@ -81,6 +83,8 @@ pub struct NewSource {
     pub connection: ConnectionId,
     pub provider_account: ProviderAccountId,
     pub provider_txn_id: String,
+    /// See [`SourceRecord::replaces`].
+    pub replaces: Option<String>,
     /// `None` holds it until its provider account is bound.
     pub transaction: Option<TransactionId>,
     pub fields: ImportedFields,
@@ -97,6 +101,8 @@ pub struct NewSource {
 /// A source record's fields as the latest fetch reports them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceUpdate {
+    /// `None` leaves the name an earlier report gave (see [`SourceRecord::replaces`]).
+    pub replaces: Option<String>,
     pub fields: ImportedFields,
     pub amount_raw: String,
     pub seen_at: Timestamp,
@@ -167,6 +173,7 @@ fn source_from_row(row: &SqliteRow) -> Result<SourceRecord, StoreError> {
         connection: parsed(row, "connection_id")?,
         provider_account: parsed(row, "provider_account_ref")?,
         provider_txn_id: text(row, "provider_txn_id")?,
+        replaces: text_opt(row, "replaces_provider_txn_id")?,
         transaction: parsed_opt(row, "transaction_id")?,
         fields: ImportedFields {
             posted_on: parsed(row, "posted_on")?,
@@ -317,8 +324,9 @@ impl StoreTx {
             "INSERT INTO transaction_sources (id, connection_id, provider_account_ref, \
              provider_txn_id, transaction_id, posted_on, transacted_on, amount_raw, \
              amount_minor, description, payee, memo, pending, fingerprint, \
-             fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in, currency) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in, currency, \
+             replaces_provider_txn_id) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.to_string())
         .bind(new.connection.to_string())
@@ -343,6 +351,7 @@ impl StoreTx {
         .bind(new.dated_in.as_ref().map(IanaZone::name))
         .bind(new.transacted_in.as_ref().map(IanaZone::name))
         .bind(new.currency.as_ref().map(Currency::as_str))
+        .bind(&new.replaces)
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
@@ -383,7 +392,8 @@ impl StoreTx {
             "UPDATE transaction_sources SET posted_on = ?, transacted_on = ?, amount_raw = ?, \
              amount_minor = ?, description = ?, payee = ?, memo = ?, pending = ?, \
              fingerprint = ?, fingerprint_version = ?, last_seen_at = ?, dated_in = ?, \
-             transacted_in = ?, currency = ? WHERE id = ?",
+             transacted_in = ?, currency = ?, \
+             replaces_provider_txn_id = COALESCE(?, replaces_provider_txn_id) WHERE id = ?",
         )
         .bind(fields.posted_on.to_string())
         .bind(fields.transacted_on.map(|day| day.to_string()))
@@ -402,6 +412,7 @@ impl StoreTx {
         .bind(update.dated_in.as_ref().map(IanaZone::name))
         .bind(update.transacted_in.as_ref().map(IanaZone::name))
         .bind(update.currency.as_ref().map(Currency::as_str))
+        .bind(&update.replaces)
         .bind(id.to_string())
         .execute(&mut *self.tx)
         .await

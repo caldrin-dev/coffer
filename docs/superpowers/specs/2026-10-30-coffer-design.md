@@ -903,6 +903,9 @@ the question or by un-merging them, is an answer about the provider records each
   any detour. A later form of either keeps this. Dismissing or un-merging the two ends it. Where
   the records it was parted from are in more than one transaction by then, none is picked for it:
   it is placed by the matching rules.
+- **A record keeps the name of the one it replaces** (`replaces_provider_txn_id`), whether its
+  provider account is bound or not, so a bind joins a held record and the hold it names by M2, as a
+  sync would. A record stored before migration 0044 has lost its name.
 - **A hold that posts while unbound** is found as in a bound account's fetch. A record naming the
   hold takes its place. One naming nothing takes it if the usual rules place it on that hold alone,
   among the holds the same fetch takes back, so that the next bind puts it in the transaction the

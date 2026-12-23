@@ -15,6 +15,7 @@ mod binding;
 mod credentials;
 mod dismissal;
 mod entered_by_hand;
+mod held_records;
 mod kept_balances;
 mod removal;
 mod suggestion;

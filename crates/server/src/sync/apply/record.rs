@@ -9,7 +9,7 @@ use coffer_domain::transactions::{Description, Memo, Payee};
 use coffer_store::{ImportedFields, SourceRecord, SourceUpdate};
 use jiff::Timestamp;
 
-use super::{NormalizedTransaction, is_well_formed};
+use super::{NormalizedTransaction, is_well_formed, valid_provider_id};
 use crate::sync::dating::RecordDating;
 
 /// An incoming record with its texts sanitized.
@@ -62,7 +62,10 @@ impl Record {
             dating: normalized.dating,
             date_reported: normalized.date_reported,
             amount_raw: normalized.amount_raw,
-            replaces: normalized.replaces_provider_id,
+            // One that can't name a stored record replaces nothing, and is never stored.
+            replaces: normalized
+                .replaces_provider_id
+                .filter(|named| valid_provider_id(named)),
         })
     }
 
@@ -72,7 +75,7 @@ impl Record {
             fields: source.fields,
             date_reported: true,
             amount_raw: source.amount_raw,
-            replaces: None,
+            replaces: source.replaces,
             dating: None,
             dated_in: source.dated_in,
             transacted_in: source.transacted_in,
@@ -103,6 +106,7 @@ impl Record {
 
     pub(super) fn update(&self, now: Timestamp) -> SourceUpdate {
         SourceUpdate {
+            replaces: self.replaces.clone(),
             fields: self.fields.clone(),
             amount_raw: self.amount_raw.clone(),
             seen_at: now,
