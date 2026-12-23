@@ -665,7 +665,10 @@ it replaces, and a record joins at most one transaction.
   new in the same fetch, it joins the transaction the naming record goes to.
 - **M3 Same amount, same non-empty key.** Records and candidates of one amount and
   key pair one for one: as many pairs as the 4 days allow, then the fewest days
-  apart in total, then the earliest. What is left over goes on, unflagged.
+  apart in total, then the earliest. A posted record goes to a hold of its connection
+  that has just gone first, then posted ones pair with posted and pending with pending,
+  then the rest: crossed, two alike purchases would each show the other's day. What is
+  left over goes on, unflagged.
 - **M4 A hold that posted with another amount.** A posted record matches an own hold
   with the same non-empty key and an amount within 20 % of the hold's.
 - **M5 Same amount, another description.** A record matches a candidate of its

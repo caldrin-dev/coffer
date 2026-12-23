@@ -49,6 +49,9 @@ Changed while building, each for a case the rules above got wrong (spec §8.4 ha
 
 - **M2:** the live source that stops a record is one *other than* the record it names, which may
   still be reported beside it. A record naming one that is new in the same fetch brings it along.
+- **M3** pairs a posted record with its connection's own vanished hold first, then posted with
+  posted and pending with pending, then the rest. By days alone, one provider's posted fare took
+  the other's pending one, and a fare showed another's day (found by the realistic household).
 - **M3 to M5** also read the key of the connection's own vanished record, since the transaction may
   show another provider's words.
 - **M4 and M5** are weighed together: a bill that fits its hold and, exactly, another provider's

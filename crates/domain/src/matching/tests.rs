@@ -175,6 +175,46 @@ fn m3_alike_purchases_pair_one_for_one() {
     );
 }
 
+/// Of alike purchases one is posted and another still pending: each finds its own form, even
+/// when another is as near or nearer.
+#[test]
+fn m3_pairs_like_forms_first() {
+    let still = held_elsewhere(5, -290, "METRO FARE");
+    let done = known(5, -290, "METRO FARE");
+    let records = [
+        posted("b1", 5, -290, "METRO FARE"),
+        pending("b2", 5, -290, "METRO FARE"),
+    ];
+    let both = [still.clone(), done.clone()];
+    assert_eq!(place(&records, &both), [join(&done), join(&still)]);
+
+    let records = [
+        posted("b1", 6, -290, "METRO FARE"),
+        pending("b2", 5, -290, "METRO FARE"),
+    ];
+    let still = held_elsewhere(6, -290, "METRO FARE");
+    let both = [still.clone(), done.clone()];
+    assert_eq!(place(&records, &both), [join(&done), join(&still)]);
+}
+
+/// A hold of the connection's own that is gone is the one that posted, not the one a new hold
+/// is for, nor is what another provider posted already.
+#[test]
+fn m3_posts_the_connections_own_hold_first() {
+    let gone = hold(5, -290, "METRO FARE");
+    let records = [
+        posted("b1", 7, -290, "METRO FARE"),
+        pending("b2", 6, -290, "METRO FARE"),
+    ];
+    assert_eq!(
+        place(&records, std::slice::from_ref(&gone)),
+        [join(&gone), flagged(&[&gone])]
+    );
+    let done = known(7, -290, "METRO FARE");
+    let both = [done.clone(), gone.clone()];
+    assert_eq!(place(&records[..1], &both), [join(&gone)]);
+}
+
 #[test]
 fn m3_reads_the_providers_own_words_too() {
     let shared = Candidate {

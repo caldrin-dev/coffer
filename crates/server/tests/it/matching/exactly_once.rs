@@ -217,6 +217,33 @@ async fn a_second_provider_doubles_no_repeated_purchase() {
     assert_eq!(records(holding(&all, "a3")), ["a3", "b3"]);
 }
 
+/// Two fares of a day, one posted and one still pending, are the same two at both providers:
+/// crossed, both would show the first one's day once the second posts.
+#[tokio::test]
+async fn a_second_provider_tells_a_posted_fare_from_a_pending_one() {
+    let world = world().await;
+    let checking = account(&world).await;
+    let first = bound_link(&world, &checking).await;
+    let second = bound_link(&world, &checking).await;
+    let known = vec![fare("a2", 5, true), fare("a1", 5, false)];
+    apply(&world, &first, known, &[], window()).await;
+    let again = vec![fare("b1", 5, false), fare("b2", 5, true)];
+    apply(&world, &second, again, &[], Coverage::Delta).await;
+
+    let later = vec![fare("a1", 5, false), fare("a2", 8, false)];
+    apply(&world, &first, later, &[], window()).await;
+    let later = vec![fare("b2", 8, false)];
+    apply(&world, &second, later, &[], Coverage::Delta).await;
+    let all = transactions(&world, checking.id).await;
+    assert_eq!(all.len(), 2);
+    for (day, sources) in [(5, ["a1", "b1"]), (8, ["a2", "b2"])] {
+        let one = holding(&all, sources[0]);
+        assert_eq!(records(one), sources);
+        assert_eq!(one.posted_on.day(), day);
+    }
+    assert_none_flagged(&all);
+}
+
 #[tokio::test]
 async fn a_tipped_bill_posts_once_while_two_providers_report() {
     for (named, words) in [(true, TABLE), (false, TABLE), (false, "Harbor Table")] {

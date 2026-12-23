@@ -28,11 +28,13 @@ pub fn place(records: &[Incoming], candidates: &[Candidate]) -> Vec<Placement> {
         taken: HashMap::new(),
     };
     fetch.join_named();
-    fetch.pair_alike(|candidate| match &candidate.own_key {
-        Some(key) => key,
-        None => &candidate.description_key,
-    });
-    fetch.pair_alike(|candidate| &candidate.description_key);
+    for likeness in Likeness::IN_ORDER {
+        fetch.pair_alike(likeness, |candidate| match &candidate.own_key {
+            Some(key) => key,
+            None => &candidate.description_key,
+        });
+        fetch.pair_alike(likeness, |candidate| &candidate.description_key);
+    }
     let unclear = fetch.pair_only_matches();
     fetch.flag_the_rest(unclear)
 }
@@ -58,6 +60,46 @@ pub fn same_amount_elsewhere<'a>(
         })
         .map(|candidate| candidate.transaction)
         .collect()
+}
+
+/// Which records and candidates of one amount and key M3 pairs, in this order.
+/// Of two alike purchases one may be posted and the other still pending: crossed,
+/// each would hold the other's records, and show its day.
+#[derive(Debug, Clone, Copy)]
+enum Likeness {
+    /// A posted record with a hold of its connection that has just gone.
+    Posting,
+    BothPosted,
+    BothPending,
+    /// Whatever their forms: one provider may post a purchase before another.
+    Any,
+}
+
+impl Likeness {
+    const IN_ORDER: [Self; 4] = [
+        Self::Posting,
+        Self::BothPosted,
+        Self::BothPending,
+        Self::Any,
+    ];
+
+    fn is_of_record(self, record: &Incoming) -> bool {
+        match self {
+            Self::Posting | Self::BothPosted => !record.pending,
+            Self::BothPending => record.pending,
+            Self::Any => true,
+        }
+    }
+
+    fn is_of_candidate(self, candidate: &Candidate) -> bool {
+        let pending = candidate.own_hold || candidate.reported == Reported::Pending;
+        match self {
+            Self::Posting => candidate.own_hold && !candidate.orphaned,
+            Self::BothPosted => !pending,
+            Self::BothPending => pending,
+            Self::Any => true,
+        }
+    }
 }
 
 /// A fetch being placed. Records and candidates are named by their places.
@@ -133,8 +175,8 @@ impl<'a> Fetch<'a> {
     }
 
     /// M3: pairs records and candidates of the same amount and the same key, not
-    /// empty, one for one.
-    fn pair_alike(&mut self, key_of: impl Fn(&'a Candidate) -> &'a String) {
+    /// empty, one for one, among those of this `likeness`.
+    fn pair_alike(&mut self, likeness: Likeness, key_of: impl Fn(&'a Candidate) -> &'a String) {
         #[derive(Default)]
         struct Alike {
             new: Vec<usize>,
@@ -142,7 +184,10 @@ impl<'a> Fetch<'a> {
         }
         let mut alike: BTreeMap<(i64, &str), Alike> = BTreeMap::new();
         for (place, record) in self.records.iter().enumerate() {
-            if self.placed[place].is_none() && !record.description_key.is_empty() {
+            if self.placed[place].is_none()
+                && !record.description_key.is_empty()
+                && likeness.is_of_record(record)
+            {
                 let key = (record.amount_minor, record.description_key.as_str());
                 alike.entry(key).or_default().new.push(place);
             }
@@ -150,6 +195,7 @@ impl<'a> Fetch<'a> {
         for (place, candidate) in self.candidates.iter().enumerate() {
             let key = (candidate.amount_minor, key_of(candidate).as_str());
             if self.open(place)
+                && likeness.is_of_candidate(candidate)
                 && let Some(group) = alike.get_mut(&key)
             {
                 group.open.push(place);
