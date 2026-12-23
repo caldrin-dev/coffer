@@ -15,6 +15,7 @@ mod fake_provider;
 mod faults;
 mod log_capture;
 mod passkeys;
+mod statement_hold;
 mod upstream;
 
 use std::collections::HashMap;
@@ -24,7 +25,7 @@ use std::time::Duration;
 
 use coffer_domain::accounts::ConnectionLabel;
 use coffer_domain::identity::Scope;
-use coffer_domain::ids::{ConnectionId, MemberId};
+use coffer_domain::ids::{ConnectionId, MemberId, SessionId};
 use coffer_domain::policy::TokenAreas;
 use coffer_domain::time::{Clock, ManualClock, SystemClock};
 pub use coffer_store::{
@@ -54,6 +55,7 @@ use crate::vault::CredentialVault;
 pub use fake_provider::{CallGate, FakeFetch, FakeProvider, SCRIPTED_PANIC};
 pub use log_capture::{capture_logs, captured_log_text, event_signal, log_marker};
 pub use passkeys::{SoftAuthenticator, link_token};
+pub use statement_hold::{StatementHold, hold_after_statements};
 pub use upstream::{MockUpstream, RecordedRequest};
 
 /// The areas of a token of `scope` that isn't limited to any: everything, or none for one
@@ -64,6 +66,18 @@ pub fn unlimited_areas(scope: Scope) -> TokenAreas {
         Scope::Read => TokenAreas::NONE,
         Scope::Write | Scope::Admin => TokenAreas::Everything,
     }
+}
+
+/// The session every member of a [`TestServer`] has from the moment they exist, for tests that
+/// call a service as a signed-in member without going through a sign-in. It is a stored one
+/// (see [`Store::plant_sessions_for_tests`]), so what ends a member's sessions ends it too.
+///
+/// # Panics
+///
+/// Never: one id parses as the other.
+#[must_use]
+pub fn session_of(member: MemberId) -> SessionId {
+    member.to_string().parse().expect("an id")
 }
 
 /// Public URL (and `WebAuthn` origin) of the test server.
@@ -298,6 +312,10 @@ impl TestServer {
         let store = Store::open(&config.database_path())
             .await
             .expect("open store");
+        store
+            .plant_sessions_for_tests()
+            .await
+            .expect("plant sessions");
         let key = Arc::new(ServerKey::load_or_create(&config.secret_key_file).expect("server key"));
         let manual = Arc::new(clock);
         let clock: Arc<dyn Clock> = if real_time {
@@ -438,17 +456,13 @@ impl TestServer {
     /// A software passkey that verifies the user, as Face ID would.
     #[must_use]
     pub fn authenticator(&self) -> SoftAuthenticator {
-        SoftAuthenticator::new(Arc::clone(&self.identity), Arc::clone(&self.sessions), true)
+        SoftAuthenticator::new(Arc::clone(&self.identity), true)
     }
 
     /// A software passkey that cannot verify the user.
     #[must_use]
     pub fn authenticator_without_user_verification(&self) -> SoftAuthenticator {
-        SoftAuthenticator::new(
-            Arc::clone(&self.identity),
-            Arc::clone(&self.sessions),
-            false,
-        )
+        SoftAuthenticator::new(Arc::clone(&self.identity), false)
     }
 }
 

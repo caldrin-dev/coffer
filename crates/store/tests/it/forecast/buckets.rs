@@ -1,6 +1,7 @@
 //! What a month's buckets read besides the forecast of its day: every transaction the record of
 //! closed months needs and today's forecast, at the same moment as everything else.
 
+use coffer_domain::money::{Currency, Money};
 use coffer_store::{BucketsData, MonthsToRead, SpentTransactionRow};
 use jiff::civil::{Date, date};
 
@@ -208,6 +209,10 @@ async fn goal_spending_reads_the_same_alone_and_inside_a_change() {
     let inside = tx.goals_used(AS_OF).await.unwrap();
     drop(tx);
 
-    assert_eq!(alone.spent, [(goal, 70)]);
+    let spent = Money {
+        minor_units: 70,
+        currency: Currency::parse("USD").unwrap(),
+    };
+    assert_eq!(alone.spent, [(goal, spent)]);
     assert_eq!(inside, alone);
 }

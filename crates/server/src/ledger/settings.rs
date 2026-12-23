@@ -259,7 +259,7 @@ impl Ledger {
         let now = self.clock.now();
         // `begin` takes `BEGIN IMMEDIATE`, so no writer can change the row
         // between this read and the no-op check below.
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.forecast_settings().await?;
         let funds = tx.emergency_funds().await?;
         let current_display = tx.display_currency().await?;

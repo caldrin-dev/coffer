@@ -110,7 +110,7 @@ impl SyncService {
             },
         )?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         ensure_not_removed(&mut tx, id).await?;
         let holding = tx.held_provider_accounts(id, HELD_AFTER_SYNCS).await?;
         if holding.is_empty() {

@@ -357,7 +357,7 @@ impl Ledger {
     ) -> Result<TransferLinkView, LedgerError> {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let outflow = tx.get_transaction(outflow).await?;
         authorize_account(actor, &access, outflow.account, AccountLevel::Write)?;
         let inflow = tx.get_transaction(inflow).await?;
@@ -430,7 +430,7 @@ impl Ledger {
     ) -> Result<(), LedgerError> {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let link = tx.get_transfer_link(id).await?;
         let outflow = tx.get_transaction(link.outflow).await?;
         let inflow = tx.get_transaction(link.inflow).await?;

@@ -224,7 +224,7 @@ fn a_goal_catches_up_after_the_month() {
     let forecast = compute_forecast(&input).unwrap();
     assert_eq!(forecast.totals[0].goals, usd(600));
     let line = forecast.items.iter().find(|line| line.name == "Trip");
-    assert_eq!(line.unwrap().goal.unwrap().drawn, usd(64));
+    assert_eq!(line.unwrap().goal.as_ref().unwrap().drawn, usd(64));
     let answer = compute_buckets(&BucketsInput {
         month: month(december),
         months: None,

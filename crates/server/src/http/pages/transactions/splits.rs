@@ -94,11 +94,6 @@ pub(super) fn splits_form(transaction: &TransactionView, names: &Names, csrf: &s
     let sign = direction(transaction);
     let currency = transaction.amount.currency;
     let rows = (transaction.splits.len() + SPARE_ROWS).clamp(MIN_ROWS, MAX_SPLITS);
-    let goals: Vec<_> = names
-        .goals
-        .iter()
-        .filter(|goal| goal.currency == currency)
-        .collect();
     html! {
         details.item-detail open[transaction.splits.len() > 1] {
             summary { "Split it across categories" }
@@ -112,6 +107,7 @@ pub(super) fn splits_form(transaction: &TransactionView, names: &Names, csrf: &s
                 }
                 @for index in 0..rows {
                     @let split = transaction.splits.get(index);
+                    @let goals = names.offered_goals(transaction, split.and_then(|split| split.goal));
                     fieldset.choices {
                         legend { "Part " (index + 1) }
                         label.field {

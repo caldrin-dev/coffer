@@ -10,7 +10,7 @@ use coffer_domain::ids::{
     AccountId, AgentTokenId, CategoryId, ConnectionId, MemberId, PlannedItemId, ProviderAccountId,
     RuleId, SourceRecordId, SplitId, TransactionId, TransferLinkId,
 };
-use coffer_domain::money::{Currency, Money};
+use coffer_domain::money::Money;
 use coffer_domain::plan::{CalendarMonth, PlanItemType};
 use coffer_domain::policy::{
     AccountAccess, AccountLevel, WriteArea, authorize_account, authorize_account_change,
@@ -47,7 +47,8 @@ const UNKNOWN_CATEGORY: &str = "a split names a category that does not exist";
 const ARCHIVED_CATEGORY: &str = "a split names an archived category";
 const UNKNOWN_GOAL: &str = "a split names a goal that does not exist";
 const NOT_A_GOAL: &str = "a split names a planned item that is not a goal";
-const GOAL_CURRENCY: &str = "a split's goal must be in the transaction's currency";
+const GOAL_CURRENCY: &str =
+    "a split's goal must be in the transaction's currency in the month it posted";
 const GOAL_CATEGORY: &str = "only a split in an expense category can count towards a goal";
 const ACCOUNT_CLOSED: &str = "the account is closed";
 const NOT_MANUAL: &str = "only manual transactions can be deleted";
@@ -371,7 +372,7 @@ pub(super) fn attribution(actor: &Actor, at: Timestamp) -> Attribution {
     Attribution {
         member: Some(actor.member),
         agent: match actor.via {
-            Via::Session => None,
+            Via::Session(_) => None,
             Via::Agent { token, .. } => Some(token),
         },
         system: None,
@@ -430,8 +431,8 @@ async fn check_categories(tx: &mut StoreTx, splits: &[SplitInput]) -> Result<(),
 /// That holds on a transaction already linked to it too, or naming it would confirm
 /// the link.
 ///
-/// Then the item must be a goal, in `currency`; a completed or inactive one may
-/// still take late receipts.
+/// Then the item must be a goal whose target was in the `transaction`'s currency in the month it
+/// posted; a completed or inactive one may still take late receipts.
 ///
 /// A link needs an `expense` category, since moving money to savings for a goal
 /// isn't spending it. That is checked first and says nothing about the goal, so it
@@ -439,7 +440,7 @@ async fn check_categories(tx: &mut StoreTx, splits: &[SplitInput]) -> Result<(),
 async fn check_goals(
     tx: &mut StoreTx,
     access: &AccountAccess,
-    currency: Currency,
+    transaction: &TransactionRecord,
     splits: &[SplitInput],
 ) -> Result<(), LedgerError> {
     for split in splits.iter().filter(|split| split.goal.is_some()) {
@@ -447,12 +448,12 @@ async fn check_goals(
             return Err(LedgerError::Invalid(GOAL_CATEGORY));
         }
     }
+    // Every report reads the goal of the month it answers for, so the target the purchase is held to
+    // is its own month's.
+    let month = CalendarMonth::of(transaction.posted_on)
+        .map_err(|_| LedgerError::Internal("a transaction is posted in no month"))?;
     for goal in splits.iter().filter_map(|split| split.goal) {
-        // A goal's target changes only from this month, so its latest version is the one in
-        // force; its currency is all this reads of it.
-        let latest = CalendarMonth::of(Date::MAX)
-            .map_err(|_| LedgerError::Internal("the calendar has no last month"))?;
-        let item = match tx.get_planned_item(goal, latest).await {
+        let item = match tx.get_planned_item(goal, month).await {
             Ok(item) => item,
             Err(StoreError::NotFound) => return Err(LedgerError::Invalid(UNKNOWN_GOAL)),
             Err(other) => return Err(other.into()),
@@ -463,7 +464,7 @@ async fn check_goals(
         if item.schedule.item_type() != PlanItemType::Goal {
             return Err(LedgerError::Invalid(NOT_A_GOAL));
         }
-        if item.amount.currency != currency {
+        if item.amount.currency != transaction.currency {
             return Err(LedgerError::Invalid(GOAL_CURRENCY));
         }
     }
@@ -578,7 +579,7 @@ async fn apply_patch(
         let shown = splits_as_shown(tx, access, &before).await?;
         if splits != shown {
             check_categories(tx, &splits).await?;
-            check_goals(tx, access, current.currency, &splits).await?;
+            check_goals(tx, access, &current, &splits).await?;
             if let Some(side) = &current.transfer_link {
                 check_splits_on_leg(tx, access, side, &splits).await?;
             }
@@ -654,7 +655,7 @@ impl Ledger {
             .transpose()?;
         let notes = input.notes.as_deref().map(notes).transpose()?.flatten();
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let account = tx.get_account(input.account).await?;
         if account.closed_at.is_some() {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, ACCOUNT_CLOSED));
@@ -736,7 +737,7 @@ impl Ledger {
     ) -> Result<TransactionView, LedgerError> {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let record = apply_patch(&mut tx, actor, &access, now, id, patch).await?;
         let mut views = [TransactionView::new(&record)];
         hide_unseen_in_tx(&mut tx, &access, &mut views).await?;
@@ -761,7 +762,7 @@ impl Ledger {
     ) -> Result<(), LedgerError> {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_transaction(id).await?;
         authorize_account(actor, &access, current.account, AccountLevel::Write)?;
         if current.origin != TransactionOrigin::Manual {
@@ -902,7 +903,7 @@ impl Ledger {
         }
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let mut views = Vec::new();
         for (index, operation) in operations.into_iter().enumerate() {
             let record = apply_patch(&mut tx, actor, &access, now, operation.id, operation.patch)

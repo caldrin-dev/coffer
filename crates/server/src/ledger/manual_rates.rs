@@ -86,7 +86,7 @@ impl Ledger {
             return Err(LedgerError::Invalid(NOT_BEFORE_THE_TABLE));
         }
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         // Under the write lock, so a change of zone can't land between asking and writing.
         if on > self.time.today_seen_by(&mut tx).await? {
             return Err(LedgerError::Invalid(NOT_IN_THE_FUTURE));
@@ -157,7 +157,7 @@ impl Ledger {
     ) -> Result<(), LedgerError> {
         self.authorize_manual_rate(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let Some(before) = tx.manual_rate(currency, on).await? else {
             return Err(LedgerError::NotFound);
         };

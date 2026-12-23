@@ -43,6 +43,7 @@ impl SyncService {
         actor: &Actor,
         id: ConnectionId,
     ) -> Result<(), SyncError> {
+        let actor = &self.asking_now(actor).await?;
         authorize(actor, Action::ManageConnections)?;
         self.authorize_every_account(actor, AccountLevel::Write)
             .await?;
@@ -56,10 +57,29 @@ impl SyncService {
         if current.status == ConnectionStatus::Removed {
             return Err(SyncError::Conflict(CONNECTION_REMOVED));
         }
-        self.disconnect(&current).await?;
+        let given_up = self.disconnect(&current).await?;
+        let saved = self.save_removal(actor, &current).await;
+        if given_up && saved.is_err() {
+            // What the provider did stands, so someone has to know that the connection
+            // still shown here is gone there.
+            tracing::warn!(
+                connection = %id,
+                "the provider disconnected a connection, but its removal was not saved"
+            );
+        }
+        saved
+    }
 
+    /// Erases the credentials of `current` and marks it `removed`, unless the actor no
+    /// longer holds or the connection changed since `current` was read.
+    async fn save_removal(
+        &self,
+        actor: &Actor,
+        current: &ConnectionRecord,
+    ) -> Result<(), SyncError> {
+        let id = current.id;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let before = ensure_not_removed(&mut tx, id).await?;
         if before.credentials != current.credentials {
             // Reconnected while the old credentials were given up: erasing
@@ -130,14 +150,14 @@ impl SyncService {
     }
 
     /// Gives up `connection`'s credentials at its provider, opened only for
-    /// the call.
-    async fn disconnect(&self, connection: &ConnectionRecord) -> Result<(), SyncError> {
+    /// the call. Answers whether the provider did so now.
+    async fn disconnect(&self, connection: &ConnectionRecord) -> Result<bool, SyncError> {
         let Some(sealed) = &connection.credentials else {
             tracing::warn!(
                 connection = %connection.id,
                 "connection removed without disconnecting: it holds no credentials"
             );
-            return Ok(());
+            return Ok(false);
         };
         // A provider that bills until told otherwise must be told: its
         // credentials are the only way to, so they are kept until they work.
@@ -158,18 +178,18 @@ impl SyncService {
                     error = ?unreachable,
                     "connection removed without disconnecting: {unreachable}"
                 );
-                return Ok(());
+                return Ok(false);
             }
         };
         match provider.disconnect(&credentials).await {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(true),
             // Credentials the provider refuses are already given up.
             Err(ProviderError::ReauthRequired) => {
                 tracing::warn!(
                     connection = %connection.id,
                     "connection removed without disconnecting: the provider refused its credentials"
                 );
-                Ok(())
+                Ok(false)
             }
             Err(err) => {
                 tracing::warn!(connection = %connection.id, error = ?err, "disconnect failed");

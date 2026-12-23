@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use axum::http::StatusCode;
 use coffer_domain::accounts::AccountKind;
 use coffer_domain::fx::{FxErrorCode, FxFetchStatus};
-use coffer_domain::identity::{Actor, Role, Via};
+use coffer_domain::identity::{Actor, DisplayName, Role, Username, Via};
 use coffer_domain::ids::{AccountId, MemberId};
 use coffer_domain::money::Currency;
 use coffer_server::cli;
@@ -90,10 +90,24 @@ async fn reason_in_production(vars: &[(&str, &str)]) -> Value {
     env.extend(vars.iter().map(|&(name, value)| (name, value.to_owned())));
     let config = Config::from_env(|name| env.get(name).cloned()).unwrap();
     let state = cli::open_state(config).await.unwrap();
-    let alice = Actor {
-        member: MemberId::new(),
+
+    let member = MemberId::new();
+    let mut tx = state.store.begin().await.unwrap();
+    tx.insert_member(coffer_store::NewMember {
+        id: member,
+        username: Username::parse("alice").unwrap(),
+        display_name: DisplayName::parse("Alice").unwrap(),
         role: Role::Admin,
-        via: Via::Session,
+        created_at: state.clock.now(),
+    })
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    state.store.plant_sessions_for_tests().await.unwrap();
+    let alice = Actor {
+        member,
+        role: Role::Admin,
+        via: Via::Session(coffer_server::testkit::session_of(member)),
     };
     let today = state
         .clock

@@ -36,14 +36,15 @@ impl World {
             .create_invite(&self.alice, Role::Member, None)
             .await
             .unwrap();
+        let member = self
+            .server
+            .authenticator()
+            .enroll(&invite, "bob", "Bob")
+            .await;
         let bob = Actor {
-            member: self
-                .server
-                .authenticator()
-                .enroll(&invite, "bob", "Bob")
-                .await,
+            member,
             role: Role::Member,
-            via: Via::Session,
+            via: Via::Session(coffer_server::testkit::session_of(member)),
         };
         self.server
             .agent_tokens

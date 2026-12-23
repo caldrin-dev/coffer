@@ -42,12 +42,14 @@ impl StoreTx {
     ///
     /// # Errors
     ///
-    /// Fails if the entry cannot be serialized or written.
+    /// Fails if the entry cannot be serialized or written, or is by an actor the
+    /// transaction was not begun for (see [`Store::begin_for`]).
     pub async fn append_audit(
         &mut self,
         at: Timestamp,
         entry: &AuditEntry,
     ) -> Result<AuditEventId, StoreError> {
+        self.writer.check(&entry.actor)?;
         let id = AuditEventId::new();
         let (kind, member, agent, reason) = match &entry.actor {
             AuditActor::Member { member, agent } => (

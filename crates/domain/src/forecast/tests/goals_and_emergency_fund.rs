@@ -68,7 +68,7 @@ fn goal_due_on_horizon_end_is_full_at_end() {
     let edge = line(&forecast, "Edge");
     assert_eq!(edge.counted, usd(80_000), "the whole remaining target");
     assert!(
-        !edge.goal.unwrap().due_in_horizon,
+        !edge.goal.as_ref().unwrap().due_in_horizon,
         "the end of the window is not in it"
     );
     assert_eq!(forecast.cautions, [], "not overdue");
@@ -88,7 +88,10 @@ fn goal_due_on_as_of_counts_full_remaining_without_warning() {
     });
     let today = line(&forecast, "Today");
     assert_eq!(today.counted, usd(80_000), "the whole remaining target");
-    assert!(today.goal.unwrap().due_in_horizon, "as_of is in the window");
+    assert!(
+        today.goal.as_ref().unwrap().due_in_horizon,
+        "as_of is in the window"
+    );
     assert_eq!(forecast.cautions, [], "due today is not overdue");
 }
 
@@ -183,7 +186,7 @@ fn goal_spending_is_never_read_as_negative() {
     let refunded = line(&forecast, "Refunded");
     assert_eq!(refunded.counted, usd(90_000), "never above the target");
     assert_eq!(
-        refunded.goal.unwrap().spent,
+        refunded.goal.as_ref().unwrap().spent,
         usd(0),
         "shown as nothing spent"
     );
@@ -544,7 +547,11 @@ fn a_goal_due_on_the_first_fills_the_month_before() {
         "all by the end of November"
     );
     assert!(
-        line(&forecast, "First").goal.unwrap().due_in_horizon,
+        line(&forecast, "First")
+            .goal
+            .as_ref()
+            .unwrap()
+            .due_in_horizon,
         "though it is due in the window"
     );
 }

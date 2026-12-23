@@ -361,7 +361,7 @@ impl Ledger {
             .await?;
         let valid = ValidNewAccount::parse(input)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
         let (record, opening) = Self::insert_account(&mut tx, now, today, actor, valid).await?;
         let view = AccountView::new(&record, opening.as_ref(), false);
@@ -474,7 +474,7 @@ impl Ledger {
             include_in_forecast: patch.include_in_forecast,
         };
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_account(id).await?;
 
         let mut changes = AccountChanges::default();

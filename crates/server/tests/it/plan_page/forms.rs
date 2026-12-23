@@ -1,10 +1,10 @@
 //! Every form of the plan page, read back through the API.
 
-use axum::http::{StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use serde_json::{Value, json};
 
 use super::{PAGE, admin, audited, item, items, member, monthly_bill, post, with_all};
-use crate::forecast::world;
+use crate::forecast::{outflow, world};
 use crate::pages::forecast::text_of;
 
 #[tokio::test]
@@ -265,6 +265,38 @@ async fn a_goal_shows_what_was_spent_and_deleting_it_warns_of_linked_spending() 
         "A goal with spending linked to it can't be deleted: mark it completed instead, so it \
          needs no more money."
     ));
+}
+
+/// 36.00 dollars of October linked to a trip planned in yen from November.
+#[tokio::test]
+async fn a_goal_shows_what_is_linked_to_it_in_another_currency() {
+    let world = world().await;
+    let mut admin = admin(&world).await;
+    let travel = world.expense("Travel").await;
+    let schedule = json!({"type": "goal", "start_on": "2026-07-15", "due_on": "2027-07-15"});
+    let trip = world
+        .item(&outflow("Trip", 73_000, travel, &schedule))
+        .await;
+    let in_yen = json!({"amount": {"minor_units": 100_000, "currency": "JPY"}});
+    let uri = format!("/api/v1/plan-items/{}", trip.as_str().unwrap());
+    world.admin_send(Method::PATCH, &uri, &in_yen).await;
+    let checking = world
+        .account_with("Checking", "checking", "USD", json!({}))
+        .await;
+    world.balance(checking, "2026-11-14", 100_000).await;
+    let before = text_of(&admin.get(PAGE).await.body);
+    world
+        .spend_linked(checking, "2026-10-20", 3_600, travel, &trip)
+        .await;
+
+    let shown = text_of(&admin.get(PAGE).await.body);
+
+    let apart = "Linked in another currency, so not counted";
+    assert!(!before.contains(apart), "nothing to say yet");
+    assert!(
+        shown.contains(&format!("Spent from it so far 0 JPY {apart}: 36.00 USD")),
+        "the dollars are said beside what was spent"
+    );
 }
 
 #[tokio::test]

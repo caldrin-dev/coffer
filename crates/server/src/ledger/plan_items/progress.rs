@@ -3,7 +3,8 @@
 use coffer_domain::forecast::goal_draws;
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
-    CalendarMonth, GoalDraw, PlanSchedule, goal_accrued, goal_remaining, goal_set_aside,
+    CalendarMonth, GoalDraw, GoalSpending, PlanSchedule, goal_accrued, goal_remaining,
+    goal_set_aside,
 };
 use coffer_store::{GoalsUsed, PlannedItemRecord};
 use jiff::civil::Date;
@@ -13,7 +14,7 @@ use utoipa::ToSchema;
 use crate::ledger::covers::cover_inputs;
 
 /// How far a goal has come, at the household's today.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct GoalProgress {
     /// The share of the target its schedule says should have been put aside by today, whatever
     /// was spent.
@@ -21,8 +22,11 @@ pub struct GoalProgress {
     /// What should be set aside today: `accrued` less `spent` and `short`, never below 0. 0 once
     /// the goal is completed.
     pub set_aside: Money,
-    /// The spending linked to it, never below 0.
+    /// The spending linked to it in its target's currency, never below 0.
     pub spent: Money,
+    /// What is linked to it in another currency than its target's, one amount per currency: it is
+    /// not in `spent` and changes no other number.
+    pub other_currencies: Vec<Money>,
     /// What covers took from it for overspent buckets, up to this month.
     pub drawn: Money,
     /// How much less it has set aside than without those covers: 0 once it is completed.
@@ -44,11 +48,15 @@ impl GoalProgress {
             return None;
         };
         let month = CalendarMonth::of(today).ok()?;
-        let spent_minor = used
+        let linked = used
             .spent
             .iter()
-            .find(|(goal, _)| *goal == item.id)
-            .map_or(0, |(_, spent_minor)| *spent_minor);
+            .filter(|(goal, _)| *goal == item.id)
+            .map(|(_, spent)| *spent);
+        let GoalSpending {
+            counted_minor: spent_minor,
+            other_currencies,
+        } = GoalSpending::sorted(item.amount.currency, linked);
         let covers = cover_inputs(&used.covers);
         let draws = goal_draws(&covers, item.id, item.amount.currency, month);
         let target = item.amount.minor_units;
@@ -71,6 +79,7 @@ impl GoalProgress {
             accrued: money(goal_accrued(target, start_on, due_on, today)),
             set_aside: money(has),
             spent: money(spent_minor.max(0)),
+            other_currencies,
             drawn: money(taken),
             short: money(set_aside(&[]) - has),
             remaining: money(goal_remaining(target, spent_minor)),

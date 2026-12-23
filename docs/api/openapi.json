@@ -5506,7 +5506,7 @@
           "plan"
         ],
         "summary": "Changes a planned item.",
-        "description": "Changes the fields given and checks them against the item they would leave. `null` clears `account_hint` and `notes`. `schedule` replaces the whole schedule, and its `type` must stay the item's own. `spending` is refused unless the item is left a recurring outflow. Changing `direction` to `inflow` drops its kind; changing it to `outflow` makes it a `bill` unless `spending` says otherwise. An outflow keeps its `tier` unless one is sent, a bill made a budget included; changing `direction` to `inflow` drops it, and to `outflow` gives the default for its kind unless `tier` is sent. Changing `schedule` removes the item's settlements from the household's current month on; changing `amount`, its currency included, removes those from next month on, so a bill paid this month stays paid. Nobody said the new terms were paid: the answer shows what is left, the audit entry says which went, and earlier months stay. Any other change keeps them, and a settled item can't become a budget or income until they are deleted. Needs `write`; a token with account grants also needs `all` at `write`.",
+        "description": "Changes the fields given and checks them against the item they would leave. `null` clears `account_hint` and `notes`. `schedule` replaces the whole schedule, and its `type` must stay the item's own. `spending` is refused unless the item is left a recurring outflow. Changing `direction` to `inflow` drops its kind; changing it to `outflow` makes it a `bill` unless `spending` says otherwise. An outflow keeps its `tier` unless one is sent, a bill made a budget included; changing `direction` to `inflow` drops it, and to `outflow` gives the default for its kind unless `tier` is sent. Changing `schedule` removes the item's settlements from the household's current month on; changing `amount`, its currency included, removes those from next month on, so a bill paid this month stays paid. Making it a budget or income does the same. Only a month whose own amount or kind changes loses its settlement, a change already pending from next month included. Nobody said the new terms were paid: the answer shows what is left, the audit entry says which went, and earlier months stay, except that a one-off's new date removes its settlement in any month. Any other change keeps them, and an item settled for this month can't become a budget or income this month until that settlement is deleted. Needs `write`; a token with account grants also needs `all` at `write`.",
         "operationId": "updatePlanItem",
         "parameters": [
           {
@@ -5591,7 +5591,7 @@
             }
           },
           "409": {
-            "description": "A new currency on a goal with linked splits, or a settled item becoming a budget or income.",
+            "description": "A new currency on a goal with linked splits, or an item settled for this month becoming a budget or income in it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5634,7 +5634,7 @@
           "plan"
         ],
         "summary": "Settles a planned item for one month.",
-        "description": "Records that a recurring bill's or a one-off's occurrences in this month were `paid` some way the forecast can't see, or are `skipped`. In a forecast they count as nothing: no gross, no gap, no `bill_not_seen`, and `paid` keeps what it was paid with off the category's budgets. It never changes the item. The forecast lists them in `settled`; plan versus actual keeps them in `planned` and says they are settled. The month must be in the years 1970 to 2200, at most 12 months from today's either way, and hold an occurrence of the item. A budget, a goal and income can't be settled. Sending what the month already says writes nothing and answers with it, who and when included. Another `kind` replaces it. Needs `write`; a token with account grants also needs `all` at `write`, decided before anything is looked up.",
+        "description": "Records that a recurring bill's or a one-off's occurrences in this month were `paid` some way the forecast can't see, or are `skipped`. In a forecast they count as nothing: no gross, no gap, no `bill_not_seen`, and `paid` keeps what it was paid with off the category's budgets. It never changes the item. The forecast lists them in `settled`; plan versus actual keeps them in `planned` and says they are settled. The month must be in the years 1970 to 2200, at most 12 months from today's either way, and hold an occurrence of the item. A budget, a goal and income can't be settled, by what the item is in that month. Sending what the month already says writes nothing and answers with it, who and when included. Another `kind` replaces it. Needs `write`; a token with account grants also needs `all` at `write`, decided before anything is looked up.",
         "operationId": "settlePlanItem",
         "parameters": [
           {
@@ -11509,7 +11509,7 @@
           },
           {
             "type": "object",
-            "description": "One goal has spending linked to it on both the household's accounts, counted or not,\nand an account that isn't the household's. A contribution and the payment it funded would then both lower its need,\nand the data can't tell, so the number stays and stops being firm. Link the payment or\nthe contribution, never both. A finished goal raises nothing.",
+            "description": "One goal has spending linked to it, in the goal's own currency, on both the household's\naccounts, counted or not, and an account that isn't the household's. What is linked in\nanother currency lowers no need, so it is no side. A contribution and the payment it funded would then both lower its need,\nand the data can't tell, so the number stays and stops being firm. Link the payment or\nthe contribution, never both. A finished goal raises nothing.",
             "required": [
               "goal",
               "kind"
@@ -13571,6 +13571,7 @@
           "completed",
           "set_aside",
           "spent",
+          "other_currencies",
           "drawn",
           "short",
           "remaining",
@@ -13601,6 +13602,13 @@
           "name": {
             "type": "string"
           },
+          "other_currencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Money"
+            },
+            "description": "What is linked to it in another currency than `target`'s, which is `month`'s, one amount\nper currency: it is not in `spent` and changes no other number."
+          },
           "remaining": {
             "$ref": "#/components/schemas/Money",
             "description": "The target less `spent`, never below 0. What was drawn bought nothing of it, so it is\nstill in here."
@@ -13615,7 +13623,7 @@
           },
           "spent": {
             "$ref": "#/components/schemas/Money",
-            "description": "The spending linked to it, never below 0."
+            "description": "The spending linked to it in `target`'s currency, never below 0."
           },
           "start_on": {
             "type": "string",
@@ -13632,6 +13640,7 @@
         "required": [
           "target",
           "spent",
+          "other_currencies",
           "drawn",
           "due_on",
           "due_in_horizon"
@@ -13649,6 +13658,13 @@
             "type": "string",
             "format": "date"
           },
+          "other_currencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Money"
+            },
+            "description": "What is linked to it in another currency than `target`'s, one amount per currency: it is\nnot in `spent` and lowers no need."
+          },
           "spent": {
             "$ref": "#/components/schemas/Money"
           },
@@ -13664,6 +13680,7 @@
           "accrued",
           "set_aside",
           "spent",
+          "other_currencies",
           "drawn",
           "short",
           "remaining"
@@ -13676,6 +13693,13 @@
           "drawn": {
             "$ref": "#/components/schemas/Money",
             "description": "What covers took from it for overspent buckets, up to this month."
+          },
+          "other_currencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Money"
+            },
+            "description": "What is linked to it in another currency than its target's, one amount per currency: it is\nnot in `spent` and changes no other number."
           },
           "remaining": {
             "$ref": "#/components/schemas/Money",
@@ -13691,7 +13715,7 @@
           },
           "spent": {
             "$ref": "#/components/schemas/Money",
-            "description": "The spending linked to it, never below 0."
+            "description": "The spending linked to it in its target's currency, never below 0."
           }
         }
       },
@@ -13705,7 +13729,8 @@
           "currency",
           "accrued",
           "spent_against",
-          "left_out"
+          "left_out",
+          "other_currencies"
         ],
         "properties": {
           "accrued": {
@@ -13727,6 +13752,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "other_currencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Money"
+            },
+            "description": "What was linked to it in another currency than `currency`, the month's target's, one amount\nper currency, net: it is in neither `spent_against` nor `left_out`. What `left_out` would\nhold of it, were it in `currency`, is in here too."
           },
           "spent_against": {
             "$ref": "#/components/schemas/Money",
@@ -16317,7 +16349,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Money",
-                "description": "A positive magnitude, 1 to 10^15 minor units. A goal with linked splits\nkeeps its currency."
+                "description": "A positive magnitude, 1 to 10^15 minor units. A goal with linked splits\nkeeps its currency, unless the new one is the only one they are in."
               },
               {
                 "type": "null"
@@ -18149,7 +18181,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PlannedItemId",
-                "description": "The goal this part counts towards, which must exist and be in the\ntransaction's currency, on a split in an `expense` category: moving money to\nsavings for a goal isn't spending it. A completed or inactive goal may be named. One\nthe token can't see answers as missing. Left out, the part counts towards none,\nbut for a link the token can't see, which stays on a part of its amount."
+                "description": "The goal this part counts towards, which must exist, with its target in the\ntransaction's currency in the month it posted, on a split in an `expense` category: moving money to\nsavings for a goal isn't spending it. A completed or inactive goal may be named. One\nthe token can't see answers as missing. Left out, the part counts towards none,\nbut for a link the token can't see, which stays on a part of its amount."
               },
               {
                 "type": "null"

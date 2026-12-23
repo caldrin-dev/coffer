@@ -6,6 +6,8 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod cut_off;
+mod held;
 mod invites;
 mod login;
 mod members;
@@ -19,7 +21,7 @@ fn session(member: MemberId, role: Role) -> Actor {
     Actor {
         member,
         role,
-        via: Via::Session,
+        via: Via::Session(coffer_server::testkit::session_of(member)),
     }
 }
 

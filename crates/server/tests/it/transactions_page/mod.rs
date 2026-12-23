@@ -10,6 +10,7 @@
 
 mod browse;
 mod duplicates;
+mod goal_choice;
 mod guesses;
 mod links;
 mod manual;

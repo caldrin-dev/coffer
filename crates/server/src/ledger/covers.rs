@@ -165,7 +165,7 @@ impl Ledger {
     ) -> Result<CoverView, LedgerError> {
         self.authorize_plan_write(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
         let month = CalendarMonth::of(today).map_err(|_| LedgerError::Internal(NO_MONTH))?;
         if let CoverSource::Bucket(item) = new.from {
@@ -194,7 +194,7 @@ impl Ledger {
             amount: new.amount,
             member: actor.member,
             agent: match actor.via {
-                Via::Session => None,
+                Via::Session(_) => None,
                 Via::Agent { token, .. } => Some(token),
             },
             created_at: now,
@@ -251,7 +251,7 @@ impl Ledger {
     pub async fn delete_cover(&self, actor: &Actor, id: CoverId) -> Result<(), LedgerError> {
         self.authorize_plan_write(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
         let month = CalendarMonth::of(today).map_err(|_| LedgerError::Internal(NO_MONTH))?;
         let current = tx.get_cover(id).await?;

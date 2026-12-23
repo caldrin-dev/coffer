@@ -177,7 +177,8 @@ async fn invite_display_name_is_the_fallback() {
         .identity
         .finish_enrollment(ceremony, label("laptop"), credential)
         .await
-        .unwrap();
+        .unwrap()
+        .member;
     let member = server.store.get_member(bob).await.unwrap();
     assert_eq!(member.display_name, display("Bobby"));
     assert_eq!(member.role, Role::Admin);

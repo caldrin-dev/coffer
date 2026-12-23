@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use webauthn_rs::prelude::PublicKeyCredential;
 
 use super::layout::{Frame, auth_card, key_icon, page};
-use super::{ApiJson, PageError, PageForm, PageSession, start_session};
+use super::{ApiJson, PageError, PageForm, PageSession, hand_over_session};
 use crate::auth::{AuthError, CeremonyId, clear_session_cookie};
 use crate::http::AppState;
 use crate::http::problem::Problem;
@@ -79,11 +79,11 @@ async fn finish(
     ApiJson(body): ApiJson<FinishBody>,
 ) -> Result<Response, Problem> {
     let ceremony = CeremonyId::from_str(&body.ceremony)?;
-    let member = state
+    let signed_in = state
         .identity
         .finish_login(ceremony, body.credential)
         .await?;
-    Ok(start_session(&state, &headers, member).await?)
+    Ok(hand_over_session(&state, &headers, &signed_in).await?)
 }
 
 #[derive(Deserialize)]

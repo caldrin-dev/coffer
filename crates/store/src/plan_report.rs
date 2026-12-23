@@ -44,7 +44,7 @@ pub struct PlanReportData {
     pub spent_transactions: Vec<SpentTransactionRow>,
     /// The first posted transaction on any of the household's accounts, through `to_exclusive`.
     pub earliest_transaction: Option<Date>,
-    /// Per goal and month, ordered by them.
+    /// Per goal, month and currency, ordered by them.
     pub goal_spent: Vec<(PlannedItemId, GoalMonth)>,
     /// Per month and currency, ordered by them.
     pub uncategorized: Vec<MonthUncategorized>,
@@ -141,11 +141,11 @@ const REPORT_MOVED: &str = concat!(
     " > 0 GROUP BY month, t.currency ORDER BY month, t.currency"
 );
 
-/// What is linked to each goal by month, on any account: `expense` splits only, as in
+/// What is linked to each goal by month and currency, on any account: `expense` splits only, as in
 /// [`GOAL_SPENT`]. A charge that moved is left out as one the flags keep out is. A refund that
 /// moved was never a refund, so it just isn't counted, and `left_out` stays charges only.
 const REPORT_GOAL_SPENT: &str = concat!(
-    "SELECT s.goal_id AS goal, substr(t.posted_on, 1, 7) AS month, \
+    "SELECT s.goal_id AS goal, substr(t.posted_on, 1, 7) AS month, t.currency AS currency, \
      COALESCE(-SUM(",
     after_moved!("s.minor_units", both_counted_when_posted),
     ") FILTER (WHERE ",
@@ -162,7 +162,7 @@ const REPORT_GOAL_SPENT: &str = concat!(
      JOIN transactions t ON t.id = s.transaction_id \
      WHERE s.goal_id IS NOT NULL AND c.kind = 'expense' AND t.pending = 0 \
      AND t.posted_on >= ?1 AND t.posted_on < ?2 \
-     GROUP BY s.goal_id, month ORDER BY s.goal_id, month"
+     GROUP BY s.goal_id, month, t.currency ORDER BY s.goal_id, month, t.currency"
 );
 
 /// Uncategorized outflows by month, as the forecast's loose ends count them, on any
@@ -202,6 +202,7 @@ fn goal_month_from_row(row: &SqliteRow) -> Result<(PlannedItemId, GoalMonth), St
         parsed(row, "goal")?,
         GoalMonth {
             month: parsed(row, "month")?,
+            currency: Currency::parse(&text(row, "currency")?).map_err(StoreError::backend)?,
             spent_minor: summed(row, "spent_minor")?,
             left_out_minor: summed(row, "left_out_minor")?,
         },

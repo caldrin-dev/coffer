@@ -23,9 +23,8 @@ impl AccessResolver {
     }
 
     /// `actor` as it is now, for a long operation that outlives the check its request
-    /// passed: a token revoked or expired since, or a member disabled, stops it, and a
-    /// member's new role or a token's scope applies. A session is read through its member,
-    /// since an `Actor` doesn't name the session.
+    /// passed: a token revoked or expired since, a session ended or expired, or a member
+    /// disabled, stops it, and a member's new role or a token's scope applies.
     ///
     /// # Errors
     ///
@@ -37,7 +36,12 @@ impl AccessResolver {
             Err(other) => return Err(other.into()),
         };
         let via = match actor.via {
-            Via::Session => Via::Session,
+            Via::Session(session) => {
+                if !self.store.session_is_live(member.id, session, now).await? {
+                    return Err(AuthError::Unauthenticated);
+                }
+                Via::Session(session)
+            }
             Via::Agent { token, .. } => {
                 let record = match self.store.get_agent_token(token).await {
                     Ok(record) => record,
@@ -79,7 +83,7 @@ impl AccessResolver {
         let actor = *actor;
         async move {
             match actor.via {
-                Via::Session => Ok(account_access_for_scope(&actor)),
+                Via::Session(_) => Ok(account_access_for_scope(&actor)),
                 Via::Agent { token, .. } => {
                     let grants = store.token_grants(token).await?;
                     Ok(account_access_with_grants(&actor, &grants))
