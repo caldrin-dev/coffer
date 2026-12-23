@@ -1139,14 +1139,18 @@ cover's draw counted on it, or whose spending reaches its amount, the lower of t
 when a patch changes it, gets no later start and no later due date (409), whatever else the patch
 changes, reopening it included. Only its own currency counts (R8), and a purchase its account's
 balance doesn't show yet does not. Earlier dates, its name and its amount change as before.
+The refusal judges the goal as it stands before each request, not what was done to it earlier.
 What is spent on or before a goal's start, that day included, and lowers what a goal not completed
 still needs, raises the caution `goal_spent_by_start` with the amount, never more than what is
 spent in all nor than the goal's amount, and said as "up to" since a refund after the start can
 make part of it later spending's. The goal's progress carries it as `spent_by_start`: it may be the goal's own,
 paid early, or an earlier round's, and the data can't tell, so the number stays. Only who reads
-every account is told. Two cases can't be told from a postponed goal and are accepted, not
-cautioned: a goal moved while unspent whose old payment posts
-after the new start, and one spent in part of which only the due date moves.
+every account is told. A trip postponed with its deposit paid is the same goal, and moves. Accepted
+limits, since the data can't tell them from that: a goal whose amount is raised in one request and
+whose dates move in the next; one completed when spent in part, reopened, then moved; one with a
+purchase its account's balance doesn't show yet; one moved while unspent whose old payment posts
+after the new start; and one spent in part of which only the due date moves. When only the due
+date moves, none of them is cautioned.
 
 **R9. Bills and budgets.** A recurring outflow has a `spending` of `bill` or
 `budget`, which replaces §6.8's reduction of every recurring item. Only a budget is

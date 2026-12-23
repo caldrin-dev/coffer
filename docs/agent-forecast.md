@@ -199,13 +199,21 @@ schedule again (`PATCH`) with `completed: true`:
 ```
 
 **The next round is a new goal.** For a goal that comes back, such as a yearly trip, create another
-one with its own dates and amount, and complete the old one after its last payment. A goal that is
-completed with spending or a cover's draw counted on it, or spent up to its amount (the lower of the
-old and the new one when a patch changes it), can't get a later `start_on` or `due_on`: a 409
-`conflict`, reopened with `completed: false` or not. What the last round spent would count on the
-next one, which would read as funded. Earlier dates, a name and an amount can still change. Coffer
-can't tell a next round from a postponed goal in two cases, so don't move the dates in them either:
-a goal whose last payment isn't posted yet, and one spent only in part of which only `due_on` moves.
+one with its own dates and amount, and complete the old one after its last payment. The same goal
+postponed, such as a trip moved with its deposit paid, is not a new round: move its dates.
+
+A `PATCH` that gives a later `start_on` or `due_on` is a 409 `conflict` when the goal, as it stands
+before that request, is completed with spending or a cover's draw counted on it, or is spent up to
+its amount (the lower of the old and the new one when the patch changes it), reopening it with
+`completed: false` in the same request included: what the last round spent would count on the next
+one, which would read as funded. Earlier dates, a name and an amount can still change.
+
+The refusal judges only the goal as it stands before each request, so don't read an accepted change
+as a safe one. These are accepted, though they may carry an earlier round's spending into the next:
+a goal whose amount was raised in one request and whose dates move in the next; one completed when
+spent in part, reopened, then moved; one with a purchase its account's balance doesn't show yet; one
+moved while unspent whose old payment posts later; and one spent in part of which only `due_on`
+moves. When only `due_on` moves, none of them is cautioned.
 
 Income is an `inflow` item with an `income` category, for example a salary:
 
@@ -789,7 +797,7 @@ and the fields shown:
 | `cover_falls_short` (`cover`, `from`, `to`, `missing`) | The plan changed after this month's [cover](agent-usage.md#covers) was made: a side is paused or in another currency, the source's tier no longer lends to that bucket, or it plans less than it gave. `missing` of it moves nothing, so that much of the overspend is on free money again, unless the source is a goal still in the plan, which stays drawn on. | Tell the owner. Take the cover back (`DELETE /covers/{cover_id}`), or make another. |
 | `cover_not_needed` (`cover`, `to`, `unused`) | The bucket `to` is no longer over by all this month's cover gave it, since a payment was changed, filed elsewhere or settled. It is a bill or a one-off, which needs its unpaid occurrences and no more, or a budget that repeats less often than monthly, over its period so far, in a month it has no occurrence in. Neither holds the rest, so `unused` isn't needed any more and may count as free money: it does if it was held for the cover's source, and not if that is such a longer budget itself. | Tell the owner before the month ends: until then `DELETE /covers/{cover_id}` gives the source its money back. After it the cover stays, this caution goes, and only a goal's `short` says what it is missing. |
 | `goal_one_off_overlap` (`goal`, `one_off`, `category`) | A goal and a one-off in the same category within a month of its due date may be the same expense, counted twice. A one-off settled for its month raises nothing. | Ask which it is; remove one or set it `active: false`. |
-| `goal_overdue` (`goal`, `due_on`) | A goal's due date has passed with money still to find. | Ask whether it is done (`completed: true`), moved (a new `due_on`, only for a goal not spent yet: the next round of a spent one is a new goal), or still owed. |
+| `goal_overdue` (`goal`, `due_on`) | A goal's due date has passed with money still to find. | Ask whether it is done (`completed: true`), moved (a new `due_on`: the same goal postponed, such as a trip moved with its deposit paid, is still this goal; a new round is a new goal, and a goal already spent can't move later), or still owed. |
 | `goal_spent_by_start` (`goal`, `amount`) | Up to `amount`, spent on or before the goal's `start_on` (that day included), lowers what it still needs: never more than the goal's amount, and a refund since can make part of it later spending's. It may be its own, paid early, or an earlier round's in a goal whose dates were moved; the data can't tell, so the number stays. A completed goal raises nothing. | Ask which it is. An earlier round: make a new goal for this round, and complete this one after its last payment. This goal's own: move `start_on` to before the first purchase. |
 | `goal_linked_both_sides` (`goal`) | One goal has spending linked to it, in the goal's own currency, on both the household's accounts, counted or not, and an account that isn't the household's, such as a contribution from checking and the tuition it paid from a 529. If so, the same money lowers its need twice and the surplus is too high; the data can't tell, so the number stays. A finished goal raises nothing. | Link the payment or the contribution, never both. Ask which one, and remove the other's link. |
 | `item_hint_not_counted` (`item`, `account`, `effect`) | An item is hinted at an account that is not counted (not the household's, excluded, closed or not cash). `effect` says what became of it. `still_needed`: an outflow counts anyway, since overstating the need is safe. `left_out`: an inflow into an account that doesn't count stays out of the number, since the money may never reach counted cash (an account that isn't the household's, or one left out of the forecast on purpose). The surplus can then read lower than the money you expect, and this says why. With `include_income` off, an inflow raises nothing. | For `still_needed`: fix the hint, or set the item `active: false` if that account really pays for it outside the household's cash. For `left_out`: the number is already right, so don't remove the hint just to clear the caution, since that adds the money to the number. If the money will reach counted cash, hint the item at a counted account instead. If the money isn't expected, set the item `active: false`. |
