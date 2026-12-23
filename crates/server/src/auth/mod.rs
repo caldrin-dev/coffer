@@ -9,8 +9,8 @@ pub mod sessions;
 pub mod staging_fixture;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
-use coffer_domain::identity::IdentityError;
-use coffer_domain::policy::{AreaError, Denied, DenyReason, GrantError, WriteArea};
+use coffer_domain::identity::{IdentityError, Scope};
+use coffer_domain::policy::{Action, AreaError, Denied, DenyReason, GrantError, WriteArea};
 use coffer_store::{StoreError, StoreTx};
 use jiff::Timestamp;
 use webauthn_rs::prelude::WebauthnError;
@@ -110,6 +110,13 @@ impl From<StoreError> for AuthError {
     fn from(err: StoreError) -> Self {
         match err {
             StoreError::NotFound => Self::NotFound,
+            StoreError::ActorGone => Self::Unauthenticated,
+            StoreError::NoLongerAdmin => Self::Denied(Denied {
+                action: Action::ManageMembers,
+                reason: DenyReason::InsufficientScope {
+                    needed: Scope::Admin,
+                },
+            }),
             other => Self::Store(other),
         }
     }

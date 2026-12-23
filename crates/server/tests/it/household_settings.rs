@@ -54,7 +54,7 @@ fn actor(member: MemberId, role: Role) -> Actor {
     Actor {
         member,
         role,
-        via: Via::Session(coffer_domain::ids::SessionId::new()),
+        via: Via::Session(coffer_server::testkit::session_of(member)),
     }
 }
 

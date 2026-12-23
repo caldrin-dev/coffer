@@ -144,8 +144,16 @@
   session they had, in the transaction of the change, audited as `session.end` with how many
   and never which. An `Actor` names its session, so the one to keep comes from who is asking and
   no handler passes it; a caller without a session keeps none. A sign-in or an enrollment
-  starts its session in its own transaction, so one racing the removal is either refused or
-  ended with the rest. Agent tokens aren't revoked, and re-enrolling leaves the member's earlier
+  starts its session in its own transaction. With the removed passkey, one racing the removal is
+  either refused or ended with the rest; with another passkey the member still has, one that
+  commits after the removal keeps its session. A request let in before its session ended
+  writes nothing after: `Store::begin_for` reads the session or agent token again inside the
+  write transaction, holding the write lock, and refuses one that ended, expired or belongs to a
+  disabled member, or a member who asked as an admin and isn't one any more. A write can't skip
+  it unnoticed: `append_audit` refuses an entry by an actor its transaction didn't check. A
+  token's narrowed grants or areas apply from its next request. *Open:* a stolen
+  session can add a passkey of its own and then remove the owner's, which also signs the owner
+  out, since neither asks for a fresh passkey check (cof-gj9). Agent tokens aren't revoked, and re-enrolling leaves the member's earlier
   passkeys: the pages say so, since a lost device that still holds a passkey can sign in
   again until that passkey is removed, and one that had a session could have made either.
 - Authorization is centralized (`policy::authorize`) and applied by every

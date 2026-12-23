@@ -59,7 +59,7 @@ impl SyncService {
         self.disconnect(&current).await?;
 
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let before = ensure_not_removed(&mut tx, id).await?;
         if before.credentials != current.credentials {
             // Reconnected while the old credentials were given up: erasing

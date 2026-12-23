@@ -396,10 +396,11 @@ async fn only_a_member_who_may_manage_the_connection_releases_it() {
     world.stray_record_every_sync();
     world.syncs(HELD_AFTER_SYNCS).await;
     let (token, _) = world.token_actor(Scope::Admin, Vec::new()).await;
+    let member = coffer_domain::ids::MemberId::new();
     let outsider = Actor {
-        member: coffer_domain::ids::MemberId::new(),
+        member,
         role: Role::Member,
-        via: Via::Session(coffer_domain::ids::SessionId::new()),
+        via: Via::Session(coffer_server::testkit::session_of(member)),
     };
 
     for (actor, why) in [

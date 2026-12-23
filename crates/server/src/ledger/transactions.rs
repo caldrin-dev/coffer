@@ -654,7 +654,7 @@ impl Ledger {
             .transpose()?;
         let notes = input.notes.as_deref().map(notes).transpose()?.flatten();
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let account = tx.get_account(input.account).await?;
         if account.closed_at.is_some() {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, ACCOUNT_CLOSED));
@@ -736,7 +736,7 @@ impl Ledger {
     ) -> Result<TransactionView, LedgerError> {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let record = apply_patch(&mut tx, actor, &access, now, id, patch).await?;
         let mut views = [TransactionView::new(&record)];
         hide_unseen_in_tx(&mut tx, &access, &mut views).await?;
@@ -761,7 +761,7 @@ impl Ledger {
     ) -> Result<(), LedgerError> {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_transaction(id).await?;
         authorize_account(actor, &access, current.account, AccountLevel::Write)?;
         if current.origin != TransactionOrigin::Manual {
@@ -902,7 +902,7 @@ impl Ledger {
         }
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let mut views = Vec::new();
         for (index, operation) in operations.into_iter().enumerate() {
             let record = apply_patch(&mut tx, actor, &access, now, operation.id, operation.patch)

@@ -3,8 +3,10 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
-use coffer_domain::ids::{AgentTokenId, MemberId};
+use coffer_domain::identity::{Actor, DisplayName, Role, Scope, TokenName, Username, Via};
+use coffer_domain::ids::MemberId;
 use coffer_domain::plan::ForecastSettings;
+use coffer_domain::policy::TokenAreas;
 use coffer_store::{AuditFilter, PageRequest, Store, StoreError};
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -103,20 +105,30 @@ async fn committed_audit_is_listed_newest_first_with_cursor() {
 async fn audit_filter_by_agent() {
     let (_dir, store) = open().await;
     let member = MemberId::new();
-    let agent = AgentTokenId::new();
-    let mut tx = store.begin().await.unwrap();
-    tx.append_audit(
-        at(1),
-        &entry(
-            "via-agent",
-            AuditActor::Member {
-                member,
-                agent: Some(agent),
-            },
-        ),
-    )
+    let mut tx = store.begin_ceremony().await.unwrap();
+    tx.insert_member(coffer_store::NewMember {
+        id: member,
+        username: Username::parse("alice").unwrap(),
+        display_name: DisplayName::parse("Alice").unwrap(),
+        role: Role::Member,
+        created_at: at(1),
+    })
     .await
     .unwrap();
+    let agent = tx
+        .insert_agent_token(coffer_store::NewAgentToken {
+            member,
+            name: TokenName::parse("agent").unwrap(),
+            scope: Scope::Read,
+            areas: TokenAreas::NONE,
+            token_hash: [1; 32],
+            prefix: "agent".to_owned(),
+            created_at: at(1),
+            expires_at: None,
+        })
+        .await
+        .unwrap()
+        .id;
     tx.append_audit(
         at(2),
         &entry(
@@ -129,6 +141,20 @@ async fn audit_filter_by_agent() {
     )
     .await
     .unwrap();
+    tx.commit().await.unwrap();
+    let actor = Actor {
+        member,
+        role: Role::Member,
+        via: Via::Agent {
+            token: agent,
+            scope: Scope::Read,
+            areas: TokenAreas::NONE,
+        },
+    };
+    let mut tx = store.begin_for(&actor, at(2)).await.unwrap();
+    tx.append_audit(at(2), &entry("via-agent", AuditActor::from(&actor)))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
     let filter = AuditFilter {
@@ -154,7 +180,7 @@ async fn audit_filter_by_agent() {
 async fn audit_filter_by_entity_member_and_time_range() {
     let (_dir, store) = open().await;
     let member = MemberId::new();
-    let mut tx = store.begin().await.unwrap();
+    let mut tx = store.begin_ceremony().await.unwrap();
     for ms in [10, 20, 30] {
         tx.append_audit(
             at(ms),

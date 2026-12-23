@@ -56,6 +56,11 @@ async fn the_browser_that_removes_a_passkey_stays_signed_in() {
     let mut phone = Browser::new(&server);
     phone.login(&mut auth, "alice").await;
     assert_eq!(phone.get("/account").await.status, StatusCode::OK);
+    let mut tx = server.store.begin().await.unwrap();
+    tx.delete_session(coffer_server::testkit::session_of(alice))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     let account = laptop.get("/account").await;
     assert!(
         account.body.contains("Agent tokens keep working"),
@@ -178,6 +183,11 @@ async fn recovering_an_admin_keeps_the_new_session_and_agent_tokens() {
         )
         .await
         .unwrap();
+    let mut tx = server.store.begin().await.unwrap();
+    tx.delete_session(coffer_server::testkit::session_of(alice))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     let link = server
         .identity
         .cli_admin_reenroll(&username("alice"))

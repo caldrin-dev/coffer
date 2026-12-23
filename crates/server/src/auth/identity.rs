@@ -144,7 +144,7 @@ impl Identity {
     ) -> Result<Url, AuthError> {
         authorize(actor, Action::IssueEnrollmentLink)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let kind = InviteKind::NewMember { role, display_name };
         let link = self
             .issue_invite(
@@ -170,7 +170,7 @@ impl Identity {
     pub async fn create_reenroll(&self, actor: &Actor, member: MemberId) -> Result<Url, AuthError> {
         authorize(actor, Action::IssueEnrollmentLink)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let target = tx.get_member(member).await?;
         if target.disabled_at.is_some() {
             return Err(AuthError::MemberDisabled);
@@ -239,7 +239,7 @@ impl Identity {
     pub async fn revoke_invite(&self, actor: &Actor, invite: InviteId) -> Result<(), AuthError> {
         authorize(actor, Action::ManageInvites)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let pending = tx.list_pending_invites(now).await?;
         if !pending.iter().any(|candidate| candidate.id == invite) {
             return Err(AuthError::NotFound);
@@ -428,7 +428,7 @@ impl Identity {
         };
         let passkey = self.passkeys.finish_registration(&cred, &state)?;
 
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_ceremony().await?;
         let usable = match tx.find_usable_invite(&token_hash, now).await {
             Ok(usable) => usable,
             Err(StoreError::NotFound) if now >= invite_expires_at => {
@@ -570,7 +570,7 @@ impl Identity {
             return Err(AuthError::CeremonyExpired);
         }
         let passkey = self.passkeys.finish_registration(&cred, &state)?;
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         if tx.get_member(member).await?.disabled_at.is_some() {
             return Err(AuthError::MemberDisabled);
         }
@@ -591,7 +591,7 @@ impl Identity {
     pub async fn remove_passkey(&self, actor: &Actor, id: PasskeyId) -> Result<(), AuthError> {
         authorize(actor, Action::ManageOwnCredentials)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let removed = tx.get_passkey(actor.member, id).await?;
         tx.delete_passkey(actor.member, id).await?;
         if tx.count_passkeys(actor.member).await? == 0 {
@@ -685,7 +685,7 @@ impl Identity {
             .ok_or(AuthError::LoginFailed)?
             .id;
 
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_ceremony().await?;
         match tx.get_member(member).await {
             Ok(current) if current.disabled_at.is_none() => {}
             Ok(_) | Err(StoreError::NotFound) => return Err(AuthError::LoginFailed),
@@ -733,7 +733,7 @@ impl Identity {
     ) -> Result<(), AuthError> {
         authorize(actor, Action::ManageMembers)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let target = tx.get_member(member).await?;
         if target.role == role {
             return Ok(());
@@ -772,7 +772,7 @@ impl Identity {
     pub async fn disable_member(&self, actor: &Actor, member: MemberId) -> Result<(), AuthError> {
         authorize(actor, Action::ManageMembers)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let target = tx.get_member(member).await?;
         if target.disabled_at.is_some() {
             return Err(AuthError::MemberDisabled);

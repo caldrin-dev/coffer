@@ -402,7 +402,7 @@ impl Ledger {
             return Err(LedgerError::Invalid(NOTHING_TO_SET));
         }
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let existing = tx.list_rules().await?;
         if existing.len() >= MAX_RULES {
             return Err(LedgerError::Invalid(TOO_MANY));
@@ -476,7 +476,7 @@ impl Ledger {
         };
         let new_position = patch.position.map(check_position).transpose()?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_rule(id).await?;
         if !rule_visible(&access, current.rule.account) {
             return Err(LedgerError::NotFound);
@@ -534,7 +534,7 @@ impl Ledger {
         authorize(actor, Action::ReadHousehold)?;
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_rule(id).await?;
         if !rule_visible(&access, current.rule.account) {
             return Err(LedgerError::NotFound);

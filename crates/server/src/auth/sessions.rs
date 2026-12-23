@@ -171,7 +171,7 @@ impl Sessions {
             Err(StoreError::NotFound) => return Ok(()),
             Err(err) => return Err(err.into()),
         };
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_ceremony().await?;
         match tx.delete_session(session.id).await {
             Ok(()) => {}
             Err(StoreError::NotFound) => return Ok(()),

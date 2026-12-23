@@ -287,7 +287,7 @@ async fn a_member_promoted_after_trying_the_public_key_cannot_stop_the_server() 
     let admin = Actor {
         member: admin_id,
         role: Role::Admin,
-        via: Via::Session(coffer_domain::ids::SessionId::new()),
+        via: Via::Session(coffer_server::testkit::session_of(admin_id)),
     };
     let invite = server
         .identity
@@ -298,7 +298,7 @@ async fn a_member_promoted_after_trying_the_public_key_cannot_stop_the_server() 
     let member = Actor {
         member: member_id,
         role: Role::Member,
-        via: Via::Session(coffer_domain::ids::SessionId::new()),
+        via: Via::Session(coffer_server::testkit::session_of(member_id)),
     };
 
     let (ceremony, options) = server.identity.begin_add_passkey(&member).await.unwrap();

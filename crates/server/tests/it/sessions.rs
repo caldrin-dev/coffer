@@ -255,7 +255,7 @@ async fn resolve_uses_current_role_and_refuses_disabled_member() {
     let admin = Actor {
         member: alice,
         role: Role::Admin,
-        via: Via::Session(coffer_domain::ids::SessionId::new()),
+        via: Via::Session(coffer_server::testkit::session_of(alice)),
     };
     let link = server
         .identity

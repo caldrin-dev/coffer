@@ -152,7 +152,10 @@ impl SyncService {
         }
         let now = self.clock.now();
         self.bring_starts_to_now(id, now).await?;
-        let mut tx = self.store.begin().await?;
+        let mut tx = match actor {
+            Some(actor) => self.store.begin_for(actor, now).await?,
+            None => self.store.begin().await?,
+        };
         let connection = ensure_not_removed(&mut tx, id).await?;
         // The schedule's snapshot was read outside this transaction: a
         // connection that needs reconnecting since is refused here. A

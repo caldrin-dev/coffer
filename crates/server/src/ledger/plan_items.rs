@@ -418,7 +418,7 @@ impl Ledger {
         let new_notes = input.notes.as_deref().map(notes).transpose()?.flatten();
         let schedule = schedule_text(&input.schedule)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
         // Inside the write lock, so concurrent creates can't pass the limit.
         if tx.count_planned_items().await? >= MAX_PLAN_ITEMS {
@@ -499,7 +499,7 @@ impl Ledger {
         self.authorize_plan_write(actor).await?;
         let patch = CheckedPatch::new(patch)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
         let this_month = CalendarMonth::of(today).map_err(invalid_month)?;
         let current = tx.get_planned_item(id, this_month).await?;
@@ -583,7 +583,7 @@ impl Ledger {
     ) -> Result<(), LedgerError> {
         self.authorize_shared_write(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let this_month =
             CalendarMonth::of(self.time.today_seen_by(&mut tx).await?).map_err(invalid_month)?;
         let current = tx.get_planned_item(id, this_month).await?;

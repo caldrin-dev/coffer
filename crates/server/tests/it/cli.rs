@@ -83,15 +83,16 @@ async fn recover_admin_prints_a_reenroll_link() {
     let server = TestServer::open_at(dir.path()).await;
     let link = server.identity.bootstrap_link().await.unwrap().unwrap();
     server.authenticator().enroll(&link, "alice", "Alice").await;
+    let member = server
+        .store
+        .get_member_by_username(&Username::parse("alice").unwrap())
+        .await
+        .unwrap()
+        .id;
     let admin = Actor {
-        member: server
-            .store
-            .get_member_by_username(&Username::parse("alice").unwrap())
-            .await
-            .unwrap()
-            .id,
+        member,
         role: Role::Admin,
-        via: Via::Session(coffer_domain::ids::SessionId::new()),
+        via: Via::Session(coffer_server::testkit::session_of(member)),
     };
     let invite = server
         .identity

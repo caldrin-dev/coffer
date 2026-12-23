@@ -101,7 +101,7 @@ impl SyncService {
         slot: Option<IdempotencySlot>,
     ) -> Result<ConnectionView, SyncError> {
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         // Inserted without credentials, then sealed under its id, in the
         // same transaction: no row ever commits without them.
         let created = tx

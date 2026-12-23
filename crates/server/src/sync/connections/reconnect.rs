@@ -256,7 +256,7 @@ impl SyncService {
             .provider_of(&current)
             .ok_or(SyncError::Invalid(PROVIDER_NOT_OFFERED))?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let before = ensure_not_removed(&mut tx, id).await?;
         // The credentials stay, so this is how a run in flight can tell.
         tx.bump_reauth_generation(id).await?;
@@ -280,7 +280,7 @@ impl SyncService {
         let id = current.id;
         let sealed = self.vault.seal(id, credentials).map_err(SyncError::Vault)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let before = ensure_not_removed(&mut tx, id).await?;
         if before.credentials != current.credentials {
             return Err(SyncError::Conflict(CONNECTION_CHANGED));

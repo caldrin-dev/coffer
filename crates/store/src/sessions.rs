@@ -128,6 +128,39 @@ impl StoreTx {
     }
 }
 
+#[cfg(any(test, feature = "testkit"))]
+impl Store {
+    /// Give every member, those here and those to come, a live session whose id is the
+    /// member's own, so a test can act as a signed-in member. No cookie opens it.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures only.
+    pub async fn plant_sessions_for_tests(&self) -> Result<(), StoreError> {
+        // Until 2100, so a test that moves its clock doesn't outlive them.
+        // Enrolling ends the member's sessions before it starts one, so a sign-in brings the
+        // planted one back.
+        for sql in [
+            "CREATE TRIGGER IF NOT EXISTS planted_session_again AFTER INSERT ON sessions \
+             WHEN NEW.id <> NEW.member_id BEGIN \
+             INSERT OR IGNORE INTO sessions (id, token_hash, member_id, created_at, \
+             last_seen_at, idle_expires_at, absolute_expires_at) VALUES (NEW.member_id, \
+             randomblob(32), NEW.member_id, NEW.created_at, NEW.created_at, 4102444800000, \
+             4102444800000); END",
+            "INSERT OR IGNORE INTO sessions (id, token_hash, member_id, created_at, \
+             last_seen_at, idle_expires_at, absolute_expires_at) \
+             SELECT id, randomblob(32), id, created_at, created_at, 4102444800000, \
+             4102444800000 FROM members WHERE disabled_at IS NULL",
+        ] {
+            sqlx::query(sql)
+                .execute(&self.pool)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        }
+        Ok(())
+    }
+}
+
 fn session_from_row(row: &SqliteRow) -> Result<SessionRecord, StoreError> {
     Ok(SessionRecord {
         id: parsed(row, "id")?,

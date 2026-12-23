@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use coffer_domain::accounts::ConnectionLabel;
 use coffer_domain::identity::Scope;
-use coffer_domain::ids::{ConnectionId, MemberId};
+use coffer_domain::ids::{ConnectionId, MemberId, SessionId};
 use coffer_domain::policy::TokenAreas;
 use coffer_domain::time::{Clock, ManualClock, SystemClock};
 pub use coffer_store::{
@@ -64,6 +64,18 @@ pub fn unlimited_areas(scope: Scope) -> TokenAreas {
         Scope::Read => TokenAreas::NONE,
         Scope::Write | Scope::Admin => TokenAreas::Everything,
     }
+}
+
+/// The session every member of a [`TestServer`] has from the moment they exist, for tests that
+/// call a service as a signed-in member without going through a sign-in. It is a stored one
+/// (see [`Store::plant_sessions_for_tests`]), so what ends a member's sessions ends it too.
+///
+/// # Panics
+///
+/// Never: one id parses as the other.
+#[must_use]
+pub fn session_of(member: MemberId) -> SessionId {
+    member.to_string().parse().expect("an id")
 }
 
 /// Public URL (and `WebAuthn` origin) of the test server.
@@ -298,6 +310,10 @@ impl TestServer {
         let store = Store::open(&config.database_path())
             .await
             .expect("open store");
+        store
+            .plant_sessions_for_tests()
+            .await
+            .expect("plant sessions");
         let key = Arc::new(ServerKey::load_or_create(&config.secret_key_file).expect("server key"));
         let manual = Arc::new(clock);
         let clock: Arc<dyn Clock> = if real_time {

@@ -99,7 +99,7 @@ async fn household() -> Household {
     let alice = Actor {
         member,
         role: Role::Admin,
-        via: Via::Session(coffer_domain::ids::SessionId::new()),
+        via: Via::Session(coffer_server::testkit::session_of(member)),
     };
     let (_, admin) = token(&server, &alice, Scope::Admin).await;
     let (write_id, write) = token(&server, &alice, Scope::Write).await;

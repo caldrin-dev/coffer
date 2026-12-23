@@ -18,7 +18,7 @@ async fn server_and_token() -> (TestServer, Actor, SecretToken) {
     let alice = Actor {
         member,
         role: Role::Admin,
-        via: Via::Session(coffer_domain::ids::SessionId::new()),
+        via: Via::Session(coffer_server::testkit::session_of(member)),
     };
     let (_, token) = server
         .agent_tokens

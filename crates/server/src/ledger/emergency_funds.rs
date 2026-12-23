@@ -38,7 +38,7 @@ impl Ledger {
         target.validate().map_err(invalid)?;
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.emergency_funds().await?.get(&currency).copied();
         if current == Some(target) {
             return self.household_settings_in(&mut tx, actor, &access).await;
@@ -83,7 +83,7 @@ impl Ledger {
         let access = self.access.resolve(actor).await?;
         authorize_every_account(actor, &access, AccountLevel::Transactions)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let Some(current) = tx.emergency_funds().await?.get(&currency).copied() else {
             return Err(LedgerError::NotFound);
         };

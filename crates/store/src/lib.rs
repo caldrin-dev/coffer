@@ -39,6 +39,7 @@ mod token_grants;
 mod transactions;
 mod transfer_links;
 mod transfer_rates;
+mod writer;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -89,6 +90,8 @@ pub use transactions::{
 };
 pub use transfer_links::{NewTransferLink, TransferLinkRecord, TransferLinkSide};
 
+use writer::Writer;
+
 /// How long a writer waits for the write lock before it fails. A sync
 /// applies each provider account in one transaction (spec: an interrupted
 /// run leaves only whole accounts), and matching a large first sync holds
@@ -114,6 +117,7 @@ pub struct Store {
 #[derive(Debug)]
 pub struct StoreTx {
     pub(crate) tx: sqlx::Transaction<'static, sqlx::Sqlite>,
+    writer: Writer,
 }
 
 impl Store {
@@ -169,17 +173,24 @@ impl Store {
     /// `SQLITE_BUSY` on a lock upgrade; concurrent writers queue behind the
     /// busy timeout instead.
     ///
+    /// This one is the server's own work: it refuses an audit entry by a member. What an
+    /// actor asks for goes through [`Store::begin_for`].
+    ///
     /// # Errors
     ///
     /// Fails if no connection is available or the write lock cannot be taken
     /// within the busy timeout.
     pub async fn begin(&self) -> Result<StoreTx, StoreError> {
+        self.begin_as(Writer::System).await
+    }
+
+    async fn begin_as(&self, writer: Writer) -> Result<StoreTx, StoreError> {
         let tx = self
             .pool
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(StoreError::from_sqlx)?;
-        Ok(StoreTx { tx })
+        Ok(StoreTx { tx, writer })
     }
 
     /// Run the fixed statement `sql` with one bound text value while CHECK constraints are

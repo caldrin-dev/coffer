@@ -192,7 +192,7 @@ async fn a_member_disabled_midway_writes_nothing_more_and_a_new_role_applies() {
     let running = Actor {
         member: bob,
         role: Role::Admin,
-        via: Via::Session(coffer_domain::ids::SessionId::new()),
+        via: Via::Session(coffer_server::testkit::session_of(bob)),
     };
     world
         .server

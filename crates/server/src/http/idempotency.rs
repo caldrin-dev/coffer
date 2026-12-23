@@ -162,9 +162,10 @@ pub async fn reserve(
         .hash(method, path, body)
         .ok_or_else(|| Problem::invalid_request("the request is too large"))?;
     let reservation = async {
-        let mut tx = state.store.begin().await?;
+        let now = state.clock.now();
+        let mut tx = state.store.begin_for(actor, now).await?;
         let reservation = tx
-            .reserve_idempotency(owner(actor), &key, hash, state.clock.now())
+            .reserve_idempotency(owner(actor), &key, hash, now)
             .await?;
         tx.commit().await?;
         Ok::<_, coffer_store::StoreError>(reservation)

@@ -232,7 +232,7 @@ impl Ledger {
         // Read before the write lock is taken, which holds up every other writer.
         let mut input = self.future_input(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.future_settings().await?;
         patch.check_currency(tx.display_currency().await?)?;
         let next = patch.applied_to(current);

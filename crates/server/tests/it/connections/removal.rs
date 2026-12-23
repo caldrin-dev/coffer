@@ -101,7 +101,7 @@ async fn member_cannot_remove_or_reconnect_others_connection() {
     let bob = Actor {
         member: bob_member,
         role: Role::Member,
-        via: Via::Session(coffer_domain::ids::SessionId::new()),
+        via: Via::Session(coffer_server::testkit::session_of(bob_member)),
     };
     let before = world
         .server
@@ -269,7 +269,7 @@ async fn removal_proceeds_when_the_provider_is_not_offered() {
     let alice = Actor {
         member,
         role: Role::Admin,
-        via: Via::Session(coffer_domain::ids::SessionId::new()),
+        via: Via::Session(coffer_server::testkit::session_of(member)),
     };
     let connection = server
         .seed_connection(ProviderKind::SimpleFin, "Family bank", member, PLAINTEXT)
