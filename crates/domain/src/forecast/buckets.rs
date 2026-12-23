@@ -141,7 +141,7 @@ pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
                 .spending_sensitive_currencies
                 .contains(&row.currency)
     };
-    let more = period::possible_duplicates(&long, input.months.as_ref(), counted);
+    let more = period::possible_duplicates(&long, month, input.months.as_ref(), counted);
     if more > 0 {
         add_possible_duplicates(&mut cautions, more);
         if status == ForecastStatus::Firm {
