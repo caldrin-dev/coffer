@@ -45,6 +45,11 @@ pub(super) struct Candidates<'a> {
 struct Pair {
     unclear: bool,
     days_apart: i32,
+    /// Posted before its bill. Half way between two bills, a payment is the older one's, paid late:
+    /// were it the newer one's, that one's own late payment would be the next one's, and so on
+    /// through every month with the same pattern, so that a month's answer would depend on where
+    /// the reading starts.
+    early: bool,
     bill_on: Date,
     amount_apart: i128,
     bill: usize,
@@ -101,8 +106,8 @@ fn window(rows: &[SpentTransaction], on: Date) -> Range<usize> {
         ..rows.partition_point(|row| row.posted_on <= through)
 }
 
-/// Every payment that fits each bill, in the order they are taken in: the closest first, and
-/// between two as close, the older bill's.
+/// Every payment that fits each bill, in the order they are taken in: the closest first, between
+/// two as close a late one before an early one, and then the older bill's.
 fn pairs(of: Candidates<'_>) -> Vec<Pair> {
     let Candidates {
         items,
@@ -137,6 +142,7 @@ fn pairs(of: Candidates<'_>) -> Vec<Pair> {
                         .on
                         .until(row.posted_on)
                         .map_or(i32::MAX, |span| span.get_days().abs()),
+                    early: row.posted_on < bill.on,
                     bill_on: bill.on,
                     amount_apart: (amount - bill.amount).abs(),
                     bill: position,
@@ -152,8 +158,10 @@ fn pairs(of: Candidates<'_>) -> Vec<Pair> {
 /// Whether the forecast's reading of today's month lets `row` pay `bill` when the month before it
 /// is settled. What the forecast paid is out of this. A payment posted in today's month pays an
 /// earlier month's bill only when the forecast takes that payment for one too, or it would stay on
-/// this month's budgets as well. And one of this month's bills takes no payment from an earlier
-/// month that the forecast didn't give it, or it would be on neither.
+/// this month's budgets as well. And a bill of this month that the forecast found paid by an
+/// earlier month's payment takes no second one, or both would come off that month's budgets. Any
+/// other bill of this month competes as it will once this month is over, whatever the forecast says
+/// of it, so that an earlier month reads the same on both days.
 fn allowed(
     this_month: &ThisMonth,
     items: &[ItemInput],
@@ -164,8 +172,7 @@ fn allowed(
         return false;
     }
     match (this_month.holds(bill.on), this_month.holds(row.posted_on)) {
-        (true, false) => false,
-        (true, true) => !this_month.paid(items, bill),
+        (true, _) => !this_month.paid_early(items, bill),
         (false, true) => this_month.took(row),
         (false, false) => true,
     }

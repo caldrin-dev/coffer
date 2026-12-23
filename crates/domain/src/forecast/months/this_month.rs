@@ -18,9 +18,9 @@ type RowId = (TransactionId, CategoryId);
 /// Today's month as the forecast reads it.
 pub(super) struct ThisMonth {
     month: CalendarMonth,
-    /// Its bills, and any after, that the forecast found paid.
-    paid: BTreeSet<OccurrenceId>,
-    /// What paid them.
+    /// Its bills, and any after, that the forecast found paid by a payment of an earlier month.
+    paid_early: BTreeSet<OccurrenceId>,
+    /// What the forecast gave to its bills, and any after, whenever it was posted.
     paid_with: BTreeSet<RowId>,
     /// Every payment the forecast took for a bill, whichever month's.
     took: BTreeSet<RowId>,
@@ -36,7 +36,7 @@ impl ThisMonth {
         let matching = &reduction.matching;
         let mut read = Self {
             month,
-            paid: BTreeSet::new(),
+            paid_early: BTreeSet::new(),
             paid_with: BTreeSet::new(),
             took: BTreeSet::new(),
             pools: BTreeMap::new(),
@@ -53,7 +53,9 @@ impl ThisMonth {
             if bill.on >= month.first_day()
                 && let Some(occurrence) = occurrence_of(&input.items, bill)
             {
-                read.paid.insert(occurrence);
+                if row.posted_on < month.first_day() {
+                    read.paid_early.insert(occurrence);
+                }
                 read.paid_with.insert(id_of(row));
             }
         }
@@ -80,9 +82,10 @@ impl ThisMonth {
         on >= self.month.first_day()
     }
 
-    /// Whether the forecast found `bill`, one of this month's, paid.
-    pub(super) fn paid(&self, items: &[ItemInput], bill: &Bill) -> bool {
-        occurrence_of(items, bill).is_some_and(|one| self.paid.contains(&one))
+    /// Whether the forecast found `bill`, one of this month's or after, paid by a payment of an
+    /// earlier month.
+    pub(super) fn paid_early(&self, items: &[ItemInput], bill: &Bill) -> bool {
+        occurrence_of(items, bill).is_some_and(|one| self.paid_early.contains(&one))
     }
 
     /// Whether the forecast gave `row` to one of this month's bills.

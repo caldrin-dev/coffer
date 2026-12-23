@@ -19,6 +19,8 @@ use crate::forecast::{
 use crate::ids::{CategoryId, TransactionId};
 use crate::plan::{CalendarMonth, IntervalUnit, PlanSchedule, SettlementKind};
 
+mod worked;
+
 /// The day the households below are read on, unless a property says another.
 const NOW: Date = date(2026, 12, 20);
 const FIRST_DAY: Date = date(2026, 1, 1);
