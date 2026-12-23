@@ -11,14 +11,15 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use coffer_domain::money::Money;
 use coffer_domain::net_worth::{
-    MIN_VALUE_DATE, NetWorthBlocker, NetWorthInterval, NetWorthReport, NetWorthStatus,
+    MIN_VALUE_DATE, NetWorthBlocker, NetWorthCaution, NetWorthInterval, NetWorthPoint,
+    NetWorthReport, NetWorthStatus,
 };
 use jiff::ToSpan as _;
 use jiff::civil::Date;
 use maud::{Markup, html};
 
 use super::account::viewer;
-use super::amounts::{magnitude, money};
+use super::amounts::{day, magnitude, money};
 use super::layout::{Frame, Nav, page};
 use super::transactions::to_check;
 use super::{PageError, PageSession};
@@ -97,17 +98,19 @@ fn net_worth_card(report: &NetWorthReport, may_choose: bool) -> Markup {
 }
 
 fn net_worth_body(report: &NetWorthReport, may_choose: bool) -> Markup {
+    let left_out = left_out_sentence(report);
     if report
         .blockers
         .contains(&NetWorthBlocker::NoCountedAccounts)
     {
         return html! {
-            p { "No accounts count towards net worth yet." }
+            // An account with no balance does count; it just has nothing to count.
+            p { (left_out.as_deref().unwrap_or("No accounts count towards net worth yet.")) }
             p { a href="/accounts" { "See your accounts" } }
         };
     }
-    let latest = report.points.last().and_then(|point| point.total);
-    let Some(total) = latest else {
+    let latest = report.points.last();
+    let Some((latest, total)) = latest.and_then(|point| Some((point, point.total?))) else {
         return no_total(report, may_choose);
     };
     let totals: Option<Vec<i64>> = report
@@ -117,6 +120,9 @@ fn net_worth_body(report: &NetWorthReport, may_choose: bool) -> Markup {
         .collect();
     html! {
         p.answer-number { (money(total)) }
+        @if latest.on != report.to {
+            p { "On " (day(latest.on)) ", not today" }
+        }
         @if let Some(change) = change_this_month(report) {
             p { (change_sentence(change)) }
         }
@@ -124,10 +130,35 @@ fn net_worth_body(report: &NetWorthReport, may_choose: bool) -> Markup {
             (sparkline(&totals, SPARKLINE_LABEL))
         }
         @if report.status == NetWorthStatus::Provisional {
-            p.fine { "This number could still change." }
+            p.fine {
+                "This number could still change."
+                @if let Some(left_out) = &left_out { " " (left_out) }
+            }
         }
         p { a href="/net-worth" { "See its history" } }
     }
+}
+
+/// Which accounts that count are not included for want of a balance: one by name, or the first
+/// and how many more.
+fn left_out_sentence(report: &NetWorthReport) -> Option<String> {
+    let mut missing = report.cautions.iter().filter_map(|caution| match caution {
+        NetWorthCaution::BalanceMissing { account } => Some(*account),
+        _ => None,
+    });
+    let first = missing.next()?;
+    let name = report
+        .accounts
+        .iter()
+        .find(|line| line.account == first)
+        .map_or("An account", |line| line.name.as_str());
+    Some(match missing.count() {
+        0 => format!("{name} has no balance yet, so it isn't included."),
+        1 => format!("{name} and 1 more account have no balance yet, so they aren't included."),
+        more => {
+            format!("{name} and {more} more accounts have no balance yet, so they aren't included.")
+        }
+    })
 }
 
 /// Why there is no number, and where to go about it. Never a zero in its place.
@@ -152,13 +183,24 @@ fn no_total(report: &NetWorthReport, may_choose: bool) -> Markup {
     }
 }
 
-/// The latest total less last month's closing one, when both exist in one currency. The
-/// report leaves out a period with nothing to value, so the point before the latest is
-/// last month's only when it ends the day before this month starts.
+/// Whether `point` is of the month the report was asked up to, today's. The last point is of an
+/// earlier one once every account it counted has closed, or while a new month's first day isn't
+/// filled yet.
+fn is_this_months(report: &NetWorthReport, point: &NetWorthPoint) -> bool {
+    point.on.first_of_month() == report.to.first_of_month()
+}
+
+/// This month's total less last month's closing one, when both exist in one currency. The
+/// report leaves out a period with nothing to value, so the latest point may not be this
+/// month's, and the one before it is last month's only when it ends the day before this
+/// month starts.
 fn change_this_month(report: &NetWorthReport) -> Option<Money> {
     let [.., before, latest] = report.points.as_slice() else {
         return None;
     };
+    if !is_this_months(report, latest) {
+        return None;
+    }
     if before.on.tomorrow().ok() != Some(latest.period_start) {
         return None;
     }

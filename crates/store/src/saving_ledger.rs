@@ -14,6 +14,7 @@ use sqlx::sqlite::SqliteRow;
 use crate::StoreError;
 use crate::convert::{int, parsed, parsed_opt, text};
 use crate::spending_sql::summed;
+use crate::transfer_links::link_stands;
 use crate::transfer_rates;
 
 const ACCOUNTS: &str = "SELECT a.id AS account, a.kind AS kind, a.liquidity AS liquidity, \
@@ -27,22 +28,27 @@ const ACCOUNTS: &str = "SELECT a.id AS account, a.kind AS kind, a.liquidity AS l
 /// pending charge its provider took back never happened. One with a link that stands, or that no
 /// longer adds up to its splits, is read whole whatever its splits say, but for money from an
 /// account that isn't the household's: its splits say what that was. An account closed since is
-/// read past `?2` too: what left it this month isn't in it any more.
-const LINES: &str = "WITH moved AS ( \
+/// read past `?2` too, up to `?3`, today: what left it this month isn't in it any more, and what
+/// is dated after today hasn't left it.
+const LINES: &str = concat!(
+    "WITH moved AS ( \
      SELECT t.id, substr(t.posted_on, 1, 7) AS month, t.currency, t.account_id, t.amount_minor, \
      t.flag_source_removed AS removed, t.flag_split_mismatch AS revised, \
      t.flag_possible_duplicate AS duplicate, o.account_id AS other, \
      o.amount_minor AS other_minor, o.currency <> t.currency AS crosses, lk.id AS link, \
-     COALESCE(t.flag_source_removed = 0 AND o.flag_source_removed = 0 \
-     AND ((t.amount_minor < 0 AND o.amount_minor > 0) \
-     OR (t.amount_minor > 0 AND o.amount_minor < 0)), 0) AS stands, \
-     t.amount_minor > 0 AND ao.belongs_to <> 'household' AS from_someone_else \
+     COALESCE(",
+    link_stands!(),
+    ", 0) AS stands, \
+     t.amount_minor > 0 AND oa.belongs_to <> 'household' AS from_someone_else \
      FROM transactions t JOIN accounts a ON a.id = t.account_id \
      LEFT JOIN transfer_links lk ON lk.outflow_id = t.id OR lk.inflow_id = t.id \
+     LEFT JOIN transactions lo ON lo.id = lk.outflow_id \
+     LEFT JOIN transactions li ON li.id = lk.inflow_id \
      LEFT JOIN transactions o ON o.id = \
      CASE WHEN lk.outflow_id = t.id THEN lk.inflow_id ELSE lk.outflow_id END \
-     LEFT JOIN accounts ao ON ao.id = o.account_id \
-     WHERE t.posted_on >= ?1 AND (t.posted_on < ?2 OR a.closed_at IS NOT NULL) \
+     LEFT JOIN accounts oa ON oa.id = o.account_id \
+     WHERE t.posted_on >= ?1 \
+     AND (t.posted_on < ?2 OR (a.closed_at IS NOT NULL AND t.posted_on <= ?3)) \
      AND a.include_in_net_worth = 1 \
      AND (t.pending = 0 OR (t.amount_minor < 0 AND t.flag_source_removed = 0))) \
      SELECT m.month AS month, m.currency AS currency, m.account_id AS account, c.kind AS filed, \
@@ -55,7 +61,8 @@ const LINES: &str = "WITH moved AS ( \
      FROM moved m LEFT JOIN transaction_splits s ON s.transaction_id = m.id \
      AND NOT m.revised AND (NOT m.stands OR m.from_someone_else) \
      LEFT JOIN categories c ON c.id = s.category_id \
-     GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11";
+     GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11"
+);
 
 fn flag(row: &SqliteRow, column: &str) -> Result<bool, StoreError> {
     Ok(int(row, column)? != 0)
@@ -96,11 +103,11 @@ fn line_from_row(row: &SqliteRow) -> Result<SavingLine, StoreError> {
     })
 }
 
-/// What the saving of `[from, to_exclusive)` is worked out from.
+/// What the saving of `[from, to_exclusive)` is worked out from, on `today`.
 pub(crate) async fn saving_ledger(
     conn: &mut SqliteConnection,
-    from: Date,
-    to_exclusive: Date,
+    (from, to_exclusive): (Date, Date),
+    today: Date,
 ) -> Result<SavingLedger, StoreError> {
     let accounts = sqlx::query(ACCOUNTS)
         .fetch_all(&mut *conn)
@@ -112,6 +119,7 @@ pub(crate) async fn saving_ledger(
     let lines = sqlx::query(LINES)
         .bind(from.to_string())
         .bind(to_exclusive.to_string())
+        .bind(today.to_string())
         .fetch_all(&mut *conn)
         .await
         .map_err(StoreError::from_sqlx)?

@@ -213,7 +213,11 @@ Shown only past 25% of the month, to avoid noise on the 2nd.
 - Inputs with defaults from real data, shown as editable chips: monthly saving (the last 12
   months' income minus spending, from transactions), target, real growth rate (default 5%, range
   ±1.5 points), whether the house counts (default no: accounts in the "hard to sell" liquidity
-  class and their linked loans are left out).
+  class and their linked loans are left out). A setting put to `null` returns to its default.
+- Net worth, the saving, the rates and the settings come from one read, so a change committed
+  meanwhile is in all of the answer or in none of it. Money moved to an account closed since is
+  followed up to the household's today, never past it. A transfer link counts as one movement only
+  while its outflow is money out and its inflow money in, the same rule as everywhere else.
 - What-ifs: a one-off purchase, a change in monthly saving from a year, a year without income.
   Each draws a dotted line and states the change in months. Stored per household so agents can
   read and add them.

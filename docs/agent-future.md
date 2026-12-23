@@ -54,7 +54,9 @@ whose total isn't known is left out.
 | `monthly_saving` | what the transactions say | 10^15 minor units either way |
 | `include_house` | `false` | |
 
-`settings` is what the household chose, `null` where it didn't. `inputs` is what was used.
+`settings` is what the household chose, `null` where it didn't. `inputs` is what was used. Net
+worth, the saving, the rates and the settings are read at one moment, so a sync or a new rate is
+in all of an answer or in none of it.
 
 `PATCH /api/v1/future/settings` (MCP `set_future_settings`) changes them for the whole
 household. A field left out stays, and `null` returns to the default. An amount must be in the
@@ -82,7 +84,8 @@ over the last 12 complete months. Those are the household's accounts that net wo
 the house while it is left out.
 
 - **Moved between two of them: nothing.** A transfer link says the money is still there, whatever
-  either side is filed as.
+  either side is filed as. A link stops saying so once a provider takes a side back, or revises
+  the money out into money in or the reverse; what left then counts as it is filed.
 - **Moved out of them: gone.** What a link says went to the house, while it is left out, is
   `inputs.monthly_to_house`: mortgage payments, mostly. What went to another account net worth
   doesn't count, such as a child's college account, is `inputs.monthly_to_uncounted`.
@@ -159,10 +162,10 @@ the data has.
 
 | Caution | What it means |
 |---|---|
-| `net_worth_provisional` | Net worth isn't firm, so neither is the start: an old balance, an old or missing rate, or another caution of `get_net_worth` over the whole history. An account that never had a balance raises it too; there, its `first_on` is `null`. |
+| `net_worth_provisional` | Net worth isn't firm, so neither is the start: an old balance, an old or missing rate, or another caution of `get_net_worth` over the whole history. An account that never had a balance raises it too: there, `balance_missing` names it. |
 | `house_owes_more_than_its_worth` (`owed`) | The house is left out, and more is owed on it than it is worth, or its value isn't recorded. The household owes this much beyond what the lines show. |
 | `loan_payments_counted_as_saved` (`monthly`) | Paid into loans the lines count, and taken as saved: the whole payments. The part that repaid the loan is saved; the interest isn't, and coffer can't tell them apart. What the loan's own account records as an expense, interest or a purchase, is spending already and isn't taken off this. |
-| `moved_to_closed_accounts` (`monthly`) | Went into accounts closed since and never left them, as far as the transactions say. Net worth stops counting a closed account, so this isn't in the lines, while the saving takes it as still there. Link the transfer that emptied the account, or file it as spending if it was. |
+| `moved_to_closed_accounts` (`monthly`) | Went into accounts closed since and never left them, as far as the transactions up to today say: one dated later hasn't happened. Net worth stops counting a closed account, so this isn't in the lines, while the saving takes it as still there. Link the transfer that emptied the account, or file it as spending if it was. |
 | `unlinked_transfers` (`monthly`) | Left the accounts the lines start from filed as a transfer that no link says arrived, less what came in the same way in the same month. What a loan grew by, filed nowhere, is in it, and so are an investment account's trades when they are filed as transfers. Link the two sides, or file it as spending if it was. |
 | `linked_transfers_differ` (`monthly`) | The two sides of linked transfers in one currency aren't equal, by this much. Both count as moved, so a fee or a slip may be missing. |
 | `spending_left_out` (`monthly`) | Charges their provider removed, or revised away from their splits, so not in the spending. A revised one is at its new amount, which `get_spending`'s `left_out` isn't. |
