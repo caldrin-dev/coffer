@@ -157,7 +157,8 @@
   a transaction already listed, or a statement run outside any transaction.
   What asks a provider first (adding, reconnecting or removing a connection, a Plaid link token)
   reads the credential again before that call too; one ended during the call writes nothing, but
-  what the provider did stands. A long rule run stops at its next batch and keeps what is done; a
+  what the provider did stands, and a removal not saved after the provider disconnected is logged
+  with the connection's id. A long rule run stops at its next batch and keeps what is done; a
   sync already queued is the server's own work and goes on. What a request only reads isn't
   checked again. A token's narrowed grants or areas apply from its next request. *Open:* a stolen
   session can add a passkey of its own and then remove the owner's, which also signs the owner

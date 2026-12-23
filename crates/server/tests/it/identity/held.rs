@@ -13,7 +13,9 @@ use coffer_server::ledger::LedgerError;
 use coffer_server::sync::SyncError;
 use coffer_server::sync::provider::{ConnectInput, ProviderKind};
 use coffer_server::testkit::browser::{Browser, Reply, held_body};
-use coffer_server::testkit::{SoftAuthenticator, TEST_PUBLIC_URL, TestServer, link_token};
+use coffer_server::testkit::{
+    SoftAuthenticator, TEST_PUBLIC_URL, TestServer, captured_log_text, link_token,
+};
 use secrecy::ExposeSecret as _;
 
 /// Ends every session of `member`, as what cuts a lost device off does.
@@ -326,6 +328,43 @@ async fn connections_and_the_ledger_need_a_live_session_too() {
         "add a category group"
     );
     assert_eq!(audit(&server).await.len(), before, "nothing was changed");
+}
+
+/// The provider gave the connection up, and coffer still shows it as connected: the log
+/// says so, naming the connection and nothing else.
+#[tokio::test]
+async fn a_removal_refused_after_the_provider_disconnected_is_logged() {
+    let (server, fake) = TestServer::with_fake_provider().await;
+    let link = server.identity.bootstrap_link().await.unwrap().unwrap();
+    let mut phone = server.authenticator();
+    let alice = phone.enroll(&link, "alice", "Alice").await;
+    let actor = signed_in(&server, &mut phone, "alice").await;
+    let connection = server
+        .seed_connection(ProviderKind::SimpleFin, "Bank", alice, "secret")
+        .await;
+    let gate = fake.hold_next_disconnect();
+    let sync = std::sync::Arc::clone(&server.sync);
+    let removing = tokio::spawn(async move { sync.remove_connection(&actor, connection).await });
+    gate.entered().await;
+    end_sessions(&server, alice).await;
+    gate.release();
+
+    assert!(removing.await.unwrap().is_err(), "the removal is refused");
+    let stored = server.store.get_connection(connection).await.unwrap();
+    assert!(stored.credentials.is_some(), "nothing was saved");
+    let named = format!("connection={connection}");
+    let warnings: Vec<String> = captured_log_text()
+        .lines()
+        .filter(|line| line.starts_with("WARN ") && line.ends_with(&named))
+        .map(|line| line.replace(&named, "connection=<id>"))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            "WARN the provider disconnected a connection, but its removal was not saved \
+             connection=<id>"
+        ]
+    );
 }
 
 /// A role taken away meanwhile: the member could otherwise give it back to themselves.
