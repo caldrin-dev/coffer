@@ -73,8 +73,8 @@ pub struct ForecastQuery {
                    Planned income that already arrived, matched to a deposit up to 7 days early, \
                    is in the balance and counts nowhere else: its line's `payments` says which \
                    deposit it was. With `include_income`, `income_due_soon` names each income due \
-                   within 7 days after `as_of` that no deposit was matched to, which still \
-                   counts.\n\n\
+                   within 7 days after `as_of` that no deposit was matched to, and a later one \
+                   when an earlier deposit matched to nothing may be it. Both still count.\n\n\
                    Every number traces to its lines: `accounts` says which balances counted, \
                    `items` what each planned item added, `months` the same by calendar month. \
                    A stored budget counts its whole month: its occurrences earlier in `as_of`'s \

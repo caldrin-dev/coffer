@@ -1183,17 +1183,27 @@ line's `payments` with `paid_by`, as a bill paid early is.
   bonus is still the pay, and dropping an occurrence only lowers the line. The account isn't compared,
   since the money is in the cash wherever it landed.
 - **Which goes with which.** Each deposit is one occurrence at most and each occurrence one deposit.
-  Pairs within 10% either way go first, then the larger deposits; among them the nearest by date, closest
-  first, then late before early (as R9c), then the closest amount, then the older occurrence. Two salaries
+  Pairs within 10% either way go first, then the larger deposits. The larger ones go by the smallest excess
+  over the amount planned, so a pay with a bonus isn't given to a small income nearer by date. Then the
+  nearest by date, closest first, then late before early (as R9c), then the closest amount, then the older
+  occurrence. Two salaries
   in a category are told apart this way, and weekly pay a few days late stays last week's.
 - **What is left in doubt is said, never guessed.** A smaller deposit, a pay in two parts, one filed
   elsewhere or not at all, one flagged or newer than the balance: the occurrence still counts, whole, and
   each one due within 7 days after `as_of` that nothing matched raises `income_due_soon`, in the projection
   and in a forecast that counts income. It is raised with no candidate in sight too, since a household that
-  types its balances has no deposit to find.
+  types its balances has no deposit to find. With an `as_of` after today, those 7 days end 7 days after
+  today: later pay isn't due to have come.
+- **Pay more than 7 days early.** It isn't matched, so it counts. The caution is also raised for an item's
+  first date past those 7 days when a deposit no occurrence used fits it (category, currency, 90%): for
+  recurring income one posted at most 14 days before the date (`RECURRING_DOUBT_DAYS`), for a one-off any
+  deposit read. Only dates the answer counts. Regular pay on time raises nothing by this, its deposit
+  being used.
 
 Free money and the buckets never count planned income, so none of this reaches them. Known limits: pay
-more than 7 days early is counted twice with no caution, as for a bill; and an unplanned deposit in the category,
+more than 7 days early is counted twice, with no caution until its last 7 days when its deposit is taken
+for another date (weekly pay 8 or more days early), when it is recurring and more than 14 days early, or
+when it is older than what is read (7 days before the first day of the month before `as_of`'s); and an unplanned deposit in the category,
 as large as the pay and nearer its date than any other, is taken for it, so the line reads low by one pay
 until the real one arrives. `payments` shows it, and filing it elsewhere corrects it.
 

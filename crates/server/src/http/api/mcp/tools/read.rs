@@ -328,10 +328,12 @@ pub(super) const ROWS: &[Row] = &[
                either way, and three months of days are long. Never report a `provisional` \
                answer without its cautions, nor a line for a currency whose `low_point` is \
                `null`: its `blockers` say why. Income matched to a deposit that came early isn't \
-               added again. `income_due_soon` names income no deposit was matched to: look in \
-               `list_transactions` for one under another category or none, in parts, or smaller. \
-               If it has already arrived, the line counts it twice and is too high by its amount \
-               from its date on. Go by each blocker's and \
+               added again: `get_forecast`'s `payments` say which deposit was taken as which \
+               income, so read them if the line looks low. `income_due_soon` names income no \
+               deposit was matched to: look in `list_transactions` for one more than 7 days \
+               before its date, under another category or none, in parts, or smaller. If it has \
+               already arrived, the line counts it twice and is too high by its amount from its \
+               date on. Go by each blocker's and \
                caution's `kind`, as for `get_forecast`.",
         input: as_operation,
         call: |mut call| {

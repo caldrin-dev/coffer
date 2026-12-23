@@ -772,10 +772,12 @@ pub enum Caution {
         currency: Currency,
         projected_cash: Money,
     },
-    /// Planned income due within 7 days after `as_of` that no deposit was matched to, so it still
-    /// counts, on `on`. If it has already arrived, the balance shows it and it counts twice,
-    /// `amount` too high from that day. Look for a deposit filed under another category or under
-    /// none, paid in parts, more than 10% below `amount`, marked as a possible duplicate, pending,
+    /// Planned income that no deposit was matched to, so it still counts, on `on`: due within 7
+    /// days after `as_of` (and after today), or later when a deposit matched to nothing may be it.
+    /// If it has already arrived, the balance shows it and it counts twice, `amount` too high from
+    /// that day. Look for a deposit posted more than 7 days before `on`, filed under another
+    /// category or under none, paid in parts, more than 10% below `amount`, marked as a possible
+    /// duplicate, pending,
     /// or newer than its account's balance. The cash projection raises it, and a forecast with
     /// `include_income`.
     IncomeDueSoon {

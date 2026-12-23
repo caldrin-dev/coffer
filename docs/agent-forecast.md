@@ -596,8 +596,24 @@ duplicate, a deposit its provider took back, and one cancelled by the same amoun
 taken. Whatever isn't matched still counts in full, and `income_due_soon` names it. A hypothetical income
 is never matched.
 
-If a deposit was taken for a pay it isn't, file it under another category: income can't be settled. Pay
-more than 7 days early isn't recognised, and counts twice with no caution.
+A deposit more than 10% over is given to the income it is closest to in amount, then by date.
+
+If a deposit was taken for a pay it isn't, file it under another category: income can't be settled.
+
+Pay more than 7 days early isn't matched, so it still counts. `income_due_soon` says so when a deposit no
+date took is under the item's category, in its currency, at least 90% of the amount, and is either:
+
+- at most 14 days before the next date of a recurring income more than 7 days after `as_of`;
+- for a one-off, anywhere in the deposits read, however long before its date. Those go back to 7 days
+  before the first day of the month before `as_of`'s: one older than that is counted twice with no
+  caution until the week before the date.
+
+Only dates the answer counts are named. There is also no caution while the early deposit is taken for
+another date: weekly pay 8 or more days early can be read as the week before's, until the week before the
+date.
+
+With an `as_of` after today, the week ahead stops 7 days after today, since later pay isn't due to have
+come yet.
 
 ### Status, blockers and cautions
 
@@ -749,7 +765,7 @@ and the fields shown:
 | `uncategorized_spending` (`currency`, `count`, `total`) | Uncategorized spending this month might have reduced a budget or paid a bill. What a [transfer link](agent-usage.md#transfer-links) between counted accounts says moved isn't in it. A leg linked anywhere else is, until it is filed. | Categorize it with the [review workflow](agent-usage.md#review-workflow), or link it if the money only moved between counted accounts. |
 | `possible_duplicates` (`count`) | Possible duplicates this month may inflate a category's spending, which could shrink a budget. One pays no bill until it is cleared. | Merge or dismiss them. |
 | `spending_newer_than_balance` (`currency`, `total`, `pending`) | Money went out that a balance may not show yet. | See below. |
-| `income_due_soon` (`item`, `name`, `on`, `amount`) | From the cash projection, and a forecast with `include_income` on: planned income due within 7 days after `as_of` that [no deposit was matched to](#income-that-already-arrived), so it still counts, on `on`. If it came some other way, it counts twice. | Look in `GET /transactions` for a deposit filed under another category or none, paid in parts, more than 10% below `amount`, marked as a possible duplicate, pending, or newer than its account's balance. Where balances are typed by hand, ask. If it is in the balance, say that the number is too high by `amount` from `on`, and that the low point may be too; filing a whole deposit under the item's category fixes it. |
+| `income_due_soon` (`item`, `name`, `on`, `amount`) | From the cash projection, and a forecast with `include_income` on: planned income that [no deposit was matched to](#income-that-already-arrived), so it still counts, on `on`: each date within 7 days after `as_of` (with a later `as_of`, only up to 7 days after today), and a later one when a deposit no date took may be it. If it already came, it counts twice. | Look in `GET /transactions` for a deposit posted more than 7 days before `on`, or one filed under another category or none, paid in parts, more than 10% below `amount`, marked as a possible duplicate, pending, or newer than its account's balance. Where balances are typed by hand, ask. If it is in the balance, say that the number is too high by `amount` from `on`, and that the low point may be too; filing a whole deposit under the item's category fixes it. |
 | `cash_dips_below_emergency_fund` (`month`, `currency`, `projected_cash`) | With `include_income` on, the first month whose cash at its end is below that currency's emergency fund. A later inflow cannot pay an earlier bill. | Report the month. The surplus nets all the income against all the outflows, and is optimistic. |
 
 For example, the two cautions the household below ends up with once a fuel
@@ -1097,7 +1113,7 @@ low point         = the earliest day of the lowest projected cash
 - **Income that already arrived isn't added again**, up to 7 days early: see
   [Income that already arrived](#income-that-already-arrived). The forecast's `payments` say which
   deposit it was. The caution `income_due_soon` names each planned income due within 7 days after
-  today that no deposit was matched to, and makes the answer `provisional`: check whether it has
+  today that no deposit was matched to, and a later one an unused earlier deposit may be, and makes the answer `provisional`: check whether it has
   arrived before you report the line.
 - A bill paid (matched by a transaction, up to 7 days early), or settled for its month, needs
   nothing. An item changed from next month takes each month's own amount.

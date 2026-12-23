@@ -46,11 +46,13 @@ pub struct ProjectionQuery {
                    account that doesn't count as cash, or in a currency held only on a card. So \
                    `projected` is the cash nothing has claimed: negative when it falls short.\n\n\
                    Income that already arrived, matched to a deposit up to 7 days early, is in the \
-                   balance and isn't added again: the forecast lists it in the item's `payments`. \
-                   The caution `income_due_soon` names each planned income due within 7 days after \
-                   today that no deposit was matched to. It is still added on its date, so if it \
-                   came some other way the line reads too high by its amount from then on: check \
-                   whether it has already arrived.\n\n\
+                   balance and isn't added again: the `payments` of the forecast's items \
+                   (`getForecast`) say what was taken as arrived, and by which deposit. The \
+                   caution `income_due_soon` names each planned income due within 7 days after \
+                   today that no deposit was matched to, and a later one when an earlier deposit \
+                   matched to nothing may be it. It is still added on its date, so if it has come \
+                   the line reads too high by its amount from then on: check whether it has \
+                   already arrived.\n\n\
                    `low_point` is the earliest day of the lowest `projected`. Its `causes` are \
                    what took the line down to it since its last peak, largest first and at most \
                    3: the planned outflows due since, each with its date (`on`), and what each \
