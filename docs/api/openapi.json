@@ -14082,7 +14082,7 @@
           },
           "spent": {
             "$ref": "#/components/schemas/Money",
-            "description": "What those months spent on them, while a budget was running: each month's `actual`\nless the payments posted in it that paid a bill or a one-off, as the forecast matches\nthem, whatever the bill planned. A bill nothing paid, or a settled one, takes nothing.\nRefunds lower it."
+            "description": "What those months spent on them, while a budget was running: each month's `actual`\nless the payments posted in it that paid a bill or a one-off, whichever month's and\nwhatever it planned. A finished month's payments each go to the nearest bill they fit,\ntoday's month's as the forecast matches them. A bill settled as `paid` that no payment\nfits takes up to its amount from its own month; one nothing paid, or skipped, takes\nnothing. Refunds lower it."
           }
         }
       },

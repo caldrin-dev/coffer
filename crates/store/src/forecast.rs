@@ -339,7 +339,7 @@ const NEWER_SPENDING: &str = concat!(
     ") FILTER (WHERE t.pending = 1), 0) AS pending_minor \
      FROM transactions t JOIN accounts a ON a.id = t.account_id LEFT JOIN ",
     latest_balance!(),
-    " WHERE t.amount_minor < 0 AND t.posted_on <= ?1 \
+    " WHERE t.amount_minor < 0 AND t.posted_on <= ?2 \
        AND NOT (t.pending = 1 AND t.flag_source_removed = 1) \
        AND (t.pending = 1 OR t.posted_on > COALESCE(b.on_date, '')) \
        AND a.include_in_forecast = 1 AND ",
@@ -427,6 +427,24 @@ async fn transaction_spending(
         .map_err(StoreError::from_sqlx)?
         .iter()
         .map(spent_transaction_from_row)
+        .collect()
+}
+
+/// [`NEWER_SPENDING`] posted by the day `through`, which the latest balances by the day
+/// `balances_by` don't show.
+async fn spending_not_shown(
+    conn: &mut SqliteConnection,
+    balances_by: Date,
+    through: Date,
+) -> Result<Vec<NewerSpendingRow>, StoreError> {
+    sqlx::query(NEWER_SPENDING)
+        .bind(balances_by.to_string())
+        .bind(through.to_string())
+        .fetch_all(conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(newer_spending_from_row)
         .collect()
 }
 
@@ -581,14 +599,7 @@ async fn read_forecast(
     let (loose_ends, last_month_loose_ends) =
         loose_ends(conn, &day, &month_start, &looked_at_from).await?;
     let earliest_transaction = earliest_transaction(conn, &day).await?;
-    let newer_spending = sqlx::query(NEWER_SPENDING)
-        .bind(&day)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(StoreError::from_sqlx)?
-        .iter()
-        .map(newer_spending_from_row)
-        .collect::<Result<_, _>>()?;
+    let newer_spending = spending_not_shown(conn, as_of, as_of).await?;
     let rule_filed_transfers = rule_filed_transfers::read(conn, &day, &month_start).await?;
     let links_with_leg_removed = links_with_leg_removed(conn, &day, &looked_at_from).await?;
     let (cross_currency_links, rates) =

@@ -83,7 +83,11 @@ impl Store {
     ) -> Result<BucketsData, StoreError> {
         // One read transaction: a sync committing midway can't make the parts disagree.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let forecast = read_forecast(&mut tx, as_of, as_of).await?;
+        let mut forecast = read_forecast(&mut tx, as_of, as_of).await?;
+        if as_of != today {
+            // A closed month counts what a later balance shows, so only the rest is missing.
+            forecast.newer_spending = super::spending_not_shown(&mut tx, today, as_of).await?;
+        }
         let mut data = BucketsData {
             forecast,
             today: None,

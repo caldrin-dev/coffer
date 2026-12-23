@@ -21,6 +21,7 @@ use crate::plan::{
 };
 
 mod agreement;
+mod closed_months;
 mod shared_category;
 
 const TODAY: Date = date(2026, 11, 10);

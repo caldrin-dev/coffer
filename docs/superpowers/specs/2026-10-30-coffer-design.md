@@ -882,11 +882,9 @@ balance dates decide what a forecast may trust, not what happened.
 Unlike the forecast, which carries no leftovers over, the report shows a rollover per
 category and currency with a budget (R9): what was budgeted over the reported months up
 to today's, less what they spent on it: each month's `actual` less what the bills and one-offs
-take of it, exactly what the forecast on the month's last day, or today, takes off the category's pool
-(R9, R9a, R9b), but among every payment `actual` counts. A payment comes out of the month it was posted
-in, once. A bill settled as `paid` that nothing fits can come off the pool in three forecasts, a month
-apart; over several reported months it takes its amount once, earliest first, only from months with a
-budget running, and when a later month holds its payment, what it took is given back. A net refund adds to what
+take of it. A finished month's is in the record of closed months (R9c), today's is what the forecast
+takes off the category's pool (R9, R9a, R9b), among every payment `actual` counts. A payment comes out
+of the month it was posted in, once. A net refund adds to what
 is left. Items share a category's pool, so it isn't per item. A bill has none.
 A month's spending counts only while a budget in that category and currency is running,
 from the month of its first occurrence through the month of its end date, so a
@@ -1012,6 +1010,41 @@ for a rent lands on a newer furniture charge of 1,600, with no caution, and the 
 the surplus reads high. And for a bill of last month settled as `paid` with nothing that fits, unmatched
 rows from the 7 days before the look-back count as covering it, so that less of it comes off this
 month's pool and what a budget still needs can read too low.
+
+**R9c. One record of closed months.** A forecast matches payments for today (R9b): oldest bill first,
+since holding too much is the safe direction. Read once per finished month, that rule let two months
+claim one payment, and a later payment or refund change a month that was over. So past months' buckets,
+the earlier months of a budget that repeats less often than monthly, and plan versus actual's rollovers
+read one record, matched once per request:
+
+- A payment pays one occurrence at most. Among those it fits (R9b's category, currency and amount), the
+  nearest by date, closest pairs first, the older on a tie. It may be posted from 7 days before the
+  occurrence to the end of the month after it. An occurrence settled as `paid` takes part, a skipped one
+  doesn't.
+- Months are settled oldest first, each from what was posted by the end of the month after it, so nothing
+  posted later changes it. Settling a month also says which of its last week's payments were early for
+  the next month's bills. A payment that fits a bill of the first week two months on pays none of the
+  month being settled: when that month comes, the forecast may give it to that bill.
+- A payment comes off the budgets of the month it was posted in. A month's spending is the sum of the
+  same rows, seen as far as today's balances show them, so nothing is taken that wasn't counted, and a
+  purchase a later balance shows raises no `spending_newer_than_balance`.
+- An occurrence settled as `paid` with no payment claims its amount from its own month, down to 0.
+- A payment that can't be told from budget spending stays on the budget whole, and the bill is unclear.
+- A refund undoes a charge of its own month only; any other lowers the month it was posted in. The
+  rollover differs: it nets its reported months as `actual` does, so a refund in any of them counts.
+- Today's month stays the forecast's. One of its payments pays last month's bill in the record only if
+  the forecast took it for a bill too, so none comes off two budgets, and none off neither.
+
+Matching starts four months before the first one asked for. What one month hands to the next is which
+payments it used, and that fades: starting two months before, a chain of like bills could still show, and
+from four, none did over 60,000 random households. It is measured, not proven.
+
+Accepted limits. The forecast may give this month's payment to last month's missed bill while the record
+calls that bill missed: the total owed is the same. While a month runs it is the careful reading, and can
+give some back when it closes: a bill of 100 settled for October, which spent 60, takes 40 from November
+until 1 December. After a refund the forecast may charge part of a settled bill again: 100 spent, 60 back,
+40 claimed by October and up to 100 by November's forecast. A payment after the month that follows its
+bill is budget spending.
 
 **R9a. Settling a month.** A bill can be paid with no transaction to categorize, such as a
 transfer or from an account coffer doesn't track, and the safe default of R9 would then

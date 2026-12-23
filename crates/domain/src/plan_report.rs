@@ -314,9 +314,11 @@ pub struct RolloverRow {
     /// The occurrences of the category's budgets in those months.
     pub budgeted: Money,
     /// What those months spent on them, while a budget was running: each month's `actual`
-    /// less the payments posted in it that paid a bill or a one-off, as the forecast matches
-    /// them, whatever the bill planned. A bill nothing paid, or a settled one, takes nothing.
-    /// Refunds lower it.
+    /// less the payments posted in it that paid a bill or a one-off, whichever month's and
+    /// whatever it planned. A finished month's payments each go to the nearest bill they fit,
+    /// today's month's as the forecast matches them. A bill settled as `paid` that no payment
+    /// fits takes up to its amount from its own month; one nothing paid, or skipped, takes
+    /// nothing. Refunds lower it.
     pub spent: Money,
     /// `budgeted` minus `spent`: positive for what was left unspent, negative for
     /// overspent.

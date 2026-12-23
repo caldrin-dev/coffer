@@ -31,9 +31,11 @@ use this_month::ThisMonth;
 mod pairing;
 mod this_month;
 
-/// How many months before the first one asked for are matched too. A payment of that month may be
-/// for a bill of the month before, which one of the month before that may be nearer.
-const MONTHS_BEFORE: i8 = 2;
+/// How many months before the first one asked for are matched too. A payment of that month may have
+/// paid a bill of the month before, which depends on what paid the bills of the one before that,
+/// and so on: each step back needs another bill of a like amount that a payment was between, so
+/// this many are enough for a month to read the same whichever months are read with it.
+const MONTHS_BEFORE: i8 = 4;
 
 /// Which charges a refund can undo, so that they pay no bill. Any other refund only lowers what
 /// the month it was posted in spent.
@@ -120,7 +122,8 @@ pub struct MonthsRecord {
     pub(super) items: Vec<ItemInput>,
     /// By date. [`Seen`] and `refunds_alone` hold positions in it.
     pub(super) rows: Vec<SpentTransaction>,
-    seen: BTreeMap<OccurrenceId, Seen>,
+    /// What paid each occurrence.
+    pub(super) seen: BTreeMap<OccurrenceId, Seen>,
     pools: BTreeMap<(CalendarMonth, PoolKey), Pool>,
     /// The refunds that undid no charge.
     refunds_alone: Vec<usize>,
@@ -164,16 +167,21 @@ pub fn record_months(input: MonthsInput) -> Result<MonthsRecord, ForecastError> 
     });
 
     let first = CalendarMonth::of(first_matched(from)).map_err(|_| ForecastError::OutOfRange)?;
-    // The month after may hold what a payment of the last week of `through` paid.
     let mut closed = Vec::new();
     let mut month = first;
-    while month <= through.next() && month < current {
+    while month <= through && month < current {
         closed.push(month);
         month = month.next();
     }
     let last_day = months_read(from, through, today).1;
     let bills = pairing::bills_between(&items, first.first_day(), last_day);
-    let paired = pairing::pair(&items, &bills, &rows, &left, &closed, this_month.as_ref());
+    let candidates = pairing::Candidates {
+        items: &items,
+        bills: &bills,
+        rows: &rows,
+        left: &left,
+    };
+    let paired = pairing::pair(candidates, &closed, this_month.as_ref());
 
     let paid = |at: usize, row: &SpentTransaction| {
         let by_forecast = this_month

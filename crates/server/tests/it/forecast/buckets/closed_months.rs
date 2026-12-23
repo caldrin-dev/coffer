@@ -101,6 +101,47 @@ impl Household {
     }
 }
 
+/// Groceries of 30 October, after the month's last balance: once November's balance shows them they
+/// are counted, and nothing is in doubt. Until one does, they aren't, and the month says so.
+#[tokio::test]
+async fn a_month_a_later_balance_completes_is_firm() {
+    for (balances, spent, status, cautions) in [
+        (&["2026-10-28", "2026-11-09"][..], 25_000, "firm", &[][..]),
+        (
+            &["2026-10-28"],
+            0,
+            "provisional",
+            &["spending_newer_than_balance"],
+        ),
+    ] {
+        let home = Household::on("2026-11-10", balances).await;
+        home.budget("Groceries", 40_000, &monthly("2026-10-01"))
+            .await;
+        home.spend(&[("2026-10-30", 25_000)]).await;
+
+        let october = home.month("2026-10").await;
+
+        assert_eq!(figures(&october, "Groceries")[1], spent, "{status}");
+        assert_eq!(caution_kinds(&october), cautions, "{status}");
+        assert_eq!(october["status"], status);
+    }
+}
+
+/// A provider dates the rent of the 15th on the 12th, two days from now. The report counts it in
+/// November, so it pays its bill there too, and the budget has only the groceries.
+#[tokio::test]
+async fn a_payment_dated_later_this_month_is_on_no_rollover() {
+    let home = Household::on("2026-11-10", &["2026-11-09"]).await;
+    home.budget("Upkeep", 40_000, &monthly("2026-11-01")).await;
+    home.bill("Rent", 100_000, &monthly("2026-11-15")).await;
+    home.spend(&[("2026-11-05", 25_000), ("2026-11-12", 100_000)])
+        .await;
+
+    let spent = home.rollover_spent("from=2026-11&months=1").await;
+
+    assert_eq!(spent["minor_units"], 25_000);
+}
+
 /// October's last balance is of the 28th, and November's shows the rent of the 30th: the rent pays
 /// its bill and leaves the 250.00 of groceries on the budget.
 #[tokio::test]
