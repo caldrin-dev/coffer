@@ -35,6 +35,7 @@ mod sources;
 mod spending;
 mod spending_sql;
 mod sync_runs;
+mod thresholds;
 mod token_grants;
 mod transactions;
 mod transfer_links;
