@@ -83,15 +83,14 @@ pub(super) async fn open(
     if let Some(refusal) = standing.refusal(path) {
         return Err(refusal);
     }
-    let key = match found {
-        Some(key) => key,
+    let key = if let Some(key) = found {
+        key
+    } else {
         // On disk before the database remembers it: the other way round, a crash between the
         // two would lock the household out.
-        None => {
-            let key = ServerKey::generate()?;
-            key.write_new(path)?;
-            key
-        }
+        let key = ServerKey::generate()?;
+        key.write_new(path)?;
+        key
     };
     if matches!(standing, Standing::Unclaimed) {
         tx.record_server_key_check(key.check_value(), now).await?;

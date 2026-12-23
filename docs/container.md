@@ -180,3 +180,12 @@ docker run --rm -v coffer-data:/data alpine rm /data/backup-2026-01-31.db
 
 A backup contains credential public keys, token hashes and all financial
 data, and not the server key; see [configuration.md](configuration.md#backups).
+Without the key it goes with, the restored database is refused and the container
+exits. If that key is lost for good, `docker exec` has nothing to run in: use a
+throwaway container with the same volume and variables, first without the flag to
+read what stops working (see
+[configuration.md](configuration.md#a-missing-or-wrong-server-key)):
+
+```sh
+docker run --rm -v coffer-data:/data -e COFFER_PUBLIC_URL=<url> <image> replace-server-key
+```

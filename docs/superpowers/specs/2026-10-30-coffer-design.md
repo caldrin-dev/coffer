@@ -705,6 +705,14 @@ it was sealed with. Losing the server key
 means reconnecting every provider. A connection's credentials can be replaced
 (reconnect) without losing its bindings.
 
+The database remembers which server key it goes with (`server_key_check`, migration 0045), as a
+value derived one way from the key under a context of its own. A command that uses the key refuses
+a missing or another one and makes a key only for a database that never used one. `coffer
+replace-server-key --old-key-is-lost` goes on without a lost key: it ends sessions, agent tokens
+and links, erases what the new key can't open and marks those connections `reauth_required`. A
+credential whose provider bills until removed stays sealed, so its connection can only be
+forgotten (threat model, Plaid).
+
 ### 8.4 Matching v2
 
 The description key is the uppercase ASCII letters of the description, every

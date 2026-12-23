@@ -60,6 +60,18 @@
   appear in logs, errors, the audit log or responses. A stolen database or
   backup does not reveal them without the server key; losing the server key
   means reconnecting every provider.
+- **A missing or wrong server key is refused, never replaced in silence.** The database
+  keeps a check value of its key: BLAKE3 `derive_key` under a context of its own (`coffer
+  2026-12 server key check`). It tells nothing of the key or of the other keys derived from
+  it, and guessing the key from it means guessing 256 random bits, as the token hashes beside
+  it already allow. It is never logged, shown or audited. `coffer replace-server-key`, for the
+  host operator only, goes on without a lost key: in one audited transaction
+  (`server_key.replace`, and `connection.key_lost` for each connection) it ends every session,
+  agent token and unused link and erases the sealed credentials the new key can't open. A
+  Plaid token stays sealed, so that removal stays refused and a member has to forget the
+  connection as described below, told that its billing goes on. Idempotency keys stay for
+  their day: a retry is refused rather than done twice. Accepted risk: a server still running
+  with the old key in memory would go on using it, so the operator stops it first.
 - **Provider URLs cannot point coffer inward.** A SimpleFin setup token is
   the base64 of a claim URL that a member pastes; the claim URL and the
   access URL it returns must be `https` to a host in
