@@ -9,7 +9,7 @@ use coffer_store::{AuditFilter, PageRequest, SettlementRecord};
 use serde_json::{Value, json};
 
 use super::settled::holding;
-use super::{ITEMS, World, monthly, noon, outflow, usd, with};
+use super::{ITEMS, World, monthly, noon, one_off_on, outflow, usd, with};
 
 impl World {
     /// Patches `item`, which must succeed; returns the item.
@@ -152,6 +152,42 @@ async fn a_bill_that_becomes_a_budget_next_month_keeps_what_was_settled_until_th
             .any(|(field, _)| field == "settlements"),
         "the audit entry says what went"
     );
+}
+
+/// Nobody settled what a one-off brings in, only what it cost. It has no spending kind either way.
+#[tokio::test]
+async fn a_one_off_that_becomes_income_ends_its_settlement() {
+    let (world, _) = holding().await;
+    let home = world.expense("Home").await;
+    let refunds = world.category("Refunds", "income").await;
+    let item = world
+        .item(&outflow("Deposit", 50_000, home, &one_off_on("2026-12-10")))
+        .await;
+    assert_eq!(world.marked_paid(&item, "2026-12").await, StatusCode::OK);
+
+    let becomes = json!({"direction": "inflow", "category": refunds});
+    let answer = world.edited(&item, &becomes).await;
+
+    assert_eq!(answer["settlements"], json!([]));
+}
+
+/// A new schedule says nothing of a month already over.
+#[tokio::test]
+async fn a_new_schedule_keeps_what_was_settled_before_this_month() {
+    let (world, _) = holding().await;
+    let home = world.expense("Home").await;
+    let item = world
+        .item(&outflow("Rent", 50_000, home, &monthly("2026-09-20")))
+        .await;
+    for month in ["2026-10", "2026-11", "2026-12"] {
+        assert_eq!(world.marked_paid(&item, month).await, StatusCode::OK);
+    }
+
+    let answer = world
+        .edited(&item, &json!({"schedule": monthly("2026-09-25")}))
+        .await;
+
+    assert_eq!(settled_months(&answer), ["2026-10"]);
 }
 
 /// An amount pending from next month is what its settlement was made on: another edit of this month

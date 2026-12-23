@@ -2,10 +2,13 @@
 //! B10): the forecast can't tell a contribution from the payment it funded, so it says so,
 //! and only charges that count are sides.
 
+use axum::http::Method;
 use coffer_domain::ids::{AccountId, CategoryId};
 use serde_json::{Value, json};
 
-use super::super::{AS_OF, BALANCE_ON, World, caution, goal_schedule, kinds, outflow, usd, world};
+use super::super::{
+    AS_OF, BALANCE_ON, ITEMS, World, caution, goal_schedule, kinds, line, outflow, usd, world,
+};
 use super::totals;
 
 /// A Checking with no balance yet, an emergency fund of 0, and a goal of 1,000.00 due in the window:
@@ -53,6 +56,32 @@ async fn a_goal_linked_on_both_sides_says_so() {
         caution(&forecast, "goal_linked_both_sides")["goal"],
         json!({"kind": "planned_item", "id": goal})
     );
+}
+
+/// Planned in dollars in October and in yen from November. October's dollars are linked on both
+/// sides, but they lower no need in yen, so nothing was counted twice.
+#[tokio::test]
+async fn a_goal_linked_on_both_sides_in_another_currency_than_its_own_raises_nothing() {
+    let (world, checking, category, goal) = saving_for_a_goal().await;
+    let fund = world.college_fund().await;
+    let uri = format!("{ITEMS}/{}", goal.as_str().unwrap());
+    let in_yen = json!({"amount": {"minor_units": 100_000, "currency": "JPY"}});
+    world.admin_send(Method::PATCH, &uri, &in_yen).await;
+    for side in [checking, fund] {
+        world
+            .spend_linked(side, "2026-10-20", 50_000, category, &goal)
+            .await;
+    }
+    world.balance(checking, BALANCE_ON, 250_000).await;
+
+    let forecast = world.forecast().await;
+
+    let own = &line(&forecast, "First year")["goal"];
+    assert!(
+        own["other_currencies"] == json!([usd(100_000)]),
+        "both sides are linked"
+    );
+    assert!(!kinds(&forecast, "cautions").contains(&"goal_linked_both_sides".to_owned()));
 }
 
 /// The contribution alone: 2,500.00 less the 500.00 the goal still needs.
