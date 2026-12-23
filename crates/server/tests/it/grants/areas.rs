@@ -163,24 +163,32 @@ async fn a_hidden_account_is_missing_whatever_the_scope_and_areas() {
         let (_, token) = world.token_for(scope, vec![on(seen, level)], areas).await;
         let rule = json!({"match_kind": "contains", "pattern": "x", "account": hidden,
                           "category": category});
-        for (method, uri, body) in [
+        for (change, method, uri, body) in [
             (
+                "edit a transaction",
                 Method::PATCH,
                 format!("transactions/{transaction}"),
                 Some(json!({"notes": "x"})),
             ),
-            (Method::DELETE, format!("transactions/{transaction}"), None),
             (
+                "delete a transaction",
+                Method::DELETE,
+                format!("transactions/{transaction}"),
+                None,
+            ),
+            (
+                "record a balance",
                 Method::PUT,
                 format!("accounts/{hidden}/balances/2026-10-01"),
                 Some(json!({"minor_units": 1})),
             ),
             (
+                "edit an account",
                 Method::PATCH,
                 format!("accounts/{hidden}"),
                 Some(json!({"name": "x"})),
             ),
-            (Method::POST, "rules".to_owned(), Some(rule)),
+            ("add a rule", Method::POST, "rules".to_owned(), Some(rule)),
         ] {
             let (status, body) = world
                 .call(method, &format!("/api/v1/{uri}"), &token, body)
@@ -188,7 +196,7 @@ async fn a_hidden_account_is_missing_whatever_the_scope_and_areas() {
             assert_eq!(
                 status,
                 StatusCode::NOT_FOUND,
-                "{uri} {scope:?} {areas:?} {body}"
+                "{change} {scope:?} {areas:?} {body}"
             );
         }
     }
