@@ -725,15 +725,27 @@ purchases, by dismissing the question or by un-merging them, are stored as a pai
 order (`transactions_kept_apart`), in the transaction of that change and its audit entry. No
 sync flags the pair again, for a new amount (M1, M2) or under M7; a new transaction is in no
 pair yet, so a question about it is a new one.
+- **An answer stands while what it rested on stands.** Two records of one provider may be the whole
+  reason two transactions were two purchases. When a transaction loses a record because its provider
+  voided or withdrew it, and has none of that connection left once the fetch is applied, its answers
+  lapse (`lapsed`, audited as `kept_apart_from` unset), and M7 looks at it again in that same apply.
+  The pair may be asked about once more: an extra question beats a silent second transaction. A second
+  answer stands in its turn. A lapse only allows a question and never merges. A hold replaced by its
+  posted form, an id change placed back on the transaction and a removed connection are no loss.
 - Under M7, a transaction told apart from any other is a purchase only some providers report,
   and each day's new purchase of its amount looks like it until the others report that too. So
   a question with such a transaction on either side waits until, for each of the two, a
-  connection of the other has a record of the account more than a day later, was removed or no
-  longer feeds the account. Every apply looks again at the pairs of the last 94 days, so what waited is
-  asked at a later fetch even if nothing of its amount changes.
-- A new record doesn't join (M3 to M5) a transaction told apart from one that has just lost its
-  own record of the connection, or has none left, before that one has one again: it is more
-  likely that one's, under a new id, and joining would merge the two again.
+  connection of the other has a record of the account more than a day later or was removed. What
+  waited is asked when that connection goes on, whatever it then reports and however long it was
+  silent, or in the removal itself. An apply looks again at the answered transactions from 99 days
+  before its connection's latest record until then: about three months for a connection that is up to
+  date, and once as much more as it was silent for one that comes back.
+- A new record doesn't join (M3 to M5) a transaction told apart, by an answer that stands or lapsed,
+  from one that has lost its own record of the connection, or has none left, if it could be that one's
+  under a new id: within 4 days, and of its amount or posted from its hold. Joining would merge the two
+  again. What this fetch lost may come back in other words; one gone since an earlier fetch takes only
+  a record in its words. Any other record is placed as if nothing had been answered. A record in the
+  words of a withdrawn transaction someone wrote on joins that one, and is then asked about.
 - A dismissed pair can still be merged by hand, which forgets it. The merged-away
   transaction's other pairs become the target's: what it isn't, the target isn't. Where the target has a
   question or an answer of its own about a transaction, that one stands. An un-merge gives
@@ -765,7 +777,7 @@ one of them are not flagged: that provider lists two purchases.
 While one provider is ahead of another, a repeated purchase may be flagged under M7 until
 the other reports it too. After an answer, a second transaction can go unasked for as long as
 a purchase of that amount is made every day and the provider that has one more never reports first two days
-running, or while the other provider is stalled. A provider that dates purchases two days or more after
+running, or while the other provider is silent, until it is back or removed. A provider that dates purchases two days or more after
 the other can still have a new question each day. A transaction deleted because its provider dropped it
 takes its answers along, so if the purchase comes back in a later fetch it is matched anew. When a named hold and its
 posted form fail together and are applied one by one, the posted one goes first, so the hold
