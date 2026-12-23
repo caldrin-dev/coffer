@@ -40,12 +40,30 @@ pub struct BucketsQuery {
 
 /// The month asked for, and today.
 #[derive(Clone, Copy)]
-struct Asked {
+pub(super) struct Asked {
     today: Date,
     this_month: CalendarMonth,
     month: CalendarMonth,
     /// Today, or a past month's last day.
     as_of: Date,
+}
+
+impl Asked {
+    /// The month of `today`, at `today`.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::Invalid`] for a day out of the plan's years.
+    pub(super) fn this_month(today: Date) -> Result<Self, LedgerError> {
+        validate_as_of(today).map_err(plan_items::invalid)?;
+        let month = CalendarMonth::of(today).map_err(|_| LedgerError::Internal(NO_MONTH))?;
+        Ok(Self {
+            today,
+            this_month: month,
+            month,
+            as_of: today,
+        })
+    }
 }
 
 impl Ledger {
@@ -101,14 +119,7 @@ pub(super) async fn this_months_buckets(
     tx: &mut StoreTx,
     today: Date,
 ) -> Result<Buckets, LedgerError> {
-    validate_as_of(today).map_err(plan_items::invalid)?;
-    let month = CalendarMonth::of(today).map_err(|_| LedgerError::Internal(NO_MONTH))?;
-    let asked = Asked {
-        today,
-        this_month: month,
-        month,
-        as_of: today,
-    };
+    let asked = Asked::this_month(today)?;
     let data = tx
         .buckets_data(today, today, |data| months_to_read(data, asked))
         .await;
@@ -116,7 +127,7 @@ pub(super) async fn this_months_buckets(
 }
 
 /// What the record of closed months needs beside the forecast's data, if anything.
-fn months_to_read(data: &ForecastData, asked: Asked) -> Option<MonthsToRead> {
+pub(super) fn months_to_read(data: &ForecastData, asked: Asked) -> Option<MonthsToRead> {
     let from = first_month(data, asked)?;
     Some(MonthsToRead {
         days: months_read(from, asked.month, asked.today),
@@ -126,16 +137,28 @@ fn months_to_read(data: &ForecastData, asked: Asked) -> Option<MonthsToRead> {
 }
 
 fn answered(asked: Asked, data: Result<BucketsData, StoreError>) -> Result<Buckets, LedgerError> {
-    let data = data.map_err(|err| match err {
+    let data = data.map_err(unread)?;
+    gather(asked, data)
+        .and_then(|input| compute_buckets(&input))
+        .map_err(refused)
+}
+
+/// Why the store read no buckets.
+pub(super) fn unread(err: StoreError) -> LedgerError {
+    match err {
         StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
         other => other.into(),
-    })?;
-    answer(asked, data).map_err(|err| match err {
+    }
+}
+
+/// Why there are no buckets to answer.
+pub(super) fn refused(err: ForecastError) -> LedgerError {
+    match err {
         ForecastError::OutOfRange => LedgerError::Invalid(TOO_LARGE),
         // `IncompleteInput`, a mistake in what is gathered here and never the caller's, and
         // whatever else `ForecastError`, which is non-exhaustive, comes to hold.
         _ => LedgerError::Internal(INCOMPLETE),
-    })
+    }
 }
 
 /// The first month the record needs: where the first period of a budget that repeats less often
@@ -165,7 +188,8 @@ fn read_at(today: Date, as_of: Date, mut data: ForecastData) -> ForecastInput {
     input(today, as_of, settings, funds, data, Vec::new())
 }
 
-fn answer(asked: Asked, data: BucketsData) -> Result<Buckets, ForecastError> {
+/// `data` as the calculation reads it, with free money already computed for this month.
+pub(super) fn gather(asked: Asked, data: BucketsData) -> Result<BucketsInput, ForecastError> {
     let Asked {
         today,
         month,
@@ -207,7 +231,7 @@ fn answer(asked: Asked, data: BucketsData) -> Result<Buckets, ForecastError> {
         ..forecast
     };
     let free_money = current.then(|| compute_free_money(&forecast)).transpose()?;
-    compute_buckets(&BucketsInput {
+    Ok(BucketsInput {
         forecast,
         month,
         months,

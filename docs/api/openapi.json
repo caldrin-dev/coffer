@@ -4519,6 +4519,222 @@
         ]
       }
     },
+    "/api/v1/household/thresholds": {
+      "get": {
+        "tags": [
+          "household"
+        ],
+        "summary": "The thresholds of every currency.",
+        "description": "The thresholds in force, one row per currency, sorted by currency: every currency `getFreeMoney` has a row for, and every other one with a threshold set. `auto_cover` is the most an overspend may be for free money to absorb it without asking, `is_default` while nobody set it: then it is 100 of the currency's major units, such as 100.00 USD or 100 JPY. `setCurrencyThresholds` changes them.\n\nTotals too large to represent are 422, as in `getFreeMoney`.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since which currencies are in use is a figure of the whole household. The refusal is the same whatever exists.",
+        "operationId": "listThresholds",
+        "responses": {
+          "200": {
+            "description": "Every currency's thresholds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThresholdList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/household/thresholds/{currency}": {
+      "put": {
+        "tags": [
+          "household"
+        ],
+        "summary": "Changes one currency's thresholds.",
+        "description": "Changes this currency's thresholds and answers those then in force. A field left out stays as it is, and `null` puts its default back. `auto_cover` is the most an overspend may be, in the currency's minor units, for free money to absorb it without asking: 0 to 10^15, where 0 always asks. A currency the household doesn't use yet may have one. Audited as `household.thresholds.set` with the old and new amount, `null` for the default; what changes nothing writes nothing. A threshold out of range is 422; an unknown code, or a code not written as three capital letters, is 400.\n\nNeeds `admin`; a token with account grants also needs `all` at `transactions`, since the answer holds what was set before. The refusal is the same whatever is set.",
+        "operationId": "setCurrencyThresholds",
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "path",
+            "description": "The currency, an ISO 4217 code.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThresholdsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The currency's thresholds as they now are.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThresholdsInForce"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "tags": [
@@ -4631,6 +4847,103 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MemberList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/needs-a-look": {
+      "get": {
+        "tags": [
+          "forecast"
+        ],
+        "summary": "What needs a look this month.",
+        "description": "What needs the household's attention this month, as of today. Nothing is stored or changed by reading it: an entry is gone from the next answer once what it speaks of is over. `entries` holds, in this order:\n\n- `needs_a_source`: a bucket is over its plan by `over`, less what covers took, and free money absorbs only `free_money_covers` of it, the smallest overspends first. `rest` is to be found elsewhere, and `sources` says where: each can be sent to `createCover` as it is, with `takes` as the amount and, when `needs_confirmation`, `confirmed: true` once a person said yes. **Two entries can offer the same money, so read the list again after each cover.** `free_money_covers` is `null` when free money has no number in this currency. `sources` can be empty: a person can then take back a cover this item gave (`listCovers`, `deleteCover`; this month only), which gives it that money back and leaves as much uncovered in the bucket it covered, or leave the overspend. Taking back 50 to clear an overspend of 8 leaves 50 to cover elsewhere.\n- `covered_from_free_money`: an overspend free money absorbed whole, above the currency's `auto_cover` threshold (`listThresholds`).\n- `cover_not_needed`: `unused` of a cover pays for nothing any more. Take it back (`deleteCover`) before the month ends.\n- `ahead_of_pace`: a budget with money left that runs out on `runs_out_on` if it goes on being spent as it was. Never before a quarter of the month has gone by.\n- `bill_differs`: a bill or a one-off paid at another amount than planned, more or less. One that cost more is an overspend too, listed apart.\n- `transactions_to_check`: how many transactions wait for a review, as `countReviewQueue` counts them.\n- `auto_covered`: an overspend at or below the threshold, which free money absorbed. It needs no action.\n\nOf a budget that repeats less often than monthly, only what this month added to its overspend is listed: what it was already over by when last month ended is left out, though `getBuckets` still shows it.\n\nA cover from the `emergency_fund` moves no money. On the next read the overspend it covered is listed for that much less, and leaves the list when covered whole. What the fund already answers for is not asked for again.\n\n`cover_limit_reached` says the month holds as many covers as it may, so a new one would be refused: every `sources` is empty until one is taken back (`deleteCover`).\n\nAn entry's or a source's `name` is its planned item's, as `getBuckets` gives it (of a `cover_not_needed`, that of `to`; the emergency fund has none). `status` is free money's: `provisional` or `unavailable` when something is missing or in doubt, and `blockers` and `cautions` say what.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "operationId": "getNeedsALook",
+        "responses": {
+          "200": {
+            "description": "What needs a look, with no entries when nothing does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NeedsALook"
                 }
               }
             }
@@ -11957,6 +12270,50 @@
           }
         }
       },
+      "CoverOption": {
+        "type": "object",
+        "description": "Where the rest of an overspend could come from. A cover of `takes` from it is one\n[`Buckets::check_cover`] accepts, once confirmed if it must be.\n\nAn overspent bill or one-off that lent more than it was given gets back first what it had left\nto pay or had saved, which lowers no overspend. So a bucket or a goal is offered to it only for\nwhat it lent and no longer had, and for none when it lent no more than that money. An overspent\nbill is a source itself while it has money left, and once it lent, its own overspend stays\nlisted with that money no longer asked for.\n\nFour sources it accepts aren't offered, since their money isn't there to take:\n\n- a budget for which free money holds nothing this month, as for one that repeats less often than\n  monthly outside the month of its occurrence;\n- a bucket with a `cover_not_needed` entry, which would give that part first, and it is free\n  already: undo that cover and read the list again;\n- a bill or a one-off that was covered this month for more than it lent, which would give that\n  part first and be over again;\n- an emergency fund that paid for none of the overspends, or that nobody can say did, or whose\n  part is covered from it already.",
+        "required": [
+          "from",
+          "name",
+          "available",
+          "takes",
+          "needs_confirmation",
+          "goal_catches_up_by"
+        ],
+        "properties": {
+          "available": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What a bucket has left, or less when free money holds less for it, so that what it gives\ncomes back; or what a goal has set aside. For the emergency fund, how much of this\nmonth's uncovered overspends already came out of it: covering from it says so and moves\nnothing."
+          },
+          "from": {
+            "$ref": "#/components/schemas/CoverSource"
+          },
+          "goal_catches_up_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "For a goal, its due date, by which it has evenly caught up whatever is taken. Null for\nanything else."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bucket's or the goal's name. Null for the emergency fund."
+          },
+          "needs_confirmation": {
+            "type": "boolean",
+            "description": "Whether a person must say yes first: a goal or the emergency fund."
+          },
+          "takes": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What to take from it: the rest of the overspend, or all it has. The overspend is listed for\nexactly that much less once it is taken."
+          }
+        }
+      },
       "CoverSource": {
         "oneOf": [
           {
@@ -14168,6 +14525,249 @@
           }
         }
       },
+      "LookEntry": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An overspend that free money doesn't absorb whole, so the emergency fund or a shortfall is\nnext.",
+            "required": [
+              "item",
+              "name",
+              "over",
+              "free_money_covers",
+              "rest",
+              "sources",
+              "kind"
+            ],
+            "properties": {
+              "free_money_covers": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Money",
+                    "description": "How much of `over` came out of free money. It goes to the smallest overspends first.\nNull when free money has no number in this currency, so nobody can say."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "item": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "needs_a_source"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "over": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "rest": {
+                "$ref": "#/components/schemas/Money",
+                "description": "`over` less `free_money_covers`: what to find elsewhere."
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CoverOption"
+                },
+                "description": "Who could cover it. Each entry offers all a source has, so two entries may offer the\nsame money: read the list again after a cover."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An overspend that free money absorbed, above the auto-cover threshold.",
+            "required": [
+              "item",
+              "name",
+              "over",
+              "kind"
+            ],
+            "properties": {
+              "item": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "covered_from_free_money"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "over": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`unused` of a cover isn't needed any more. It can only be undone this month.",
+            "required": [
+              "cover",
+              "to",
+              "name",
+              "unused",
+              "kind"
+            ],
+            "properties": {
+              "cover": {
+                "$ref": "#/components/schemas/CoverId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cover_not_needed"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "description": "The name of `to`."
+              },
+              "to": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "unused": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A budget with money left that runs out this month at its pace. Never before a quarter of the\nmonth has gone by.",
+            "required": [
+              "item",
+              "name",
+              "spent",
+              "planned",
+              "runs_out_on",
+              "kind"
+            ],
+            "properties": {
+              "item": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "ahead_of_pace"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "planned": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "runs_out_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The last day its money reaches, today or later."
+              },
+              "spent": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An occurrence of a bill or a one-off paid at another amount than planned. When it cost more,\nits bucket's overspend is listed too, and this says why.",
+            "required": [
+              "item",
+              "name",
+              "on",
+              "planned",
+              "paid",
+              "difference",
+              "kind"
+            ],
+            "properties": {
+              "difference": {
+                "$ref": "#/components/schemas/Money",
+                "description": "`paid` less `planned`: negative when it cost less."
+              },
+              "item": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "bill_differs"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "on": {
+                "type": "string",
+                "format": "date",
+                "description": "The day it was planned for."
+              },
+              "paid": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "planned": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Transactions waiting for a review.",
+            "required": [
+              "count",
+              "kind"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transactions_to_check"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An overspend at or below the auto-cover threshold, which free money absorbed.",
+            "required": [
+              "item",
+              "name",
+              "over",
+              "kind"
+            ],
+            "properties": {
+              "item": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "auto_covered"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "over": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          }
+        ],
+        "description": "One thing to look at.\n\nAn overspend is what its bucket is over by and no cover took, so each is in exactly one of\n`needs_a_source`, `covered_from_free_money` and `auto_covered`. Of a budget that repeats less\noften than monthly it is only what this month added, not what it was already over by. A `name` is\nits planned item's, as its bucket gives it."
+      },
       "LowPoint": {
         "type": "object",
         "description": "The lowest the line goes.",
@@ -14546,6 +15146,56 @@
           },
           "month": {
             "$ref": "#/components/schemas/CalendarMonth"
+          }
+        }
+      },
+      "NeedsALook": {
+        "type": "object",
+        "description": "What needs a look in the current month.",
+        "required": [
+          "month",
+          "as_of",
+          "status",
+          "blockers",
+          "cautions",
+          "cover_limit_reached",
+          "entries"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date"
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Blocker"
+            },
+            "description": "Free money's, as the month's buckets give them."
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Caution"
+            }
+          },
+          "cover_limit_reached": {
+            "type": "boolean",
+            "description": "Whether the month already holds all the covers it may, so that a new one would be refused:\nno `sources` are offered until one is taken back."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LookEntry"
+            },
+            "description": "By kind, in the order [`LookEntry`] lists them, then by tier, name and item."
+          },
+          "month": {
+            "$ref": "#/components/schemas/CalendarMonth"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ForecastStatus",
+            "description": "How far to trust the amounts: free money's own status. `blockers` and `cautions` say why."
           }
         }
       },
@@ -18084,6 +18734,72 @@
             "$ref": "#/components/schemas/Money"
           }
         }
+      },
+      "Threshold": {
+        "type": "object",
+        "description": "A threshold in force.",
+        "required": [
+          "amount",
+          "is_default"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "is_default": {
+            "type": "boolean",
+            "description": "Whether nobody set it, so that the default applies."
+          }
+        }
+      },
+      "ThresholdList": {
+        "type": "object",
+        "description": "Every currency's thresholds.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThresholdsInForce"
+            }
+          }
+        }
+      },
+      "ThresholdsInForce": {
+        "type": "object",
+        "description": "One currency's thresholds in force.",
+        "required": [
+          "currency",
+          "auto_cover"
+        ],
+        "properties": {
+          "auto_cover": {
+            "$ref": "#/components/schemas/Threshold",
+            "description": "The most an overspend may be for free money to absorb it without asking. The default is\n100 of the currency's major units, such as 100.00 USD."
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          }
+        }
+      },
+      "ThresholdsPatch": {
+        "type": "object",
+        "description": "The thresholds of one currency to change. A field left out stays as it is.",
+        "properties": {
+          "auto_cover": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most an overspend may be for free money to absorb it without asking, in the\ncurrency's minor units: 0 to 10^15, where 0 always asks. `null` puts the default back.",
+            "maximum": 1000000000000000,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "TransactionFlag": {
         "type": "string",

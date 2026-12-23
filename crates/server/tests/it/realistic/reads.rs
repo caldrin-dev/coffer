@@ -13,6 +13,7 @@ use super::expected::{
 };
 use super::feed::sync_days;
 use super::model::{Acct, Cat, Household, LATE_RULE, LATE_RULE_ON, OPENING_DAY, TODAY};
+use super::overspends::every_source_offered_is_accepted;
 use super::plan::{self, EURO_FUND, FUND_MONTHS};
 use super::simulate::household;
 use super::world::{World, items};
@@ -40,6 +41,7 @@ async fn the_whole_household_adds_up_over_the_api_and_mcp() {
         free_money_adds_up(&world, over).await;
     }
     what_is_left_to_link(&world).await;
+    every_source_offered_is_accepted(&world).await;
 }
 
 /// The household's story: syncs as days go by, notes on what is still pending, a rule

@@ -29,8 +29,7 @@ use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 
 const ENTITY: &str = "cover";
-/// Every forecast reads every cover, so a month holds only so many.
-const MAX_MONTH_COVERS: usize = 200;
+const MAX_MONTH_COVERS: usize = CoverRequest::MAX_A_MONTH;
 
 const NO_MONTH: &str = "today has no calendar month";
 const TOO_MANY: &str = "a month holds at most 200 covers";

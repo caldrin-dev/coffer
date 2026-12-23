@@ -19,6 +19,7 @@ mod free_money;
 mod goal_progress;
 mod goal_refunds;
 mod income_arrived;
+mod needs_a_look;
 mod never_restarted;
 mod one_off_versions;
 mod projection;

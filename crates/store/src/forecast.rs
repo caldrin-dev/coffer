@@ -42,6 +42,7 @@ use crate::{
     SettlementRecord, Store, StoreError, StoreTx,
 };
 
+pub(crate) use months::read_buckets;
 pub use months::{BucketsData, MonthsToRead};
 
 /// The spending linked to one goal in one currency, positive for money spent and negative when
