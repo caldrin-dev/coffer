@@ -250,10 +250,7 @@ fn this_month_can_lose_a_bill_when_it_closes() {
         end_on: Some(date(2026, 11, 20)),
     };
     let world = planned(
-        vec![
-            bill(home, "Cleaner", 100, schedule),
-            food_budget(400, home),
-        ],
+        vec![bill(home, "Cleaner", 100, schedule), food_budget(400, home)],
         vec![
             paid_on(home, usd(100), date(2026, 11, 4)),
             paid_on(home, usd(100), date(2026, 11, 13)),
@@ -400,11 +397,7 @@ fn an_early_payment_pays_no_older_bill() {
 
     for today in [date(2026, 11, 29), NOW] {
         let october = world.buckets(today, numbered(10));
-        assert_eq!(
-            figures(&october, "October"),
-            [100, 0, 100, 0],
-            "on {today}"
-        );
+        assert_eq!(figures(&october, "October"), [100, 0, 100, 0], "on {today}");
     }
     let december = world.buckets(NOW, numbered(12));
     assert_eq!(figures(&december, "December"), [100, 100, 0, 0]);

@@ -153,20 +153,34 @@ macro_rules! latest_balance {
 /// the window from the bound first day (`?2`) to the bound last day (`?1`), whose latest balance
 /// is the one taken. The inner join leaves out an account with no balance. A closed account is left out too, though a closed
 /// card still owing counts against cash, so its spending doesn't lower the need.
+///
+/// A closed month passes `both_counted_when_posted`: an account closed since was counted when the
+/// transaction posted, so closing it empties no month that is over.
 macro_rules! shown_this_month {
     () => {
+        shown_this_month!(both_counted)
+    };
+    ($counted:ident) => {
         concat!(
             "transactions t JOIN accounts a ON a.id = t.account_id JOIN ",
             latest_balance!(),
             " WHERE t.pending = 0 AND t.posted_on >= ?2 AND t.posted_on <= ?1 \
              AND t.posted_on <= b.on_date AND ",
-            counted_cash!("a")
+            account_counted!($counted)
         )
     };
 }
 
-// After the macros above, which it reads with.
-mod months;
+/// The account `a` of the transaction `t`, by the rule for one account that `$counted` has for the
+/// two of a link.
+macro_rules! account_counted {
+    (both_counted) => {
+        counted_cash!("a")
+    };
+    (both_counted_when_posted) => {
+        counted_when_posted!("a", "t")
+    };
+}
 
 const CATEGORY_SPENT: &str = concat!(
     "SELECT s.category_id AS category, t.currency AS currency, \
@@ -182,40 +196,54 @@ const CATEGORY_SPENT: &str = concat!(
 );
 
 /// [`CATEGORY_SPENT`] per transaction: what can pay a bill. What only moved between counted accounts
-/// is out by [`after_moved`], and a link out of counted cash stays a payment (spec §8.12 T6).
-const SPENT_TRANSACTIONS: &str = concat!(
-    "SELECT t.id AS id, s.category_id AS category, t.currency AS currency, \
-     t.posted_on AS posted_on, t.flag_possible_duplicate AS possible_duplicate, -SUM(",
-    after_moved!("s.minor_units", both_counted),
-    ") AS spent_minor \
-     FROM transaction_splits s JOIN categories c ON c.id = s.category_id, ",
-    shown_this_month!(),
-    " AND s.transaction_id = t.id AND s.goal_id IS NULL AND c.kind = 'expense' \
-     AND NOT ",
-    left_out_of_category!(),
-    " GROUP BY t.id, s.category_id, t.currency HAVING spent_minor <> 0 \
-     ORDER BY t.posted_on, t.id, s.category_id"
-);
+/// is out by [`after_moved`], and a link out of counted cash stays a payment (spec §8.12 T6). `$until`
+/// narrows the window's end.
+macro_rules! spent_transactions {
+    ($counted:ident, $until:literal) => {
+        concat!(
+            "SELECT t.id AS id, s.category_id AS category, t.currency AS currency, \
+             t.posted_on AS posted_on, t.flag_possible_duplicate AS possible_duplicate, -SUM(",
+            after_moved!("s.minor_units", $counted),
+            ") AS spent_minor \
+             FROM transaction_splits s JOIN categories c ON c.id = s.category_id, ",
+            shown_this_month!($counted),
+            $until,
+            " AND s.transaction_id = t.id AND s.goal_id IS NULL AND c.kind = 'expense' \
+             AND NOT ",
+            left_out_of_category!(),
+            " GROUP BY t.id, s.category_id, t.currency HAVING spent_minor <> 0 \
+             ORDER BY t.posted_on, t.id, s.category_id"
+        )
+    };
+}
+
+const SPENT_TRANSACTIONS: &str = spent_transactions!(both_counted, "");
 
 /// What in the bound window could yet change a category's spending, by currency. `$until` narrows
 /// the window's end.
 macro_rules! loose_ends {
     ($until:literal) => {
+        loose_ends!(both_counted, $until)
+    };
+    ($counted:ident, $until:literal) => {
         concat!(
             "SELECT t.currency AS currency, COUNT(*) ",
-            uncategorized!(both_counted),
+            uncategorized!($counted),
             " AS uncategorized_count, COALESCE(-SUM(",
-            after_moved!("t.amount_minor", both_counted),
+            after_moved!("t.amount_minor", $counted),
             ") ",
-            uncategorized!(both_counted),
+            uncategorized!($counted),
             ", 0) AS uncategorized_minor, SUM(t.flag_possible_duplicate) AS possible_duplicates FROM ",
-            shown_this_month!(),
+            shown_this_month!($counted),
             $until,
             " GROUP BY t.currency HAVING uncategorized_count > 0 OR possible_duplicates > 0 \
              ORDER BY t.currency"
         )
     };
 }
+
+// After the macros above, which it reads with.
+mod months;
 
 const LOOSE_ENDS: &str = loose_ends!("");
 

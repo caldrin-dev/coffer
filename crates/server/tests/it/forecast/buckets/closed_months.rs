@@ -269,6 +269,68 @@ async fn a_later_refund_changes_nothing_in_a_finished_month() {
     assert_eq!(spent, usd(25_000));
 }
 
+/// In December the household moves to a new account and closes the old one, where October's rent and
+/// groceries were paid: October answers what it did before.
+#[tokio::test]
+async fn closing_an_account_changes_nothing_in_a_finished_month() {
+    let balances = ["2026-10-31", "2026-11-30", "2026-12-14"];
+    let home = Household::on("2026-12-15", &balances).await;
+    let new = home
+        .world
+        .account_with("New", "checking", "USD", json!({}))
+        .await;
+    for on in balances {
+        home.world.balance(new, on, 1_000_000).await;
+    }
+    home.budget("Upkeep", 40_000, &monthly("2026-10-01")).await;
+    home.bill("Rent", 100_000, &monthly("2026-10-01")).await;
+    home.spend(&[("2026-10-01", 100_000), ("2026-10-10", 25_000)])
+        .await;
+    let before = home.month("2026-10").await;
+    assert_eq!(figures(&before, "Upkeep"), [40_000, 25_000, 15_000, 0]);
+    assert_eq!(figures(&before, "Rent"), [100_000, 100_000, 0, 0]);
+    assert_eq!(before["status"], "firm");
+
+    home.world.balance(home.checking, "2026-12-14", 0).await;
+    home.world.close(home.checking).await;
+
+    assert!(home.month("2026-10").await == before, "October changed");
+    let spent = home.rollover_spent("from=2026-10&months=1").await;
+    assert_eq!(spent, usd(25_000));
+}
+
+/// An account that turns out to be someone else's was never the household's to count: its spending
+/// leaves every month, in October's buckets as in the report.
+#[tokio::test]
+async fn an_account_no_longer_the_households_leaves_every_month() {
+    let home = Household::on("2026-12-15", &["2026-10-31", "2026-11-30", "2026-12-14"]).await;
+    home.budget("Upkeep", 40_000, &monthly("2026-10-01")).await;
+    home.spend(&[("2026-10-10", 25_000)]).await;
+    let before = home.month("2026-10").await;
+    assert_eq!(figures(&before, "Upkeep"), [40_000, 25_000, 15_000, 0]);
+
+    let uri = format!("/api/v1/accounts/{}", home.checking);
+    let theirs = json!({"belongs_to": "someone_else"});
+    let admin = &home.world.admin;
+    let (status, _) = home
+        .world
+        .send(Method::PATCH, &uri, admin, Some(&theirs))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let october = home.month("2026-10").await;
+    assert_eq!(figures(&october, "Upkeep"), [40_000, 0, 40_000, 0]);
+    let uri = "/api/v1/reports/plan-vs-actual?from=2026-10&months=1";
+    let (status, text) = home.world.send(Method::GET, uri, admin, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let report: Value = serde_json::from_str(&text).unwrap();
+    let rollovers = report["rollovers"].as_array().unwrap();
+    assert!(
+        rollovers.iter().all(|one| one["spent"] == usd(0)),
+        "the report counts it"
+    );
+}
+
 /// A bill of 3 November, settled as paid and paid in two parts nothing fits, is all November's:
 /// October's 200.00 are its budgets', and so are November's other 50.00.
 #[tokio::test]

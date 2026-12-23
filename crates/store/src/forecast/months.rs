@@ -1,13 +1,19 @@
 //! What a month's buckets read (money redesign §10): the forecast's data, and for the record of
 //! closed months (spec §8.9 R9c) every transaction of the days it covers, all in one read
-//! transaction.
+//! transaction. A closed month counts an account that was open when a transaction posted, as plan
+//! versus actual does, so closing one later takes nothing out of a month that is over.
 
-use super::{ForecastData, SpentTransactionRow, read_forecast, spent_transaction_from_row};
-use crate::spending_sql::{adds_to_category, left_out_of_category, splits_hold};
+use super::{
+    ForecastData, LooseEndsRow, SpentTransactionRow, loose_ends_from_row, read_forecast,
+    spent_transaction_from_row,
+};
+use crate::spending_sql::{adds_to_category, left_out_of_category, splits_hold, uncategorized};
 use crate::transfer_links::{
-    after_moved, both_counted, counted_cash, link_amount, link_legs, link_stands, moved_minor,
+    after_moved, both_counted_when_posted, counted_when_posted, link_amount, link_legs,
+    link_stands, moved_minor,
 };
 use crate::{Store, StoreError};
+use coffer_domain::forecast::bills_looked_at_from;
 use jiff::civil::Date;
 use sqlx::SqliteConnection;
 
@@ -19,7 +25,8 @@ pub struct BucketsData {
     /// another day.
     pub today: Option<ForecastData>,
     /// As [`ForecastData::spent_transactions`], over the days asked for, each as far as its
-    /// account's latest balance by today shows it. Empty when none was asked for.
+    /// account's latest balance by today shows it, on an account open when it posted. Empty when
+    /// none was asked for.
     pub spent_transactions: Vec<SpentTransactionRow>,
 }
 
@@ -32,29 +39,20 @@ pub struct MonthsToRead {
     pub with_today: bool,
 }
 
-/// [`SPENT_TRANSACTIONS`](super::SPENT_TRANSACTIONS) through the bound day `?3`, whatever the day
-/// `?1` its balances are read at: one cut for every month, so that none counts what another
-/// leaves out.
-const SPENT_TRANSACTIONS_SHOWN_LATER: &str = concat!(
-    "SELECT t.id AS id, s.category_id AS category, t.currency AS currency, \
-     t.posted_on AS posted_on, t.flag_possible_duplicate AS possible_duplicate, -SUM(",
-    after_moved!("s.minor_units", both_counted),
-    ") AS spent_minor \
-     FROM transaction_splits s JOIN categories c ON c.id = s.category_id, ",
-    shown_this_month!(),
-    " AND t.posted_on <= ?3 AND s.transaction_id = t.id AND s.goal_id IS NULL \
-     AND c.kind = 'expense' AND NOT ",
-    left_out_of_category!(),
-    " GROUP BY t.id, s.category_id, t.currency HAVING spent_minor <> 0 \
-     ORDER BY t.posted_on, t.id, s.category_id"
-);
+/// What the closed months spent through the bound day `?3`, whatever the day `?1` its balances are
+/// read at: one cut for every month, so that none counts what another leaves out.
+const SPENT_IN_CLOSED_MONTHS: &str =
+    spent_transactions!(both_counted_when_posted, " AND t.posted_on <= ?3");
+
+/// What in a closed month could yet change a category's spending.
+const CLOSED_LOOSE_ENDS: &str = loose_ends!(both_counted_when_posted, " AND t.posted_on <= ?3");
 
 async fn spent_transactions(
     conn: &mut SqliteConnection,
     (from, through): (Date, Date),
     today: Date,
 ) -> Result<Vec<SpentTransactionRow>, StoreError> {
-    sqlx::query(SPENT_TRANSACTIONS_SHOWN_LATER)
+    sqlx::query(SPENT_IN_CLOSED_MONTHS)
         .bind(today.to_string())
         .bind(from.to_string())
         .bind(through.to_string())
@@ -63,6 +61,25 @@ async fn spent_transactions(
         .map_err(StoreError::from_sqlx)?
         .iter()
         .map(spent_transaction_from_row)
+        .collect()
+}
+
+/// [`CLOSED_LOOSE_ENDS`] from the day `from` through the day `through`, as the balances of `as_of`
+/// show them.
+async fn closed_loose_ends(
+    conn: &mut SqliteConnection,
+    as_of: Date,
+    (from, through): (Date, Date),
+) -> Result<Vec<LooseEndsRow>, StoreError> {
+    sqlx::query(CLOSED_LOOSE_ENDS)
+        .bind(as_of.to_string())
+        .bind(from.to_string())
+        .bind(through.to_string())
+        .fetch_all(conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(loose_ends_from_row)
         .collect()
 }
 
@@ -87,6 +104,14 @@ impl Store {
         if as_of != today {
             // A closed month counts what a later balance shows, so only the rest is missing.
             forecast.newer_spending = super::spending_not_shown(&mut tx, today, as_of).await?;
+            let start = as_of.first_of_month();
+            let month_before = (
+                bills_looked_at_from(as_of),
+                start.yesterday().unwrap_or(Date::MIN),
+            );
+            forecast.loose_ends = closed_loose_ends(&mut tx, as_of, (start, as_of)).await?;
+            forecast.last_month_loose_ends =
+                closed_loose_ends(&mut tx, as_of, month_before).await?;
         }
         let mut data = BucketsData {
             forecast,
