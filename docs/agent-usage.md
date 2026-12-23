@@ -886,6 +886,16 @@ blockers applies word for word.
 | `create_category_group`, `update_category_group` | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
 | `create_plan_item`, `update_plan_item` | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `settle_plan_item`, `unsettle_plan_item` | `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
+| `set_account_balance` | `PUT /api/v1/accounts/{account_id}/balances/{on}` | `write` on the account, and the `balances` area |
+| `request_sync` | `POST /api/v1/connections/{connection_id}/sync` | `write`, `all` at `write` for a token with grants, and the `sync` area |
+| `list_connections` | `GET /api/v1/connections` | `read` |
+| `list_sync_runs` | `GET /api/v1/connections/{connection_id}/sync-runs` | `read`, and `all` at `transactions` for a token with grants |
+| `list_rules` | `GET /api/v1/rules` | `read` |
+
+`set_account_balance` records one day's balance; on a linked account the next sync can replace
+it. `request_sync` only requests a sync, refused with `sync_in_progress` while one is queued or
+running and with `sync_rate_limited` within the provider's minimum interval or past its daily
+budget. `list_connections` shows no credential.
 
 A change to a planned item's amount, category, direction, spending or tier takes effect from
 `effective_from`, this month or next. Settling marks one month of an item paid or skipped and
