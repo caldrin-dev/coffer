@@ -23,7 +23,7 @@ use coffer_domain::plan::PlanTier;
 use maud::{Markup, html};
 
 use super::account::viewer;
-use super::amounts::magnitude;
+use super::amounts::{magnitude, money};
 use super::layout::{Frame, Nav, Viewer, csrf_field, empty_state, page};
 use super::{PageError, PageSession, refused};
 use crate::http::AppState;
@@ -127,11 +127,19 @@ async fn csrf_if_writer<'a>(
         .then_some(viewer.csrf.as_str())
 }
 
+/// What is linked to a goal so far.
+struct GoalSoFar {
+    /// In its own currency.
+    spent: Money,
+    /// In any other, which counts in nothing: negative where more came back than was spent.
+    apart: Vec<Money>,
+}
+
 /// What was spent from each goal, from the forecast's goal lines. Only a goal that still needs
 /// money in the forecast's window has a line, so one that is complete, set aside or past due
 /// shows no figure. The figures are a courtesy: a forecast that can't be read costs them, and
 /// the page reads without them.
-async fn goal_spent(state: &AppState, actor: &Actor) -> HashMap<PlannedItemId, Money> {
+async fn goal_spent(state: &AppState, actor: &Actor) -> HashMap<PlannedItemId, GoalSoFar> {
     match state
         .ledger
         .forecast(actor, ForecastOptions::default())
@@ -140,8 +148,11 @@ async fn goal_spent(state: &AppState, actor: &Actor) -> HashMap<PlannedItemId, M
         Ok(forecast) => forecast
             .items
             .iter()
-            .filter_map(|line| match (line.source, line.goal) {
-                (LineSource::PlannedItem { id }, Some(goal)) => Some((id, goal.spent)),
+            .filter_map(|line| match (line.source, &line.goal) {
+                (LineSource::PlannedItem { id }, Some(goal)) => {
+                    let (spent, apart) = (goal.spent, goal.other_currencies.clone());
+                    Some((id, GoalSoFar { spent, apart }))
+                }
                 _ => None,
             })
             .collect(),
@@ -205,7 +216,7 @@ fn content(
     look: Look,
     items: &[PlannedItemView],
     names: &Names<'_>,
-    goals: &HashMap<PlannedItemId, Money>,
+    goals: &HashMap<PlannedItemId, GoalSoFar>,
     choices: &Choices<'_>,
     csrf: Option<&str>,
 ) -> Markup {
@@ -285,7 +296,7 @@ fn group_heading(group: Option<PlanTier>) -> Markup {
 fn item_row(
     item: &PlannedItemView,
     names: &Names<'_>,
-    goal_spent: Option<&Money>,
+    goal_spent: Option<&GoalSoFar>,
     csrf: Option<&str>,
 ) -> Markup {
     let category = names
@@ -307,8 +318,14 @@ fn item_row(
                     @if let Some(account) = account { " · on " (account) }
                 }
                 span.item-meta { (schedule_words(&item.schedule)) }
-                @if let Some(spent) = goal_spent {
-                    span.item-meta { "Spent from it so far " (magnitude(*spent)) }
+                @if let Some(goal) = goal_spent {
+                    span.item-meta { "Spent from it so far " (magnitude(goal.spent)) }
+                    @if !goal.apart.is_empty() {
+                        @let amounts: Vec<String> = goal.apart.iter().copied().map(money).collect();
+                        span.item-meta {
+                            "Linked in another currency, so not counted: " (amounts.join(", "))
+                        }
+                    }
                 }
                 @if let Some(notes) = &item.notes {
                     span.item-meta { (notes) }

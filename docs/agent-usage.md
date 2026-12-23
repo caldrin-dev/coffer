@@ -426,7 +426,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   `review`, `assignee` (an active member, or `null`) and `splits` (`[]`
   uncategorizes; otherwise 1 to 50 non-zero splits on categories that are
   not archived, summing exactly to the amount, each with an optional `goal`
-  in the transaction's currency; a split sent without one loses its link). Only
+  whose target was in the transaction's currency in the month it posted; a split
+  sent without one loses its link). Only
   a split in an `expense` category takes a `goal`: moving money to savings for a
   goal isn't spending it, so it doesn't lower what the goal needs. A
   goal the token can't see answers like one that does not exist, even on a
@@ -709,8 +710,10 @@ short:
 - A forecast, a what-if, free money, the cash projection, the buckets and both reports need
   `all` at `transactions`; there is
   no partial answer. Changing the plan needs `write`, and `all` at `write`.
-- A split takes an optional `goal`, in the transaction's currency and an
-  `expense` category: money moved to savings for a goal is not spending.
+- A split takes an optional `goal`, whose target was in the transaction's currency in
+  the month it posted, in an `expense` category: money moved to savings for a goal is
+  not spending. What is linked in another currency than the one a goal is read in is in
+  its `other_currencies`, and counts in no other number.
 
 `status` says how far to trust a forecast: `firm` (a number with nothing to
 warn about), `provisional` (a number with `cautions`) or `unavailable` (no

@@ -20,9 +20,10 @@ use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, CategoryId, ConnectionId, PlannedItemId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::{
-    CalendarMonth, EmergencyFund, EmergencyFunds, ForecastSettings, MAX_HYPOTHETICAL_ITEMS,
-    MonthSpan, PlanDirection, PlanItemType, PlanSchedule, PlanSpending, PlanTier, PlanValues,
-    PlannedItemName, SettlementKind, resolved_tier, strict_date, validate_amount, validate_as_of,
+    CalendarMonth, EmergencyFund, EmergencyFunds, ForecastSettings, GoalSpending,
+    MAX_HYPOTHETICAL_ITEMS, MonthSpan, PlanDirection, PlanItemType, PlanSchedule, PlanSpending,
+    PlanTier, PlanValues, PlannedItemName, SettlementKind, resolved_tier, settlement_applies,
+    strict_date, validate_amount, validate_as_of,
 };
 use coffer_domain::policy::{AccountLevel, Action, authorize};
 use coffer_store::{
@@ -210,6 +211,7 @@ impl Ledger {
                 spending,
                 tier,
                 goal_spent_minor: 0,
+                goal_other_currencies: Vec::new(),
                 goal_linked_both_sides: false,
                 settled: BTreeMap::new(),
                 in_force: MonthSpan::ALWAYS,
@@ -409,9 +411,9 @@ pub(super) fn input(
         .collect();
     let feeds = feed_alerts(connections, &provider_accounts);
     let (mut problems, unbound) = provider_view(provider_accounts, &currencies, &removed);
-    let goal_spent: BTreeMap<PlannedItemId, i64> = goal_spent.into_iter().collect();
+    let spent_by_goal = by_goal(goal_spent);
     let goal_spending: BTreeSet<AccountId> = goal_spending_accounts.into_iter().collect();
-    let both_sides: BTreeSet<PlannedItemId> = goals_linked_both_sides.into_iter().collect();
+    let both_sides: BTreeSet<_> = goals_linked_both_sides.into_iter().collect();
     let mut settled = settled_months(&settlements);
     ForecastInput {
         today,
@@ -442,7 +444,7 @@ pub(super) fn input(
             .iter()
             .flat_map(|item| {
                 let months = settled.remove(&item.id).unwrap_or_default();
-                stored_items(item, as_of, &goal_spent, &both_sides, &months)
+                stored_items(item, as_of, &spent_by_goal, &both_sides, &months)
             })
             .chain(hypothetical)
             .collect(),
@@ -601,16 +603,27 @@ fn feed_problems(record: &ProviderAccountRecord, expected: Option<Currency>) -> 
     found
 }
 
+/// What was spent on each goal, in every currency it was spent in.
+fn by_goal(spent: Vec<(PlannedItemId, Money)>) -> BTreeMap<PlannedItemId, Vec<Money>> {
+    let mut found: BTreeMap<PlannedItemId, Vec<Money>> = BTreeMap::new();
+    for (goal, amount) in spent {
+        found.entry(goal).or_default().push(amount);
+    }
+    found
+}
+
 /// The inputs of a stored item: one, but for a recurring item whose history reaches the
 /// look-back, which is one per version in force from last month on, each counting only the
 /// months it is in force for. A bill is matched to the amounts it held during a month as
-/// well as its own, so lowering one already paid doesn't make it unpaid. A one-off or a goal
-/// holds the values in force in `as_of`'s month.
+/// well as its own, so lowering one already paid doesn't make it unpaid. A goal holds the values in
+/// force in `as_of`'s month and counts what was spent in their currency. A one-off holds those of
+/// its own month, which are what a settlement of it was made on, or of `as_of`'s when that is
+/// later: one still unpaid is owed at what the plan says since, not at what it once said.
 pub(super) fn stored_items(
     item: &PlannedItemRecord,
     as_of: Date,
-    goal_spent: &BTreeMap<PlannedItemId, i64>,
-    both_sides: &BTreeSet<PlannedItemId>,
+    goal_spent: &BTreeMap<PlannedItemId, Vec<Money>>,
+    both_sides: &BTreeSet<(PlannedItemId, Currency)>,
     settled: &BTreeMap<CalendarMonth, SettlementKind>,
 ) -> Vec<ItemInput> {
     let (Ok(this_month), Ok(first)) = (
@@ -627,10 +640,21 @@ pub(super) fn stored_items(
         let months = [first, first.next(), first.next().next()];
         return recurring_inputs(item, looked_at, &months, settled);
     }
+    let month = match item.schedule {
+        PlanSchedule::OneOff { on } => {
+            CalendarMonth::of(on).map_or(this_month, |its_month| its_month.max(this_month))
+        }
+        _ => this_month,
+    };
+    let input = dated_once_input(item, month, settled);
+    let currency = input.amount.currency;
+    let linked = goal_spent.get(&item.id).into_iter().flatten().copied();
+    let spending = GoalSpending::sorted(currency, linked);
     vec![ItemInput {
-        goal_spent_minor: goal_spent.get(&item.id).copied().unwrap_or(0),
-        goal_linked_both_sides: both_sides.contains(&item.id),
-        ..dated_once_input(item, this_month, settled)
+        goal_spent_minor: spending.counted_minor,
+        goal_other_currencies: spending.other_currencies,
+        goal_linked_both_sides: both_sides.contains(&(item.id, currency)),
+        ..input
     }]
 }
 
@@ -749,8 +773,15 @@ fn input_of(
         spending: values.spending,
         tier: values.tier,
         goal_spent_minor: 0,
+        goal_other_currencies: Vec::new(),
         goal_linked_both_sides: false,
-        settled: settled.clone(),
+        // One stored on a month these values make a budget or income says nothing of it: taking
+        // it at its word would lower a budget's need below what is unspent.
+        settled: if settlement_applies(values.direction, &item.schedule, values.spending) {
+            settled.clone()
+        } else {
+            BTreeMap::new()
+        },
         in_force,
         also_matches: BTreeMap::new(),
     }

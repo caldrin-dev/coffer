@@ -467,7 +467,7 @@ async fn a_settled_bill_cannot_become_a_budget_or_income() {
     let pay = world.category(CategoryKind::Income).await.1;
     let id = world.create(&recurring(world.expense)).await;
     world.settled(&id, "2027-01").await;
-    let refused = "the item is settled for some months: delete those settlements first";
+    let refused = "the item is settled for this month: delete that settlement first";
 
     for patch in [
         json!({"spending": "budget"}),

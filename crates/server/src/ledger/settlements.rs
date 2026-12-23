@@ -12,10 +12,10 @@ use coffer_domain::audit::{AuditChanges, AuditValue};
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::ids::{AgentTokenId, MemberId, PlannedItemId};
 use coffer_domain::plan::{
-    CalendarMonth, MAX_ITEM_SETTLEMENTS, SettlementKind, occurrences_in, settlement_applies,
-    validate_as_of, validate_settlement_month,
+    CalendarMonth, MAX_ITEM_SETTLEMENTS, PlanTerms, SettlementAfter, SettlementKind,
+    occurrences_in, settlement_after, validate_as_of, validate_settlement_month,
 };
-use coffer_store::SettlementRecord;
+use coffer_store::{PlannedItemRecord, SettlementRecord, StoreTx};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -28,6 +28,7 @@ const ENTITY: &str = "planned_item";
 const NOT_SETTLEABLE: &str = "only a recurring bill or a one-off outflow can be settled";
 const NO_OCCURRENCE: &str = "the item has no occurrence in that month";
 const TOO_MANY: &str = "an item holds at most 60 settlements";
+const SETTLED: &str = "the item is settled for this month: delete that settlement first";
 const LIST_TEXT_FAILED: &str = "settlement list serialization failed";
 
 /// One month a planned item is settled for.
@@ -79,6 +80,44 @@ pub(super) fn settled_months(settlements: &[SettlementRecord]) -> Settled {
     found
 }
 
+/// What `item` is and when it is due, by month.
+pub(super) fn terms(item: &PlannedItemRecord) -> PlanTerms<'_> {
+    PlanTerms {
+        schedule: &item.schedule,
+        versions: &item.versions,
+    }
+}
+
+/// Removes those of `settlements` that no longer say what their month owes now that the item went
+/// from `before` to `after`, as [`settlement_after`] decides. Returns what is left and what went.
+///
+/// # Errors
+///
+/// [`LedgerError::Conflict`] when this month is settled and would hold what can't be; storage
+/// failures.
+pub(super) async fn end_outdated(
+    tx: &mut StoreTx,
+    settlements: Vec<SettlementRecord>,
+    this_month: CalendarMonth,
+    before: &PlannedItemRecord,
+    after: &PlannedItemRecord,
+) -> Result<(Vec<SettlementRecord>, Vec<SettlementRecord>), LedgerError> {
+    let (mut kept, mut ended) = (Vec::new(), Vec::new());
+    for one in settlements {
+        match settlement_after(one.month, this_month, terms(before), terms(after)) {
+            SettlementAfter::Stands => kept.push(one),
+            SettlementAfter::Ends => {
+                tx.delete_settlement(one.item, one.month).await?;
+                ended.push(one);
+            }
+            SettlementAfter::Refuses => {
+                return Err(LedgerError::Conflict(ProblemCode::Conflict, SETTLED));
+            }
+        }
+    }
+    Ok((kept, ended))
+}
+
 /// `settlements` as an audited value: their JSON array of month and kind.
 pub(super) fn settlements_value(
     settlements: &[SettlementRecord],
@@ -121,7 +160,8 @@ impl Ledger {
                 CalendarMonth::of(today).map_err(|_| LedgerError::NotFound)?,
             )
             .await?;
-        if !settlement_applies(item.direction, &item.schedule, item.spending) {
+        // What the item is in the month settled, which a pending change may make something else.
+        if !terms(&item).may_settle(month) {
             return Err(LedgerError::Invalid(NOT_SETTLEABLE));
         }
         if occurrences_in(&item.schedule, month).is_empty() {
