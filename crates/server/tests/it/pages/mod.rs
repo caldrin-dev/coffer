@@ -9,6 +9,7 @@
 mod admin_grants;
 pub(crate) mod forecast;
 mod home;
+mod home_after_closing;
 mod household;
 mod members;
 mod navigation;
