@@ -356,12 +356,17 @@ amount_raw, first_seen_at}]`). A sync matches each record to one
 transaction: the same record updates it; a posted record replacing a
 pending one (even with a tip of up to 20 %) joins the pending one's
 transaction, which keeps its id and everything members set; and two
-identical purchases stay two transactions. A sync never changes `payee`
+identical purchases stay two transactions, each joined by one record of
+every provider that reports it. When a record could be more than one
+transaction, or the pending form of a posted one, it becomes a transaction of its own,
+flagged. A sync never changes `payee`
 once set by hand, `notes`, `review`, `assignee` or `splits`, with one
 exception: when the amount changes and there is a single split, the split
 follows (attributed to `system:sync`). Flags ask for a look:
 `possible_duplicate` (the record may be the same purchase as the
-transactions in `duplicate_candidates`; a sync never merges them),
+transactions in `duplicate_candidates`, the 20 nearest at most; a sync never
+merges them; a flag set after the transaction was imported is in the audit log as
+`transaction.possible_duplicate`),
 `source_removed` (the provider no longer reports it, and it was kept
 because it holds changes members made) and `split_mismatch` (its amount
 changed and its several splits no longer sum to it; saving valid splits
@@ -445,7 +450,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   `merge_conflict` unless `discard_duplicate_state` is `true`.
 - `POST /api/v1/transactions/{transaction_id}/dismiss-duplicate`
   (`write`) clears `possible_duplicate` when the candidates are distinct
-  purchases.
+  purchases. The answer isn't remembered: a later sync that changes the amount
+  or the records of one of them can flag the pair again.
 - `POST /api/v1/transactions/{transaction_id}/unmerge` (`write`) moves one
   source record back into a transaction of its own.
 
@@ -990,7 +996,10 @@ A typical pass over newly synced transactions with the owner:
    and `review: "reviewed"` as needed, and the batch applies atomically.
 3. For each flagged duplicate, compare it with its `duplicate_candidates`:
    merge the same purchase with `.../merge`, or dismiss distinct purchases
-   with `.../dismiss-duplicate`.
+   with `.../dismiss-duplicate`. A dismissal isn't remembered: while two
+   providers report an account, a later sync of another purchase of the same
+   amount can flag the same pair again, even daily for weeks. Dismiss it again
+   if nothing about the pair has changed.
 
 Amounts are always integers in minor units with their currency, and
 negative is money out of the account; splits sum exactly to the

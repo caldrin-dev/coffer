@@ -640,7 +640,7 @@ it was sealed with. Losing the server key
 means reconnecting every provider. A connection's credentials can be replaced
 (reconnect) without losing its bindings.
 
-### 8.4 Matching v1
+### 8.4 Matching v2
 
 The description key is the uppercase ASCII letters of the description, every
 other character being a separator, reduced to the first two tokens of three or
@@ -648,16 +648,109 @@ more letters. The fingerprint is `fp1:<amount minor units>:<description key>`.
 
 A candidate is a canonical transaction of the same Account that is imported
 (manual transactions are never candidates), dated within 4 days, and has no
-live source from the same connection. It must have the same amount; or, when
-all its live sources are pending records that vanished from the current fetch,
-an amount within 20 % and the same non-empty description key (a pending charge
-posting with a tip). One candidate attaches. Several candidates are narrowed to
-those with an equal description key and amount; if still ambiguous the record
-becomes a new transaction flagged as a possible duplicate.
+live source from the record's connection. A source is live unless it vanished
+from the current fetch. Besides the key of the description it shows, a candidate
+has that of its vanished source of the record's connection; either may match. An
+*own hold* is a candidate that is still pending, whose sources are all pending,
+one of them a vanished source of the record's connection. A pending candidate
+without any source left (it stayed for what a person did to it) is an *orphan*.
 
-Removal of vanished sources happens after matching. A pending record still
-present beside its posted form produces a flagged possible duplicate, never a
-silent second transaction. When an imported amount changes and the transaction
+A fetch's records for one account are placed together, and their order never
+changes the result: a record id reported twice counts as it was last reported. A
+transaction takes at most one new record of a fetch, apart from one and the record
+it replaces, and a record joins at most one transaction.
+
+- **M1 Known records** (same connection and provider id) update their source.
+- **M2 Named replacements.** A record naming the one it replaces joins that one's
+  transaction, whatever its day and amount, before anything is guessed. If that
+  transaction has another live source of the connection than the one named, or
+  another record of the fetch took it, the record goes on to M3. When the one named is
+  new in the same fetch, it joins the transaction the naming record goes to.
+- **M3 Same amount, same non-empty key.** Records and candidates of one amount and
+  key pair one for one: as many pairs as the 4 days allow, then the fewest days
+  apart in total, then the earliest. A posted record goes to a hold of its connection
+  that has just gone first, then posted ones pair with posted and pending with pending,
+  then the rest: crossed, two alike purchases would each show the other's day. Of
+  candidates of one day, a hold that has just gone comes before an orphan. What is left
+  over goes on, unflagged by this step.
+- **M4 A hold that posted with another amount.** A posted record matches an own hold
+  with the same non-empty key and an amount within 20 % of the hold's.
+- **M5 Same amount, another description.** A record matches a candidate of its
+  amount, since providers word one purchase differently. Not a candidate with a vanished
+  source of the record's connection, pending or posted, when both keys are non-empty and
+  differ: what one provider called by one shop's name isn't its purchase at another. One
+  without any source left is matched only by an equal non-empty key, since it keeps what a
+  person did to it. So a posted record that comes back under a new id and in
+  other words is flagged, not joined.
+- A record and a candidate pair when each is the other's only match under M4 and M5
+  together. Otherwise the record becomes new, flagged with all it matches.
+- **M6 The rest** is new, and offered to the rules. A record beside its other form
+  (pending beside posted, same amount, or same key within 20 % of the pending amount)
+  is flagged, whichever connection reports the other form. A transaction's form is the
+  one the record's own connection still lists there, and only without any that of the
+  others. A posted record that took a hold of its connection is not flagged with another
+  pending record of that connection: it lists both, so they are two purchases.
+- **M7 Purchases of one amount paired another way.** Once a fetch is placed and its
+  vanished sources are removed, each transaction it created or changed is checked, and
+  each that lost a candidate, whichever connections report it. A record of it could move to
+  another transaction of the same amount within 4 days, that one's record of the same
+  connection to a next one, and so on, until one that connection doesn't report. Words
+  decide nothing, since two providers word one purchase differently, not even those of a
+  source that has just vanished: it may have been paired with another purchase's record. The
+  days are those of every record of a transaction and the one it shows.
+  When an end is one that none of the transaction's connections reports, the two are
+  flagged together. When there is none, but the records of every connection could move,
+  the transaction isn't needed, and what is left at the ends for one connection is
+  flagged with what is left for the next, one for one. Either way the purchases could have
+  been kept in one transaction fewer, and nobody can tell which pairing is right. They
+  are followed for 90 days either way from each record. The flag goes when both have a
+  posted record of one connection.
+
+A transaction is flagged with 20 others at most: the nearest by day, then by amount,
+then by id. A provider can report thousands of one amount and day.
+
+A new record is also flagged with a hold it was kept from, if that hold stays: one
+at another shop (M5), an orphan it could be the tipped form of, or one it could
+only be another hold of (same key, within 20 %). A transaction that takes another
+amount from a record (M1, M2) is flagged with another provider's of that amount
+within 4 days, unless one connection posted both. A record that brings a new hold along
+(M2) is also flagged with the open transactions of that hold's amount.
+
+A flag set on a transaction that was already there, by a new amount or by M7, is audited as
+`transaction.possible_duplicate` with the candidates added; one set on a new transaction
+is part of its `transaction.import`.
+
+When a member lets the cursor pass failing records, the records of a delta are applied one
+by one, so M3 to M5 don't see the rest of the fetch. A record and the one it names are
+applied together, and one by one only if that fails.
+
+Known limits. Two purchases of one amount and key, one reported only by each
+provider, within 4 days, join; when a provider later reports its missing one, it
+becomes a transaction of its own. The same goes for two shops' purchases of one amount,
+under M5, when each provider has reported only one of them: the count comes right later,
+but each transaction may show one shop's text and hold a record of the other's, and a note
+stays where it was written. A posted purchase someone wrote on, which the bank takes back,
+gives what they wrote to the next one of its amount and key within 4 days, unflagged (M3):
+that can't be told from the same purchase under a new id. A record whose description has no
+usable words takes a hold of its amount that has just gone, another shop's included, with what
+someone wrote on it, unflagged. Nothing stored says that a posted transaction began as a hold, so a
+pending record beside a posted one that came back under a new id isn't flagged. Two tipped bills at one place whose holds fit both are flagged
+for a person. A provider that dates purchases later than another, over more than 90 days of
+alike purchases of one amount never more than 4 days apart, may leave a second transaction unflagged.
+With three providers on one account, two transactions left apart that both hold a record of
+one of them are not flagged: that provider lists two purchases.
+While one provider is ahead of another, a repeated purchase may be flagged under M7 until
+the other reports it too. A dismissed pair isn't remembered, nor is an un-merged one: any later sync that creates or
+changes a transaction of that amount, linked to the pair by others at most 4 days apart, can
+flag it again, so where two providers report a daily purchase the same question can come back
+each day for weeks, until the old ones are more than 90 days away. When a named hold and its
+posted form fail together and are applied one by one, the posted one goes first, so the hold
+is a second transaction until it is removed, unflagged when the amounts are more than 20 %
+apart. In a delta applied one by one, each record reads the 94 days around it when another
+connection reports the account, so a very large one is slow, but each is a transaction of its
+own and other writes go on between them.
+
+Removal of vanished sources happens after matching. When an imported amount changes and the transaction
 has one split, that split follows the amount (a `system:sync` change); with
 several splits they stay and the transaction is flagged.
 

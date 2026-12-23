@@ -8,10 +8,15 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod exactly_once;
+mod floods;
 mod ownership;
 mod pending;
+mod regrouping;
 mod reimport;
+mod sequences;
 mod split_amounts;
+mod two_forms;
 
 use coffer_domain::accounts::{AccountKind, ConnectionLabel};
 use coffer_domain::identity::{Actor, Role, Via};
