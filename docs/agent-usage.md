@@ -734,6 +734,7 @@ between accounts. Make one only when the member asked for it.
 - **Deleting a planned item** takes this month's covers naming it along, and its audit entry keeps
   them. An item a finished month's cover names can't be deleted (409): make it inactive.
 - Each cover made or taken back is audited, as `cover.create` or `cover.delete`.
+- Over MCP these are `create_cover`, `list_covers` and `remove_cover`.
 
 ### Where net worth is heading
 
@@ -996,8 +997,8 @@ it already has, and `archived: false` restores it. A tool can't delete one.
 the web page or through the API, because it rewrites past reports: money in a `transfer`
 category leaves spending, past months included.
 
-A tool call has no request headers, so `create_category`, `create_category_group` and
-`create_plan_item` take the
+A tool call has no request headers, so `create_category`, `create_category_group`,
+`create_plan_item` and `create_cover` take the
 [`Idempotency-Key`](#retrying-creates) as an optional `idempotency_key` argument, with the
 same rules and answers. Keys are shared with the API, with one limit: a key replays between the
 API and MCP only when the API's body is byte for byte what the tool sends (compact JSON,
