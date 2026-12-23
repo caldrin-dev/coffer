@@ -28,6 +28,7 @@ mod rules;
 mod sessions;
 mod settlements;
 mod sources;
+mod spending;
 mod spending_sql;
 mod sync_runs;
 mod token_grants;
@@ -73,6 +74,7 @@ pub use rules::{RuleFields, RuleRecord};
 pub use sessions::{NewSession, SessionRecord};
 pub use settlements::SettlementRecord;
 pub use sources::{CandidateRow, ImportedFields, NewSource, SourceRecord, SourceUpdate};
+pub use spending::{SpendingData, SpendingFilter};
 pub use sync_runs::{NewSyncRun, QueuedRun, RunCounts, SyncRunRecord};
 pub use transactions::{
     AssigneeChange, AssigneeFilter, Attribution, NewTransaction, PayeeChange, ReviewChange,

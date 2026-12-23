@@ -19,6 +19,7 @@ pub mod review_count;
 pub mod rules;
 pub mod settings;
 pub mod settlements;
+pub mod spending;
 pub mod transactions;
 pub mod transfer_links;
 mod unseen;
