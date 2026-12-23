@@ -175,7 +175,8 @@
   The service enforces it, not the page, and an agent has no session to make one with: an admin
   agent can still lower a role, never raise one. A member has at most 4 checks pending, apart
   from their sign-ins; checks and sign-ins have separate budgets, so anonymous sign-ins can't
-  crowd a check out. A failed check is refused and logged like a failed sign-in, not audited.
+  crowd a check out. A failed check is refused and not audited, as a failed sign-in is; for both, a signature
+  counter that goes backwards is logged.
   *What remains:* someone who holds the session *and* can pass the passkey prompt (an unlocked
   device whose screen lock they know, or a passkey synced to them) can do all of the above. A
   stolen session alone can still take access away: disable or demote a member, revoke tokens
