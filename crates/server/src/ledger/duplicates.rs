@@ -331,8 +331,10 @@ impl Ledger {
             audit(&mut tx, now, actor, action, "transaction", lister, replaced).await?;
         }
         drop_stale_candidates(&mut tx, now, &actor.into(), target.id, &[]).await?;
-        if let Some(source) = duplicate.sources.first() {
-            look_again(&mut tx, now, source, told, &[]).await?;
+        // Either side's record names the account; a side someone wrote on may have none left.
+        let held = duplicate.sources.first().or(target.sources.first());
+        if let Some(source) = held {
+            look_again(&mut tx, now, source, told, &[target.id]).await?;
         }
         let record = tx.get_transaction(target.id).await?;
         let mut views = [TransactionView::new(&record)];

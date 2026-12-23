@@ -782,7 +782,9 @@ one of them are not flagged: that provider lists two purchases.
 While one provider is ahead of another, a repeated purchase may be flagged under M7 until
 the other reports it too. After an answer, a second transaction can go unasked for as long as
 a purchase of that amount is made every day and the provider that has one more never reports first two days
-running, or while the other provider is silent, until it is back or removed. A provider that dates purchases two days or more after
+running, or while the other provider is silent, until it is back or removed. With three providers, records of
+the third can join both transactions while a question about them waits or is open. Each pair then shares a
+connection, so nothing asks, and a purchase may stay doubled without a flag. A provider that dates purchases two days or more after
 the other can still have a new question each day. A transaction deleted because its provider dropped it
 takes its answers along, so if the purchase comes back in a later fetch it is matched anew. When a named hold and its
 posted form fail together and are applied one by one, the posted one goes first, so the hold

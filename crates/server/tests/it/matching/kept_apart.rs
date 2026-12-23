@@ -630,6 +630,56 @@ async fn an_unmerged_pair_stays_two_purchases() {
     }
 }
 
+/// A purchase someone wrote on had no record left when it was told apart from another. A
+/// record that joins it since is one nobody has said anything about, so the two are asked
+/// about again.
+#[tokio::test]
+async fn an_answer_about_a_side_without_records_ends_when_one_joins_it() {
+    let shared = shared().await;
+    let listed = |id| record(id, 5, -290, OTHER_SHOP, false);
+    shared.tell(1, vec![listed("b")]).await;
+    let kept = only_transaction(&shared.world, shared.account).await.id;
+    note(&shared.world, kept, "for work").await;
+    shared.take_back(1, "b").await;
+    shared.tell(0, vec![fare("a", 5, false)]).await;
+    assert_eq!(shared.dismiss_all().await, 1);
+    assert!(shared.told_apart_from("a").await == BTreeSet::from([kept]));
+
+    shared.tell(1, vec![listed("b-again")]).await;
+    let all = transactions(&shared.world, shared.account).await;
+    assert!(holding(&all, "b-again").id == kept, "it came back to it");
+    assert_eq!(shared.answers_about("a").await, 0, "nobody said it of this");
+    shared
+        .assert_together("a", "b-again", "after a record joined")
+        .await;
+}
+
+/// What waited on an answer is asked about when a merge ends it, though what was merged
+/// away held no record.
+#[tokio::test]
+async fn what_waited_is_asked_about_when_a_side_without_records_is_merged() {
+    let shared = shared().await;
+    let lost = record("b-lost", 1, -290, OTHER_SHOP, false);
+    shared.tell(1, vec![lost]).await;
+    let lost = only_transaction(&shared.world, shared.account).await.id;
+    note(&shared.world, lost, "for work").await;
+    shared.take_back(1, "b-lost").await;
+    shared.tell(0, vec![fare("a1", 1, false)]).await;
+    assert_eq!(shared.dismiss_all().await, 1);
+    shared.tell(0, vec![fare("a3", 3, false)]).await;
+    shared.tell(1, vec![fare("b1", 4, false)]).await;
+    shared.tell(1, vec![fare("b3", 6, false)]).await;
+
+    let all = transactions(&shared.world, shared.account).await;
+    let (ledger, alice) = (&shared.world.ledger, &shared.world.alice);
+    let merged = ledger
+        .merge(alice, holding(&all, "a1").id, lost, true)
+        .await;
+    merged.unwrap();
+    shared.go_on().await;
+    shared.assert_together("a1", "b3", "after the merge").await;
+}
+
 /// A purchase someone wrote on is taken back and comes back under a new id. It was never a
 /// hold, so a hold beside it may be its other form; one that was a hold has no other left.
 #[tokio::test]
