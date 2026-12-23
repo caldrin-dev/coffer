@@ -205,7 +205,8 @@ impl<'a> Fetch<'a> {
 
     /// M2: a record naming the one it replaces joins that one's transaction. One
     /// it names in the same fetch goes where it goes. Several naming the same one
-    /// are several purchases: the first takes it, the others go on.
+    /// are several purchases: the first takes it, the others go on. No name joins what
+    /// someone told apart.
     fn join_named(&mut self) {
         let mut order: Vec<usize> = (0..self.records.len()).collect();
         order.sort_by(|&a, &b| self.rank(a).cmp(&self.rank(b)));
@@ -224,11 +225,17 @@ impl<'a> Fetch<'a> {
                     let Some(&named) = by_id.get(id.as_str()) else {
                         continue;
                     };
-                    match &self.records[named].replaces {
+                    let earlier = &self.records[named];
+                    match &earlier.replaces {
                         // One step only, so two that name each other end nowhere.
                         Some(Replaced::Record(_)) => continue,
                         Some(Replaced::Transaction(transaction)) => {
-                            wanted.push((record, *transaction));
+                            if self.records[record].apart.contains(transaction) {
+                                continue;
+                            }
+                            if !earlier.apart.contains(transaction) {
+                                wanted.push((record, *transaction));
+                            }
                         }
                         None => {}
                     }
@@ -239,7 +246,10 @@ impl<'a> Fetch<'a> {
             }
         }
         for (record, transaction) in wanted {
-            if self.placed[record].is_none() && !self.taken.contains_key(&transaction) {
+            if self.placed[record].is_none()
+                && !self.taken.contains_key(&transaction)
+                && !self.records[record].apart.contains(&transaction)
+            {
                 self.join(record, transaction);
             }
         }

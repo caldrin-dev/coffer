@@ -25,6 +25,7 @@ use super::{
 mod any_order;
 mod batches;
 mod merged;
+mod named;
 mod new_account_id;
 mod speed;
 mod told_apart;
@@ -89,7 +90,21 @@ impl Fed {
     /// Binds it, and returns how many transactions rejoined, moved and were left behind.
     async fn bind(&mut self, provider: usize, to: &AccountRecord) -> (u32, u32, u32) {
         let bound = self.try_bind(provider, to).await.unwrap();
+        assert!(
+            !self.has_one_nothing_removes().await,
+            "a bind left a transaction with no record and no flag"
+        );
         (bound.rejoined, bound.moved, bound.left_behind)
+    }
+
+    /// Whether a transaction has no record left and doesn't say so: no fetch would ever remove
+    /// it, nor a person be told.
+    async fn has_one_nothing_removes(&self) -> bool {
+        self.all().await.iter().any(|one| {
+            one.sources.is_empty()
+                && one.origin == TransactionOrigin::Imported
+                && !one.flags.contains(&TransactionFlag::SourceRemoved)
+        })
     }
 
     async fn of(&self, account: &AccountRecord) -> Vec<TransactionRecord> {

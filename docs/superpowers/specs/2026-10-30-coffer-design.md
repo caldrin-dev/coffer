@@ -728,7 +728,8 @@ it replaces, and a record joins at most one transaction.
   transaction, whatever its day and amount, before anything is guessed. If that
   transaction has another live source of the connection than the one named, or
   another record of the fetch took it, the record goes on to M3. When the one named is
-  new in the same fetch, it joins the transaction the naming record goes to.
+  new in the same fetch, it joins the transaction the naming record goes to. A name says
+  nothing where a person said the two are two purchases.
 - **M3 Same amount, same non-empty key.** Records and candidates of one amount and
   key pair one for one: as many pairs as the 4 days allow, then the fewest days
   apart in total, then the earliest. A posted record goes to a hold of its connection
@@ -903,7 +904,11 @@ the question or by un-merging them, is an answer about the provider records each
   it is placed by the matching rules.
 - **A record keeps the name of the one it replaces** (`replaces_provider_txn_id`), whether its
   provider account is bound or not, so a bind joins a held record and the hold it names by M2, as a
-  sync would. A record stored before migration 0044 has lost its name.
+  sync would. A record stored before migration 0044 has lost its name. Where the hold's transaction
+  moves with it to another account, that transaction and the bill's become one, as with a purchase the
+  account has already: the one a person touched is kept, and both stay, flagged, when they touched both.
+- **A bind leaves no transaction unexplained.** After it, each transaction without a record was entered by
+  hand or is flagged `source_removed`: nothing else would ever remove it.
 - **A hold that posts while unbound** is found as in a bound account's fetch. A record naming the
   hold takes its place. One naming nothing takes it if the usual rules place it on that hold alone,
   among the holds the same fetch takes back, so that the next bind puts it in the transaction the

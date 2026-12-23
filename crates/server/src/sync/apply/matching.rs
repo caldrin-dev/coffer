@@ -34,6 +34,8 @@ pub(super) struct Unplaced {
     /// Its source record, when it was held while its provider account had no
     /// account.
     pub(super) held: Option<SourceRecordId>,
+    /// The transaction it left when its provider account was unbound.
+    pub(super) left: Option<TransactionId>,
     /// The transactions someone said are another purchase than it.
     pub(super) apart: Vec<TransactionId>,
     /// Whether it may join a transaction it only looks like.
@@ -52,12 +54,19 @@ impl Unplaced {
         Self {
             record,
             held,
+            left: None,
             apart: Vec::new(),
             by_looks: ByLooks::Joins,
             took_hold: false,
             together: None,
             moving: None,
         }
+    }
+
+    /// Whether someone said it and `other` are two purchases.
+    fn told_apart_from(&self, other: &Self) -> bool {
+        let from = |one: &Self, other: &Self| other.left.is_some_and(|it| one.apart.contains(&it));
+        from(self, other) || from(other, self)
     }
 
     fn incoming(&self, replaces: Option<Replaced>) -> Incoming {
@@ -83,6 +92,35 @@ impl Repriced {
             transaction,
             by: incoming(by, None),
         }
+    }
+}
+
+/// Where the records being placed are, as they go.
+#[derive(Default)]
+struct Placed {
+    /// By the record's place among them.
+    becomes: HashMap<usize, TransactionId>,
+    /// The transactions merged into one that moved here, or it into them, and what holds
+    /// their records now.
+    merged: HashMap<TransactionId, TransactionId>,
+    repriced: Vec<Repriced>,
+}
+
+impl Placed {
+    fn holding_now(&self, transaction: TransactionId) -> TransactionId {
+        *self.merged.get(&transaction).unwrap_or(&transaction)
+    }
+
+    /// `gone` went into `kept`, with all that was in it.
+    fn merge(&mut self, gone: TransactionId, kept: TransactionId) {
+        let repriced = self.repriced.iter_mut().map(|one| &mut one.transaction);
+        let places = self.becomes.values_mut().chain(self.merged.values_mut());
+        for place in places.chain(repriced) {
+            if *place == gone {
+                *place = kept;
+            }
+        }
+        self.merged.insert(gone, kept);
     }
 }
 
@@ -190,7 +228,7 @@ impl Apply<'_> {
         &mut self,
         account: &AccountRecord,
         new: Vec<Unplaced>,
-        mut repriced: Vec<Repriced>,
+        repriced: Vec<Repriced>,
     ) -> Result<(), SyncError> {
         let named = self.named_replacements(&new).await?;
         let incoming: Vec<Incoming> = new
@@ -208,39 +246,39 @@ impl Apply<'_> {
         let around = self.around(account, first, last).await?;
         let placements = place(&incoming, &around.candidates);
 
-        let mut becomes: HashMap<usize, TransactionId> = HashMap::new();
-        // Those merged into one that moved here.
-        let mut merged: HashMap<TransactionId, TransactionId> = HashMap::new();
+        let mut placed = Placed {
+            repriced,
+            ..Placed::default()
+        };
         for (place, (one, placement)) in new.iter().zip(&placements).enumerate() {
             if let (Placement::Join(found), Some(moving)) = (placement, &one.moving) {
                 // On the heap: only a binding needs it, and every sync holds this future.
                 let (kept, gone) = Box::pin(self.settle(moving.transaction.id, *found)).await?;
                 let before = around.rows.get(found).map(|row| row.amount_minor);
                 if before != Some(one.record.fields.amount_minor) {
-                    repriced.push(Repriced {
+                    placed.repriced.push(Repriced {
                         transaction: kept,
                         by: incoming[place].clone(),
                     });
                 }
-                merged.extend(gone.map(|gone| (gone, kept)));
-                becomes.insert(place, kept);
-            } else if let Placement::Join(transaction) = placement {
-                let before = self.attach(*transaction, &one.record, one.held).await?;
-                if before != one.record.fields.amount_minor {
-                    repriced.push(Repriced {
-                        transaction: *transaction,
-                        by: incoming[place].clone(),
-                    });
+                if let Some(gone) = gone {
+                    placed.merge(gone, kept);
                 }
-                becomes.insert(place, *transaction);
+                placed.becomes.insert(place, kept);
+            } else if let Placement::Join(transaction) = placement {
+                self.join(&mut placed, *transaction, (place, one), &incoming)
+                    .await?;
             }
         }
-        let mut joined: HashSet<TransactionId> = becomes.values().copied().collect();
+        if new.iter().any(|one| one.moving.is_some()) {
+            Box::pin(self.settle_named(&new, &placements, &incoming, &mut placed)).await?;
+        }
+        let mut joined: HashSet<TransactionId> = placed.becomes.values().copied().collect();
         // Alike records may all be flagged with the same few transactions, so whether each
         // outlives the fetch is read once.
         let mut outlives: HashMap<TransactionId, bool> =
             joined.iter().map(|one| (*one, true)).collect();
-        joined.extend(merged.keys());
+        joined.extend(placed.merged.keys());
         let told_apart = self.told_apart_of_moved(account, &new).await?;
         // The pending ones first: a posted one may be flagged with them.
         for pending in [true, false] {
@@ -251,33 +289,35 @@ impl Apply<'_> {
                     let mut may_be = Vec::new();
                     for other in others {
                         match other {
-                            Other::Record(place) => may_be.extend(becomes.get(place)),
+                            Other::Record(place) if one.told_apart_from(&new[*place]) => {}
+                            Other::Record(place) => may_be.extend(placed.becomes.get(place)),
                             Other::Transaction(id) => {
-                                let id = merged.get(id).unwrap_or(id);
-                                let stays = if let Some(known) = outlives.get(id) {
+                                let id = placed.holding_now(*id);
+                                let stays = if let Some(known) = outlives.get(&id) {
                                     *known
                                 } else {
-                                    let stays = self.stays(*id, &around.rows).await?;
-                                    outlives.insert(*id, stays);
+                                    let stays = self.stays(id, &around.rows).await?;
+                                    outlives.insert(id, stays);
                                     stays
                                 };
-                                if stays {
-                                    may_be.push(*id);
+                                if stays && !may_be.contains(&id) {
+                                    may_be.push(id);
                                 }
                             }
                         }
                     }
-                    if let Some(moving) = &one.moving {
-                        let moved = moving.transaction.id;
+                    let moved = one.moving.as_ref().map(|moving| moving.transaction.id);
+                    let moved = moved.map(|moved| placed.holding_now(moved));
+                    if let Some(here) = placed.becomes.get(&place).copied().or(moved) {
                         may_be.retain(|other| {
-                            *other != moved && !told_apart.contains(&(moved, *other))
+                            *other != here && !told_apart.contains(&(here, *other))
                         });
-                        self.flag_apart(moved, may_be.into_iter()).await?;
-                        becomes.insert(place, moved);
+                        self.flag_apart(here, may_be.into_iter()).await?;
+                        placed.becomes.insert(place, here);
                         continue;
                     }
                     let created = self.create(account, &one.record, one.held, &may_be).await?;
-                    becomes.insert(place, created);
+                    placed.becomes.insert(place, created);
                     self.created.push(Changed {
                         transaction: created,
                         amount_minor: one.record.fields.amount_minor,
@@ -288,13 +328,62 @@ impl Apply<'_> {
         }
         for (one, placement) in new.iter().zip(&placements) {
             if let Placement::With(replacement) = placement
-                && let Some(transaction) = becomes.get(replacement)
+                && one.moving.is_none()
+                && let Some(transaction) = placed.becomes.get(replacement)
             {
                 self.attach(*transaction, &one.record, one.held).await?;
             }
         }
-        self.flag_all_repriced(account, &around, &joined, repriced)
+        self.flag_all_repriced(account, &around, &joined, placed.repriced)
             .await
+    }
+
+    /// Puts the new record `one`, at `place`, in `transaction`.
+    async fn join(
+        &mut self,
+        placed: &mut Placed,
+        transaction: TransactionId,
+        (place, one): (usize, &Unplaced),
+        incoming: &[Incoming],
+    ) -> Result<(), SyncError> {
+        let before = self.attach(transaction, &one.record, one.held).await?;
+        if before != one.record.fields.amount_minor {
+            placed.repriced.push(Repriced {
+                transaction,
+                by: incoming[place].clone(),
+            });
+        }
+        placed.becomes.insert(place, transaction);
+        Ok(())
+    }
+
+    /// Each transaction that moved here with a record that another of `new` names is the
+    /// purchase of that one: settled with the transaction that one is in, or, where it has
+    /// none yet, that one's from now on. Its records are back in it, so moving only the named
+    /// one would leave it without any.
+    async fn settle_named(
+        &mut self,
+        new: &[Unplaced],
+        placements: &[Placement],
+        incoming: &[Incoming],
+        placed: &mut Placed,
+    ) -> Result<(), SyncError> {
+        for (one, placement) in new.iter().zip(placements) {
+            let (Placement::With(by), Some(moving)) = (placement, &one.moving) else {
+                continue;
+            };
+            let named = moving.transaction.id;
+            let naming = &new[*by];
+            let own = naming.moving.as_ref().map(|moving| moving.transaction.id);
+            let Some(there) = placed.becomes.get(by).copied().or(own) else {
+                self.join(placed, named, (*by, naming), incoming).await?;
+                continue;
+            };
+            if let (kept, Some(gone)) = self.settle(named, there).await? {
+                placed.merge(gone, kept);
+            }
+        }
+        Ok(())
     }
 
     /// The pairs of the account that an answer keeps apart, each from both sides, if any of
@@ -345,14 +434,14 @@ impl Apply<'_> {
     /// For each of `new`, where the record it says it replaces is: in the same
     /// fetch, or stored in a transaction that no other record of this
     /// connection is still in. One parted from a record of the account goes to that one's in
-    /// the same way.
+    /// the same way. A name says nothing where someone said the two are two purchases.
     async fn named_replacements(
         &mut self,
         new: &[Unplaced],
     ) -> Result<Vec<Option<Replaced>>, SyncError> {
-        let ids: HashSet<&str> = new
+        let by_id: HashMap<&str, &Unplaced> = new
             .iter()
-            .map(|one| one.record.provider_id.as_str())
+            .map(|one| (one.record.provider_id.as_str(), one))
             .collect();
         // Read once for all: a binding may bring years of them back together.
         let together: Vec<TransactionId> = new.iter().filter_map(|one| one.together).collect();
@@ -371,8 +460,9 @@ impl Apply<'_> {
                 found.push(None);
                 continue;
             };
-            if ids.contains(named) {
-                found.push(Some(Replaced::Record(named.to_owned())));
+            if let Some(other) = by_id.get(named) {
+                let one_purchase = !one.told_apart_from(other);
+                found.push(one_purchase.then(|| Replaced::Record(named.to_owned())));
                 continue;
             }
             let source = self.tx.find_source(self.connection, named).await?;

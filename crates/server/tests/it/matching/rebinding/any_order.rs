@@ -257,8 +257,9 @@ impl Sequence {
         self.entered.story.steps.push(Step::Unbound(provider));
     }
 
-    async fn bind(&mut self, provider: usize, to: &AccountRecord) {
-        self.fed.bind(provider, to).await;
+    async fn bind(&mut self, provider: usize, to: &AccountRecord) -> Result<(), String> {
+        let bound = self.fed.try_bind(provider, to).await;
+        bound.unwrap();
         self.entered
             .story
             .steps
@@ -267,6 +268,10 @@ impl Sequence {
             } else {
                 Step::BoundToWrong(provider)
             });
+        if self.fed.has_one_nothing_removes().await {
+            return Err(self.told("a transaction has no record and no flag"));
+        }
+        Ok(())
     }
 
     async fn tell(&mut self, provider: usize, settled: bool) {
@@ -299,7 +304,7 @@ impl Sequence {
             let before = self.fed.all().await;
             self.unbind(provider).await;
             if !last && self.chance.one_in(2) {
-                self.bind(provider, bound).await;
+                self.bind(provider, bound).await?;
                 if !as_if_never_unbound(&before, &self.fed.all().await) {
                     return Err(self.told("not as if it had never been unbound"));
                 }
@@ -311,7 +316,7 @@ impl Sequence {
             } else {
                 &wrong
             };
-            self.bind(provider, to).await;
+            self.bind(provider, to).await?;
         }
         Ok(())
     }
@@ -373,7 +378,7 @@ async fn live(seed: u64) -> Result<(), String> {
     for provider in [0, 1] {
         if sequence.chance.one_in(3) {
             sequence.unbind(provider).await;
-            sequence.bind(provider, &right).await;
+            sequence.bind(provider, &right).await?;
         }
         sequence.tell(provider, false).await;
     }
