@@ -11,6 +11,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Span, Timestamp};
 use serde_json::{Value, json};
 
+use super::truthful::stamp;
 use super::{CARD, CHECKING, EXAMPLE_BANK_DOWN, Household, OAK_BANK, Purchase};
 
 const NAMELESS: &str = "One of your connections may need attention";
@@ -398,10 +399,10 @@ async fn a_day_of_syncs_has_one_whole_window_or_two() {
 }
 
 /// Numbers that look random, the same on every run.
-struct Dice(u64);
+pub(super) struct Dice(pub(super) u64);
 
 impl Dice {
-    fn below(&mut self, sides: u64) -> u64 {
+    pub(super) fn below(&mut self, sides: u64) -> u64 {
         let next = self.0.wrapping_mul(6_364_136_223_846_793_005);
         self.0 = next.wrapping_add(1_442_695_040_888_963_407);
         (self.0 >> 33) % sides
@@ -419,7 +420,7 @@ async fn whatever_a_bank_listed_is_stored_or_named_beside_nameless_errors() {
     live_through([2, 4], NAMELESS).await;
 }
 
-const ZONES: [&str; 3] = ["UTC", "America/Los_Angeles", "Pacific/Auckland"];
+pub(super) const ZONES: [&str; 3] = ["UTC", "America/Los_Angeles", "Pacific/Auckland"];
 
 /// Whether the day of `second`, as read in one of the zones the household `lived_in`, is
 /// named. A day heard of in one zone can be read as the one beside it in the next.
@@ -474,7 +475,8 @@ fn bank_answers(
 /// always answered is never said to miss anything.
 async fn live_through(seeds: impl IntoIterator<Item = u64>, error: &'static str) {
     for seed in seeds {
-        let mut dice = Dice(seed);
+        // The hours have dice of their own, so a seed keeps its timeline.
+        let (mut dice, mut hours) = (Dice(seed), Dice(seed + 1_000_000));
         let (home, _, _) = Household::two_banks().await;
         let (mut late_bought, mut late_from) = (0, 0);
         let mut bought: Vec<(&'static str, &'static str, i64)> = Vec::new();
@@ -529,7 +531,17 @@ async fn live_through(seeds: impl IntoIterator<Item = u64>, error: &'static str)
                 late_from = home.asked().1;
                 home.learns(LATE, vec![home.purchase(80, "LATE", "-1.00")]);
             }
+            let zone = lived_in[lived_in.len() - 1];
+            if hours.below(3) == 0 {
+                let balance_at = stamp(&home, &mut hours, zone, step % 2 == 0);
+                home.change(CHECKING, |account| account.balance_at = balance_at);
+            }
             if to_come || (off_for == 0 && dice.below(2) == 0) {
+                // Like a date to come, an hour to come is given only when coffer gets it at once.
+                if broken_for == 0 && at_once && !to_come && hours.below(3) == 0 {
+                    let balance_at = stamp(&home, &mut hours, zone, step % 2 == 0);
+                    home.change(CARD, |account| account.balance_at = balance_at);
+                }
                 home.sync().await;
             }
             refused_for = refused_for.saturating_sub(1);

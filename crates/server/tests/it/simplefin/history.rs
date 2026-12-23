@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 
 mod breaks;
 mod heard;
+mod truthful;
 
 const CHECKING: &str = "ACT-CHECKING";
 const CARD: &str = "ACT-CARD";
