@@ -131,7 +131,6 @@ async fn an_unbind_between_two_records_of_a_one_by_one_apply_loses_none() {
 
     use super::released::OneByOne;
     use crate::ledger::accounts::NewAccountInput;
-    use crate::sync::apply::NormalizedTransaction;
     use crate::sync::provider::ProviderKind;
     use crate::testkit::TestServer;
 
@@ -182,24 +181,10 @@ async fn an_unbind_between_two_records_of_a_one_by_one_apply_loses_none() {
         .id;
     tx.commit().await.unwrap();
     server.sync.bind(&alice, feed, account).await.unwrap();
-    let records = (1..=RECORDS).map(|index| NormalizedTransaction {
-        provider_id: format!("record {index}"),
-        posted_on: date(2026, 10, 5),
-        date_reported: true,
-        transacted_on: None,
-        amount_minor: -100 * i64::from(index),
-        amount_raw: format!("-{index}"),
-        description: format!("SHOP {index}"),
-        payee: None,
-        memo: None,
-        pending: false,
-        replaces_provider_id: None,
-        dating: None,
-    });
     let job = OneByOne {
         connection,
         provider_account: feed,
-        transactions: records.collect(),
+        transactions: (1..=RECORDS).map(purchase).collect(),
         removed: Vec::new(),
         skipped: 0,
         balance: None,
@@ -232,15 +217,35 @@ async fn an_unbind_between_two_records_of_a_one_by_one_apply_loses_none() {
     let mut tx = server.store.begin_read().await.unwrap();
     let held = tx.held_sources(feed).await.unwrap();
     assert_eq!(held.len(), RECORDS as usize, "a record is lost");
-    assert!(tx.transactions_fed_by(feed).await.unwrap().is_empty());
+    let made = tx.transactions_fed_by(feed).await.unwrap();
+    assert_eq!(made.len(), 0, "one is still in the account");
     drop(tx);
 
     server.sync.bind(&alice, feed, account).await.unwrap();
 
     let mut tx = server.store.begin_read().await.unwrap();
-    assert!(tx.held_sources(feed).await.unwrap().is_empty());
-    let fed = tx.transactions_fed_by(feed).await.unwrap();
-    assert_eq!(fed.len(), RECORDS as usize, "one transaction each");
+    let held = tx.held_sources(feed).await.unwrap();
+    assert_eq!(held.len(), 0, "one is still held");
+    let made = tx.transactions_fed_by(feed).await.unwrap();
+    assert_eq!(made.len(), RECORDS as usize, "one transaction each");
+}
+
+/// A purchase no other `index` looks like.
+fn purchase(index: u32) -> crate::sync::apply::NormalizedTransaction {
+    crate::sync::apply::NormalizedTransaction {
+        provider_id: format!("record {index}"),
+        posted_on: date(2026, 10, 5),
+        date_reported: true,
+        transacted_on: None,
+        amount_minor: -100 * i64::from(index),
+        amount_raw: format!("-{index}"),
+        description: format!("SHOP {index}"),
+        payee: None,
+        memo: None,
+        pending: false,
+        replaces_provider_id: None,
+        dating: None,
+    }
 }
 
 /// The bridge refuses a window of more than 90 days. In every time zone,
