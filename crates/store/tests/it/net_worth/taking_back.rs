@@ -103,6 +103,35 @@ async fn only_its_own_days_go_and_the_rows_are_a_rebuilds() {
     }
 }
 
+/// The other way round: what its sync wrote over is gone, so taking it back leaves the day
+/// empty until a balance is reported or recorded for it again.
+#[tokio::test]
+async fn what_it_wrote_over_is_not_restored() {
+    let (_dir, store) = open().await;
+    let account = holding(&store, "USD").await;
+    let own = feeder(&store, "alice", account).await;
+    let other = feeder(&store, "bob", account).await;
+    report(&store, &other, 5, 1).await;
+    snap(&store, account, oct(6), 2).await;
+    for day in [5, 6] {
+        report(&store, &own, day, 100).await;
+    }
+
+    let mut tx = store.begin().await.unwrap();
+    let days = tx.take_back_balances(own.id, account).await.unwrap();
+    assert_eq!(days.own, 2);
+    for (case, day) in [("another provider's", 5), ("a person's", 6)] {
+        let there = tx.balance_on(account, oct(day)).await.unwrap().is_some();
+        assert!(!there, "{case}");
+    }
+    tx.commit().await.unwrap();
+
+    report(&store, &other, 5, 1).await;
+    let mut tx = store.begin().await.unwrap();
+    let again = tx.balance_on(account, oct(5)).await.unwrap();
+    assert!(again.is_some(), "reported again");
+}
+
 /// Migration 0040 on a database with balances: whose each is where one provider account
 /// feeds the account, and nobody's where two do.
 #[tokio::test]

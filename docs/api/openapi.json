@@ -5674,7 +5674,7 @@
           "connections"
         ],
         "summary": "Binds a provider account to an account.",
-        "description": "Binds an unbound provider account to an open account in the same currency. The records synced while it was unbound become the account's transactions and the balances reported meanwhile its history, without replacing a balance it has for that day, and later syncs bring the rest. After `unbindProviderAccount`, each record goes back to the transaction it left (`rejoined`), and one kept in the account it was bound to before moves here with everything entered on it (`moved`). `left_behind` counts those that got no record back and stay where they are: tell the member, since a purchase may show twice. Needs `write` on the account; a token with account grants also needs `all` at `write`.",
+        "description": "Binds an unbound provider account to an open account in the same currency. The records synced while it was unbound become the account's transactions and the balances reported meanwhile its history, without replacing a balance it has for that day, and later syncs bring the rest. After `unbindProviderAccount`, each record goes back to the transaction it left (`rejoined`), and one kept in the account it was bound to before moves here with everything entered on it (`moved`). `left_behind` counts those that got no record back and stay where they are: tell the member, since a purchase may show twice. A moved transaction brings its notes and splits, so whoever reads this account can then read them, a token granted only this account included. Needs `write` on the account; a token with account grants also needs `all` at `write`.",
         "operationId": "bindProviderAccount",
         "parameters": [
           {
@@ -6294,7 +6294,7 @@
           "connections"
         ],
         "summary": "Says what unbinding a provider account would do.",
-        "description": "What `unbindProviderAccount` would do now, changing nothing: how much leaves the account and from which day on, how much stays because a person worked on it, and `text`, which says it in words. Show both to the member, and unbind only once they agree. Needs what unbinding needs: `write` and every area; a token with account grants also needs `all` at `write`.",
+        "description": "What `unbindProviderAccount` would do now, changing nothing: how much leaves the account and from which day on, how much stays because a person worked on it, and `text`, which says it in words. Show both to the member, and unbind only once they agree. The counts are of now, and a sync before the unbind can change them: what an unbind deletes untouched returns with the next bind. Needs what unbinding needs: `write` and every area; a token with account grants also needs `all` at `write`.",
         "operationId": "previewUnbindProviderAccount",
         "parameters": [
           {

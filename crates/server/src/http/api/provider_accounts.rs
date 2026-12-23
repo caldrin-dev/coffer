@@ -75,7 +75,10 @@ const UNBIND_TEXT: &str = "Transactions only this bank account reported and nobo
     flagged source_removed, and so do those merged or told apart by hand and those another \
     provider reports too. What leaves is held, and comes back when this bank \
     account is bound again, to this account or to the right one, unless its connection is \
-    removed before that. If the bank only gave the \
+    removed before that. A category only a rule filled comes back only if a rule that is still \
+    enabled fills it. A balance this bank account's sync wrote over one from another provider \
+    or a person, for the same day, isn't restored: that day stays empty until a balance is \
+    reported or recorded for it again. If the bank only gave the \
     account a new id, older history leaves too: the new id brings back only the days its \
     provider still reports, and the rest comes back only when this one is bound again.";
 const HISTORY_STAYS_TEXT: &str = "The connection is removed, so nothing could bring this \
@@ -165,7 +168,9 @@ pub(super) async fn list(
                    (`rejoined`), and one kept in the account it was bound to before moves here \
                    with everything entered on it (`moved`). `left_behind` counts those that got \
                    no record back and stay where they are: tell the member, since a purchase \
-                   may show twice. Needs `write` on the account; a token with \
+                   may show twice. A moved transaction brings its notes and splits, so whoever \
+                   reads this account can then read them, a token granted only this account \
+                   included. Needs `write` on the account; a token with \
                    account grants also needs `all` at `write`.",
     security(("bearer" = [])),
     params(ProviderAccountPath),
@@ -206,7 +211,9 @@ pub(super) async fn bind(
     description = "What `unbindProviderAccount` would do now, changing nothing: how much leaves \
                    the account and from which day on, how much stays because a person worked on \
                    it, and `text`, which says it in words. Show both to the member, and unbind \
-                   only once they agree. Needs what unbinding needs: `write` and every area; a \
+                   only once they agree. The counts are of now, and a sync before the unbind can \
+                   change them: what an unbind deletes untouched returns with the next bind. \
+                   Needs what unbinding needs: `write` and every area; a \
                    token with account grants also needs `all` at `write`.",
     security(("bearer" = [])),
     params(ProviderAccountPath),

@@ -933,7 +933,12 @@ decides, since it rewrites the history of both accounts. It needs `write` and `e
    `transactions_left_to_another` stay too, since another provider reports them.
    `balance_days_unattributed` are balances from before coffer kept which provider account
    reported them: they stay, and only a person can correct them. `text` says it in words: show the
-   member the counts and that text.
+   member the counts and that text. Two things the next bind doesn't bring back as they were: a
+   category only a rule filled comes back only if a rule that is still enabled fills it, and a
+   balance this provider account's sync wrote over one from another provider or a person, for the
+   same day, isn't restored (the day stays empty until a balance is reported or recorded for it
+   again). The counts are of now: what a sync adds before the unbind and nobody worked on leaves
+   too, and returns with the next bind.
 2. `POST .../unbind` with `{"account": "<id>"}`, the account it is bound to now, does it and
    answers the same counts. If it was bound elsewhere meanwhile, or isn't bound any more, the answer
    is a 409 `conflict` and nothing changes: ask for the preview again. It takes no

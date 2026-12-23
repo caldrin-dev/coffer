@@ -279,6 +279,10 @@
     reach it through one. A token holding that access can still unbind and then remove the
     connection. The records of the deleted transactions then stay in the database, but nothing in
     coffer can bind them again: only a backup brings those transactions back.
+  - **A bind after an unbind moves what was written.** The kept transactions go to the account
+    it names with their notes and splits, so a token granted only that account can then read
+    them, whatever account they were written on. The member who binds decides that, and the
+    bind's API description says it.
   - Idempotency keys belong to the credential that sent them, so a token
     never receives a stored response another token (or the member's
     session) earned, and a create is authorized before its key is
