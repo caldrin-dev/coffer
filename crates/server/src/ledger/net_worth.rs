@@ -58,6 +58,15 @@ pub struct NetWorthQuery {
     pub account_points: Option<bool>,
 }
 
+/// What a report covers, once the defaults of a [`NetWorthQuery`] are filled in.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ReportRange {
+    pub(super) from: Date,
+    pub(super) to: Date,
+    pub(super) interval: NetWorthInterval,
+    pub(super) account_points: bool,
+}
+
 /// Which rates to read.
 #[derive(Debug, Clone, Copy, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -179,17 +188,6 @@ impl Ledger {
         actor: &Actor,
         query_for: impl FnOnce(Date) -> NetWorthQuery,
     ) -> Result<NetWorthReport, LedgerError> {
-        let (_, report, _) = self.net_worth_and_accounts(actor, query_for).await?;
-        Ok(report)
-    }
-
-    /// [`Self::net_worth_by_day`] with the household's day it was made on and the accounts
-    /// it was made from, from the same read.
-    pub(super) async fn net_worth_and_accounts(
-        &self,
-        actor: &Actor,
-        query_for: impl FnOnce(Date) -> NetWorthQuery,
-    ) -> Result<(Date, NetWorthReport, Vec<AccountRecord>), LedgerError> {
         authorize(actor, Action::ReadHousehold)?;
         let scope = self
             .access
@@ -223,13 +221,30 @@ impl Ledger {
             .store
             .net_worth_data(&scope, from, answerable, interval)
             .await?;
-
-        let input = NetWorthInput {
-            today,
+        let asked = ReportRange {
             from,
             to,
             interval,
             account_points: query.account_points.unwrap_or(true),
+        };
+        self.report_from(data, asked, today, &zone)
+    }
+
+    /// The report `asked` for on `today`, a day of `zone`, made of `data`, which was read for
+    /// that range.
+    pub(super) fn report_from(
+        &self,
+        data: NetWorthData,
+        asked: ReportRange,
+        today: Date,
+        zone: &TimeZone,
+    ) -> Result<NetWorthReport, LedgerError> {
+        let input = NetWorthInput {
+            today,
+            from: asked.from,
+            to: asked.to,
+            interval: asked.interval,
+            account_points: asked.account_points,
             coverage: self.currency_states(&data),
             through: data.state.current_through(),
             rebuild_needed: data.state.rebuild_needed,
@@ -240,11 +255,10 @@ impl Ledger {
             accounts: data
                 .accounts
                 .iter()
-                .map(|record| report_account(record, &zone))
+                .map(|record| report_account(record, zone))
                 .collect(),
         };
-        let report = net_worth_report(&input).map_err(refused)?;
-        Ok((today, report, data.accounts))
+        net_worth_report(&input).map_err(refused)
     }
 
     /// Why rates may be missing, per currency of a visible account or the display

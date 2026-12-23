@@ -10,6 +10,7 @@ use super::{
     MIN_GROWTH_BP, SavingSource, TargetReach, div_half_away, money,
 };
 use crate::money::{Currency, Money};
+use crate::net_worth::MIN_VALUE_DATE;
 
 /// What a monthly factor is in units of: 10^12 is no growth.
 pub(super) const SCALE: i128 = 1_000_000_000_000;
@@ -17,6 +18,17 @@ pub(super) const SCALE: i128 = 1_000_000_000_000;
 const ONE_BP: i128 = 10_000;
 /// How many months the lines cover.
 const HORIZON_MONTHS: u16 = HORIZON_YEARS as u16 * 12;
+/// How many months before this one the history goes back: with this one, as many points as a
+/// net worth report may answer.
+const HISTORY_MONTHS: i64 = 999;
+
+/// The first day of the net worth the history is made from, month by month up to `today`.
+#[must_use]
+pub fn history_start(today: Date) -> Date {
+    today
+        .checked_sub(Span::new().months(HISTORY_MONTHS))
+        .map_or(MIN_VALUE_DATE, |from| from.max(MIN_VALUE_DATE))
+}
 
 /// A whole number of at most 512 bits, in base 2^64, smallest digit first.
 type Wide = [i128; 8];

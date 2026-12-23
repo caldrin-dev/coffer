@@ -1,23 +1,27 @@
 //! Future's settings, and what its projection reads of a year of transactions (money redesign
 //! §4.7); [`crate::saving_ledger`] reads the transactions.
 
-use coffer_domain::future::{FutureSettings, SavingLedger, saving_window};
+use coffer_domain::future::{FutureSettings, SavingLedger, history_start, saving_window};
 use coffer_domain::fx::RateBook;
 use coffer_domain::money::{Currency, Money};
+use coffer_domain::net_worth::NetWorthInterval;
+use coffer_domain::policy::AccountScope;
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row as _, SqliteExecutor};
 
 use crate::convert::{corrupt, int, text_opt};
 use crate::fx::load_rate_book;
-use crate::household::fetch_display_currency;
+use crate::net_worth::fetch_net_worth;
 use crate::saving_ledger::saving_ledger;
-use crate::{Store, StoreError, StoreTx};
+use crate::{NetWorthData, Store, StoreError, StoreTx};
 
-/// What the projection reads besides net worth.
+/// Everything the projection reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FutureData {
     pub settings: FutureSettings,
+    /// What a report of every account reads, month by month from [`history_start`] to today.
+    pub net_worth: NetWorthData,
     /// What moved in the 12 complete months before today's.
     pub saving: SavingLedger,
     /// The rates today of the currencies of `saving`'s lines, and of the display currency.
@@ -69,8 +73,7 @@ impl Store {
         fetch_future_settings(&self.pool).await
     }
 
-    /// Everything the projection reads besides net worth, seen at one moment. `today` is the
-    /// household's day.
+    /// Everything the projection reads, seen at one moment. `today` is the household's day.
     ///
     /// It sums every one of the household's accounts: a caller must not answer it to anyone
     /// who can't read them all.
@@ -81,18 +84,28 @@ impl Store {
     /// including a row that no longer parses.
     pub async fn future_data(&self, today: Date) -> Result<FutureData, StoreError> {
         let window = saving_window(today).map_err(StoreError::backend)?;
-        // One read transaction: a sync committing midway can't split a projection.
+        // One read transaction: a sync, a rate or a setting committing midway can't split a
+        // projection.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
         let settings = fetch_future_settings(&mut *tx).await?;
+        let net_worth = fetch_net_worth(
+            &mut tx,
+            &AccountScope::All,
+            history_start(today),
+            today,
+            NetWorthInterval::Month,
+        )
+        .await?;
         let saving = saving_ledger(&mut tx, window, today).await?;
         let mut currencies: Vec<Currency> = saving.lines.iter().map(|line| line.currency).collect();
-        currencies.extend(fetch_display_currency(&mut *tx).await?);
+        currencies.extend(net_worth.display);
         currencies.sort_unstable();
         currencies.dedup();
         let rates = load_rate_book(&mut tx, &currencies, today, today).await?;
         tx.commit().await.map_err(StoreError::from_sqlx)?;
         Ok(FutureData {
             settings,
+            net_worth,
             saving,
             rates,
         })

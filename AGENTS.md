@@ -58,7 +58,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
   with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
-  (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its read,
+  (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
   which the domain's one rule for the saving (`future/saving.rs`) reads.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`

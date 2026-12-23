@@ -168,6 +168,59 @@ async fn fetch_coverage(
         .collect()
 }
 
+/// What [`Store::net_worth_data`] answers, read on `conn`, which must be in a transaction for
+/// it to be of one moment.
+pub(crate) async fn fetch_net_worth(
+    conn: &mut SqliteConnection,
+    scope: &AccountScope,
+    from: Date,
+    to: Date,
+    interval: NetWorthInterval,
+) -> Result<NetWorthData, StoreError> {
+    let state = fetch_state(&mut *conn).await?;
+    let display = fetch_display_currency(&mut *conn).await?;
+    let stale_after_days = fetch_forecast_settings(&mut *conn).await?.stale_after_days;
+    let accounts = accounts_in_scope(&mut *conn, scope, true).await?;
+    let (rows, first_on) = match state.current_through() {
+        Some(through) => {
+            let included: Vec<AccountId> = accounts
+                .iter()
+                .filter(|one| one.include_in_net_worth || one.belongs_to != BelongsTo::Household)
+                .map(|one| one.id)
+                .collect();
+            let every: Vec<AccountId> = accounts.iter().map(|one| one.id).collect();
+            let end = to.min(through);
+            let dates: Vec<Date> = if from <= end {
+                period_ends(from, end, interval)
+                    .map_err(|_| StoreError::Invalid("a range a report refuses"))?
+                    .iter()
+                    .map(|period| period.on)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (
+                fetch_rows(&mut *conn, &included, &dates, display).await?,
+                fetch_first_on(&mut *conn, &every, through).await?,
+            )
+        }
+        None => (Vec::new(), Vec::new()),
+    };
+    let codes = codes_of(&accounts, display);
+    let coverage = fetch_coverage(&mut *conn, &codes).await?;
+    let manual_rates_held = currencies_with_manual_rates(&mut *conn, &codes).await?;
+    Ok(NetWorthData {
+        state,
+        display,
+        stale_after_days,
+        accounts,
+        rows,
+        first_on,
+        coverage,
+        manual_rates_held,
+    })
+}
+
 impl Store {
     /// The daily table's state.
     ///
@@ -207,53 +260,11 @@ impl Store {
         to: Date,
         interval: NetWorthInterval,
     ) -> Result<NetWorthData, StoreError> {
-        // One read transaction, the state first: a fill or a rebuild can't split it.
+        // One read transaction: a fill or a rebuild can't split it.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let state = fetch_state(&mut *tx).await?;
-        let display = fetch_display_currency(&mut *tx).await?;
-        let stale_after_days = fetch_forecast_settings(&mut *tx).await?.stale_after_days;
-        let accounts = accounts_in_scope(&mut *tx, scope, true).await?;
-        let (rows, first_on) = match state.current_through() {
-            Some(through) => {
-                let included: Vec<AccountId> = accounts
-                    .iter()
-                    .filter(|one| {
-                        one.include_in_net_worth || one.belongs_to != BelongsTo::Household
-                    })
-                    .map(|one| one.id)
-                    .collect();
-                let every: Vec<AccountId> = accounts.iter().map(|one| one.id).collect();
-                let end = to.min(through);
-                let dates: Vec<Date> = if from <= end {
-                    period_ends(from, end, interval)
-                        .map_err(|_| StoreError::Invalid("a range a report refuses"))?
-                        .iter()
-                        .map(|period| period.on)
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                (
-                    fetch_rows(&mut tx, &included, &dates, display).await?,
-                    fetch_first_on(&mut tx, &every, through).await?,
-                )
-            }
-            None => (Vec::new(), Vec::new()),
-        };
-        let codes = codes_of(&accounts, display);
-        let coverage = fetch_coverage(&mut tx, &codes).await?;
-        let manual_rates_held = currencies_with_manual_rates(&mut tx, &codes).await?;
+        let data = fetch_net_worth(&mut tx, scope, from, to, interval).await?;
         tx.commit().await.map_err(StoreError::from_sqlx)?;
-        Ok(NetWorthData {
-            state,
-            display,
-            stale_after_days,
-            accounts,
-            rows,
-            first_on,
-            coverage,
-            manual_rates_held,
-        })
+        Ok(data)
     }
 }
 
