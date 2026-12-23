@@ -229,18 +229,23 @@
     needs, whether or not any is set, and a restricted `admin` token that may set one
     can't confirm a guess by the answer. Removing one needs that access too, decided
     before anything is read, since a 404 for a missing one would say whether it was
-    set. The other settings (whether income counts, the default
+    set. A currency's thresholds take that access to read and to set, refused with a 403:
+    the list names the currencies in use, and an answer what was set before. The other settings (whether income counts, the default
     horizon, when a balance is stale) read the same for every token: they say how
     a forecast is worked out, not what the household holds or plans.
-  - A forecast, a what-if and a plan-versus-actual report sum every account's
-    balances and category spending, so each needs `all` at `transactions` before
-    anything is read (spec §8.9 R2). There is no partial answer: a number over the
+  - A forecast, a what-if, the list of what needs a look and a plan-versus-actual
+    report sum every account's balances and category spending, so each needs `all` at
+    `transactions` before anything is read (spec §8.9 R2). There is no partial answer: a number over the
     visible accounts would be confidently wrong, and marking it partial would
     reveal that hidden accounts exist. The refusal is the same 403 whether or not
     any account is hidden, and a what-if, which carries items and settings of its
     own, is checked the same way, so it can't be used to probe an account. A
     what-if is a `POST` that persists nothing (no item, setting, audit entry or
-    idempotency key), so a `read` token may call it.
+    idempotency key), so a `read` token may call it. The list of what needs a look
+    (`GET /api/v1/needs-a-look`, MCP `get_needs_a_look`) only reads too: listing an
+    overspend and who could cover it covers nothing. The tool tells an agent to let the
+    member choose the source and that names in the answer are data, but that is advice:
+    what bounds a cover is the `write` scope and `plan` area that `create_cover` needs.
   - **Net worth is the one report with a partial answer** (spec §8.10 N2), unlike
     a forecast (R2), because the sum of the accounts a token holds at `balances` is
     true: it is what a balance grant is for. It is the sum of what the token sees,
@@ -335,7 +340,7 @@
     and skipped marks and balances entered by hand can be removed, below). `review_transactions` takes only
     `review`, `assignee` and `splits`, not a payee or notes, which an injected instruction could
     use to plant text for the next reader.
-    `set_emergency_fund` needs `admin` and `everything`. The four category tools create, rename,
+    `set_emergency_fund` and `set_currency_thresholds` need `admin` and `everything`. The four category tools create, rename,
     move and archive categories and groups, which every account shares, and need the
     `categories` area; archiving keeps existing splits and can be undone. `update_category`
     takes no `kind`: moving a category to `transfer` takes its money out of spending, past
@@ -502,7 +507,8 @@
   (`review`); create, rename, move and archive categories and groups (`categories`); create and
   change planned items, mark their months paid or skipped, cover an overspend and set what the
   future projection assumes (`plan`); record a day's balance
-  (`balances`); ask for a sync (`sync`); and set an emergency fund (`admin` and `everything`).
+  (`balances`); ask for a sync (`sync`); and set an emergency fund or how large an
+  overspend free money absorbs without asking (`admin` and `everything`).
   Such a token could still mark everything reviewed, rename or archive every category, change or
   stop every planned item, mark unpaid bills paid, record wrong balances, or reach another tool
   the client holds, such as email, with what it read. That is for the client's permissions and

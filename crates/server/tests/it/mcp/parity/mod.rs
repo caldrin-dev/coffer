@@ -196,6 +196,23 @@ fn emergency_fund_case() -> Case {
     }
 }
 
+/// The thresholds listed, and the euro's set and put back, which only an admin token may.
+fn threshold_cases() -> Vec<Case> {
+    let mut cases = vec![get(
+        "list_thresholds",
+        json!({}),
+        "/api/v1/household/thresholds",
+    )];
+    cases.extend([json!(5_000), Value::Null].map(|auto_cover| Case {
+        tool: "set_currency_thresholds",
+        arguments: json!({"currency": "EUR", "auto_cover": auto_cover.clone()}),
+        method: Method::PUT,
+        uri: "/api/v1/household/thresholds/EUR".to_owned(),
+        body: Some(json!({"auto_cover": auto_cover})),
+    }));
+    cases
+}
+
 /// Every tool at least once. A new tool fails [`every_tool_answers_as_its_operation_does`]
 /// until it has a row here.
 fn cases(household: &Household) -> Vec<Case> {
@@ -285,6 +302,7 @@ fn cases(household: &Household) -> Vec<Case> {
             ]})),
         },
     ];
+    cases.extend(threshold_cases());
     cases.extend(forecast_cases());
     cases.extend(future_cases());
     cases.extend(category_cases(household));
@@ -493,6 +511,7 @@ fn forecast_cases() -> Vec<Case> {
             json!({"month": "2026-01"}),
             "/api/v1/buckets?month=2026-01",
         ),
+        get("get_needs_a_look", json!({}), "/api/v1/needs-a-look"),
         get("get_cash_projection", json!({}), "/api/v1/cash-projection"),
         get(
             "get_cash_projection",

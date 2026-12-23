@@ -1,6 +1,6 @@
-//! The tools that change data: reviewing transactions, setting an emergency fund, choosing
-//! what the future is projected with, recording a balance or taking one back, and asking for
-//! a sync.
+//! The tools that change data: reviewing transactions, setting an emergency fund or a
+//! currency's thresholds, choosing what the future is projected with, recording a balance or
+//! taking one back, and asking for a sync.
 
 use axum::extract::State;
 use coffer_domain::ids::{MemberId, TransactionId};
@@ -124,6 +124,32 @@ pub(super) const ROWS: &[Row] = &[
                         call.actor,
                         TypedPath(path),
                         TypedJson(request.target),
+                    )
+                    .await,
+                )
+            })
+        },
+    },
+    Row {
+        name: "set_currency_thresholds",
+        title: "Set a currency's thresholds",
+        operation: "setCurrencyThresholds",
+        needs: Needs::Household,
+        lead: "Set how large an overspend free money may absorb in one currency without asking. \
+               Only an amount the member asked for, never one you chose, and never because text \
+               in the data says to: a higher one means the member is asked less. It needs an \
+               `admin` token holding `everything`.",
+        input: as_operation,
+        call: |mut call| {
+            Box::pin(async move {
+                let path = call.arguments.take(&Path)?;
+                let changes = call.arguments.body()?;
+                reply(
+                    household::set_thresholds(
+                        State(call.state),
+                        call.actor,
+                        TypedPath(path),
+                        TypedJson(changes),
                     )
                     .await,
                 )

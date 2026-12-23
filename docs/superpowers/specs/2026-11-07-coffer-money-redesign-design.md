@@ -193,7 +193,8 @@ When a bucket's spent exceeds its planned amount this month:
    shortfall is next), Home asks: "Restaurants went $640 over. Free money covers $180; take the
    rest from: Hobbies, Clothes, Japan trip, Emergency fund". Nothing is moved until the owner
    picks; meanwhile the number honestly shows the emergency fund dipping.
-5. **Auto-cover threshold** (household setting, default $100, my call): an overspend at or below
+5. **Auto-cover threshold** (household setting per currency, default 100 major units such as
+   $100, my call): an overspend at or below
    it is covered from free money silently and listed on Home after the fact; above it, Home lists
    it as needing a look even when free money absorbs it.
 6. From the cover sheet the owner can instead **change the plan** ("Raise Restaurants to $350 a
@@ -270,6 +271,8 @@ New or changed, each with OpenAPI entries, MCP tools and authorization like thei
   actual, building on `plan_report`; resolve #120's disagreement between plan vs actual and the
   forecast about what paid a bill in the same change, since Money depends on it).
 - Covers: create, list, undo.
+- `GET` what needs a look this month (§4.6, §10.6): `GET /api/v1/needs-a-look`, MCP
+  `get_needs_a_look`. Read-only, with the forecast's access.
 - Household settings: emergency fund target, auto-cover threshold, invest minimum.
 - Keep-or-invest suggestion and the 3-month low point (may be part of the free money response).
 - Later: Future projection, target, what-ifs.
@@ -332,7 +335,8 @@ change something above, this section wins.
    given cover money owes only its unpaid occurrences, and what is past its excess is saved, with
    a caution naming the cover and what of it is unused. The same caution names what a budget that
    repeats less often than monthly no longer needs over its period, in a month it has no
-   occurrence in, since nothing is held for it then. A draw made before the goal's start date
+   occurrence in, since nothing is held for it then: past what this month added to its overspend
+   (§10.6), so a cover never pays for an earlier month's. A draw made before the goal's start date
    counts for nothing, since a goal started again accrues from 0. A finished month's covers are
    history: they move their money whatever becomes of their items, and raise no caution. So this
    month reads the plan as it is now, and a finished month its covers as they were made. A cover
@@ -353,9 +357,20 @@ change something above, this section wins.
    original reason for the floor blocker (`plan/settings.rs:61-63`) was not overstating what can
    be invested, and that is preserved. Remove the forecast's `FloorNotSet` blocker deliberately,
    with the reason in the commit, and turn it into that caution.
-6. **Needs a look is derived, not stored.** Covered overspends of the current month are listed
-   until the month ends; no acknowledgement table. Overspends needing a source stay until covered
-   or the month ends (then their excess has simply come from free money). "Not now" on the invest
+6. **Needs a look is derived, not stored.** An overspend of the current month that free money
+   absorbed is listed until the month ends or a cover takes it over; no acknowledgement table. One
+   needing a source stays until it is covered, free money can absorb it again or the month ends
+   (then its excess has simply come from free money). Free money goes to the smallest overspends
+   of each currency first, by their size before covers, and what the emergency fund covers is never
+   asked for again. A source is offered only for what it takes off the overspend, so none is offered
+   for what a bill lent out of money it has yet to pay or saved, which comes back to it first. A
+   bill that is over lends what it has left, its own overspend stays listed, and once it lent, what
+   it lent is not asked for again. A bill given more than it lent lends nothing. A budget that repeats less often than monthly is listed only for the part of its
+   overspend that this month's spending caused: what it is over by now less what it was over by at the
+   end of last month, both at today's plan, less this month's covers. Last month is read today, with
+   every payment made since (spec §8.9 R9c): a late payment of one of its bills can raise what it was
+   over by, which its own buckets show and this month's list leaves out. The list also holds covers no longer needed, budgets ahead of pace,
+   bills of this month paid at another amount and how many transactions wait for a review. "Not now" on the invest
    card is stored per household as the dismissed amount; the card returns when free money moves
    past it by more than the invest minimum.
 7. **Bills and overspend.** A Bill's "spent" is its matched payment. Matched within today's

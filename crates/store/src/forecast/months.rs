@@ -215,7 +215,8 @@ impl StoreTx {
     }
 }
 
-async fn read_buckets(
+/// [`Store::buckets_data`], as `conn` sees it.
+pub(crate) async fn read_buckets(
     conn: &mut SqliteConnection,
     as_of: Date,
     today: Date,
