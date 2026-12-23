@@ -621,5 +621,9 @@ async fn the_upgrade_keeps_a_merge_whose_hold_is_no_longer_listed() {
     let after = home.bought_at(checking, "INN").await;
     let shown = |txn: &TransactionRecord| (txn.id, txn.posted_on, txn.amount_minor, txn.pending);
     assert!(shown(&after) == shown(&merged), "the charge changed");
-    assert_eq!(after.sources.len(), 1, "the whole window dropped its record");
+    assert_eq!(
+        after.sources.len(),
+        1,
+        "the whole window dropped its record"
+    );
 }

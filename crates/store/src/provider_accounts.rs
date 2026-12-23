@@ -100,7 +100,8 @@ pub struct ProviderAccountRecord {
     /// When a member dismissed it, leaving it unbound on purpose; `None` while it is not
     /// dismissed, and always for a bound one.
     pub dismissed_at: Option<Timestamp>,
-    /// When the provider first gave the day of the last balance it reported.
+    /// When the provider first gave the day of the last balance it reported. One days ahead that
+    /// moves by a day is the same one: a change of the household's zone does that.
     pub last_balance_told_at: Option<Timestamp>,
     /// The latest day its bank is known to have spoken of, from the first day of the first
     /// window that listed it on; `None` for a cursor provider.
@@ -259,7 +260,10 @@ impl StoreTx {
                  ELSE last_balance_on END, \
              last_balance_told_at = CASE \
                  WHEN excluded.last_balance_on IS NULL \
-                     OR excluded.last_balance_on = last_balance_on THEN last_balance_told_at \
+                     OR excluded.last_balance_on = last_balance_on \
+                     OR (last_balance_on > date(last_balance_told_at / 1000, 'unixepoch', '+1 day') \
+                         AND abs(julianday(excluded.last_balance_on) \
+                             - julianday(last_balance_on)) <= 1) THEN last_balance_told_at \
                  ELSE excluded.last_balance_told_at END, \
              last_seen_at = excluded.last_seen_at"
         );

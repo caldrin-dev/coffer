@@ -370,7 +370,10 @@ async fn a_day_of_syncs_has_one_whole_window_or_two() {
         let asked = &bank.asked_from[before..];
         assert_eq!(i64::try_from(asked.len()).unwrap(), syncs, "{hours} hours");
         // Each went back 88 days from its own day, so before 80 days before the first.
-        for (day, asked) in asked.chunks(usize::try_from(24 / hours).unwrap()).enumerate() {
+        for (day, asked) in asked
+            .chunks(usize::try_from(24 / hours).unwrap())
+            .enumerate()
+        {
             let whole = asked.iter().filter(|&&from| from < start - 80 * 86_400);
             let whole = whole.count();
             assert!((1..=2).contains(&whole), "every {hours} hours, day {day}");
@@ -391,7 +394,8 @@ impl Dice {
 
 #[tokio::test]
 async fn whatever_a_bank_listed_is_stored_or_its_day_is_named() {
-    live_through([1, 3], EXAMPLE_BANK_DOWN).await;
+    // 442: a balance dated days ahead, a silent bank, and a move to another zone and back.
+    live_through([1, 3, 442], EXAMPLE_BANK_DOWN).await;
 }
 
 #[tokio::test]
