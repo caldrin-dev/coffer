@@ -150,9 +150,11 @@
   commits after the removal keeps its session. A request let in before its session ended
   writes nothing after: `Store::begin_for` reads the session or agent token again inside the
   write transaction, holding the write lock, and refuses one that ended, expired or belongs to a
-  disabled member, or a member who asked as an admin and isn't one any more. A write can't skip
-  it unnoticed: `append_audit` refuses an entry by an actor its transaction didn't check, and a
-  test lists every transaction opened without the check, which covers a write with no entry.
+  disabled member, or a member who asked as an admin and isn't one any more. Two things catch a
+  write that leaves the check out: `append_audit` refuses an entry by an actor its transaction
+  didn't check, and a test counts, file by file, the places the server and the store open a
+  transaction without it. Neither catches a write that records no audit entry and is added inside
+  a transaction already listed, or a statement run outside any transaction.
   What asks a provider first (adding, reconnecting or removing a connection, a Plaid link token)
   reads the credential again before that call too; one ended during the call writes nothing, but
   what the provider did stands. A long rule run stops at its next batch and keeps what is done; a
