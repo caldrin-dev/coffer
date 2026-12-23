@@ -128,16 +128,24 @@ pub(super) fn cautions(
             }),
     );
     if input.include_income {
-        cautions.extend(
-            input
-                .items
-                .iter()
-                .zip(&reduction.by_item)
-                .filter(|(item, _)| item.account_hint.is_none_or(|hint| counted.contains(&hint)))
-                .flat_map(|(item, adjustment)| due_soon(item, adjustment, input.as_of)),
-        );
+        cautions.extend(income_due_soon(input, reduction, counted));
     }
     Ok(cautions)
+}
+
+/// A caution for each planned income due soon that counts though nothing says it arrived.
+fn income_due_soon(
+    input: &ForecastInput,
+    reduction: &Reduction,
+    counted: &BTreeSet<AccountId>,
+) -> Vec<Caution> {
+    input
+        .items
+        .iter()
+        .zip(&reduction.by_item)
+        .filter(|(item, _)| item.account_hint.is_none_or(|hint| counted.contains(&hint)))
+        .flat_map(|(item, adjustment)| due_soon(item, adjustment, input.as_of))
+        .collect()
 }
 
 fn account_cautions(account: &AccountInput, input: &ForecastInput, cautions: &mut Vec<Caution>) {

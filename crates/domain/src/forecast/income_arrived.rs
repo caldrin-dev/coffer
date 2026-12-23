@@ -148,7 +148,7 @@ fn standing_deposits(input: &ForecastInput) -> Vec<&ReceivedTransaction> {
         .filter(|row| row.posted_on <= input.as_of)
         .collect();
     rows.sort_by_key(|row| (row.posted_on, row.transaction));
-    let (mut deposits, taken_back): (Vec<_>, Vec<_>) =
+    let (mut deposits, taken_back): (Vec<&ReceivedTransaction>, Vec<&ReceivedTransaction>) =
         rows.into_iter().partition(|row| row.received_minor > 0);
     for back in taken_back {
         let cancelled = deposits.iter().rposition(|row| {
@@ -183,16 +183,14 @@ fn pairs(expected: &[Expected<'_>], deposits: &[&ReceivedTransaction]) -> Vec<Pa
                 continue;
             };
             let planned = i128::from(item.amount.minor_units);
-            let mut held = std::iter::once(planned).chain(item.also_matches_on(one.on));
+            let held = || std::iter::once(planned).chain(item.also_matches_on(one.on));
             if days_early.abs() > INCOME_EARLY_DAYS
-                || !held
-                    .clone()
-                    .any(|amount| received * 100 >= amount * INCOME_FROM_PERCENT)
+                || !held().any(|amount| received * 100 >= amount * INCOME_FROM_PERCENT)
             {
                 continue;
             }
             pairs.push(Pair {
-                larger_than_planned: !held.any(|amount| close_enough(received, amount)),
+                larger_than_planned: !held().any(|amount| close_enough(received, amount)),
                 days_apart: days_early.abs(),
                 early: days_early > 0,
                 amount_apart: (received - planned).abs(),

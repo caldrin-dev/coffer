@@ -7,7 +7,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::StoreError;
 use crate::convert::{int, parsed, text};
-use crate::spending_sql::{spendable, splits_hold, summed};
+use crate::spending_sql::{splits_hold, summed};
 use crate::transfer_links::{
     after_moved, both_counted, counted_cash, link_amount, link_legs, link_stands, moved_minor,
 };
