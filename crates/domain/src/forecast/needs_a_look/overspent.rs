@@ -1,21 +1,15 @@
-//! How far this month took each bucket over, and which part of it the list still speaks of.
-//!
-//! A budget that repeats less often than monthly stays over until its period ends. What it was
-//! over by when last month ended came out of that month's money, so only what this month added is
-//! an overspend of this month.
+//! How far this month took each bucket over, and which part of it the list still speaks of. Of a
+//! budget that repeats less often than monthly it is what this month added to what
+//! [last month left](crate::forecast::covers::as_last_month_left).
 
 use std::collections::BTreeMap;
 
 use super::NeedsALookInput;
-use crate::forecast::buckets::long_budgets_spent;
-use crate::forecast::covers::{CoverMoves, Figures, Moves};
+use crate::forecast::covers::{Figures, as_last_month_left};
 use crate::forecast::reduction::Reduction;
-use crate::forecast::{
-    Bucket, BucketKind, ForecastError, ForecastInput, LineSource, MonthsRecord, long_budgets,
-};
+use crate::forecast::{Bucket, BucketKind, ForecastError, LineSource};
 use crate::ids::PlannedItemId;
 use crate::money::Money;
-use crate::plan::CalendarMonth;
 
 /// What this month took one bucket over by, in minor units.
 pub(super) struct Overspent<'a> {
@@ -33,15 +27,6 @@ pub(super) struct Overspent<'a> {
     pub(super) coverable: i128,
 }
 
-/// A budget that repeats less often than monthly as last month left it.
-struct LastMonth {
-    planned: i128,
-    /// What the covers made before this month did to it.
-    moves: Moves,
-    over: i128,
-    by_fund: i128,
-}
-
 fn wide(money: Money) -> i128 {
     money.minor_units.into()
 }
@@ -50,7 +35,8 @@ fn wide(money: Money) -> i128 {
 ///
 /// # Errors
 /// [`ForecastError::IncompleteInput`] when `input.months` misses a month since a period of
-/// [`long_budgets`] starts; [`ForecastError::OutOfRange`] for a day past the calendar's end.
+/// [`long_budgets`](crate::forecast::long_budgets) starts; [`ForecastError::OutOfRange`] for a day
+/// past the calendar's end.
 pub(super) fn overspent<'a>(
     input: &NeedsALookInput<'a>,
     reduction: &Reduction,
@@ -100,49 +86,4 @@ pub(super) fn overspent<'a>(
             }
         })
         .collect())
-}
-
-/// Each budget that repeats less often than monthly, as the month before `month` left it: what its
-/// period had spent and what the covers made by then had moved.
-fn as_last_month_left(
-    forecast: &ForecastInput,
-    month: CalendarMonth,
-    months: Option<&MonthsRecord>,
-) -> Result<BTreeMap<PlannedItemId, LastMonth>, ForecastError> {
-    let long = long_budgets(&forecast.items, month)?;
-    if long.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let last_day = month.first_day().yesterday();
-    let last_month = last_day
-        .ok()
-        .and_then(|day| CalendarMonth::of(day).ok())
-        .ok_or(ForecastError::OutOfRange)?;
-    let spent = long_budgets_spent(&long, last_month, months)?;
-    let earlier = forecast.covers.iter().filter(|cover| cover.month < month);
-    let before = ForecastInput {
-        covers: earlier.copied().collect(),
-        ..forecast.clone()
-    };
-    let moves = CoverMoves::read(&before, month)?.moves;
-    let mut found = BTreeMap::new();
-    for (item, moves) in forecast.items.iter().zip(moves) {
-        let LineSource::PlannedItem { id } = item.source else {
-            continue;
-        };
-        if !item.in_force.contains_month(month) || long.iter().all(|one| one.item != id) {
-            continue;
-        }
-        let planned = i128::from(item.amount.minor_units);
-        let spent = spent.get(&id).copied().unwrap_or_default();
-        let over = Figures::of_budget(planned, spent).after(&moves).over;
-        let last = LastMonth {
-            planned,
-            over,
-            by_fund: moves.from_fund.min(over),
-            moves,
-        };
-        found.insert(id, last);
-    }
-    Ok(found)
 }

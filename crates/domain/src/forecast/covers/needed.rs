@@ -7,7 +7,8 @@
 //! - **A bill or a one-off** has its unpaid occurrences held and no more.
 //! - **A budget that repeats less often than monthly** has nothing held in a month it has no
 //!   occurrence in. How far it is over is read over its period through today, as its bucket reads
-//!   it, so the months before this one are needed: [`ForecastInput::cover_months`].
+//!   it, so the months before this one are needed: [`ForecastInput::cover_months`]. Only what this
+//!   month added to that is needed, as what needs a look asks for no more (`last_month.rs`).
 //! - **Any other budget** has all it was given held: nothing of it is free, so nothing is said.
 //!
 //! A finished month's cover is history: what it moved stays moved, and a goal that is short of it
@@ -17,7 +18,7 @@ use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
-use super::{CoverInput, CoverMoves, Figures, Moves};
+use super::{CoverInput, CoverMoves, Figures, Moves, as_last_month_left};
 use crate::forecast::buckets::{long_budgets, long_budgets_spent};
 use crate::forecast::reduction::{Reduction, is_stored_budget};
 use crate::forecast::{Caution, ForecastError, ForecastInput, ItemInput, LineSource, money};
@@ -70,10 +71,14 @@ pub(in crate::forecast) fn not_needed(
         return Ok(Vec::new());
     }
     let from = covers_read_from(&input.items, &input.covers, input.as_of, input.today)?;
-    let long_spent = if from.is_some() {
-        long_budgets_spent(&covers.long, month, input.cover_months.as_ref())?
+    let (long_spent, last_month) = if from.is_some() {
+        let months = input.cover_months.as_ref();
+        (
+            long_budgets_spent(&covers.long, month, months)?,
+            as_last_month_left(input, month, months)?,
+        )
     } else {
-        BTreeMap::new()
+        (BTreeMap::new(), BTreeMap::new())
     };
     let of_month = |is_side: &dyn Fn(&CoverInput) -> bool| -> i128 {
         let sides = covers.given.iter().filter(|(cover, _)| is_side(cover));
@@ -111,8 +116,10 @@ pub(in crate::forecast) fn not_needed(
             out_of: moves.out_of - out_of,
             ..Moves::default()
         });
+        let already_over = last_month.get(&id).map_or(0, |last| last.over);
+        let needed = (before.over - already_over).max(0);
         let held = adjustment.covered.max(0);
-        let mut unused = into - out_of - before.over - held;
+        let mut unused = into - out_of - needed - held;
         for (position, (cover, given)) in covers.given.iter().enumerate().rev() {
             let of_cover = unused.min(*given);
             if of_cover > 0 && cover.to == id {

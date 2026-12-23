@@ -39,8 +39,10 @@ use crate::plan::{
     may_lend,
 };
 
+mod last_month;
 mod needed;
 
+pub(super) use last_month::as_last_month_left;
 pub use needed::covers_read_from;
 pub(super) use needed::not_needed;
 

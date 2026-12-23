@@ -8,10 +8,10 @@ use super::properties::overspends;
 use super::{TODAY, at, d, flexible, look, spend};
 use super::{from_item, id};
 use crate::forecast::tests::{paid_on, with_cover_months};
-use crate::forecast::{CoverInput, ForecastInput, ItemInput};
+use crate::forecast::{CoverInput, ForecastInput, ItemInput, LookEntry};
 use crate::ids::CategoryId;
 use crate::money::Money;
-use crate::plan::CoverSource;
+use crate::plan::{CoverSource, MonthSpan};
 
 const IN_OCTOBER: Date = date(2026, 10, 9);
 
@@ -64,6 +64,56 @@ fn a_cover_of_this_month_comes_off_what_it_added() {
             ..input.clone()
         });
         assert_eq!(listed(&input), left, "{gives} covered");
+    }
+}
+
+/// The hobbies gave the 4 that November added to October's 2. Of those 4, what is refunded since
+/// is not needed: a cover never pays for what last month was over by.
+#[test]
+fn a_cover_of_this_month_never_pays_for_last_month() {
+    for (refunded, wanted) in [(0, None), (1, Some(1)), (4, Some(4)), (5, Some(4))] {
+        let (clothes, mut input) = clothes(5, 4 - refunded, 1_000);
+        let hobbies = flexible("Hobbies", d(10));
+        input.items.push(hobbies.clone());
+        let cover = from_item(&hobbies, &clothes, d(4).minor_units);
+        input.covers = vec![cover];
+        let unused = look(&with_cover_months(input))
+            .into_iter()
+            .find_map(|entry| match entry {
+                LookEntry::CoverNotNeeded { unused, .. } => Some(unused),
+                _ => None,
+            });
+        assert_eq!(unused, wanted.map(d), "{refunded} refunded");
+    }
+}
+
+/// Today's plan says what last month was over by too: 3 raised to 6 in November were enough for
+/// October's 5, and 10 cut to 5 were not for October's 8, which November didn't spend.
+#[test]
+fn a_plan_changed_since_is_read_at_todays_amount() {
+    let from_november = Some(super::month(TODAY));
+    for (case, before, now, october, november, over) in [
+        ("raised", 3, 6, 5, 4, Some(3)),
+        ("cut", 10, 5, 8, 0, None),
+        ("cut, and spent on", 10, 5, 8, 2, Some(2)),
+    ] {
+        let (clothes, mut input) = clothes(october, november, 1_000);
+        let version = |amount, in_force| ItemInput {
+            amount,
+            in_force,
+            ..clothes.clone()
+        };
+        let first = MonthSpan {
+            from: None,
+            until: from_november,
+        };
+        let since = MonthSpan {
+            from: from_november,
+            until: None,
+        };
+        input.items = vec![version(d(before), first), version(d(now), since)];
+        let wanted = over.map(|over| [d(over), d(0)]);
+        assert_eq!(listed(&input), wanted, "{case}");
     }
 }
 

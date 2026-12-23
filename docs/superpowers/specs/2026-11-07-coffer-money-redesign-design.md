@@ -331,7 +331,8 @@ change something above, this section wins.
    given cover money owes only its unpaid occurrences, and what is past its excess is saved, with
    a caution naming the cover and what of it is unused. The same caution names what a budget that
    repeats less often than monthly no longer needs over its period, in a month it has no
-   occurrence in, since nothing is held for it then. A draw made before the goal's start date
+   occurrence in, since nothing is held for it then: past what this month added to its overspend
+   (§10.6), so a cover never pays for an earlier month's. A draw made before the goal's start date
    counts for nothing, since a goal started again accrues from 0. A finished month's covers are
    history: they move their money whatever becomes of their items, and raise no caution. So this
    month reads the plan as it is now, and a finished month its covers as they were made. A cover
@@ -361,7 +362,7 @@ change something above, this section wins.
    for what a bill lent out of money it has yet to pay or saved, which comes back to it first; and a
    bill that is over, or was given more than it lent, lends nothing. A budget that repeats less often than monthly is listed only for the part of its
    overspend that this month's spending caused: what it is over by now less what it was over by at the
-   end of last month, less this month's covers. The list also holds covers no longer needed, budgets ahead of pace,
+   end of last month, both at today's plan, less this month's covers. The list also holds covers no longer needed, budgets ahead of pace,
    bills of this month paid at another amount and how many transactions wait for a review. "Not now" on the invest
    card is stored per household as the dismissed amount; the card returns when free money moves
    past it by more than the invest minimum.
