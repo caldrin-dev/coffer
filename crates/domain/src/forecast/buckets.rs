@@ -303,17 +303,23 @@ fn emergency_funds(free_money: &FreeMoney) -> Vec<EmergencyFundBucket> {
         .collect()
 }
 
-/// Whether an account in `currency` closed since the month began counted while it was open.
-fn once_counted(input: &BucketsInput, currency: Currency) -> bool {
-    input.forecast.accounts.iter().any(|account| {
-        let open = AccountInput {
-            closed: false,
-            ..account.clone()
-        };
-        input.closed_since.contains(&account.id)
-            && account.currency == currency
-            && not_counted(&open).is_none()
-    })
+/// The currencies of the accounts closed since the month began that counted while they were open.
+fn once_counted(input: &BucketsInput) -> BTreeSet<Currency> {
+    let closed_since = input
+        .forecast
+        .accounts
+        .iter()
+        .filter(|account| input.closed_since.contains(&account.id));
+    closed_since
+        .filter(|account| {
+            let open = AccountInput {
+                closed: false,
+                ..(*account).clone()
+            };
+            not_counted(&open).is_none()
+        })
+        .map(|account| account.currency)
+        .collect()
 }
 
 /// How far to trust the month: what free money says of it, or for a past month the forecast on
@@ -333,22 +339,32 @@ fn doubts(
         include_income: false,
         ..input.forecast.clone()
     };
-    let forecast = forecast_with(&with_buckets_window, closed)?;
+    let mut forecast = forecast_with(&with_buckets_window, closed)?;
+    // What was spent on an account closed since still counts in a month that is over, so neither
+    // blocker about having no account speaks of its currency.
+    let once_counted = if current {
+        BTreeSet::new()
+    } else {
+        once_counted(input)
+    };
+    if !once_counted.is_empty() {
+        forecast
+            .blockers
+            .retain(|blocker| *blocker != Blocker::NoCountedAccounts);
+    }
     let planned: BTreeSet<Currency> = buckets.iter().map(|row| row.planned.currency).collect();
     let mut blockers =
         free_money::currency_blockers(forecast.blockers, &input.forecast, planned.iter().copied());
-    if !current {
-        // What was spent on an account closed since still counts in a month that is over.
-        blockers.retain(|blocker| {
-            !matches!(blocker, Blocker::NoCountedAccountInCurrency { currency }
-                if once_counted(input, *currency))
-        });
-    }
+    blockers.retain(|blocker| {
+        !matches!(blocker, Blocker::NoCountedAccountInCurrency { currency }
+            if once_counted.contains(currency))
+    });
     let any_number = forecast
         .totals
         .iter()
         .map(|row| row.currency)
         .chain(planned)
+        .chain(once_counted)
         .any(|currency| free_money::has_number(&blockers, &input.forecast, currency));
     let mut cautions = forecast.cautions;
     if !current {

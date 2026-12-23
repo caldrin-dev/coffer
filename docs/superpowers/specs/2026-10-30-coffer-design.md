@@ -1020,24 +1020,28 @@ the earlier months of a budget that repeats less often than monthly, and plan ve
 read one record, matched once per request:
 
 - A payment pays one occurrence at most. Among those it fits (R9b's category, currency and amount), the
-  nearest by date, closest pairs first; at the same distance a late payment before an early one, then the
-  older occurrence. It may be posted from 7 days before the
-  occurrence to the end of the month after it. An occurrence settled as `paid` takes part, a skipped one
-  doesn't.
-- Months are settled oldest first, each from what was posted by the end of the month after it, so nothing
-  posted later changes it. Settling a month also says which of its last week's payments were early for
-  the next month's bills. A payment that fits a bill of the first week two months on pays none of the
-  month being settled: when that month comes, the forecast may give it to that bill.
+  nearest by date, closest pairs first; at the same distance a late payment before an early one, then
+  the older occurrence. It may be posted from 7 days before the occurrence to the end of the month after
+  it. An occurrence settled as `paid` takes part, a skipped one doesn't.
+- Months are settled oldest first, each from what was posted by the end of the month after it, so
+  nothing posted later changes it. Settling a month also says which of its last week's payments were
+  early for the next month's bills. A payment that fits a bill of the first week two months on pays none
+  of the month being settled: when that month comes, the forecast may give it to that bill.
 - A payment comes off the budgets of the month it was posted in. A month's spending is the sum of the
   same rows, seen as far as today's balances show them, so nothing is taken that wasn't counted, and a
-  purchase a later balance shows raises no `spending_newer_than_balance`.
+  purchase a later balance shows raises no `spending_newer_than_balance`. What is still to be filed, or
+  may be a duplicate, is read by today's balances too.
 - An occurrence settled as `paid` with no payment claims its amount from its own month, down to 0.
 - A payment that can't be told from budget spending stays on the budget whole, and the bill is unclear.
 - A refund undoes a charge of its own month only; any other lowers the month it was posted in. The
   rollover differs: it nets its reported months as `actual` does, so a refund in any of them counts.
 - A transaction counts on an account that was open when it was posted, as in the report, so closing one
-  takes nothing out of a finished month. One no longer in the forecast, or no longer the household's
-  (B4), leaves every month.
+  takes nothing out of a finished month. It was open up to the UTC date it closed plus one day. The same
+  rule decides the blockers: a finished month has `no_counted_accounts`, or
+  `no_counted_account_in_currency`, only when no counted account was open from its first day on, so a
+  payment that counts is never beside one. What an account closed since spent that none of its balances
+  shows stays in `spending_newer_than_balance`, from the first day the month's buckets count. One no
+  longer in the forecast, or no longer the household's (B4), leaves every month.
 - Today's month stays the forecast's, but its bills compete for the last closed month's payments as they
   will once it is over. One of its payments pays last month's bill in the record only if
   the forecast took it for a bill too, so none comes off two budgets, and none off neither.

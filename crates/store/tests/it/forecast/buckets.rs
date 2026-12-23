@@ -38,6 +38,7 @@ async fn the_days_asked_are_read_as_todays_balance_shows_them() {
     }
     let read = |last| MonthsToRead {
         days: (date(2026, 8, 24), last),
+        counted_from: date(2026, 10, 1),
         with_today: false,
     };
     let posted = |data: &BucketsData| -> Vec<(Date, i64)> {
@@ -88,6 +89,7 @@ async fn a_later_payment_is_read_and_leaves_the_months_forecast_alone() {
         .buckets_data(LAST_OF_OCTOBER, next_month_end, |_| {
             Some(MonthsToRead {
                 days: (date(2026, 10, 1), next_month_end),
+                counted_from: date(2026, 10, 1),
                 with_today: false,
             })
         })
@@ -124,6 +126,7 @@ async fn todays_forecast_is_read_when_asked() {
     let asked = |with_today| {
         Some(MonthsToRead {
             days: (date(2026, 10, 1), AS_OF),
+            counted_from: date(2026, 10, 1),
             with_today,
         })
     };
@@ -172,6 +175,7 @@ async fn every_part_sees_one_moment() {
             });
             Some(MonthsToRead {
                 days: (date(2026, 11, 1), AS_OF),
+                counted_from: date(2026, 10, 1),
                 with_today: true,
             })
         })

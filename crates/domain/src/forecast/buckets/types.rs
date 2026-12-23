@@ -26,8 +26,9 @@ pub struct BucketsInput {
     pub months: Option<MonthsRecord>,
     /// Free money at the same day, from the same input. Only read for this month.
     pub free_money: Option<FreeMoney>,
-    /// The accounts closed now that were still open on the first day of `month`: what was spent on
-    /// them counts in a past one. Only read for a past month.
+    /// The accounts closed now that were still open on the first day of `month`, by the same rule
+    /// that says whose spending is in `months`, so that what counts is never beside a blocker saying
+    /// no account could have spent it. Only read for a past month.
     pub closed_since: BTreeSet<AccountId>,
 }
 
@@ -55,7 +56,9 @@ pub struct Buckets {
     /// known; `provisional` with any blocker or caution; `firm` otherwise.
     pub status: ForecastStatus,
     /// `no_counted_account_in_currency` names a currency of the plan in which no account that
-    /// counts as cash was open in `month`, so nothing spent in it is known.
+    /// counts as cash was open in `month`, so nothing spent in it is known, and
+    /// `no_counted_accounts` says that none was in any currency. An account closed since was open
+    /// for what is dated up to the day after it closed.
     pub blockers: Vec<Blocker>,
     pub cautions: Vec<Caution>,
 }

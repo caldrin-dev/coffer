@@ -85,6 +85,40 @@ fn a_past_month_blocks_a_currency_no_counted_account_was_open_in() {
     }
 }
 
+/// The household's only account, closed since or before October, with 250 of a budget of 400 euros
+/// spent in October, or with no plan at all. No account counts today, and only one that was closed
+/// when October began leaves October with none.
+#[test]
+fn a_past_month_is_unavailable_only_when_no_counted_account_was_open_in_it() {
+    let away = CategoryId::new();
+    let plan = vec![budget(monthly("Away", eur(400), date(2026, 10, 1), away))];
+    let flagged_out = AccountInput {
+        include_in_forecast: false,
+        ..closed()
+    };
+    for (case, account, items, closed_since, blocked) in [
+        ("closed since", closed(), plan.clone(), true, false),
+        ("closed since, no plan", closed(), Vec::new(), true, false),
+        ("closed before", closed(), plan.clone(), false, true),
+        ("closed since, never counted", flagged_out, plan, true, true),
+    ] {
+        let rows = [paid_on(away, eur(250), date(2026, 10, 10))];
+        let mut input = gathered(LAST_OF_OCTOBER, items, &rows);
+        input.closed_since = [account.id].into_iter().filter(|_| closed_since).collect();
+        input.forecast.accounts = vec![account];
+
+        let october = compute_buckets(&input).unwrap();
+
+        if blocked {
+            assert_eq!(october.blockers, [Blocker::NoCountedAccounts], "{case}");
+            assert_eq!(october.status, ForecastStatus::Unavailable, "{case}");
+        } else {
+            assert_eq!(october.blockers, [], "{case}");
+            assert_eq!(october.status, ForecastStatus::Firm, "{case}");
+        }
+    }
+}
+
 /// This month says what free money says: an account closed this month can't pay anything more.
 #[test]
 fn this_month_blocks_a_currency_whose_account_closed() {

@@ -9661,7 +9661,7 @@
             "items": {
               "$ref": "#/components/schemas/Blocker"
             },
-            "description": "`no_counted_account_in_currency` names a currency of the plan in which no account that\ncounts as cash was open in `month`, so nothing spent in it is known."
+            "description": "`no_counted_account_in_currency` names a currency of the plan in which no account that\ncounts as cash was open in `month`, so nothing spent in it is known, and\n`no_counted_accounts` says that none was in any currency. An account closed since was open\nfor what is dated up to the day after it closed."
           },
           "buckets": {
             "type": "array",
