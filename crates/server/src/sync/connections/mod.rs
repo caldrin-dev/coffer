@@ -86,6 +86,15 @@ pub struct RawBalanceView {
     pub amount_raw: String,
 }
 
+/// The days whose transactions may be missing, both included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct MissingTransactionsView {
+    /// The first day (ISO 8601).
+    pub from: Date,
+    /// The last day (ISO 8601).
+    pub until: Date,
+}
+
 /// An account as a provider reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ProviderAccountView {
@@ -118,6 +127,12 @@ pub struct ProviderAccountView {
     /// balance clears it.
     #[schema(required)]
     pub old_balance_note: Option<String>,
+    /// Stretches of days the bank sent nothing for, oldest first; empty for most accounts. If
+    /// the account was used then, transactions may be missing: when the bank was heard of again,
+    /// those days lay further back than the provider goes. An account nobody used can have one
+    /// too. No sync brings them any more: only the bank's statement shows them, and a linked
+    /// account takes no transaction entered by hand.
+    pub missing_transactions: Vec<MissingTransactionsView>,
     pub last_seen_at: Timestamp,
     /// When a member dismissed it, leaving it unbound on purpose: it raises no forecast caution
     /// and is not counted as waiting to be set up, and can still be bound. `null` unless
@@ -151,6 +166,14 @@ impl From<ProviderAccountRecord> for ProviderAccountView {
             old_balance_note: record
                 .old_balance_refused
                 .then(|| OLD_BALANCE_NOTE.to_owned()),
+            missing_transactions: record
+                .missing
+                .iter()
+                .map(|days| MissingTransactionsView {
+                    from: days.from,
+                    until: days.until,
+                })
+                .collect(),
             last_seen_at: record.last_seen_at,
             dismissed_at: record.dismissed_at,
         }

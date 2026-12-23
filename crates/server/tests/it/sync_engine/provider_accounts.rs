@@ -4,7 +4,7 @@
 use super::{amount, fetched, provider_account, txn, world};
 use coffer_domain::accounts::AccountKind;
 use coffer_domain::sync::SyncRunStatus;
-use coffer_server::sync::provider::ProviderError;
+use coffer_server::sync::provider::{ProviderBalance, ProviderError};
 use coffer_server::testkit::INJECTED_FAILURE_RECORD_ID;
 use coffer_store::ConnectionStatus;
 
@@ -127,7 +127,7 @@ async fn account_failure_rolls_back_only_that_account() {
             txn(INJECTED_FAILURE_RECORD_ID, day, "-3"),
         ],
     );
-    x.balance = Some((day, amount("10")));
+    x.balance = Some(ProviderBalance::of_day(day, amount("10")));
     world.fake.push(Ok(fetched(vec![
         x,
         provider_account("acct-y", "USD", start, vec![txn("y-1", day, "-4")]),

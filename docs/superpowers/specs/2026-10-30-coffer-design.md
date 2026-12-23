@@ -246,9 +246,36 @@ coffer uses:
 - **Schedule:** periodic sync (default a few times per day, configurable, and
   bounded to respect SimpleFin limits), plus an on-demand trigger via API/MCP
   that is rate-limited the same way.
-- **Window:** each sync requests from (last successful sync − overlap, default
-  14 days) to now, so late-posting and pending→posted changes are caught. First
-  sync uses the maximum window SimpleFin allows.
+- **Window:** a sync asks for the whole window SimpleFin allows (88 days) when no
+  whole-window sync of the connection succeeded in the last 20 hours, or when a listed
+  account was first seen since the last one, such as one added to a connection that already
+  syncs. The others start 14 days before the last whole one, so late-posting and
+  pending→posted changes are caught. A sync is one request, whatever its window. So about
+  once a day, whatever a bank left out while nobody could reach it is asked for again. No
+  error text decides anything; errors are only shown.
+- **Last heard:** for each account coffer keeps the latest day its bank is known to have
+  spoken on, starting from the first day of the window of the first answer that lists the
+  account, and never going back. The date of a balance or a transaction of an applied answer
+  counts at once, as the earlier of that date and the day coffer was first told it. A date
+  more than a day ahead when coffer was first told it never counts; a day ahead is what a bank
+  ahead of the household's zone gives. A balance is the same one while its instant is, so an
+  answer repeated for weeks, or read in another zone, says nothing more. A transaction whose
+  date moves later under the same id counts in the answer that moves it, and in later ones as
+  if first told with the transaction: they can only take the bank as heard from less. An
+  answer that coffer refuses says nothing, though the first one starts the history:
+  nothing before its window is owed, so no note names older days, and everything after is.
+- **Missing days:** when a whole-window answer moves that day forward, and the day kept
+  before lies before the window, the days from that one (heard only in part) to the new one,
+  or to the one before the window if that is earlier, may be missing: "The bank sent nothing
+  for <from> to <to>. If this account was used then, transactions may be missing." That is
+  true of a broken bank link and of a server that was off, and harmless for an idle account.
+  They are named once, in the run, which is then partial, and stay on the provider account
+  and the Connections page. Each stretch is kept apart; one that goes on where the last ended
+  makes it longer. A shorter window that begins after the day kept can't tell, so it leaves
+  both to the next whole one. The range is what the bank was silent about: a purchase it
+  delivers late with an older date is not named. A date to come that coffer first gets once
+  it has come can't be told from any other, and after a change of zone an edge can be read
+  as the day beside it.
 - **Upsert via the matching pipeline above.** Imported fields (amounts,
   dates, pending, raw description) update; user fields (payee if
   user-edited, splits, notes, review status, assignee, transfer link) are
@@ -258,7 +285,22 @@ coffer uses:
   transaction. A pending record that disappears without a posted match is
   removed from its transaction; a transaction left with no source records
   and no user state is deleted, one with user state is kept and flagged for
-  review.
+  review. SimpleFin never says a pending record was withdrawn, so leaving one out counts
+  only if the answer shows that the bank has spoken since the day it was last listed: its
+  balance says so for a later day, or it lists a transaction dated on or after that day that
+  coffer first got after the pending one was last listed, in this answer or a shorter one
+  before (one that can't be stored is new every time, so it says nothing). The days compared
+  are all read in the zone of that moment, so a change of zone removes none. Accepted: while
+  no zone is chosen in the settings, nothing keeps the one a record was dated in, so a restart
+  with another `COFFER_TIMEZONE` can read a repeated record as a new one and drop a silent
+  bank's pending record. A record last listed today goes when an answer leaves it out. A
+  record that posts it always takes its place. A shorter window says nothing about pending
+  records dated before it; a whole one judges every open one, so one dated more than 88 days
+  ago, which SimpleFin no longer lists, goes once the bank speaks again. All of this, and the
+  last heard and missing days, is about the bank, not the binding: unbinding a provider
+  account and binding it again changes none of it. Accepted: a charge that posts it with another amount and keeps
+  a date before the day it was last listed leaves it beside the charge until the bank next
+  speaks. That errs towards counting more.
 - **New accounts** from a provider appear unbound; the API reports them so an
   agent can ask the user whether to create a new Account (defaults from
   kind) or bind to an existing one. Source records for unbound accounts are
@@ -808,7 +850,13 @@ the question or by un-merging them, is an answer about the provider records each
 - **A hold that posts while unbound** is found as in a bound account's fetch. A record naming the
   hold takes its place. One naming nothing takes it if the usual rules place it on that hold alone,
   among the holds the same fetch takes back, so that the next bind puts it in the transaction the
-  hold left. A hold whose transaction was told apart from another is not guessed at.
+  hold left. The hold then goes even if the bank said nothing more (§6.2), and so it does when what
+  took its place is the same hold listed under a new id: kept beside it, the two would each look like
+  the hold a later charge posts, which would then post neither. Two listings of one amount that were
+  in one transaction when the account was unbound count as one hold for the same reason. A hold also
+  goes once the transaction it left has, or had, a posted record of its connection, another provider
+  account's included, as after a person merged the two. A hold whose transaction was told apart from
+  another is not guessed at.
 - A dismissed pair can still be merged by hand. While a transaction has an open question about another,
   no answer about the two stands: one a merge brought waits until the question is gone.
 
@@ -916,8 +964,10 @@ in the fetch holds the saved cursor, and the next sync fetches them again; the
 apply step is idempotent, so the other accounts lose and repeat nothing. A
 currency coffer does not support cannot become storable by fetching again, and
 does not hold it; an account reported with no currency at all may get one, and
-does. A record that cannot be read is skipped and counted without failing its
-account.
+does. When an answer gives a bound account another currency than its own, a record in the
+account's own currency shows that the answer is wrong, and holds the cursor. A record in
+another currency than its bound account is skipped and counted, and holds nothing. A record
+that cannot be read is skipped and counted without failing its account.
 
 Balances are valuations, not ledger amounts, for every provider. One with more
 decimals than its currency allows is rounded half-even to minor units, and the

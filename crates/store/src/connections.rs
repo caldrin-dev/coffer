@@ -15,7 +15,8 @@ use crate::{Store, StoreError, StoreTx};
 macro_rules! columns {
     () => {
         "id, provider, label, owner_id, credentials, provider_state, status, last_error, \
-         last_attempt_at, last_success_at, created_at, removed_at, reauth_generation"
+         last_attempt_at, last_success_at, created_at, removed_at, reauth_generation, \
+         whole_window_at"
     };
 }
 
@@ -89,6 +90,9 @@ pub struct ConnectionRecord {
     /// How many provider-side reauthorizations were confirmed; moves on
     /// though the credentials stay the same.
     pub reauth_generation: i64,
+    /// When a fetch last succeeded for the provider's whole window; `None` for a cursor
+    /// provider.
+    pub whole_window_at: Option<Timestamp>,
 }
 
 impl std::fmt::Debug for ConnectionRecord {
@@ -178,6 +182,7 @@ fn connection_from_row(row: &SqliteRow) -> Result<ConnectionRecord, StoreError> 
         reauth_generation: row
             .try_get("reauth_generation")
             .map_err(StoreError::from_sqlx)?,
+        whole_window_at: time_opt(row, "whole_window_at")?,
     })
 }
 
@@ -266,6 +271,25 @@ impl StoreTx {
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
+    }
+
+    /// Record that a fetch of the provider's whole window succeeded at `at`.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the connection does not exist.
+    pub async fn set_whole_window(
+        &mut self,
+        id: ConnectionId,
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query("UPDATE connections SET whole_window_at = ? WHERE id = ?")
+            .bind(at.as_millisecond())
+            .bind(id.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
         expect_one(result.rows_affected())
     }
 

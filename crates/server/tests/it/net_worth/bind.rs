@@ -8,7 +8,9 @@ use coffer_domain::money::DecimalAmount;
 use coffer_domain::sync::SyncTrigger;
 use coffer_domain::time::Clock as _;
 use coffer_server::sync::apply::Coverage;
-use coffer_server::sync::provider::{FetchResult, ProviderAccountData, ProviderKind};
+use coffer_server::sync::provider::{
+    FetchResult, ProviderAccountData, ProviderBalance, ProviderKind,
+};
 use coffer_server::testkit::{FakeProvider, TestServer};
 use coffer_store::NewSyncRun;
 use jiff::civil::Date;
@@ -53,7 +55,10 @@ fn data(currency: &str, on: Date, value: &str) -> ProviderAccountData {
         institution: Some("Example Bank".into()),
         currency: currency.into(),
         kind_hint: Some(AccountKind::Checking),
-        balance: Some((on, DecimalAmount::parse(value).unwrap())),
+        balance: Some(ProviderBalance::of_day(
+            on,
+            DecimalAmount::parse(value).unwrap(),
+        )),
         transactions: Vec::new(),
         removed: Vec::new(),
         coverage: Coverage::Delta,

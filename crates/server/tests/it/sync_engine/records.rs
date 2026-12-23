@@ -3,7 +3,7 @@
 use super::{World, amount, fetched, provider_account, txn, world};
 use coffer_domain::accounts::BalanceSource;
 use coffer_domain::sync::SyncRunStatus;
-use coffer_server::sync::provider::ProviderError;
+use coffer_server::sync::provider::{ProviderBalance, ProviderError};
 use coffer_store::ConnectionStatus;
 use jiff::{SignedDuration, Span};
 
@@ -133,7 +133,7 @@ async fn balance_snapshot_uses_provider_balance_date() {
     world.bound("acct-1", "USD", account).await;
     let described = world.days_ago(2);
     let mut data = provider_account("acct-1", "USD", world.days_ago(88), Vec::new());
-    data.balance = Some((described, amount("1234.56")));
+    data.balance = Some(ProviderBalance::of_day(described, amount("1234.56")));
     world.fake.push(Ok(fetched(vec![data])));
     world.sync().await;
 
@@ -157,7 +157,7 @@ async fn balance_snapshot_uses_provider_balance_date() {
     // A balance dated after the household's today is dated today.
     let tomorrow = world.today().checked_add(Span::new().days(1)).unwrap();
     let mut data = provider_account("acct-1", "USD", world.days_ago(88), Vec::new());
-    data.balance = Some((tomorrow, amount("99")));
+    data.balance = Some(ProviderBalance::of_day(tomorrow, amount("99")));
     world.fake.push(Ok(fetched(vec![data])));
     world.sync().await;
     let snapshot = world

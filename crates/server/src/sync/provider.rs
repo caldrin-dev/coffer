@@ -16,10 +16,10 @@ use std::sync::Arc;
 
 use coffer_domain::accounts::AccountKind;
 use coffer_domain::ids::MemberId;
-use coffer_domain::money::DecimalAmount;
-use jiff::SignedDuration;
+use coffer_domain::money::{Currency, DecimalAmount};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
@@ -94,9 +94,9 @@ impl FromStr for ProviderKind {
 /// How a provider reports transactions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FetchMode {
-    /// Every record of a date window. The first sync asks for `max_days`;
-    /// later ones start `overlap_days` before the last success, never more
-    /// than `max_days` ago.
+    /// Every record of a date window. A sync asks for `max_days` when none
+    /// that asked for as much succeeded lately, or an account is new since;
+    /// the others start `overlap_days` before the last such one.
     Window { max_days: i64, overlap_days: i64 },
     /// Changes since an opaque cursor the provider returned last time.
     Cursor,
@@ -165,8 +165,7 @@ pub struct ProviderAccountData {
     /// The currency as given; checked by the engine.
     pub currency: String,
     pub kind_hint: Option<AccountKind>,
-    /// The balance and the day it describes.
-    pub balance: Option<(Date, DecimalAmount)>,
+    pub balance: Option<ProviderBalance>,
     pub transactions: Vec<ProviderTransaction>,
     /// Provider ids of records the provider says are gone.
     pub removed: Vec<String>,
@@ -174,10 +173,75 @@ pub struct ProviderAccountData {
     pub coverage: Coverage,
     /// The provider's error for this account; its data is then ignored.
     pub error: Option<String>,
-    /// Records the provider sent in a form that cannot be used, by their
-    /// provider id when it could be read. They are skipped, and a known
+    /// Records the provider sent that are not among `transactions`. A known
     /// record among them still counts as reported, so it never vanishes.
-    pub unusable: Vec<Option<String>>,
+    pub unusable: Vec<LeftOut>,
+}
+
+/// A balance as a provider reports it.
+#[derive(Debug, Clone)]
+pub struct ProviderBalance {
+    /// The day it describes, in the zone of the request.
+    pub on: Date,
+    /// The instant that day was read from, for a provider that reports one.
+    pub at: Option<Timestamp>,
+    pub amount: DecimalAmount,
+}
+
+impl ProviderBalance {
+    /// One from a provider that reports no instant.
+    #[must_use]
+    pub fn of_day(on: Date, amount: DecimalAmount) -> Self {
+        Self {
+            on,
+            at: None,
+            amount,
+        }
+    }
+
+    /// The day it describes, in `zone`.
+    #[must_use]
+    pub fn day_in(&self, zone: &TimeZone) -> Date {
+        self.at
+            .map_or(self.on, |at| at.to_zoned_datetime(zone.clone()).date())
+    }
+}
+
+/// A record of an account that cannot be stored as it came.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeftOut {
+    /// It is in a form that cannot be used, and is skipped. Its provider id,
+    /// when it could be read.
+    Unusable(Option<String>),
+    /// It can be read, but its currency is not the one the answer gives its
+    /// account. It is skipped, unless the account it is bound to has the
+    /// record's currency: then the answer is wrong about the account, and a
+    /// cursor waits for the record.
+    OtherCurrency {
+        provider_id: String,
+        /// The record's currency as given.
+        currency: String,
+    },
+}
+
+impl LeftOut {
+    /// The currency of a record left out for it, if coffer supports it.
+    #[must_use]
+    pub fn currency(&self) -> Option<Currency> {
+        match self {
+            Self::Unusable(_) => None,
+            Self::OtherCurrency { currency, .. } => Currency::parse(currency).ok(),
+        }
+    }
+
+    /// The record's provider id, when it could be read.
+    #[must_use]
+    pub fn into_provider_id(self) -> Option<String> {
+        match self {
+            Self::Unusable(id) => id,
+            Self::OtherCurrency { provider_id, .. } => Some(provider_id),
+        }
+    }
 }
 
 /// One transaction record as the provider reports it.

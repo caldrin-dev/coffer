@@ -83,7 +83,9 @@ pub use net_worth::{NetWorthData, NetWorthState, RebuildBatch, RunsThrough};
 pub use passkeys::{NewPasskey, PasskeyRecord};
 pub use plan_report::PlanReportData;
 pub use planned_items::{NewPlannedItem, PlannedItemChanges, PlannedItemRecord};
-pub use provider_accounts::{ProviderAccountRecord, ProviderAccountUpsert, RawBalance};
+pub use provider_accounts::{
+    MissingDays, ProviderAccountRecord, ProviderAccountUpsert, RawBalance,
+};
 pub use rules::{RuleFields, RuleRecord};
 pub use sessions::{NewSession, SessionRecord};
 pub use settlements::SettlementRecord;

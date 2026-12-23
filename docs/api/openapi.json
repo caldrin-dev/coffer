@@ -14999,6 +14999,26 @@
         },
         "additionalProperties": false
       },
+      "MissingTransactionsView": {
+        "type": "object",
+        "description": "The days whose transactions may be missing, both included.",
+        "required": [
+          "from",
+          "until"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day (ISO 8601)."
+          },
+          "until": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day (ISO 8601)."
+          }
+        }
+      },
       "Money": {
         "type": "object",
         "description": "An amount: an integer number of minor units plus its ISO 4217 currency\ncode. `{\"minor_units\": -1234, \"currency\": \"USD\"}` is -12.34 USD; negative\nis money out of the account. Never a floating-point number.",
@@ -16990,6 +17010,7 @@
           "balance",
           "error",
           "old_balance_note",
+          "missing_transactions",
           "last_seen_at",
           "dismissed_at"
         ],
@@ -17061,6 +17082,13 @@
           "last_seen_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "missing_transactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MissingTransactionsView"
+            },
+            "description": "Stretches of days the bank sent nothing for, oldest first; empty for most accounts. If\nthe account was used then, transactions may be missing: when the bank was heard of again,\nthose days lay further back than the provider goes. An account nobody used can have one\ntoo. No sync brings them any more: only the bank's statement shows them, and a linked\naccount takes no transaction entered by hand."
           },
           "name": {
             "type": "string"

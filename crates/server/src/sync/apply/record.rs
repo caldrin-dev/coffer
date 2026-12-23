@@ -9,7 +9,7 @@ use coffer_domain::transactions::{Description, Memo, Payee};
 use coffer_store::{ImportedFields, SourceRecord, SourceUpdate};
 use jiff::Timestamp;
 
-use super::{NormalizedTransaction, valid_amount_raw, valid_provider_id};
+use super::{NormalizedTransaction, is_well_formed};
 use crate::sync::dating::RecordDating;
 
 /// An incoming record with its texts sanitized.
@@ -36,8 +36,7 @@ impl Record {
         normalized: NormalizedTransaction,
         currency: Option<Currency>,
     ) -> Option<Self> {
-        if !valid_provider_id(&normalized.provider_id) || !valid_amount_raw(&normalized.amount_raw)
-        {
+        if !is_well_formed(&normalized) {
             return None;
         }
         Some(Self {

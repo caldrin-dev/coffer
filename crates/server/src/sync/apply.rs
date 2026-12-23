@@ -85,6 +85,11 @@ fn valid_amount_raw(raw: &str) -> bool {
     digits(whole) && digits(fraction)
 }
 
+/// Whether the record can be stored: any other is skipped, on every sync that brings it.
+pub(super) fn is_well_formed(record: &NormalizedTransaction) -> bool {
+    valid_provider_id(&record.provider_id) && valid_amount_raw(&record.amount_raw)
+}
+
 /// A transaction record as a provider reports it, its amount already in
 /// the account currency's minor units. Texts are sanitized to the
 /// transaction limits when applied.
@@ -119,6 +124,15 @@ pub enum Coverage {
     /// Every record posted on or after `start`: a pending record of that
     /// period that is absent has vanished.
     Window { start: Date },
+    /// The same, from a bank known to have spoken only since what was last reported before
+    /// `silent_from`, while today starts at `today_from`: an absent pending record last
+    /// reported between the two has vanished only if a record of the fetch posts it or, while
+    /// its provider account is unbound, takes its place: the bank said nothing of it since.
+    HeardWindow {
+        start: Date,
+        silent_from: Timestamp,
+        today_from: Timestamp,
+    },
     /// Only changes: nothing vanishes unless named in `removed`.
     Delta,
 }
@@ -194,6 +208,11 @@ struct Apply<'a> {
     provider_account: ProviderAccountId,
     /// Sources that vanished from this fetch; removed after matching.
     vanished: HashSet<SourceRecordId>,
+    /// Those of `vanished` that stay if nothing stands for them (see
+    /// [`Coverage::HeardWindow`]).
+    unsure: HashSet<SourceRecordId>,
+    /// The held sources whose place a record of this fetch took.
+    succeeded: HashSet<SourceRecordId>,
     /// Sources gone from the same fetch that another batch deletes: to
     /// matching they already are, and this one leaves them in place.
     vanishing: &'a HashSet<SourceRecordId>,
@@ -227,6 +246,8 @@ impl<'a> Apply<'a> {
             connection: provider_account.connection,
             provider_account: provider_account.id,
             vanished: HashSet::new(),
+            unsure: HashSet::new(),
+            succeeded: HashSet::new(),
             vanishing,
             report: ApplyReport::default(),
             rules: None,
@@ -318,7 +339,16 @@ pub(super) async fn apply_account_batch_beside(
             vanished.insert(source.id, source);
         }
     }
-    if let Coverage::Window { start } = batch.coverage {
+    let window = match batch.coverage {
+        Coverage::Window { start } => Some((start, None)),
+        Coverage::HeardWindow {
+            start,
+            silent_from,
+            today_from,
+        } => Some((start, Some(silent_from..today_from))),
+        Coverage::Delta => None,
+    };
+    if let Some((start, silent)) = window {
         let zone_now = apply.tx.household_zone().await?;
         for source in apply
             .tx
@@ -328,6 +358,12 @@ pub(super) async fn apply_account_batch_beside(
             if !present.contains(source.provider_txn_id.as_str())
                 && !may_precede_window(&source, start, zone_now.as_ref())
             {
+                if silent
+                    .as_ref()
+                    .is_some_and(|silent| silent.contains(&source.last_seen_at))
+                {
+                    apply.unsure.insert(source.id);
+                }
                 vanished.insert(source.id, source);
             }
         }
@@ -344,6 +380,10 @@ pub(super) async fn apply_account_batch_beside(
 
     // 3. Remove the leftovers.
     for source in vanished.into_values() {
+        if apply.unsure.contains(&source.id) && !apply.is_succeeded(&source).await? {
+            apply.vanished.remove(&source.id);
+            continue;
+        }
         apply.remove(source).await?;
     }
 
@@ -416,6 +456,18 @@ impl Apply<'_> {
     /// Whether matching takes the source as gone from this fetch.
     fn is_vanished(&self, source: &SourceRecordId) -> bool {
         self.vanished.contains(source) || self.vanishing.contains(source)
+    }
+
+    /// Whether nothing is lost with the pending `source`: this connection has a posted record in
+    /// its transaction, or, for a held one, a record that stands for its purchase.
+    async fn is_succeeded(&mut self, source: &SourceRecord) -> Result<bool, SyncError> {
+        let Some(transaction) = source.transaction else {
+            return self.is_succeeded_while_held(source.id).await;
+        };
+        let sources = self.tx.sources_of(transaction).await?;
+        Ok(sources
+            .iter()
+            .any(|one| one.connection == self.connection && !one.fields.pending))
     }
 
     /// Those of `sources` that can own imported fields: not about to vanish,
