@@ -687,14 +687,19 @@ it replaces, and a record joins at most one transaction.
   others. A posted record that took a hold of its connection is not flagged with another
   pending record of that connection: it lists both, so they are two purchases.
 - **M7 Alike purchases paired another way.** Once a fetch is placed and its vanished
-  sources are removed, each transaction it created or changed that only this connection
-  reports, or that lost its last source of this connection, is checked. If moving its
-  record to another transaction of the same amount and key within 4 days, that one's
-  record of the same connection to a next one, and so on, ends at one that connection
-  doesn't report, the purchases could have been kept in one transaction fewer. Nobody can
-  tell which pairing is right, so the two ends are flagged together. Alike transactions
-  are followed for 90 days either way. The flag goes when both have a posted record of one
-  connection.
+  sources are removed, each transaction it created or changed is checked, whichever
+  connections report it. A record of it could move to another transaction of the same
+  amount and one of its keys within 4 days, that one's record of the same connection to a
+  next one, and so on, until one that connection doesn't report. The days are those of
+  every record of a transaction, not only the one it shows, and a record that moves on may
+  go by any key of the transaction it leaves, since M5 pairs two shops' purchases too.
+  When an end is one that none of the transaction's connections reports, the two are
+  flagged together. When there is none, but the records of every connection could move,
+  the transaction isn't needed, and what is left at the ends for one connection is
+  flagged with what is left for the next, one for one. Either way the purchases could have
+  been kept in one transaction fewer, and nobody can tell which pairing is right. Alike
+  transactions are followed for 90 days either way. The flag goes when both have a posted
+  record of one connection.
 
 A transaction is flagged with 20 others at most: the nearest by day, then by amount,
 then by id. A provider can report thousands of one amount and day.
@@ -722,6 +727,8 @@ but each transaction may show one shop's text and hold a record of the other's, 
 stays where it was written. Two tipped bills at one place whose holds fit both are flagged
 for a person. A provider that dates purchases later than another, over more than 90 days of
 alike purchases never more than 4 days apart, may leave a second transaction unflagged.
+With three providers on one account, two transactions left apart that both hold a record of
+one of them are not flagged: that provider lists two purchases.
 While one provider is ahead of another, a repeated purchase may be flagged under M7 until
 the other reports it too. A dismissed pair isn't remembered: a later change of amount or
 of records can flag it again.

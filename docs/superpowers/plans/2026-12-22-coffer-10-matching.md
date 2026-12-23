@@ -70,7 +70,8 @@ Changed after the review of the code (spec §8.4 has the result):
 - **M6** reads the form the record's own connection lists first. A posted record that took its
   connection's hold is not flagged with another pending record of that connection.
 - **M7** is new: alike purchases that could have been paired with one transaction fewer are
-  flagged, whether a removal, a later date or a later fetch left them so.
+  flagged, whether a removal, a later date or a later fetch left them so, also across two
+  shops' purchases of one amount, and when only the transaction between them changed.
 - A transaction is flagged with the 20 nearest others at most.
 - A record that brings a new hold along is flagged with what that hold may be.
 
