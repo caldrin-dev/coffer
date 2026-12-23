@@ -24,6 +24,7 @@ async fn every_tool_says_how_to_read_it() {
         "get_forecast",
         "what_if_forecast",
         "get_free_money",
+        "get_buckets",
         "get_net_worth",
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();

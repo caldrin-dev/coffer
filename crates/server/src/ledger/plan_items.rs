@@ -17,7 +17,10 @@ use coffer_domain::plan::{
     PlanError, PlanSchedule, PlanSpending, PlanTier, PlannedItemName, resolved_tier,
     spending_applies, validate_amount,
 };
-use coffer_domain::policy::{Action, WriteArea, authorize, plan_item_visible};
+use coffer_domain::policy::{
+    AccountAccess, AccountLevel, Action, WriteArea, authorize, authorize_every_account,
+    plan_item_visible,
+};
 use coffer_domain::transactions::{CategoryKind, Notes};
 use coffer_store::{
     AccountRecord, CategoryRecord, NewPlannedItem, PlannedItemRecord, SettlementRecord, StoreError,
@@ -36,6 +39,9 @@ use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 
 mod patch;
+mod progress;
+
+pub use self::progress::GoalProgress;
 
 const ENTITY: &str = "planned_item";
 const HINT_INVALID: &str = "the account hint names no open account";
@@ -86,6 +92,10 @@ pub struct PlannedItemView {
     /// that is ever in force, oldest first, with the months it is. The values above are the
     /// one in force this month. A version replaced before it began is not listed.
     pub versions: Vec<PlanVersionView>,
+    /// A goal's progress today. `null` on anything else, and on every goal for a token without
+    /// `all` at `transactions`: the spending it counts may be on any account.
+    #[schema(required)]
+    pub goal: Option<GoalProgress>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -113,8 +123,13 @@ pub struct PlanVersionView {
 }
 
 impl PlannedItemView {
-    fn new(record: &PlannedItemRecord, settlements: Vec<SettlementView>) -> Self {
+    fn new(
+        record: &PlannedItemRecord,
+        settlements: Vec<SettlementView>,
+        goal: Option<GoalProgress>,
+    ) -> Self {
         Self {
+            goal,
             id: record.id,
             name: record.name.as_str().to_owned(),
             category: record.category,
@@ -234,6 +249,14 @@ pub struct PlannedItemPatch {
 
 fn views_of(settlements: &[SettlementRecord]) -> Vec<SettlementView> {
     settlements.iter().map(SettlementView::new).collect()
+}
+
+/// What was spent on `id`, of what each goal spent.
+fn spent_on(id: PlannedItemId, goal_spent: &[(PlannedItemId, i64)]) -> i64 {
+    goal_spent
+        .iter()
+        .find(|(goal, _)| *goal == id)
+        .map_or(0, |(_, spent_minor)| *spent_minor)
 }
 
 /// A day with no month: before year 0, which the household's day never is.
@@ -433,7 +456,9 @@ impl Ledger {
             changes,
         )
         .await?;
-        let view = PlannedItemView::new(&record, Vec::new());
+        // Nothing can be linked to an item that didn't exist.
+        let goal = GoalProgress::of(&record, 0, today);
+        let view = PlannedItemView::new(&record, Vec::new(), goal);
         complete_created(&mut tx, slot, &view).await?;
         tx.commit().await?;
         Ok(view)
@@ -475,8 +500,11 @@ impl Ledger {
             settlements_end_from,
         } = patch.changes(&mut tx, &current, today).await?;
         let mut settlements = tx.settlements_of_item(id).await?;
+        // Whoever may change the plan reads every account, so the progress is theirs to see.
+        let spent_minor = spent_on(id, &tx.goal_spent(today).await?);
         if audited.is_empty() {
-            return Ok(PlannedItemView::new(&current, views_of(&settlements)));
+            let goal = GoalProgress::of(&current, spent_minor, today);
+            return Ok(PlannedItemView::new(&current, views_of(&settlements), goal));
         }
         // A settlement was made on what the item then owed and when, so a change to either
         // ends those still to matter. Earlier months are what happened. It errs toward
@@ -509,7 +537,22 @@ impl Ledger {
         )
         .await?;
         tx.commit().await?;
-        Ok(PlannedItemView::new(&record, views_of(&settlements)))
+        let goal = GoalProgress::of(&record, spent_minor, today);
+        Ok(PlannedItemView::new(&record, views_of(&settlements), goal))
+    }
+
+    /// What each goal spent, for an actor holding `access` that reads every account's
+    /// transactions; `None` for any other, since the sums may hold what it can't see.
+    async fn goal_spent_seen_by(
+        &self,
+        actor: &Actor,
+        access: &AccountAccess,
+        today: Date,
+    ) -> Result<Option<Vec<(PlannedItemId, i64)>>, LedgerError> {
+        if authorize_every_account(actor, access, AccountLevel::Transactions).is_err() {
+            return Ok(None);
+        }
+        Ok(Some(self.store.goal_spent(today).await?))
     }
 
     /// Deletes a planned item. Its audit entry keeps every field as it was.
@@ -580,13 +623,18 @@ impl Ledger {
     ) -> Result<PlannedItemView, LedgerError> {
         authorize(actor, Action::ReadHousehold)?;
         let access = self.access.resolve(actor).await?;
-        let this_month = CalendarMonth::of(self.today().await?).map_err(invalid_month)?;
+        let today = self.today().await?;
+        let this_month = CalendarMonth::of(today).map_err(invalid_month)?;
         let record = self.store.get_planned_item(id, this_month).await?;
         if !plan_item_visible(&access, record.account_hint) {
             return Err(LedgerError::NotFound);
         }
         let settlements = self.store.settlements_of_item(id).await?;
-        Ok(PlannedItemView::new(&record, views_of(&settlements)))
+        let goal = self
+            .goal_spent_seen_by(actor, &access, today)
+            .await?
+            .and_then(|spent| GoalProgress::of(&record, spent_on(id, &spent), today));
+        Ok(PlannedItemView::new(&record, views_of(&settlements), goal))
     }
 
     /// The planned items the actor may see, ordered by id; inactive ones only
@@ -604,7 +652,9 @@ impl Ledger {
     ) -> Result<Vec<PlannedItemView>, LedgerError> {
         authorize(actor, Action::ReadHousehold)?;
         let access = self.access.resolve(actor).await?;
-        let this_month = CalendarMonth::of(self.today().await?).map_err(invalid_month)?;
+        let today = self.today().await?;
+        let this_month = CalendarMonth::of(today).map_err(invalid_month)?;
+        let goal_spent = self.goal_spent_seen_by(actor, &access, today).await?;
         let records = self
             .store
             .list_planned_items(include_inactive, this_month)
@@ -621,7 +671,10 @@ impl Ledger {
             .filter(|record| plan_item_visible(&access, record.account_hint))
             .map(|record| {
                 let settled = settlements.remove(&record.id).unwrap_or_default();
-                PlannedItemView::new(record, settled)
+                let goal = goal_spent
+                    .as_ref()
+                    .and_then(|spent| GoalProgress::of(record, spent_on(record.id, spent), today));
+                PlannedItemView::new(record, settled, goal)
             })
             .collect())
     }
