@@ -3,15 +3,16 @@
 
 use jiff::civil::{Date, date};
 
-use super::super::quarterly;
-use super::properties::overspends;
+use super::super::shares_agree::buckets_of;
+use super::super::{month, quarterly};
+use super::properties::{last_months_buckets, overspends};
 use super::{TODAY, at, d, flexible, look, spend};
 use super::{from_item, id};
-use crate::forecast::tests::{paid_on, with_cover_months};
-use crate::forecast::{CoverInput, ForecastInput, ItemInput, LookEntry};
+use crate::forecast::tests::{monthly, paid_on, usd, with_cover_months};
+use crate::forecast::{Buckets, CoverInput, ForecastInput, ItemInput, LookEntry};
 use crate::ids::CategoryId;
 use crate::money::Money;
-use crate::plan::{CoverSource, MonthSpan};
+use crate::plan::{CoverSource, MonthSpan, SettlementKind};
 
 const IN_OCTOBER: Date = date(2026, 10, 9);
 
@@ -45,6 +46,40 @@ fn only_what_this_month_added_is_listed() {
         let (_, input) = clothes(october, november, 1_000);
         let wanted = over.map(|over| [d(over), d(0)]);
         assert_eq!(listed(&input), wanted, "{case}");
+    }
+}
+
+/// Clothes of 300 a quarter from October, a bill of 100 in their category dated 15 October and
+/// settled as paid, 400 bought in October and 50 in November. A payment of 100 on 2 November turns
+/// out to be that bill: October's purchases all count on the clothes, so October is over by 100
+/// more. That is last month's, which its bucket shows: this month added the same 50 either way.
+#[test]
+fn a_late_payment_raises_last_months_overspend_and_not_the_list() {
+    let category = CategoryId::new();
+    let clothes = quarterly(date(2026, 10, 1), category);
+    let mut bill = monthly("Bill", usd(100), date(2026, 10, 15), category);
+    bill.settled.insert(month(IN_OCTOBER), SettlementKind::Paid);
+    let mut rows = vec![
+        paid_on(category, usd(400), IN_OCTOBER),
+        spend(&clothes, usd(50)),
+    ];
+    for (case, payment, october, november) in [
+        ("before the payment", None, 0, 50),
+        ("after it", Some(date(2026, 11, 2)), 100, 150),
+    ] {
+        rows.extend(payment.map(|on| paid_on(category, usd(100), on)));
+        let items = [clothes.clone(), bill.clone()];
+        let input = at(TODAY, usd(1_000), &items, &rows);
+        let over = |answer: Buckets| {
+            let mut buckets = answer.buckets.into_iter();
+            buckets
+                .find(|one| one.item == id(&clothes))
+                .map(|one| one.over)
+        };
+        let last_month = over(last_months_buckets(&input));
+        assert_eq!(last_month, Some(usd(october)), "{case}");
+        assert_eq!(over(buckets_of(&input)), Some(usd(november)), "{case}");
+        assert_eq!(listed(&input), Some([usd(50), usd(0)]), "{case}");
     }
 }
 

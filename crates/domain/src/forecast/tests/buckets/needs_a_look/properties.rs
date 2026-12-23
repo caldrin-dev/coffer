@@ -1,7 +1,7 @@
 //! Random households: every overspend is listed once, no source is offered or left out wrongly, and
 //! free money's share is what free money would have been.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::ToSpan;
 use jiff::civil::date;
@@ -13,12 +13,13 @@ use proptest::{collection, option, proptest};
 use super::super::super::properties::held;
 use super::super::super::{cash, fixed_fund, goal, monthly, usd, with_cover_months};
 use super::super::shares_agree::{buckets_of, budgets_from};
-use super::super::{TODAY, month};
+use super::super::{TODAY, month, posted_by, spent_in};
 use super::bills_that_lent::terms;
 use super::{FIRST, at, flexible, id, look, spend};
 use crate::forecast::{
-    BucketKind, Buckets, Caution, CoverInput, CoverOption, ForecastInput, ItemInput, LookEntry,
-    compute_free_money,
+    Bucket, BucketKind, Buckets, BucketsInput, Caution, CoverInput, CoverOption, ForecastInput,
+    ItemInput, LookEntry, MonthsInput, RefundsUndo, compute_buckets, compute_free_money,
+    long_budgets, record_months,
 };
 use crate::ids::{CategoryId, CoverId, PlannedItemId};
 use crate::money::Money;
@@ -157,6 +158,40 @@ pub(super) fn with_a_goal() -> impl Strategy<Value = ForecastInput> {
     })
 }
 
+/// The buckets of the month before `input`'s as they read today, with every payment made since:
+/// what the month's own page shows, not what the list works out for itself.
+pub(super) fn last_months_buckets(input: &ForecastInput) -> Buckets {
+    let day = input.as_of.first_of_month().yesterday().unwrap();
+    let asked = month(day);
+    let long = long_budgets(&input.items, asked).unwrap();
+    let from = long.iter().map(|one| month(one.period.from)).min();
+    let rows = &input.spent_transactions;
+    let months = record_months(MonthsInput {
+        today: input.today,
+        from: from.unwrap_or(asked),
+        through: asked,
+        items: input.items.clone(),
+        spent_transactions: rows.clone(),
+        refunds: RefundsUndo::ItsMonth,
+        this_month: Some(input.clone()),
+    })
+    .unwrap();
+    compute_buckets(&BucketsInput {
+        month: asked,
+        months: Some(months),
+        free_money: None,
+        forecast: ForecastInput {
+            as_of: day,
+            category_spent: spent_in(rows, day.first_of_month(), day),
+            spent_transactions: posted_by(rows, day),
+            cover_months: None,
+            ..input.clone()
+        },
+        closed_since: BTreeSet::new(),
+    })
+    .unwrap()
+}
+
 /// What `item`'s bucket is over by and no cover took, 0 for a goal.
 fn uncovered(buckets: &Buckets, item: PlannedItemId) -> i128 {
     let bucket = buckets.buckets.iter().find(|one| one.item == item);
@@ -196,30 +231,17 @@ proptest! {
         let answer = buckets_of(&input);
         let listed = overspends(look(&input));
         // A longer budget is listed for what it is over by past what last month left.
-        let first = input.as_of.first_of_month();
-        let last_month = buckets_of(&ForecastInput {
-            category_spent: Vec::new(),
-            spent_transactions: input
-                .spent_transactions
-                .iter()
-                .filter(|row| row.posted_on < first)
-                .copied()
-                .collect(),
-            covers: input
-                .covers
-                .iter()
-                .filter(|cover| cover.month < month(first))
-                .copied()
-                .collect(),
-            ..input.clone()
-        });
-        let left_over = |item| {
+        let last_month = last_months_buckets(&input);
+        // Nothing carries from one period into the next.
+        let left_over = |bucket: &Bucket| {
             let mut buckets = last_month.buckets.iter();
-            let bucket = buckets.find(|one| one.item == item && one.period.is_some());
-            bucket.map_or(0, |one| one.uncovered.minor_units)
+            let before = buckets.find(|one| {
+                one.item == bucket.item && one.period.is_some() && one.period == bucket.period
+            });
+            before.map_or(0, |one| one.uncovered.minor_units)
         };
         let uncovered = answer.buckets.iter().map(|one| {
-            let minor_units = one.uncovered.minor_units - left_over(one.item);
+            let minor_units = one.uncovered.minor_units - left_over(one);
             (one.item, Money { minor_units, ..one.uncovered })
         });
         let wanted: BTreeMap<_, _> = uncovered.filter(|(_, over)| over.minor_units > 0).collect();

@@ -1279,7 +1279,10 @@ come in the order below, and each has a `kind`.
 - **Thresholds** are one per currency, 100 of its major units unless an admin set another
   ([Plan, forecast and report](agent-usage.md#plan-forecast-and-report)).
 - **A budget that repeats less often than monthly** is listed only for what this month added: 100
-  over since October and 30 more in November are 30 in November. Its bucket shows all 130.
+  over since October and 30 more in November are 30 in November. Its bucket shows all 130. What
+  last month was over by is read today, with every payment made since: a bill of last month paid
+  late can move more of that month's purchases onto the budget. That raises **last** month's
+  overspend, which this list leaves out; last month's bucket (`month` on the buckets) shows it.
 - **A cover from the emergency fund** moves no money. On the next read the overspend it covered is
   listed for that much less, and leaves the list when covered whole. It answers for that much of
   what the fund paid: free money still covers what it did, and nobody is asked for the same money
