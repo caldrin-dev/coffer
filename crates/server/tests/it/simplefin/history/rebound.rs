@@ -235,7 +235,7 @@ async fn two_alike_holds_stay_two_while_unbound() {
 
     home.day_passes();
     home.change(CARD, |account| {
-        account.purchases = vec![first, second.clone()]
+        account.purchases = vec![first, second.clone()];
     });
     home.sync().await;
     assert_eq!(home.waiting().await, ["HOTEL (hold)", "HOTEL (hold)"]);
