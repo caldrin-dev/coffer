@@ -148,6 +148,11 @@ pub enum Caution {
     /// and the data can't tell, so the number stays and stops being firm. Link the payment or
     /// the contribution, never both. A finished goal raises nothing.
     GoalLinkedBothSides { goal: LineSource },
+    /// `amount` of what lowers one goal's need was spent on or before the day it starts. That
+    /// may be its own, paid early, or an earlier round's, in a goal whose dates were moved to
+    /// be used again: the data can't tell, so the number stays and stops being firm. A
+    /// finished goal raises nothing.
+    GoalSpentByStart { goal: LineSource, amount: Money },
     /// An item is hinted at an account that does not count, and `effect` says what became
     /// of it.
     ItemHintNotCounted {

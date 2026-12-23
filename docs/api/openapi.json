@@ -11504,6 +11504,29 @@
           },
           {
             "type": "object",
+            "description": "`amount` of what lowers one goal's need was spent on or before the day it starts. That\nmay be its own, paid early, or an earlier round's, in a goal whose dates were moved to\nbe used again: the data can't tell, so the number stays and stops being firm. A\nfinished goal raises nothing.",
+            "required": [
+              "goal",
+              "amount",
+              "kind"
+            ],
+            "properties": {
+              "amount": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "goal": {
+                "$ref": "#/components/schemas/LineSource"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "goal_spent_by_start"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "An item is hinted at an account that does not count, and `effect` says what became\nof it.",
             "required": [
               "item",
@@ -13612,6 +13635,7 @@
           "accrued",
           "set_aside",
           "spent",
+          "spent_by_start",
           "other_currencies",
           "drawn",
           "short",
@@ -13648,6 +13672,10 @@
           "spent": {
             "$ref": "#/components/schemas/Money",
             "description": "The spending linked to it in its target's currency, never below 0."
+          },
+          "spent_by_start": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The part of `spent` dated on or before the day the goal starts, which may be its own,\npaid early, or an earlier round's: the forecast's `goal_spent_by_start` caution says it.\n0 once the goal is completed."
           }
         }
       },

@@ -1138,8 +1138,13 @@ next round is a new goal, with its own dates, amount and links. A goal completed
 cover's draw counted on it, or whose spending reaches its amount, the lower of the old and the new
 when a patch changes it, gets no later start and no later due date (409), whatever else the patch
 changes, reopening it included. Only its own currency counts (R8), and a purchase its account's
-balance doesn't show yet does not. Earlier dates, its name and its amount change as before. Two cases can't be
-told from a postponed goal and are accepted: a goal moved while unspent whose old payment posts
+balance doesn't show yet does not. Earlier dates, its name and its amount change as before.
+What is spent on or before a goal's start, that day included, and lowers what a goal not completed
+still needs, raises the caution `goal_spent_by_start` with the amount, never more than what is
+spent in all, and the goal's progress carries it as `spent_by_start`: it may be the goal's own,
+paid early, or an earlier round's, and the data can't tell, so the number stays. Only who reads
+every account is told. Two cases can't be told from a postponed goal and are accepted, not
+cautioned: a goal moved while unspent whose old payment posts
 after the new start, and one spent in part of which only the due date moves.
 
 **R9. Bills and budgets.** A recurring outflow has a `spending` of `bill` or

@@ -19,12 +19,14 @@ mod free_money;
 mod goal_progress;
 mod goal_refunds;
 mod income_arrived;
+mod never_restarted;
 mod one_off_versions;
 mod projection;
 mod rule_numbers;
 pub(crate) mod settled;
 mod settled_versions;
 mod settlement_changes;
+mod spent_goals;
 mod too_large;
 mod transfer_links;
 pub(crate) mod unknowns;
@@ -177,7 +179,7 @@ fn kinds(forecast: &Value, field: &str) -> Vec<String> {
 }
 
 /// The entry of `forecast`'s cautions of this `kind`, which must be the only one.
-fn caution<'a>(forecast: &'a Value, kind: &str) -> &'a Value {
+pub(crate) fn caution<'a>(forecast: &'a Value, kind: &str) -> &'a Value {
     let found: Vec<&Value> = forecast["cautions"]
         .as_array()
         .unwrap()

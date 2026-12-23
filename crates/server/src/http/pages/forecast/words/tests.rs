@@ -161,6 +161,10 @@ fn cautions_other_than_a_bills() -> Vec<Caution> {
         },
         Caution::GoalOverdue { goal, due_on: ON },
         Caution::GoalLinkedBothSides { goal },
+        Caution::GoalSpentByStart {
+            goal,
+            amount: usd(110_000),
+        },
         Caution::TransferLegRemoved {
             link: TransferLinkId::new(),
         },
@@ -589,6 +593,15 @@ fn missing_names_read_well() {
         (
             Caution::GoalLinkedBothSides { goal },
             "A goal has spending linked to it",
+        ),
+        (
+            Caution::GoalSpentByStart {
+                goal,
+                amount: usd(110_000),
+            },
+            "A goal has 1,100.00 USD spent by the day it starts, which lowers what it still \
+             needs. If that was for an earlier round, make a new goal for this one. If it belongs \
+             to this goal, move its start to before the day it was spent.",
         ),
         (
             Caution::TransferLegRemoved {

@@ -337,8 +337,8 @@ async fn already_spent(
         let linked = used
             .spent
             .iter()
-            .filter(|(goal, _)| *goal == current.id)
-            .map(|(_, spent)| *spent);
+            .filter(|one| one.goal == current.id)
+            .map(|one| one.spent);
         let spent = GoalSpending::sorted(target.currency, linked).counted_minor;
         let drawn = !goal_draws(&covers, current.id, target.currency, month).is_empty();
         spent >= target.minor_units || (completed && (spent > 0 || drawn))

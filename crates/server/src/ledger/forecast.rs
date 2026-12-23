@@ -210,6 +210,7 @@ impl Ledger {
                 spending,
                 tier,
                 goal_spent_minor: 0,
+                goal_spent_by_start_minor: 0,
                 goal_other_currencies: Vec::new(),
                 goal_linked_both_sides: false,
                 settled: BTreeMap::new(),

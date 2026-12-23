@@ -14,17 +14,17 @@ use coffer_domain::plan::{
     CalendarMonth, GoalSpending, MonthSpan, PlanItemType, PlanSchedule, PlanValues, SettlementKind,
     settlement_applies,
 };
-use coffer_store::PlannedItemRecord;
+use coffer_store::{GoalSpent, PlannedItemRecord};
 use jiff::Span;
 use jiff::civil::Date;
 
 use crate::ledger::settlements::Settled;
 
 /// What was spent on each goal, in every currency it was spent in.
-pub(super) fn by_goal(spent: Vec<(PlannedItemId, Money)>) -> BTreeMap<PlannedItemId, Vec<Money>> {
-    let mut found: BTreeMap<PlannedItemId, Vec<Money>> = BTreeMap::new();
-    for (goal, amount) in spent {
-        found.entry(goal).or_default().push(amount);
+pub(super) fn by_goal(spent: Vec<GoalSpent>) -> BTreeMap<PlannedItemId, Vec<GoalSpent>> {
+    let mut found: BTreeMap<PlannedItemId, Vec<GoalSpent>> = BTreeMap::new();
+    for one in spent {
+        found.entry(one.goal).or_default().push(one);
     }
     found
 }
@@ -39,7 +39,7 @@ pub(super) fn by_goal(spent: Vec<(PlannedItemId, Money)>) -> BTreeMap<PlannedIte
 pub(super) fn stored_items(
     item: &PlannedItemRecord,
     as_of: Date,
-    goal_spent: &BTreeMap<PlannedItemId, Vec<Money>>,
+    goal_spent: &BTreeMap<PlannedItemId, Vec<GoalSpent>>,
     both_sides: &BTreeSet<(PlannedItemId, Currency)>,
     settled: &BTreeMap<CalendarMonth, SettlementKind>,
 ) -> Vec<ItemInput> {
@@ -65,10 +65,12 @@ pub(super) fn stored_items(
     };
     let input = dated_once_input(item, month, settled);
     let currency = input.amount.currency;
-    let linked = goal_spent.get(&item.id).into_iter().flatten().copied();
-    let spending = GoalSpending::sorted(currency, linked);
+    let linked = goal_spent.get(&item.id).into_iter().flatten();
+    let spending = GoalSpending::sorted(currency, linked.clone().map(|one| one.spent));
     vec![ItemInput {
         goal_spent_minor: spending.counted_minor,
+        goal_spent_by_start_minor: spending
+            .spent_by_start(currency, linked.map(|one| one.by_start)),
         goal_other_currencies: spending.other_currencies,
         goal_linked_both_sides: both_sides.contains(&(item.id, currency)),
         ..input
@@ -190,6 +192,7 @@ fn input_of(
         spending: values.spending,
         tier: values.tier,
         goal_spent_minor: 0,
+        goal_spent_by_start_minor: 0,
         goal_other_currencies: Vec::new(),
         goal_linked_both_sides: false,
         // One stored on a month these values make a budget or income says nothing of it: taking

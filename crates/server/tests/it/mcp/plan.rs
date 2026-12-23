@@ -1,6 +1,7 @@
 //! The plan tools: what a create's key does, what a change keeps, clears or sets, and what
 //! settling a month leaves alone.
 
+use axum::http::{Method, StatusCode};
 use coffer_domain::policy::WriteArea;
 use coffer_server::secrets::SecretToken;
 use serde_json::{Value, json};
@@ -210,6 +211,44 @@ async fn a_spent_goal_moved_later_is_refused_with_what_to_do_instead() {
     assert_eq!(refusal["code"], "conflict");
     let detail = refusal["detail"].as_str().unwrap();
     assert!(detail.contains("Make a new goal for the next round"));
+}
+
+/// What was spent on a goal by its start reads the same through a tool as through the API.
+#[tokio::test]
+async fn a_goal_spent_by_its_start_is_said_by_the_tools_as_by_the_api() {
+    let world = crate::forecast::world().await;
+    let checking = world
+        .account_with("Checking", "checking", "USD", json!({}))
+        .await;
+    world.balance(checking, "2026-11-01", 1_000_000).await;
+    let travel = world.expense("Travel").await;
+    let schedule = json!({"type": "goal", "start_on": "2026-10-25", "due_on": "2027-12-01"});
+    let goal = crate::forecast::outflow("Trip", 120_000, travel, &schedule);
+    let goal = world.item(&goal).await;
+    world
+        .spend_linked(checking, "2026-10-20", 50_000, travel, &goal)
+        .await;
+
+    let early = json!({"minor_units": 50_000, "currency": "USD"});
+    let item = format!("/api/v1/plan-items/{}", goal.as_str().unwrap());
+    for (name, arguments, uri) in [
+        ("get_plan_item", json!({"item_id": goal}), item.as_str()),
+        ("get_forecast", json!({}), "/api/v1/forecast"),
+        ("get_free_money", json!({}), "/api/v1/free-money"),
+        ("get_buckets", json!({}), "/api/v1/buckets"),
+    ] {
+        let answered = value(tool(&world.server, &world.admin, name, arguments).await);
+        let (status, text) = world.send(Method::GET, uri, &world.admin, None).await;
+        assert_eq!(status, StatusCode::OK, "{name}");
+        let api: Value = serde_json::from_str(&text).unwrap();
+        assert!(answered == api, "{name}: must answer as the API does");
+        if name == "get_plan_item" {
+            assert_eq!(answered["goal"]["spent_by_start"], early);
+        } else {
+            let said = crate::forecast::caution(&answered, "goal_spent_by_start");
+            assert_eq!(said["amount"], early, "{name}");
+        }
+    }
 }
 
 /// A new amount from next month leaves this month's plan and its mark, and ends the later one.

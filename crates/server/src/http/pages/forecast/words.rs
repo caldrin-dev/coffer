@@ -330,6 +330,18 @@ fn both_sides_sentence(goal: &str) -> String {
     )
 }
 
+/// A goal whose need is lowered by what was spent on or before its start. The start day itself
+/// counts, so a start moved there would not clear it.
+fn early_goal_sentence(names: &Names<'_>, goal: LineSource, amount: Money) -> String {
+    let goal = names.goal(goal);
+    format!(
+        "{goal} has {} spent by the day it starts, which lowers what it still needs. If that was \
+         for an earlier round, make a new goal for this one. If it belongs to this goal, move its \
+         start to before the day it was spent.",
+        money(amount),
+    )
+}
+
 /// An item hinted at an account that doesn't count, and what became of it.
 fn hint_sentence(
     names: &Names<'_>,
@@ -519,7 +531,7 @@ fn stale_sentence(account: &str, age_days: u32, on: Date) -> String {
     )
 }
 
-fn uncategorized_sentence(count: u32, total: Money) -> String {
+fn unfiled_sentence(count: u32, total: Money) -> String {
     format!(
         "This month has {} with no category, {} in all. Categorizing that spending could lower \
          what is still needed.",
@@ -629,6 +641,7 @@ pub(super) fn caution_sentence(caution: &Caution, as_of: Date, names: &Names<'_>
         } => overlap_sentence(names, *goal, *one_off, *category),
         Caution::GoalOverdue { goal, due_on } => overdue_sentence(&names.goal(*goal), *due_on),
         Caution::GoalLinkedBothSides { goal } => both_sides_sentence(&names.goal(*goal)),
+        Caution::GoalSpentByStart { goal, amount } => early_goal_sentence(names, *goal, *amount),
         Caution::TransferLegRemoved { .. } => TRANSFER_LEG_REMOVED.to_owned(),
         Caution::TransferLinkRateMismatch {
             outflow,
@@ -641,9 +654,7 @@ pub(super) fn caution_sentence(caution: &Caution, as_of: Date, names: &Names<'_>
             account,
             effect,
         } => hint_sentence(names, *item, *account, *effect),
-        Caution::UncategorizedSpending { count, total, .. } => {
-            uncategorized_sentence(*count, *total)
-        }
+        Caution::UncategorizedSpending { count, total, .. } => unfiled_sentence(*count, *total),
         Caution::PossibleDuplicates { count } => duplicates_sentence(*count),
         Caution::SpendingNewerThanBalance { total, pending, .. } => {
             newer_spending_sentence(*total, *pending)
