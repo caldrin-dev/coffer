@@ -138,7 +138,8 @@ async fn an_unmerge_gives_back_the_answers_of_before_the_merge() {
     assert_apart(&world, split, &given_back, "the one split off").await;
 }
 
-/// Merged one into the next, or both sides of an answer into others: each gets its own back.
+/// Merged one into the next, or both sides of an answer into others: each gets back what was
+/// answered about it alone.
 #[tokio::test]
 async fn answers_find_their_way_back_through_several_merges() {
     let (world, [last, between, first, of_first, of_between]) = purchases().await;
@@ -155,10 +156,12 @@ async fn answers_find_their_way_back_through_several_merges() {
 
     let first = move_out(&world, last, sources[1]).await;
     assert_apart(&world, first, &[of_first, last], "the first").await;
-    assert_apart(&world, last, &[of_between, first], "without the first").await;
+    // The answer about the two records together ends once they part: it was about neither alone.
+    assert_apart(&world, last, &[first], "without the first").await;
     let between = move_out(&world, last, sources[0]).await;
-    assert_apart(&world, between, &[of_between, last], "the one between").await;
-    assert_apart(&world, last, &[first, between], "the last").await;
+    assert_apart(&world, between, &[last], "the one between").await;
+    // So does the first un-merge, which was about the two still together then.
+    assert_apart(&world, last, &[between], "the last").await;
 
     let (world, [one, other, into_one, into_other]) = purchases().await;
     let sources = [
