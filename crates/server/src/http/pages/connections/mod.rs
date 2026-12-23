@@ -40,6 +40,7 @@ use crate::auth::AuthError;
 use crate::http::AppState;
 use crate::http::problem::{Problem, set_retry_after};
 use crate::ledger::accounts::AccountView;
+use crate::sync::connections::{HeldAccount, HoldShown};
 use crate::sync::provider::{ConnectInput, ProviderError, ProviderKind};
 use crate::sync::{SyncError, retry_seconds};
 
@@ -366,16 +367,51 @@ struct ReconnectForm {
     setup_token: Option<SecretString>,
 }
 
-/// The provider accounts the page showed as holding the cursor.
+/// The hold the page showed, as `card::held_notice` writes it: the provider
+/// accounts and, in the same order, how many records each held and why, each
+/// list separated by commas.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReleaseForm {
     #[serde(default)]
     csrf: String,
     #[serde(default)]
+    cursor: String,
+    #[serde(default)]
     accounts: String,
     #[serde(default)]
     records: String,
+    #[serde(default)]
+    reasons: String,
+}
+
+impl ReleaseForm {
+    /// `None` unless every field reads and each account has its count and
+    /// its reason.
+    fn shown(&self) -> Option<HoldShown> {
+        let ids: Vec<&str> = self.accounts.split(',').collect();
+        let records: Vec<&str> = self.records.split(',').collect();
+        let reasons: Vec<&str> = self.reasons.split(',').collect();
+        if ids.len() != records.len() || ids.len() != reasons.len() {
+            return None;
+        }
+        let accounts = ids
+            .iter()
+            .zip(records)
+            .zip(reasons)
+            .map(|((id, records), reason)| {
+                Some(HeldAccount {
+                    id: id.parse().ok()?,
+                    records: records.parse().ok()?,
+                    reason: reason.parse().ok()?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        Some(HoldShown {
+            cursor: self.cursor.parse().ok()?,
+            accounts,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -487,13 +523,7 @@ async fn release_cursor(
 ) -> Result<Response, PageError> {
     let actor = session.verify(&state, &form.csrf)?;
     let id = connection_id(&id)?;
-    let shown: Result<Vec<ProviderAccountId>, _> = form
-        .accounts
-        .split(',')
-        .filter(|part| !part.is_empty())
-        .map(str::parse)
-        .collect();
-    let (Ok(shown), Ok(records)) = (shown, form.records.parse::<u32>()) else {
+    let Some(shown) = form.shown() else {
         return refused(
             &state,
             &session,
@@ -502,11 +532,7 @@ async fn release_cursor(
         )
         .await;
     };
-    match state
-        .sync
-        .release_held_cursor(&actor, id, &shown, records)
-        .await
-    {
+    match state.sync.release_held_cursor(&actor, id, &shown).await {
         Ok(_) => Ok(back()),
         Err(err) => refused(&state, &session, err, FormKind::Action).await,
     }

@@ -25,7 +25,9 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use self::held::held_cursor;
-pub use self::held::{CURSOR_HELD_TEXT, HELD_AFTER_SYNCS, HeldCursorView};
+pub use self::held::{
+    CURSOR_HELD_TEXT, HELD_AFTER_SYNCS, HeldAccount, HeldCursorView, HoldShown, TextMark,
+};
 use super::SyncError;
 use super::engine::SyncService;
 use super::provider::ProviderKind;
@@ -437,7 +439,7 @@ impl SyncService {
                 continue;
             }
             let held = if sees_errors && connection.status != ConnectionStatus::Removed {
-                held_cursor(&own)
+                held_cursor(connection.provider_state.as_deref(), &own)
             } else {
                 None
             };
