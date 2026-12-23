@@ -17,9 +17,9 @@ use std::sync::Arc;
 use coffer_domain::accounts::AccountKind;
 use coffer_domain::ids::MemberId;
 use coffer_domain::money::{Currency, DecimalAmount};
-use jiff::SignedDuration;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
@@ -165,8 +165,7 @@ pub struct ProviderAccountData {
     /// The currency as given; checked by the engine.
     pub currency: String,
     pub kind_hint: Option<AccountKind>,
-    /// The balance and the day it describes.
-    pub balance: Option<(Date, DecimalAmount)>,
+    pub balance: Option<ProviderBalance>,
     pub transactions: Vec<ProviderTransaction>,
     /// Provider ids of records the provider says are gone.
     pub removed: Vec<String>,
@@ -177,6 +176,35 @@ pub struct ProviderAccountData {
     /// Records the provider sent that are not among `transactions`. A known
     /// record among them still counts as reported, so it never vanishes.
     pub unusable: Vec<LeftOut>,
+}
+
+/// A balance as a provider reports it.
+#[derive(Debug, Clone)]
+pub struct ProviderBalance {
+    /// The day it describes, in the zone of the request.
+    pub on: Date,
+    /// The instant that day was read from, for a provider that reports one.
+    pub at: Option<Timestamp>,
+    pub amount: DecimalAmount,
+}
+
+impl ProviderBalance {
+    /// One from a provider that reports no instant.
+    #[must_use]
+    pub fn of_day(on: Date, amount: DecimalAmount) -> Self {
+        Self {
+            on,
+            at: None,
+            amount,
+        }
+    }
+
+    /// The day it describes, in `zone`.
+    #[must_use]
+    pub fn day_in(&self, zone: &TimeZone) -> Date {
+        self.at
+            .map_or(self.on, |at| at.to_zoned_datetime(zone.clone()).date())
+    }
 }
 
 /// A record of an account that cannot be stored as it came.

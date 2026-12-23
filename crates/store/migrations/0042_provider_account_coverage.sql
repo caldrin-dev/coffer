@@ -1,8 +1,13 @@
 -- When a fetch of the connection last succeeded for the provider's whole window. NULL until
 -- one does, so the first sync after the upgrade is one. Never set for a cursor provider.
 ALTER TABLE connections ADD COLUMN whole_window_at INTEGER;
--- When the provider first gave the day of the last balance. Of those stored, only that it was
--- known when the account was last seen.
+-- The instant the last balance's day was read from. NULL for those stored, until their provider
+-- reports a balance again, and for a provider that gives a day only.
+ALTER TABLE provider_accounts ADD COLUMN last_balance_at INTEGER;
+-- When the provider first gave that instant, or that day. Of a balance already stored, all that is
+-- known is that coffer had it when the account was last seen. So one that a bank dated ahead
+-- before it went silent, and that was repeated until its day came, counts as said on that day:
+-- that once, days before it can go unnamed, or a pending record the bank said nothing of can go.
 ALTER TABLE provider_accounts ADD COLUMN last_balance_told_at INTEGER;
 UPDATE provider_accounts SET last_balance_told_at = last_seen_at
     WHERE last_balance_on IS NOT NULL;

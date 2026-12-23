@@ -173,6 +173,112 @@ async fn a_bank_a_day_ahead_is_heard_from() {
     assert_eq!(home.missing(CARD).await, []);
 }
 
+/// The same bank, with one sync a day and nothing bought for 100 days: the note at the next
+/// purchase would be false.
+#[tokio::test]
+async fn an_idle_account_of_a_bank_a_day_ahead_is_heard_from() {
+    let (home, card, _) = Household::two_banks().await;
+    for _ in 0..100 {
+        home.day_passes();
+        let ahead = home.days_ago(-1);
+        home.change(CARD, |account| account.balance_at = ahead);
+        home.sync().await;
+    }
+    home.day_passes();
+    home.learns(CARD, vec![home.purchase(0, "USED", "-1.00")]);
+    home.sync().await;
+    assert_eq!(home.shops(card).await, ["USED"]);
+    assert_eq!(home.missing(CARD).await, []);
+}
+
+/// A bank that went silent had dated its balance a day ahead. Its answer is repeated until long
+/// after: the bank spoke on the day coffer got that date, and on none since.
+#[tokio::test]
+async fn a_repeated_balance_a_day_ahead_is_of_the_day_it_was_first_given() {
+    let (home, card, _) = Household::two_banks().await;
+    home.day_passes();
+    let ahead = home.days_ago(-1);
+    home.learns(CARD, vec![home.hold("HOTEL")]);
+    home.change(CARD, |account| account.balance_at = ahead);
+    home.sync().await;
+    let last = home.day(0);
+    home.change(CARD, |account| account.purchases.clear());
+    home.live_with(CHECKING, 100).await;
+    assert_eq!(home.shops(card).await, ["HOTEL (hold)"]);
+
+    home.learns(CARD, Vec::new());
+    home.live_with(CHECKING, 1).await;
+    let until = home.day(89);
+    let silent = MissingDays { from: last, until };
+    assert_eq!(home.missing(CARD).await, [silent]);
+}
+
+/// A balance once dated three days ahead says nothing, and those of the days after it, each
+/// dated right, all count: a cancelled hold goes at once.
+#[tokio::test]
+async fn right_dates_after_one_days_ahead_count_again() {
+    let (home, card, _) = Household::two_banks().await;
+    home.hours_pass(1);
+    let ahead = home.days_ago(-3);
+    home.change(CARD, |account| account.balance_at = ahead);
+    home.sync().await;
+    home.hours_pass(24 * 2 + 1);
+    for round in 1..=4 {
+        home.hours_pass(24);
+        home.learns(CARD, vec![home.hold("HOTEL")]);
+        home.sync().await;
+        home.hours_pass(24);
+        home.change(CARD, |account| account.purchases.clear());
+        home.learns(CARD, Vec::new());
+        home.sync().await;
+        let shops = home.shops(card).await;
+        assert_eq!(shops, Vec::<String>::new(), "round {round}");
+    }
+}
+
+/// A balance can be stamped hours after coffer gets it. Wherever the household then moves, a
+/// silent bank's repeated answer is still of the moment coffer first got it.
+#[tokio::test]
+async fn a_change_of_zone_does_not_bring_a_balance_forward() {
+    for (zone, hours_ahead) in [("America/Los_Angeles", 23), ("Pacific/Auckland", 6)] {
+        let (home, card, _) = Household::two_banks().await;
+        let since_midnight = home.days_ago(0).rem_euclid(86_400);
+        home.seconds_pass(86_400 - since_midnight + 6 * 60 * 60);
+        home.learns(CARD, vec![home.hold("HOTEL")]);
+        home.change(CARD, |account| {
+            account.balance_at += hours_ahead * 60 * 60;
+        });
+        home.sync().await;
+        home.moves_to(zone).await;
+        home.change(CARD, |account| account.purchases.clear());
+        for day in 1..=3 {
+            home.live_with(CHECKING, 1).await;
+            let shops = home.shops(card).await;
+            assert_eq!(shops, ["HOTEL (hold)"], "{zone}, day {day}");
+        }
+    }
+}
+
+/// A hold that posts under the same id with a day further on counts only in the answer that
+/// says so: coffer keeps when it first got the record, not when its day moved. That errs
+/// towards a hold kept for longer.
+#[tokio::test]
+async fn a_later_date_under_a_known_id_counts_in_the_answer_that_gives_it() {
+    let (home, _, _) = Household::two_banks().await;
+    home.learns(CARD, vec![home.hold("HOTEL")]);
+    home.sync().await;
+    home.hours_pass(24 * 9);
+    let posted = home.days_ago(0);
+    home.change(CARD, |account| account.purchases[0].at = posted);
+    let moved = home.day(0);
+    home.sync().await;
+    let heard = home.world.provider_account(CARD).await.heard_to;
+    assert_eq!(heard, Some(moved));
+    home.live_with(CHECKING, 3).await;
+    let heard = home.world.provider_account(CARD).await.heard_to;
+    assert_eq!(heard, Some(moved), "repeated");
+}
+
 /// An account is owed from the first day of the window of the answer that first lists it,
 /// though coffer could not use what that answer said of it.
 #[tokio::test]

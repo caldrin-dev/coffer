@@ -12,7 +12,7 @@ use coffer_domain::policy::{AccountAccess, AccountLevel, AccountScope, Action, D
 use coffer_domain::time::Clock as _;
 use coffer_server::ledger::accounts::NewAccountInput;
 use coffer_server::sync::SyncError;
-use coffer_server::sync::provider::ProviderKind;
+use coffer_server::sync::provider::{ProviderBalance, ProviderKind};
 use coffer_store::{AuditEvent, ProviderAccountUpsert};
 use jiff::civil::date;
 use serde_json::json;
@@ -143,10 +143,16 @@ async fn bind_brings_the_reported_balance() {
     let world = world().await;
     let on = date(2027, 1, 10);
     let mut with_balance = reported("acct-1", "USD", None, Vec::new());
-    with_balance.balance = Some((on, DecimalAmount::parse("23631.9805").unwrap()));
+    with_balance.balance = Some(ProviderBalance::of_day(
+        on,
+        DecimalAmount::parse("23631.9805").unwrap(),
+    ));
     let without_balance = reported("acct-2", "USD", Some(AccountKind::Savings), Vec::new());
     let mut created = reported("acct-3", "USD", Some(AccountKind::Savings), Vec::new());
-    created.balance = Some((on, DecimalAmount::parse("-12.50").unwrap()));
+    created.balance = Some(ProviderBalance::of_day(
+        on,
+        DecimalAmount::parse("-12.50").unwrap(),
+    ));
     world
         .sync_once(vec![with_balance, without_balance, created])
         .await;
@@ -215,7 +221,10 @@ async fn bind_brings_the_reported_balance() {
 async fn bind_dates_a_future_balance_today() {
     let world = world().await;
     let mut future = reported("acct-1", "USD", None, Vec::new());
-    future.balance = Some((date(2099, 1, 1), DecimalAmount::parse("10.00").unwrap()));
+    future.balance = Some(ProviderBalance::of_day(
+        date(2099, 1, 1),
+        DecimalAmount::parse("10.00").unwrap(),
+    ));
     world.sync_once(vec![future]).await;
     let held = world.provider_account("acct-1").await;
     let checking = world.account("Checking", "USD").await;

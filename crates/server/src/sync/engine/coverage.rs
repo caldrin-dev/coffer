@@ -1,10 +1,11 @@
 //! What an answer to a window of days says by what it holds and by what it leaves out (spec
 //! §6.2, "Last heard" and "Missing days"). Nothing here reads a provider's errors.
 //!
-//! An account's last heard day (`heard_to`) is the newest day that a balance or a transaction
-//! of an applied answer is dated, starting from the first day of the window of the first
-//! answer that lists the account, and never going back. A date a day ahead when coffer first
-//! got it counts as that earlier day once its own has come; one further ahead never counts.
+//! An account's last heard day (`heard_to`) is the newest day its bank spoke on by an applied
+//! answer, starting from the first day of the window of the first answer that lists the
+//! account, and never going back. The date of a balance or a transaction says the bank spoke on
+//! the earlier of that date and the day coffer was first told it, so an answer repeated later
+//! says nothing more. A date more than a day ahead when coffer was first told it never counts.
 
 use std::cmp::Reverse;
 
@@ -109,11 +110,13 @@ impl Answer<'_> {
                 None => Timestamp::MIN,
             },
         };
-        // One that can't be stored would be new on every sync, so it says nothing.
+        // One that can't be stored would be new on every sync, so it says nothing. One dated
+        // after tomorrow says nothing whenever coffer first got it.
+        let tomorrow = day_after(self.today);
         let mut dated: Vec<&NormalizedTransaction> = self
             .transactions
             .iter()
-            .filter(|one| one.date_reported && one.posted_on <= self.today && is_well_formed(one))
+            .filter(|one| one.date_reported && one.posted_on <= tomorrow && is_well_formed(one))
             .collect();
         dated.sort_by_key(|one| Reverse(one.posted_on));
         for transaction in dated {
@@ -135,17 +138,18 @@ impl Answer<'_> {
         Ok(words)
     }
 
-    /// The day the bank spoke on, by the date `day` that coffer first got at `told_at`. A bank
-    /// ahead of the household's zone can date something tomorrow, which counts once that day
-    /// comes, as said on the day coffer got it. A later date says nothing, then or ever.
+    /// The day the bank spoke on, by the date `day` that coffer first got at `told_at`: the
+    /// earlier of the two. A bank ahead of the household's zone can date something tomorrow;
+    /// a later date says nothing, then or ever.
     fn spoken_on(&self, day: Date, told_at: Timestamp) -> Option<Date> {
         let told_on = told_at.to_zoned_datetime(self.zone.clone()).date();
-        let counts = day <= self.today && day <= told_on.tomorrow().unwrap_or(told_on);
-        counts.then_some(day.min(told_on))
+        (day <= day_after(told_on)).then_some(day.min(told_on))
     }
 
     /// When coffer first got `transaction` with the date it has: now for one it did not know,
-    /// or whose date moved.
+    /// or whose date moved. Nothing keeps when a date moved, so a known record's new date
+    /// counts in the answer that moves it, and in later ones as if first got with the record:
+    /// they can only take the bank as heard from less.
     async fn told_at(
         &self,
         tx: &mut StoreTx,
@@ -169,6 +173,11 @@ impl Answer<'_> {
             .map_err(|_| SyncError::Invalid(DAY_OUT_OF_RANGE))?;
         Ok(midnight.timestamp())
     }
+}
+
+/// The day after `day`; the last day there is has none, and stands for itself.
+fn day_after(day: Date) -> Date {
+    day.tomorrow().unwrap_or(day)
 }
 
 /// The days from `known` to `latest` that lie before `start`.

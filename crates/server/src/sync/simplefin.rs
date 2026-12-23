@@ -22,7 +22,6 @@ use base64::engine::general_purpose::STANDARD;
 use coffer_domain::money::DecimalAmount;
 use jiff::Timestamp;
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
 use percent_encoding::percent_decode_str;
 use reqwest::{Method, StatusCode};
 use secrecy::{ExposeSecret as _, SecretString};
@@ -36,7 +35,8 @@ use super::bounded::bounded;
 use super::dating::RecordInstants;
 use super::provider::{
     Capabilities, ConnectInput, FetchMode, FetchRequest, FetchResult, LeftOut, Provider,
-    ProviderAccountData, ProviderError, ProviderFuture, ProviderKind, ProviderTransaction,
+    ProviderAccountData, ProviderBalance, ProviderError, ProviderFuture, ProviderKind,
+    ProviderTransaction,
 };
 use crate::egress::{Egress, EgressError, HostAllowList, OutboundRequest};
 
@@ -481,8 +481,9 @@ fn convert_account(
     request: &FetchRequest<'_>,
     coverage: Coverage,
 ) -> Option<ProviderAccountData> {
-    let balance = DecimalAmount::parse(&raw.balance).ok()?;
-    let balance_on = day(raw.balance_date, request.timezone)?;
+    let amount = DecimalAmount::parse(&raw.balance).ok()?;
+    let at = Timestamp::from_second(raw.balance_date).ok()?;
+    let on = at.to_zoned_datetime(request.timezone.clone()).date();
     let mut transactions = Vec::with_capacity(raw.transactions.len());
     let mut unusable = Vec::new();
     for record in &raw.transactions {
@@ -504,7 +505,11 @@ fn convert_account(
         institution: raw.org.as_ref().and_then(|org| org.name.clone()),
         currency: raw.currency.clone(),
         kind_hint: None,
-        balance: Some((balance_on, balance)),
+        balance: Some(ProviderBalance {
+            on,
+            at: Some(at),
+            amount,
+        }),
         transactions,
         removed: Vec::new(),
         coverage,
@@ -547,16 +552,6 @@ fn transaction(raw: &RawTransaction, request: &FetchRequest<'_>) -> Option<Provi
         pending,
         replaces_provider_id: None,
     })
-}
-
-/// The calendar day of Unix time `seconds` in `timezone`.
-fn day(seconds: i64, timezone: &TimeZone) -> Option<Date> {
-    Some(
-        Timestamp::from_second(seconds)
-            .ok()?
-            .to_zoned_datetime(timezone.clone())
-            .date(),
-    )
 }
 
 impl Provider for SimpleFin {

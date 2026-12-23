@@ -254,11 +254,15 @@ coffer uses:
   once a day, whatever a bank left out while nobody could reach it is asked for again. No
   error text decides anything; errors are only shown.
 - **Last heard:** for each account coffer keeps the latest day its bank is known to have
-  spoken of: the newest day that a balance or a transaction of an applied answer is dated,
-  starting from the first day of the window of the first answer that lists the account, and
-  never going back. A date a day ahead when coffer first got it (a bank ahead of the
-  household's zone) counts as that earlier day once its own has come; one further ahead never
-  counts. An answer that coffer refuses says nothing, though the first one starts the history:
+  spoken on, starting from the first day of the window of the first answer that lists the
+  account, and never going back. The date of a balance or a transaction of an applied answer
+  counts at once, as the earlier of that date and the day coffer was first told it. A date
+  more than a day ahead when coffer was first told it never counts; a day ahead is what a bank
+  ahead of the household's zone gives. A balance is the same one while its instant is, so an
+  answer repeated for weeks, or read in another zone, says nothing more. A transaction whose
+  date moves later under the same id counts in the answer that moves it, and in later ones as
+  if first told with the transaction: they can only take the bank as heard from less. An
+  answer that coffer refuses says nothing, though the first one starts the history:
   nothing before its window is owed, so no note names older days, and everything after is.
 - **Missing days:** when a whole-window answer moves that day forward, and the day kept
   before lies before the window, the days from that one (heard only in part) to the new one,
@@ -283,7 +287,7 @@ coffer uses:
   and no user state is deleted, one with user state is kept and flagged for
   review. SimpleFin never says a pending record was withdrawn, so leaving one out counts
   only if the answer shows that the bank has spoken since the day it was last listed: its
-  balance is of a later day, or it lists a transaction dated on or after that day that coffer
+  balance says so for a later day, or it lists a transaction dated on or after that day that coffer
   first got after the pending one was last listed, in this answer or a shorter one before
   (one that can't be stored is new every time, so it says nothing). The days compared are all
   read in the zone of that moment, so a change of zone removes none. A record last listed

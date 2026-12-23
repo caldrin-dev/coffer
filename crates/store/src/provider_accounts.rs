@@ -15,8 +15,8 @@ use crate::{Store, StoreError, StoreTx};
 macro_rules! columns {
     () => {
         "id, connection_id, provider_account_id, name, institution, currency_raw, kind_hint, \
-         account_id, last_balance_raw, last_balance_on, error, first_seen_at, last_seen_at, \
-         last_applied_at, held_syncs, hold_released, released_records, release_withdrawn, \
+         account_id, last_balance_raw, last_balance_on, last_balance_at, error, first_seen_at, \
+         last_seen_at, last_applied_at, held_syncs, hold_released, released_records, release_withdrawn, \
          held_records, old_balance_refused, dismissed_at, heard_to, last_balance_told_at, \
          (SELECT group_concat(first_day || ' ' || last_day, ',' ORDER BY first_day) \
           FROM missing_days WHERE provider_account_id = provider_accounts.id) AS missing"
@@ -30,8 +30,8 @@ macro_rules! insert_provider_account {
         concat!(
             "INSERT INTO provider_accounts (id, connection_id, provider_account_id, name, \
              institution, currency_raw, kind_hint, last_balance_raw, last_balance_on, \
-             first_seen_at, last_seen_at, last_balance_told_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, \
+             first_seen_at, last_seen_at, last_balance_at, last_balance_told_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, \
              CASE WHEN ?9 IS NOT NULL THEN ?10 END) \
              ON CONFLICT (connection_id, provider_account_id) DO UPDATE SET ",
             $on_conflict,
@@ -45,6 +45,8 @@ macro_rules! insert_provider_account {
 pub struct RawBalance {
     /// The day it describes.
     pub on: Date,
+    /// The instant that day was read from, for a provider that reports one.
+    pub at: Option<Timestamp>,
     /// The amount as a decimal text with all its decimals, in coffer's sign:
     /// a liability's amount owed is negative here even when the provider
     /// reports it as positive.
@@ -100,8 +102,9 @@ pub struct ProviderAccountRecord {
     /// When a member dismissed it, leaving it unbound on purpose; `None` while it is not
     /// dismissed, and always for a bound one.
     pub dismissed_at: Option<Timestamp>,
-    /// When the provider first gave the day of the last balance it reported. One days ahead that
-    /// moves by a day is the same one: a change of the household's zone does that.
+    /// When the provider first gave the instant of the last balance it reported, or its day if it
+    /// gives no instant: an answer that repeats it says nothing new, whatever day the instant
+    /// is read as.
     pub last_balance_told_at: Option<Timestamp>,
     /// The latest day its bank is known to have spoken of, from the first day of the first
     /// window that listed it on; `None` for a cursor provider.
@@ -131,7 +134,11 @@ fn provider_account_from_row(row: &SqliteRow) -> Result<ProviderAccountRecord, S
         parsed_opt::<Date>(row, "last_balance_on")?,
         text_opt(row, "last_balance_raw")?,
     ) {
-        (Some(on), Some(amount_raw)) => Some(RawBalance { on, amount_raw }),
+        (Some(on), Some(amount_raw)) => Some(RawBalance {
+            on,
+            at: time_opt(row, "last_balance_at")?,
+            amount_raw,
+        }),
         (None, None) => None,
         _ => return Err(corrupt("half a balance")),
     };
@@ -258,12 +265,14 @@ impl StoreTx {
                  WHEN excluded.last_balance_raw IS NOT NULL THEN excluded.last_balance_on \
                  WHEN excluded.currency_raw != currency_raw THEN NULL \
                  ELSE last_balance_on END, \
+             last_balance_at = CASE \
+                 WHEN excluded.last_balance_raw IS NOT NULL THEN excluded.last_balance_at \
+                 WHEN excluded.currency_raw != currency_raw THEN NULL \
+                 ELSE last_balance_at END, \
              last_balance_told_at = CASE \
-                 WHEN excluded.last_balance_on IS NULL \
-                     OR excluded.last_balance_on = last_balance_on \
-                     OR (last_balance_on > date(last_balance_told_at / 1000, 'unixepoch', '+1 day') \
-                         AND abs(julianday(excluded.last_balance_on) \
-                             - julianday(last_balance_on)) <= 1) THEN last_balance_told_at \
+                 WHEN excluded.last_balance_raw IS NULL \
+                     OR coalesce(excluded.last_balance_at = last_balance_at, \
+                         excluded.last_balance_on = last_balance_on) THEN last_balance_told_at \
                  ELSE excluded.last_balance_told_at END, \
              last_seen_at = excluded.last_seen_at"
         );
@@ -291,9 +300,13 @@ impl StoreTx {
         upsert: ProviderAccountUpsert,
     ) -> Result<ProviderAccountRecord, StoreError> {
         let seen = upsert.seen_at.as_millisecond();
-        let (balance_on, balance_raw) = match upsert.balance {
-            Some(balance) => (Some(balance.on.to_string()), Some(balance.amount_raw)),
-            None => (None, None),
+        let (balance_on, balance_at, balance_raw) = match upsert.balance {
+            Some(balance) => (
+                Some(balance.on.to_string()),
+                balance.at.map(Timestamp::as_millisecond),
+                Some(balance.amount_raw),
+            ),
+            None => (None, None, None),
         };
         let (id,): (String,) = sqlx::query_as(sql)
             .bind(ProviderAccountId::new().to_string())
@@ -306,6 +319,7 @@ impl StoreTx {
             .bind(balance_raw)
             .bind(balance_on)
             .bind(seen)
+            .bind(balance_at)
             .fetch_one(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;

@@ -27,8 +27,8 @@ use super::kinds::kind_hint;
 use crate::sync::apply::Coverage;
 use crate::sync::provider::{
     Capabilities, ConnectInput, FetchMode, FetchRequest, FetchResult, LeftOut, Provider,
-    ProviderAccountData, ProviderError, ProviderFuture, ProviderKind, ProviderTransaction,
-    sanitize_provider_message,
+    ProviderAccountData, ProviderBalance, ProviderError, ProviderFuture, ProviderKind,
+    ProviderTransaction, sanitize_provider_message,
 };
 
 /// How many times one fetch pages from the saved cursor before giving up on
@@ -428,7 +428,7 @@ fn readable_account(
         } else {
             current
         };
-        (today, signed)
+        ProviderBalance::of_day(today, signed)
     });
     let currency = account
         .iso_currency_code
@@ -624,7 +624,7 @@ mod tests {
         PlaidAccount, PlaidAccounts, PlaidError, PlaidTransaction, RemovedTransaction, SyncPage,
         UnreadableAccount, UnusableRecord,
     };
-    use crate::sync::provider::{LeftOut, ProviderError};
+    use crate::sync::provider::{LeftOut, ProviderBalance, ProviderError};
 
     fn api(status: u16, error_type: &str, error_code: &str) -> PlaidError {
         PlaidError::Api {
@@ -840,7 +840,7 @@ mod tests {
         let (accounts, errors) = account_data(answer, buckets, date(2027, 1, 15));
         assert_eq!(errors, Vec::<String>::new());
         let balance = |index: usize| {
-            let (on, amount) = accounts[index].balance.as_ref().unwrap();
+            let ProviderBalance { on, amount, .. } = accounts[index].balance.as_ref().unwrap();
             assert_eq!(*on, date(2027, 1, 15));
             amount.as_str().to_owned()
         };

@@ -2,7 +2,7 @@
 
 use coffer_domain::audit::{AuditChanges, AuditEntry};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId};
-use coffer_domain::money::{Currency, DecimalAmount};
+use coffer_domain::money::Currency;
 use coffer_store::{
     ConnectionRecord, ConnectionStatus, ConnectionStatusChange, ProviderAccountRecord,
     ProviderAccountUpsert, RawBalance, StoreError, StoreTx, SyncRunRecord,
@@ -10,7 +10,6 @@ use coffer_store::{
 use std::collections::HashMap;
 
 use jiff::Timestamp;
-use jiff::civil::Date;
 
 use super::convert::{AccountRefusal, Converted, check_account, convert};
 use super::coverage::{Answer, start_history};
@@ -21,7 +20,9 @@ use crate::sync::SyncError;
 use crate::sync::apply::{
     AccountBatch, ApplyReport, Coverage, apply_account_batch, sync_actor, valid_provider_id,
 };
-use crate::sync::provider::{FetchResult, LeftOut, ProviderAccountData, sanitize_provider_message};
+use crate::sync::provider::{
+    FetchResult, LeftOut, ProviderAccountData, ProviderBalance, sanitize_provider_message,
+};
 
 const BALANCE_UNREPRESENTABLE: &str =
     "the provider reported a balance too large to store, so it was left out";
@@ -208,14 +209,14 @@ async fn record_pass(
 /// provider account. A balance is a valuation: rounded to fit, and if it still
 /// cannot be stored the account's records apply without it.
 fn readable_balance(
-    balance: Option<(Date, DecimalAmount)>,
+    balance: Option<ProviderBalance>,
     currency: Currency,
 ) -> (Option<ReportedBalance>, Option<String>) {
     match balance {
-        Some((on, amount)) => match amount.to_minor_units_rounded(currency) {
+        Some(balance) => match balance.amount.to_minor_units_rounded(currency) {
             Ok(balance_minor) => (
                 Some(ReportedBalance {
-                    on,
+                    on: balance.on,
                     balance_minor,
                     currency,
                 }),
@@ -458,9 +459,10 @@ impl SyncService {
         let now = upsert.seen_at;
         let connection = upsert.connection;
         // The exact text, whatever becomes of the value.
-        upsert.balance = data.balance.as_ref().map(|(on, amount)| RawBalance {
-            on: *on,
-            amount_raw: amount.as_str().to_owned(),
+        upsert.balance = data.balance.as_ref().map(|balance| RawBalance {
+            on: balance.on,
+            at: balance.at,
+            amount_raw: balance.amount.as_str().to_owned(),
         });
         let mut tx = self.store.begin().await?;
         // Checked in the transaction that writes, so a removal that commits
@@ -501,7 +503,7 @@ impl SyncService {
             &self.time,
             chosen.as_ref(),
         );
-        let balance_on = data.balance.as_ref().map(|(on, _)| *on);
+        let balance_on = data.balance.as_ref().map(|balance| balance.day_in(&zone));
         let (balance, note) = readable_balance(data.balance, currency);
         if record.error != note {
             tx.set_provider_account_error(record.id, note).await?;

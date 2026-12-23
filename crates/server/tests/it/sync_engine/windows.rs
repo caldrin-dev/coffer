@@ -6,6 +6,7 @@ use coffer_domain::sync::SyncRunStatus;
 use coffer_domain::time::IanaZone;
 use coffer_server::ledger::settings::ForecastSettingsPatch;
 use coffer_server::ledger::transactions::Patch;
+use coffer_server::sync::provider::ProviderBalance;
 use coffer_server::testkit::browser::Browser;
 use coffer_server::testkit::{INJECTED_FAILURE_RECORD_ID, TestServer};
 use coffer_store::MissingDays;
@@ -291,7 +292,10 @@ async fn a_zone_changed_during_a_fetch_is_the_one_written_with() {
         .unwrap();
     tx.commit().await.unwrap();
     let mut account = provider_account("acct-1", "USD", date(2026, 10, 1), Vec::new());
-    account.balance = Some((date(2026, 11, 1), DecimalAmount::parse("7.00").unwrap()));
+    account.balance = Some(ProviderBalance::of_day(
+        date(2026, 11, 1),
+        DecimalAmount::parse("7.00").unwrap(),
+    ));
     world.fake.push(Ok(fetched(vec![account])));
     let gate = world.fake.hold_next_fetch();
 

@@ -831,7 +831,8 @@ A provider account's `missing_transactions` is a list of `{"from", "until"}`, us
 days, both included, for which its bank sent nothing and which are now further back than the
 provider goes. If the account was used then, transactions may be missing for good. This
 happens after a long broken bank link or a long time without a sync, and an idle account can
-be named too. The sync that finds a stretch is `partial` and its `detail` says so. Tell the
+be named too when its bank gave no new balance date. A bank that gives a new one every day, of
+today or tomorrow, is never named. The sync that finds a stretch is `partial` and its `detail` says so. Tell the
 member: only the bank's statement still shows those days, and a linked account takes no
 transaction entered by hand. An account's history begins at the first day of the
 window of the first answer that lists it: older days were never promised and are not listed.
