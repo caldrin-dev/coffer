@@ -304,7 +304,7 @@ impl<'h> World<'h> {
         for found in waiting.iter().filter(|one| one["pending"] == false) {
             let row = Row::read(self, found);
             let entry = truth.get_mut(&row.key()).and_then(Vec::pop);
-            let seq = entry.unwrap_or_else(|| panic!("no such purchase: {row:?}"));
+            let seq = entry.unwrap_or_else(|| panic!("no such purchase on {}", row.posted_on));
             let entry = &self.home.entries[seq];
             let mut patch = json!({"review": "reviewed"});
             if entry.filing == Filing::Hand {
@@ -372,13 +372,13 @@ impl<'h> World<'h> {
         let app = self.app.clone();
         let response = app.oneshot(request.body(body).unwrap()).await.unwrap();
         let status = response.status();
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        let text = String::from_utf8(bytes.to_vec()).unwrap();
-        assert!(status.is_success(), "{method} {path}: {status} {text}");
+        // Neither the path nor the answer is shown: they hold ids and account data.
+        assert!(status.is_success(), "a {method} was refused with {status}");
         if status == StatusCode::NO_CONTENT {
             return Value::Null;
         }
-        serde_json::from_str(&text).unwrap()
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
     }
 }
 

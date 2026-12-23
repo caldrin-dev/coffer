@@ -212,9 +212,10 @@ fn assert_kept(before: &[Value], after: &[Value]) {
     let mut count = 0;
     for old in before.iter().filter(touched) {
         let new = after.iter().find(|one| one["id"] == old["id"]);
-        let new = new.unwrap_or_else(|| panic!("gone: {old:#}"));
+        let new = new.unwrap_or_else(|| panic!("touched transaction {count} is gone"));
         for field in ["account", "notes", "review", "reviewed_by"] {
-            assert_eq!(new[field], old[field], "{field} of {old:#}");
+            let kept = new[field] == old[field];
+            assert!(kept, "touched transaction {count} lost its {field}");
         }
         let parts = |one: &Value| {
             let parts = one["splits"].as_array().unwrap().iter();
@@ -225,7 +226,8 @@ fn assert_kept(before: &[Value], after: &[Value]) {
             });
             filed.collect::<Vec<_>>()
         };
-        assert_eq!(parts(new), parts(old), "{old:#}");
+        let kept = parts(new) == parts(old);
+        assert!(kept, "touched transaction {count} lost its categories");
         count += 1;
     }
     assert!(count > 500, "only {count} touched");
