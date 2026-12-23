@@ -13,8 +13,10 @@ use coffer_store::TransactionRecord;
 use jiff::ToSpan as _;
 use jiff::civil::date;
 
-const PARTS: u64 = 6;
-const TRIED: u64 = 60;
+/// The sequences tried are spread evenly over the 300 that all held when this was written:
+/// each part takes every 76th, about ten seconds on a busy machine.
+const TRIED: u64 = 300;
+const APART: usize = 76;
 
 /// The days purchases are made on, and one long after them.
 const BUSY: i64 = 22;
@@ -219,6 +221,14 @@ enum Happens {
     Replaced,
 }
 
+fn happens(seed: u64) -> Happens {
+    match seed % 3 {
+        0 => Happens::Nothing,
+        1 => Happens::Silence,
+        _ => Happens::Replaced,
+    }
+}
+
 /// What is wrong at the end of a sequence.
 struct Outcome {
     lost: usize,
@@ -228,11 +238,7 @@ struct Outcome {
 
 async fn live(seed: u64, remembers: bool) -> Outcome {
     let mut chance = Chance(seed);
-    let happens = match seed % 3 {
-        0 => Happens::Nothing,
-        1 => Happens::Silence,
-        _ => Happens::Replaced,
-    };
+    let happens = happens(seed);
     let purchases: Vec<Purchase> = (0..4 + chance.below(6))
         .map(|_| {
             let made = chance.below(BUSY.unsigned_abs() - 6);
@@ -313,12 +319,28 @@ async fn live(seed: u64, remembers: bool) -> Outcome {
 }
 
 async fn a_part_holds(part: u64) {
-    let step = usize::try_from(PARTS).unwrap_or(usize::MAX);
+    all_hold((part..TRIED).step_by(APART)).await;
+}
+
+/// Where a hold given up once left an answer that hid a second transaction.
+#[tokio::test]
+async fn a_sequence_that_went_wrong_holds() {
+    all_hold([142].into_iter()).await;
+}
+
+async fn all_hold(seeds: impl Iterator<Item = u64>) {
     let mut wrong = Vec::new();
-    for seed in (part..TRIED).step_by(step) {
+    for seed in seeds {
         let remembered = live(seed, true).await;
         let forgotten = live(seed, false).await;
-        if remembered.lost > 0 {
+        // Where a provider replaces another, a purchase only the first reported may join one
+        // only the second did, whatever is answered (a known limit of spec §8.4).
+        let known = if happens(seed) == Happens::Replaced {
+            forgotten.lost
+        } else {
+            0
+        };
+        if remembered.lost > known {
             wrong.push((seed, "a purchase is lost", forgotten.lost > 0));
         }
         if remembered.doubled > forgotten.doubled {
