@@ -197,7 +197,9 @@ pub(super) async fn get(
     request_body = PlannedItemPatch,
     responses(
         (status = 200, description = "The planned item as it now is.", body = PlannedItemView),
-        (status = 409, description = "A new currency on a goal with linked splits, or an item \
+        (status = 409, description = "A new currency on a goal with linked splits, a later start or \
+                                      due date on a goal already spent (completed with anything \
+                                      counted on it, or spent up to its amount), or an item \
                                       settled for this month becoming a budget or income in it.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,

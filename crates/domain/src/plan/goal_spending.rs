@@ -18,6 +18,19 @@ pub struct GoalSpending {
 }
 
 impl GoalSpending {
+    /// How much of what lowers the goal's need was spent by its start, given `early`, what of
+    /// the linked amounts is dated on or before it, and `target`, the goal's amount: never more
+    /// than what counts or than the target, and never below 0. A refund after the start may be
+    /// of either, so this is the most that can be early spending's.
+    #[must_use]
+    pub fn spent_by_start(&self, target: Money, early: impl IntoIterator<Item = Money>) -> i64 {
+        Self::sorted(target.currency, early)
+            .counted_minor
+            .min(self.counted_minor)
+            .min(target.minor_units)
+            .max(0)
+    }
+
     /// The amounts `linked` to a goal whose target is in `currency`. The buckets, the forecast, a
     /// goal's progress and plan versus actual all sort them here, each with the currency of the
     /// month it answers for.
@@ -69,6 +82,20 @@ mod tests {
 
         assert_eq!(sorted.counted_minor, 350);
         assert_eq!(sorted.other_currencies, [of("EUR", 42), of("JPY", 10_000)]);
+    }
+
+    #[test]
+    fn spent_by_start_is_within_what_counts_and_never_below_nothing() {
+        let dollars = Currency::parse("USD").unwrap();
+        let sorted = GoalSpending::sorted(dollars, [of("USD", 900)]);
+        let by_start = |early| sorted.spent_by_start(of("USD", 1_000), [early]);
+        let smaller = sorted.spent_by_start(of("USD", 500), [of("USD", 900)]);
+        assert_eq!(smaller, 500, "no more than lowers the need");
+
+        assert_eq!(by_start(of("USD", 1_200)), 900, "part came back since");
+        assert_eq!(by_start(of("USD", 400)), 400, "part was spent since");
+        assert_eq!(by_start(of("USD", -50)), 0, "more came back than went");
+        assert_eq!(by_start(of("EUR", 400)), 0, "another currency");
     }
 
     #[test]

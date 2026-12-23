@@ -696,7 +696,9 @@ short:
   transactions wait for a review. Reading it changes nothing. See
   [Needs a look](agent-forecast.md#needs-a-look).
 - A goal in `GET /api/v1/plan-items` carries its progress in `goal`: what it `accrued`,
-  should have `set_aside`, `spent` and has `remaining`. It is `null` on anything else, and on
+  should have `set_aside`, `spent` and has `remaining`, with `spent_by_start`, up to how much of
+  `spent` is dated on or before its start, never more than its amount (see `goal_spent_by_start` in
+  [the cautions](agent-forecast.md)). It is `null` on anything else, and on
   every goal for a token without `all` at `transactions`, since the spending may be on an
   account it can't read.
 - `GET /api/v1/reports/plan-vs-actual` compares the plan with what happened per

@@ -5591,7 +5591,7 @@
             }
           },
           "409": {
-            "description": "A new currency on a goal with linked splits, or an item settled for this month becoming a budget or income in it.",
+            "description": "A new currency on a goal with linked splits, a later start or due date on a goal already spent (completed with anything counted on it, or spent up to its amount), or an item settled for this month becoming a budget or income in it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11817,6 +11817,29 @@
           },
           {
             "type": "object",
+            "description": "Up to `amount` of what lowers one goal's need was spent on or before the day it starts\n(a refund since can make part of it later spending's). That may be its own, paid early,\nor an earlier round's, in a goal whose dates were moved to be used again: the data can't\ntell, so the number stays and stops being firm. If it was an earlier round's, make a new\ngoal for this round and complete this one after its last payment. If it belongs to this\ngoal, move its `start_on` to before the first purchase. A finished goal raises nothing.",
+            "required": [
+              "goal",
+              "amount",
+              "kind"
+            ],
+            "properties": {
+              "amount": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "goal": {
+                "$ref": "#/components/schemas/LineSource"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "goal_spent_by_start"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "An item is hinted at an account that does not count, and `effect` says what became\nof it.",
             "required": [
               "item",
@@ -13969,6 +13992,7 @@
           "accrued",
           "set_aside",
           "spent",
+          "spent_by_start",
           "other_currencies",
           "drawn",
           "short",
@@ -14005,6 +14029,10 @@
           "spent": {
             "$ref": "#/components/schemas/Money",
             "description": "The spending linked to it in its target's currency, never below 0."
+          },
+          "spent_by_start": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Up to this much of `spent`, and never more than the goal's amount, is dated on or before\nthe day the goal starts (a refund since can make part of it later spending's). It may be\nthe goal's own, paid early, or an earlier round's: the forecast's `goal_spent_by_start`\ncaution says it. 0 once the goal is completed."
           }
         }
       },
