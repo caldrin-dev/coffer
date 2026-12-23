@@ -100,8 +100,9 @@ pub struct Incoming {
 pub enum ByLooks {
     /// They pair.
     Joins,
-    /// Either was told apart from something, which a new pairing could undo: the record
-    /// becomes new, flagged with the transaction, and a person says.
+    /// Either was told apart from something, which a new pairing could undo, or the
+    /// transaction waits for its own record: the new one becomes a transaction, flagged with
+    /// it, and a person says.
     Asks,
 }
 
@@ -155,7 +156,8 @@ pub struct Candidate {
     /// theirs never joins this one while they have none.
     pub apart_from_lost: Vec<TransactionId>,
     /// [`ByLooks::Asks`] when someone told it apart from another and the records are those
-    /// of a provider account being bound.
+    /// of a provider account being bound, or when it waits for the held record of another
+    /// provider account: it is that bank account's purchase.
     pub by_looks: ByLooks,
 }
 

@@ -37,13 +37,19 @@ fn purchases(prefix: &str) -> Vec<NormalizedTransaction> {
     all
 }
 
-/// Another provider account of the connection of `link`, bound to nothing.
+/// Another provider account of the connection of `link`, bound to nothing, listed for the first
+/// time once the other no longer is.
 async fn under_a_new_id(world: &World, link: &Link) -> Link {
+    listed(world, link, "acct-2").await
+}
+
+/// The provider account the connection of `link` calls `id`, which a fetch lists now.
+pub(super) async fn listed(world: &World, link: &Link, id: &str) -> Link {
     let mut tx = world.server.store.begin().await.unwrap();
     let provider_account = tx
         .upsert_provider_account(ProviderAccountUpsert {
             connection: link.connection,
-            provider_account_id: "acct-2".into(),
+            provider_account_id: id.into(),
             name: "Everyday".into(),
             institution: None,
             currency_raw: "USD".into(),

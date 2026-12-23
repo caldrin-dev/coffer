@@ -41,6 +41,7 @@ use super::SyncError;
 use super::dating::{RecordDating, may_precede_window};
 use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
 
+mod holding;
 mod kept_apart;
 mod matching;
 mod record;
@@ -338,9 +339,7 @@ pub(super) async fn apply_account_batch_beside(
     if let Some(account) = &batch.account {
         apply.match_records(account, records).await?;
     } else {
-        for record in records {
-            apply.hold(record).await?;
-        }
+        apply.hold_all(records, &vanished).await?;
     }
 
     // 3. Remove the leftovers.
@@ -486,34 +485,6 @@ impl Apply<'_> {
         Ok(())
     }
 
-    /// Keeps a record of an unbound provider account, without a
-    /// transaction.
-    async fn hold(&mut self, mut record: Record) -> Result<(), SyncError> {
-        let existing = self
-            .tx
-            .find_source(self.connection, &record.provider_id)
-            .await?;
-        if let Some(existing) = existing {
-            if existing.provider_account != self.provider_account {
-                return Err(SyncError::Invalid(RECORD_MOVED));
-            }
-            record.keep_known_date(&existing);
-            self.tx
-                .update_source(existing.id, record.update(self.now))
-                .await?;
-            if existing.fields != record.fields {
-                self.tx.show_when_back(existing.id).await?;
-            }
-        } else {
-            let source = self.insert_source(&record, None).await?;
-            if let Some(named) = record.replaces.as_deref() {
-                self.leave_as_named(source, named).await?;
-            }
-            self.report.held += 1;
-        }
-        Ok(())
-    }
-
     async fn insert_source(
         &mut self,
         record: &Record,
@@ -645,11 +616,18 @@ impl Apply<'_> {
     /// without records is deleted when it holds no user state, otherwise
     /// kept and flagged `SourceRemoved`.
     async fn remove(&mut self, source: SourceRecord) -> Result<(), SyncError> {
-        self.tx.delete_source(source.id).await?;
         let Some(transaction) = source.transaction else {
-            return Ok(());
+            return Ok(self.tx.delete_source(source.id).await?);
         };
-        let remaining = self.tx.sources_of(transaction).await?;
+        let mut remaining = self.tx.sources_of(transaction).await?;
+        remaining.retain(|one| one.id != source.id);
+        // What took its place is the same purchase, whether or not it names it.
+        for one in &remaining {
+            if one.provider_account == source.provider_account {
+                self.tx.parted_like(source.id, one.id).await?;
+            }
+        }
+        self.tx.delete_source(source.id).await?;
         if !remaining.is_empty() {
             self.touched.insert(transaction);
             let changes = AuditChanges::new().unset("source", source.id);

@@ -55,6 +55,17 @@ CREATE TABLE transactions_left_behind (
 CREATE INDEX transactions_left_behind_transaction_id
     ON transactions_left_behind (transaction_id);
 
+-- Two provider accounts' records that were in one transaction until a binding took one of them
+-- to another account. Once both are in one account they are one purchase again, which nothing
+-- in them may say: a person may have merged them. Told apart by hand, they no longer are.
+CREATE TABLE parted_records (
+    source_id TEXT NOT NULL REFERENCES transaction_sources (id) ON DELETE CASCADE,
+    other_id  TEXT NOT NULL REFERENCES transaction_sources (id) ON DELETE CASCADE,
+    PRIMARY KEY (source_id, other_id)
+) STRICT;
+
+CREATE INDEX parted_records_other_id ON parted_records (other_id);
+
 -- The provider account that reported a balance, so that unbinding it takes back its own and
 -- no other's.
 ALTER TABLE balance_snapshots

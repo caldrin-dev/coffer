@@ -22,6 +22,7 @@ mod kept_apart;
 mod kept_balances;
 mod members;
 mod net_worth;
+mod parted;
 mod passkeys;
 mod plan_report;
 mod planned_items;

@@ -40,6 +40,9 @@ pub(super) struct Unplaced {
     pub(super) by_looks: ByLooks,
     /// See [`SourceRecord::took_hold`].
     pub(super) took_hold: bool,
+    /// The transaction of the account with a record it was in one transaction with until a
+    /// binding parted them: they are one purchase, whatever they say.
+    pub(super) together: Option<TransactionId>,
     /// The transaction it is in already, just moved here from another account.
     pub(super) moving: Option<Box<Moving>>,
 }
@@ -52,6 +55,7 @@ impl Unplaced {
             apart: Vec::new(),
             by_looks: ByLooks::Joins,
             took_hold: false,
+            together: None,
             moving: None,
         }
     }
@@ -98,7 +102,7 @@ fn form_of<'s>(records: impl Iterator<Item = &'s SourceRecord>) -> Reported {
     }
 }
 
-fn incoming(record: &Record, replaces: Option<Replaced>) -> Incoming {
+pub(super) fn incoming(record: &Record, replaces: Option<Replaced>) -> Incoming {
     Incoming {
         id: record.provider_id.clone(),
         posted_on: record.fields.posted_on,
@@ -340,7 +344,8 @@ impl Apply<'_> {
 
     /// For each of `new`, where the record it says it replaces is: in the same
     /// fetch, or stored in a transaction that no other record of this
-    /// connection is still in.
+    /// connection is still in. One parted from a record of the account goes to that one's in
+    /// the same way.
     async fn named_replacements(
         &mut self,
         new: &[Unplaced],
@@ -349,8 +354,19 @@ impl Apply<'_> {
             .iter()
             .map(|one| one.record.provider_id.as_str())
             .collect();
+        // Read once for all: a binding may bring years of them back together.
+        let together: Vec<TransactionId> = new.iter().filter_map(|one| one.together).collect();
+        let mut together = self.tx.transactions_by_id(&together).await?;
+        together.retain(|_, one| {
+            let mut sources = one.sources.iter();
+            sources.all(|source| source.connection != self.connection)
+        });
         let mut found = Vec::with_capacity(new.len());
         for one in new {
+            if let Some(place) = one.together.filter(|place| together.contains_key(place)) {
+                found.push(Some(Replaced::Transaction(place)));
+                continue;
+            }
             let Some(named) = one.record.replaces.as_deref() else {
                 found.push(None);
                 continue;
@@ -397,13 +413,20 @@ impl Apply<'_> {
             .map_err(|_| SyncError::Invalid(DATE_OUT_OF_RANGE))?;
         let rows = self.tx.match_candidates(account.id, from, to).await?;
         let pairs = Pairs::new(&self.told);
+        let own = self.provider_account;
+        let waiting = self.tx.waiting_for_others(own, account.id).await?;
         let without = rows.iter().filter(|row| self.lost_its_record(row));
         let without: HashSet<TransactionId> = without.map(|row| row.transaction).collect();
         let candidates = rows.iter().map(|row| {
             let apart = pairs.of(row.transaction);
             let apart = apart.filter(|one| without.contains(one));
             let apart = apart.filter(|_| !without.contains(&row.transaction));
-            self.candidate(row, apart.collect())
+            let by_looks = if waiting.contains(&row.transaction) {
+                ByLooks::Asks
+            } else {
+                self.by_looks(Some(&row.transaction))
+            };
+            self.candidate(row, apart.collect(), by_looks)
         });
         let candidates = candidates.collect();
         let rows = rows.into_iter().map(|row| (row.transaction, row)).collect();
@@ -420,7 +443,12 @@ impl Apply<'_> {
         }
     }
 
-    fn candidate(&self, row: &CandidateRow, apart_from_lost: Vec<TransactionId>) -> Candidate {
+    fn candidate(
+        &self,
+        row: &CandidateRow,
+        apart_from_lost: Vec<TransactionId>,
+        by_looks: ByLooks,
+    ) -> Candidate {
         let own = |source: &&SourceRecord| source.connection == self.connection;
         let vanished = |source: &&SourceRecord| self.is_vanished(&source.id);
         let live = || row.sources.iter().filter(|source| !vanished(source));
@@ -456,7 +484,7 @@ impl Apply<'_> {
             orphaned: row.sources.is_empty(),
             reported: form_of(live()),
             apart_from_lost,
-            by_looks: self.by_looks(Some(&row.transaction)),
+            by_looks,
         }
     }
 

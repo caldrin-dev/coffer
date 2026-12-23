@@ -173,6 +173,7 @@ impl StoreTx {
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
+        self.parted_like(source, replacement).await?;
         self.show_when_back(replacement).await
     }
 
@@ -245,6 +246,45 @@ impl StoreTx {
         rows.iter()
             .map(|row| parsed(row, "left_transaction_id"))
             .collect()
+    }
+
+    /// The transactions of `account` without a record that wait for one another provider
+    /// account than `provider_account` holds. A removed connection's can't come back. Nor does
+    /// it wait for one that the connection had stopped listing when it first listed
+    /// `provider_account`: that is the same bank account under a new id. Two that a fetch
+    /// lists together are two.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn waiting_for_others(
+        &mut self,
+        provider_account: ProviderAccountId,
+        account: AccountId,
+    ) -> Result<HashSet<TransactionId>, StoreError> {
+        // The held records first: they are few, and the account's transactions aren't.
+        let rows = sqlx::query(
+            "SELECT DISTINCT t.id AS id FROM transaction_sources s \
+             CROSS JOIN transactions t ON t.id = s.left_transaction_id \
+             JOIN connections c ON c.id = s.connection_id \
+             JOIN provider_accounts other ON other.id = s.provider_account_ref \
+             JOIN provider_accounts own ON own.id = ? \
+             WHERE s.left_transaction_id IS NOT NULL AND other.id <> own.id \
+             AND t.account_id = ? AND c.status <> 'removed' \
+             AND NOT (other.connection_id = own.connection_id \
+                 AND other.last_seen_at < COALESCE( \
+                     (SELECT max(run.started_at) FROM sync_runs run \
+                      WHERE run.connection_id = own.connection_id \
+                      AND run.started_at <= own.first_seen_at), own.first_seen_at)) \
+             AND NOT EXISTS (SELECT 1 FROM transaction_sources there \
+                 WHERE there.transaction_id = t.id)",
+        )
+        .bind(provider_account.to_string())
+        .bind(account.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| parsed(row, "id")).collect()
     }
 
     /// The transaction the held record `source` left, if any, won't get it back: see

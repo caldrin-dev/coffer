@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use coffer_domain::ids::CategoryId;
 use coffer_domain::transactions::ReviewStatus;
 use coffer_server::ledger::transactions::TransactionPatch;
 use coffer_server::sync::apply::NormalizedTransaction;
@@ -76,11 +77,44 @@ fn purchases_in(one: &TransactionRecord) -> BTreeSet<usize> {
     ids.map(|id| digits(id).parse().unwrap()).collect()
 }
 
+/// The records, whatever their form: a hold and what it posted as are one.
+fn purchases_named<'r>(records: impl IntoIterator<Item = &'r str>) -> BTreeSet<String> {
+    let records = records.into_iter();
+    records
+        .map(|id| id.trim_end_matches("-hold").to_owned())
+        .collect()
+}
+
+/// A note, and what else was entered with it.
+struct Entry {
+    /// The records its transaction held when it was written, or last held. After an un-merge,
+    /// those that stayed with it.
+    on: BTreeSet<String>,
+    split: Option<(CategoryId, i64)>,
+}
+
+impl Entry {
+    /// Whether `one`, which has its note, has the rest and a record it was written on.
+    fn is_whole_on(&self, one: &TransactionRecord) -> Result<(), &'static str> {
+        if one.review != ReviewStatus::Reviewed {
+            return Err("a review is lost");
+        }
+        let splits = one.splits.iter();
+        let splits = splits.map(|split| (split.category, split.minor_units));
+        if splits.collect::<Vec<_>>() != Vec::from_iter(self.split) {
+            return Err("a category or a split is lost");
+        }
+        if purchases_named(records(one)).is_disjoint(&self.on) {
+            return Err("a note is on another purchase than the one it was written on");
+        }
+        Ok(())
+    }
+}
+
 /// What a person did in a sequence, and all that happened in it.
 #[derive(Default)]
 struct Entered {
-    notes: BTreeSet<String>,
-    split: BTreeMap<String, i64>,
+    notes: BTreeMap<String, Entry>,
     apart: BTreeSet<usize>,
     story: Story,
 }
@@ -92,16 +126,21 @@ async fn touch(fed: &Fed, chance: &mut Chance, entered: &mut Entered) {
     let all = fed.all().await;
     entered.story.saw(&all);
     for one in all {
+        let mut written = notes(&one).map(str::to_owned);
         if one.notes.is_none() && chance.one_in(3) {
             let text = format!("note {}", entered.notes.len());
             note(&fed.world, one.id, &text).await;
             let split = chance.one_in(2);
             if split {
                 categorize(&fed.world, one.id, &[(food, one.amount_minor)]).await;
-                entered.split.insert(text.clone(), one.amount_minor);
             }
+            let on = entered.story.held_by(one.id);
+            let entry = Entry {
+                on: purchases_named(on.iter().map(String::as_str)),
+                split: split.then_some((food, one.amount_minor)),
+            };
             entered.story.steps.push(Step::Noted {
-                on: entered.story.held_by(one.id),
+                on,
                 text: text.clone(),
                 split,
             });
@@ -113,12 +152,17 @@ async fn touch(fed: &Fed, chance: &mut Chance, entered: &mut Entered) {
                 .update_transaction(alice, one.id, reviewed)
                 .await
                 .unwrap();
-            entered.notes.insert(text);
+            entered.notes.insert(text.clone(), entry);
+            written = Some(text);
         }
         if one.sources.len() > 1 && chance.one_in(4) {
             let split_off = one.sources[0].id;
             let done = ledger.unmerge(alice, one.id, split_off, None).await;
             done.unwrap();
+            if let Some(entry) = written.and_then(|text| entered.notes.get_mut(&text)) {
+                let stayed = one.sources[1..].iter();
+                entry.on = purchases_named(stayed.map(|source| source.provider_txn_id.as_str()));
+            }
             entered.apart.extend(purchases_in(&one));
             entered.story.steps.push(Step::Unmerged {
                 from: entered.story.held_by(one.id),
@@ -279,20 +323,13 @@ impl Sequence {
         format!("{what}\n{purchases:#?}\n{steps:#?}")
     }
 
-    /// Whether everything entered is still there, and nothing is left where it was wrong.
+    /// Whether everything entered is still there, on the purchase it was entered on, and
+    /// nothing is left where it was wrong.
     async fn kept_everything(&self) -> Result<(), &'static str> {
         let all = self.fed.all().await;
-        for text in &self.entered.notes {
+        for (text, entry) in &self.entered.notes {
             let noted = all.iter().find(|one| notes(one) == Some(text));
-            let one = noted.ok_or("a note is lost")?;
-            if one.review != ReviewStatus::Reviewed {
-                return Err("a review is lost");
-            }
-            let split: i64 = one.splits.iter().map(|split| split.minor_units).sum();
-            let entered = self.entered.split.get(text);
-            if entered.is_some_and(|amount| *amount != split) {
-                return Err("a split is lost");
-            }
+            entry.is_whole_on(noted.ok_or("a note is lost")?)?;
         }
         let wrong = self.fed.wrong.id;
         let mut left = all.iter().filter(|one| one.account == wrong);

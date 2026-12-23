@@ -24,9 +24,11 @@ use super::{
 
 mod any_order;
 mod batches;
+mod merged;
 mod new_account_id;
 mod speed;
 mod told_apart;
+mod waiting;
 
 /// Two providers, first bound to `wrong`, and the account they belong to.
 struct Fed {
@@ -493,6 +495,58 @@ async fn a_mistaken_merge_moves_as_it_is() {
 
     fed.unmerge("shoes").await;
     assert_eq!(fed.of(&right).await.len(), 2, "it can't be undone");
+}
+
+/// Two holds a posted record could be the tipped form of: nobody can tell which, so neither
+/// note goes to it.
+#[tokio::test]
+async fn a_record_two_holds_fit_takes_neither_note_while_unbound() {
+    let mut fed = fed().await;
+    let (wrong, right) = (fed.wrong.clone(), fed.right.clone());
+    let table = |id: &str, amount_minor, pending| record(id, 5, amount_minor, "TABLE", pending);
+    let holds = vec![table("one", -5000, true), table("other", -5100, true)];
+    fed.tell(0, holds, &[]).await;
+    fed.note_all().await;
+    fed.unbind(0).await;
+    let posted = vec![table("posted", -5900, false)];
+    fed.tell(0, posted, &["one", "other"]).await;
+
+    assert_eq!(fed.bind(0, &right).await, (0, 0, 2));
+
+    assert_eq!(notes(&fed.of(&right).await[0]), None);
+    assert_eq!(fed.of(&wrong).await.len(), 2, "a note is lost");
+}
+
+/// One that names nothing finds the hold as it would while bound: in its words, and of its
+/// amount or no more than a tip away.
+#[tokio::test]
+async fn a_hold_that_posts_while_unbound_is_found_by_the_record_that_alone_fits_it() {
+    for (amount_minor, words, fits) in [
+        (-5000, "HARBOR TABLE", true),
+        (-5900, "HARBOR TABLE", true),
+        (-9000, "HARBOR TABLE", false),
+        (-5900, "CITY MARKET", false),
+    ] {
+        let case = format!("{words}, fits {fits}");
+        let mut fed = fed().await;
+        let (wrong, right) = (fed.wrong.clone(), fed.right.clone());
+        let hold = record("hold", 5, -5000, "HARBOR TABLE", true);
+        fed.tell(0, vec![hold], &[]).await;
+        let id = fed.id_of("hold").await;
+        note(&fed.world, id, "mine").await;
+        fed.unbind(0).await;
+        let posted = record("posted", 6, amount_minor, words, false);
+        fed.tell(0, vec![posted], &["hold"]).await;
+
+        let counts = fed.bind(0, &right).await;
+
+        let here = fed.of(&right).await;
+        assert_eq!(here.len(), 1, "{case}");
+        assert!(here[0].amount_minor == amount_minor, "{case}: its amount");
+        assert_eq!(counts, if fits { (0, 1, 0) } else { (0, 0, 1) }, "{case}");
+        assert_eq!(notes(&here[0]), fits.then_some("mine"), "{case}");
+        assert_eq!(fed.of(&wrong).await.len(), usize::from(!fits), "{case}");
+    }
 }
 
 /// A hold that posts while its provider account is unbound.

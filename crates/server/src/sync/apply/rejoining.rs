@@ -9,6 +9,9 @@
 //! 3. It is in another account and still has records, or is in another currency than this
 //!    one: it stays, and they are placed as new.
 //!
+//! A binding that parts records of two provider accounts, the third case, remembers it: once
+//! both are in one account again they are one purchase, whatever detour either took.
+//!
 //! A record in another currency than the account is none of these: it stays held.
 //!
 //! The others are placed as new, as on a first binding.
@@ -115,28 +118,6 @@ impl Apply<'_> {
         }
     }
 
-    /// `source`, a new held record, says it replaces the one its provider calls `named`: if
-    /// that is held too, it left the same transaction, unless another record that is still
-    /// reported does already. Several naming one record are several purchases.
-    pub(super) async fn leave_as_named(
-        &mut self,
-        source: SourceRecordId,
-        named: &str,
-    ) -> Result<(), SyncError> {
-        let earlier = self.tx.find_source(self.connection, named).await?;
-        let Some(earlier) = earlier else {
-            return Ok(());
-        };
-        if earlier.provider_account != self.provider_account || earlier.id == source {
-            return Ok(());
-        }
-        let others = self.tx.left_with(earlier.id).await?;
-        if others.iter().all(|other| self.is_vanished(other)) {
-            self.tx.leave_as(earlier.id, source).await?;
-        }
-        Ok(())
-    }
-
     /// Puts back each of `held` whose transaction is in the account. Returns the rest, with
     /// the transactions to move here, and those that took another amount.
     async fn rejoin_or_move(
@@ -145,7 +126,10 @@ impl Apply<'_> {
         by: &AuditActor,
         held: Vec<SourceRecord>,
     ) -> Result<(Vec<Unplaced>, Vec<Repriced>), SyncError> {
-        let left = self.tx.left_transactions(self.provider_account).await?;
+        let own = self.provider_account;
+        let left = self.tx.left_transactions(own).await?;
+        self.tx.part_from_others(own, account.id).await?;
+        let together = self.tx.places_of_parted(own, account.id).await?;
         let mut by_transaction: BTreeMap<TransactionId, Vec<SourceRecord>> = BTreeMap::new();
         // Read while every record is still held: a transaction someone said is another
         // purchase may be waiting for its own, and must not be taken for this one.
@@ -162,6 +146,7 @@ impl Apply<'_> {
             held: Some(source.id),
             moving: None,
             took_hold: source.took_hold,
+            together: together.get(&source.id).copied(),
             record: Record::from_held(source),
         };
         let mut new = Vec::new();
@@ -213,6 +198,9 @@ impl Apply<'_> {
                     took_hold: says.took_hold,
                     by_looks: by_looks[&says.id],
                     apart: records.iter().flat_map(apart_from).collect(),
+                    together: records
+                        .iter()
+                        .find_map(|one| together.get(&one.id).copied()),
                     moving: Some(Box::new(Moving {
                         transaction,
                         records,
