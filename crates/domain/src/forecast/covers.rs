@@ -39,8 +39,10 @@ use crate::plan::{
     may_lend,
 };
 
+mod last_month;
 mod needed;
 
+pub(super) use last_month::as_last_month_left;
 pub use needed::covers_read_from;
 pub(super) use needed::not_needed;
 
@@ -187,6 +189,19 @@ impl Figures {
             over: self.over - absorbed + gave - from_left - from_saved,
             saved: self.saved + more_saved - from_saved,
             ..self
+        }
+    }
+
+    /// How much of what it is over by after `moves` one more cover would take off. What it is given
+    /// undoes what it gave, last taken first: what it spent and no longer had, which it is over
+    /// by, then what it saved and what it had left, which lower no overspend.
+    pub(super) fn coverable(self, moves: &Moves) -> i128 {
+        let gave = (moves.out_of - moves.into).max(0);
+        let from_own = gave.min(self.left + self.saved);
+        if from_own > 0 {
+            gave - from_own
+        } else {
+            self.after(moves).over
         }
     }
 }

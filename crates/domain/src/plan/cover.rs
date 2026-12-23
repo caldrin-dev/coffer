@@ -31,6 +31,11 @@ pub struct CoverRequest {
     pub confirmed: bool,
 }
 
+impl CoverRequest {
+    /// Every forecast reads every cover, so a month holds only so many.
+    pub const MAX_A_MONTH: usize = 200;
+}
+
 /// What the month says of one side of a cover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CoverSide {

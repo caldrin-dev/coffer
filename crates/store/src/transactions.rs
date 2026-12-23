@@ -39,6 +39,7 @@ macro_rules! columns {
     };
 }
 pub(crate) use columns;
+pub(crate) use count::count_matching;
 
 /// Who made a change and when: a member (possibly through one of their
 /// agent tokens), or the system with its reason (such as `system:sync`).

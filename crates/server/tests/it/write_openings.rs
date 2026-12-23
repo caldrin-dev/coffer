@@ -108,7 +108,8 @@ fn every_transaction_the_store_opens_itself_is_known() {
             ("household.rs", 1),
             // Its unit tests.
             ("members.rs", 4),
-            // A read of one moment.
+            // Reads of one moment.
+            ("needs_a_look.rs", 1),
             ("net_worth/reads.rs", 1),
             // The rebuild of the daily net worth table, the server's own.
             ("net_worth/runner.rs", 3),
