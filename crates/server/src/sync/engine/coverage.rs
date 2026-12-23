@@ -157,14 +157,13 @@ impl Answer<'_> {
 }
 
 impl Reading {
-    /// What the answer covers. One in doubt says nothing by what it leaves out: no pending
-    /// record is gone for it.
+    /// What the answer covers. One in doubt says nothing by what it leaves out: a pending
+    /// record is gone only when the answer brings what it posted as.
     pub(super) fn coverage(&self) -> Coverage {
+        let start = self.window.start;
         match self.trust {
-            Trust::Whole => Coverage::Window {
-                start: self.window.start,
-            },
-            Trust::OldBalance | Trust::None => Coverage::Delta,
+            Trust::Whole => Coverage::Window { start },
+            Trust::OldBalance | Trust::None => Coverage::DoubtfulWindow { start },
         }
     }
 

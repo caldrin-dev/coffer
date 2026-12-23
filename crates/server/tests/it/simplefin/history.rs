@@ -648,6 +648,52 @@ async fn a_hold_stays_while_its_own_bank_is_in_doubt() {
     assert_eq!(home.shops(checking).await, Vec::<String>::new());
 }
 
+/// An answer in doubt that brings a hold's charge posts the hold, as any answer does: what a
+/// person did to it is kept, and nothing is there twice. A hold it says nothing of stays, and
+/// is named as what a charge in other words may be.
+#[tokio::test]
+async fn a_charge_in_an_answer_in_doubt_posts_its_hold() {
+    for charged in ["-500.00", "-510.00"] {
+        let home = Household::new().await;
+        home.opens(CHECKING);
+        let rental = home.purchase(0, "RENTAL", "-90.00");
+        let rental = Purchase {
+            pending: true,
+            ..rental
+        };
+        home.learns(CHECKING, vec![home.hold("HOTEL"), rental]);
+        home.sync().await;
+        let checking = home.world.bind(CHECKING, AccountKind::Checking).await;
+        home.files(&home.bought_at(checking, "HOTEL").await).await;
+        let hold = home.bought_at(checking, "HOTEL").await;
+
+        home.day_passes();
+        home.change(CHECKING, |account| account.purchases.clear());
+        let hotel = home.purchase(0, "HOTEL", charged);
+        home.learns(CHECKING, vec![hotel, home.purchase(0, "GARAGE", "-90.00")]);
+        home.errors(vec![EXAMPLE_BANK_DOWN]);
+        home.sync().await;
+
+        let shops = home.shops(checking).await;
+        assert_eq!(shops, ["GARAGE", "HOTEL", "RENTAL (hold)"], "{charged}");
+        let charge = home.bought_at(checking, "HOTEL").await;
+        assert!(charge.id == hold.id, "it is another one, {charged}");
+        assert!(charge.review == hold.review, "the review went, {charged}");
+        assert_eq!(charge.splits.len(), 1, "{charged}");
+        let garage = home.bought_at(checking, "GARAGE").await;
+        let rental = home.bought_at(checking, "RENTAL").await;
+        assert!(
+            garage.duplicate_candidates == [rental.id],
+            "nobody is asked whether they are one, {charged}"
+        );
+
+        home.errors(Vec::new());
+        home.sync().await;
+        let shops = home.shops(checking).await;
+        assert_eq!(shops, ["GARAGE", "HOTEL"], "once trusted, {charged}");
+    }
+}
+
 /// An old balance alone is a doubt, not a fault: an idle account has one too. Its holds stay,
 /// and however long it was idle, no transaction is said to be missing when it is used again.
 /// The syncs then go back as far as the bridge does.

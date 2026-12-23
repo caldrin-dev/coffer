@@ -257,7 +257,8 @@ coffer uses:
   bank, any other is about every account), or when its balance is dated more than 4 days ago
   and no transaction is newer than that balance.
   What such an answer brings is applied, but it covers no day, and a pending record it leaves
-  out stays. An account without a trusted answer for longer than the maximum window no longer
+  out stays, unless the answer brings the record it posted as (§8.4): that one takes its place
+  as ever. An account without a trusted answer for longer than the maximum window no longer
   widens the syncs; its first one makes the next sync ask for everything again.
 - **Missing days:** when an account is covered again and the days since its bank was last
   reached lie further back than the maximum window, those days are named in the run, which
@@ -869,8 +870,8 @@ currency coffer does not support cannot become storable by fetching again, and
 does not hold it; an account reported with no currency at all may get one, and
 does. When an answer gives a bound account another currency than its own, a record in the
 account's own currency shows that the answer is wrong, and holds the cursor. A record in
-another currency than its bound account is skipped and counted, and holds nothing. A record that cannot be read is skipped and counted without failing its
-account.
+another currency than its bound account is skipped and counted, and holds nothing. A record
+that cannot be read is skipped and counted without failing its account.
 
 Balances are valuations, not ledger amounts, for every provider. One with more
 decimals than its currency allows is rounded half-even to minor units, and the

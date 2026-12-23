@@ -115,6 +115,9 @@ pub enum Coverage {
     /// Every record posted on or after `start`: a pending record of that
     /// period that is absent has vanished.
     Window { start: Date },
+    /// The same period in an answer that may leave out records: an absent
+    /// pending record has vanished only if a record of the fetch posts it.
+    DoubtfulWindow { start: Date },
     /// Only changes: nothing vanishes unless named in `removed`.
     Delta,
 }
@@ -287,6 +290,9 @@ struct Apply<'a> {
     provider_account: ProviderAccountId,
     /// Sources that vanished from this fetch; removed after matching.
     vanished: HashSet<SourceRecordId>,
+    /// Whether the fetch may leave records out: a vanished one that nothing
+    /// posted stays.
+    in_doubt: bool,
     /// Sources gone from the same fetch that another batch deletes: to
     /// matching they already are, and this one leaves them in place.
     vanishing: &'a HashSet<SourceRecordId>,
@@ -317,6 +323,7 @@ impl<'a> Apply<'a> {
             connection: provider_account.connection,
             provider_account: provider_account.id,
             vanished: HashSet::new(),
+            in_doubt: false,
             vanishing,
             report: ApplyReport::default(),
             rules: None,
@@ -403,7 +410,8 @@ pub(super) async fn apply_account_batch_beside(
             vanished.insert(source.id, source);
         }
     }
-    if let Coverage::Window { start } = batch.coverage {
+    apply.in_doubt = matches!(batch.coverage, Coverage::DoubtfulWindow { .. });
+    if let Coverage::Window { start } | Coverage::DoubtfulWindow { start } = batch.coverage {
         let zone_now = apply.tx.household_zone().await?;
         for source in apply
             .tx
@@ -431,6 +439,10 @@ pub(super) async fn apply_account_batch_beside(
 
     // 3. Remove the leftovers.
     for source in vanished.into_values() {
+        if apply.in_doubt && !apply.is_posted(&source).await? {
+            apply.vanished.remove(&source.id);
+            continue;
+        }
         apply.remove(source).await?;
     }
 
@@ -504,6 +516,18 @@ impl Apply<'_> {
     /// Whether matching takes the source as gone from this fetch.
     fn is_vanished(&self, source: &SourceRecordId) -> bool {
         self.vanished.contains(source) || self.vanishing.contains(source)
+    }
+
+    /// Whether this connection has a posted record in the transaction of the
+    /// pending `source`.
+    async fn is_posted(&mut self, source: &SourceRecord) -> Result<bool, SyncError> {
+        let Some(transaction) = source.transaction else {
+            return Ok(false);
+        };
+        let sources = self.tx.sources_of(transaction).await?;
+        Ok(sources
+            .iter()
+            .any(|one| one.connection == self.connection && !one.fields.pending))
     }
 
     /// Those of `sources` that can own imported fields: not about to vanish,
