@@ -1268,8 +1268,10 @@ come in the order below, and each has a `kind`.
   ([Plan, forecast and report](agent-usage.md#plan-forecast-and-report)).
 - **A budget that repeats less often than monthly** is listed only for what this month added: 100
   over since October and 30 more in November are 30 in November. Its bucket shows all 130.
-- **A cover from the emergency fund** answers for that much of what the fund paid: free money still
-  covers what it did, and nobody is asked for the same money again. "Smallest" is by what each
+- **A cover from the emergency fund** moves no money. On the next read the overspend it covered is
+  listed for that much less, and leaves the list when covered whole. It answers for that much of
+  what the fund paid: free money still covers what it did, and nobody is asked for the same money
+  again. "Smallest" is by what each
   bucket was over by before this month's covers, so covering one never sends another back to
   `needs_a_source`. A bill or a one-off that was itself covered this month isn't offered as a source.
 - **A month holds at most 200 covers.** With `cover_limit_reached`, every `sources` is empty: say so,
