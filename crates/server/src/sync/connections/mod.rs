@@ -126,7 +126,8 @@ pub struct ProviderAccountView {
     pub old_balance_note: Option<String>,
     /// The days whose transactions may be missing for good, or `null`: when the bank answered
     /// again after a long time without, they lay further back than the provider goes. Every sync
-    /// since is complete. What a statement shows for those days can be entered by hand.
+    /// since is complete. No sync brings them any more: only the bank's statement shows them, and
+    /// a linked account takes no transaction entered by hand.
     #[schema(required)]
     pub missing_transactions: Option<MissingTransactionsView>,
     pub last_seen_at: Timestamp,

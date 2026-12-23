@@ -828,8 +828,8 @@ A provider account's `missing_transactions` is `null`, or `{"from", "until"}`: d
 included, whose transactions may be missing for good. Its bank could not be reached for so
 long that the provider no longer goes back to them. The sync that finds this is `partial` and
 its `detail` says so; later syncs are complete. Several such stretches are given as one, so it
-may name days that are complete. Tell the member, who can enter what the bank's statement
-shows for those days by hand.
+may name days that are complete. Tell the member: only the bank's statement still shows those
+days, and a linked account takes no transaction entered by hand.
 
 - `GET /api/v1/connections` returns `{"items": [...]}`, the connections the
   token may see: each one's

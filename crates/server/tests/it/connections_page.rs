@@ -11,6 +11,7 @@ mod belonging;
 mod bind;
 mod dismiss;
 mod held;
+mod missing;
 mod setup;
 mod suggestion;
 

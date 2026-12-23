@@ -16097,7 +16097,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/MissingTransactionsView",
-                "description": "The days whose transactions may be missing for good, or `null`: when the bank answered\nagain after a long time without, they lay further back than the provider goes. Every sync\nsince is complete. What a statement shows for those days can be entered by hand."
+                "description": "The days whose transactions may be missing for good, or `null`: when the bank answered\nagain after a long time without, they lay further back than the provider goes. Every sync\nsince is complete. No sync brings them any more: only the bank's statement shows them, and\na linked account takes no transaction entered by hand."
               },
               {
                 "type": "null"

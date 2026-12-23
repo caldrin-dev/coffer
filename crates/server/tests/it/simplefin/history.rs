@@ -12,15 +12,17 @@ use axum::http::Method;
 use axum::routing::get;
 use axum::{Json, Router};
 use coffer_domain::accounts::AccountKind;
-use coffer_domain::ids::{AccountId, ConnectionId};
+use coffer_domain::ids::{AccountId, ConnectionId, TransactionId};
+use coffer_domain::money::Currency;
 use coffer_domain::sync::SyncRunStatus;
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::{CategoryKind, ReviewStatus, SplitInput};
+use coffer_server::ledger::accounts::NewAccountInput;
 use coffer_server::ledger::categories::{CategoryGroupInput, CategoryInput};
-use coffer_server::ledger::transactions::TransactionPatch;
+use coffer_server::ledger::transactions::{NewManualTransactionInput, TransactionPatch};
 use coffer_server::testkit::MockUpstream;
 use coffer_store::{MissingDays, ProviderAccountUpsert, SyncRunRecord, TransactionRecord};
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -294,15 +296,39 @@ impl Household {
             .unwrap();
     }
 
-    /// Merges the imported `txn` into one entered by hand two days before it.
-    async fn merges_with_an_entry(&self, txn: &TransactionRecord) {
-        use coffer_server::ledger::transactions::NewManualTransactionInput;
+    /// Merges the hold at `hold` into the charge at `charge`.
+    async fn merges(&self, account: AccountId, charge: &str, hold: &str) {
+        let charge = self.bought_at(account, charge).await.id;
+        let hold = self.bought_at(account, hold).await.id;
+        let ledger = self.world.server.app_state().ledger;
+        ledger
+            .merge(&self.world.alice, charge, hold, true)
+            .await
+            .unwrap();
+    }
+
+    /// An account kept by hand, with one purchase entered in it. Only one no provider feeds
+    /// takes an entry.
+    async fn kept_by_hand(&self, days_ago: i64, minor_units: i64) -> (AccountId, TransactionId) {
         let ledger = self.world.server.app_state().ledger;
         let alice = &self.world.alice;
+        let account = NewAccountInput {
+            name: "Kept by hand".into(),
+            kind: AccountKind::Checking,
+            currency: Currency::parse("USD").unwrap(),
+            liquidity: None,
+            include_in_net_worth: None,
+            include_in_forecast: None,
+            belongs_to: None,
+            beneficiary: None,
+            opening_balance: None,
+        };
+        let account = ledger.create_account(alice, account, None).await.unwrap();
+        let day = self.world.server.clock.now() - SignedDuration::from_hours(24 * days_ago);
         let entry = NewManualTransactionInput {
-            account: txn.account,
-            posted_on: txn.posted_on - jiff::Span::new().days(2),
-            minor_units: txn.amount_minor,
+            account: account.id,
+            posted_on: day.to_zoned_datetime(jiff::tz::TimeZone::UTC).date(),
+            minor_units,
             description: "Entered by hand".into(),
             payee: None,
             memo: None,
@@ -312,7 +338,17 @@ impl Household {
             .create_manual_transaction(alice, entry, None)
             .await
             .unwrap();
-        ledger.merge(alice, entry.id, txn.id, true).await.unwrap();
+        (account.id, entry.id)
+    }
+
+    /// The account's transactions, without when each record was last seen: a sync that brings
+    /// a record again changes that, and nothing else.
+    async fn kept(&self, account: AccountId) -> Vec<TransactionRecord> {
+        let mut all = self.world.transactions(account).await;
+        for source in all.iter_mut().flat_map(|txn| &mut txn.sources) {
+            source.last_seen_at = Timestamp::UNIX_EPOCH;
+        }
+        all
     }
 
     /// A second connection to the bridge replaces the first, its `CHECKING` bound to `account`.
@@ -476,7 +512,11 @@ async fn the_upgrade_asks_once_for_everything_and_changes_nothing() {
             CHECKING,
             vec![
                 home.purchase(80, "GROCER", "-10.00"),
-                home.purchase(60, "TWICE", "-20.00"),
+                home.purchase(60, "INN", "-20.00"),
+                Purchase {
+                    pending: true,
+                    ..home.purchase(62, "INN DEPOSIT", "-35.00")
+                },
                 home.purchase(30, "BAKER", "-10.00"),
                 home.purchase(30, "BUTCHER", "-10.00"),
             ],
@@ -484,15 +524,19 @@ async fn the_upgrade_asks_once_for_everything_and_changes_nothing() {
         home.sync().await;
         let checking = home.world.bind(CHECKING, AccountKind::Checking).await;
         home.files(&home.bought_at(checking, "GROCER").await).await;
-        home.merges_with_an_entry(&home.bought_at(checking, "TWICE").await)
-            .await;
+        home.merges(checking, "INN", "INN DEPOSIT").await;
         if replaced {
+            // By then the bank has dropped the settled hold, which a new connection would
+            // otherwise import as its own.
+            home.change(CHECKING, |account| {
+                account.purchases.retain(|one| !one.pending)
+            });
             home.reconnects_as_new(checking).await;
         }
         home.live_with(CHECKING, 3).await;
         home.learns(CHECKING, vec![home.purchase(0, "NEWER", "-5.00")]);
         home.sync().await;
-        let before = home.world.transactions(checking).await;
+        let before = home.kept(checking).await;
         assert_eq!(before.len(), 5, "replaced: {replaced}");
         assert!(home.asked().0 < 20, "replaced: {replaced}");
 
@@ -502,7 +546,7 @@ async fn the_upgrade_asks_once_for_everything_and_changes_nothing() {
         assert_eq!(home.sync().await, SyncRunStatus::Succeeded);
 
         assert!(home.asked().0 > 80, "replaced: {replaced}");
-        let after = home.world.transactions(checking).await;
+        let after = home.kept(checking).await;
         assert!(
             after == before,
             "a transaction changed, replaced: {replaced}"
@@ -511,6 +555,72 @@ async fn the_upgrade_asks_once_for_everything_and_changes_nothing() {
         home.live_with(CHECKING, 1).await;
         assert!(home.asked().0 < 20, "once, replaced: {replaced}");
     }
+}
+
+/// The whole window asked for after the upgrade brings back a purchase someone had entered by
+/// hand, two days before the bank's date, in an account linked since. An entry is never merged
+/// with an imported purchase (spec §8.4): the two of before stay the only ones, as they were.
+#[tokio::test]
+async fn the_upgrade_adds_nothing_beside_an_entry_and_its_imported_copy() {
+    for replaced in [false, true] {
+        let mut home = Household::new().await;
+        home.opens(CHECKING);
+        home.learns(CHECKING, vec![home.purchase(60, "INN", "-20.00")]);
+        home.sync().await;
+        let (checking, entry) = home.kept_by_hand(62, -2000).await;
+        let held = home.world.provider_account(CHECKING).await.id;
+        let sync = &home.world.server.sync;
+        sync.bind(&home.world.alice, held, checking).await.unwrap();
+        let copy = home.bought_at(checking, "INN").await.id;
+        let ledger = home.world.server.app_state().ledger;
+        let merge = ledger.merge(&home.world.alice, entry, copy, true).await;
+        assert!(merge.is_err(), "replaced: {replaced}");
+        if replaced {
+            home.reconnects_as_new(checking).await;
+        }
+        home.live_with(CHECKING, 3).await;
+        let before = home.kept(checking).await;
+        assert_eq!(before.len(), 2, "before, replaced: {replaced}");
+
+        home.upgrades().await;
+        home.day_passes();
+        home.learns(CHECKING, Vec::new());
+        assert_eq!(home.sync().await, SyncRunStatus::Succeeded);
+
+        assert!(home.asked().0 > 80, "replaced: {replaced}");
+        let after = home.kept(checking).await;
+        assert!(after == before, "one changed, replaced: {replaced}");
+    }
+}
+
+/// The whole window can drop the record of a hold a person merged into its charge, once the
+/// bank no longer lists it: the charge stays as it was, and stays one.
+#[tokio::test]
+async fn the_upgrade_keeps_a_merge_whose_hold_is_no_longer_listed() {
+    let home = Household::new().await;
+    home.opens(CHECKING);
+    let deposit = Purchase {
+        pending: true,
+        ..home.purchase(62, "INN DEPOSIT", "-35.00")
+    };
+    home.learns(CHECKING, vec![home.purchase(60, "INN", "-20.00"), deposit]);
+    home.sync().await;
+    let checking = home.world.bind(CHECKING, AccountKind::Checking).await;
+    home.merges(checking, "INN", "INN DEPOSIT").await;
+    let merged = home.bought_at(checking, "INN").await;
+    home.change(CHECKING, |account| {
+        account.purchases.retain(|one| !one.pending)
+    });
+    home.live_with(CHECKING, 3).await;
+
+    home.upgrades().await;
+    assert_eq!(home.sync().await, SyncRunStatus::Succeeded);
+
+    assert!(home.asked().0 > 80);
+    assert_eq!(home.shops(checking).await, ["INN"]);
+    let after = home.bought_at(checking, "INN").await;
+    let shown = |txn: &TransactionRecord| (txn.id, txn.posted_on, txn.amount_minor, txn.pending);
+    assert!(shown(&after) == shown(&merged), "the charge changed");
 }
 
 /// An error says nothing about a hold at the bank it names, and nothing against what another
