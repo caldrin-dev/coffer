@@ -62,6 +62,11 @@ fn assert_refused_exchange(reply: &Reply, retry_after: &str) {
     let body = reply.json();
     assert_eq!(body["code"], "busy");
     assert_eq!(body["detail"], REFUSED_DETAIL);
+    assert_eq!(
+        body["retry_after"].to_string(),
+        retry_after,
+        "the header's wait"
+    );
     assert!(
         !reply.body.contains(PUBLIC_MARKER),
         "the token is not echoed"
@@ -132,6 +137,7 @@ impl World {
                 Scope::Read,
                 None,
                 Vec::new(),
+                coffer_server::testkit::unlimited_areas(Scope::Read),
             )
             .await
             .unwrap();
@@ -141,6 +147,7 @@ impl World {
             via: Via::Agent {
                 token: record.id,
                 scope: Scope::Read,
+                areas: coffer_domain::policy::TokenAreas::Everything,
             },
         }
     }

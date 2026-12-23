@@ -15,6 +15,8 @@ mod merged;
 mod rollover;
 mod rule_numbers;
 mod settled;
+mod spending;
+mod spending_agrees;
 mod transfer_links;
 mod versions;
 
@@ -72,6 +74,7 @@ async fn world_on(server: TestServer) -> World {
             Scope::Admin,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Admin),
         )
         .await
         .unwrap();
@@ -169,6 +172,7 @@ impl World {
                 scope,
                 None,
                 grants,
+                coffer_server::testkit::unlimited_areas(scope),
             )
             .await
             .unwrap()

@@ -26,7 +26,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   behind the cash forecast and plan versus actual (`forecast.rs` computes it; its
   `book.rs`, `lines.rs` and `cautions.rs` hold the running amounts, the line each
   account, item and goal gets, and what makes the answer provisional; `free_money.rs`
-  computes free money per currency from the same pieces, so the two can't disagree); `fx`, exchange rates held
+  computes free money per currency from the same pieces, so the two can't disagree); `spending`,
+  the report of where money went over a period; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
   periods and the report). No I/O.
@@ -43,13 +44,15 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   or, past 25,000 rows, asks for a rebuild that runs in short transactions,
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
-  with the SQL fragments both share in `spending_sql.rs`.
+  with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
+  (`spending.rs`) uses too.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies, identity, sessions, agent tokens); `http` (router, request
   extractors, problem bodies, idempotency keys, `api/` JSON v1 and, in `api/mcp/`, its tools over
-  MCP at `/mcp` (`tools.rs`, one row per tool, each calling its operation's handler; `schema.rs`,
-  a tool's schemas read from the OpenAPI document), `health`,
+  MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
+  then by what they change `write.rs`, `categories.rs` and `plan.rs`, with what creates share in
+  `create.rs`; `schema.rs`, a tool's schemas read from the OpenAPI document), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,
   Activity, More: inline links on a wide screen, a bar fixed to the bottom of a phone's),
   whose `home.rs` is Home at `/`, read-only (net worth with its change this month and
@@ -61,7 +64,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `categories/forms.rs`), whose `plan.rs` is the plan page (planned items listed by tier, added,
   changed, paused and deleted after a page that asks, in `plan/edit.rs`, `plan/delete.rs`,
   the shared form in `plan/form.rs` and its words in `plan/words.rs`), whose `net_worth.rs` is the read-only net worth page
-  and its `chart.rs`, an SVG drawn in integers, whose `accounts/` is the accounts list and each
+  and its `chart.rs`, an SVG drawn in integers, whose `areas.rs` is what a token may change
+  (the area choices, the form and its route), whose `accounts/` is the accounts list and each
   account's page with its balances, with forms to create, change, close and reopen an account and
   record a balance (`fields.rs` holds the words and fields every account form uses, Connections'
   too), whose `transactions/` is the transactions list and
@@ -80,6 +84,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `settlements` (one month of a planned item marked paid or skipped), the
   household forecast `settings`, `emergency_funds` (one currency's target set or removed by an
   admin, audited, and read only with the forecast's access), the `forecast` and its what-if,
+  the `spending` report (the forecast's access),
   `free_money` (the same read and input as the forecast, with its access), the
   `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
   what the actor sees at `balances`, and hands it to the domain's report),
@@ -239,6 +244,11 @@ a throwaway server and seed. What holds it together:
   `impl From<Denied> for Problem`. Whether a planned item exists for an actor
   is decided only by `plan_item_visible`, whose hidden answer is the missing one, and
   whether a connection does only by `connection_visible`.
+- A write an area opens names its `WriteArea` through `authorize_change`,
+  `authorize_account_change` or `authorize_every_account_change`. One that names none
+  needs a token holding `everything`, so leaving it out is the safe default. Every API
+  operation that isn't a `GET` is listed with what it needs in
+  `tests/it/grants/areas/operations.rs`, and a test fails for one missing from it.
 - A rule only fills what nobody has set, decided only by `coffer_domain::rules::decide`, and
   never reviews. What only a rule chose isn't user state (spec §8.13 U5, U7).
 - **An account that isn't the household's is out of every count through its flags,

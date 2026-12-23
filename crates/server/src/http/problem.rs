@@ -102,6 +102,10 @@ pub struct ProblemBody {
     /// been read as a valid rate.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Whole seconds to wait before retrying, the same number as `Retry-After`. Absent
+    /// when there is no wait.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<u32>,
 }
 
 /// The errors any authenticated operation may answer, for its OpenAPI
@@ -226,6 +230,7 @@ impl Problem {
             status: self.status.as_u16(),
             code: self.code,
             detail: self.detail.clone(),
+            retry_after: self.retry_after,
         }
     }
 }
@@ -241,7 +246,8 @@ impl From<Denied> for Problem {
             | DenyReason::InsufficientScope { .. }
             | DenyReason::ScopeAboveRole
             | DenyReason::AccountLevel { .. }
-            | DenyReason::EveryAccount { .. } => {
+            | DenyReason::EveryAccount { .. }
+            | DenyReason::Area { .. } => {
                 Self::new(StatusCode::FORBIDDEN, ProblemCode::Forbidden, "Forbidden")
                     .with_detail(denied_message(denied))
             }
@@ -295,6 +301,7 @@ impl From<AuthError> for Problem {
             .with_detail(message),
             AuthError::Invalid(_)
             | AuthError::InvalidGrants(_)
+            | AuthError::InvalidAreas(_)
             | AuthError::UnknownGrantedAccount => Self::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 ProblemCode::Invalid,

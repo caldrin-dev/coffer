@@ -19,6 +19,7 @@ pub mod review_count;
 pub mod rules;
 pub mod settings;
 pub mod settlements;
+pub mod spending;
 pub mod transactions;
 pub mod transfer_links;
 mod unseen;
@@ -31,7 +32,8 @@ use coffer_domain::fx::{FxRate, RateObservation, UnusualEntry};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::AccountId;
 use coffer_domain::policy::{
-    AccountLevel, Action, Denied, authorize, authorize_account, authorize_every_account,
+    AccountLevel, Action, Denied, WriteArea, authorize, authorize_account, authorize_change,
+    authorize_every_account, authorize_every_account_change,
 };
 use coffer_domain::time::Clock;
 use coffer_store::{Store, StoreError, StoreTx};
@@ -135,17 +137,33 @@ impl Ledger {
 
     /// Whether `actor` may create or change categories and category groups:
     /// they are shared by every account, so an `all` grant at write is
-    /// needed. Decided before a create reserves its idempotency key.
+    /// needed, and from a token its categories area. Decided before a create
+    /// reserves its idempotency key.
     ///
     /// # Errors
     ///
-    /// [`LedgerError::Denied`] without [`Action::WriteHousehold`] or write
-    /// access to every account; a failure to resolve access.
+    /// [`LedgerError::Denied`] without [`Action::WriteHousehold`], the area
+    /// or write access to every account; a failure to resolve access.
     pub async fn authorize_category_write(&self, actor: &Actor) -> Result<(), LedgerError> {
-        self.authorize_shared_write(actor).await
+        self.authorize_shared_change(actor, WriteArea::Categories)
+            .await
     }
 
-    /// Whether `actor` may change data every account shares.
+    /// Whether `actor` may make a change belonging to `area` to data every
+    /// account shares.
+    async fn authorize_shared_change(
+        &self,
+        actor: &Actor,
+        area: WriteArea,
+    ) -> Result<(), LedgerError> {
+        authorize_change(actor, Action::WriteHousehold, area)?;
+        let access = self.access.resolve(actor).await?;
+        authorize_every_account_change(actor, &access, area)?;
+        Ok(())
+    }
+
+    /// Whether `actor` may change data every account shares, for a change
+    /// belonging to no area.
     async fn authorize_shared_write(&self, actor: &Actor) -> Result<(), LedgerError> {
         authorize(actor, Action::WriteHousehold)?;
         self.authorize_every_account_access(actor, AccountLevel::Write)

@@ -428,7 +428,9 @@ March?").
 ### 6.9 Reports
 
 - **Spending** by category / group / payee / member-assignee over a period,
-  excluding `transfer` categories; income separately.
+  excluding `transfer` categories; income separately. What it counts, and how it differs
+  from plan vs. actual, is in
+  [the plan 9 document](../plans/2026-12-22-coffer-09-spending-report.md).
 - **Plan vs. actual** per category per month: planned (occurrences normalized
   into months), actual, difference; and a rolling average of actuals per
   category over a window. This is the data the future self-correcting plan
@@ -498,8 +500,8 @@ Decisions made while building it (issue 74). Where they differ from the above, t
 - **First tools: reads, and review.** `whoami`, settings, members, accounts and balances,
   categories, transactions, the review queue, the plan, forecast, what-if, plan versus actual, net
   worth, FX coverage and rates, and `review_transactions`, the batch limited to `review`,
-  `assignee` and `splits`. Plan changes, the sync trigger and setting a balance stay on the API
-  for now, and nothing manages tokens, members or secrets.
+  `assignee` and `splits`. Plan changes, the sync trigger and setting a balance are tools too,
+  and nothing manages tokens, members or secrets.
 - **Each request stands alone:** no session, stream or `GET`, as the protocol's revision
   `2026-07-28` has it, for older revisions too. An `Origin` that is present must be the public
   origin. Limits and logging are in the threat model.
@@ -1098,9 +1100,10 @@ going out may be settled: a budget is reduced by spending, a goal has links, and
 no bill to mark paid. An item with settlements can't become a budget or income until they
 are deleted, so a settlement never says what its item can't have said.
 
-A settlement doesn't outlive the facts it was made on. A `PATCH` that changes an item's amount,
-currency or schedule removes its settlements from the household's current month on, in the same
-transaction and audit entry, and its answer shows what is left: nobody said 5,000.00 was paid
+A settlement doesn't outlive the facts it was made on. A `PATCH` that changes an item's schedule
+removes its settlements from the household's current month on, and one that changes its amount,
+currency included, removes those from next month on, so a bill paid this month stays paid. It
+does so in the same transaction and audit entry, and its answer shows what is left: nobody said 5,000.00 was paid
 when they settled a 100.00 bill, or four weekly payments when they settled one monthly one, and
 a one-off moved away and back doesn't bring one back. It errs toward counting, and the member
 can settle again. Earlier months stay as history. A change to anything else, such as a name or

@@ -18,6 +18,7 @@ use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
+use super::writer::connection;
 use super::{Answer, as_answer, rpc, tool};
 
 /// What every tool must tell a model.
@@ -36,9 +37,11 @@ struct Household {
     read: SecretToken,
     member: String,
     account: String,
+    group: String,
     category: String,
     transaction: String,
     item: String,
+    banks: [String; 2],
 }
 
 async fn token(server: &TestServer, alice: &Actor, scope: Scope) -> (AgentTokenId, SecretToken) {
@@ -50,6 +53,7 @@ async fn token(server: &TestServer, alice: &Actor, scope: Scope) -> (AgentTokenI
             scope,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(scope),
         )
         .await
         .unwrap();
@@ -131,7 +135,21 @@ async fn household() -> Household {
                             "anchor_on": "2026-01-05"}}),
     )
     .await;
+    create(
+        "/api/v1/rules",
+        json!({"match_kind": "contains", "pattern": "coffee", "category": category}),
+    )
+    .await;
+    let mut banks = [String::new(), String::new()];
+    for bank in &mut banks {
+        connection(&server, member)
+            .await
+            .as_str()
+            .unwrap()
+            .clone_into(bank);
+    }
     Household {
+        banks,
         member: member.to_string(),
         server,
         admin,
@@ -139,6 +157,7 @@ async fn household() -> Household {
         write,
         read,
         account,
+        group,
         category,
         transaction,
         item,
@@ -242,6 +261,11 @@ fn cases(household: &Household) -> Vec<Case> {
             json!({"from": "2026-09"}),
             "/api/v1/reports/plan-vs-actual?from=2026-09",
         ),
+        get(
+            "get_spending",
+            json!({"from": "2026-09-01", "to": "2026-10-31", "by": "payee", "monthly": true}),
+            "/api/v1/reports/spending?from=2026-09-01&to=2026-10-31&by=payee&monthly=true",
+        ),
         get("get_net_worth", json!({}), "/api/v1/reports/net-worth"),
         get("get_fx_coverage", json!({}), "/api/v1/fx/coverage"),
         get(
@@ -261,7 +285,154 @@ fn cases(household: &Household) -> Vec<Case> {
         },
     ];
     cases.extend(forecast_cases());
+    cases.extend(category_cases(household));
+    cases.extend(plan_cases(household));
+    cases.extend(bank_cases(household));
     cases
+}
+
+/// The balance and sync tools and the reads beside them. The sync tool asks for the second
+/// connection and the API for the first, so each meets one with no run waiting.
+fn bank_cases(household: &Household) -> Vec<Case> {
+    let Household {
+        account,
+        banks: [first, second],
+        ..
+    } = household;
+    let balance = json!({"minor_units": 4_200});
+    vec![
+        get("list_connections", json!({}), "/api/v1/connections"),
+        get(
+            "list_sync_runs",
+            json!({"connection_id": first, "limit": 1}),
+            &format!("/api/v1/connections/{first}/sync-runs?limit=1"),
+        ),
+        get("list_rules", json!({}), "/api/v1/rules"),
+        Case {
+            tool: "set_account_balance",
+            arguments: json!({"account_id": account, "on": "2026-10-01", "minor_units": 4_200}),
+            method: Method::PUT,
+            uri: format!("/api/v1/accounts/{account}/balances/2026-10-01"),
+            body: Some(balance),
+        },
+        Case {
+            tool: "request_sync",
+            arguments: json!({"connection_id": second}),
+            method: Method::POST,
+            uri: format!("/api/v1/connections/{first}/sync"),
+            body: None,
+        },
+    ]
+}
+
+/// The plan tools, settling a month before taking the settlement back.
+fn plan_cases(household: &Household) -> Vec<Case> {
+    let Household { category, item, .. } = household;
+    let new = json!({"name": "Water", "category": category,
+                     "amount": {"minor_units": 3_000, "currency": "USD"},
+                     "direction": "outflow",
+                     "schedule": {"type": "one_off", "on": "2026-11-05"}});
+    let change = json!({"name": "The rent"});
+    let mut changed = change.clone();
+    changed["item_id"] = json!(item);
+    let month = json!({"item_id": item, "month": "2026-10"});
+    let mut paid = month.clone();
+    paid["kind"] = json!("paid");
+    let settlement = format!("/api/v1/plan-items/{item}/settlements/2026-10");
+    vec![
+        Case {
+            tool: "create_plan_item",
+            arguments: new.clone(),
+            method: Method::POST,
+            uri: "/api/v1/plan-items".to_owned(),
+            body: Some(new),
+        },
+        Case {
+            tool: "update_plan_item",
+            arguments: changed,
+            method: Method::PATCH,
+            uri: format!("/api/v1/plan-items/{item}"),
+            body: Some(change),
+        },
+        Case {
+            tool: "settle_plan_item",
+            arguments: paid,
+            method: Method::PUT,
+            uri: settlement.clone(),
+            body: Some(json!({"kind": "paid"})),
+        },
+        Case {
+            tool: "unsettle_plan_item",
+            arguments: month,
+            method: Method::DELETE,
+            uri: settlement,
+            body: None,
+        },
+    ]
+}
+
+/// The category tools. A position is given, so two creates differ only in what
+/// [`without_identity`] drops.
+fn category_cases(household: &Household) -> Vec<Case> {
+    let Household {
+        group, category, ..
+    } = household;
+    let change = |tool, id: (&str, &str), path: &str, body: Value| {
+        let mut arguments = body.clone();
+        arguments[id.0] = json!(id.1);
+        Case {
+            tool,
+            arguments,
+            method: Method::PATCH,
+            uri: format!("/api/v1/{path}/{}", id.1),
+            body: Some(body),
+        }
+    };
+    let create = |tool, path: &str, body: Value| Case {
+        tool,
+        arguments: body.clone(),
+        method: Method::POST,
+        uri: format!("/api/v1/{path}"),
+        body: Some(body),
+    };
+    vec![
+        create(
+            "create_category_group",
+            "category-groups",
+            json!({"name": "Fun", "position": 7}),
+        ),
+        create(
+            "create_category",
+            "categories",
+            json!({"group": group, "name": "Games", "kind": "expense", "position": 7}),
+        ),
+        change(
+            "update_category_group",
+            ("group_id", group),
+            "category-groups",
+            json!({"name": "House"}),
+        ),
+        change(
+            "update_category",
+            ("category_id", category),
+            "categories",
+            json!({"name": "Utilities"}),
+        ),
+    ]
+}
+
+/// What two creates of the same thing don't share, nor two runs of different connections.
+fn without_identity(answer: Answer) -> Answer {
+    match answer {
+        Answer::Value(mut value) => {
+            if let Some(object) = value.as_object_mut() {
+                object.remove("id");
+                object.remove("connection");
+            }
+            Answer::Value(value)
+        }
+        refused @ Answer::Problem(_) => refused,
+    }
 }
 
 /// The forecast's tools, its what-if's and free money's.
@@ -323,11 +494,23 @@ async fn every_tool_answers_as_its_operation_does() {
                 case.body.as_ref(),
             )
             .await;
+            // A tool always answers an object, empty where the API answers nothing.
+            let body = if status == StatusCode::NO_CONTENT {
+                json!({})
+            } else {
+                body
+            };
             let answer = tool(&household.server, token, case.tool, case.arguments.clone()).await;
             if token.expose_secret() == household.admin.expose_secret() {
                 assert!(matches!(answer, Answer::Value(_)), "{}", case.tool);
             }
-            assert_eq!(answer, as_answer(status, body), "{}", case.tool);
+            let mut over_the_api = as_answer(status, body);
+            let mut answer = answer;
+            if case.tool.starts_with("create_") || case.tool == "request_sync" {
+                over_the_api = without_identity(over_the_api);
+                answer = without_identity(answer);
+            }
+            assert_eq!(answer, over_the_api, "{}", case.tool);
         }
     }
 }

@@ -65,6 +65,7 @@ async fn agent(world: &World, scope: Scope) -> Actor {
             scope,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(scope),
         )
         .await
         .unwrap();
@@ -72,6 +73,7 @@ async fn agent(world: &World, scope: Scope) -> Actor {
         via: Via::Agent {
             token: record.id,
             scope,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
         ..world.alice
     }

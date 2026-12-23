@@ -4,7 +4,7 @@
 use super::{World, grant, on, world};
 use axum::http::{Method, StatusCode};
 use coffer_domain::identity::Scope;
-use coffer_domain::ids::{AccountId, PlannedItemId, TransactionId};
+use coffer_domain::ids::{AccountId, CategoryId, ConnectionId, PlannedItemId, TransactionId};
 use coffer_domain::policy::{AccountLevel, GrantTarget};
 use coffer_server::secrets::SecretToken;
 use serde_json::{Value, json};
@@ -100,6 +100,11 @@ fn sample(ids: &Ids) -> Vec<(&'static str, Value, String)> {
             "get_plan_vs_actual",
             json!({"from": "2026-09"}),
             "/api/v1/reports/plan-vs-actual?from=2026-09".to_owned(),
+        ),
+        (
+            "get_spending",
+            json!({"from": "2026-09-01", "to": "2026-10-31"}),
+            "/api/v1/reports/spending?from=2026-09-01&to=2026-10-31".to_owned(),
         ),
         (
             "get_net_worth",
@@ -248,6 +253,146 @@ async fn a_review_is_held_to_each_accounts_grant() {
         )
         .await;
         assert_eq!(answer, as_answer(status, body));
+    }
+}
+
+/// Writable on one account, readable on another and blind to a third: the tools added for the
+/// plan, balances and sync refuse or filter as their operations do, and a refusal changes
+/// nothing.
+#[tokio::test]
+async fn a_partly_granted_token_is_held_to_its_grants_by_the_plan_balance_and_sync_tools() {
+    let world = world().await;
+    let writable = world.account("Checking").await;
+    let readable = world.account("Savings").await;
+    let hidden = world.account(HIDDEN_NAME).await;
+    let category = world.expense_category().await;
+    let plan = world
+        .planned_item("Rent", Some(writable), category, 1000)
+        .await;
+    let bank = world
+        .connection(&[("Everyday", Some(writable)), ("Quiet", Some(hidden))])
+        .await;
+    world.fail_connection(bank, "PLANTED-ERROR").await;
+    for account in [writable, hidden] {
+        let (status, _) = world
+            .rule(
+                json!({"match_kind": "contains", "pattern": format!("shop {account}"),
+                         "account": account, "category": category}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+    let (_, token) = world
+        .token(
+            Scope::Write,
+            vec![
+                on(writable, AccountLevel::Write),
+                on(readable, AccountLevel::Transactions),
+            ],
+        )
+        .await;
+
+    compare(
+        &world,
+        &token,
+        vec![
+            (
+                "list_connections",
+                json!({}),
+                "/api/v1/connections".to_owned(),
+            ),
+            (
+                "list_sync_runs",
+                json!({"connection_id": bank}),
+                format!("/api/v1/connections/{bank}/sync-runs"),
+            ),
+            ("list_rules", json!({}), "/api/v1/rules".to_owned()),
+        ],
+    )
+    .await;
+    let connections = world.answer(&token, "list_connections", json!({})).await;
+    let Answer::Value(connections) = connections else {
+        panic!("list_connections must answer");
+    };
+    assert!(connections["items"][0]["last_error"].is_null());
+    assert!(!connections.to_string().contains("PLANTED-ERROR"));
+    assert!(!connections.to_string().contains("Quiet"));
+    let Answer::Value(rules) = world.answer(&token, "list_rules", json!({})).await else {
+        panic!("list_rules must answer");
+    };
+    assert_eq!(rules["items"].as_array().unwrap().len(), 1);
+    assert!(!rules.to_string().contains(&hidden.to_string()));
+
+    let audited = world.audit_count().await;
+    let day = json!({"on": "2026-10-01", "minor_units": 1});
+    let balances = [(readable, "forbidden"), (hidden, "not_found")]
+        .map(|(account, code)| ("set_account_balance", with_account(&day, account), code));
+    for (name, arguments, code) in household_writes(bank, plan, category)
+        .into_iter()
+        .chain(balances)
+    {
+        let answer = world.answer(&token, name, arguments).await;
+        assert!(
+            matches!(answer, Answer::Problem(ref problem) if problem["code"] == code),
+            "{name} is refused with {code}"
+        );
+    }
+    assert_eq!(world.audit_count().await, audited, "nothing changed");
+
+    let allowed = world
+        .answer(&token, "set_account_balance", with_account(&day, writable))
+        .await;
+    assert!(matches!(allowed, Answer::Value(_)), "a writable account");
+}
+
+/// What needs an `all` grant: the sync tools' runs and request, and every plan write.
+fn household_writes(
+    bank: ConnectionId,
+    plan: PlannedItemId,
+    category: CategoryId,
+) -> [(&'static str, Value, &'static str); 6] {
+    let month = json!({"item_id": plan, "month": "2026-10"});
+    let mut paid = month.clone();
+    paid["kind"] = json!("paid");
+    let water = json!({"name": "Water", "category": category, "direction": "outflow",
+                       "amount": {"minor_units": 100, "currency": "USD"},
+                       "schedule": {"type": "recurring", "every": 1, "unit": "months",
+                                    "anchor_on": "2026-01-05"}});
+    [
+        ("list_sync_runs", json!({"connection_id": bank})),
+        ("request_sync", json!({"connection_id": bank})),
+        ("create_plan_item", water),
+        (
+            "update_plan_item",
+            json!({"item_id": plan, "active": false}),
+        ),
+        ("settle_plan_item", paid),
+        ("unsettle_plan_item", month),
+    ]
+    .map(|(name, arguments)| (name, arguments, "forbidden"))
+}
+
+fn with_account(day: &Value, account: AccountId) -> Value {
+    let mut arguments = day.clone();
+    arguments["account_id"] = json!(account);
+    arguments
+}
+
+impl World {
+    async fn answer(&self, token: &SecretToken, name: &str, arguments: Value) -> Answer {
+        tool(&self.server, token, name, arguments).await
+    }
+
+    /// Creates a rule as alice, over the API, with a token that sees every account.
+    async fn rule(&self, rule: Value) -> (StatusCode, Value) {
+        let (_, token) = self
+            .token(
+                Scope::Write,
+                vec![grant(GrantTarget::All, AccountLevel::Write)],
+            )
+            .await;
+        self.call(Method::POST, "/api/v1/rules", &token, Some(rule))
+            .await
     }
 }
 

@@ -10,6 +10,7 @@
 )]
 
 mod access;
+mod areas;
 mod bucket_channels;
 mod endpoints;
 mod fx_channels;
@@ -107,6 +108,7 @@ impl World {
                 scope,
                 None,
                 grants,
+                coffer_server::testkit::unlimited_areas(scope),
             )
             .await
             .unwrap();

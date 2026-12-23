@@ -96,9 +96,12 @@ export class PageSession {
     return link;
   }
 
-  // `levels` is the grant form's selects: `all` and `account_<id>`.
+  // `levels` is the grant form's selects: `all` and `account_<id>`. A token that writes may
+  // change everything.
   async createToken(name, scope, levels = {}) {
-    const page = await this.submit('/account', '/account/tokens', { name, scope, ...levels });
+    const areas = scope === 'read' ? {} : { area_everything: 'yes' };
+    const fields = { name, scope, ...levels, ...areas };
+    const page = await this.submit('/account', '/account/tokens', fields);
     const secret = NEW_TOKEN.exec(page)?.[1];
     if (!secret) throw new Error('the account page shows no new token');
     return secret;

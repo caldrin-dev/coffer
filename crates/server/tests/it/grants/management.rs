@@ -36,6 +36,7 @@ async fn token_grants_are_validated() {
                 scope,
                 None,
                 grants,
+                coffer_server::testkit::unlimited_areas(scope),
             )
             .await
     };
@@ -180,7 +181,7 @@ impl World {
     }
 
     /// The audit events of `token` with `action`, newest first.
-    async fn token_events(&self, token: AgentTokenId, action: &str) -> Vec<AuditEvent> {
+    pub(super) async fn token_events(&self, token: AgentTokenId, action: &str) -> Vec<AuditEvent> {
         self.server
             .store
             .list_audit(
@@ -438,6 +439,7 @@ async fn another_members_token_is_hidden_unless_managing_members() {
             Scope::Read,
             None,
             vec![on(a, AccountLevel::Balances)],
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .map(|(record, secret)| (record.id, secret))
@@ -517,6 +519,7 @@ async fn revoked_and_expired_tokens_keep_their_grants() {
             Scope::Read,
             Some(past),
             vec![on(a, AccountLevel::Balances)],
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();

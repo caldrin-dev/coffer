@@ -6,6 +6,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentTokenId, MemberId};
+use crate::policy::TokenAreas;
 
 /// Why an identity value was rejected. Messages never echo the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -310,7 +311,12 @@ label_type!(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Via {
     Session,
-    Agent { token: AgentTokenId, scope: Scope },
+    Agent {
+        token: AgentTokenId,
+        scope: Scope,
+        /// What the token may change, as far as its scope and grants allow.
+        areas: TokenAreas,
+    },
 }
 
 /// The authenticated principal performing an action.
@@ -330,6 +336,16 @@ impl Actor {
         match self.via {
             Via::Session => ceiling,
             Via::Agent { scope, .. } => ceiling.min(scope),
+        }
+    }
+
+    /// What this actor may change, as far as its scope and access allow: everything for a
+    /// session, the token's areas for an agent.
+    #[must_use]
+    pub fn areas(&self) -> TokenAreas {
+        match self.via {
+            Via::Session => TokenAreas::Everything,
+            Via::Agent { areas, .. } => areas,
         }
     }
 }

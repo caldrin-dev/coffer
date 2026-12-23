@@ -1,0 +1,364 @@
+//! Every operation of the API that isn't a `GET`, with the area it needs: the table the tests
+//! walk. A new write is listed here, or a test fails.
+
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Needs {
+    Area(WriteArea),
+    Everything,
+    /// It answers a question and stores nothing.
+    PersistsNothing,
+}
+
+pub(super) struct Write {
+    pub(super) operation: &'static str,
+    pub(super) needs: Needs,
+    pub(super) method: Method,
+    pub(super) uri: String,
+    pub(super) body: Option<Value>,
+}
+
+/// One row. `call` is the method and the path under `/api/v1/`.
+fn row(operation: &'static str, needs: Needs, call: &str, body: impl Into<Option<Value>>) -> Write {
+    let (method, path) = call.split_once(' ').unwrap();
+    Write {
+        operation,
+        needs,
+        method: method.parse().unwrap(),
+        uri: format!("/api/v1/{path}"),
+        body: body.into(),
+    }
+}
+
+/// Every write, on things that exist where the server looks them up before it decides.
+/// Those needing an area come in an order that lets each of them succeed.
+pub(super) async fn writes(world: &World) -> Vec<Write> {
+    let full = world.token_with(TokenAreas::Everything).await;
+    let (account, other) = (world.account("One").await, world.account("Two").await);
+    let category = world.expense_category().await;
+    let mut rows = area_writes(world, &full, account, category).await;
+    rows.extend(transaction_writes(world, &full, account, other).await);
+    rows.extend(rule_writes(world, &full, category).await);
+    rows.extend(connection_writes(account));
+    rows.extend(household_writes(world, account, category).await);
+    rows.push(row(
+        "whatIfForecast",
+        Needs::PersistsNothing,
+        "POST forecast/what-if",
+        json!({}),
+    ));
+    rows
+}
+
+/// Creates something as `token` and answers its id.
+async fn created(world: &World, token: &SecretToken, path: &str, body: Value) -> String {
+    let uri = format!("/api/v1/{path}");
+    let (status, made) = world.call(Method::POST, &uri, token, Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{uri}: {made}");
+    made["id"].as_str().unwrap().to_owned()
+}
+
+async fn area_writes(
+    world: &World,
+    full: &SecretToken,
+    account: AccountId,
+    category: CategoryId,
+) -> Vec<Write> {
+    use Needs::Area;
+    use WriteArea::{Balances, Categories, Plan, Review, Sync};
+
+    let transaction = world.transaction(account, 1, "reviewed").await;
+    let batch = json!({"operations": [{"id": transaction, "patch": {"review": "reviewed"}}]});
+    let group = created(world, full, "category-groups", json!({"name": "Fun"})).await;
+    let due = world.server.clock.now().to_string()[..10].to_owned();
+    let month = &due[..7];
+    let bill = |name: &str| {
+        json!({"name": name, "category": category, "direction": "outflow",
+               "amount": {"minor_units": 100, "currency": "USD"},
+               "schedule": {"type": "one_off", "on": due}})
+    };
+    let item = created(world, full, "plan-items", bill("Water")).await;
+    let settlement = format!("plan-items/{item}/settlements/{month}");
+    let connection = world.connection(&[("Bank", None)]).await;
+    vec![
+        row(
+            "updateTransaction",
+            Area(Review),
+            &format!("PATCH transactions/{transaction}"),
+            json!({"notes": "seen"}),
+        ),
+        row(
+            "batchUpdateTransactions",
+            Area(Review),
+            "POST transactions/batch",
+            batch,
+        ),
+        row(
+            "createCategoryGroup",
+            Area(Categories),
+            "POST category-groups",
+            json!({"name": "More"}),
+        ),
+        row(
+            "updateCategoryGroup",
+            Area(Categories),
+            &format!("PATCH category-groups/{group}"),
+            json!({"name": "Less"}),
+        ),
+        row(
+            "createCategory",
+            Area(Categories),
+            "POST categories",
+            json!({"group": group, "name": "Games", "kind": "expense"}),
+        ),
+        row(
+            "updateCategory",
+            Area(Categories),
+            &format!("PATCH categories/{category}"),
+            json!({"name": "Renamed"}),
+        ),
+        row(
+            "createPlanItem",
+            Area(Plan),
+            "POST plan-items",
+            bill("Rent"),
+        ),
+        row(
+            "updatePlanItem",
+            Area(Plan),
+            &format!("PATCH plan-items/{item}"),
+            json!({"name": "Power"}),
+        ),
+        row(
+            "settlePlanItem",
+            Area(Plan),
+            &format!("PUT {settlement}"),
+            json!({"kind": "paid"}),
+        ),
+        row(
+            "unsettlePlanItem",
+            Area(Plan),
+            &format!("DELETE {settlement}"),
+            None,
+        ),
+        row(
+            "setBalance",
+            Area(Balances),
+            &format!("PUT accounts/{account}/balances/2026-10-01"),
+            json!({"minor_units": 5}),
+        ),
+        row(
+            "syncConnection",
+            Area(Sync),
+            &format!("POST connections/{connection}/sync"),
+            None,
+        ),
+    ]
+}
+
+async fn transaction_writes(
+    world: &World,
+    full: &SecretToken,
+    account: AccountId,
+    other: AccountId,
+) -> Vec<Write> {
+    use Needs::Everything;
+
+    let first = world.transaction(account, 1, "first").await;
+    let second = world.transaction(account, 2, "second").await;
+    let entry = |account: AccountId, amount: i64| {
+        json!({"account": account, "posted_on": "2026-10-03", "minor_units": amount,
+               "description": "moved"})
+    };
+    let out = created(world, full, "transactions", entry(account, -500)).await;
+    let into = created(world, full, "transactions", entry(other, 500)).await;
+    let legs = json!({"outflow": out, "inflow": into});
+    let link = created(world, full, "transfer-links", legs).await;
+    vec![
+        row(
+            "createTransaction",
+            Everything,
+            "POST transactions",
+            entry(account, -7),
+        ),
+        row(
+            "dismissDuplicate",
+            Everything,
+            &format!("POST transactions/{first}/dismiss-duplicate"),
+            None,
+        ),
+        row(
+            "mergeTransactions",
+            Everything,
+            &format!("POST transactions/{first}/merge"),
+            json!({"duplicate": second}),
+        ),
+        row(
+            "unmergeTransaction",
+            Everything,
+            &format!("POST transactions/{first}/unmerge"),
+            json!({"source": MemberId::new()}),
+        ),
+        row(
+            "createTransferLink",
+            Everything,
+            "POST transfer-links",
+            json!({"outflow": first, "inflow": into}),
+        ),
+        row(
+            "removeTransferLink",
+            Everything,
+            &format!("DELETE transfer-links/{link}"),
+            None,
+        ),
+        row(
+            "deleteTransaction",
+            Everything,
+            &format!("DELETE transactions/{second}"),
+            None,
+        ),
+    ]
+}
+
+async fn rule_writes(world: &World, full: &SecretToken, category: CategoryId) -> Vec<Write> {
+    use Needs::Everything;
+
+    let body = json!({"match_kind": "contains", "pattern": "shop", "category": category});
+    let rule = created(world, full, "rules", body.clone()).await;
+    vec![
+        row("createRule", Everything, "POST rules", body),
+        row(
+            "updateRule",
+            Everything,
+            &format!("PATCH rules/{rule}"),
+            json!({"pattern": "store"}),
+        ),
+        row(
+            "applyRule",
+            Everything,
+            &format!("POST rules/{rule}/apply"),
+            None,
+        ),
+        row(
+            "undoRule",
+            Everything,
+            &format!("POST rules/{rule}/undo"),
+            None,
+        ),
+        row(
+            "deleteRule",
+            Everything,
+            &format!("DELETE rules/{rule}"),
+            None,
+        ),
+    ]
+}
+
+/// On a connection and a provider account that don't exist: the refusal comes first.
+fn connection_writes(account: AccountId) -> Vec<Write> {
+    use Needs::Everything;
+
+    let connection = format!("connections/{}", ConnectionId::new());
+    let provider_account = format!("provider-accounts/{}", ProviderAccountId::new());
+    vec![
+        row(
+            "createSimpleFinConnection",
+            Everything,
+            "POST connections/simplefin",
+            json!({"label": "Bank", "setup_token": "made-up"}),
+        ),
+        row(
+            "reconnectSimpleFin",
+            Everything,
+            &format!("POST {connection}/simplefin/reconnect"),
+            json!({"setup_token": "made-up"}),
+        ),
+        row(
+            "removeConnection",
+            Everything,
+            &format!("DELETE {connection}"),
+            None,
+        ),
+        row(
+            "bindProviderAccount",
+            Everything,
+            &format!("POST {provider_account}/bind"),
+            json!({"account": account}),
+        ),
+        row(
+            "createAccountForProviderAccount",
+            Everything,
+            &format!("POST {provider_account}/create-account"),
+            json!({}),
+        ),
+        row(
+            "dismissProviderAccount",
+            Everything,
+            &format!("POST {provider_account}/dismiss"),
+            None,
+        ),
+        row(
+            "restoreProviderAccount",
+            Everything,
+            &format!("POST {provider_account}/restore"),
+            None,
+        ),
+    ]
+}
+
+async fn household_writes(world: &World, account: AccountId, category: CategoryId) -> Vec<Write> {
+    use Needs::Everything;
+
+    let goal = world.planned_item("Holiday", None, category, 100).await;
+    vec![
+        row(
+            "createAccount",
+            Everything,
+            "POST accounts",
+            json!({"name": "New", "kind": "savings", "currency": "EUR"}),
+        ),
+        row(
+            "updateAccount",
+            Everything,
+            &format!("PATCH accounts/{account}"),
+            json!({"name": "Renamed"}),
+        ),
+        row(
+            "deletePlanItem",
+            Everything,
+            &format!("DELETE plan-items/{goal}"),
+            None,
+        ),
+        row(
+            "setManualRate",
+            Everything,
+            "PUT fx/manual-rates/USD/2026-10-01",
+            json!({"rate": "1.1"}),
+        ),
+        row(
+            "removeManualRate",
+            Everything,
+            "DELETE fx/manual-rates/USD/2026-10-01",
+            None,
+        ),
+        row(
+            "setEmergencyFund",
+            Everything,
+            "PUT household/emergency-funds/USD",
+            json!({"kind": "fixed", "minor_units": 100}),
+        ),
+        row(
+            "removeEmergencyFund",
+            Everything,
+            "DELETE household/emergency-funds/USD",
+            None,
+        ),
+        row(
+            "updateHouseholdSettings",
+            Everything,
+            "PATCH household/settings",
+            json!({"default_horizon_months": 6}),
+        ),
+    ]
+}

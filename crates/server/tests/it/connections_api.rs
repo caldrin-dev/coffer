@@ -148,6 +148,7 @@ impl World {
                 scope,
                 None,
                 Vec::new(),
+                coffer_server::testkit::unlimited_areas(scope),
             )
             .await
             .unwrap();
@@ -424,6 +425,7 @@ async fn second_trigger_within_min_interval_429() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(problem["code"], json!("sync_in_progress"));
     assert_eq!(retry_after, None);
+    assert!(problem.get("retry_after").is_none(), "no wait, no member");
 
     let run_id: SyncRunId = run["id"].as_str().unwrap().parse().unwrap();
     world.server.sync.run(run_id).await.unwrap();
@@ -437,6 +439,7 @@ async fn second_trigger_within_min_interval_429() {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(problem["code"], json!("sync_rate_limited"));
     assert_eq!(retry_after.as_deref(), Some("3000"));
+    assert_eq!(problem["retry_after"], json!(3000), "the header's wait");
 }
 
 #[tokio::test]

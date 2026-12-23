@@ -88,6 +88,7 @@ fn token(scope: Scope) -> Actor {
         via: Via::Agent {
             token: AgentTokenId::new(),
             scope,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
     }
 }

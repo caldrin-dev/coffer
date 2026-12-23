@@ -13,8 +13,11 @@ use crate::http::api::openapi;
 
 const COMPONENT_PREFIX: &str = "#/components/schemas/";
 const DEFS_PREFIX: &str = "#/$defs/";
+/// The argument of a create tool that stands for the API's `Idempotency-Key` header.
+pub(super) const IDEMPOTENCY_KEY: &str = "idempotency_key";
 
-/// A schema the document doesn't hold: a bug in the tool table, which a test catches.
+/// Something a tool needs that the document doesn't hold: a bug in the tool table or the
+/// document, which a test catches.
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("the OpenAPI document has no {0}")]
 pub(super) struct MissingFromDocument(pub String);
@@ -26,6 +29,7 @@ static DOCUMENT: LazyLock<Value> =
 pub(super) struct Operation {
     body: &'static Value,
     id: &'static str,
+    path: &'static str,
 }
 
 impl Operation {
@@ -33,12 +37,18 @@ impl Operation {
         DOCUMENT["paths"]
             .as_object()
             .into_iter()
-            .flat_map(Map::values)
-            .filter_map(Value::as_object)
-            .flat_map(Map::values)
-            .find(|operation| operation["operationId"] == id)
-            .map(|body| Self { body, id })
+            .flatten()
+            .filter_map(|(path, item)| Some((path, item.as_object()?)))
+            .flat_map(|(path, item)| item.values().map(move |body| (path, body)))
+            .find(|(_, body)| body["operationId"] == id)
+            .map(|(path, body)| Self { body, id, path })
             .ok_or_else(|| MissingFromDocument(format!("operation {id}")))
+    }
+
+    /// The path the document gives this operation, `{…}` standing for its path
+    /// parameters.
+    pub(super) fn path(&self) -> &'static str {
+        self.path
     }
 
     /// What the document says this operation does.
@@ -46,14 +56,15 @@ impl Operation {
         self.body["description"].as_str().unwrap_or_default()
     }
 
-    /// The tool's arguments: every path and query parameter as a property, or, for an
-    /// operation taking a body, the body's own schema. `omit` names parameters the tool
-    /// fills in itself.
+    /// Whether the operation creates something, answering `201`.
+    pub(super) fn creates(&self) -> bool {
+        !self.body["responses"]["201"].is_null()
+    }
+
+    /// The tool's arguments: every path and query parameter as a property, beside the
+    /// body's own for an operation taking one. `omit` names a parameter the tool fills in
+    /// itself, or an optional member of the body, beside a parameter, that it doesn't take.
     pub(super) fn input(&self, omit: Option<&str>) -> Result<JsonObject, MissingFromDocument> {
-        let body = &self.body["requestBody"]["content"]["application/json"]["schema"];
-        if !body.is_null() {
-            return standalone(body.clone());
-        }
         let mut properties = Map::new();
         let mut required = Vec::new();
         for parameter in self.body["parameters"].as_array().into_iter().flatten() {
@@ -74,17 +85,88 @@ impl Operation {
                 required.push(name);
             }
         }
-        standalone(json!({
-            "type": "object",
-            "properties": properties,
-            "required": required,
-            "additionalProperties": false,
-        }))
+        let body = &self.body["requestBody"]["content"]["application/json"]["schema"];
+        if body.is_null() {
+            return standalone(json!({
+                "type": "object",
+                "properties": properties,
+                "required": required,
+                "additionalProperties": false,
+            }));
+        }
+        if properties.is_empty() {
+            return standalone(body.clone());
+        }
+        let mut input = match component_named(body) {
+            Some(name) => DOCUMENT["components"]["schemas"]
+                .get(name)
+                .ok_or_else(|| MissingFromDocument(format!("schema {name}")))?
+                .clone(),
+            None => body.clone(),
+        };
+        if let (Some(name), Some(members)) = (omit, input["properties"].as_object_mut()) {
+            members.remove(name);
+        }
+        for (name, schema) in properties {
+            if input["properties"].get(&name).is_some() {
+                return Err(MissingFromDocument(format!(
+                    "separate names for the parameter and the body member `{name}` of {}",
+                    self.id
+                )));
+            }
+            input["properties"][name] = schema;
+        }
+        let mut all_required: Vec<Value> = required.into_iter().map(Value::from).collect();
+        all_required.extend(input["required"].as_array().into_iter().flatten().cloned());
+        input["required"] = Value::Array(all_required);
+        standalone(input)
     }
 
-    /// The schema of what the tool answers, the operation's `200`.
+    /// [`Self::input`] of a create, with the [`IDEMPOTENCY_KEY`] a tool takes where the
+    /// API takes a header.
+    pub(super) fn input_with_key(&self) -> Result<JsonObject, MissingFromDocument> {
+        let mut input = self.input(None)?;
+        let key = json!({
+            "type": ["string", "null"],
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[!-~]+$",
+            "description": "The `Idempotency-Key` of this create: 1 to 128 visible ASCII \
+                            characters. Give each new thing its own key and repeat it when \
+                            retrying: a retry within 24 hours gets the first answer and \
+                            creates nothing more.",
+        });
+        input
+            .get_mut("properties")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| MissingFromDocument(format!("arguments of {}", self.id)))?
+            .insert(IDEMPOTENCY_KEY.to_owned(), key);
+        Ok(input)
+    }
+
+    /// Whether the operation queues work to be done later, answering `202`.
+    pub(super) fn queues(&self) -> bool {
+        !self.body["responses"]["202"].is_null()
+    }
+
+    /// The schema of what the tool answers, the operation's `200`, `201` or `202`; an
+    /// empty object for a `204`.
     pub(super) fn output(&self) -> Result<JsonObject, MissingFromDocument> {
-        let schema = &self.body["responses"]["200"]["content"]["application/json"]["schema"];
+        if !self.body["responses"]["204"].is_null() {
+            return standalone(json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false,
+            }));
+        }
+        let status = if self.creates() {
+            "201"
+        } else if self.queues() {
+            "202"
+        } else {
+            "200"
+        };
+        let schema = &self.body["responses"][status]["content"]["application/json"]["schema"];
         if schema.is_null() {
             return Err(MissingFromDocument(format!("answer of {}", self.id)));
         }
@@ -172,5 +254,37 @@ fn point_at_defs(value: &mut Value, wanted: &mut Vec<String>) {
             .iter_mut()
             .for_each(|item| point_at_defs(item, wanted)),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One argument can't be both: the parameter would silently replace the member.
+    #[test]
+    fn a_parameter_named_like_a_body_member_is_refused() {
+        static BODY: LazyLock<Value> = LazyLock::new(|| {
+            json!({
+                "parameters": [{"name": "name", "in": "path", "required": true,
+                                "schema": {"type": "string"}}],
+                "requestBody": {"content": {"application/json": {"schema": {
+                    "type": "object", "properties": {"name": {"type": "string"}},
+                }}}},
+            })
+        });
+        let operation = Operation {
+            body: &BODY,
+            id: "renameThing",
+            path: "/things/{name}",
+        };
+        let refused = operation.input(None).map(|_| ()).map_err(|error| error.0);
+        assert_eq!(
+            refused,
+            Err(
+                "separate names for the parameter and the body member `name` of renameThing"
+                    .to_owned()
+            )
+        );
     }
 }

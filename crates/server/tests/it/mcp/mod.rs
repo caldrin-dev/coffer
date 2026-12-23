@@ -7,9 +7,13 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod categories;
 mod emergency_fund;
 mod parity;
+mod plan;
+mod sync;
 mod transport;
+mod writer;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};

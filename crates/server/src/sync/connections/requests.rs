@@ -3,7 +3,9 @@
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::ConnectionId;
-use coffer_domain::policy::{AccountLevel, Action, authorize};
+use coffer_domain::policy::{
+    AccountLevel, Action, WriteArea, authorize, authorize_change, authorize_every_account_change,
+};
 use coffer_domain::sync::SyncTrigger;
 use coffer_store::{ConnectionRecord, ConnectionStatus, NewSyncRun, Page, PageRequest, StoreTx};
 use jiff::{SignedDuration, Timestamp};
@@ -141,9 +143,9 @@ impl SyncService {
     ) -> Result<SyncRunView, SyncError> {
         match (actor, trigger) {
             (Some(actor), SyncTrigger::Manual) => {
-                authorize(actor, Action::ManageConnections)?;
-                self.authorize_every_account(actor, AccountLevel::Write)
-                    .await?;
+                authorize_change(actor, Action::ManageConnections, WriteArea::Sync)?;
+                let access = self.access.resolve(actor).await?;
+                authorize_every_account_change(actor, &access, WriteArea::Sync)?;
             }
             (None, SyncTrigger::Schedule) => {}
             _ => return Err(SyncError::Invalid(TRIGGER_INVALID)),
