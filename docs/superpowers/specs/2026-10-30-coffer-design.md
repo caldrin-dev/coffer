@@ -289,7 +289,8 @@ coffer uses:
   registers a passkey and creates the member. Admins can list and revoke
   pending invites.
 - **Passkey management:** members can add and remove passkeys; removing the
-  last passkey is refused. Removing one ends every other session of the
+  last passkey is refused, and the page offers no button for it but suggests adding a second.
+  Removing one ends every other session of the
   member, in the same transaction and audited with the count; the session that
   removed it stays, and so do agent tokens and the links an admin made, which
   the page says. Admins can
@@ -298,7 +299,10 @@ coffer uses:
   verification, before what would outlive the session: adding or removing a passkey, creating
   an agent token or widening one's grants or areas, creating an invite or a re-enroll link, and
   raising a member to admin. The confirmation is good for that one action in that session, once,
-  for 120 seconds. Taking access away asks for nothing. The existing pages open the browser's
+  for 120 seconds. What the action would be refused for is refused before the prompt, by the
+  same rules, and the form is kept. A session has at most 4 confirmations pending and 4 new
+  passkeys, and only ever drops its own. A refused confirmation is logged with ids, the kind of
+  action and the reason. Taking access away asks for nothing. The existing pages open the browser's
   passkey prompt, without a new page; adding a passkey takes two (the one already held, then
   the new one), with one button to go on in a browser that wants a click for each. Without
   JavaScript these actions are refused and say so. Agents never pass it. Enrollment, recovery

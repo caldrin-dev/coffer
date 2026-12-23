@@ -4,23 +4,23 @@
 //! [`PasskeyChecks::begin`] binds a challenge to the member, the session and the whole action
 //! ([`Guarded`]). The service performing the action calls `PasskeyChecks::pass` with the
 //! action it is about to perform, inside its own write transaction and before its first write.
-//! Both ask `needs_check`, the one place that says which changes need none: those that only
-//! take access away.
+//! Both ask `needs_check` (`checks/allowed.rs`), the one place that says what a change is
+//! refused for and which changes need no check: those that only take access away.
+
+mod allowed;
 
 use std::sync::Arc;
 
 use coffer_domain::identity::{Actor, DisplayName, Role, Scope, TokenName};
-use coffer_domain::ids::{AgentTokenId, MemberId, PasskeyId};
-use coffer_domain::policy::{
-    Action, Denied, DenyReason, TokenAreas, TokenGrant, authorize, widens_grants,
-};
+use coffer_domain::ids::{AgentTokenId, MemberId, PasskeyId, SessionId};
+use coffer_domain::policy::{Action, Denied, DenyReason, TokenAreas, TokenGrant, authorize};
 use coffer_domain::time::Clock;
 use coffer_store::{Store, StoreTx};
 use jiff::{SignedDuration, Timestamp};
 use webauthn_rs::prelude::{PublicKeyCredential, RequestChallengeResponse, WebauthnError};
 
+use self::allowed::needs_check;
 use super::AuthError;
-use super::agent_tokens::token_to_change;
 use super::credentials::{decode_passkey, record_use, warn_counter_regression};
 use super::passkeys::{Ceremony, CeremonyId, Passkeys};
 
@@ -79,6 +79,20 @@ impl Guarded {
             Self::SetRole { .. } => Action::ManageMembers,
         }
     }
+
+    /// The kind of change, for the log: nothing of what it decides.
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::AddPasskey { .. } => "add passkey",
+            Self::RemovePasskey(_) => "remove passkey",
+            Self::CreateToken(_) => "create token",
+            Self::ReplaceGrants { .. } => "replace grants",
+            Self::ReplaceAreas { .. } => "replace areas",
+            Self::CreateInvite { .. } => "create invite",
+            Self::CreateReenroll(_) => "create re-enroll link",
+            Self::SetRole { .. } => "set role",
+        }
+    }
 }
 
 /// The answer to a challenge of [`PasskeyChecks::begin`], sent with the action it is for.
@@ -122,10 +136,9 @@ impl PasskeyChecks {
     ///
     /// # Errors
     ///
-    /// [`AuthError::Denied`] when the actor isn't signed in with a passkey (agents never are)
-    /// or may not do this; [`AuthError::Unauthenticated`] when the session ended;
-    /// [`AuthError::NotFound`] and [`AuthError::TokenInactive`] as the change itself;
-    /// [`AuthError::Busy`]; storage failures.
+    /// [`AuthError::Denied`] when the actor isn't signed in with a passkey (agents never are);
+    /// [`AuthError::Unauthenticated`] when the session ended; what the change itself would be
+    /// refused with; [`AuthError::Busy`]; storage failures.
     pub async fn begin(
         &self,
         actor: &Actor,
@@ -158,14 +171,17 @@ impl PasskeyChecks {
         Ok(Some((self.passkeys.insert(ceremony, now)?, options)))
     }
 
-    /// Refuses `what` unless it needs no check or `check` answers a challenge begun for exactly
-    /// it, by this member, in this session. The challenge is spent whatever comes of it. Call
-    /// it in the transaction of the change, before the first write.
+    /// Refuses `what` when it can't be done (`needs_check` decides), and unless it needs no
+    /// check or `check` answers a challenge begun for exactly it, by this member, in this
+    /// session. A challenge that is looked at is spent, whatever comes of it. Call it in the
+    /// transaction of the change, before the first write. A refused check is logged once, with
+    /// ids and the kind of action, never a name.
     ///
     /// # Errors
     ///
-    /// [`AuthError::Denied`] for an actor without a session, when `what` needs a check (an
-    /// agent may still lower a role); [`AuthError::PasskeyCheckRequired`] without an answer; [`AuthError::CeremonyExpired`]
+    /// Those of the change itself; [`AuthError::Denied`] for an actor without a session, when
+    /// `what` needs a check (an agent may still lower a role);
+    /// [`AuthError::PasskeyCheckRequired`] without an answer; [`AuthError::CeremonyExpired`]
     /// for a challenge that is unknown, spent, expired or made for something else;
     /// [`AuthError::PasskeyRejected`] when the answer doesn't verify or its passkey was removed
     /// meanwhile; storage failures.
@@ -181,8 +197,18 @@ impl PasskeyChecks {
             return Ok(());
         }
         let asking = session_of(actor, what.action())?;
+        let refused = |reason: &'static str, err: AuthError| {
+            tracing::warn!(
+                member = %actor.member,
+                session = %asking,
+                action = %what.kind(),
+                reason = %reason,
+                "passkey check refused"
+            );
+            err
+        };
         let (id, credential) = match check {
-            Check::Missing => return Err(AuthError::PasskeyCheckRequired),
+            Check::Missing => return Err(refused("missing", AuthError::PasskeyCheckRequired)),
             Check::Answered {
                 ceremony,
                 credential,
@@ -190,18 +216,28 @@ impl PasskeyChecks {
             #[cfg(feature = "testkit")]
             Check::AssumedForTests => return Ok(()),
         };
+        let replayed = self.passkeys.spent(&id)?;
+        let taken = self.passkeys.take(&id, now).map_err(|err| match err {
+            AuthError::CeremonyExpired if replayed => refused("replayed", err),
+            // Or dropped for newer ones, lost in a restart or never begun: no longer known.
+            AuthError::CeremonyExpired => refused("expired", err),
+            other => other,
+        })?;
         let Ceremony::Check {
             member,
             session,
             what: bound,
             passkeys,
             state,
-        } = self.passkeys.take(&id, now)?
+        } = taken
         else {
-            return Err(AuthError::CeremonyExpired);
+            return Err(refused("other action", AuthError::CeremonyExpired));
         };
-        if member != actor.member || session != asking || *bound != *what {
-            return Err(AuthError::CeremonyExpired);
+        if member != actor.member || session != asking {
+            return Err(refused("other session", AuthError::CeremonyExpired));
+        }
+        if *bound != *what {
+            return Err(refused("other action", AuthError::CeremonyExpired));
         }
         let named = |credential: &[u8]| {
             passkeys
@@ -212,15 +248,20 @@ impl PasskeyChecks {
         let result = self
             .passkeys
             .finish_authentication(&credential, &state)
-            .inspect_err(|err| {
+            .map_err(|err| {
                 if matches!(
                     err,
                     AuthError::PasskeyRejected(WebauthnError::CredentialPossibleCompromise)
                 ) {
                     warn_counter_regression(member, named(credential.raw_id.as_ref()));
                 }
+                // A signature OpenSSL can't even read comes as a server fault: logged too.
+                refused("rejected", err)
             })?;
-        let gone = || AuthError::PasskeyRejected(WebauthnError::CredentialNotFound);
+        let gone = || {
+            let err = AuthError::PasskeyRejected(WebauthnError::CredentialNotFound);
+            refused("rejected", err)
+        };
         let passkey = named(result.cred_id().as_ref()).ok_or_else(gone)?;
         if record_use(tx, member, passkey, &result, now).await? {
             Ok(())
@@ -231,37 +272,9 @@ impl PasskeyChecks {
 }
 
 /// The session behind `actor`: a check is a person's, so an agent never has one.
-fn session_of(actor: &Actor, action: Action) -> Result<coffer_domain::ids::SessionId, AuthError> {
+pub(super) fn session_of(actor: &Actor, action: Action) -> Result<SessionId, AuthError> {
     actor.session().ok_or(AuthError::Denied(Denied {
         action,
         reason: DenyReason::SessionRequired,
     }))
-}
-
-/// Whether `what` gives access that could outlive the session, or takes away the member's own
-/// way in. Narrowing a token and lowering a role don't: a person must be able to act fast.
-async fn needs_check(
-    tx: &mut StoreTx,
-    actor: &Actor,
-    now: Timestamp,
-    what: &Guarded,
-) -> Result<bool, AuthError> {
-    Ok(match what {
-        Guarded::AddPasskey { .. }
-        | Guarded::RemovePasskey(_)
-        | Guarded::CreateToken(_)
-        | Guarded::CreateInvite { .. }
-        | Guarded::CreateReenroll(_) => true,
-        Guarded::ReplaceGrants { token, grants } => {
-            let record = token_to_change(tx, actor, *token, now).await?;
-            widens_grants(record.scope, &tx.token_grants(*token).await?, grants)
-        }
-        Guarded::ReplaceAreas { token, areas } => {
-            let record = token_to_change(tx, actor, *token, now).await?;
-            areas.widen(record.areas)
-        }
-        Guarded::SetRole { member, role } => {
-            *role == Role::Admin && tx.get_member(*member).await?.role != Role::Admin
-        }
-    })
 }

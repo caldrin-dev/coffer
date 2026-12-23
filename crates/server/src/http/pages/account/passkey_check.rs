@@ -1,6 +1,7 @@
 //! How a form whose action needs the passkey again carries the check. The page's script first
 //! posts the form with [`FIELD`] set to [`ASK`]: its own handler reads it as it would to
-//! perform it, and answers a challenge for exactly that, or none when it needs none. The
+//! perform it, and answers a challenge for exactly that, none when it needs none, or the
+//! refusal the action itself would meet, which the script shows beside the kept form. The
 //! script then posts the form for good with the answer in the same field. Without the script
 //! the field is empty, and the service refuses.
 

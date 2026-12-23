@@ -173,14 +173,20 @@
   grants and areas; the passkey removed; the new passkey's registration and label). It is single
   use, lives 120 seconds, and is verified inside the write transaction before the first write.
   The service enforces it, not the page, and an agent has no session to make one with: an admin
-  agent can still lower a role, never raise one. A member has at most 4 checks pending, apart
-  from their sign-ins; checks and sign-ins have separate budgets, so anonymous sign-ins can't
-  crowd a check out. A failed check is refused and not audited, as a failed sign-in is; for both, a signature
-  counter that goes backwards is logged.
+  agent can still lower a role, never raise one. What the change would be refused for is refused
+  when the challenge is asked for, by the same rules, which tells an actor nothing more. A
+  session has at most 4 checks and 4 new passkeys pending and only ever drops its own, so a
+  stolen session can't keep the member from removing a passkey in another; if the thief shares
+  the member's own session, signing in again ends it. Sign-ins have a budget of their own, so
+  anonymous ones can't crowd a check out. A refused check is not audited, as a failed sign-in
+  isn't. It is logged, once, with the member, the session, the kind of action and why (missing,
+  expired, replayed, other session, other action, rejected), never a name or a label; for both,
+  a signature counter that goes backwards is logged.
   *What remains:* someone who holds the session *and* can pass the passkey prompt (an unlocked
   device whose screen lock they know, or a passkey synced to them) can do all of the above. A
   stolen session alone can still take access away: disable or demote a member, revoke tokens
-  and invites, narrow a token. It can also do everything else a session does, such as read and
+  and invites, narrow a token. A stolen admin session can so disable every member but the last
+  active admin, and nothing in coffer enables one again. It can also do everything else a session does, such as read and
   change the household's data, until it ends. Script running on coffer's own page could answer
   the prompt the person sees with a challenge for another action, since the browser's prompt
   doesn't say what it approves; the content security policy is what stands against that.

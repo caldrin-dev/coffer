@@ -246,10 +246,25 @@ pub(super) async fn render_error_pages(
 ) -> Response {
     let cookie = session_cookie_value(request.headers()).map(str::to_owned);
     let in_api = in_api(request.uri());
+    // The pages' script asking for a passkey challenge shows a refusal in place, form kept.
+    let by_script = request
+        .headers()
+        .get(header::ACCEPT)
+        .is_some_and(|accept| accept == "application/json");
     let response = next.run(request).await;
     let Some(error) = error_page(&response, in_api) else {
         return response;
     };
+    if by_script {
+        let said = serde_json::json!({ "title": error.title, "detail": error.detail });
+        let mut shown = (response.status(), Json(said)).into_response();
+        if let Some(after) = response.headers().get(header::RETRY_AFTER) {
+            shown
+                .headers_mut()
+                .insert(header::RETRY_AFTER, after.clone());
+        }
+        return shown;
+    }
     let member = match cookie {
         Some(cookie) => member_for(&state, &cookie).await,
         None => None,

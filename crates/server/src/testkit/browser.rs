@@ -167,8 +167,12 @@ impl Browser {
         let body = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs(fields)
             .finish();
+        // As the pages' script does when it asks for a challenge.
+        let asking = fields.contains(&("passkey_check", "ask"));
+        let accept = if asking { "application/json" } else { "*/*" };
         let request = self
             .builder(Method::POST, path)
+            .header(header::ACCEPT, accept)
             .header(header::ORIGIN, TEST_PUBLIC_URL)
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(Body::from(body))
@@ -294,6 +298,29 @@ impl Browser {
         let mut sent = fields.to_vec();
         sent.push(("passkey_check", &answer));
         self.post_form(path, &sent).await
+    }
+
+    /// Submits `fields`, given without an anti-forgery token, to a form that needs the passkey
+    /// again, with a good check each time: once without the token and once with a forged one.
+    /// Only the token can be what refuses them.
+    ///
+    /// # Panics
+    ///
+    /// If either is answered with anything but the refusal of the token, or no challenge comes.
+    pub async fn assert_needs_csrf(&mut self, path: &str, fields: &[(&str, &str)]) {
+        let csrf = self.get("/account").await.csrf();
+        for forged in [None, Some("AAAA")] {
+            let mut asking = fields.to_vec();
+            asking.push(("csrf", &csrf));
+            let answer = self.answer_for(path, &asking).await.expect("a challenge");
+            let mut sent = fields.to_vec();
+            sent.push(("passkey_check", &answer));
+            sent.extend(forged.map(|csrf| ("csrf", csrf)));
+            let refused = self.post_form(path, &sent).await;
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}: {forged:?}");
+            let token_refused = refused.body.contains("the request could not be verified");
+            assert!(token_refused, "{path}: {forged:?}: refused for its token");
+        }
     }
 
     /// The answer of [`Browser::passkey`] to a challenge for submitting `fields` to `path`, as

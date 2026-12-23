@@ -67,7 +67,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies, identity (`identity/passkey_use.rs`: a member's passkeys and signing in),
   sessions, agent tokens, and in `checks.rs` the passkey asked for again before what outlives
-  a session, with `credentials.rs`, how a stored passkey is read and marked used; the pages
+  a session (`checks/allowed.rs` is the one place that says what such a change is refused for,
+  before the prompt and again when it is made), with `credentials.rs`, how a stored passkey is read and marked used; the pages
   carry that check through `pages/account/passkey_check.rs`); `http` (router, request
   extractors, problem bodies, idempotency keys, `api/` JSON v1 and, in `api/mcp/`, its tools over
   MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,

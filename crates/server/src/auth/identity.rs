@@ -204,10 +204,6 @@ impl Identity {
         authorize(actor, Action::IssueEnrollmentLink)?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
-        let target = tx.get_member(member).await?;
-        if target.disabled_at.is_some() {
-            return Err(AuthError::MemberDisabled);
-        }
         let what = Guarded::CreateReenroll(member);
         self.checks.pass(&mut tx, actor, now, &what, check).await?;
         let link = self
@@ -569,15 +565,12 @@ impl Identity {
         authorize(actor, Action::ManageMembers)?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
+        let what = Guarded::SetRole { member, role };
+        self.checks.pass(&mut tx, actor, now, &what, check).await?;
         let target = tx.get_member(member).await?;
         if target.role == role {
             return Ok(());
         }
-        if is_active_admin(&target) && tx.count_active_admins().await? <= 1 {
-            return Err(AuthError::LastAdmin);
-        }
-        let what = Guarded::SetRole { member, role };
-        self.checks.pass(&mut tx, actor, now, &what, check).await?;
         tx.set_member_role(member, role).await?;
         if target.role == Role::Admin {
             revoke_invites_created_by(&mut tx, now, &actor.into(), member).await?;
@@ -701,7 +694,7 @@ async fn admin_exists(tx: &mut StoreTx) -> Result<bool, AuthError> {
     Ok(tx.count_active_admins().await? > 0)
 }
 
-fn is_active_admin(member: &coffer_store::Member) -> bool {
+pub(super) fn is_active_admin(member: &coffer_store::Member) -> bool {
     member.role == Role::Admin && member.disabled_at.is_none()
 }
 
@@ -805,21 +798,4 @@ fn passkey_insert_error(err: StoreError) -> AuthError {
 }
 
 #[cfg(test)]
-mod tests {
-    use coffer_store::StoreError;
-
-    use super::passkey_insert_error;
-    use crate::auth::AuthError;
-
-    #[test]
-    fn duplicate_credential_is_a_client_error() {
-        assert!(matches!(
-            passkey_insert_error(StoreError::Conflict("unique constraint violated")),
-            AuthError::PasskeyAlreadyRegistered
-        ));
-        assert!(matches!(
-            passkey_insert_error(StoreError::InvalidCursor),
-            AuthError::Store(_)
-        ));
-    }
-}
+mod tests;

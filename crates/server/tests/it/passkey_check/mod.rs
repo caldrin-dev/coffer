@@ -6,7 +6,10 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod asking;
 mod binding;
+mod flooding;
+mod refusals_logged;
 mod takeover;
 
 use axum::http::{StatusCode, header};
@@ -198,6 +201,17 @@ async fn each_is_done_with_a_check_made_for_it() {
         let done = send(&mut world.alice, &path, &fields, &answer).await;
         assert!(done.status.as_u16() < 400, "{what}: {}", done.status);
         assert!(world.changes().await > before, "{what} is done");
+    }
+}
+
+/// The check stands in for nothing else: each form still needs its anti-forgery token.
+#[tokio::test]
+async fn a_good_check_without_the_anti_forgery_token_does_nothing() {
+    let mut world = world().await;
+    let before = world.changes().await;
+    for (what, path, fields) in world.guarded() {
+        world.alice.assert_needs_csrf(&path, &fields).await;
+        assert_eq!(world.changes().await, before, "{what}: nothing is written");
     }
 }
 

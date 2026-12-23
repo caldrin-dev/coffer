@@ -1,8 +1,8 @@
 //! What a check is bound to when a passkey is added, what it takes to answer one, and how
-//! many a member may have pending.
+//! many a session may have pending.
 
 use axum::http::StatusCode;
-use coffer_server::auth::MAX_LOGINS_PER_MEMBER;
+use coffer_server::auth::MAX_PER_SESSION;
 use coffer_server::testkit::TEST_PUBLIC_URL;
 use coffer_server::testkit::browser::{Browser, Reply};
 use serde_json::{Value, json};
@@ -12,20 +12,20 @@ use super::{NEW_TOKEN, TOKEN, World, send, with_csrf, world};
 
 /// A passkey the browser was asked to add: the server's challenges, the new credential and the
 /// member's answer to the check.
-struct Begun {
+pub(super) struct Begun {
     ceremony: Value,
     credential: RegisterPublicKeyCredential,
-    check: Value,
+    pub(super) check: Value,
 }
 
-async fn post(browser: &mut Browser, path: &str, body: &Value) -> Reply {
+pub(super) async fn post(browser: &mut Browser, path: &str, body: &Value) -> Reply {
     let csrf = browser.get("/account").await.csrf();
     browser
         .post_json_with(path, Some(TEST_PUBLIC_URL), Some(&csrf), body)
         .await
 }
 
-async fn begin(world: &mut World, label: &str) -> Begun {
+pub(super) async fn begin(world: &mut World, label: &str) -> Begun {
     let body = json!({ "label": label });
     let mut begun = post(&mut world.alice, "/auth/passkeys/begin", &body)
         .await
@@ -40,7 +40,7 @@ async fn begin(world: &mut World, label: &str) -> Begun {
 }
 
 /// The finishing request of `begun` under `label`, checked by `check`.
-fn finishing(begun: &Begun, label: &str, check: &Value) -> Value {
+pub(super) fn finishing(begun: &Begun, label: &str, check: &Value) -> Value {
     json!({
         "ceremony": begun.ceremony,
         "label": label,
@@ -84,6 +84,35 @@ async fn a_passkey_is_not_added_without_a_check() {
     alice.cookie.clone_from(&world.alice.cookie);
 
     refused(&world, &mut alice, &body, StatusCode::FORBIDDEN, "none").await;
+}
+
+/// Everything else about each request is good, so only the token can be what refuses it.
+#[tokio::test]
+async fn adding_a_passkey_needs_the_anti_forgery_header() {
+    let mut world = world().await;
+    let before = passkeys(&world).await;
+    for forged in [None, Some("AAAA")] {
+        let begun = begin(&mut world, "new").await;
+        let requests = [
+            ("/auth/passkeys/begin", json!({ "label": "new" })),
+            (
+                "/auth/passkeys/finish",
+                finishing(&begun, "new", &begun.check),
+            ),
+        ];
+        for (path, body) in requests {
+            let origin = Some(TEST_PUBLIC_URL);
+            let refused = world.alice.post_json_with(path, origin, forged, &body);
+            let refused = refused.await;
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}: {forged:?}");
+            let detail = refused.json()["detail"].to_string();
+            assert!(
+                detail.contains("could not be verified"),
+                "{path}: {forged:?}"
+            );
+        }
+    }
+    assert_eq!(passkeys(&world).await, before, "nothing is added");
 }
 
 #[tokio::test]
@@ -154,7 +183,7 @@ async fn a_check_without_user_verification_is_refused() {
 async fn one_check_too_many_drops_the_oldest() {
     let mut world = world().await;
     let mut answers = Vec::new();
-    for _ in 0..=MAX_LOGINS_PER_MEMBER {
+    for _ in 0..=MAX_PER_SESSION {
         answers.push(world.token_answer().await);
     }
 

@@ -11,7 +11,7 @@ use webauthn_rs::prelude::{
 };
 
 use super::{Identity, add_passkey, member_actor};
-use crate::auth::checks::{Check, Guarded};
+use crate::auth::checks::{Check, Guarded, session_of};
 use crate::auth::credentials::{decode_passkey, record_use, warn_counter_regression};
 use crate::auth::passkeys::{Ceremony, CeremonyId};
 use crate::auth::sessions::{self, SignedIn};
@@ -31,6 +31,7 @@ impl Identity {
         actor: &Actor,
     ) -> Result<(CeremonyId, CreationChallengeResponse), AuthError> {
         authorize(actor, Action::ManageOwnCredentials)?;
+        let session = session_of(actor, Action::ManageOwnCredentials)?;
         let now = self.clock.now();
         let member = self.store.get_member(actor.member).await?;
         if member.disabled_at.is_some() {
@@ -45,6 +46,7 @@ impl Identity {
         )?;
         let ceremony = Ceremony::AddPasskey {
             member: member.id,
+            session,
             state: Box::new(state),
         };
         Ok((self.passkeys.insert(ceremony, now)?, options))
@@ -56,7 +58,7 @@ impl Identity {
     /// # Errors
     ///
     /// [`AuthError::Denied`]; [`AuthError::CeremonyExpired`] (also for a
-    /// ceremony begun by someone else); [`AuthError::PasskeyRejected`];
+    /// ceremony begun in another session); [`AuthError::PasskeyRejected`];
     /// [`AuthError::PasskeyCheckRequired`]; [`AuthError::MemberDisabled`];
     /// [`AuthError::PasskeyAlreadyRegistered`]; [`AuthError::PasskeyPublic`];
     /// storage failures.
@@ -71,18 +73,20 @@ impl Identity {
         authorize(actor, Action::ManageOwnCredentials)?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
-        if tx.get_member(actor.member).await?.disabled_at.is_some() {
-            return Err(AuthError::MemberDisabled);
-        }
         let what = Guarded::AddPasskey {
             registration: ceremony.clone(),
             label: label.clone(),
         };
         self.checks.pass(&mut tx, actor, now, &what, check).await?;
-        let Ceremony::AddPasskey { member, state } = self.passkeys.take(&ceremony, now)? else {
+        let Ceremony::AddPasskey {
+            member,
+            session,
+            state,
+        } = self.passkeys.take(&ceremony, now)?
+        else {
             return Err(AuthError::CeremonyExpired);
         };
-        if member != actor.member {
+        if member != actor.member || Some(session) != actor.session() {
             return Err(AuthError::CeremonyExpired);
         }
         let passkey = self.passkeys.finish_registration(&cred, &state)?;
@@ -112,12 +116,9 @@ impl Identity {
         authorize(actor, Action::ManageOwnCredentials)?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
-        let removed = tx.get_passkey(actor.member, id).await?;
-        if tx.count_passkeys(actor.member).await? <= 1 {
-            return Err(AuthError::LastPasskey);
-        }
         let what = Guarded::RemovePasskey(id);
         self.checks.pass(&mut tx, actor, now, &what, check).await?;
+        let removed = tx.get_passkey(actor.member, id).await?;
         tx.delete_passkey(actor.member, id).await?;
         audit(
             &mut tx,
