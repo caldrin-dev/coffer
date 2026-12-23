@@ -20,7 +20,9 @@ use crate::forecast::{
 };
 use crate::ids::{CoverId, PlannedItemId};
 use crate::money::{Currency, Money};
-use crate::plan::{CalendarMonth, CoverSource, PlanDirection, PlanSchedule, PlanTier, may_lend};
+use crate::plan::{
+    CalendarMonth, CoverSource, PlanDirection, PlanSchedule, PlanTier, SettlementKind, may_lend,
+};
 
 /// Which item gives, which gets, how much, how long ago and on which day.
 pub(in crate::forecast::tests) type CoverPick = (usize, usize, i64, i32, i32);
@@ -156,16 +158,30 @@ fn moves(input: &ForecastInput) -> Vec<Moves> {
 }
 
 /// The most settling may raise the need by in each currency: what covers took from the bills
-/// settled in `as_of`'s month, and what they gave the budgets sharing a category with one.
+/// settled in `as_of`'s month, and what they gave the budgets sharing a category with one or with
+/// a bill settled as paid last month, which may take this month's spending too (spec §8.9 R9a).
+/// One skipped last month, or dated before the history, takes nothing, so it allows nothing.
+/// What last month's bills lent allows nothing either: settling that month saves none of it.
 pub(in crate::forecast::tests) fn settling_allowance(
     input: &ForecastInput,
 ) -> BTreeMap<Currency, i128> {
     let month = CalendarMonth::of(input.as_of).unwrap();
+    let last_month = CalendarMonth::of(month.first_day().yesterday().unwrap()).unwrap();
     let is_settled = |item: &ItemInput| item.settled.contains_key(&month);
+    let owed_last_month = |item: &ItemInput| {
+        let dates = item.occurrences_in(last_month);
+        let first = input.earliest_transaction;
+        dates
+            .iter()
+            .any(|&on| first.is_some_and(|first| on >= first))
+    };
+    let is_paid_last_month = |item: &ItemInput| {
+        item.settled.get(&last_month) == Some(&SettlementKind::Paid) && owed_last_month(item)
+    };
     let settled: Vec<_> = input
         .items
         .iter()
-        .filter(|item| is_settled(item))
+        .filter(|item| is_settled(item) || is_paid_last_month(item))
         .filter_map(pool_key)
         .collect();
     let mut allowed = BTreeMap::new();
