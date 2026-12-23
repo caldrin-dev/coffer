@@ -138,6 +138,20 @@ async fn the_projection_answers_the_line() {
             cause("Groceries", "2027-01-15", 35_000),
         ]
     );
+}
+
+/// The low point and all the rest stay as they are.
+#[tokio::test]
+async fn the_days_can_be_left_out() {
+    let world = world().await;
+    world.on_january_15(1_000_000).await;
+    world.emergency_fund(300_000).await;
+    let home = world.expense("Rent").await;
+    world
+        .item(&outflow("Rent", 200_000, home, &monthly("2027-01-20")))
+        .await;
+    let answer = world.projection().await;
+    assert_eq!(at(&answer, "2027-01-20"), 800_000);
 
     let without = |query: &'static str| {
         let uri = format!("{PROJECTION}{query}");

@@ -545,6 +545,16 @@ fn duplicates_sentence(count: u32) -> String {
     )
 }
 
+/// Planned income that may already be in the balance.
+fn income_soon_sentence(name: &str, on: Date, amount: Money) -> String {
+    format!(
+        "{name}, {}, is due on {}. If it has already arrived, the balance shows it and it counts \
+         twice.",
+        magnitude(amount),
+        day(on),
+    )
+}
+
 /// What might change the number. `as_of` is the first day of the forecast.
 pub(super) fn caution_sentence(caution: &Caution, as_of: Date, names: &Names<'_>) -> String {
     match caution {
@@ -606,10 +616,9 @@ pub(super) fn caution_sentence(caution: &Caution, as_of: Date, names: &Names<'_>
             closed_owing_sentence(names.account_first(*account), *balance)
         }
         Caution::EmergencyFundNotSet { currency } => no_emergency_fund_sentence(*currency),
-        Caution::EmergencyFundMonthsIsZero {
-            currency,
-            months: fund_months,
-        } => zero_emergency_fund_sentence(*fund_months, *currency),
+        Caution::EmergencyFundMonthsIsZero { currency, months } => {
+            zero_emergency_fund_sentence(*months, *currency)
+        }
         Caution::LiabilityBalancePositive { account, balance } => {
             positive_liability_sentence(names.account_first(*account), *balance)
         }
@@ -646,12 +655,7 @@ pub(super) fn caution_sentence(caution: &Caution, as_of: Date, names: &Names<'_>
         } => emergency_fund_dip_sentence(*month, *projected_cash),
         Caution::IncomeDueSoon {
             name, on, amount, ..
-        } => format!(
-            "{name}, {}, is due on {}. If it has already arrived, the balance shows it and it \
-             counts twice.",
-            magnitude(*amount),
-            day(*on),
-        ),
+        } => income_soon_sentence(name, *on, *amount),
     }
 }
 
