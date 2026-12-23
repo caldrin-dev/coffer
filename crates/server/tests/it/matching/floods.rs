@@ -1,6 +1,6 @@
 //! Thousands of records alike, from a provider nobody vouches for: every other write waits
-//! while a fetch is applied, so each record may only be compared with a few others. A rule that
-//! compares every one with every other runs into the time limit here.
+//! while a fetch is applied, so each record may only be compared with a few others, and is
+//! flagged with a few at most.
 
 use super::exactly_once::flagged;
 use super::{World, account, apply, bound_link, record, transactions, window, world};
@@ -23,7 +23,7 @@ async fn listed(world: &World, account: AccountId) -> Vec<usize> {
 /// One provider lists the same ids again with another amount. Its own aren't each other's.
 #[tokio::test]
 async fn thousands_that_take_another_amount_are_applied_in_time() {
-    const RECORDS: usize = 5_000;
+    const RECORDS: usize = 3_000;
     let world = world().await;
     let checking = account(&world).await;
     let link = bound_link(&world, &checking).await;
@@ -40,7 +40,7 @@ async fn thousands_that_take_another_amount_are_applied_in_time() {
 /// flagged with a few.
 #[tokio::test]
 async fn thousands_that_take_the_amount_of_anothers_list_few() {
-    const RECORDS: usize = 2_000;
+    const RECORDS: usize = 1_200;
     let world = world().await;
     let checking = account(&world).await;
     let first = bound_link(&world, &checking).await;

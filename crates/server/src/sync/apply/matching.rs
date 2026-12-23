@@ -174,6 +174,10 @@ impl Apply<'_> {
             }
         }
         let joined: HashSet<TransactionId> = becomes.values().copied().collect();
+        // Alike records may all be flagged with the same few transactions, so whether each
+        // outlives the fetch is read once.
+        let mut outlives: HashMap<TransactionId, bool> =
+            joined.iter().map(|one| (*one, true)).collect();
         // The pending ones first: a posted one may be flagged with them.
         for pending in [true, false] {
             for (place, (one, placement)) in new.iter().zip(&placements).enumerate() {
@@ -185,7 +189,14 @@ impl Apply<'_> {
                         match other {
                             Other::Record(place) => may_be.extend(becomes.get(place)),
                             Other::Transaction(id) => {
-                                if joined.contains(id) || self.stays(*id, &around.rows).await? {
+                                let stays = if let Some(known) = outlives.get(id) {
+                                    *known
+                                } else {
+                                    let stays = self.stays(*id, &around.rows).await?;
+                                    outlives.insert(*id, stays);
+                                    stays
+                                };
+                                if stays {
                                     may_be.push(*id);
                                 }
                             }

@@ -730,7 +730,10 @@ under M5, when each provider has reported only one of them: the count comes righ
 but each transaction may show one shop's text and hold a record of the other's, and a note
 stays where it was written. A posted purchase someone wrote on, which the bank takes back,
 gives what they wrote to the next one of its amount and key within 4 days, unflagged (M3):
-that can't be told from the same purchase under a new id. Two tipped bills at one place whose holds fit both are flagged
+that can't be told from the same purchase under a new id. A record whose description has no
+usable words takes a hold of its amount that has just gone, another shop's included, with what
+someone wrote on it, unflagged. Nothing stored says that a posted transaction began as a hold, so a
+pending record beside a posted one that came back under a new id isn't flagged. Two tipped bills at one place whose holds fit both are flagged
 for a person. A provider that dates purchases later than another, over more than 90 days of
 alike purchases of one amount never more than 4 days apart, may leave a second transaction unflagged.
 With three providers on one account, two transactions left apart that both hold a record of
