@@ -435,7 +435,7 @@ fn without_identity(answer: Answer) -> Answer {
     }
 }
 
-/// The forecast's tools, its what-if's and free money's.
+/// The forecast's tools, its what-if's, free money's and the cash projection's.
 fn forecast_cases() -> Vec<Case> {
     let what_if = json!({"horizon_months": 6, "items": [{
         "name": "A new roof",
@@ -451,6 +451,12 @@ fn forecast_cases() -> Vec<Case> {
             "/api/v1/forecast?horizon_months=3&include_income=false",
         ),
         get("get_free_money", json!({}), "/api/v1/free-money"),
+        get("get_cash_projection", json!({}), "/api/v1/cash-projection"),
+        get(
+            "get_cash_projection",
+            json!({"days": false}),
+            "/api/v1/cash-projection?days=false",
+        ),
         Case {
             tool: "what_if_forecast",
             arguments: what_if.clone(),

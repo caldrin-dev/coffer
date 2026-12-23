@@ -18,11 +18,13 @@ const PAST_THE_RANGE: [[i64; 2]; 2] = [
 
 impl World {
     async fn assert_too_large(&self) {
-        let (status, text) = self.send(Method::GET, FORECAST, &self.admin, None).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        let body: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(body["type"], "urn:coffer:problem:invalid");
-        assert_eq!(body["detail"], TOO_LARGE);
+        for uri in [FORECAST, "/api/v1/cash-projection"] {
+            let (status, text) = self.send(Method::GET, uri, &self.admin, None).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+            let body: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(body["type"], "urn:coffer:problem:invalid", "{uri}");
+            assert_eq!(body["detail"], TOO_LARGE, "{uri}");
+        }
     }
 }
 

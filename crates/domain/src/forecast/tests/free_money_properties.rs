@@ -32,6 +32,7 @@ fn blocked(answer: &FreeMoney, input: &ForecastInput, currency: Currency) -> boo
             .accounts
             .iter()
             .any(|found| found.id == *account && found.currency == currency),
+        Blocker::NoCountedAccountInCurrency { currency: found } => *found == currency,
         Blocker::MixedCurrencies { .. } => false,
     })
 }
