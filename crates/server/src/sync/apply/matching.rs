@@ -38,6 +38,8 @@ pub(super) struct Unplaced {
     pub(super) apart: Vec<TransactionId>,
     /// Whether it may join a transaction it only looks like.
     pub(super) by_looks: ByLooks,
+    /// See [`SourceRecord::took_hold`].
+    pub(super) took_hold: bool,
     /// The transaction it is in already, just moved here from another account.
     pub(super) moving: Option<Box<Moving>>,
 }
@@ -49,6 +51,7 @@ impl Unplaced {
             held,
             apart: Vec::new(),
             by_looks: ByLooks::Joins,
+            took_hold: false,
             moving: None,
         }
     }
@@ -57,6 +60,7 @@ impl Unplaced {
         Incoming {
             apart: self.apart.clone(),
             by_looks: self.by_looks,
+            took_hold: self.took_hold && !self.record.fields.pending,
             ..incoming(&self.record, replaces)
         }
     }
@@ -101,6 +105,7 @@ fn incoming(record: &Record, replaces: Option<Replaced>) -> Incoming {
         amount_minor: record.fields.amount_minor,
         description_key: description_key(record.fields.description.as_str()),
         pending: record.fields.pending,
+        took_hold: false,
         replaces,
         apart: Vec::new(),
         by_looks: ByLooks::Joins,
@@ -413,10 +418,10 @@ impl Apply<'_> {
         // a posted one that came back under a new id.
         let own_hold_posted = row.began_as_hold
             && own_form == Reported::Posted
-            && row
-                .sources
-                .iter()
-                .all(|source| own(&source) && row.created_at < source.first_seen_at);
+            && row.sources.iter().all(|source| {
+                let after_it = source.took_hold || row.created_at < source.first_seen_at;
+                own(&source) && after_it
+            });
         Candidate {
             transaction: row.transaction,
             posted_on: row.posted_on,
@@ -541,6 +546,7 @@ impl Apply<'_> {
         let source = match held {
             Some(source) => {
                 self.tx.attach_source(source, created.id).await?;
+                self.tx.begin_as_left(created.id, source).await?;
                 source
             }
             None => self.insert_source(record, Some(created.id)).await?,

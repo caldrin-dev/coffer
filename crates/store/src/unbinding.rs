@@ -109,6 +109,12 @@ impl StoreTx {
              SET left_transaction_id = transaction_id, transaction_id = NULL, \
                  left_began_as_hold = (SELECT began_as_hold FROM transactions t \
                      WHERE t.id = s.transaction_id), \
+                 took_hold = EXISTS (SELECT 1 FROM transactions t \
+                     WHERE t.id = s.transaction_id AND t.began_as_hold = 1 \
+                     AND (s.took_hold = 1 OR t.created_at < s.first_seen_at) \
+                     AND NOT EXISTS (SELECT 1 FROM transaction_sources other \
+                         WHERE other.transaction_id = t.id \
+                         AND other.provider_account_ref <> s.provider_account_ref)), \
                  left_shown = EXISTS (SELECT 1 FROM transactions t \
                      WHERE t.id = s.transaction_id AND t.posted_on = s.posted_on \
                      AND t.transacted_on IS s.transacted_on AND t.pending = s.pending \

@@ -160,6 +160,7 @@ impl Apply<'_> {
             by_looks: by_looks[&source.id],
             held: Some(source.id),
             moving: None,
+            took_hold: source.took_hold,
             record: Record::from_held(source),
         };
         let mut new = Vec::new();
@@ -198,6 +199,7 @@ impl Apply<'_> {
                 new.push(Unplaced {
                     record: Record::from_held(says.clone()),
                     held: Some(says.id),
+                    took_hold: says.took_hold,
                     by_looks: by_looks[&says.id],
                     apart: records.iter().flat_map(apart_from).collect(),
                     moving: Some(Box::new(Moving {

@@ -19,6 +19,7 @@ fn posted(id: &str, day: i8, amount_minor: i64, description: &str) -> Incoming {
         amount_minor,
         description_key: description_key(description),
         pending: false,
+        took_hold: false,
         replaces: None,
         apart: Vec::new(),
         by_looks: ByLooks::Joins,
@@ -398,6 +399,30 @@ fn m6_flags_a_record_beside_its_other_form() {
         place_beside(&listed(Reported::Posted, true)),
         [new()],
         "that one posted from a hold of its own"
+    );
+    let took_hold = Incoming {
+        took_hold: true,
+        ..posted("again", 5, held.amount_minor, "HARBOR TABLE")
+    };
+    assert_eq!(
+        place(&[took_hold.clone(), held.clone()], &[]),
+        [new(), new()],
+        "placed together, after an unbind"
+    );
+    assert_eq!(
+        place(std::slice::from_ref(&took_hold), &[pending_there]),
+        [new()],
+        "its connection lists that hold too"
+    );
+    let elsewhere = Candidate {
+        own_form: Reported::Nothing,
+        reported: Reported::Pending,
+        ..both.clone()
+    };
+    assert_eq!(
+        place(&[took_hold], std::slice::from_ref(&elsewhere)),
+        [flagged(&[&elsewhere])],
+        "another provider's hold may be its other form"
     );
 }
 

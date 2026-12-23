@@ -782,7 +782,8 @@ the question or by un-merging them, is an answer about the provider records each
 
 A transaction that is or was pending is remembered as having begun as a hold
 (`transactions.began_as_hold`). One it posted from has no other form left, so M6 doesn't flag a
-pending record beside it; a posted one that came back under a new id is flagged. Transactions posted before
+pending record beside it; a posted one that came back under a new id is flagged. Unbinding keeps this
+with the record, so a purchase made again by the next bind isn't asked about either. Transactions posted before
 migration 0039 count as never having been a hold, which can only ask a question too many. A merge keeps
 it if either was one; an un-merge forgets it of the one kept, unless that is still pending.
 Answers given before migration 0039 aren't remembered: each such pair may be asked about once more.
