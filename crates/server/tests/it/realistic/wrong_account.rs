@@ -94,10 +94,14 @@ fn take_out(value: &mut Value, steps: &[&str]) {
             fields.remove(*last);
         }
         (Value::Object(fields), ["*", rest @ ..]) => {
-            fields.values_mut().for_each(|one| take_out(one, rest));
+            for one in fields.values_mut() {
+                take_out(one, rest);
+            }
         }
         (Value::Array(items), ["*", rest @ ..]) => {
-            items.iter_mut().for_each(|one| take_out(one, rest));
+            for one in items {
+                take_out(one, rest);
+            }
         }
         (Value::Object(fields), [step, rest @ ..]) => {
             if let Some(one) = fields.get_mut(*step) {
@@ -266,7 +270,10 @@ async fn same_answers(
             differing.push(format!("{path} at {differs:?}"));
         }
     }
-    assert!(differing.is_empty(), "{when}: other reports: {differing:#?}");
+    assert!(
+        differing.is_empty(),
+        "{when}: other reports: {differing:#?}"
+    );
 }
 
 /// Every transaction as the API gives it, without ids, when it was written and what it is

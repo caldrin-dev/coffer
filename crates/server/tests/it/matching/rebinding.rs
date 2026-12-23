@@ -23,6 +23,7 @@ use super::{
 };
 
 mod any_order;
+mod batches;
 mod new_account_id;
 mod speed;
 mod told_apart;
@@ -97,6 +98,16 @@ impl Fed {
         let mut all = self.of(&self.wrong).await;
         all.extend(self.of(&self.right).await);
         all
+    }
+
+    /// Writes notes on every transaction of `wrong`, each saying its amount.
+    async fn note_all(&self) {
+        let store = &self.world.server.store;
+        let noted = "UPDATE transactions SET notes = 'mine ' || amount_minor WHERE account_id = ?";
+        store
+            .execute_unchecked_for_tests(noted, &self.wrong.id.to_string())
+            .await
+            .unwrap();
     }
 
     async fn id_of(&self, record: &str) -> TransactionId {
