@@ -2,9 +2,9 @@
 
 coffer is configured only through environment variables. Invalid values are
 rejected at startup with an error that names the variable and never echoes
-its value. The `serve`, `bootstrap-link`, `recover-admin` and `backup`
-commands read the same configuration; `healthcheck` reads only
-`COFFER_LISTEN`. When Plaid is configured, that includes reading the Plaid
+its value. The `serve`, `bootstrap-link`, `recover-admin`, `backup`,
+`rebuild-net-worth` and `replace-server-key` commands read the same
+configuration; `healthcheck` reads only `COFFER_LISTEN`. When Plaid is configured, that includes reading the Plaid
 secret file, so each of those commands needs it present and readable with the
 right mode, even `backup` and `recover-admin`. `healthcheck` and `openapi` do
 not read it. The container image and how to run it are described in
@@ -352,7 +352,10 @@ Put back the `secret.key` that was in use when the database was last served, wit
 `COFFER_SECRET_KEY_FILE`. If another key file is there, move it aside and keep it: it may belong
 to a newer copy of the database. A database last served by 0.4.0 or before has no record of its key: the
 first start records the one it finds, unless the database holds provider credentials and that key
-opens none of them, which is refused as a wrong key.
+opens none of them, which is refused as a wrong key. With agent tokens, sessions or links but no
+provider credentials, nothing tells one key from another: that database takes whichever valid key
+it finds at its first start, and what another key made stops working. So check the file before the
+first start after updating from such a version.
 
 If the key is lost for good, stop coffer and run `coffer replace-server-key`, with the same
 `COFFER_SECRET_KEY_FILE` as `serve`. It says which key file it looked at, whether it would make a
