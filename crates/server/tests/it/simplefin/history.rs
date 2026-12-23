@@ -567,11 +567,13 @@ async fn the_upgrade_asks_for_everything_and_changes_nothing() {
 }
 
 /// The whole window asked for after the upgrade brings back a purchase someone had entered by
-/// hand, two days before the bank's date, in an account linked since. An entry is never merged
-/// with an imported purchase (spec §8.4): the two of before stay the only ones, as they were.
+/// hand, two days before the bank's date, in an account linked since. The pair is asked about
+/// once, when it is linked (spec §8.4, M9), and the two of before stay the only ones, as they
+/// were. Merged before the upgrade, they stay one.
 #[tokio::test]
 async fn the_upgrade_adds_nothing_beside_an_entry_and_its_imported_copy() {
-    for replaced in [false, true] {
+    for (merged, replaced) in [(false, false), (false, true), (true, false), (true, true)] {
+        let case = format!("merged: {merged}, replaced: {replaced}");
         let mut home = Household::new().await;
         home.opens(CHECKING);
         home.learns(CHECKING, vec![home.purchase(60, "INN", "-20.00")]);
@@ -580,25 +582,31 @@ async fn the_upgrade_adds_nothing_beside_an_entry_and_its_imported_copy() {
         let held = home.world.provider_account(CHECKING).await.id;
         let sync = &home.world.server.sync;
         sync.bind(&home.world.alice, held, checking).await.unwrap();
-        let copy = home.bought_at(checking, "INN").await.id;
-        let ledger = home.world.server.app_state().ledger;
-        let merge = ledger.merge(&home.world.alice, entry, copy, true).await;
-        assert!(merge.is_err(), "replaced: {replaced}");
+        let copy = home.bought_at(checking, "INN").await;
+        assert!(copy.duplicate_candidates == [entry], "{case}: asked about");
+        if merged {
+            let ledger = home.world.server.app_state().ledger;
+            let merge = ledger.merge(&home.world.alice, entry, copy.id, false);
+            merge.await.unwrap();
+        }
         if replaced {
             home.reconnects_as_new(checking).await;
         }
         home.live_with(CHECKING, 3).await;
         let before = home.kept(checking).await;
-        assert_eq!(before.len(), 2, "before, replaced: {replaced}");
+        let (stand, questions) = if merged { (1, 0) } else { (2, 1) };
+        assert_eq!(before.len(), stand, "{case}: before");
+        let asked = before.iter().map(|one| one.duplicate_candidates.len());
+        assert_eq!(asked.sum::<usize>(), questions, "{case}: before");
 
         home.upgrades().await;
         home.day_passes();
         home.learns(CHECKING, Vec::new());
         assert_eq!(home.sync().await, SyncRunStatus::Succeeded);
 
-        assert!(home.asked().0 > 80, "replaced: {replaced}");
+        assert!(home.asked().0 > 80, "{case}");
         let after = home.kept(checking).await;
-        assert!(after == before, "one changed, replaced: {replaced}");
+        assert!(after == before, "{case}: one changed");
     }
 }
 
