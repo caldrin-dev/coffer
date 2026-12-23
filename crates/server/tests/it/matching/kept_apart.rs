@@ -643,7 +643,8 @@ async fn an_answer_about_a_side_without_records_ends_when_one_joins_it() {
     shared.take_back(1, "b").await;
     shared.tell(0, vec![fare("a", 5, false)]).await;
     assert_eq!(shared.dismiss_all().await, 1);
-    assert!(shared.told_apart_from("a").await == BTreeSet::from([kept]));
+    let told = shared.told_apart_from("a").await == BTreeSet::from([kept]);
+    assert!(told, "the answer stands while no record has joined");
 
     shared.tell(1, vec![listed("b-again")]).await;
     let all = transactions(&shared.world, shared.account).await;
