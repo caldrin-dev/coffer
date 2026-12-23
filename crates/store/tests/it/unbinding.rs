@@ -33,6 +33,36 @@ async fn what_waits_for_a_record_is_found_without_reading_every_record() {
     }
 }
 
+/// Each hold a fetch leaves out while unbound asks what else was in the transaction it left,
+/// under the write lock: only the records of that transaction are read.
+#[tokio::test]
+async fn what_left_with_a_record_is_found_through_the_transaction_it_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("coffer.db")).await.unwrap();
+
+    let steps = store.explain_left_with_for_tests().await.unwrap();
+
+    // `s` is what the queries call the other records, once in the first and twice in the second.
+    let others: Vec<&String> = steps
+        .iter()
+        .filter(|step| step.split(' ').nth(1) == Some("s"))
+        .collect();
+    assert_eq!(others.len(), 3, "{steps:?}");
+    for step in others {
+        let by_transaction = step.starts_with("SEARCH")
+            && (step.contains("INDEX transaction_sources_left_transaction_id (")
+                || step.contains("INDEX transaction_sources_transaction_id ("));
+        assert!(
+            by_transaction,
+            "read otherwise than by transaction: {steps:?}"
+        );
+    }
+    assert!(
+        !steps.iter().any(|step| step.starts_with("SCAN own")),
+        "every record is read: {steps:?}"
+    );
+}
+
 /// A record's amount was converted in the currency of the account it feeds, whatever the
 /// provider says of its own account since. One that feeds none has only what that says.
 #[tokio::test]
