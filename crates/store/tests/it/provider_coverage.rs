@@ -1,10 +1,5 @@
 //! Up to when a provider account's history is complete: what migration 0042 starts from.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "integration test: helpers outside #[test] functions panic to fail the test"
-)]
-
 use coffer_domain::ids::{ConnectionId, MemberId, ProviderAccountId};
 use coffer_store::Store;
 use jiff::Timestamp;
