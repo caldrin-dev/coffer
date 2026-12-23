@@ -197,6 +197,15 @@ schedule again (`PATCH`) with `completed: true`:
 {"schedule": {"type": "goal", "start_on": "2026-09-01", "due_on": "2027-03-01", "completed": true}}
 ```
 
+**The next round is a new goal.** For a goal that comes back, such as a yearly trip, create another
+one with its own dates and amount, and complete the old one after its last payment. A goal that is
+completed with spending or a cover's draw counted on it, or spent up to its amount (the lower of the
+old and the new one when a patch changes it), can't get a later `start_on` or `due_on`: a 409
+`conflict`, reopened with `completed: false` or not. What the last round spent would count on the
+next one, which would read as funded. Earlier dates, a name and an amount can still change. Coffer
+can't tell a next round from a postponed goal in two cases, so don't move the dates in them either:
+a goal whose last payment isn't posted yet, and one spent only in part of which only `due_on` moves.
+
 Income is an `inflow` item with an `income` category, for example a salary:
 
 ```json

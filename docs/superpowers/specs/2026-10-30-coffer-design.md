@@ -1132,6 +1132,16 @@ missing one even on that transaction; a patch sending a split of the same amount
 with no goal keeps the link, since a token can't be asked to send what it isn't
 shown.
 
+**R8a. A spent goal isn't used again.** What is linked to a goal counts whatever its dates, so a
+goal spent and then moved to its next round would read as funded, and free money too high. The
+next round is a new goal, with its own dates, amount and links. A goal completed with spending or a
+cover's draw counted on it, or whose spending reaches its amount, the lower of the old and the new
+when a patch changes it, gets no later start and no later due date (409), whatever else the patch
+changes, reopening it included. Only its own currency counts (R8), and a purchase its account's
+balance doesn't show yet does not. Earlier dates, its name and its amount change as before. Two cases can't be
+told from a postponed goal and are accepted: a goal moved while unspent whose old payment posts
+after the new start, and one spent in part of which only the due date moves.
+
 **R9. Bills and budgets.** A recurring outflow has a `spending` of `bill` or
 `budget`, which replaces §6.8's reduction of every recurring item. Only a budget is
 reduced by this month's spending, and it counts its whole calendar month, as a household

@@ -177,6 +177,8 @@ async fn the_plan_tools_say_when_a_change_counts_and_that_settling_moves_no_mone
              month on; changing `amount`, its currency included, removes those from next month \
              on, so a bill paid this month stays paid.",
             "`schedule` has no `effective_from` and applies at once",
+            "A goal already spent can't get a later start or due date: make a new goal for its \
+             next round",
         ],
     );
     says("settle_plan_item", &["one month", "moves no money"]);
@@ -184,6 +186,30 @@ async fn the_plan_tools_say_when_a_change_counts_and_that_settling_moves_no_mone
         "create_plan_item",
         &["retry with the same `idempotency_key`"],
     );
+}
+
+#[tokio::test]
+async fn a_spent_goal_moved_later_is_refused_with_what_to_do_instead() {
+    let world = crate::forecast::world().await;
+    let checking = world
+        .account_with("Checking", "checking", "USD", json!({}))
+        .await;
+    world.balance(checking, "2026-11-01", 1_000_000).await;
+    let travel = world.expense("Travel").await;
+    let schedule = json!({"type": "goal", "start_on": "2026-01-01", "due_on": "2026-12-01"});
+    let goal = crate::forecast::outflow("Trip", 120_000, travel, &schedule);
+    let goal = world.item(&goal).await;
+    world
+        .spend_linked(checking, "2026-10-20", 120_000, travel, &goal)
+        .await;
+
+    let later = json!({"type": "goal", "start_on": "2026-12-01", "due_on": "2027-12-01"});
+    let moved = json!({"item_id": goal, "schedule": later});
+    let refusal = problem(tool(&world.server, &world.admin, "update_plan_item", moved).await);
+
+    assert_eq!(refusal["code"], "conflict");
+    let detail = refusal["detail"].as_str().unwrap();
+    assert!(detail.contains("Make a new goal for the next round"));
 }
 
 /// A new amount from next month leaves this month's plan and its mark, and ends the later one.

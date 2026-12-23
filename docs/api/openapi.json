@@ -5278,7 +5278,7 @@
             }
           },
           "409": {
-            "description": "A new currency on a goal with linked splits, or an item settled for this month becoming a budget or income in it.",
+            "description": "A new currency on a goal with linked splits, a later start or due date on a goal already spent (completed with anything counted on it, or spent up to its amount), or an item settled for this month becoming a budget or income in it.",
             "content": {
               "application/problem+json": {
                 "schema": {

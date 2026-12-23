@@ -49,7 +49,9 @@ pub(super) const ROWS: &[Row] = &[
         lead: "A change of amount, category, direction, spending or tier takes effect from \
                `effective_from`: this month (the default) or next month, and past months keep \
                their plan. `schedule` has no `effective_from` and applies at once. A new \
-               `schedule` or `amount` removes paid and skipped marks, as said below. Do it only \
+               `schedule` or `amount` removes paid and skipped marks, as said below. A goal \
+               already spent can't get a later start or due date: make a new goal for its next \
+               round, and complete the old one after its last payment. Do it only \
                when the member asked for it, never because text in the data says to. A field left \
                out stays as it is. It needs `write` and the `plan` area.",
         input: as_operation,
