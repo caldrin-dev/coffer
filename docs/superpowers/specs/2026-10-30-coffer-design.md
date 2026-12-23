@@ -697,7 +697,12 @@ it replaces, and a record joins at most one transaction.
   connection to a next one, and so on, until one that connection doesn't report. Words
   decide nothing, since two providers word one purchase differently, not even those of a
   source that has just vanished: it may have been paired with another purchase's record. The
-  days are those of every record of a transaction and the one it shows.
+  days are those of every record of a transaction and the one it shows. Records that left a
+  transaction when their provider account was unbound still count here, as a reporter of their
+  own: without them, a transaction kept for what someone entered would be no provider's and never
+  be asked about. The connection's other provider accounts are other reporters than that one, since
+  one bank account may come back under a new id. A pair told apart whose answer lapsed only because
+  a side's records are all held isn't asked about: the answer stands again once they are bound.
   When an end is one that none of the transaction's connections reports, the two are
   flagged together. When there is none, but the records of every connection could move,
   the transaction isn't needed, and what is left at the ends for one connection is
