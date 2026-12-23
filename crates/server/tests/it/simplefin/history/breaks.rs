@@ -268,6 +268,22 @@ async fn a_repeated_answer_is_never_the_bank_speaking() {
     }
 }
 
+/// The newest transaction coffer did not know says since when the bank spoke, whatever older
+/// one an answer lists after it.
+#[tokio::test]
+async fn an_older_record_listed_after_a_new_one_does_not_unsay_it() {
+    let (home, card, _) = Household::two_banks().await;
+    home.learns(CARD, vec![home.hold("HOTEL")]);
+    home.sync().await;
+    home.day_passes();
+    let newer = home.purchase(0, "NEWER", "-10.00");
+    let older = home.purchase(5, "OLDER", "-20.00");
+    home.change(CARD, |account| account.purchases = vec![newer, older]);
+    home.sync().await;
+
+    assert_eq!(home.shops(card).await, ["NEWER", "OLDER"]);
+}
+
 /// An answer no newer than the day before a hold was last listed keeps the hold, but the
 /// charge it brings still posts it, with what a person did to it. Another hold, which it says
 /// nothing of, is named as what a charge in other words may be, until the bank speaks again.
