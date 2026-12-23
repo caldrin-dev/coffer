@@ -28,6 +28,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use super::{audit, requester};
+use crate::canonical::by_hand::return_to_person;
 use crate::canonical::{apply_imported_fields, drop_candidate};
 use crate::sync::SyncError;
 use crate::sync::apply::{handed_over, look_again_without};
@@ -55,7 +56,8 @@ pub struct UnbindView {
     #[schema(required)]
     pub oldest_deleted_on: Option<Date>,
     /// Transactions kept in the account and flagged `source_removed`: a person did something
-    /// with them, or they held several of its records.
+    /// with them, or they held several of its records. One entered by hand goes back to what
+    /// was entered instead, without the flag.
     pub transactions_kept: u32,
     /// Transactions another provider reports too, which stay with that one.
     pub transactions_left_to_another: u32,
@@ -130,10 +132,7 @@ impl Plan {
             let (own, others) = (own.len(), others.len());
             if others > 0 {
                 plan.left_to_another.push(transaction);
-            } else if own == 1
-                && transaction.user_state().is_empty()
-                && !needed.contains(&transaction.id)
-            {
+            } else if own == 1 && !transaction.is_someones() && !needed.contains(&transaction.id) {
                 plan.deleted.push(transaction);
             } else {
                 plan.kept.push(transaction);
@@ -270,7 +269,28 @@ async fn carry_out(
     tx.unbind_provider_account(plan.fed.id).await?;
     tx.take_back_balances(plan.fed.id, plan.account).await?;
     let mut looked_at = delete_untouched(tx, now, actor, &plan).await?;
+    let (member, agent) = requester(actor);
+    let by = Attribution {
+        member: Some(member),
+        agent,
+        system: None,
+        rule: None,
+        at: now,
+    };
     for kept in &plan.kept {
+        if kept.entered_by_hand {
+            // It is the person's again, as they entered it: no bank took it back.
+            let told = plan.told.iter();
+            let told = told.filter(|side| side.stands && side.transaction == kept.id);
+            let apart: Vec<TransactionId> = told.map(|side| side.from).collect();
+            let changes = plan.without_records(kept);
+            let changes = return_to_person(tx, kept, &apart, changes, &by).await?;
+            let entity = ("transaction", kept.id.to_string());
+            let action = "transaction.returned_to_person";
+            audit(tx, now, actor, action, entity, changes).await?;
+            looked_at.push(kept.id);
+            continue;
+        }
         tx.set_flag(kept.id, TransactionFlag::SourceRemoved, true)
             .await?;
         let changes = plan
@@ -313,7 +333,7 @@ async fn carry_out(
 }
 
 /// Deletes what `plan` says to, and forgets each question that was about one of them.
-/// Returns the transactions that asked.
+/// Returns the transactions of the other side of each.
 async fn delete_untouched(
     tx: &mut StoreTx,
     now: Timestamp,
@@ -336,7 +356,12 @@ async fn delete_untouched(
     for (transaction, candidate) in &asking {
         drop_candidate(tx, now, &actor.into(), *transaction, *candidate).await?;
     }
-    Ok(asking.into_iter().map(|(asked, _)| asked).collect())
+    let listed = plan
+        .deleted
+        .iter()
+        .flat_map(|one| &one.duplicate_candidates);
+    let asking = asking.into_iter().map(|(asked, _)| asked);
+    Ok(asking.chain(listed.copied()).collect())
 }
 
 /// Hands each transaction another provider reports too to that one: it shows what the next

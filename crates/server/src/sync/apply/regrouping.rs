@@ -207,6 +207,15 @@ impl Apply<'_> {
         let answers = self.answers(account).await?;
         self.touched.extend(&answers.ended);
         let touched: Vec<_> = std::mem::take(&mut self.touched).into_iter().collect();
+        // Whoever reports the account, a person may have entered its purchases too.
+        let new = changed.iter().map(|one| one.transaction);
+        let looked_at: Vec<_> = new.chain(touched.iter().copied()).collect();
+        let gone = [&self.vanished, self.vanishing];
+        let by = super::sync_actor();
+        self.report.possible_duplicates += crate::canonical::by_hand::ask_about_entered(
+            self.tx, self.now, &by, account.id, &looked_at, &gone,
+        )
+        .await?;
         let now = self.tx.transactions_by_id(&touched).await?;
         // One side of an answer that ended may be gone.
         for current in touched.iter().filter_map(|one| now.get(one)) {

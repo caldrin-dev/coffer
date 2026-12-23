@@ -7,6 +7,7 @@ use coffer_domain::accounts::ConnectionLabel;
 use coffer_domain::ids::{ConnectionId, TransactionId};
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::TransactionFlag;
+use coffer_server::ledger::transactions::NewManualTransactionInput;
 use coffer_server::sync::apply::{
     AccountBatch, Coverage, NormalizedTransaction, apply_account_batch,
 };
@@ -14,7 +15,9 @@ use coffer_store::{AccountRecord, NewConnection, ProviderAccountRecord, Provider
 use jiff::civil::date;
 use serde_json::json;
 
-use super::{World, account, assert_redirect, assert_refused, detail, member, signed_in, world};
+use super::{
+    LIST, World, account, assert_redirect, assert_refused, detail, member, signed_in, world,
+};
 
 /// A connection whose provider account feeds "Checking".
 struct Feed {
@@ -81,6 +84,20 @@ fn record(id: &str, day: i8, pending: bool) -> NormalizedTransaction {
 }
 
 async fn apply(world: &World, feed: &Feed, transactions: Vec<NormalizedTransaction>) {
+    report(world, feed, transactions, Vec::new()).await;
+}
+
+/// The bank takes back the record `id`.
+async fn take_back(world: &World, feed: &Feed, id: &str) {
+    report(world, feed, Vec::new(), vec![id.into()]).await;
+}
+
+async fn report(
+    world: &World,
+    feed: &Feed,
+    transactions: Vec<NormalizedTransaction>,
+    removed: Vec<String>,
+) {
     let now = world.server.clock.now();
     let mut tx = world.server.store.begin().await.unwrap();
     apply_account_batch(
@@ -91,7 +108,7 @@ async fn apply(world: &World, feed: &Feed, transactions: Vec<NormalizedTransacti
             provider_account: feed.provider_account.clone(),
             account: Some(feed.account.clone()),
             transactions,
-            removed: Vec::new(),
+            removed,
             coverage: Coverage::Delta,
             unusable: Vec::new(),
         },
@@ -200,6 +217,150 @@ async fn a_possible_duplicate_is_merged_and_its_record_moved_back_out() {
     );
 }
 
+/// One entered by hand is the one kept: deleting it is refused in words that say what works,
+/// box ticked or not, and doing that works.
+#[tokio::test]
+async fn deleting_the_one_entered_by_hand_says_to_keep_it() {
+    let mut world = world().await;
+    let feed = feed(&world).await;
+    // Nothing is entered by hand in a linked account.
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.end_binding(feed.provider_account.id).await.unwrap();
+    tx.commit().await.unwrap();
+    let input = NewManualTransactionInput {
+        account: feed.account.id,
+        posted_on: date(2026, 10, 10),
+        minor_units: -1_250,
+        description: "Lunch".into(),
+        payee: None,
+        memo: None,
+        notes: None,
+    };
+    let entered = world
+        .server
+        .ledger
+        .create_manual_transaction(&world.alice, input, None);
+    let entered = entered.await.unwrap().id;
+    apply(&world, &feed, vec![record("posted-1", 11, false)]).await;
+    let listed = world
+        .api(
+            "/api/v1/transactions?flag=possible_duplicate",
+            StatusCode::OK,
+        )
+        .await;
+    let imported: TransactionId = serde_json::from_value(listed["items"][0]["id"].clone()).unwrap();
+    let noted = [("payee", ""), ("notes", "Mine too"), ("assignee", "")];
+    world
+        .post(&format!("{}/details", detail(imported)), &noted)
+        .await;
+
+    let theirs = entered.to_string();
+    let path = format!("{}/merge", detail(imported));
+    for form in [
+        vec![("duplicate", theirs.as_str())],
+        vec![("duplicate", theirs.as_str()), ("discard", "yes")],
+    ] {
+        let reply = world.post(&path, &form).await;
+        assert_refused(
+            &reply,
+            StatusCode::CONFLICT,
+            "keep the one entered by hand and tick the box",
+            "discard_duplicate_state",
+        );
+    }
+
+    let other = imported.to_string();
+    let form = [("duplicate", other.as_str()), ("discard", "yes")];
+    let reply = world
+        .post(&format!("{}/merge", detail(entered)), &form)
+        .await;
+    assert_redirect(&reply, &detail(entered));
+}
+
+/// A purchase entered by hand, merged with the pending record `pending-1` of the bank's.
+async fn merged_entry(world: &mut World) -> (Feed, TransactionId) {
+    let feed = feed(world).await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.end_binding(feed.provider_account.id).await.unwrap();
+    tx.commit().await.unwrap();
+    let id = world
+        .manual_in(feed.account.id, -1_250, "Lunch", date(2026, 10, 10))
+        .await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.bind_provider_account(feed.provider_account.id, feed.account.id)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    apply(world, &feed, vec![record("pending-1", 11, true)]).await;
+    let listed = world
+        .api(
+            "/api/v1/transactions?flag=possible_duplicate",
+            StatusCode::OK,
+        )
+        .await;
+    let imported = listed["items"][0]["id"].as_str().unwrap().to_owned();
+    let form = [("duplicate", imported.as_str())];
+    let reply = world.post(&format!("{}/merge", detail(id)), &form).await;
+    assert_redirect(&reply, &detail(id));
+    (feed, id)
+}
+
+/// Another typed once the account is no longer linked holds nothing but that: merging it away
+/// is refused in those words.
+#[tokio::test]
+async fn deleting_a_bare_entry_in_a_merge_is_refused_as_that() {
+    let mut world = world().await;
+    let (feed, id) = merged_entry(&mut world).await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.end_binding(feed.provider_account.id).await.unwrap();
+    tx.commit().await.unwrap();
+    let input = NewManualTransactionInput {
+        account: feed.account.id,
+        posted_on: date(2026, 10, 10),
+        minor_units: -1_250,
+        description: "Lunch".into(),
+        payee: None,
+        memo: None,
+        notes: None,
+    };
+    let ledger = &world.server.ledger;
+    let bare = ledger.create_manual_transaction(&world.alice, input, None);
+    let bare = bare.await.unwrap().id.to_string();
+
+    let form = [("duplicate", bare.as_str())];
+    let reply = world.post(&format!("{}/merge", detail(id)), &form).await;
+
+    assert_refused(
+        &reply,
+        StatusCode::CONFLICT,
+        "was entered by hand too",
+        "discard_duplicate_state",
+    );
+}
+
+/// The page offers to delete one entered by hand again once the bank has taken back the only
+/// record it held, and not while it holds it.
+#[tokio::test]
+async fn one_entered_whose_record_the_bank_withdrew_is_deleted_from_its_page() {
+    let mut world = world().await;
+    let (feed, id) = merged_entry(&mut world).await;
+    let page = world.page(&detail(id)).await;
+    assert!(
+        !page.body.contains("Delete this transaction"),
+        "it holds it"
+    );
+
+    take_back(&world, &feed, "pending-1").await;
+
+    let page = world.page(&detail(id)).await;
+    assert!(page.body.contains("Delete this transaction"));
+    let reply = world.post(&format!("{}/delete", detail(id)), &[]).await;
+    assert_redirect(&reply, LIST);
+    world
+        .api(&format!("/api/v1/transactions/{id}"), StatusCode::NOT_FOUND)
+        .await;
+}
+
 #[tokio::test]
 async fn merging_one_that_holds_something_needs_the_box_ticked() {
     let mut world = world().await;
@@ -265,9 +426,12 @@ async fn keeping_that_one_merges_this_one_into_it() {
 async fn saying_it_isnt_a_duplicate_clears_the_mark() {
     let mut world = world().await;
     let (pending, posted) = flagged_pair(&mut world).await;
-    let reply = world
-        .post(&format!("{}/dismiss-duplicate", detail(posted)), &[])
-        .await;
+    let shown = pending.to_string();
+    let page = world.page(&detail(posted)).await;
+    let field = format!("name=\"candidates\" value=\"{shown}\"");
+    assert!(page.body.contains(&field), "the form names those it shows");
+    let path = format!("{}/dismiss-duplicate", detail(posted));
+    let reply = world.post(&path, &[("candidates", &shown)]).await;
     assert_redirect(&reply, &detail(posted));
     let read = world.read(posted).await;
     assert_eq!(read["flags"], json!([]));
@@ -281,6 +445,62 @@ async fn saying_it_isnt_a_duplicate_clears_the_mark() {
             .await
             .body
             .contains("id=\"duplicates\"")
+    );
+}
+
+/// The button pressed twice, or on a page read before the question changed: the next question,
+/// which the page didn't show, stays open.
+#[tokio::test]
+async fn pressing_it_isnt_a_duplicate_again_answers_no_other_question() {
+    let mut world = world().await;
+    let feed = feed(&world).await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.end_binding(feed.provider_account.id).await.unwrap();
+    tx.commit().await.unwrap();
+    let mut entered = Vec::new();
+    for day in [9, 12, 14] {
+        let day = date(2026, 10, day);
+        entered.push(world.manual_in(feed.account.id, -1_250, "Lunch", day).await);
+    }
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.bind_provider_account(feed.provider_account.id, feed.account.id)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    apply(&world, &feed, vec![record("posted-1", 10, false)]).await;
+    let uri = "/api/v1/transactions?flag=possible_duplicate";
+    let listed = world.api(uri, StatusCode::OK).await;
+    let reported = listed["items"][0]["id"].as_str().unwrap();
+    let reported: TransactionId = reported.parse().unwrap();
+    let path = format!("{}/dismiss-duplicate", detail(reported));
+    let shown = entered[0].to_string();
+
+    for press in ["first", "second"] {
+        let reply = world.post(&path, &[("candidates", &shown)]).await;
+        assert_redirect(&reply, &detail(reported));
+        let asked = &world.read(reported).await["duplicate_candidates"];
+        assert!(*asked == json!([entered[1]]), "{press} press");
+    }
+
+    let ledger = &world.server.ledger;
+    let gone = ledger.delete_transaction(&world.alice, entered[1]);
+    gone.await.unwrap();
+    let shown = entered[1].to_string();
+    let reply = world.post(&path, &[("candidates", &shown)]).await;
+    assert_refused(
+        &reply,
+        StatusCode::CONFLICT,
+        "look at the question again",
+        &shown,
+    );
+    let asked = &world.read(reported).await["duplicate_candidates"];
+    assert!(*asked == json!([entered[2]]), "a stale page");
+    let reply = world.post(&path, &[("candidates", "xyzzy")]).await;
+    assert_refused(
+        &reply,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the form could not be read",
+        "xyzzy",
     );
 }
 
@@ -390,7 +610,10 @@ async fn the_duplicate_forms_need_the_sessions_token_and_refuse_unknown_fields()
             vec![("duplicate", pending.as_str())],
         ),
         (format!("{base}/unmerge"), vec![("source", source.as_str())]),
-        (format!("{base}/dismiss-duplicate"), vec![]),
+        (
+            format!("{base}/dismiss-duplicate"),
+            vec![("candidates", pending.as_str())],
+        ),
     ];
     for (path, fields) in &forms {
         let mut forged = vec![("csrf", "forged")];

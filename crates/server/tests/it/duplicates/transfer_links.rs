@@ -19,7 +19,7 @@ use super::{
 const LINKS: &str = "/api/v1/transfer-links";
 
 /// A manual deposit in an account of its own, for the other side of a link.
-async fn the_other_side(world: &World, minor_units: i64) -> TransactionId {
+pub(super) async fn the_other_side(world: &World, minor_units: i64) -> TransactionId {
     let savings = account(world, "Savings").await;
     let (status, body) = send(
         world,
@@ -38,7 +38,7 @@ async fn the_other_side(world: &World, minor_units: i64) -> TransactionId {
     serde_json::from_value(body["id"].clone()).unwrap()
 }
 
-async fn linked(world: &World, outflow: TransactionId, inflow: TransactionId) -> Value {
+pub(super) async fn linked(world: &World, outflow: TransactionId, inflow: TransactionId) -> Value {
     let (status, body) = send(
         world,
         &world.write,

@@ -3,11 +3,12 @@
 
 use super::exactly_once::{flagged, holding, note, records};
 use super::{
-    Link, World, account, actions_for, advance, apply, bound_link, categorize, category,
-    only_transaction, record, transaction_audit, transactions, unbound_link, window, world,
+    Link, World, account, actions_for, advance, apply, bind, bound_link, categorize, category,
+    enter, only_transaction, record, transaction_audit, transactions, unbound_link, window, world,
 };
 use coffer_domain::transactions::TransactionFlag;
 use coffer_server::sync::apply::{Coverage, SYNC_REASON};
+use coffer_store::TransactionRecord;
 
 async fn remove(world: &World, link: &Link) {
     advance(world);
@@ -142,6 +143,113 @@ async fn an_answer_about_a_removed_connection_s_hold_ends_with_it() {
         asks(shared.id, alone) || asks(alone, shared.id),
         "a silent second transaction"
     );
+}
+
+/// A purchase entered by hand was asked about with a hold, the nearest. The hold goes with its
+/// connection, so the entered one is asked about with the next nearest, whichever listed the
+/// other.
+#[tokio::test]
+async fn a_removed_connection_s_hold_leaves_its_question_to_the_next_purchase() {
+    for entered_first in [true, false] {
+        let case = format!("entered first: {entered_first}");
+        let world = world().await;
+        let checking = account(&world).await;
+        let listed = vec![
+            record("hold", 5, -290, "ACME STORE", true),
+            record("next", 8, -290, "HARBOR TABLE", false),
+        ];
+        let (link, entered) = if entered_first {
+            let entered = enter(&world, &checking, 5, -290).await;
+            let link = bound_link(&world, &checking).await;
+            apply(&world, &link, listed, &[], window()).await;
+            (link, entered)
+        } else {
+            let mut link = bound_link(&world, &checking).await;
+            apply(&world, &link, listed, &[], window()).await;
+            let mut tx = world.server.store.begin().await.unwrap();
+            tx.end_binding(link.provider_account.id).await.unwrap();
+            tx.commit().await.unwrap();
+            let entered = enter(&world, &checking, 5, -290).await;
+            bind(&world, &mut link, &checking).await;
+            (link, entered)
+        };
+        let all = transactions(&world, checking.id).await;
+        assert_eq!(all.len(), 3, "{case}");
+        let [held, next] = ["hold", "next"].map(|id| holding(&all, id).id);
+        // The later of the two asks.
+        let asks = |all: &[TransactionRecord], reported| {
+            let (one, other) = if entered_first {
+                (reported, entered)
+            } else {
+                (entered, reported)
+            };
+            all.iter()
+                .any(|row| row.id == one && row.duplicate_candidates == [other])
+        };
+        assert!(asks(&all, held), "not the nearest, {case}");
+        assert!(!asks(&all, next), "two questions about one, {case}");
+
+        remove(&world, &link).await;
+
+        let left = transactions(&world, checking.id).await;
+        assert_eq!(left.len(), 2, "the hold stays, {case}");
+        assert!(asks(&left, next), "nobody is asked, {case}");
+    }
+}
+
+/// A hold was told apart from a purchase entered by hand, then held as its account was unbound.
+/// The answer ends with it, so the two are asked about in the removal.
+#[tokio::test]
+async fn an_answer_that_waits_for_a_removed_connection_s_hold_ends_with_it() {
+    let world = world().await;
+    let checking = account(&world).await;
+    let entered = enter(&world, &checking, 5, -290).await;
+    let link = bound_link(&world, &checking).await;
+    let hold = record("hold", 6, -290, "ACME STORE", true);
+    apply(&world, &link, vec![hold], &[], window()).await;
+    let imported = holding(&transactions(&world, checking.id).await, "hold").id;
+    let answered = world
+        .ledger
+        .dismiss_duplicate(&world.alice, imported, &[entered])
+        .await;
+    answered.unwrap();
+    let own = link.provider_account.id;
+    let syncs = &world.server.sync;
+    syncs.unbind(&world.alice, own, checking.id).await.unwrap();
+    let all = transactions(&world, checking.id).await;
+    assert!(!all.iter().any(flagged), "while it waits");
+
+    remove(&world, &link).await;
+
+    let left = transactions(&world, checking.id).await;
+    let kept = left.iter().find(|one| one.id == imported).unwrap();
+    assert!(kept.duplicate_candidates == [entered], "nobody is asked");
+}
+
+/// A person merged a hold into the purchase they had entered: that is theirs, and stays
+/// without the hold's record when the connection is removed.
+#[tokio::test]
+async fn a_purchase_entered_by_hand_outlives_a_removed_connection_s_hold() {
+    let world = world().await;
+    let checking = account(&world).await;
+    let entered = enter(&world, &checking, 5, -290).await;
+    let link = bound_link(&world, &checking).await;
+    let hold = record("hold", 6, -290, "ACME STORE", true);
+    apply(&world, &link, vec![hold], &[], window()).await;
+    let all = transactions(&world, checking.id).await;
+    let hold = holding(&all, "hold").id;
+    let merged = world.ledger.merge(&world.alice, entered, hold, false).await;
+    assert!(merged.unwrap().id == entered, "the bank's side is kept");
+
+    remove(&world, &link).await;
+
+    let left = only_transaction(&world, checking.id).await;
+    assert!(left.id == entered, "another transaction");
+    assert!(left.entered_by_hand, "no longer theirs");
+    assert_eq!(left.flags, [TransactionFlag::SourceRemoved]);
+    assert!(left.sources.is_empty(), "the hold's record stays");
+    let deleted = world.ledger.delete_transaction(&world.alice, entered).await;
+    assert!(deleted.is_ok(), "the person can't delete it");
 }
 
 /// One provider holds a purchase, another posts it, and the first is removed. When the second

@@ -353,7 +353,8 @@ uncategorized; `goal` is the id of the goal the split counts towards, or
 `null`, as it also is for a goal the token can't see). `reviewed_by`, `categorized_by` and `assigned_by` say who reviewed, who
 last changed the splits and who last set or cleared the assignee (`{member, agent, system, rule, at}`,
 with `rule` the [rule](#rules) that chose the value, if one did); `origin` is
-`manual` or `imported`.
+`manual` or `imported`. `entered_by_hand` is `true` for a manual one, and stays so once a bank's
+record is merged into it, when its `origin` becomes `imported`.
 
 An imported transaction lists the provider records it came from in
 `sources` (`[{id, connection, provider_account, pending, posted_on,
@@ -419,7 +420,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   transaction in an open account from `account`, `posted_on`, `minor_units`,
   `description` and optionally `payee`, `memo` and `notes`; it takes the
   account's currency. Answers 201; a closed account, or a linked one, is a
-  409 `conflict`.
+  409 `conflict`. It comes back flagged `possible_duplicate` when a bank had reported the
+  same amount within 4 days: ask the member.
   Accepts an `Idempotency-Key`.
 - `GET /api/v1/transactions/{transaction_id}` reads one transaction.
 - `PATCH /api/v1/transactions/{transaction_id}` (`write`) changes any of
@@ -437,7 +439,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   nothing and recategorizing keeps it; divided into other amounts it is gone,
   and the audit log says so. A patch that changes nothing records nothing.
 - `DELETE /api/v1/transactions/{transaction_id}` (`write`) deletes a manual
-  transaction (204); an imported one is a 409 `conflict`.
+  transaction (204), or one entered by hand whose bank records were all
+  withdrawn (`entered_by_hand` with empty `sources`); any other imported one is a
+  409 `conflict`, so one that still holds a record is un-merged first.
 - `POST /api/v1/transactions/batch` (`write`) applies
   `{"operations": [{"id": "<transaction id>", "patch": {...}}]}`: 1 to 200
   patches, each to a different transaction, in order and atomically. It
@@ -454,11 +458,24 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   transaction holding the notes, splits and review as the target; a
   duplicate with user state of its own, a transfer link included, is a 409
   `merge_conflict` unless `discard_duplicate_state` is `true`.
+  A purchase **entered by hand** that a bank reports too is flagged, one question for each, and both
+  count until it is answered: merge the two if they are one purchase, dismiss it if not. The one
+  entered by hand is kept whichever you name as the target, so read the `id` in the answer. It keeps the
+  member's work and follows the bank from then on. If the bank's one holds work too, only a merge into the
+  one entered by hand, with `discard_duplicate_state`, can discard it: the other way round is always a 409.
+  Un-merge the bank's record, or unbind the account, and it is as it was entered. If the bank takes the
+  record back instead, it stays as the bank last showed it, flagged `source_removed`, for the next record to
+  find. Those that already stood twice before coffer
+  asked are flagged at the next sync of their account, once.
 - `POST /api/v1/transactions/{transaction_id}/dismiss-duplicate`
   (`write`) clears `possible_duplicate` when the candidates are distinct
-  purchases. The answer is remembered: no sync asks about the pair again, unless a
+  purchases. The body names them, `{"candidates": ["<transaction id>", ...]}`: every one of the
+  `duplicate_candidates` you read, in any order. If they aren't the ones listed now, it is a 409
+  `conflict` and nothing changes: read the transaction again and look at that question. A retry of a
+  dismissal that went through is a 200 that changes nothing. The answer is remembered: no sync asks about the pair again, unless a
   provider takes back a record of one of the two or gives it a new id, which may ask once more. Another
-  transaction can still be flagged with either. You can still merge a dismissed pair.
+  transaction can still be flagged with either: if one was entered by hand, each is asked about at once with
+  the next nearest of the amount, so read `flags` and `duplicate_candidates` in the answer. You can still merge a dismissed pair.
   Dismissals from before coffer remembered them may be asked about once more.
 - `POST /api/v1/transactions/{transaction_id}/unmerge` (`write`) moves one
   source record back into a transaction of its own. No sync asks about the two
@@ -964,7 +981,9 @@ decides, since it rewrites the history of both accounts. It needs `write` and `e
 1. `GET /api/v1/provider-accounts/{provider_account_id}/unbind-preview` says what would happen and
    changes nothing. `transactions_deleted` leave the account, the oldest dated `oldest_deleted_on`,
    with the balances of `balance_days_taken_back` days. `transactions_kept` stay, flagged
-   `source_removed`: a person worked on them, merged them or told them apart from another.
+   `source_removed`: a person worked on them, merged them or told them apart from another. One a
+   member entered by hand before the bank's record was merged into it is counted there too, but goes
+   back to what they entered, as a `manual` one without that flag; bound again, it gets its record back.
    `transactions_left_to_another` stay too, since another provider reports them.
    `balance_days_unattributed` are balances from before coffer kept which provider account
    reported them: they stay, and only a person can correct them. `text` says it in words: show the
@@ -984,7 +1003,10 @@ decides, since it rewrites the history of both accounts. It needs `write` and `e
    with their notes, splits, review and links; `left_behind`, those that got no record back and are
    still in the account they were in, where a purchase may now show twice; and
    `records_other_currency`, records that stay held because they are in another currency. Tell the
-   member about the last two when they aren't 0. A transaction whose transfer is linked with one in
+   member about the last two when they aren't 0. `possible_duplicates` counts the transactions it
+   flagged, such as purchases a member entered by hand while the account wasn't linked and the bank
+   reports too: both of each pair count until it is answered, so list them with
+   `flag=possible_duplicate` and go through them with the member. A transaction whose transfer is linked with one in
    the right account can't move there: the bind is a 409 until a member unlinks them.
 
 Two accounts bound the wrong way round are **both unbound before either is bound**, whether or not
@@ -1148,7 +1170,7 @@ A typical pass over newly synced transactions with the owner:
    and `review: "reviewed"` as needed, and the batch applies atomically.
 3. For each flagged duplicate, compare it with its `duplicate_candidates`:
    merge the same purchase with `.../merge`, or dismiss distinct purchases
-   with `.../dismiss-duplicate`. A dismissal is remembered for the pair, so a
+   with `.../dismiss-duplicate`, naming the candidates you compared. A dismissal is remembered for the pair, so a
    flag that comes later is mostly a new question, about another transaction. The same pair
    can come back when a provider has since taken back a record of one of the two or given it a new id, when a
    deleted purchase is reported again, when a record was un-merged from one of them, or once

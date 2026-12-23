@@ -18,16 +18,25 @@ use crate::http::pages::layout::csrf_field;
 use crate::http::pages::{PageError, PageForm, PageSession};
 use crate::http::problem::{Problem, ProblemCode};
 use crate::ledger::LedgerError;
+use crate::ledger::duplicates::{MERGE_DROPS_ENTRY, MERGE_INTO_ENTERED};
 use crate::ledger::transactions::TransactionView;
 
 const MERGE_FINE: &str = "Merging moves the other's bank records into the one kept and deletes the \
     other. The one kept keeps its own category, parts, review, notes, assignee and payee, so keep \
-    the one that holds them.";
+    the one that holds them. One you entered by hand is always the one kept, and shows what the \
+    bank says from then on.";
 const DISCARD: &str = "If the one deleted holds any of those, or a transfer link, discard them.";
 /// The service's conflict when the box wasn't ticked, in the page's words: it names the API's
 /// field, which the page doesn't show.
 const MERGE_HOLDS: &str = "The one to delete holds a category, parts, a review, notes, an \
     assignee, a payee of its own or a transfer link. To merge anyway, tick the box to discard them.";
+/// The same when it was asked the wrong way round: ticking the box there wouldn't do.
+const MERGE_HOLDS_TURNED: &str = "The one entered by hand is always the one kept, and the other \
+    holds a category, parts, a review, notes, an assignee, a payee of its own or a transfer link. \
+    To merge anyway, keep the one entered by hand and tick the box to discard what the other holds.";
+/// The same when the one to delete holds nothing but that a person typed it.
+const MERGE_DROPS: &str = "The one to delete was entered by hand too, so what was typed would be \
+    lost. To merge anyway, tick the box to discard it.";
 const CANDIDATES_GONE: &str = "The ones it may duplicate are gone.";
 const UNMERGE_FINE: &str = "Moving a record out makes it a transaction of its own, with nothing \
     filed or reviewed. This one keeps what it holds. Later syncs keep them apart.";
@@ -68,7 +77,8 @@ pub(super) fn card(
     let flagged = transaction
         .flags
         .contains(&TransactionFlag::PossibleDuplicate);
-    let merged = transaction.sources.len() > 1;
+    // One entered by hand can lose its last record: it goes back to what the person entered.
+    let merged = transaction.sources.len() > usize::from(!transaction.entered_by_hand);
     if !flagged && !merged {
         return html! {};
     }
@@ -88,10 +98,11 @@ pub(super) fn card(
                 @if writes {
                     form method="post" action={ (detail_path(transaction.id)) "/dismiss-duplicate" } {
                         (csrf_field(csrf))
+                        input type="hidden" name="candidates" value=(shown(candidates));
                         p.fine {
                             "Saying it isn't a duplicate clears the mark, here and on their side, and "
                             "is remembered: you aren't asked about these again unless a bank takes "
-                            "back a record of one."
+                            "back a record of one. You may be asked about another one next."
                         }
                         button.btn type="submit" { "It isn't a duplicate" }
                     }
@@ -127,6 +138,13 @@ pub(super) fn card(
             }
         }
     }
+}
+
+/// The ids of the candidates the page shows, comma-separated: "It isn't a duplicate" is about
+/// these, whatever is asked by the time it is pressed.
+fn shown(candidates: &[TransactionView]) -> String {
+    let ids: Vec<String> = candidates.iter().map(|one| one.id.to_string()).collect();
+    ids.join(",")
 }
 
 /// A possible duplicate, with the forms that merge the two either way for an actor who can change
@@ -205,7 +223,20 @@ pub(super) async fn merge(
         _ => return Err(PageError::invalid("not an answer the form offers")),
     };
     match state.ledger.merge(&actor, target, duplicate, discard).await {
-        Ok(_) => Ok(Redirect::to(&detail_path(target))),
+        // One entered by hand is kept, whichever way it was asked.
+        Ok(kept) => Ok(Redirect::to(&detail_path(kept.id))),
+        Err(LedgerError::Conflict(ProblemCode::MergeConflict, MERGE_INTO_ENTERED)) => {
+            Err(PageError(
+                Problem::new(StatusCode::CONFLICT, ProblemCode::MergeConflict, "Conflict")
+                    .with_detail(MERGE_HOLDS_TURNED.to_owned()),
+            ))
+        }
+        Err(LedgerError::Conflict(ProblemCode::MergeConflict, MERGE_DROPS_ENTRY)) => {
+            Err(PageError(
+                Problem::new(StatusCode::CONFLICT, ProblemCode::MergeConflict, "Conflict")
+                    .with_detail(MERGE_DROPS.to_owned()),
+            ))
+        }
         Err(LedgerError::Conflict(ProblemCode::MergeConflict, _)) if !discard => Err(PageError(
             Problem::new(StatusCode::CONFLICT, ProblemCode::MergeConflict, "Conflict")
                 .with_detail(MERGE_HOLDS.to_owned()),
@@ -251,9 +282,13 @@ pub(super) async fn unmerge(
 pub(super) struct DismissForm {
     #[serde(default)]
     csrf: String,
+    /// Those the page showed, comma-separated; empty when they were gone.
+    #[serde(default)]
+    candidates: String,
 }
 
-/// Says the transaction isn't a duplicate of its candidates, as `dismissDuplicate` does.
+/// Says the transaction isn't a duplicate of the candidates the page showed, as
+/// `dismissDuplicate` does.
 pub(super) async fn dismiss(
     State(state): State<AppState>,
     session: PageSession,
@@ -262,9 +297,14 @@ pub(super) async fn dismiss(
 ) -> Result<Redirect, PageError> {
     let actor = session.verify(&state, &form.csrf)?;
     let id = transaction_id(&id)?;
+    let named = form.candidates.split(',').filter(|one| !one.is_empty());
+    let named = named
+        .map(str::parse)
+        .collect::<Result<Vec<TransactionId>, _>>()
+        .map_err(|_| PageError::invalid("the form could not be read"))?;
     state
         .ledger
-        .dismiss_duplicate(&actor, id)
+        .dismiss_duplicate(&actor, id, &named)
         .await
         .map_err(refused)?;
     Ok(Redirect::to(&detail_path(id)))

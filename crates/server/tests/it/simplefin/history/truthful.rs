@@ -18,9 +18,15 @@ pub(super) fn stamp(home: &Household, dice: &mut Dice, zone: &str, tomorrow: boo
     midnight.as_second() + i64::try_from(dice.below(23 * 60 * 60)).unwrap()
 }
 
+/// In two parts, which run side by side: together they come near the time a test may take.
 #[tokio::test]
-async fn a_bank_that_answers_daily_is_never_said_to_miss_anything() {
-    answers_daily(0..6).await;
+async fn a_bank_that_answers_daily_is_never_said_to_miss_anything_part_1() {
+    answers_daily(0..3).await;
+}
+
+#[tokio::test]
+async fn a_bank_that_answers_daily_is_never_said_to_miss_anything_part_2() {
+    answers_daily(3..6).await;
 }
 
 /// Over 130 days of a card nobody uses, with a balance dated at any hour of today, of tomorrow

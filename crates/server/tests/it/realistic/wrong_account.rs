@@ -55,6 +55,58 @@ async fn cards_bound_right_at_last_ask_nothing_new() {
     same_answers(&right, &wrong, WEEK[2], when, without_flag_order).await;
 }
 
+/// While a card isn't linked, the household enters its purchases by hand. Once it is linked
+/// again, those it held and those the next sync brings are each asked about, once.
+#[tokio::test]
+async fn purchases_entered_by_hand_are_asked_about_once_the_card_is_linked() {
+    let home = household();
+    let mut world = World::open(&home).await;
+    world.sync(WEEK[0]).await;
+    let found = world.get("/provider-accounts").await;
+    let found = reported_as(&found, Acct::BlueCard);
+    let uri = format!("/provider-accounts/{}", id_of(found));
+    let body = json!({"account": found["account"]});
+    let unbind = format!("{uri}/unbind");
+    world.send(Method::POST, &unbind, &body).await;
+    let mut entered = Vec::new();
+    for entry in told_apart(&home) {
+        let lately = entry.posted > date(2024, 2, 20) && entry.posted < WEEK[1];
+        if entry.account == Acct::BlueCard && lately {
+            let by_hand = json!({
+                "account": found["account"],
+                "posted_on": entry.posted,
+                "minor_units": entry.amount,
+                "description": "Card purchase",
+            });
+            let made = world.send(Method::POST, "/transactions", &by_hand).await;
+            entered.push((id_of(&made), entry));
+        }
+    }
+    let to_come = entered.iter().filter(|(_, one)| one.posted > WEEK[0]);
+    let to_come = to_come.count();
+    assert!(to_come > 0 && entered.len() > to_come, "none to ask about");
+
+    world
+        .send(Method::POST, &format!("{uri}/bind"), &body)
+        .await;
+    world.sync(WEEK[1]).await;
+
+    let listed = world.list("flag=possible_duplicate").await;
+    for (id, entry) in entered {
+        let asks = |one: &&Value| {
+            let others = one["duplicate_candidates"].as_array().unwrap();
+            others.iter().any(|other| *other == id.as_str())
+        };
+        let asking: Vec<_> = listed.iter().filter(asks).collect();
+        assert_eq!(asking.len(), 1, "asked about once");
+        assert!(
+            minor(&asking[0]["amount"]) == entry.amount
+                && asking[0]["description"] == entry.text.as_str(),
+            "asked about with another purchase"
+        );
+    }
+}
+
 /// The amounts of flagged transactions in the two reports that give them, `*` standing for any
 /// field or item.
 const FLAGGED_AMOUNTS: [&str; 5] = [

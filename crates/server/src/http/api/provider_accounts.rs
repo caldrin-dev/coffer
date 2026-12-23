@@ -172,7 +172,11 @@ pub(super) async fn list(
                    (`rejoined`), and one kept in the account it was bound to before moves here \
                    with everything entered on it (`moved`). `left_behind` counts those that got \
                    no record back and stay where they are: tell the member, since a purchase \
-                   may show twice. A moved transaction brings its notes and splits, so whoever \
+                   may show twice. `possible_duplicates` counts those flagged, such as a \
+                   purchase a member entered by hand that the bank reports too: both count until \
+                   the member says whether they are one, so list them with \
+                   `flag=possible_duplicate` and ask, then `mergeTransactions` or \
+                   `dismissDuplicate`. A moved transaction brings its notes and splits, so whoever \
                    reads this account can then read them, a token granted only this account \
                    included. Needs `write` on the account; a token with \
                    account grants also needs `all` at `write`.",
@@ -249,7 +253,8 @@ pub(super) async fn unbind_preview(
     description = "Undoes a binding to the wrong account; `bindProviderAccount` then binds the \
                    right one. Transactions only this provider account reported and nobody \
                    touched leave the account, and so do the balances it reported. Those a \
-                   person worked on stay, flagged `source_removed`, until a bind moves them. \
+                   person worked on stay, flagged `source_removed`, until a bind moves them. One \
+                   entered by hand goes back to what was entered, unflagged, until then. \
                    Its records are held, syncs go on holding what they bring, and binding it \
                    again brings them back, unless its connection is removed first. An account the bank gave a new \
                    id is not a wrong binding: unbinding the old id takes out its older history \

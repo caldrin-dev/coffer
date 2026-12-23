@@ -219,6 +219,15 @@ pub struct MergeRequest {
     pub discard_duplicate_state: bool,
 }
 
+/// The question a dismissal answers.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DismissDuplicateRequest {
+    /// The transaction's `duplicate_candidates`, as read when the question was put to
+    /// whoever answers it: all of them, in any order.
+    pub candidates: Vec<TransactionId>,
+}
+
 /// A source record to move into a transaction of its own.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -293,7 +302,10 @@ pub(super) async fn review_count(
     operation_id = "createTransaction",
     tag = tags::TRANSACTIONS,
     description = "Creates a manual transaction, unreviewed and uncategorized, in an open \
-                   account. Needs `write` on the account. With an `Idempotency-Key`, a retry \
+                   account no bank feeds. If a bank reported the same amount within 4 days of it, \
+                   while the account was linked, it comes back flagged `possible_duplicate`: ask \
+                   the member whether the two are one purchase, then `mergeTransactions` or \
+                   `dismissDuplicate`. Both count until then. Needs `write` on the account. With an `Idempotency-Key`, a retry \
                    of the same request within 24 hours returns the first response instead of \
                    creating again.",
     security(("bearer" = [])),
@@ -417,9 +429,12 @@ pub(super) async fn update(
     path = "/api/v1/transactions/{transaction_id}",
     operation_id = "deleteTransaction",
     tag = tags::TRANSACTIONS,
-    description = "Deletes a manual transaction and its splits. Imported transactions are \
-                   never deleted by hand, and one in a transfer link stays until the link is \
-                   removed. Needs `write` on its account.",
+    description = "Deletes a manual transaction and its splits, or one entered by hand \
+                   (`entered_by_hand`) that holds no bank record any more, its `sources` \
+                   empty because the bank withdrew them. Other imported transactions are never \
+                   deleted by hand: one entered by hand that still holds a record is un-merged \
+                   first. One in a transfer link stays until the link is removed. Needs \
+                   `write` on its account.",
     security(("bearer" = [])),
     params(TransactionPath),
     responses(
@@ -475,9 +490,12 @@ pub(super) async fn batch(
     path = "/api/v1/transactions/{transaction_id}/merge",
     operation_id = "mergeTransactions",
     tag = tags::TRANSACTIONS,
-    description = "Merges `duplicate` into this transaction, both imported and of the same \
+    description = "Merges `duplicate` into this transaction, of the same \
                    account: the duplicate's source records move here and the duplicate is \
-                   deleted. This transaction keeps its notes, splits, review, assignee and \
+                   deleted. If one of the two was entered by hand (`entered_by_hand`), that one \
+                   is kept whichever is named as the target, so read `id` in the answer. It keeps \
+                   the member's work and shows what the bank says from then on. Two that hold no \
+                   bank's record can't be merged. This transaction keeps its notes, splits, review, assignee and \
                    payee, so choose the one holding them as the target; a pending target \
                    merged with a posted duplicate takes its posted fields. The duplicate's \
                    own user state is never combined: unless `discard_duplicate_state` is \
@@ -494,10 +512,13 @@ pub(super) async fn batch(
     params(TransactionPath),
     request_body = MergeRequest,
     responses(
-        (status = 200, description = "The merged transaction as it now is.",
+        (status = 200, description = "The transaction kept, as it now is.",
          body = TransactionView),
         (status = 409, description = "`merge_conflict`: the duplicate has user state and \
-                                      `discard_duplicate_state` is not `true`.",
+                                      `discard_duplicate_state` is not `true`. Or the duplicate \
+                                      was entered by hand and this one has user state, which \
+                                      only a merge into the one entered by hand can discard, \
+                                      with `discard_duplicate_state`.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -531,7 +552,9 @@ pub(super) async fn merge(
                    transaction of the same account, with the record's fields and no notes, \
                    splits, review or assignee. This transaction keeps its user state \
                    and shows the fields of its remaining records; a single split follows a \
-                   new amount. Later syncs keep the two apart, unless a provider takes back a \
+                   new amount. One entered by hand can lose its only record: it is a manual \
+                   transaction again, with the day, amount, description and memo that were \
+                   entered. Later syncs keep the two apart, unless a provider takes back a \
                    record of one or gives it a new id. Either may come back with \
                    `possible_duplicate` set about another transaction. Needs `write` on the \
                    account. \
@@ -549,8 +572,8 @@ pub(super) async fn merge(
         (status = 201, description = "The new transaction, created now or by an earlier \
                                       request with the same `Idempotency-Key`.",
          body = TransactionView),
-        (status = 409, description = "The record is the transaction's only one, or a \
-                                      request with this `Idempotency-Key` is still in \
+        (status = 409, description = "The record is the only one of a transaction that wasn't \
+                                      entered by hand, or a request with this `Idempotency-Key` is still in \
                                       progress.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
@@ -598,13 +621,23 @@ pub(super) async fn unmerge(
                    listing it back forgets it too. The answer is remembered: no sync asks \
                    about the pair again, unless a provider takes back a record of one of \
                    the two or gives it a new id, or a record is un-merged from one. They can \
-                   still be merged. Dismissing a \
-                   transaction that is not flagged changes and records nothing. Needs \
-                   `write` on the account.",
+                   still be merged. If one was entered by hand, each is asked about at once with \
+                   the next nearest purchase of the amount, if there is one: the answer can come \
+                   back flagged again, about another transaction. `candidates` names the \
+                   ones shown to whoever answers, so that no other question is answered: when they \
+                   are not the ones listed now, it is a 409 and nothing changes, unless each was \
+                   told apart from the transaction already. Then nothing changes either and the \
+                   transaction is returned as it is, so a retry of the same request is safe. \
+                   Needs `write` on the account.",
     security(("bearer" = [])),
     params(TransactionPath),
+    request_body = DismissDuplicateRequest,
     responses(
         (status = 200, description = "The transaction as it now is.", body = TransactionView),
+        (status = 409, description = "`conflict`: `candidates` are not the transaction's \
+                                      `duplicate_candidates` as they are now. Read it again \
+                                      and answer that question.",
+         body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
 )]
@@ -612,11 +645,12 @@ pub(super) async fn dismiss_duplicate(
     State(state): State<AppState>,
     ApiActor(actor): ApiActor,
     TypedPath(path): TypedPath<TransactionPath>,
+    TypedJson(body): TypedJson<DismissDuplicateRequest>,
 ) -> Result<Json<TransactionView>, Problem> {
     Ok(Json(
         state
             .ledger
-            .dismiss_duplicate(&actor, path.transaction_id)
+            .dismiss_duplicate(&actor, path.transaction_id, &body.candidates)
             .await?,
     ))
 }

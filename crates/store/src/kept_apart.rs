@@ -26,6 +26,9 @@ pub struct KeptApart {
     /// The answer stands. Otherwise a record it was about is gone, or the two are an open
     /// question, and these are the transactions the two were.
     pub stands: bool,
+    /// It doesn't stand only because the records of a side are all held, since their provider
+    /// account was unbound: it stands again once they are back.
+    pub waits: bool,
     /// The day and amount `transaction` shows.
     pub posted_on: Date,
     pub amount_minor: i64,
@@ -144,9 +147,31 @@ impl StoreTx {
         &mut self,
         transaction: TransactionId,
     ) -> Result<Vec<TransactionId>, StoreError> {
+        self.others_told(transaction, |side| side.stands).await
+    }
+
+    /// The transactions `transaction` was told apart from, in id order: by an answer that
+    /// stands, or that waits for held records.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if it does not exist. Otherwise backend failures.
+    pub async fn told_apart_from(
+        &mut self,
+        transaction: TransactionId,
+    ) -> Result<Vec<TransactionId>, StoreError> {
+        let told = |side: &KeptApart| side.stands || side.waits;
+        self.others_told(transaction, told).await
+    }
+
+    async fn others_told(
+        &mut self,
+        transaction: TransactionId,
+        counts: impl Fn(&KeptApart) -> bool,
+    ) -> Result<Vec<TransactionId>, StoreError> {
         let account = self.get_transaction(transaction).await?.account;
         let sides = self.kept_apart(account, &[]).await?.into_iter();
-        let own = sides.filter(|side| side.stands && side.transaction == transaction);
+        let own = sides.filter(|side| side.transaction == transaction && counts(side));
         let mut others: Vec<TransactionId> = own.map(|side| side.from).collect();
         others.sort_unstable();
         others.dedup();
@@ -170,8 +195,9 @@ impl StoreTx {
         let gone = gone.iter().copied().flatten();
         let gone: Vec<String> = gone.map(|source| format!("\"{source}\"")).collect();
         // A side that had no record is lost once it has one: nobody has said what that is.
-        // CROSS JOIN holds SQLite to this order: the answers are few, the account's
-        // transactions many.
+        // `ended` counts the records lost for good: not those held since they left a
+        // transaction. CROSS JOIN holds SQLite to this order: the answers are few, the
+        // account's transactions many.
         let rows = sqlx::query(
             "WITH sides AS ( \
                  SELECT k.answer_id, k.side, \
@@ -179,16 +205,26 @@ impl StoreTx {
                      SUM(CASE WHEN k.source_id IS NULL THEN EXISTS (SELECT 1 \
                              FROM transaction_sources n WHERE n.transaction_id = k.transaction_id) \
                          ELSE s.transaction_id IS NULL \
-                             OR s.id IN (SELECT value FROM json_each(?2)) END) AS lost \
+                             OR s.id IN (SELECT value FROM json_each(?2)) END) AS lost, \
+                     SUM(CASE WHEN k.source_id IS NULL THEN EXISTS (SELECT 1 \
+                             FROM transaction_sources n WHERE n.transaction_id = k.transaction_id) \
+                         ELSE COALESCE(s.transaction_id, s.left_transaction_id) IS NULL \
+                             OR s.id IN (SELECT value FROM json_each(?2)) END) AS ended \
                  FROM kept_apart_records k LEFT JOIN transaction_sources s ON s.id = k.source_id \
                  WHERE k.account_id = ?1 GROUP BY k.answer_id, k.side \
-                 HAVING COUNT(DISTINCT s.transaction_id) < 2) \
+                 HAVING COUNT(DISTINCT s.transaction_id) < 2), \
+             known AS (SELECT *, lost > 0 AND ended = 0 AND NOT EXISTS (SELECT 1 \
+                     FROM transaction_sources n WHERE n.transaction_id = place \
+                     AND n.id NOT IN (SELECT value FROM json_each(?2))) AS held \
+                 FROM sides) \
              SELECT one.answer_id, one.place AS id, other.place AS other, \
                  t.posted_on, t.amount_minor, \
+                 one.lost + other.lost > 0 AND (one.lost = 0 OR one.held) \
+                     AND (other.lost = 0 OR other.held) AS waits, \
                  one.lost + other.lost = 0 AND NOT EXISTS (SELECT 1 FROM duplicate_candidates c \
                      WHERE (c.transaction_id = one.place AND c.candidate_id = other.place) \
                      OR (c.transaction_id = other.place AND c.candidate_id = one.place)) AS stands \
-             FROM sides one JOIN sides other ON other.answer_id = one.answer_id \
+             FROM known one JOIN known other ON other.answer_id = one.answer_id \
                  AND other.side <> one.side AND other.place <> one.place \
              CROSS JOIN transactions t ON t.id = one.place \
              WHERE EXISTS (SELECT 1 FROM transactions o WHERE o.id = other.place)",
@@ -205,6 +241,7 @@ impl StoreTx {
                     transaction: parsed(row, "id")?,
                     from: parsed(row, "other")?,
                     stands: row.try_get("stands").map_err(StoreError::from_sqlx)?,
+                    waits: row.try_get("waits").map_err(StoreError::from_sqlx)?,
                     posted_on: parsed(row, "posted_on")?,
                     amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,
                 })

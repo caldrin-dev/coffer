@@ -21,8 +21,8 @@ use jiff::civil::date;
 
 use super::exactly_once::{flagged, holding, note, records, replacing};
 use super::{
-    Link, World, account, actions_for, advance, apply, bound_link, categorize, category, record,
-    transaction_audit, transactions, world,
+    Link, World, account, actions_for, advance, apply, bound_link, categorize, category, enter,
+    record, transaction_audit, transactions, world,
 };
 
 /// An account several providers report. The first is the one unbound.
@@ -534,6 +534,73 @@ async fn a_pair_told_apart_is_not_asked_about_while_unbound() {
 
     fed.bind_again().await;
     assert!(fed.told_apart(own).await == [other], "the answer is lost");
+}
+
+/// A lunch entered by hand and what two banks report near it. The first bank's was told apart
+/// from it, and that bank is then unbound; the second's isn't answered about. Returns the one
+/// entered, the first bank's and the second's.
+async fn two_banks_near_one_entered() -> (Fed, [TransactionId; 3]) {
+    let world = world().await;
+    let checking = account(&world).await;
+    let entered = enter(&world, &checking, 5, -290).await;
+    let links = vec![
+        bound_link(&world, &checking).await,
+        bound_link(&world, &checking).await,
+    ];
+    let fed = Fed {
+        world,
+        account: checking,
+        links,
+    };
+    fed.tell(0, vec![record("a", 2, -290, "METRO", false)])
+        .await;
+    let first = fed.id_of("a").await;
+    let (ledger, alice) = (&fed.world.ledger, &fed.world.alice);
+    let answered = ledger.dismiss_duplicate(alice, first, &[entered]).await;
+    answered.unwrap();
+    fed.tell(1, vec![record("b", 8, -290, "BAKERY", false)])
+        .await;
+    let second = fed.id_of("b").await;
+    assert!(second != first, "one purchase");
+    (fed, [entered, first, second])
+}
+
+/// The purchase entered by hand held the other bank's record when the first was unbound. It is
+/// told apart from the first's once a person takes that record out too.
+#[tokio::test]
+async fn one_entered_by_hand_is_still_told_apart_when_unmerged_while_unbound() {
+    let (fed, [entered, first, second]) = two_banks_near_one_entered().await;
+    let (ledger, alice) = (&fed.world.ledger, &fed.world.alice);
+    let merged = ledger.merge(alice, entered, second, false).await;
+    let source = merged.unwrap().sources[0].id;
+    fed.unbind().await;
+    assert!(!fed.all().await.iter().any(flagged), "by the unbind");
+
+    let apart = ledger.unmerge(alice, entered, source, None).await;
+
+    apart.unwrap();
+    assert!(!fed.all().await.iter().any(flagged), "by the un-merge");
+    fed.bind_again().await;
+    assert!(!fed.all().await.iter().any(flagged), "by the bind");
+    assert!(
+        fed.told_apart(entered).await.contains(&first),
+        "the answer is lost"
+    );
+}
+
+/// What is merged into a purchase entered by hand was asked about with one that this was told
+/// apart from: that question isn't taken over while the answer waits for its record.
+#[tokio::test]
+async fn a_merge_while_unbound_takes_over_no_answered_question() {
+    let (fed, [entered, first, second]) = two_banks_near_one_entered().await;
+    fed.unbind().await;
+    fed.ask_about(second, first).await;
+
+    let (ledger, alice) = (&fed.world.ledger, &fed.world.alice);
+    let merged = ledger.merge(alice, entered, second, false).await;
+
+    merged.unwrap();
+    assert!(!fed.all().await.iter().any(flagged), "asked again");
 }
 
 /// A held record follows the transaction it left when a person merges that into another.

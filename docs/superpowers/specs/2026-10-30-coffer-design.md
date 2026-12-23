@@ -539,7 +539,7 @@ March?").
 - Resource areas: household & settings, members, invites, tokens, connections
   & sync, accounts & balances (incl. manual balance entry; manual accounts
   may also hold manually created transactions, which have no external id and
-  are never touched by sync — *designer's call*), transactions &
+  which no sync joins or changes; one a bank reports too is asked about, §8.4 M9), transactions &
   splits & transfers, categories, rules (incl. "dry-run against existing
   transactions"), plan items, forecast & what-if, reports, FX rates, audit.
 
@@ -712,7 +712,7 @@ other character being a separator, reduced to the first two tokens of three or
 more letters. The fingerprint is `fp1:<amount minor units>:<description key>`.
 
 A candidate is a canonical transaction of the same Account that is imported
-(manual transactions are never candidates), dated within 4 days, and has no
+(manual transactions are never candidates: M9 asks about them), dated within 4 days, and has no
 live source from the record's connection. A source is live unless it vanished
 from the current fetch. Besides the key of the description it shows, a candidate
 has that of its vanished source of the record's connection; either may match. An
@@ -789,6 +789,42 @@ within 4 days, unless one connection posted both. A record that brings a new hol
 A flag set on a transaction that was already there, by a new amount or by M7, is audited as
 `transaction.possible_duplicate` with the candidates added; one set on a new transaction
 is part of its `transaction.import`.
+
+**M9. A purchase entered by hand that a bank reports too is asked about, never joined.** After a sync
+or a bind has placed its records, after a merge or an un-merge, when a person enters or deletes a
+transaction, and when one dismisses a question,
+the account's manual transactions are paired with the imported ones of the same amount within 4 days,
+where one of the two is new or changed. Those entered that are new, changed or never asked about are paired
+first, with every imported one, new or not, so each is asked about with the nearest it wasn't told apart
+from; then the other entered ones with what is new. As many pairs as there can be, then the fewest days apart; words
+(description and payee) only choose between pairs as many days apart. The later of the two is flagged with
+the earlier. Each is in one such question at most: three coffees entered and three reported are three
+questions. Both count until someone answers, as with any possible duplicate, and a bind's answer counts
+what it flagged (`possible_duplicates`). Those entered before coffer asked count as new at the first
+such look at their account after the upgrade, mostly its next sync, and never again
+(`entered_by_hand_unasked`, migration 0043). An account whose connection was removed before the upgrade has
+no next sync: its pairs of before are looked at once someone enters, deletes, merges or dismisses there, or
+binds it again. A pair told apart isn't asked about again, nor while the answer waits for the records of an
+unbound provider account, as under M7. Once such a record is taken back, or its connection is removed while it
+is an open hold, the answer ends and the pair is looked at in that same operation. Dismissing a question, losing its other side, or merging that
+into another it was told apart from, asks about each side left with its next nearest at once, in the same transaction.
+- **Merging keeps the one entered by hand, whichever way it is asked,** with its category, splits, notes,
+  review, assignee, goal, transfer link and payee. If the bank's side holds work of a person too, that is a 409
+  `merge_conflict`, and it is discarded only by a merge into the one entered by hand that says so.
+- It then holds the bank's records, shows what they say, and is an imported transaction to every rule
+  here. What was entered is kept (`entered_by_hand`, migration 0043) and no record that goes deletes it.
+- **When a sync withdraws its last record, it is a hold a person worked on, like any other:** it stays as
+  the bank last showed it, flagged `source_removed`, even without a note, so what posts later joins it or is
+  flagged with it by the rules above (M3 to M6), a tip included. Back at the day and amount that were
+  entered, it would be out of their reach and the purchase would stand twice in silence.
+- Un-merging its last record or unbinding its account is a person's act: it is a manual transaction again,
+  with the day, amount, description and memo that were entered, and what it was told apart from.
+- Its only record can be un-merged. While it holds a record it can't be deleted by hand: it is un-merged
+  first. Once the bank has withdrawn them all, so that none is left, it is deleted like any entered one,
+  imported as it still is. Unbinding the account after that changes nothing of it: it stays as the bank
+  last showed it and can still be deleted.
+- Unbound, it stays in its account; bound to another account, its record takes it along, as any
+  transaction a person worked on.
 
 **What someone answered is remembered.** That two transactions are two purchases, said by dismissing
 the question or by un-merging them, is an answer about the provider records each of the two held then
@@ -877,6 +913,14 @@ the question or by un-merging them, is an answer about the provider records each
   goes once the transaction it left has, or had, a posted record of its connection, another provider
   account's included, as after a person merged the two. A hold whose transaction was told apart from
   another is not guessed at.
+- **An answer is about the question the person saw.** A dismissal names the candidates it is about, all
+  of them, in any order: the page's form those it showed, the API's body (`candidates`, required) those
+  the caller read. Are they the ones listed now, it is done. Was each told apart from the transaction
+  already, nothing changes and the answer is the transaction as it is, so a button pressed twice or a
+  retried request is safe. Anything else is a 409 that changes nothing and says to look at the question
+  again, the same for an id there is nothing of and for one the caller isn't shown. The next question can
+  come up in the very transaction of the first answer, so a repeat would otherwise answer it unseen. A merge names
+  both its transactions, so it needs no such check.
 - A dismissed pair can still be merged by hand. While a transaction has an open question about another,
   no answer about the two stands: one a merge brought waits until the question is gone.
 
@@ -1516,7 +1560,9 @@ on such a transaction keeps counting, split by split, because leaving a refund o
 raise net spending, the opposite direction: a reversal the provider revised still reverses
 the charge, and a refund the provider removed still counts, since whether it was real is
 unknown and counting it holds more. A possible duplicate in a category keeps counting
-there, with the caution `possible_duplicates`, but pays no bill (R9b).
+there, with the caution `possible_duplicates`, but pays no bill (R9b). The caution is in every
+answer whose numbers it may change: a budget that repeats less often than monthly holds it in its
+bucket for its whole period, so buckets and what needs a look say it in each month of the period.
 
 **R11. No base or display currency yet.** §6.8's "in the requester's display
 currency" waits for FX. A fixed floor carries its own currency.

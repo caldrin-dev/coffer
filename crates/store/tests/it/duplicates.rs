@@ -8,7 +8,7 @@
 use coffer_domain::accounts::{AccountKind, AccountName, BelongsTo, LiquidityClass};
 use coffer_domain::ids::{AccountId, TransactionId};
 use coffer_domain::money::Currency;
-use coffer_domain::transactions::{Description, TransactionOrigin};
+use coffer_domain::transactions::{Description, TransactionFlag, TransactionOrigin};
 use coffer_store::{NewAccount, NewTransaction, Store, StoreError, StoreTx};
 use jiff::Timestamp;
 use jiff::civil::date;
@@ -119,6 +119,53 @@ async fn duplicate_candidates_stay_within_one_account() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+}
+
+/// Questions asked all at once say how many weren't open before, and one across accounts
+/// refuses them all, whichever side is in the other account.
+#[tokio::test]
+async fn questions_asked_at_once_stay_within_the_account() {
+    let (_dir, store) = open().await;
+    let mut tx = store.begin().await.unwrap();
+    let account = new_account(&mut tx, "Checking").await;
+    let savings = new_account(&mut tx, "Savings").await;
+    let mut own = Vec::new();
+    for _ in 0..4 {
+        own.push(new_transaction(&mut tx, account).await);
+    }
+    let elsewhere = new_transaction(&mut tx, savings).await;
+    for across in [(own[0], elsewhere), (elsewhere, own[0])] {
+        assert!(
+            matches!(
+                tx.ask_by_hand(account, &[(own[1], own[2]), across]).await,
+                Err(StoreError::Invalid(_))
+            ),
+            "a pair across accounts is refused"
+        );
+    }
+    for &one in &own {
+        let one = tx.get_transaction(one).await.unwrap();
+        assert!(
+            one.flags.is_empty() && one.duplicate_candidates.is_empty(),
+            "the refused calls record nothing"
+        );
+    }
+
+    tx.set_flag(own[0], TransactionFlag::PossibleDuplicate, true)
+        .await
+        .unwrap();
+    let both = [(own[0], own[1]), (own[2], own[3])];
+    let flagged = tx.ask_by_hand(account, &both).await.unwrap();
+
+    assert_eq!(flagged, 1, "one was flagged before");
+    for (later, earlier) in both {
+        let later = tx.get_transaction(later).await.unwrap();
+        assert_eq!(later.flags, [TransactionFlag::PossibleDuplicate]);
+        assert_eq!(later.duplicate_candidates, [earlier]);
+        let earlier = tx.get_transaction(earlier).await.unwrap();
+        assert!(earlier.flags.is_empty(), "only the first is flagged");
+    }
+    assert_eq!(tx.ask_by_hand(account, &[]).await.unwrap(), 0, "none");
 }
 
 /// A transaction that does not exist is still a backend failure, not a

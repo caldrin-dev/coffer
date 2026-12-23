@@ -64,6 +64,42 @@ async fn uncommitted_tx_leaves_no_audit() {
     assert_eq!(listed.next, None);
 }
 
+/// More entries than one statement takes are all there, in the order given, and one by an
+/// actor the transaction didn't check refuses them.
+#[tokio::test]
+async fn many_audit_entries_are_recorded_in_their_order() {
+    let (_dir, store) = open().await;
+    let actions: Vec<String> = (0..1_201).map(|index| format!("{index:04}")).collect();
+    let entries: Vec<_> = actions.iter().map(|one| entry(one, system())).collect();
+    let mut tx = store.begin().await.unwrap();
+    tx.append_audits(at(1), &entries).await.unwrap();
+    tx.append_audits(at(1), &[]).await.unwrap();
+    let unchecked = AuditActor::Member {
+        member: MemberId::new(),
+        agent: None,
+    };
+    let refused = [entry("fine", system()), entry("not", unchecked)];
+    assert!(matches!(
+        tx.append_audits(at(1), &refused).await,
+        Err(StoreError::Invalid(_))
+    ));
+    tx.commit().await.unwrap();
+
+    let mut listed = Vec::new();
+    let mut after = None;
+    loop {
+        let filter = AuditFilter::default();
+        let found = store.list_audit(&filter, &page(200, after)).await.unwrap();
+        listed.extend(found.items.into_iter().map(|event| event.action));
+        after = found.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    listed.reverse();
+    assert!(listed == actions, "every one, in order");
+}
+
 #[tokio::test]
 async fn committed_audit_is_listed_newest_first_with_cursor() {
     let (_dir, store) = open().await;

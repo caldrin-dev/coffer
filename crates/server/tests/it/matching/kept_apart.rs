@@ -52,8 +52,9 @@ impl Shared {
         let asked: Vec<_> = all.iter().filter(|one| flagged(one)).collect();
         for one in &asked {
             let ledger = &self.world.ledger;
-            let answered = ledger.dismiss_duplicate(&self.world.alice, one.id).await;
-            answered.unwrap();
+            let candidates = &one.duplicate_candidates;
+            let answered = ledger.dismiss_duplicate(&self.world.alice, one.id, candidates);
+            answered.await.unwrap();
         }
         asked.len()
     }

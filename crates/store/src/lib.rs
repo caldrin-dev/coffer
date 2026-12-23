@@ -11,6 +11,7 @@ mod connections;
 mod convert;
 mod covers;
 mod emergency_funds;
+mod entered_by_hand;
 mod error;
 mod forecast;
 mod future;

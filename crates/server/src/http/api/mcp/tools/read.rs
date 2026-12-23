@@ -171,7 +171,10 @@ pub(super) const ROWS: &[Row] = &[
         operation: "listTransactions",
         needs: Needs::Read,
         lead: "What is waiting for review: `list_transactions` held to unreviewed ones. Add \
-               `flag` for those asking for a look, such as `possible_duplicate`. With the \
+               `flag` for those asking for a look, such as `possible_duplicate`: it may be the \
+               same purchase as its `duplicate_candidates`, one entered by hand included, and \
+               both count until a member merges the two or says they aren't, on the \
+               transaction's page. With the \
                owner, settle them through `review_transactions`. Don't review what you aren't \
                sure of: ask a member.",
         input: |operation| operation.input(Some(REVIEW_QUEUE_FILTER)),

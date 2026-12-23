@@ -25,6 +25,9 @@ pub struct AuditEvent {
 /// `changes_version` of rows written by this code.
 const CHANGES_VERSION: i64 = 2;
 
+/// Each entry binds 11 values, and `SQLite` takes 32,766 in one statement.
+const ENTRIES_A_STATEMENT: usize = 500;
+
 /// Narrowing criteria for [`Store::list_audit`]; unset fields match anything.
 /// `from` is inclusive, `to` is exclusive.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -49,39 +52,79 @@ impl StoreTx {
         at: Timestamp,
         entry: &AuditEntry,
     ) -> Result<AuditEventId, StoreError> {
-        self.writer.check(&entry.actor)?;
         let id = AuditEventId::new();
-        let (kind, member, agent, reason) = match &entry.actor {
-            AuditActor::Member { member, agent } => (
-                "member",
-                Some(member.to_string()),
-                agent.map(|a| a.to_string()),
-                None,
-            ),
-            AuditActor::System { reason } => ("system", None, None, Some(reason.as_str())),
-        };
-        let changes = serde_json::to_string(&entry.changes).map_err(StoreError::backend)?;
-        sqlx::query(
+        self.insert_audits(at, &[(id, entry)]).await?;
+        Ok(id)
+    }
+
+    /// Record `entries` at `at` inside this transaction, in their order, as
+    /// [`append_audit`](Self::append_audit) would one by one: for a change of thousands of rows,
+    /// which holds the write lock meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// As [`append_audit`](Self::append_audit).
+    pub async fn append_audits(
+        &mut self,
+        at: Timestamp,
+        entries: &[AuditEntry],
+    ) -> Result<(), StoreError> {
+        for some in entries.chunks(ENTRIES_A_STATEMENT) {
+            let some: Vec<_> = some
+                .iter()
+                .map(|entry| (AuditEventId::new(), entry))
+                .collect();
+            self.insert_audits(at, &some).await?;
+        }
+        Ok(())
+    }
+
+    /// The one place an audit entry is written. `entries` isn't empty, nor longer than
+    /// [`ENTRIES_A_STATEMENT`].
+    async fn insert_audits(
+        &mut self,
+        at: Timestamp,
+        entries: &[(AuditEventId, &AuditEntry)],
+    ) -> Result<(), StoreError> {
+        let mut rows = Vec::with_capacity(entries.len());
+        for (id, entry) in entries {
+            self.writer.check(&entry.actor)?;
+            let changes = serde_json::to_string(&entry.changes).map_err(StoreError::backend)?;
+            rows.push((id, entry, changes));
+        }
+        let mut query = QueryBuilder::<Sqlite>::new(
             "INSERT INTO audit_events \
              (id, at, actor_kind, actor_member_id, actor_agent_id, actor_system_reason, \
-              action, entity_type, entity_id, changes_json, changes_version) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(id.to_string())
-        .bind(at.as_millisecond())
-        .bind(kind)
-        .bind(member)
-        .bind(agent)
-        .bind(reason)
-        .bind(&entry.action)
-        .bind(&entry.entity_type)
-        .bind(&entry.entity_id)
-        .bind(changes)
-        .bind(CHANGES_VERSION)
-        .execute(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        Ok(id)
+              action, entity_type, entity_id, changes_json, changes_version) ",
+        );
+        query.push_values(rows, |mut row, (id, entry, changes)| {
+            let (kind, member, agent, reason) = match &entry.actor {
+                AuditActor::Member { member, agent } => (
+                    "member",
+                    Some(member.to_string()),
+                    agent.map(|a| a.to_string()),
+                    None,
+                ),
+                AuditActor::System { reason } => ("system", None, None, Some(reason.as_str())),
+            };
+            row.push_bind(id.to_string())
+                .push_bind(at.as_millisecond())
+                .push_bind(kind)
+                .push_bind(member)
+                .push_bind(agent)
+                .push_bind(reason)
+                .push_bind(&entry.action)
+                .push_bind(&entry.entity_type)
+                .push_bind(&entry.entity_id)
+                .push_bind(changes)
+                .push_bind(CHANGES_VERSION);
+        });
+        query
+            .build()
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        Ok(())
     }
 }
 

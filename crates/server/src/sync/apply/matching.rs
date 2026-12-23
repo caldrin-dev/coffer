@@ -504,7 +504,7 @@ impl Apply<'_> {
             return Ok(true);
         }
         let current = self.tx.get_transaction(transaction).await?;
-        Ok(!current.user_state().is_empty())
+        Ok(current.is_someones())
     }
 
     /// Flags a transaction with another provider's of the amount it just took:

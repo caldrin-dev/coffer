@@ -413,7 +413,7 @@ async fn read_token_cannot_merge() {
         ),
         (
             format!("/api/v1/transactions/{posted}/dismiss-duplicate"),
-            None,
+            Some(json!({ "candidates": [pending] })),
         ),
     ] {
         let (status, problem) = send(&world, &read, &uri, body, None).await;

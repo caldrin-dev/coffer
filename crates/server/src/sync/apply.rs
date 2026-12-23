@@ -24,7 +24,7 @@ use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId, SourceRecordId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::rules::Rule;
-use coffer_domain::transactions::TransactionFlag;
+use coffer_domain::transactions::{TransactionFlag, TransactionOrigin};
 use coffer_store::{
     AccountRecord, Attribution, ConnectionStatus, ImportedFields, KeptApart, NewSource,
     ProviderAccountRecord, SourceRecord, StoreTx, TransactionRecord,
@@ -381,19 +381,15 @@ pub(super) async fn apply_account_batch_beside(
     }
 
     // 3. Remove the leftovers.
-    for source in vanished.into_values() {
-        if apply.unsure.contains(&source.id) && !apply.is_succeeded(&source).await? {
-            apply.vanished.remove(&source.id);
-            continue;
-        }
-        apply.remove(source).await?;
-    }
+    let left = apply.remove_all(vanished).await?;
 
     // 4. Flag what could have been paired otherwise.
     if let Some(account) = &batch.account {
         apply.flag_regroupable(account).await?;
     }
-    Ok(apply.report)
+    let report = apply.report;
+    holding::look_again_where_left(tx, now, provider_account, left).await?;
+    Ok(report)
 }
 
 /// The connection owning the imported fields of a transaction with these
@@ -455,6 +451,27 @@ fn sync_attribution(at: Timestamp) -> Attribution {
 }
 
 impl Apply<'_> {
+    /// Removes the `vanished`, but for the unsure ones that nothing stands for. Returns the
+    /// transactions that those held had left.
+    async fn remove_all(
+        &mut self,
+        vanished: BTreeMap<SourceRecordId, SourceRecord>,
+    ) -> Result<BTreeSet<TransactionId>, SyncError> {
+        let mut gone = Vec::new();
+        for source in vanished.into_values() {
+            if self.unsure.contains(&source.id) && !self.is_succeeded(&source).await? {
+                self.vanished.remove(&source.id);
+                continue;
+            }
+            gone.push(source);
+        }
+        let left = holding::left_by(self.tx, self.provider_account, &gone).await?;
+        for source in gone {
+            self.remove(source).await?;
+        }
+        Ok(left)
+    }
+
     /// Whether matching takes the source as gone from this fetch.
     fn is_vanished(&self, source: &SourceRecordId) -> bool {
         self.vanished.contains(source) || self.vanishing.contains(source)
@@ -653,7 +670,9 @@ impl Apply<'_> {
         fields: &ImportedFields,
         changes: AuditChanges,
     ) -> Result<AuditChanges, SyncError> {
-        if !current.pending && fields.pending {
+        // One entered by hand has shown no bank's record yet: its first one says it all.
+        let entered = current.origin == TransactionOrigin::Manual;
+        if !current.pending && fields.pending && !entered {
             return Ok(changes);
         }
         Ok(apply_imported_fields(
@@ -667,8 +686,9 @@ impl Apply<'_> {
     }
 
     /// Step 3 for one vanished record: deletes it; a transaction left
-    /// without records is deleted when it holds no user state, otherwise
-    /// kept and flagged `SourceRemoved`.
+    /// without records is deleted when it holds nothing a person did, otherwise
+    /// kept and flagged `SourceRemoved`. So one entered by hand still shows what
+    /// the bank last said: a later record finds it as it finds any such hold.
     async fn remove(&mut self, source: SourceRecord) -> Result<(), SyncError> {
         let Some(transaction) = source.transaction else {
             return Ok(self.tx.delete_source(source.id).await?);
@@ -692,10 +712,12 @@ impl Apply<'_> {
                 .await;
         }
         let current = self.tx.get_transaction(transaction).await?;
-        if current.user_state().is_empty() {
+        if !current.is_someones() {
             let listing = self.tx.listed_as_candidate(transaction).await?;
             self.tx.delete_transaction(transaction).await?;
             self.touched.remove(&transaction);
+            // The other side of each question it was in may be the same purchase as another.
+            self.touched.extend(&current.duplicate_candidates);
             let changes = AuditChanges::new()
                 .unset("account", current.account)
                 .unset("origin", current.origin.as_str())

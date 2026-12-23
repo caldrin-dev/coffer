@@ -33,6 +33,8 @@ use utoipa::ToSchema;
 use super::transfer_links::{check_splits_on_leg, refuse_deleting_leg};
 use super::unseen::{hide_unseen_in_tx, keep_unseen_links, splits_as_shown};
 use super::{Ledger, LedgerError, audit, complete_created};
+use crate::canonical::by_hand::ask_about_entered;
+use crate::canonical::drop_candidate;
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 
@@ -51,7 +53,8 @@ const GOAL_CURRENCY: &str =
     "a split's goal must be in the transaction's currency in the month it posted";
 const GOAL_CATEGORY: &str = "only a split in an expense category can count towards a goal";
 const ACCOUNT_CLOSED: &str = "the account is closed";
-const NOT_MANUAL: &str = "only manual transactions can be deleted";
+const NOT_MANUAL: &str = "only manual transactions can be deleted, and those entered by hand \
+                          once the bank has withdrawn every record they held";
 const ACCOUNT_LINKED: &str =
     "the account is linked to a provider: its transactions come from syncs only";
 const BATCH_SIZE_INVALID: &str = "a batch has 1 to 200 operations";
@@ -218,7 +221,12 @@ pub struct TransactionView {
     /// In order; empty when uncategorized.
     pub splits: Vec<SplitView>,
     pub flags: Vec<TransactionFlag>,
+    /// `manual` until a bank's record is merged into it, `imported` from then on.
     pub origin: TransactionOrigin,
+    /// A person entered it, even if a bank's record was merged into it since and it is
+    /// `imported` now: it goes back to `manual` when a person takes its last record out,
+    /// un-merging it or unbinding the account.
+    pub entered_by_hand: bool,
     /// The provider records it was imported from, oldest posting day
     /// first; empty for a manual transaction.
     pub sources: Vec<SourceView>,
@@ -273,6 +281,7 @@ impl TransactionView {
                 .collect(),
             flags: record.flags.clone(),
             origin: record.origin,
+            entered_by_hand: record.entered_by_hand,
             sources: record.sources.iter().map(SourceView::new).collect(),
             duplicate_candidates: record.duplicate_candidates.clone(),
             transfer_link: record.transfer_link.map(|side| TransferLinkRef {
@@ -285,6 +294,12 @@ impl TransactionView {
             created_at: record.created_at,
             updated_at: record.updated_at,
         }
+    }
+
+    /// Whether a person may delete it: they entered it and it holds no bank's record, whether
+    /// none ever did or the bank took its last one back.
+    pub(crate) fn deletable_by_hand(&self) -> bool {
+        self.entered_by_hand && self.sources.is_empty()
     }
 }
 
@@ -712,6 +727,12 @@ impl Ledger {
             changes,
         )
         .await?;
+        // A bank may have reported it already, before the account was unlinked.
+        let by = crate::sync::apply::sync_actor();
+        let new = [record.id];
+        if ask_about_entered(&mut tx, now, &by, record.account, &new, &[]).await? > 0 {
+            record = tx.get_transaction(record.id).await?;
+        }
         let view = TransactionView::new(&record);
         complete_created(&mut tx, slot, &view).await?;
         tx.commit().await?;
@@ -746,8 +767,9 @@ impl Ledger {
         Ok(view)
     }
 
-    /// Deletes a manual transaction. Imported ones are never deleted by
-    /// hand: a sync removes them when their source does.
+    /// Deletes a manual transaction, or one entered by hand that holds no bank's record any
+    /// more. Other imported ones are never deleted by hand: a sync removes them when their
+    /// source does, and one that holds a record is un-merged first.
     ///
     /// # Errors
     ///
@@ -765,12 +787,13 @@ impl Ledger {
         let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_transaction(id).await?;
         authorize_account(actor, &access, current.account, AccountLevel::Write)?;
-        if current.origin != TransactionOrigin::Manual {
+        if !TransactionView::new(&current).deletable_by_hand() {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, NOT_MANUAL));
         }
         if let Some(side) = &current.transfer_link {
             return Err(refuse_deleting_leg(&mut tx, &access, side).await);
         }
+        let mut asking = tx.listed_as_candidate(id).await?;
         tx.delete_transaction(id).await?;
         let changes = AuditChanges::new()
             .unset("account", current.account)
@@ -788,6 +811,13 @@ impl Ledger {
             changes,
         )
         .await?;
+        // What was asked about it is over: its other side may be the same purchase as another.
+        for one in &asking {
+            drop_candidate(&mut tx, now, &actor.into(), *one, id).await?;
+        }
+        asking.extend(&current.duplicate_candidates);
+        let by = crate::sync::apply::sync_actor();
+        ask_about_entered(&mut tx, now, &by, current.account, &asking, &[]).await?;
         tx.commit().await?;
         Ok(())
     }
