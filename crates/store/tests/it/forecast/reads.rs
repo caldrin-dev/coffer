@@ -148,41 +148,6 @@ async fn spent_transactions_reach_through_payments_through() {
     assert_eq!(wide.accounts, narrow.accounts);
 }
 
-/// From the first day up to, not including, the last, and only what a balance by then shows.
-#[tokio::test]
-async fn spending_between_two_days_reads_that_range() {
-    let world = world().await;
-    world.balance(world.account, date(2026, 11, 13), 0).await;
-    world.balance(world.account, date(2026, 11, 30), 0).await;
-    world.spend(world.account, date(2026, 9, 30), -1).await;
-    world.spend(world.account, date(2026, 10, 1), -10).await;
-    world.spend(world.account, date(2026, 11, 13), -100).await;
-    world.spend(world.account, date(2026, 11, 15), -1_000).await;
-    let from = date(2026, 10, 1);
-    let world = &world;
-
-    let by_category = |until| async move {
-        world
-            .store
-            .category_spent_between(from, until)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|row| (row.category, row.spent_minor))
-            .collect::<Vec<_>>()
-    };
-
-    let until = date(2026, 11, 15);
-    assert_eq!(by_category(until).await, [(world.category, 110)]);
-    assert_eq!(
-        by_category(date(2026, 12, 1)).await,
-        [(world.category, 1_110)]
-    );
-    for empty in [from, Date::MIN] {
-        assert_eq!(by_category(empty).await, []);
-    }
-}
-
 #[tokio::test]
 async fn category_spent_counts_only_as_of_s_month() {
     let world = world().await;

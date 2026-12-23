@@ -36,8 +36,10 @@ use crate::transfer_links::{
 use crate::transfer_rates;
 use crate::{
     AccountRecord, BalanceSnapshot, ConnectionStatus, PlannedItemRecord, ProviderAccountRecord,
-    SettlementRecord, Store, StoreError,
+    SettlementRecord, Store, StoreError, StoreTx,
 };
+
+pub use months::{BucketsData, MonthsSpending};
 
 /// Everything a forecast reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,6 +164,9 @@ macro_rules! shown_this_month {
         )
     };
 }
+
+// After the macros above, which it reads with.
+mod months;
 
 const CATEGORY_SPENT: &str = concat!(
     "SELECT s.category_id AS category, t.currency AS currency, \
@@ -522,6 +527,97 @@ async fn accounts_with_balances(
         .collect()
 }
 
+/// [`GOAL_SPENT`] up to the day `through`.
+async fn goal_spending(
+    conn: &mut SqliteConnection,
+    through: &str,
+) -> Result<Vec<(PlannedItemId, i64)>, StoreError> {
+    sqlx::query(GOAL_SPENT)
+        .bind(through)
+        .fetch_all(conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(|row| Ok((parsed(row, "goal")?, summed(row, "spent_minor")?)))
+        .collect()
+}
+
+/// What [`Store::forecast_data`] answers, inside the read transaction `conn` is in.
+async fn read_forecast(
+    conn: &mut SqliteConnection,
+    as_of: Date,
+    payments_through: Date,
+) -> Result<ForecastData, StoreError> {
+    let day = as_of.to_string();
+    let month_start = as_of.first_of_month().to_string();
+    let looked_at_from = bills_looked_at_from(as_of).to_string();
+    let read_from = payments_read_from(as_of).to_string();
+    let settings = fetch_forecast_settings(&mut *conn).await?;
+    let emergency_funds = fetch_emergency_funds(&mut *conn).await?;
+    let accounts = accounts_with_balances(conn, &day).await?;
+    let month = CalendarMonth::of(as_of).map_err(StoreError::backend)?;
+    let items = read_planned_items(conn, false, month).await?;
+    let settlements = settlements::all(conn).await?;
+    let goal_spent = goal_spending(conn, &day).await?;
+    let goals_linked_both_sides = sqlx::query(GOALS_LINKED_BOTH_SIDES)
+        .bind(&day)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(|row| parsed(row, "goal"))
+        .collect::<Result<_, _>>()?;
+    let goal_spending_accounts = sqlx::query(GOAL_SPENDING_ACCOUNTS)
+        .bind(&day)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(|row| parsed(row, "account"))
+        .collect::<Result<_, _>>()?;
+    let category_spent = category_spending(conn, &month_start, &day).await?;
+    let spent_transactions =
+        transaction_spending(conn, &read_from, &payments_through.to_string()).await?;
+    let (loose_ends, last_month_loose_ends) =
+        loose_ends(conn, &day, &month_start, &looked_at_from).await?;
+    let earliest_transaction = earliest_transaction(conn, &day).await?;
+    let newer_spending = sqlx::query(NEWER_SPENDING)
+        .bind(&day)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(newer_spending_from_row)
+        .collect::<Result<_, _>>()?;
+    let rule_filed_transfers = rule_filed_transfers::read(conn, &day, &month_start).await?;
+    let links_with_leg_removed = links_with_leg_removed(conn, &day, &looked_at_from).await?;
+    let (cross_currency_links, rates) =
+        transfer_rates::for_forecast(conn, as_of.first_of_month(), as_of).await?;
+    let (provider_accounts, connections) = feeds(conn).await?;
+    Ok(ForecastData {
+        settings,
+        emergency_funds,
+        accounts,
+        items,
+        settlements,
+        goal_spent,
+        goals_linked_both_sides,
+        goal_spending_accounts,
+        category_spent,
+        spent_transactions,
+        loose_ends,
+        last_month_loose_ends,
+        earliest_transaction,
+        newer_spending,
+        rule_filed_transfers,
+        links_with_leg_removed,
+        cross_currency_links,
+        rates,
+        provider_accounts,
+        connections,
+    })
+}
+
 impl Store {
     /// Everything a forecast from `as_of` reads, seen at one moment. `payments_through` is the
     /// last day [`ForecastData::spent_transactions`] are read for, each as far as the latest
@@ -537,103 +633,35 @@ impl Store {
         as_of: Date,
         payments_through: Date,
     ) -> Result<ForecastData, StoreError> {
-        let day = as_of.to_string();
-        let month_start = as_of.first_of_month().to_string();
-        let looked_at_from = bills_looked_at_from(as_of).to_string();
-        let read_from = payments_read_from(as_of).to_string();
         // One read transaction: a sync committing midway can't split a forecast.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let settings = fetch_forecast_settings(&mut *tx).await?;
-        let emergency_funds = fetch_emergency_funds(&mut *tx).await?;
-        let accounts = accounts_with_balances(&mut tx, &day).await?;
-        let month = CalendarMonth::of(as_of).map_err(StoreError::backend)?;
-        let items = read_planned_items(&mut tx, false, month).await?;
-        let settlements = settlements::all(&mut tx).await?;
-        let goal_spent = sqlx::query(GOAL_SPENT)
-            .bind(&day)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(StoreError::from_sqlx)?
-            .iter()
-            .map(|row| Ok((parsed(row, "goal")?, summed(row, "spent_minor")?)))
-            .collect::<Result<_, StoreError>>()?;
-        let goals_linked_both_sides = sqlx::query(GOALS_LINKED_BOTH_SIDES)
-            .bind(&day)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(StoreError::from_sqlx)?
-            .iter()
-            .map(|row| parsed(row, "goal"))
-            .collect::<Result<_, _>>()?;
-        let goal_spending_accounts = sqlx::query(GOAL_SPENDING_ACCOUNTS)
-            .bind(&day)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(StoreError::from_sqlx)?
-            .iter()
-            .map(|row| parsed(row, "account"))
-            .collect::<Result<_, _>>()?;
-        let category_spent = category_spending(&mut tx, &month_start, &day).await?;
-        let spent_transactions =
-            transaction_spending(&mut tx, &read_from, &payments_through.to_string()).await?;
-        let (loose_ends, last_month_loose_ends) =
-            loose_ends(&mut tx, &day, &month_start, &looked_at_from).await?;
-        let earliest_transaction = earliest_transaction(&mut tx, &day).await?;
-        let newer_spending = sqlx::query(NEWER_SPENDING)
-            .bind(&day)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(StoreError::from_sqlx)?
-            .iter()
-            .map(newer_spending_from_row)
-            .collect::<Result<_, _>>()?;
-        let rule_filed_transfers = rule_filed_transfers::read(&mut tx, &day, &month_start).await?;
-        let links_with_leg_removed = links_with_leg_removed(&mut tx, &day, &looked_at_from).await?;
-        let (cross_currency_links, rates) =
-            transfer_rates::for_forecast(&mut tx, as_of.first_of_month(), as_of).await?;
-        let (provider_accounts, connections) = feeds(&mut tx).await?;
+        let data = read_forecast(&mut tx, as_of, payments_through).await?;
         tx.commit().await.map_err(StoreError::from_sqlx)?;
-        Ok(ForecastData {
-            settings,
-            emergency_funds,
-            accounts,
-            items,
-            settlements,
-            goal_spent,
-            goals_linked_both_sides,
-            goal_spending_accounts,
-            category_spent,
-            spent_transactions,
-            loose_ends,
-            last_month_loose_ends,
-            earliest_transaction,
-            newer_spending,
-            rule_filed_transfers,
-            links_with_leg_removed,
-            cross_currency_links,
-            rates,
-            provider_accounts,
-            connections,
-        })
+        Ok(data)
     }
 
-    /// Each category's spending from `from` up to, not including, `until_exclusive`, by the
-    /// forecast's rules for a month's, netted and floored over the whole range.
+    /// The spending linked to each goal that has any, on every account, as a forecast from
+    /// `as_of` reads it: positive for money spent, ordered by goal.
     ///
     /// # Errors
     ///
-    /// [`StoreError::SumTooLarge`] for a sum too large for the database; backend
-    /// failures, including a row that no longer parses.
-    pub async fn category_spent_between(
-        &self,
-        from: Date,
-        until_exclusive: Date,
-    ) -> Result<Vec<CategorySpentRow>, StoreError> {
-        // No day comes before the calendar's first.
-        let Ok(through) = until_exclusive.yesterday() else {
-            return Ok(Vec::new());
-        };
+    /// As [`Self::forecast_data`].
+    pub async fn goal_spent(&self, as_of: Date) -> Result<Vec<(PlannedItemId, i64)>, StoreError> {
         let mut conn = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
-        category_spending(&mut conn, &from.to_string(), &through.to_string()).await
+        goal_spending(&mut conn, &as_of.to_string()).await
+    }
+}
+
+impl StoreTx {
+    /// [`Store::goal_spent`], as seen by this transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::forecast_data`].
+    pub async fn goal_spent(
+        &mut self,
+        as_of: Date,
+    ) -> Result<Vec<(PlannedItemId, i64)>, StoreError> {
+        goal_spending(&mut self.tx, &as_of.to_string()).await
     }
 }
