@@ -98,7 +98,7 @@ pub(super) fn card(
                         p.fine {
                             "Saying it isn't a duplicate clears the mark, here and on their side, and "
                             "is remembered: you aren't asked about these again unless a bank takes "
-                            "back a record of one."
+                            "back a record of one. You may be asked about another one next."
                         }
                         button.btn type="submit" { "It isn't a duplicate" }
                     }

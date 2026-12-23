@@ -34,6 +34,7 @@ use super::transfer_links::{check_splits_on_leg, refuse_deleting_leg};
 use super::unseen::{hide_unseen_in_tx, keep_unseen_links, splits_as_shown};
 use super::{Ledger, LedgerError, audit, complete_created};
 use crate::canonical::by_hand::ask_about_entered;
+use crate::canonical::drop_candidate;
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 
@@ -222,7 +223,8 @@ pub struct TransactionView {
     /// `manual` until a bank's record is merged into it, `imported` from then on.
     pub origin: TransactionOrigin,
     /// A person entered it, even if a bank's record was merged into it since and it is
-    /// `imported` now: it goes back to `manual` when that record leaves it.
+    /// `imported` now: it goes back to `manual` when a person takes its last record out,
+    /// un-merging it or unbinding the account.
     pub entered_by_hand: bool,
     /// The provider records it was imported from, oldest posting day
     /// first; empty for a manual transaction.
@@ -783,6 +785,7 @@ impl Ledger {
         if let Some(side) = &current.transfer_link {
             return Err(refuse_deleting_leg(&mut tx, &access, side).await);
         }
+        let mut asking = tx.listed_as_candidate(id).await?;
         tx.delete_transaction(id).await?;
         let changes = AuditChanges::new()
             .unset("account", current.account)
@@ -800,6 +803,13 @@ impl Ledger {
             changes,
         )
         .await?;
+        // What was asked about it is over: its other side may be the same purchase as another.
+        for one in &asking {
+            drop_candidate(&mut tx, now, &actor.into(), *one, id).await?;
+        }
+        asking.extend(&current.duplicate_candidates);
+        let by = crate::sync::apply::sync_actor();
+        ask_about_entered(&mut tx, now, &by, current.account, &asking, &[]).await?;
         tx.commit().await?;
         Ok(())
     }

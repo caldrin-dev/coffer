@@ -609,7 +609,9 @@ pub(super) async fn unmerge(
                    listing it back forgets it too. The answer is remembered: no sync asks \
                    about the pair again, unless a provider takes back a record of one of \
                    the two or gives it a new id, or a record is un-merged from one. They can \
-                   still be merged. Dismissing a \
+                   still be merged. If one was entered by hand, each is asked about at once with \
+                   the next nearest purchase of the amount, if there is one: the answer can come \
+                   back flagged again, about another transaction. Dismissing a \
                    transaction that is not flagged changes and records nothing. Needs \
                    `write` on the account.",
     security(("bearer" = [])),

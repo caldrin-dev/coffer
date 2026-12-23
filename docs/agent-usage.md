@@ -466,7 +466,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   (`write`) clears `possible_duplicate` when the candidates are distinct
   purchases. The answer is remembered: no sync asks about the pair again, unless a
   provider takes back a record of one of the two or gives it a new id, which may ask once more. Another
-  transaction can still be flagged with either. You can still merge a dismissed pair.
+  transaction can still be flagged with either: if one was entered by hand, each is asked about at once with
+  the next nearest of the amount, so read `flags` and `duplicate_candidates` in the answer. You can still merge a dismissed pair.
   Dismissals from before coffer remembered them may be asked about once more.
 - `POST /api/v1/transactions/{transaction_id}/unmerge` (`write`) moves one
   source record back into a transaction of its own. No sync asks about the two

@@ -1,6 +1,7 @@
 //! A purchase entered by hand that a bank reports too (spec §8.4, M9): a sync asks about it, so
 //! does entering it, and merging the two keeps what the person did, whatever the bank does later.
 
+mod asked_again;
 mod withdrawn;
 
 use axum::http::StatusCode;

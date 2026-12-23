@@ -45,7 +45,7 @@ use super::transactions::{TransactionView, attribution, current_splits, splits_v
 use super::transfer_links::discard_in_merge;
 use super::unseen::hide_unseen_in_tx;
 use super::{Ledger, LedgerError, audit, complete_created};
-use crate::canonical::by_hand::{hold_records, return_to_person};
+use crate::canonical::by_hand::{ask_about_entered, hold_records, return_to_person};
 use crate::canonical::{
     apply_imported_fields, drop_candidate, drop_stale_candidates, posted_connections,
 };
@@ -515,8 +515,9 @@ impl Ledger {
     /// Clears a transaction's `PossibleDuplicate` flag and forgets its
     /// candidates, each remembered as another purchase; a candidate that
     /// lists it back forgets it too, its own flag clearing when no candidate
-    /// is left. A transaction neither flagged nor listing candidates is
-    /// returned as it is, and nothing is recorded.
+    /// is left. If one of them was entered by hand, each side is asked about at once
+    /// with the next nearest it wasn't told apart from. A transaction neither flagged
+    /// nor listing candidates is returned as it is, and nothing is recorded.
     ///
     /// # Errors
     ///
@@ -578,6 +579,11 @@ impl Ledger {
         for candidate in mutual {
             drop_candidate(&mut tx, now, &actor.into(), candidate, current.id).await?;
         }
+        // Each side may be the same purchase as another, the next nearest.
+        let mut sides = vec![current.id];
+        sides.extend(&current.duplicate_candidates);
+        let by = apply::sync_actor();
+        ask_about_entered(&mut tx, now, &by, current.account, &sides, &[]).await?;
         let record = tx.get_transaction(current.id).await?;
         let mut views = [TransactionView::new(&record)];
         hide_unseen_in_tx(&mut tx, &access, &mut views).await?;

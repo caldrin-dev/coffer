@@ -697,6 +697,8 @@ impl Apply<'_> {
             let listing = self.tx.listed_as_candidate(transaction).await?;
             self.tx.delete_transaction(transaction).await?;
             self.touched.remove(&transaction);
+            // The other side of each question it was in may be the same purchase as another.
+            self.touched.extend(&current.duplicate_candidates);
             let changes = AuditChanges::new()
                 .unset("account", current.account)
                 .unset("origin", current.origin.as_str())

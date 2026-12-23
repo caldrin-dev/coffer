@@ -777,16 +777,21 @@ A flag set on a transaction that was already there, by a new amount or by M7, is
 is part of its `transaction.import`.
 
 **M9. A purchase entered by hand that a bank reports too is asked about, never joined.** After a sync
-or a bind has placed its records, after a merge or an un-merge, and when a person enters a transaction,
+or a bind has placed its records, after a merge or an un-merge, when a person enters or deletes a
+transaction, and when one dismisses a question,
 the account's manual transactions are paired with the imported ones of the same amount within 4 days,
-where one of the two is new or changed. As many pairs as there can be, then the fewest days apart; words
+where one of the two is new or changed. Those entered that are new, changed or never asked about are paired
+first, with every imported one, new or not, so each is asked about with the nearest it wasn't told apart
+from; then the other entered ones with what is new. As many pairs as there can be, then the fewest days apart; words
 (description and payee) only choose between pairs as many days apart. The later of the two is flagged with
 the earlier. Each is in one such question at most: three coffees entered and three reported are three
 questions. Both count until someone answers, as with any possible duplicate, and a bind's answer counts
 what it flagged (`possible_duplicates`). Those entered before coffer asked count as new at the first
 such look at their account after the upgrade, mostly its next sync, and never again
-(`entered_by_hand_unasked`, migration 0043). A pair told apart isn't asked about again; either may be
-asked about with another transaction that comes or changes later.
+(`entered_by_hand_unasked`, migration 0043). An account whose connection was removed before the upgrade has
+no next sync: its pairs of before are looked at once someone enters, deletes, merges or dismisses there, or
+binds it again. A pair told apart isn't asked about again. Dismissing a question, or losing its other side,
+asks about each side left with its next nearest at once, in the same transaction.
 - **Merging keeps the one entered by hand, whichever way it is asked,** with its category, splits, notes,
   review, assignee, goal, transfer link and payee. If the bank's side holds work of a person too, that is a 409
   `merge_conflict`, and it is discarded only by a merge into the one entered by hand that says so.

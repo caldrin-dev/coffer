@@ -333,7 +333,7 @@ async fn carry_out(
 }
 
 /// Deletes what `plan` says to, and forgets each question that was about one of them.
-/// Returns the transactions that asked.
+/// Returns the transactions of the other side of each.
 async fn delete_untouched(
     tx: &mut StoreTx,
     now: Timestamp,
@@ -356,7 +356,12 @@ async fn delete_untouched(
     for (transaction, candidate) in &asking {
         drop_candidate(tx, now, &actor.into(), *transaction, *candidate).await?;
     }
-    Ok(asking.into_iter().map(|(asked, _)| asked).collect())
+    let listed = plan
+        .deleted
+        .iter()
+        .flat_map(|one| &one.duplicate_candidates);
+    let asking = asking.into_iter().map(|(asked, _)| asked);
+    Ok(asking.chain(listed.copied()).collect())
 }
 
 /// Hands each transaction another provider reports too to that one: it shows what the next
