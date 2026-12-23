@@ -4,13 +4,18 @@
 //! of its own and answers what the API answers.
 //!
 //! The rows are in [`read`], which changes nothing, and by what they change in
-//! [`write`](self::write) and [`categories`]. [`create`] holds what create tools share.
+//! [`write`](self::write), [`categories`] and [`plan`]. [`create`] holds what create tools
+//! share.
 //!
-//! Nothing here manages tokens, members or secrets, moves money or deletes anything. A
-//! tool that changes data is marked `Needs::Area` or `Needs::Household`, and the handler decides.
+//! Nothing here manages tokens, members, connections or secrets, moves money or deletes an
+//! account, transaction, planned item, category or rule. Paid and skipped marks do go:
+//! `unsettle_plan_item` takes one back, and `update_plan_item` removes some with a new
+//! amount or schedule. A tool that changes data is marked `Needs::Area` or
+//! `Needs::Household`, never `Needs::Read`, and the handler decides.
 
 mod categories;
 mod create;
+mod plan;
 mod read;
 mod write;
 
@@ -40,7 +45,8 @@ const UNTRUSTED: &str = "Descriptions, payees, notes, names and labels in the an
 /// What a money amount is, for a tool that answers one.
 const MONEY: &str = "Amounts are integers in minor units with their ISO 4217 currency: \
     {\"minor_units\": -1234, \"currency\": \"USD\"} is -12.34 USD, and negative is money out \
-    of an account or money owed.";
+    of an account or money owed, except a planned item's amount, a positive magnitude with a \
+    `direction`.";
 
 /// The work of one call.
 pub(super) type Work = Pin<Box<dyn Future<Output = Result<Value, Problem>> + Send>>;
@@ -102,7 +108,7 @@ fn reply<T: Serialize>(answer: Result<Json<T>, Problem>) -> Result<Value, Proble
 
 /// Every row, in the order the tools are listed.
 fn rows() -> impl Iterator<Item = &'static Row> {
-    [read::ROWS, write::ROWS, categories::ROWS]
+    [read::ROWS, write::ROWS, categories::ROWS, plan::ROWS]
         .into_iter()
         .flatten()
 }
@@ -127,7 +133,8 @@ fn tool_of(row: &Row) -> Result<Tool, MissingFromDocument> {
         .read_only(row.needs == Needs::Read)
         // Replacing a value a person set isn't additive, which is what `false` promises.
         .destructive(row.needs != Needs::Read && !creates)
-        .idempotent(!creates)
+        // Asked again once its run is done, a queued operation queues another.
+        .idempotent(!creates && !operation.queues())
         .open_world(false);
     Ok(Tool::new(row.name, description, (row.input)(&operation)?)
         .with_title(row.title)

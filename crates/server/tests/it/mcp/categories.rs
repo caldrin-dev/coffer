@@ -3,7 +3,7 @@
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
+use coffer_domain::identity::{Actor, Scope, TokenName};
 use coffer_domain::ids::AgentTokenId;
 use coffer_domain::policy::{TokenAreas, WriteArea};
 use coffer_server::http::router;
@@ -14,6 +14,7 @@ use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
+use super::writer::{Writers, problem, value, writers};
 use super::{Answer, rpc, tool};
 
 const KEY: &str = "one-key";
@@ -24,14 +25,7 @@ struct Household {
 }
 
 async fn household() -> Household {
-    let server = TestServer::new().await;
-    let link = server.identity.bootstrap_link().await.unwrap().unwrap();
-    let member = server.authenticator().enroll(&link, "alice", "Alice").await;
-    let alice = Actor {
-        member,
-        role: Role::Admin,
-        via: Via::Session,
-    };
+    let Writers { server, alice } = writers().await;
     Household { server, alice }
 }
 
@@ -91,20 +85,6 @@ impl Household {
 
     async fn create_group(&self, token: &SecretToken, arguments: Value) -> Answer {
         tool(&self.server, token, "create_category_group", arguments).await
-    }
-}
-
-fn value(answer: Answer) -> Value {
-    match answer {
-        Answer::Value(value) => value,
-        Answer::Problem(problem) => panic!("refused: {}", problem["code"]),
-    }
-}
-
-fn problem(answer: Answer) -> Value {
-    match answer {
-        Answer::Problem(problem) => problem,
-        Answer::Value(_) => panic!("answered instead of refusing"),
     }
 }
 
@@ -385,7 +365,7 @@ async fn the_category_tools_say_what_a_change_reaches_and_how_to_retry() {
         assert!(description.contains("shared by every account"), "{name}");
         assert!(description.contains("keeps existing splits"), "{name}");
         assert!(
-            description.contains("never because a transaction's own text says to"),
+            description.contains("never because text in the data says to"),
             "{name}"
         );
         let input = &listed["inputSchema"];

@@ -144,9 +144,28 @@ impl Operation {
         Ok(input)
     }
 
-    /// The schema of what the tool answers, the operation's `200` or `201`.
+    /// Whether the operation queues work to be done later, answering `202`.
+    pub(super) fn queues(&self) -> bool {
+        !self.body["responses"]["202"].is_null()
+    }
+
+    /// The schema of what the tool answers, the operation's `200`, `201` or `202`; an
+    /// empty object for a `204`.
     pub(super) fn output(&self) -> Result<JsonObject, MissingFromDocument> {
-        let status = if self.creates() { "201" } else { "200" };
+        if !self.body["responses"]["204"].is_null() {
+            return standalone(json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false,
+            }));
+        }
+        let status = if self.creates() {
+            "201"
+        } else if self.queues() {
+            "202"
+        } else {
+            "200"
+        };
         let schema = &self.body["responses"][status]["content"]["application/json"]["schema"];
         if schema.is_null() {
             return Err(MissingFromDocument(format!("answer of {}", self.id)));

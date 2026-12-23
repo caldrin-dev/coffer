@@ -181,11 +181,11 @@ pub(super) async fn get(
                    its kind; changing it to `outflow` makes it a `bill` unless `spending` says \
                    otherwise. An outflow keeps its `tier` unless one is sent, a bill made a \
                    budget included; changing `direction` to `inflow` drops it, and to `outflow` \
-                   gives the default for its kind unless `tier` is sent. Changing `amount`, its \
-                   currency included, or `schedule` removes the \
-                   item's settlements from the household's current month on, since nobody said \
-                   that was paid: the answer shows what is left, the audit entry says which went, \
-                   and earlier months stay. Any other change keeps them, and a settled item can't \
+                   gives the default for its kind unless `tier` is sent. Changing `schedule` removes the \
+                   item's settlements from the household's current month on; changing `amount`, \
+                   its currency included, removes those from next month on, so a bill paid this \
+                   month stays paid. Nobody said the new terms were paid: the answer shows what \
+                   is left, the audit entry says which went, and earlier months stay. Any other change keeps them, and a settled item can't \
                    become a budget or income until they are deleted. Needs `write`; a token with \
                    account grants also needs `all` at `write`.",
     security(("bearer" = [])),
