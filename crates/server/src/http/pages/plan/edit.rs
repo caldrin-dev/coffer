@@ -6,6 +6,7 @@
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use coffer_domain::ids::PlannedItemId;
+use coffer_domain::plan::PlanItemType;
 use maud::{Markup, html};
 use serde::Deserialize;
 
@@ -73,8 +74,15 @@ fn edit_content(item: &PlannedItemView, choices: &Choices<'_>, csrf: &str) -> Ma
         h1 { "Change " (item.name) }
         section.card id="change-item" {
             p {
-                "Saving changes only what differs. A new amount or schedule undoes what was "
-                "settled for this month and later; earlier months stay as they were."
+                "Saving changes only what differs. "
+                @if item.schedule.item_type() == PlanItemType::OneOff {
+                    "A new date undoes what was settled for it, in any month. A new amount undoes "
+                    "what was settled for a later month; this month stays as it was."
+                } @else {
+                    "A new schedule undoes what was settled for this month and later. A new amount "
+                    "undoes what was settled for the later months it changes; this month stays as "
+                    "it was. Earlier months always do."
+                }
             }
             form method="post" action={ (PAGE) "/" (item.id) } {
                 (csrf_field(csrf))

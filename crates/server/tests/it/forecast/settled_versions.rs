@@ -190,6 +190,31 @@ async fn a_new_schedule_keeps_what_was_settled_before_this_month() {
     assert_eq!(settled_months(&answer), ["2026-10"]);
 }
 
+/// 100.00 on 20 October, settled, is moved to 25 November at 5,000.00 and back. Nobody said 5,000.00
+/// was paid, so nothing of October is settled any more, and last month's bill is asked about.
+#[tokio::test]
+async fn a_past_one_off_moved_away_and_back_is_no_longer_settled() {
+    let (world, _) = holding().await;
+    let home = world.expense("Home").await;
+    let item = world
+        .item(&outflow("Roof", 10_000, home, &one_off_on("2026-10-20")))
+        .await;
+    assert_eq!(world.marked_paid(&item, "2026-10").await, StatusCode::OK);
+
+    let away = json!({"schedule": one_off_on("2026-11-25"), "amount": usd(500_000)});
+    let moved = world.edited(&item, &away).await;
+    let back = json!({"schedule": one_off_on("2026-10-20")});
+    let returned = world.edited(&item, &back).await;
+
+    assert!(settled_months(&moved).is_empty(), "moved away");
+    assert!(settled_months(&returned).is_empty(), "moved back");
+    assert_eq!(world.forecast().await["settled"], json!([]), "the forecast");
+    assert!(
+        world.still_need().await == usd(500_000),
+        "what the plan now says is needed"
+    );
+}
+
 /// An amount pending from next month is what its settlement was made on: another edit of this month
 /// that leaves it alone leaves the settlement too.
 #[tokio::test]

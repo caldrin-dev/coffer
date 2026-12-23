@@ -67,7 +67,8 @@ pub enum SettlementAfter {
 /// What becomes of the settlement of `month` when its item goes from `before` to `after`: each
 /// month is compared with itself, at the version in force in it. A new schedule ends those from
 /// `this_month` on, and a new amount or currency those after it, since a bill paid this month
-/// stays paid. A month before `this_month` is history.
+/// stays paid. A month before `this_month` is history, but for a one-off that moves: it has only one
+/// occurrence, so moved back later, perhaps at another amount, it would find itself settled.
 #[must_use]
 pub fn settlement_after(
     month: CalendarMonth,
@@ -76,7 +77,13 @@ pub fn settlement_after(
     after: PlanTerms,
 ) -> SettlementAfter {
     if month < this_month {
-        return SettlementAfter::Stands;
+        let one_off_moved = matches!(before.schedule, PlanSchedule::OneOff { .. })
+            && before.schedule != after.schedule;
+        return if one_off_moved {
+            SettlementAfter::Ends
+        } else {
+            SettlementAfter::Stands
+        };
     }
     if month == this_month && before.may_settle(month) && !after.may_settle(month) {
         return SettlementAfter::Refuses;

@@ -28,7 +28,7 @@ const ENTITY: &str = "planned_item";
 const NOT_SETTLEABLE: &str = "only a recurring bill or a one-off outflow can be settled";
 const NO_OCCURRENCE: &str = "the item has no occurrence in that month";
 const TOO_MANY: &str = "an item holds at most 60 settlements";
-const SETTLED: &str = "the item is settled for some months: delete those settlements first";
+const SETTLED: &str = "the item is settled for this month: delete that settlement first";
 const LIST_TEXT_FAILED: &str = "settlement list serialization failed";
 
 /// One month a planned item is settled for.

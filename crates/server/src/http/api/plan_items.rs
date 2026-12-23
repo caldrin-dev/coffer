@@ -188,7 +188,8 @@ pub(super) async fn get(
                    whose own amount or kind changes loses its settlement, a change already pending \
                    from next month included. Nobody said the new \
                    terms were paid: the answer shows what is left, the audit entry says which went, \
-                   and earlier months stay. Any other change keeps them, and an item settled for \
+                   and earlier months stay, except that a one-off's new date removes its \
+                   settlement in any month. Any other change keeps them, and an item settled for \
                    this month can't become a budget or income this month until that settlement is \
                    deleted. Needs `write`; a token with account grants also needs `all` at `write`.",
     security(("bearer" = [])),
