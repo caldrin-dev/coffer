@@ -19,8 +19,8 @@
 //!
 //! It reads the pieces the forecast and free money read, so the three can't disagree: the cash,
 //! emergency fund, blockers and cautions of a 3-month forecast at the same day, the shared
-//! reduction, what an item still needs ([`still_needed`]) and what blocks one currency
-//! ([`currency_blockers`], [`blocks_currency`]).
+//! reduction, what an item still needs ([`still_needed`]), what a goal has set aside
+//! ([`set_aside`]) and what blocks one currency ([`currency_blockers`], [`has_number`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
@@ -28,17 +28,16 @@ use std::iter;
 use jiff::Span;
 use jiff::civil::Date;
 
-use super::free_money::{blocks_currency, currency_blockers};
+use super::free_money::{currency_blockers, has_number, set_aside, status};
 use super::lines::still_needed;
 use super::reduction::{self, ItemAdjustment, is_stored_budget};
 use super::{
-    Caution, CurrencyTotals, ForecastError, ForecastInput, ForecastStatus, ItemInput,
-    compute_forecast, money,
+    Caution, CurrencyTotals, ForecastError, ForecastInput, ItemInput, compute_forecast, money,
 };
 use crate::accounts::LiquidityClass;
 use crate::ids::AccountId;
 use crate::money::Currency;
-use crate::plan::{PlanDirection, PlanSchedule, goal_need};
+use crate::plan::{PlanDirection, PlanSchedule};
 use causes::{Claim, causes};
 
 mod causes;
@@ -144,10 +143,8 @@ pub fn compute_cash_projection(input: &ForecastInput) -> Result<CashProjection, 
         .collect();
     let mut currencies = Vec::with_capacity(forecast.totals.len());
     for totals in &forecast.totals {
-        let blocked = blockers
-            .iter()
-            .any(|blocker| blocks_currency(blocker, input, totals.currency));
-        let line = lines.get(&totals.currency).filter(|_| !blocked);
+        let has_line = has_number(&blockers, input, totals.currency);
+        let line = lines.get(&totals.currency).filter(|_| has_line);
         currencies.push(answer(input, totals, line, &days)?);
         cautions.extend(
             line.iter()
@@ -155,13 +152,8 @@ pub fn compute_cash_projection(input: &ForecastInput) -> Result<CashProjection, 
         );
     }
 
-    let status = if currencies.iter().all(|row| row.low_point.is_none()) {
-        ForecastStatus::Unavailable
-    } else if blockers.is_empty() && cautions.is_empty() {
-        ForecastStatus::Firm
-    } else {
-        ForecastStatus::Provisional
-    };
+    let any_line = currencies.iter().any(|row| row.low_point.is_some());
+    let status = status(any_line, &blockers, &cautions);
     Ok(CashProjection {
         as_of: input.as_of,
         through: days
@@ -226,7 +218,7 @@ fn lines<'a>(
             (totals.currency, line)
         })
         .collect();
-    let reduction = reduction::reduce(input, days.end_exclusive)?;
+    let reduction = reduction::reduce(input, days.end_exclusive, days.as_of)?;
     for (item, adjustment) in input.items.iter().zip(&reduction.by_item) {
         let Some(line) = lines.get_mut(&item.amount.currency) else {
             continue;
@@ -240,32 +232,11 @@ fn lines<'a>(
     Ok(lines)
 }
 
-/// What the goal `item` has set aside by `on`, less what was spent from it: nothing once finished,
-/// or for anything that isn't a goal.
-fn set_aside_by(item: &ItemInput, on: Date) -> i128 {
-    match item.schedule {
-        PlanSchedule::Goal {
-            start_on,
-            due_on,
-            completed: false,
-        } => i128::from(goal_need(
-            item.amount.minor_units,
-            item.goal_spent_minor,
-            start_on,
-            due_on,
-            on,
-        )),
-        PlanSchedule::Goal { .. }
-        | PlanSchedule::Recurring { .. }
-        | PlanSchedule::OneOff { .. } => 0,
-    }
-}
-
 /// Adds what a goal sets aside each day, the first day holding all it has so far.
 fn add_goal<'a>(item: &'a ItemInput, days: &Days, line: &mut Line<'a>) {
     let mut so_far = 0;
     for (&on, flows) in days.dates.iter().zip(&mut line.flows) {
-        let by_then = set_aside_by(item, on);
+        let by_then = i128::from(set_aside(item, on));
         flows.set_aside += by_then - so_far;
         so_far = by_then;
     }

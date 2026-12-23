@@ -6,8 +6,10 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod buckets;
 mod goals;
 mod reads;
+mod report_rows;
 mod rule_filed;
 
 use coffer_domain::accounts::{AccountKind, AccountName, BalanceSource, BelongsTo, LiquidityClass};

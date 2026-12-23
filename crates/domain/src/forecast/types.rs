@@ -257,7 +257,7 @@ pub enum FeedStatus {
     ReauthRequired,
 }
 
-/// Why a forecast could not be answered.
+/// Why a forecast, or an answer built from its input, could not be given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ForecastError {
@@ -265,6 +265,10 @@ pub enum ForecastError {
     /// wrapped number.
     #[error("the forecast's totals are too large to represent")]
     OutOfRange,
+    /// The caller left out what the answer reads, or gathered it for another day. Never a number
+    /// worked out without it.
+    #[error("the input lacks what the answer reads")]
+    IncompleteInput,
 }
 
 /// The answer: how much cash is free over the window from `as_of` up to, and
@@ -565,7 +569,8 @@ pub enum Blocker {
     /// A counted account has no balance, so it could hold anything.
     BalanceMissing { account: AccountId, name: String },
     /// The plan uses a currency no open account that counts as cash is in. Free money and the
-    /// cash projection have no number for it; the forecast never raises it.
+    /// cash projection have no number for it, and a month's buckets don't know what was spent in
+    /// it; for a past month, an account open during it is enough. The forecast never raises it.
     NoCountedAccountInCurrency { currency: Currency },
 }
 

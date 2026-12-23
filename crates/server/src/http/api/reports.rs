@@ -21,9 +21,9 @@ use crate::ledger::plan_report::PlanReportQuery;
     tag = tags::REPORTS,
     description = "Per category and month, what the plan says against what happened. `planned` \
                    is the occurrences of today's active items falling in the month, not spread \
-                   across months, and the plan has no history, so changing an item rewrites past \
-                   months. `actual` is posted splits on any of the household's accounts: \
-                   positive for spending in an \
+                   across months, at the amount, category and spending kind the item had that \
+                   month, on today's schedule. `actual` is posted splits on any of the \
+                   household's accounts: positive for spending in an \
                    `expense` category and for income in an `income` one, net of refunds, so it \
                    can be negative. `transfer` categories don't count. `difference` is `planned` \
                    minus `actual`, and `rolling_average` the mean of `actual` over the \
@@ -50,13 +50,15 @@ use crate::ledger::plan_report::PlanReportQuery;
                    An occurrence a person settled (`settlePlanItem`) stays in `planned`, since it \
                    is what was planned: a row's `settled` says how much of `planned` it is, and \
                    the list `settled` says which item, for which month, and whether `paid` or \
-                   `skipped`. A settled occurrence takes no share of the spending in `rollovers`, \
-                   since that spending wasn't for it.\n\n\
+                   `skipped`. In `rollovers` one settled as `paid` takes the payment that fits it, \
+                   or up to its amount of the spending, once over the reported months, and one \
+                   settled as `skipped` takes nothing.\n\n\
                    `rollovers` has a line for each category and currency with a budget: what was \
                    `budgeted` over the reported months up to today's, what they `spent` on it while \
-                   a budget was running, once bills and one-offs dated up to today have taken \
-                   their share, and the `rollover` between them, positive for unspent and negative \
-                   for overspent. It is a window over those months, not a running balance, so \
+                   a budget was running, less what bills and one-offs take as in the forecast, \
+                   and the `rollover` between them, positive for unspent and negative for \
+                   overspent. A payment that may be the budget's own spending stays on the \
+                   budget, up to the bill's amount. It is a window over those months, not a running balance, so \
                    moving `from` changes it, and today's month counts all its budget occurrences. \
                    A bill has none, and the forecast doesn't carry it over. `partial_months` names \
                    the reported month holding today, whose figures aren't final. Amounts are \

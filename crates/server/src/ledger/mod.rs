@@ -6,6 +6,7 @@
 
 pub mod accounts;
 mod balances;
+pub mod buckets;
 pub mod categories;
 pub mod duplicates;
 pub mod emergency_funds;

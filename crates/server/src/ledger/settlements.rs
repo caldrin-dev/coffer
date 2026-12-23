@@ -64,12 +64,12 @@ pub struct SettlementInput {
     pub kind: SettlementKind,
 }
 
+/// The months settled of each item, and how.
+pub(super) type Settled = BTreeMap<PlannedItemId, BTreeMap<CalendarMonth, SettlementKind>>;
+
 /// `settlements` by item and month.
-pub(super) fn settled_months(
-    settlements: &[SettlementRecord],
-) -> BTreeMap<PlannedItemId, BTreeMap<CalendarMonth, SettlementKind>> {
-    let mut found: BTreeMap<PlannedItemId, BTreeMap<CalendarMonth, SettlementKind>> =
-        BTreeMap::new();
+pub(super) fn settled_months(settlements: &[SettlementRecord]) -> Settled {
+    let mut found = Settled::new();
     for one in settlements {
         found
             .entry(one.item)

@@ -693,9 +693,9 @@ first entry):
 
 | `kind` | Means | Do |
 |---|---|---|
-| `no_counted_accounts` | No open `cash` or card account is in the forecast. | Look at `accounts[].not_counted`. Create or bind the household's accounts, or set `include_in_forecast` on the right ones (`PATCH /accounts/{id}`). A flag doesn't fix this on an account with `not_household`: `true` is a 422, because that money isn't the household's cash. |
+| `no_counted_accounts` | No open `cash` or card account is in the forecast. | A past month's buckets have it only when no such account was open during the month. Look at `accounts[].not_counted`. Create or bind the household's accounts, or set `include_in_forecast` on the right ones (`PATCH /accounts/{id}`). A flag doesn't fix this on an account with `not_household`: `true` is a 422, because that money isn't the household's cash. |
 | `balance_missing` (`account`, `name`) | A counted account has no balance on or before `as_of`, so it could hold anything. | Record one (`PUT /accounts/{id}/balances/{on}`), wait for or request a sync of a linked account, or take the account out of the forecast. An account with `not_household` never raises this, and no flag makes a held account's balance count: if this one isn't the household's money, a member says so with `belongs_to`. |
-| `no_counted_account_in_currency` (`currency`) | Only from free money and the cash projection, never the forecast: the plan or a closed card uses a currency no open account that counts as cash is in. That currency has no number, and the others keep theirs. | Create or bind the account that holds it, or set `include_in_forecast` on the right one. If the money really moves through an account in another currency, plan the item in that currency. |
+| `no_counted_account_in_currency` (`currency`) | Only from free money, the cash projection and the buckets, never the forecast: the plan or a closed card uses a currency no open account that counts as cash is in. That currency has no number, and the others keep theirs. A past month's buckets have it only when no such account was open during the month. | Create or bind the account that holds it, or set `include_in_forecast` on the right one. If the money really moves through an account in another currency, plan the item in that currency. |
 | `mixed_currencies` (`currencies`) | More than one currency is in use. A forecast doesn't convert between currencies (what a household can invest is held per currency, and one converted figure would hide that), so there is no `surplus`. Conversion lives in [net worth](agent-net-worth.md), which does not lift this. | Report each row of `totals` on its own, with its own `surplus`, and never add them. Each currency has its own emergency fund, applied to its row only: a months target is worked out from that currency's recurring `must_pay` and `essentials` outflows. |
 
 **Cautions** keep the number but make it `provisional`. Each has a `kind`
@@ -1112,6 +1112,134 @@ low point         = the earliest day of the lowest projected cash
 - Report the low point with its day and causes, and say when it dips into the emergency fund or
   falls below 0. Never report a `provisional` answer without its cautions.
 
+## Buckets
+
+`GET /api/v1/buckets` (MCP `get_buckets`; `read`, and `all` at `transactions` for a token with
+grants) answers "how is each part of the plan doing this month?". `month` (`YYYY-MM`) is this
+month by default, or one of the 36 before it; any other is a 422. This month is worked out as
+of today and a past one as of its last day, with the plan in force that month.
+
+- Each planned outflow with an occurrence in the month is a bucket, with `planned`, `spent`,
+  `left` (what it still needs) and `over` (how far spending went past the plan). None is ever
+  below 0, and one bucket's `over` lowers no other's `left`.
+- **A bill or a one-off** is spent by the payment matched to it, as in
+  [What pays a bill](#what-pays-a-bill), or in a past month as in
+  [Finished months](#finished-months). Paid for less than planned, settled or skipped, it has
+  nothing left.
+- **A budget** is spent by its category's spending, less what bills took. Each purchase counts
+  on one budget. Those sharing a category are used up in date order, the ones that repeat
+  monthly or more often first, and the last carries what is past them all.
+- **A budget that repeats less often than monthly** answers for its `period`, in whole calendar
+  months (`until_exclusive` is the first day after it): `planned` is the whole period's and
+  `spent` what was spent since it began. Say which months it covers. `totals` adds it whole,
+  beside the other buckets' single month.
+- **`pace`**, on this month's other budgets, sets `elapsed_permille`, the share of the month
+  gone by, beside `spent_permille`, the share of the budget spent, both in thousandths. `ahead`
+  means it is being spent faster than the month goes by.
+- `goals` says what each goal has set aside, `spent` and `remaining`, as `goal` does on
+  `GET /plan-items`. Goals are not in `totals`.
+- `emergency_funds` and `free_money` in `totals` are this month's only, and `null` for a past
+  month.
+- `left` in `totals` isn't free money's `still_need.total`. It is this month's plan alone, with
+  a longer budget's whole period. `still_need` also holds must-pay bills due in the 30 days
+  after today and last month's unpaid bills, and sees only this month of a longer budget: a
+  rent of 1,000 due on the 3rd of next month is in `still_need` and in no bucket's `left`.
+- Spending counts as far as the balances on `as_of` show it, and in a past month as far as today's
+  balances do. What they don't show is in `spending_newer_than_balance`, and closing the account
+  doesn't lift that: with 250 of October's groceries dated after its last balance, October still says
+  250 are missing. `status` is `unavailable` when no currency has a balance: the buckets are still
+  listed, but don't report their `spent` or `left`. Never report a `provisional` answer without its
+  cautions, which are the forecast's.
+- `no_counted_account_in_currency` names a currency of the plan with no open account that counts as
+  cash, as in [Free money](#free-money): don't report the `spent` or `left` of its buckets either. A
+  past month asks whether one was open during it, so an account closed since is enough: with the only
+  euro account closed on 20 November, October and November have what was spent on it and no blocker,
+  and December has the blocker. `no_counted_accounts` follows the same rule: a household whose only
+  account closed on 20 November has it from December on. An account counts for what is dated up to the
+  day after it closed, for the time zones: with one closed on 31 October, 250 dated 1 November are in
+  November's `spent`, with no blocker.
+
+## Finished months
+
+A past month's buckets, the earlier months of a budget that repeats less often than monthly, and
+the `rollovers` of plan versus actual all match payments to bills by one record of the months that
+are over, so they agree on what paid what. They don't count the same accounts: buckets count those
+in the forecast, up to what today's balances show, and the report every account of the household's.
+In the record:
+
+- A payment pays one bill at most: the nearest by date among those it fits, by the same rules of
+  category, currency and amount as today's. Half way between two, it is the older one's, paid late. It
+  can be posted from 7 days before the bill to the end of the month after it. A missed bill stays
+  missed: rent of 1,000 paid in October and November but not in September leaves September's 1,000
+  `left`, with `bill_not_seen`.
+- A payment comes off the budgets of the month it was posted in, once, whichever month's bill it
+  paid.
+- A bill settled as `paid` that no payment fits takes up to its amount from its own month's
+  spending, never from another month's.
+- An account counts for what was posted while it was open, so closing it later takes nothing out of a
+  finished month, once the month after it is over. Until then a late payment can leave: October's rent
+  of 1,000 of the 20th, paid on 4 November from an account closed on 20 November, reads as missed
+  after the closing, with `bill_not_seen`, and as paid again on 1 December.
+
+What can still change a finished month:
+
+- **Until the month after it is over, a payment of that month.** Rent of 1,000 on the 3rd, October's
+  paid on 29 October and November's on 5 November: until the 5th, the 29th is nearest 3 November, so
+  October's rent reads as missed. From the 5th it reads as paid. It can take until the 1st: with the
+  rent due on the 1st and the same two payments, October's reads as missed all through November and as
+  paid on 1 December. After 30 November nothing posted later changes October.
+- **What people edit:** the plan, a category, a settlement, or a transaction of those days.
+- **Taking an account out of the forecast, or saying it isn't the household's.** With 250 of October's
+  groceries on an account that is now `someone_else`'s, October's budget of 400 reads 0 spent. The
+  report leaves that account out too, but still counts one only taken out of the forecast.
+
+What changes on the 1st, when this month closes and the nearest bill decides instead of the oldest:
+
+- **This month is the careful reading, and can give some back when it closes.** A bill of 100
+  settled as `paid` in October, when October's category spent 60, takes 60 from October and, while
+  November runs, 40 from November's budget. On 1 December November's budget has the 40 back.
+- **It can also lose a bill.** Bills of 100 on 10 and 20 November, paid on the 4th and the 13th, both
+  read as paid in November. The 13th is nearest the 10th, and the 4th is too early for the 20th: on 1
+  December one is missed, and the other 100 is on November's budget.
+- **An early payment can go back to the month before.** A bill of 100 on 2 November, paid on 28
+  October and again on 2 November: while November runs the forecast gives it the older payment, and
+  the second is on November's budget. On 1 December the second paid it, and October's budget has the
+  first. It happens to October's own bills too: a bill of 1,000 on 28 October, paid on 22 October and
+  again on 2 November, is paid by the first while November runs, and November's budget has the second.
+  On 1 December the second paid it, being nearer, and October's budget has the first. No caution says
+  so: October is `firm` both times.
+- **A frequent bill paid a little late can read as missed until then.** 1,000 every Wednesday, each
+  paid the day after and none missed: all through November, October reads 3,000 of 4,000 with
+  `bill_not_seen`, because the forecast gives the payment of 29 October to a bill of November's. On 1
+  December it reads 4,000.
+- **A refund can make this month take a settled bill's money again.** 100 spent in October and 60
+  of it refunded, with a bill of 100 settled as `paid`: October gives the 40 it kept, and
+  November's forecast may still take 100.
+- **Last month's missed bill can read as paid today.** Rent due on the 15th, missed in October and
+  paid on 15 November: the forecast gives that payment to October's rent, the oldest, and still needs
+  November's. October's buckets say October was missed. Either way one rent is owed. On 1 December
+  November's rent reads as paid.
+
+What to know when you explain one:
+
+- **A bill always paid nearer the next one shows a missed one at its start.** 100 every Wednesday from
+  2 September to 28 October, each paid 4 days late, so 3 days before the next: nine bills, nine
+  payments. September still reads 400 of 500 with `bill_not_seen`, and the last 100 is on November's
+  budget.
+- **A nearer date wins over an exact amount.** Bills of 100 on the 5th and 105 on the 8th, paid 100 on
+  the 8th and 105 on the 9th, read as 105 and 100. With only the 105 paid, on the 6th, it is the bill
+  of 105 that reads as missed.
+- **A payment too late for its bill is budget spending.** A bill of 200 of 10 September paid on 5
+  November stays unpaid, and the 200 are on November's budget.
+- **A payment that might be the budget's stays on it, whole.** Beside a budget of 400, 105 for a
+  bill of 100 leaves the bill not seen, with `bill_payment_unclear`, and 105 on the budget.
+- **An early payment for next month's first week isn't an older bill's.** With one bill of 100 due
+  on 10 October and another on 3 December, 100 posted on 28 November pays neither October's nor
+  any other bill older than November's.
+- **A refund lowers the month it was posted in**, and undoes a payment of that month only: rent of
+  1,000 paid in October and refunded in November stays paid in October's buckets. `rollovers`
+  differ, since they report their months as one: over October and November that rent paid nothing.
+
 ## Plan versus actual
 
 `GET /api/v1/reports/plan-vs-actual` (`read`, and `all` at `transactions` for a
@@ -1178,8 +1306,8 @@ average covers, ending at its row's month).
 per list.)
 
 - `planned` is the occurrences of today's active items that fall in the month,
-  bucketed where they fall, not spread across months. The plan has no history:
-  editing an item rewrites past months. `difference` is `planned` minus `actual`.
+  bucketed where they fall, not spread across months. Each month reads
+  the amount, category and spending kind the item had then, on today's schedule. `difference` is `planned` minus `actual`.
 - `actual` is posted splits on any of the household's accounts, counted or not
   (balance dates decide what a forecast may trust, not what happened): spending
   in an `expense` category, income in an `income` one, net of refunds, so a month
@@ -1224,17 +1352,36 @@ per list.)
   another month shows as the two differing. A fee isn't here: it stays what its leg is filed as.
 - `rollovers` has a line per category and currency with a budget: what was
   `budgeted` over the reported months up to today's, what they `spent` while a
-  budget was running once bills and one-offs dated up to and including today took
-  their share,
-  and the `rollover` between them (positive unspent, negative overspent). It is
-  a window over the months you asked for, not a running balance: moving or
-  widening `from` changes it. Today's month counts all its budget occurrences,
-  including those still to come, and a refund in a month where a bill absorbs the
-  spending is lost to it. A bill has no rollover, and the forecast carries nothing
-  over.
-- A settled bill or one-off takes no share of the month's spending in `rollovers`, as
-  in the forecast: it was paid some other way, so spending in its category wasn't
-  for it, and all of that goes on the budget.
+  budget was running, and the `rollover` between them (positive unspent, negative
+  overspent). It is a window over the months you asked for, not a running balance:
+  moving or widening `from` changes it. Today's month counts all its budget
+  occurrences, including those still to come. A bill has no rollover, and the
+  forecast carries nothing over.
+- A rollover's `spent` is the category's `actual` less what its bills and one-offs take,
+  as in [Finished months](#finished-months), or for today's month in the forecast: rent planned at 1,000 and paid 1,080 takes 1,080, when 1,080 is more than the
+  category's budgets plan for the month. A payment comes out of the month it was posted
+  in, even when it was early or late for its bill, and pays one bill only. Unlike the
+  forecast, today's month's matching reads every payment `actual` counts, on any of the household's
+  accounts and whatever its last balance shows.
+- A payment that isn't told apart from the budget's spending stays on the budget, even when it
+  is close to the bill: all of it in a finished month, up to the bill's amount in today's. In a
+  category with a budget of 400, a bill of 100 paid at 105 leaves 105 on the budget once the
+  month is over, and 100 before: 105 fits the bill, but it isn't the
+  exact amount and the budget could have spent it. A category of its own for the bill, or
+  settling its month as `paid`, ends that.
+- A bill's payment also stays on the budget, all of it, when it:
+  - is more than 10% off the bill, more than 7 days before it, or posted after the end of the
+    month that follows it;
+  - is flagged as a possible duplicate;
+  - was undone by a refund of 25% to 110% of it within the reported months, even one for
+    something else: the newest charge the refund fits is the one undone. Rent of 1,000 with 300
+    back leaves 700. Any other refund only lowers `spent`;
+  - is one more than the bills it fits: each pays the nearest one, and none may be left.
+- A bill settled as [`paid`](#settling-a-month) takes the payment that fits it, or, when none
+  does, up to its own amount from what the category spent. One settled as `skipped` takes
+  nothing.
+- A bill settled as `paid` that no payment fits takes up to its amount from its own month, and from
+  no other. A month in which no budget of the category runs takes nothing for such a bill.
 - `cautions` lists what to look at, changing no amount above. For now only
   `transfer_link_rate_mismatch` (`link`, `outflow`, `inflow`, `expected_inflow`, `rate_on`,
   `manual_rate`): a [transfer link](agent-usage.md#across-currencies) between counted accounts in

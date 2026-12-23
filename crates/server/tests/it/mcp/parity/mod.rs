@@ -466,6 +466,12 @@ fn forecast_cases() -> Vec<Case> {
             "/api/v1/forecast?horizon_months=3&include_income=false",
         ),
         get("get_free_money", json!({}), "/api/v1/free-money"),
+        get("get_buckets", json!({}), "/api/v1/buckets"),
+        get(
+            "get_buckets",
+            json!({"month": "2026-01"}),
+            "/api/v1/buckets?month=2026-01",
+        ),
         get("get_cash_projection", json!({}), "/api/v1/cash-projection"),
         get(
             "get_cash_projection",

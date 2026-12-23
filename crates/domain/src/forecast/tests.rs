@@ -22,7 +22,9 @@ use crate::plan::{
 
 mod account_cautions;
 mod bill_matching;
+mod bills_paid;
 mod blockers;
+mod buckets;
 mod budget_month;
 mod clamp_and_duplicates;
 mod emergency_fund_caution;
@@ -32,6 +34,7 @@ mod goals_and_emergency_fund;
 mod golden;
 mod inflow_window;
 mod item_cautions;
+mod late_payments;
 mod newer_spending;
 mod paid_early;
 mod projection;

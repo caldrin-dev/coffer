@@ -1,0 +1,178 @@
+//! A month's buckets (money redesign §4.2, §10): what the store holds, turned into the input of
+//! the domain's calculation, from the forecast's own read and input.
+//!
+//! It sums every account, so it needs the forecast's access, decided before anything is read. It
+//! writes nothing.
+
+use coffer_domain::forecast::{
+    Buckets, BucketsInput, ForecastError, ForecastInput, MonthsInput, RefundsUndo, compute_buckets,
+    compute_free_money, long_budgets, months_read, record_months,
+};
+use coffer_domain::identity::Actor;
+use coffer_domain::plan::{CalendarMonth, ForecastSettings, validate_as_of};
+use coffer_store::{BucketsData, ForecastData, MonthsToRead, StoreError};
+use jiff::Span;
+use jiff::civil::Date;
+use serde::Deserialize;
+use utoipa::IntoParams;
+
+use super::forecast::{input, items_over, spent_transaction};
+use super::settlements::settled_months;
+use super::{Ledger, LedgerError, plan_items};
+
+/// How many months before this one can be asked for.
+const MONTHS_BACK: i8 = 36;
+
+const FUTURE_MONTH: &str = "buckets are for this month or earlier";
+const TOO_OLD: &str = "buckets go back 36 months from this one at most";
+const TOO_LARGE: &str = "the buckets' totals are too large to represent";
+const INCOMPLETE: &str = "the buckets' input was incomplete";
+const NO_MONTH: &str = "today has no calendar month";
+
+/// Which month's buckets.
+#[derive(Debug, Clone, Copy, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct BucketsQuery {
+    /// The month, written `YYYY-MM`: this month, the default, or one of the 36 before it.
+    pub month: Option<CalendarMonth>,
+}
+
+/// The month asked for, and today.
+#[derive(Clone, Copy)]
+struct Asked {
+    today: Date,
+    this_month: CalendarMonth,
+    month: CalendarMonth,
+    /// Today, or a past month's last day.
+    as_of: Date,
+}
+
+impl Ledger {
+    /// The buckets of `month`, by default the household's current one: at its today for that one,
+    /// and at the last day of a past one, with what paid its bills through the month after.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::Denied`] without the forecast's access; [`LedgerError::Invalid`] for a month
+    /// after this one or too long ago, or totals too large to represent; storage failures.
+    pub async fn buckets(
+        &self,
+        actor: &Actor,
+        month: Option<CalendarMonth>,
+    ) -> Result<Buckets, LedgerError> {
+        self.authorize_forecast(actor).await?;
+        let today = self.today().await?;
+        validate_as_of(today).map_err(plan_items::invalid)?;
+        let this_month = CalendarMonth::of(today).map_err(|_| LedgerError::Internal(NO_MONTH))?;
+        let month = month.unwrap_or(this_month);
+        if month > this_month {
+            return Err(LedgerError::Invalid(FUTURE_MONTH));
+        }
+        let oldest = today
+            .first_of_month()
+            .checked_sub(Span::new().months(MONTHS_BACK))
+            .unwrap_or(Date::MIN);
+        if month.first_day() < oldest {
+            return Err(LedgerError::Invalid(TOO_OLD));
+        }
+        let asked = Asked {
+            today,
+            this_month,
+            month,
+            as_of: month.first_day().last_of_month().min(today),
+        };
+        let data = self
+            .store
+            .buckets_data(asked.as_of, today, |data| {
+                let from = first_month(data, asked)?;
+                Some(MonthsToRead {
+                    days: months_read(from, month, today),
+                    counted_from: from.first_day(),
+                    with_today: month.next() >= this_month,
+                })
+            })
+            .await
+            .map_err(|err| match err {
+                StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
+                other => other.into(),
+            })?;
+        answer(asked, data).map_err(|err| match err {
+            ForecastError::OutOfRange => LedgerError::Invalid(TOO_LARGE),
+            // `IncompleteInput`, a mistake in what is gathered here and never the caller's, and
+            // whatever else `ForecastError`, which is non-exhaustive, comes to hold.
+            _ => LedgerError::Internal(INCOMPLETE),
+        })
+    }
+}
+
+/// The first month the record needs: where the first period of a budget that repeats less often
+/// than monthly starts, or the past month asked for. `None` for this month without such a budget.
+/// A period out of range reads no more here: the calculation refuses it.
+fn first_month(data: &ForecastData, asked: Asked) -> Option<CalendarMonth> {
+    let days = (asked.month.first_day(), asked.as_of);
+    let items = items_over(&data.items, days, &settled_months(&data.settlements));
+    let long = long_budgets(&items, asked.month).ok()?;
+    let first = long
+        .iter()
+        .map(|budget| budget.period.from)
+        .chain((asked.month < asked.this_month).then(|| asked.month.first_day()))
+        .min()?;
+    CalendarMonth::of(first).ok()
+}
+
+/// `data` as a forecast from `as_of` reads it.
+fn read_at(today: Date, as_of: Date, mut data: ForecastData) -> ForecastInput {
+    // As free money: its own window, and never income, whatever these say.
+    let settings = ForecastSettings {
+        include_income: false,
+        default_horizon_months: 1,
+        stale_after_days: data.settings.stale_after_days,
+    };
+    let funds = std::mem::take(&mut data.emergency_funds);
+    input(today, as_of, settings, funds, data, Vec::new())
+}
+
+fn answer(asked: Asked, data: BucketsData) -> Result<Buckets, ForecastError> {
+    let Asked {
+        today,
+        month,
+        as_of,
+        ..
+    } = asked;
+    let from = first_month(&data.forecast, asked);
+    let items = data.forecast.items.clone();
+    let settled = settled_months(&data.forecast.settlements);
+    let forecast = read_at(today, as_of, data.forecast);
+    let current = as_of == today;
+    let months = from
+        .map(|from| {
+            let this_month = if current {
+                Some(forecast.clone())
+            } else {
+                data.today.map(|data| read_at(today, today, data))
+            };
+            record_months(MonthsInput {
+                today,
+                from,
+                through: month,
+                items: items_over(&items, months_read(from, month, today), &settled),
+                spent_transactions: data
+                    .spent_transactions
+                    .iter()
+                    .map(spent_transaction)
+                    .collect(),
+                refunds: RefundsUndo::ItsMonth,
+                this_month,
+            })
+        })
+        .transpose()?;
+    let free_money = current.then(|| compute_free_money(&forecast)).transpose()?;
+    compute_buckets(&BucketsInput {
+        forecast,
+        month,
+        months,
+        free_money,
+        closed_since: data.closed_since,
+    })
+}

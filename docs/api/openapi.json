@@ -1057,6 +1057,114 @@
         ]
       }
     },
+    "/api/v1/buckets": {
+      "get": {
+        "tags": [
+          "forecast"
+        ],
+        "summary": "A month's buckets.",
+        "description": "For one month, what each planned outflow planned, spent and has left. This month is answered as of today, and one of the 36 months before it as of its last day, with the plan in force that month; a later or older month is 422.\n\nEvery outflow with an occurrence in the month is a bucket. `left` is what it still needs and `over` how far spending went past the plan, neither below 0. A `bill` or `one_off` is spent by the payment matched to it, as the forecast matches them, even one posted in the month after; one paid for less than planned, settled or skipped has nothing left. A `budget` is spent by its category's spending, less what bills took. Each purchase counts on one budget: those sharing a category are used up in date order, budgets that repeat monthly or more often first, and the last one carries what is past them all.\n\nA budget that repeats less often than monthly answers for its whole `period`, in whole calendar months, with what was spent in it through `as_of`. `period` is `null` on any other bucket. `pace`, for this month's other budgets only, compares the share of the month gone by with the share of the plan spent, in thousandths.\n\n`goals` are listed apart, each with what it should have set aside by `as_of`. `totals` adds the buckets up per currency, goals left out, and mixes periods when a budget has its own. Currencies are never added together or converted. `emergency_funds` and each total's `free_money` are this month's only, as `getFreeMoney` answers them, and `null` for a past month.\n\nSpending counts as far as the accounts' balances on `as_of` show it, as in the forecast. `status` is `unavailable` when no currency has a balance to read spending by: the buckets are still listed, but what they say was spent and is left isn't known. It is `provisional` with any blocker or caution, and `firm` otherwise; `getForecast` describes the blockers and cautions.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "operationId": "getBuckets",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "description": "The month, written `YYYY-MM`: this month, the default, or one of the 36 before it.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarMonth"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The month's buckets, even when what was spent isn't known: see `status`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Buckets"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/cash-projection": {
       "get": {
         "tags": [
@@ -5643,7 +5751,7 @@
           "reports"
         ],
         "summary": "Plan versus actual.",
-        "description": "Per category and month, what the plan says against what happened. `planned` is the occurrences of today's active items falling in the month, not spread across months, and the plan has no history, so changing an item rewrites past months. `actual` is posted splits on any of the household's accounts: positive for spending in an `expense` category and for income in an `income` one, net of refunds, so it can be negative. `transfer` categories don't count. `difference` is `planned` minus `actual`, and `rolling_average` the mean of `actual` over the `average_months` calendar months ending at that month, zeros included.\n\nMost money that isn't in `actual` is reported beside it, at what its splits say, not the transaction's revised amount. Not reported here: a deposit with no splits, which may be income (`getSpending` has it in `uncategorized_inflows`), what is in a `transfer` category, pending transactions, and money with no splits on invested or illiquid accounts or on accounts that aren't the household's (`listTransactions` has them). `not_the_households` is the net of categorized money on those last ones, whatever its flags. A charge, or a deposit in an `income` category, whose provider removed it or revised it away from its splits stays out of `actual`, with the amount in `left_out`; a refund on such a transaction keeps counting. A possible duplicate stays in `actual`, with the amount in `possible_duplicate`. A split linked to a goal counts only on that goal's line in `goals`, as `spent_against` beside what its schedule `accrued`, and a removed, revised or possibly duplicate charge there is in that line's `left_out`. Outflows with no splits are never spending: `uncategorized` lists them, without invested and illiquid accounts. What a transfer link between two counted accounts says moved is out of all of these, whatever it is filed as: `moved_between_counted_accounts` says what left and what arrived, per month and currency, and a difference between the legs stays as filed. Any other link changes nothing here. An account closed since its leg posted still counts.\n\nAn occurrence a person settled (`settlePlanItem`) stays in `planned`, since it is what was planned: a row's `settled` says how much of `planned` it is, and the list `settled` says which item, for which month, and whether `paid` or `skipped`. A settled occurrence takes no share of the spending in `rollovers`, since that spending wasn't for it.\n\n`rollovers` has a line for each category and currency with a budget: what was `budgeted` over the reported months up to today's, what they `spent` on it while a budget was running, once bills and one-offs dated up to today have taken their share, and the `rollover` between them, positive for unspent and negative for overspent. It is a window over those months, not a running balance, so moving `from` changes it, and today's month counts all its budget occurrences. A bill has none, and the forecast doesn't carry it over. `partial_months` names the reported month holding today, whose figures aren't final. Amounts are integer minor units, and currencies are never netted.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "Per category and month, what the plan says against what happened. `planned` is the occurrences of today's active items falling in the month, not spread across months, at the amount, category and spending kind the item had that month, on today's schedule. `actual` is posted splits on any of the household's accounts: positive for spending in an `expense` category and for income in an `income` one, net of refunds, so it can be negative. `transfer` categories don't count. `difference` is `planned` minus `actual`, and `rolling_average` the mean of `actual` over the `average_months` calendar months ending at that month, zeros included.\n\nMost money that isn't in `actual` is reported beside it, at what its splits say, not the transaction's revised amount. Not reported here: a deposit with no splits, which may be income (`getSpending` has it in `uncategorized_inflows`), what is in a `transfer` category, pending transactions, and money with no splits on invested or illiquid accounts or on accounts that aren't the household's (`listTransactions` has them). `not_the_households` is the net of categorized money on those last ones, whatever its flags. A charge, or a deposit in an `income` category, whose provider removed it or revised it away from its splits stays out of `actual`, with the amount in `left_out`; a refund on such a transaction keeps counting. A possible duplicate stays in `actual`, with the amount in `possible_duplicate`. A split linked to a goal counts only on that goal's line in `goals`, as `spent_against` beside what its schedule `accrued`, and a removed, revised or possibly duplicate charge there is in that line's `left_out`. Outflows with no splits are never spending: `uncategorized` lists them, without invested and illiquid accounts. What a transfer link between two counted accounts says moved is out of all of these, whatever it is filed as: `moved_between_counted_accounts` says what left and what arrived, per month and currency, and a difference between the legs stays as filed. Any other link changes nothing here. An account closed since its leg posted still counts.\n\nAn occurrence a person settled (`settlePlanItem`) stays in `planned`, since it is what was planned: a row's `settled` says how much of `planned` it is, and the list `settled` says which item, for which month, and whether `paid` or `skipped`. In `rollovers` one settled as `paid` takes the payment that fits it, or up to its amount of the spending, once over the reported months, and one settled as `skipped` takes nothing.\n\n`rollovers` has a line for each category and currency with a budget: what was `budgeted` over the reported months up to today's, what they `spent` on it while a budget was running, less what bills and one-offs take as in the forecast, and the `rollover` between them, positive for unspent and negative for overspent. A payment that may be the budget's own spending stays on the budget, up to the bill's amount. It is a window over those months, not a running balance, so moving `from` changes it, and today's month counts all its budget occurrences. A bill has none, and the forecast doesn't carry it over. `partial_months` names the reported month holding today, whose figures aren't final. Amounts are integer minor units, and currencies are never netted.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getPlanVsActual",
         "parameters": [
           {
@@ -9473,7 +9581,7 @@
           },
           {
             "type": "object",
-            "description": "The plan uses a currency no open account that counts as cash is in. Free money and the\ncash projection have no number for it; the forecast never raises it.",
+            "description": "The plan uses a currency no open account that counts as cash is in. Free money and the\ncash projection have no number for it, and a month's buckets don't know what was spent in\nit; for a past month, an account open during it is enough. The forecast never raises it.",
             "required": [
               "currency",
               "kind"
@@ -9492,6 +9600,237 @@
           }
         ],
         "description": "Why there is no number at all."
+      },
+      "Bucket": {
+        "type": "object",
+        "description": "One planned outflow in one month.",
+        "required": [
+          "item",
+          "name",
+          "tier",
+          "kind",
+          "category",
+          "effective_from",
+          "planned",
+          "spent",
+          "left",
+          "over",
+          "period",
+          "pace"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/CategoryId"
+          },
+          "effective_from": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CalendarMonth",
+                "description": "The month the values used here took effect from; null when they are the item's first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "item": {
+            "$ref": "#/components/schemas/PlannedItemId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BucketKind"
+          },
+          "left": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What it still needs, never below 0. For a bill or a one-off, its unpaid occurrences: one\npaid for less, or skipped, needs nothing."
+          },
+          "name": {
+            "type": "string"
+          },
+          "over": {
+            "$ref": "#/components/schemas/Money",
+            "description": "How far spending went past the plan, never below 0. A bill's occurrences don't make up for\neach other, so one may have both `left` and `over`."
+          },
+          "pace": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Pace",
+                "description": "Only for this month's budgets that repeat monthly or more often."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "period": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BucketPeriod",
+                "description": "The whole months `planned` and `spent` cover, for a budget that repeats less often than\nmonthly; null for any other bucket, which covers `month`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "planned": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Its occurrences in the month, or in `period`, at the values in force in the month."
+          },
+          "spent": {
+            "$ref": "#/components/schemas/Money",
+            "description": "For a bill or a one-off, what paid it, or its planned amount where a person settled it as\npaid. For a budget, its share of the category's spending, never below 0, so that each\npurchase counts on one budget. Those sharing a category are used up in date order, and the\nlast carries what is past them all; one that repeats less often than monthly comes after\nthe others, and only what a month spent past them counts for it."
+          },
+          "tier": {
+            "$ref": "#/components/schemas/PlanTier"
+          }
+        }
+      },
+      "BucketKind": {
+        "type": "string",
+        "description": "What a bucket is.",
+        "enum": [
+          "bill",
+          "budget",
+          "one_off"
+        ]
+      },
+      "BucketPeriod": {
+        "type": "object",
+        "description": "Whole calendar months.",
+        "required": [
+          "from",
+          "until_exclusive"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the first month."
+          },
+          "until_exclusive": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the month after the last."
+          }
+        }
+      },
+      "BucketTotals": {
+        "type": "object",
+        "description": "One currency's buckets added up, goals left out. A budget that repeats less often than monthly\nadds its whole period.",
+        "required": [
+          "currency",
+          "planned",
+          "spent",
+          "left",
+          "over",
+          "free_money"
+        ],
+        "properties": {
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "free_money": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "Free money today. Null for a past month, or when a blocker leaves the currency without a\nnumber."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "left": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "over": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "planned": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "spent": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "Buckets": {
+        "type": "object",
+        "description": "For one month, what every bill, budget and goal planned, spent and has left.",
+        "required": [
+          "month",
+          "as_of",
+          "current",
+          "buckets",
+          "goals",
+          "totals",
+          "emergency_funds",
+          "status",
+          "blockers",
+          "cautions"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it is worked out at: the household's today, or a past month's last day. A bill of\na past month may have been paid after it."
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Blocker"
+            },
+            "description": "`no_counted_account_in_currency` names a currency of the plan in which no account that\ncounts as cash was open in `month`, so nothing spent in it is known, and\n`no_counted_accounts` says that none was in any currency. An account closed since was open\nfor what is dated up to the day after it closed."
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Bucket"
+            },
+            "description": "By tier (`must_pay`, `essentials`, `flexible`), then name, then item."
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Caution"
+            }
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether `month` is the household's current one."
+          },
+          "emergency_funds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/EmergencyFundBucket"
+            },
+            "description": "One per currency in use, sorted by currency. Null for a past month: what the emergency\nfund holds is only known today."
+          },
+          "goals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GoalBucket"
+            },
+            "description": "By name, then item."
+          },
+          "month": {
+            "$ref": "#/components/schemas/CalendarMonth"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ForecastStatus",
+            "description": "`unavailable` when no currency has a balance to read spending by, so what was spent isn't\nknown; `provisional` with any blocker or caution; `firm` otherwise."
+          },
+          "totals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BucketTotals"
+            },
+            "description": "One per currency, sorted by currency. Never added together."
+          }
+        }
       },
       "CalendarMonth": {
         "type": "string",
@@ -10819,6 +11158,42 @@
         },
         "additionalProperties": false
       },
+      "EmergencyFundBucket": {
+        "type": "object",
+        "description": "One currency's emergency fund today, as free money counts it.",
+        "required": [
+          "currency",
+          "target",
+          "held"
+        ],
+        "properties": {
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "held": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "How much of the target the cash covers, 0 when none is set. Null when a blocker leaves the\ncurrency without a number."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "The target in money; null when none is set."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "EmergencyFundTarget": {
         "oneOf": [
           {
@@ -11344,6 +11719,55 @@
           }
         }
       },
+      "GoalBucket": {
+        "type": "object",
+        "description": "One goal, at `as_of`.",
+        "required": [
+          "item",
+          "name",
+          "target",
+          "start_on",
+          "due_on",
+          "completed",
+          "set_aside",
+          "spent",
+          "remaining"
+        ],
+        "properties": {
+          "completed": {
+            "type": "boolean"
+          },
+          "due_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "item": {
+            "$ref": "#/components/schemas/PlannedItemId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "remaining": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The target less `spent`, never below 0."
+          },
+          "set_aside": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What should be set aside by `as_of`, less what was spent, as free money counts it: 0 once\nthe goal is completed."
+          },
+          "spent": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The spending linked to it, never below 0."
+          },
+          "start_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "target": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
       "GoalLine": {
         "type": "object",
         "description": "A sinking fund's figures.",
@@ -11367,6 +11791,34 @@
           },
           "target": {
             "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "GoalProgress": {
+        "type": "object",
+        "description": "How far a goal has come, at the household's today.",
+        "required": [
+          "accrued",
+          "set_aside",
+          "spent",
+          "remaining"
+        ],
+        "properties": {
+          "accrued": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The share of the target its schedule says should have been put aside by today, whatever\nwas spent."
+          },
+          "remaining": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The target less `spent`, never below 0."
+          },
+          "set_aside": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What should be set aside today: `accrued` less `spent`, never below 0. 0 once the goal is\ncompleted."
+          },
+          "spent": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The spending linked to it, never below 0."
           }
         }
       },
@@ -13130,6 +13582,33 @@
         },
         "additionalProperties": false
       },
+      "Pace": {
+        "type": "object",
+        "description": "How fast a budget is being spent, linear over the calendar month. In thousandths, rounded\nhalf-even.",
+        "required": [
+          "elapsed_permille",
+          "spent_permille",
+          "ahead"
+        ],
+        "properties": {
+          "ahead": {
+            "type": "boolean",
+            "description": "Whether the budget is being spent faster than the month goes by."
+          },
+          "elapsed_permille": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The days gone by, today included, over the days in the month.",
+            "minimum": 0
+          },
+          "spent_permille": {
+            "type": "integer",
+            "format": "int32",
+            "description": "What was spent over what was planned: past 1000 when the budget is overspent. A share too\nlarge to write reads as the largest there is.",
+            "minimum": 0
+          }
+        }
+      },
       "PaidBy": {
         "type": "object",
         "description": "The transaction matched to an occurrence. If it is wrong, settling the occurrence's month\nsends it to the next one, and filing it in another category takes it away.",
@@ -13727,6 +14206,7 @@
           "tier",
           "settlements",
           "versions",
+          "goal",
           "created_at",
           "updated_at"
         ],
@@ -13759,6 +14239,17 @@
           },
           "direction": {
             "$ref": "#/components/schemas/PlanDirection"
+          },
+          "goal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GoalProgress",
+                "description": "A goal's progress today. `null` on anything else, and on every goal for a token without\n`all` at `transactions`: the spending it counts may be on any account."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "$ref": "#/components/schemas/PlannedItemId"
@@ -14290,7 +14781,7 @@
           },
           "spent": {
             "$ref": "#/components/schemas/Money",
-            "description": "What those months spent on them, while a budget was running: each month's `actual`\nonce the bills and one-offs dated up to and including today have taken their share, a\nsettled one taking none. A month of refunds lowers it."
+            "description": "What those months spent on them, while a budget was running: each month's `actual`\nless the payments posted in it that paid a bill or a one-off, whichever month's and\nwhatever it planned. A finished month's payments each go to the nearest bill they fit,\ntoday's month's as the forecast matches them. A bill settled as `paid` that no payment\nfits takes up to its amount from its own month; one nothing paid, or skipped, takes\nnothing. Refunds lower it."
           }
         }
       },

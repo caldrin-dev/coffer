@@ -57,8 +57,8 @@ pub use connections::{
 };
 pub use error::StoreError;
 pub use forecast::{
-    CategorySpentRow, ConnectionHealth, ForecastData, LooseEndsRow, NewerSpendingRow,
-    SpentTransactionRow,
+    BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, LooseEndsRow, MonthsToRead,
+    NewerSpendingRow, SpentTransactionRow,
 };
 pub use household::HouseholdSettingsRecord;
 pub use idempotency::{IdempotencyOwner, Reservation};

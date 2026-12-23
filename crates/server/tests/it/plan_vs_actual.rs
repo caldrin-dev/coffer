@@ -8,12 +8,14 @@
 
 mod access;
 mod belonging;
+mod bills_paid;
 mod flagged;
 mod goals;
 mod limits;
 mod merged;
 mod rollover;
 mod rule_numbers;
+mod same_answer;
 mod settled;
 mod spending;
 mod spending_agrees;
