@@ -43,7 +43,7 @@ session, never with another token.
 
 | Scope | Allows |
 |---|---|
-| `read` | Read household data: `me`, `members`, `audit`, accounts, categories, transactions, connections, provider accounts and sync runs, and the plan: planned items, the household's forecast settings, the forecast, free money, where net worth is heading (`GET /api/v1/future`), plan versus actual, and `POST /api/v1/forecast/what-if`, which is a `POST` but persists nothing, so `read` may call it, and net worth: `GET /api/v1/reports/net-worth`, `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` and `GET /api/v1/fx/manual-rates`. |
+| `read` | Read household data: `me`, `members`, `audit`, accounts, categories, transactions, connections, provider accounts and sync runs, and the plan: planned items, the household's forecast settings, the forecast, free money, the cash projection, where net worth is heading (`GET /api/v1/future`), plan versus actual, and `POST /api/v1/forecast/what-if`, which is a `POST` but persists nothing, so `read` may call it, and net worth: `GET /api/v1/reports/net-worth`, `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` and `GET /api/v1/fx/manual-rates`. |
 | `write` | Everything in `read`, plus changes to household data, as far as the token's [areas](#areas) allow: accounts (creating, changing, recording balances), transactions (creating, reviewing, categorizing, assigning, merging, deleting), categories, rules, connections (connecting, reconnecting, removing, binding provider accounts), sync (requesting one) and planned items (creating, changing, deleting). Removing or reconnecting another member's connection also needs the `admin` role. |
 | `admin` | Everything in `write`, plus household administration, such as changing the forecast settings or entering an exchange rate by hand, which needs the `everything` area. Only admins can create `admin` tokens. |
 
@@ -150,7 +150,8 @@ token's access.
   one, unmarked, and a bucket none of whose accounts it sees isn't there.
   `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` and `GET /api/v1/fx/manual-rates` need `all`
   at `balances`: which rates are stored depends on the currencies in use.
-- The forecast, a what-if, free money, the future and the plan-versus-actual report sum every account, so
+- The forecast, a what-if, free money, the cash projection, the future and the plan-versus-actual
+  report sum every account, so
   there is no partial one: below `all` at `transactions` they are a 403 whose
   detail is "this action needs transactions access to every account",
   whether or not any account is hidden. Ask the member for a token with that
@@ -165,8 +166,8 @@ token's access.
   account". `GET /api/v1/transactions` silently leaves out the accounts the
   token sees only at `balances`; naming one in `account=` is the 403.
 - Actions that span every account need an `all` grant: reading the audit
-  log, a connection's sync runs, the forecast, a what-if, free money, the future and the plan-versus-actual
-  report need `all` at `transactions`; creating
+  log, a connection's sync runs, the forecast, a what-if, free money, the cash projection, the
+  future and the plan-versus-actual report need `all` at `transactions`; creating
   an account, binding a provider account, requesting a sync, adding,
   reconnecting or removing a connection, creating or changing a category
   or category group, and creating, changing or deleting a planned item need `all` at `write`. Without it
@@ -655,6 +656,10 @@ short:
   `cash_available`, as a
   `surplus`. `POST /api/v1/forecast/what-if` answers the same for imagined
   items and settings; it writes nothing, so `read` may call it.
+- `GET /api/v1/free-money` answers how much cash is free today, and
+  `GET /api/v1/cash-projection` where the cash is heading over the next 3 months, day by day,
+  with its low point and what caused it. `days=false` leaves out the daily list. Income that
+  arrived before its date counts twice there: `income_due_soon` names what to check.
 - `GET /api/v1/reports/plan-vs-actual` compares the plan with what happened per
   category and month, with rollovers.
 - `GET /api/v1/reports/spending?from=&to=` answers where the money went over any
@@ -902,6 +907,7 @@ blockers applies word for word.
 | `get_forecast` | `GET /api/v1/forecast` | `read`, and `all` at `transactions` |
 | `what_if_forecast` | `POST /api/v1/forecast/what-if` | `read`, and `all` at `transactions` |
 | `get_free_money` | `GET /api/v1/free-money` | `read`, and `all` at `transactions` |
+| `get_cash_projection` | `GET /api/v1/cash-projection` | `read`, and `all` at `transactions` |
 | `get_future` | `GET /api/v1/future` | `read`, and `all` at `transactions` |
 | `get_plan_vs_actual` | `GET /api/v1/reports/plan-vs-actual` | `read`, and `all` at `transactions` |
 | `get_spending` | `GET /api/v1/reports/spending` | `read`, and `all` at `transactions` |

@@ -20,6 +20,7 @@ mod cautions;
 mod free_money;
 mod item_input;
 mod lines;
+mod projection;
 mod reduction;
 mod settled;
 mod settled_budgets;
@@ -31,6 +32,10 @@ pub use bill_matching::{
 };
 pub use free_money::{FreeMoney, FreeMoneyCurrency, MUST_PAY_DAYS, StillNeed, compute_free_money};
 pub use lines::{CountingFacts, left_out_of_forecast};
+pub use projection::{
+    CashProjection, CurrencyProjection, LowPoint, LowPointCause, PROJECTION_MONTHS, ProjectedDay,
+    compute_cash_projection,
+};
 pub use types::{
     AccountInput, AccountLine, BalanceInput, Blocker, CategorySpent, Caution, CurrencyTotals,
     FeedAlert, FeedProblem, FeedProblemReason, FeedStatus, Forecast, ForecastError, ForecastInput,

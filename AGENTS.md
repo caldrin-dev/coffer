@@ -26,7 +26,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   behind the cash forecast and plan versus actual (`forecast.rs` computes it; its
   `book.rs`, `lines.rs` and `cautions.rs` hold the running amounts, the line each
   account, item and goal gets, and what makes the answer provisional; `free_money.rs`
-  computes free money per currency from the same pieces, so the two can't disagree); `spending`,
+  computes free money per currency from the same pieces, and `projection.rs` the cash
+  projection, day by day over 3 months with its low point and, in `projection/causes.rs`, what caused it, so the three can't disagree); `spending`,
   the report of where money went over a period; `future`, net worth 25 years ahead in today's
   money, with a range, a target's dates and the monthly saving the data says; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
@@ -88,10 +89,10 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   household forecast `settings`, `emergency_funds` (one currency's target set or removed by an
   admin, audited, and read only with the forecast's access), the `forecast` and its what-if,
   the `spending` report (the forecast's access),
-  `free_money` (the same read and input as the forecast, with its access),
-  `future` (net worth's own report and a year of transactions handed to the domain's projection,
-  with the forecast's access, and its settings, changed in the `plan` area), the
-  `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
+  `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
+  input and access, `future` (net worth's own report and a year of transactions handed to the
+  domain's projection, with the forecast's access, and its settings, changed in the `plan` area),
+  the `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
   what the actor sees at `balances`, and hands it to the domain's report),
   `manual_rates` (exchange rates an admin enters: validated, audited and marked),
   transactions and their splits, `review_count` (how many wait for a review, in the accounts

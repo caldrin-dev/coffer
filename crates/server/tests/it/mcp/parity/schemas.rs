@@ -35,6 +35,7 @@ async fn every_tool_says_how_to_read_it() {
         "get_forecast",
         "what_if_forecast",
         "get_free_money",
+        "get_cash_projection",
         "get_future",
         "get_net_worth",
     ] {
