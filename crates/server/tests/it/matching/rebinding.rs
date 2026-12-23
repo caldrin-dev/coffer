@@ -272,6 +272,32 @@ async fn a_purchase_made_again_is_still_known_to_have_begun_as_a_hold() {
     assert!(!after.iter().any(flagged), "asked once bound right");
 }
 
+/// The same for a hold that posts while its provider account is unbound, if the posted record
+/// names it. One that names nothing may be another purchase, so the bind asks.
+#[tokio::test]
+async fn a_hold_that_posts_while_unbound_leaves_its_past_to_the_record_that_names_it() {
+    for named in [true, false] {
+        let mut fed = fed().await;
+        let right = fed.right.clone();
+        let coffee = |id: &str, day, pending| record(id, day, -450, "COFFEE CORNER", pending);
+        fed.tell(0, vec![coffee("first hold", 5, true)], &[]).await;
+        fed.unbind(0).await;
+        let mut posted = coffee("first", 6, false);
+        if named {
+            posted = replacing(posted, "first hold");
+        }
+        fed.tell(0, vec![posted], &["first hold"]).await;
+        fed.tell(0, vec![coffee("second hold", 7, true)], &[]).await;
+
+        fed.bind(0, &right).await;
+
+        let after = fed.of(&right).await;
+        assert_eq!(after.len(), 2, "named: {named}");
+        let asked = after.iter().any(flagged);
+        assert_eq!(asked, !named, "named: {named}: asked");
+    }
+}
+
 #[tokio::test]
 async fn a_transfer_with_its_other_leg_in_the_new_account_refuses_the_binding() {
     let mut fed = fed().await;
