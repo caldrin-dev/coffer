@@ -10,7 +10,7 @@
 //! - One entered by hand is the target whichever way the merge is asked (M9).
 //!   With its first record it becomes an imported transaction that shows
 //!   what the record says, and it goes back to what was entered when its
-//!   last one is un-merged; see [`crate::canonical::by_hand`].
+//!   last one is un-merged; see `canonical::by_hand`.
 //! - The target keeps its own user state (payee, notes, review, assignee,
 //!   splits). The duplicate's user state is never combined with it: a merge
 //!   of a duplicate holding any is refused unless the caller discards it,
