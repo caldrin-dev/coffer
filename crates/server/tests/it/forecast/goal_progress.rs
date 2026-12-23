@@ -72,6 +72,78 @@ async fn a_goal_answers_its_progress() {
     assert_eq!(changed["goal"], expected, "a change answers it too");
 }
 
+/// 3,000.00 spent on a trip by October, then started again for another 3,000.00: halfway, 1,500.00
+/// is set aside and all of it remains, wherever it is read.
+#[tokio::test]
+async fn a_goal_started_again_leaves_out_what_the_last_round_spent() {
+    let world = world().await;
+    world.server.clock.set(noon("2026-11-10"));
+    let checking = world
+        .account_with("Checking", "checking", "USD", json!({}))
+        .await;
+    for day in ["2026-10-30", "2026-10-31", "2026-11-09"] {
+        world.balance(checking, day, 1_000_000).await;
+    }
+    let travel = world.expense("Travel").await;
+    let first = goal_schedule("2026-01-01", "2026-10-15");
+    let trip = world.item(&outflow("Trip", 300_000, travel, &first)).await;
+    world
+        .spend_linked(checking, "2026-10-10", 300_000, travel, &trip)
+        .await;
+    let uri = format!("{ITEMS}/{}", trip.as_str().unwrap());
+
+    // Ten days each side of 10 November.
+    let again = json!({"schedule": goal_schedule("2026-10-31", "2026-11-20")});
+    let changed = world.admin_send(Method::PATCH, &uri, &again).await;
+
+    let expected = progress(150_000, 150_000, 0, 300_000);
+    assert_eq!(changed["goal"], expected, "the answer to the change");
+    let read = world.plan_items_as(&world.admin, "").await;
+    assert_eq!(read["items"][0]["goal"], expected, "a later read");
+    let answer = async |uri: &str| -> Value {
+        let (status, text) = world.send(Method::GET, uri, &world.admin, None).await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_str(&text).unwrap()
+    };
+    let free = answer("/api/v1/free-money").await;
+    assert_eq!(free["currencies"][0]["set_aside"], usd(150_000));
+    let now = answer("/api/v1/buckets").await;
+    assert_eq!(now["goals"][0]["remaining"], usd(300_000));
+    let october = answer("/api/v1/buckets?month=2026-10").await;
+    assert_eq!(october["goals"][0]["spent"], usd(0), "it began on the 31st");
+
+    // What the new round buys counts.
+    world
+        .spend_linked(checking, "2026-10-31", 10_000, travel, &trip)
+        .await;
+    let read = world.plan_items_as(&world.admin, "").await;
+    assert_eq!(
+        read["items"][0]["goal"],
+        progress(150_000, 140_000, 10_000, 290_000)
+    );
+}
+
+/// Started again from the first of a month still to come: nothing counts yet, today or in the
+/// answer to the change, and a finished month keeps the round it held.
+#[tokio::test]
+async fn a_goal_to_start_again_later_has_spent_nothing_and_keeps_its_past_months() {
+    let world = world().await;
+    let (_, trip) = world.trip().await;
+    world.server.clock.set(noon("2026-12-10"));
+
+    let again = json!({"schedule": goal_schedule("2027-01-01", "2027-12-31")});
+    let changed = world
+        .admin_send(Method::PATCH, &format!("{ITEMS}/{trip}"), &again)
+        .await;
+
+    assert_eq!(changed["goal"], progress(0, 0, 0, 73_000));
+    let uri = "/api/v1/buckets?month=2026-11";
+    let (_, text) = world.send(Method::GET, uri, &world.admin, None).await;
+    let november: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(november["goals"][0]["spent"], usd(3_600));
+    assert_eq!(november["goals"][0]["remaining"], usd(69_400));
+}
+
 #[tokio::test]
 async fn a_new_goal_has_spent_nothing_and_a_completed_one_sets_nothing_aside() {
     let world = world().await;
