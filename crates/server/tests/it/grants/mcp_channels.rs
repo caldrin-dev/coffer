@@ -102,6 +102,11 @@ fn sample(ids: &Ids) -> Vec<(&'static str, Value, String)> {
             "/api/v1/reports/plan-vs-actual?from=2026-09".to_owned(),
         ),
         (
+            "get_spending",
+            json!({"from": "2026-09-01", "to": "2026-10-31"}),
+            "/api/v1/reports/spending?from=2026-09-01&to=2026-10-31".to_owned(),
+        ),
+        (
             "get_net_worth",
             json!({}),
             "/api/v1/reports/net-worth".to_owned(),
