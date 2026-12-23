@@ -11,10 +11,10 @@ use coffer_server::sync::apply::{Coverage, NormalizedTransaction};
 use coffer_store::TransactionRecord;
 
 /// The sequences tried are spread evenly over the 4,000 that all held when the rules last
-/// changed: each part takes every 148th, about ten seconds on a busy machine.
+/// changed: each part takes every 296th, about fifteen seconds on a busy machine.
 const TRIED: u64 = 4_000;
 const APART: u64 = 37;
-const PARTS: u64 = 4;
+const PARTS: u64 = 8;
 
 const SHOPS: [(&str, i64, i64); 5] = [
     ("METRO TRANSIT FARE", -290, -290),
@@ -282,6 +282,26 @@ async fn every_purchase_is_held_once_or_flagged_part_3() {
 #[tokio::test]
 async fn every_purchase_is_held_once_or_flagged_part_4() {
     a_part_holds(3).await;
+}
+
+#[tokio::test]
+async fn every_purchase_is_held_once_or_flagged_part_5() {
+    a_part_holds(4).await;
+}
+
+#[tokio::test]
+async fn every_purchase_is_held_once_or_flagged_part_6() {
+    a_part_holds(5).await;
+}
+
+#[tokio::test]
+async fn every_purchase_is_held_once_or_flagged_part_7() {
+    a_part_holds(6).await;
+}
+
+#[tokio::test]
+async fn every_purchase_is_held_once_or_flagged_part_8() {
+    a_part_holds(7).await;
 }
 
 /// Those that once went wrong, found by trying all 4,000. `regrouping` tells their stories.
