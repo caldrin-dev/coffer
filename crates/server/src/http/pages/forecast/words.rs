@@ -663,12 +663,12 @@ pub(super) fn caution_sentence(caution: &Caution, as_of: Date, names: &Names<'_>
     }
 }
 
-/// A cover of a bill that is no longer over by all it was given.
+/// A cover of a bill, or of a budget longer than a month, no longer over by all it was given.
 fn cover_unused_sentence(names: &Names<'_>, target: PlannedItemId, unused: Money) -> String {
     let name = names.item(LineSource::PlannedItem { id: target });
     format!(
         "{} given to {} this month isn't needed any more, because it is no longer over its plan \
-         by that much. It counts as free until the cover is taken back.",
+         by that much. It counts as free. The cover can be taken back until the month ends.",
         money(unused),
         name.unwrap_or("a planned item"),
     )

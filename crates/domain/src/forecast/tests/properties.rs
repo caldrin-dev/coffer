@@ -482,8 +482,9 @@ proptest! {
         let extra = settled.cautions.iter().filter(|caution| !plain.cautions.contains(caution));
         for caution in extra {
             // What a caution says can change with the need: a gap's amount, as spending moves
-            // to another bill, which may then be unclear, how much history is missing, and the
-            // first month cash dips below the emergency fund.
+            // to another bill, which may then be unclear, how much history is missing, the
+            // first month cash dips below the emergency fund, and how much of a cover is needed,
+            // as what its bill was over by falls.
             prop_assert!(
                 matches!(
                     caution,
@@ -492,6 +493,7 @@ proptest! {
                         | Caution::BillHistoryMissing { .. }
                         | Caution::RefundBesidePaidBill { .. }
                         | Caution::CashDipsBelowEmergencyFund { .. }
+                        | Caution::CoverNotNeeded { .. }
                 ),
                 "settling adds no caution of its own"
             );
