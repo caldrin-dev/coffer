@@ -20,6 +20,24 @@ use crate::duplicates::{
 use coffer_domain::ids::TransactionId;
 use coffer_server::ledger::transactions::{Patch, TransactionPatch};
 
+/// Unbinding the account once the bank withdrew the record leaves the entry as the bank last
+/// showed it, and the person can still delete it.
+#[tokio::test]
+async fn an_unbind_after_a_withdrawal_leaves_the_entry_as_it_was_and_deletable() {
+    let (world, link, entered) = withdrawn(true).await;
+    let before = get(&world, entered).await;
+    assert_eq!(before.raw_description.as_str(), "CAFE");
+
+    let syncs = world.server.app_state().sync;
+    let unbound = syncs.unbind(&world.alice, link.provider_account.id, link.account.id);
+    unbound.await.unwrap();
+
+    let after = get(&world, entered).await;
+    assert!(after == before, "the unbind changed it");
+    let deleted = world.ledger.delete_transaction(&world.alice, entered);
+    deleted.await.unwrap();
+}
+
 /// A hold of 4 October the bank has taken back, that a person worked on: they merged it into
 /// what they had entered on the 2nd, without a word more, or else they wrote a note on it.
 async fn withdrawn(entered_by_hand: bool) -> (World, Link, TransactionId) {

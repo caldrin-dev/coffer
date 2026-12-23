@@ -806,7 +806,8 @@ into another it was told apart from, asks about each side left with its next nea
   with the day, amount, description and memo that were entered, and what it was told apart from.
 - Its only record can be un-merged. While it holds a record it can't be deleted by hand: it is un-merged
   first. Once the bank has withdrawn them all, so that none is left, it is deleted like any entered one,
-  imported as it still is.
+  imported as it still is. Unbinding the account after that changes nothing of it: it stays as the bank
+  last showed it and can still be deleted.
 - Unbound, it stays in its account; bound to another account, its record takes it along, as any
   transaction a person worked on.
 

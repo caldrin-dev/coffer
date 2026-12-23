@@ -53,7 +53,8 @@ const GOAL_CURRENCY: &str =
     "a split's goal must be in the transaction's currency in the month it posted";
 const GOAL_CATEGORY: &str = "only a split in an expense category can count towards a goal";
 const ACCOUNT_CLOSED: &str = "the account is closed";
-const NOT_MANUAL: &str = "only manual transactions can be deleted";
+const NOT_MANUAL: &str = "only manual transactions can be deleted, and those entered by hand \
+                          once the bank has withdrawn every record they held";
 const ACCOUNT_LINKED: &str =
     "the account is linked to a provider: its transactions come from syncs only";
 const BATCH_SIZE_INVALID: &str = "a batch has 1 to 200 operations";
