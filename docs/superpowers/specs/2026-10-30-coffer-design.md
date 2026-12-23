@@ -740,9 +740,11 @@ the question or by un-merging them, is an answer about the provider records each
 - Under M7, a transaction told apart from any other is a purchase only some providers report,
   and each day's new purchase of its amount looks like it until the others report that too. So
   a question with such a transaction on either side waits until, for each of the two, a
-  connection of the other has a record of the account more than a day later or was removed. What
-  waited is asked when that connection goes on, whatever it then reports and however long it was
-  silent, or in the removal itself. An apply looks again at the answered transactions from 99 days
+  connection of the other has a record of the account more than a day later or was removed, or a
+  provider account that reported the other was unbound since. What waited is asked when that
+  connection goes on, whatever it then reports and however long it was silent, or in the removal or the
+  unbinding itself. Such a question stays when the provider account is bound again, even to the same
+  account: nobody has answered it. An apply looks again at the answered transactions from 99 days
   before its connection's latest record until then: about three months for a connection that is up to
   date, and once as much more as it was silent for one that comes back.
 - A new record doesn't join (M3 to M5) a transaction told apart, by an answer that stands or has ended,
