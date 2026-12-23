@@ -54,7 +54,7 @@ next free number above `0039` and adds it to this table in its PR.
 | `0039` | cof-42t | `transactions_kept_apart`, `transactions.began_as_hold` |
 
 Since the dependency graph below orders every pair of units that own migrations, they also merge in
-number order. `0039` is the exception: it lands before `0034` to `0038`, so a database that already has
+number order. `0039` is the exception: it lands before `0035` to `0038`, so a database that already has
 it runs those after it, and a new one before. A migration among them that rebuilds `transactions`,
 `transaction_sources` or `transactions_kept_apart` must keep the columns `0039` adds where they exist.
 
