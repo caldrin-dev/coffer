@@ -409,6 +409,87 @@ fn a_budget_given_money_beside_a_settled_bill_may_need_more_of_it() {
     assert_eq!(need(&input), 1_450);
 }
 
+/// The sixth committed seed, by hand. As of 15 November to 15 December: rent of 1,000 on the 7th,
+/// October's settled as paid, and an upkeep budget of 0 in its category. November spent 1,000 on
+/// the 15th and `loose` more that no transaction shows.
+fn an_october_rent_settled(loose: i64) -> ForecastInput {
+    let home = CategoryId::new();
+    let mut rent = monthly("Rent", usd(1_000), date(2026, 10, 7), home);
+    rent.tier = Some(PlanTier::Flexible);
+    rent.settled.insert(month("2026-10"), SettlementKind::Paid);
+    let mut upkeep = budget(monthly("Upkeep", usd(0), date(2026, 10, 1), home));
+    upkeep.tier = Some(PlanTier::Flexible);
+    ForecastInput {
+        items: vec![rent, upkeep],
+        category_spent: vec![spent(home, 1_000 + loose)],
+        spent_transactions: vec![paid_on(home, usd(1_000), date(2026, 11, 15))],
+        horizon_months: 1,
+        emergency_funds: fixed_fund(usd(0)),
+        ..household()
+    }
+}
+
+/// The same, with November's rent covering 1,000 for upkeep.
+fn an_october_rent_settled_beside_a_covered_budget(loose: i64) -> ForecastInput {
+    let mut input = an_october_rent_settled(loose);
+    let cover = covered(&input.items[0], &input.items[1], 1_000, date(2026, 11, 14));
+    input.covers = vec![cover];
+    input
+}
+
+/// Unsettled, the 1,000 pays October's rent. November's lent all it planned, so December's 1,000
+/// is needed, and upkeep's 1,000 less the loose spending: 1,999 with 1 loose, 1,600 with 400.
+/// Settled, the 1,000 pays November's rent, and October's may have been paid with the loose
+/// spending, so upkeep needs all it was given: 2,000. It errs towards holding more, by no more
+/// than the 1,000 given.
+#[test]
+fn a_budget_given_money_beside_a_bill_settled_last_month_may_need_more_of_it() {
+    for (loose, before) in [(1, 1_999), (400, 1_600)] {
+        let input = an_october_rent_settled_beside_a_covered_budget(loose);
+        assert_eq!(need(&unsettled(&input)), before, "nothing settled");
+        assert_eq!(need(&input), 2_000, "October settled as paid");
+    }
+}
+
+/// With no cover the 1,000 pays November's rent once October's is settled, and only December's is
+/// left: 2,000 falls to 1,000.
+#[test]
+fn a_bill_settled_last_month_never_raises_the_need_without_covers() {
+    for loose in [1, 400] {
+        let input = an_october_rent_settled(loose);
+        assert_eq!(need(&unsettled(&input)), 2_000, "nothing settled");
+        assert_eq!(need(&input), 1_000, "October settled as paid");
+    }
+}
+
+/// What the properties below let the need rise by for last month's bill: the 1,000 upkeep was
+/// given and none of what the rent lent. Nothing when October was skipped, is before the history
+/// or is another category's, or when no cover gave upkeep anything.
+#[test]
+fn a_bill_settled_last_month_allows_only_what_budgets_beside_it_were_given() {
+    let allowed = |input: &ForecastInput| {
+        let allowed = super::properties::settling_allowance(input);
+        allowed.get(&usd(0).currency).copied().unwrap_or_default()
+    };
+    let input = an_october_rent_settled_beside_a_covered_budget(1);
+    assert_eq!(allowed(&input), 1_000, "settled as paid");
+    assert_eq!(allowed(&an_october_rent_settled(1)), 0, "no cover");
+
+    let mut skipped = input.clone();
+    skipped.items[0]
+        .settled
+        .insert(month("2026-10"), SettlementKind::Skipped);
+    assert_eq!(allowed(&skipped), 0, "skipped");
+
+    let mut before_history = input.clone();
+    before_history.earliest_transaction = Some(date(2026, 10, 8));
+    assert_eq!(allowed(&before_history), 0, "before the history");
+
+    let mut elsewhere = input;
+    elsewhere.items[1].category = Some(CategoryId::new());
+    assert_eq!(allowed(&elsewhere), 0, "another category");
+}
+
 /// Dates where a month's length matters, an ordinary one, and a bill's own day.
 fn crowded_as_of() -> impl Strategy<Value = Date> {
     prop_oneof![
