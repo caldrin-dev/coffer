@@ -81,4 +81,6 @@ pub enum PlanError {
     CoverToItself,
     #[error("only a bill, a budget or a one-off of this month can be covered")]
     CoverTargetNotBucket,
+    #[error("no emergency fund is set in this currency, so it can't cover anything")]
+    CoverFundNotSet,
 }

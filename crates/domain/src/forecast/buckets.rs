@@ -166,7 +166,15 @@ impl Buckets {
             .map(|bucket| side(bucket.tier, bucket.uncovered))
             .ok_or(PlanError::CoverTargetNotBucket)?;
         let from = match request.from {
-            CoverSource::EmergencyFund => None,
+            CoverSource::EmergencyFund => {
+                let currency = request.amount.currency;
+                let mut funds = self.emergency_funds.iter().flatten();
+                let is_set = funds.any(|fund| fund.currency == currency && fund.target.is_some());
+                if to.currency == currency && !is_set {
+                    return Err(PlanError::CoverFundNotSet);
+                }
+                None
+            }
             CoverSource::Bucket(id) => bucket(id)
                 .map(|bucket| side(bucket.tier, bucket.left))
                 .or_else(|| {

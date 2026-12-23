@@ -659,7 +659,19 @@ pub(super) fn caution_sentence(caution: &Caution, as_of: Date, names: &Names<'_>
         Caution::CoverFallsShort {
             from, to, missing, ..
         } => cover_short_sentence(names, *from, *to, *missing),
+        Caution::CoverNotNeeded { to, unused, .. } => cover_unused_sentence(names, *to, *unused),
     }
+}
+
+/// A cover of a bill that is no longer over by all it was given.
+fn cover_unused_sentence(names: &Names<'_>, target: PlannedItemId, unused: Money) -> String {
+    let name = names.item(LineSource::PlannedItem { id: target });
+    format!(
+        "{} given to {} this month isn't needed any more, because it is no longer over its plan \
+         by that much. It counts as free until the cover is taken back.",
+        money(unused),
+        name.unwrap_or("a planned item"),
+    )
 }
 
 /// A cover whose source can no longer give all of it.

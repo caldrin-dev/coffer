@@ -16,6 +16,9 @@ use super::{
     ITEMS, SETTINGS, World, all, goal_schedule, line, monthly, noon, on, outflow, usd, with, world,
 };
 
+mod between_budgets;
+mod later_changes;
+
 const COVERS: &str = "/api/v1/covers";
 /// Every answer a cover changes.
 const ANSWERS: [&str; 5] = [
@@ -57,6 +60,12 @@ fn confirmed(cover: Value) -> Value {
 fn named<'a>(answer: &'a Value, list: &str, name: &str) -> &'a Value {
     let entries = answer[list].as_array().unwrap();
     entries.iter().find(|entry| entry["name"] == name).unwrap()
+}
+
+/// Planned, spent, left and over of the bucket called `name`.
+fn figures(buckets: &Value, name: &str) -> [i64; 4] {
+    let bucket = named(buckets, "buckets", name);
+    ["planned", "spent", "left", "over"].map(|field| bucket[field]["minor_units"].as_i64().unwrap())
 }
 
 fn free_minor(free_money: &Value) -> i64 {
@@ -283,15 +292,22 @@ async fn the_emergency_fund_covers_without_freeing_money() {
     let world = world().await;
     let plan = world.overspent().await;
 
-    world
-        .cover(&confirmed(cover(&fund(), &plan.restaurants, 6_400)))
-        .await;
+    let from_fund = confirmed(cover(&fund(), &plan.restaurants, 6_400));
+    let (status, problem) = world.try_cover(&from_fund).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no fund is set");
+    assert_eq!(
+        problem["detail"],
+        "no emergency fund is set in this currency, so it can't cover anything"
+    );
+
+    world.emergency_fund(10_000).await;
+    world.cover(&from_fund).await;
 
     let buckets = world.read("/api/v1/buckets").await;
     let restaurants = named(&buckets, "buckets", "Restaurants");
     assert_eq!(restaurants["over"], usd(6_400));
     assert_eq!(restaurants["uncovered"], usd(0));
-    assert_eq!(world.free().await, 706_400);
+    assert_eq!(world.free().await, 696_400, "less the 100.00 of the fund");
     let again = confirmed(cover(&fund(), &plan.restaurants, 1));
     assert_eq!(
         world.try_cover(&again).await.0,
@@ -363,6 +379,7 @@ async fn a_source_paused_after_it_lent_is_said_to_fall_short() {
 async fn what_a_cover_may_not_do_is_refused() {
     let world = world().await;
     let plan = world.overspent().await;
+    world.emergency_fund(10_000).await;
     let hobbies = from(&plan.hobbies);
     let euros = with(
         cover(&hobbies, &plan.restaurants, 1),

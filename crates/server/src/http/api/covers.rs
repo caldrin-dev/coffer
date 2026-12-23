@@ -76,9 +76,12 @@ pub(super) async fn list(
     description = "Takes all or part of a bucket's overspend of this month from `from` instead of \
                    from free money. It moves what is planned, never money between accounts.\n\n\
                    Another bucket plans that much less this month and the one that was over that \
-                   much more, so free money rises by it. A goal has that much less set aside, and \
-                   catches up evenly by its due date. The emergency fund changes no number: the \
-                   overspend only counts as covered, in `covered_by_emergency_fund`.\n\n\
+                   much more, so free money rises by it. It doesn't when the source is a budget \
+                   that repeats less often than monthly, in a month it has no occurrence in, \
+                   since free money holds nothing for it then. A goal has that much less set \
+                   aside, so free money rises by it too, and catches up evenly by its due date. \
+                   The emergency fund changes no number: the overspend only counts as covered, in \
+                   `covered_by_emergency_fund`, and one must be set in that currency.\n\n\
                    The source's `tier` says what it may cover: `must_pay` nothing, `essentials` \
                    only `essentials`, `flexible` those two, and a goal or the emergency fund any \
                    bucket, only with `confirmed: true`, for which a person must have said so. The \

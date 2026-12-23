@@ -132,7 +132,7 @@ async fn area_writes(
     rows
 }
 
-/// A budget of 1.00 a month with 3.00 spent on it `today`; its id.
+/// A budget of 1.00 a month with 3.00 spent on it `today`, beside an emergency fund; its id.
 async fn overspent_budget(world: &World, full: &SecretToken, today: &str) -> String {
     let group = created(world, full, "category-groups", json!({"name": "Out"})).await;
     let cafes = json!({"group": group, "name": "Cafes", "kind": "expense"});
@@ -157,6 +157,11 @@ async fn overspent_budget(world: &World, full: &SecretToken, today: &str) -> Str
         let (status, _) = world.call(method, &uri, full, Some(body)).await;
         assert!(status.is_success(), "{uri}");
     }
+    let dollars = serde_json::from_value(json!("USD")).unwrap();
+    let fund = serde_json::from_value(json!({"kind": "fixed", "minor_units": 100})).unwrap();
+    let ledger = &world.server.ledger;
+    let set = ledger.set_emergency_fund(&world.alice, dollars, fund).await;
+    set.unwrap();
     let budget = json!({"name": "Cafes", "category": cafes, "direction": "outflow",
                         "amount": {"minor_units": 100, "currency": "USD"}, "spending": "budget",
                         "schedule": {"type": "recurring", "every": 1, "unit": "months",

@@ -94,7 +94,8 @@ planned items (`crates/domain/src/plan*`):
   Income items have no tier.
 - A Budget bucket draws from its category's spending, as budgets already do (R10 of the
   original design). Several budgets sharing a category keep today's behaviour (the category's
-  pool pays them in date order, `reduction.rs`); no new restriction.
+  pool pays them in date order, the ones repeating monthly or more often first (§10.10),
+  `reduction.rs`); no new restriction.
 - Uncategorized spending draws from free money directly.
 
 ### 4.2 This month's state of a bucket
@@ -324,8 +325,11 @@ change something above, this section wins.
    spending already does (`plan/goal.rs`), so the goal shows "$N short" until the accrual catches
    up or the target date moves: the goal still needs its whole target by that date, so the
    shortfall shrinks evenly to nothing from the day of the draw to the due date. A bill that was
-   given cover money owes only its unpaid occurrences, and what is past its excess is saved. A
-   cover from the emergency fund is a **record that changes no number** (the fund is stateless, §4.4); it exists so the owner's choice is visible and the
+   given cover money owes only its unpaid occurrences, and what is past its excess is saved, with
+   a caution naming the cover and what of it is unused. A draw made before the goal's start date
+   counts for nothing, since a goal started again accrues from 0. A finished month's covers are
+   history: they move their money whatever becomes of their items, and raise no caution. A
+   cover from the emergency fund, which must be set in that currency, is a **record that changes no number** (the fund is stateless, §4.4); it exists so the owner's choice is visible and the
    overspend leaves Needs a look. Undo deletes the cover.
 3. **Plan history.** Planned items get **effective-dated versions** of amount, category, tier and
    spending kind (one row per change, effective from a month). Past months read the version in

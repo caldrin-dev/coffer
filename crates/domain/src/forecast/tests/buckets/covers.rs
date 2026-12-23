@@ -330,6 +330,31 @@ fn a_cover_to_a_paid_bill_absorbs_its_overspend() {
     assert_eq!(comes_back(&items, &rows, &[cover]), 80);
 }
 
+/// Covers of 60 and 40 for a rent paid 100 too much, then only 50 too much: the 40 made last and 10
+/// of the 60 pay for nothing, and are free.
+#[test]
+fn what_a_bill_no_longer_needs_of_its_covers_is_said() {
+    let home = CategoryId::new();
+    let (insurance, trip) = (rent(home), trip());
+    let items = [insurance.clone(), trip.clone()];
+    let covers = [60, 40].map(|minor| from_item(&trip, &insurance, minor));
+    let paid = |minor| [paid_on(home, usd(minor), date(2026, 11, 5))];
+    assert_eq!(on(TODAY, &items, &paid(1_100), &covers).cautions, []);
+
+    let answer = on(TODAY, &items, &paid(1_050), &covers);
+    let unused = |cover: &CoverInput, minor| Caution::CoverNotNeeded {
+        cover: cover.id,
+        to: id(&insurance),
+        unused: usd(minor),
+    };
+    assert_eq!(
+        answer.cautions,
+        [unused(&covers[0], 10), unused(&covers[1], 40)]
+    );
+    assert_eq!(answer.status, ForecastStatus::Provisional);
+    assert_eq!(comes_back(&items, &paid(1_050), &covers), 100);
+}
+
 /// The hobbies gave 64 of their 100, then spent 80.
 #[test]
 fn a_source_that_spends_more_later_is_over() {

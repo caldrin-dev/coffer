@@ -794,6 +794,15 @@ pub enum Caution {
         to: PlannedItemId,
         missing: Money,
     },
+    /// `unused` of a cover made this month pays for nothing: the bill or one-off it went to, `to`,
+    /// is no longer over by that much, since its payment was changed, filed elsewhere or settled.
+    /// A bill needs its unpaid occurrences and no more, so that money counts as free. Undo the
+    /// cover if it is no longer needed.
+    CoverNotNeeded {
+        cover: CoverId,
+        to: PlannedItemId,
+        unused: Money,
+    },
     /// Planned income that no deposit was matched to, so it still counts, on `on`: due within 7
     /// days after `as_of` (and after today), or later when a deposit matched to nothing may be it.
     /// If it has already arrived, the balance shows it and it counts twice, `amount` too high from

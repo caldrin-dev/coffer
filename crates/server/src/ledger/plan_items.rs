@@ -293,6 +293,9 @@ pub(super) fn invalid(error: PlanError) -> LedgerError {
         PlanError::CoverTargetNotBucket => {
             "only a bill, a budget or a one-off of this month can be covered"
         }
+        PlanError::CoverFundNotSet => {
+            "no emergency fund is set in this currency, so it can't cover anything"
+        }
         // `PlanError` is non-exhaustive, and no other variant arises here.
         _ => "the planned item is not valid",
     })

@@ -80,6 +80,11 @@ fn cautions() -> Vec<Caution> {
         to: PlannedItemId::new(),
         missing: usd(6_400),
     });
+    all.push(Caution::CoverNotNeeded {
+        cover: CoverId::new(),
+        to: PlannedItemId::new(),
+        unused: usd(10_000),
+    });
     all
 }
 

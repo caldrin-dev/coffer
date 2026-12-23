@@ -8,6 +8,11 @@
 //! - **The plan as it is now decides.** A cover made this month whose source or target is no longer
 //!   in the month's plan, is in another currency, or whose tiers no longer allow it moves nothing,
 //!   and one whose source now plans less moves only that. What is missing is a caution.
+//! - **A finished month's cover is history.** It moved its money then, so pausing an item or
+//!   changing its tier or currency since changes nothing of the other side, and no caution is
+//!   raised about it.
+//! - **A bill given more than it is over by** needs none of it, so that much is free, with a
+//!   caution to take the cover back.
 //! - **A goal stays drawn on**, in the month and after it, and catches up evenly by its due date
 //!   ([`goal_set_aside`](crate::plan::goal_set_aside)), since it still needs its whole target.
 //! - **The emergency fund** gives nothing here, since it is worked out and not kept (§4.4): the
@@ -249,6 +254,9 @@ pub(super) struct CoverMoves {
     pub(super) moves: Vec<Moves>,
     /// What to say of the covers that fall short.
     pub(super) cautions: Vec<Caution>,
+    /// The covers of a month that isn't over and what each gave its bucket, in the order they were
+    /// made.
+    given: Vec<(CoverInput, i128)>,
     long: Vec<LongBudget>,
     /// Which budget of each category has what is spent past them all.
     carriers: BTreeMap<PoolKey, usize>,
@@ -263,6 +271,7 @@ impl CoverMoves {
                 month,
                 moves,
                 cautions,
+                given: Vec::new(),
                 long: Vec::new(),
                 carriers: BTreeMap::new(),
             });
@@ -276,12 +285,19 @@ impl CoverMoves {
             .collect();
         // An id is made of the moment it was made at.
         covers.sort_by_key(|cover| (cover.month, cover.id));
+        let this_month = CalendarMonth::of(input.today).map_err(|_| ForecastError::OutOfRange)?;
+        let mut given = Vec::new();
         for cover in covers {
-            let missing = apply(cover, month, &mut parties, &mut moves);
-            if let CoverSource::Bucket(from) = cover.from
-                && missing > 0
-                && cover.month == month
-            {
+            let finished = cover.month < this_month;
+            let missing = apply(cover, finished, &mut parties, &mut moves);
+            // Nobody can undo a finished month's cover, so there is nothing to say of it.
+            let CoverSource::Bucket(from) = cover.from else {
+                continue;
+            };
+            if finished || cover.month != month {
+                continue;
+            }
+            if missing > 0 {
                 cautions.push(Caution::CoverFallsShort {
                     cover: cover.id,
                     from,
@@ -289,11 +305,16 @@ impl CoverMoves {
                     missing: money(missing, cover.amount.currency)?,
                 });
             }
+            let reached = i128::from(cover.amount.minor_units).max(0) - missing;
+            if reached > 0 {
+                given.push((*cover, reached));
+            }
         }
         Ok(Self {
             month,
             moves,
             cautions,
+            given,
             carriers: carries_excess(&input.items, month, &long),
             long,
         })
@@ -334,9 +355,10 @@ impl CoverMoves {
     }
 
     /// Enters in `by_item` what the covers moved, and what that adds to or takes off what each
-    /// item still needs. The answer is what to say of the covers that fall short.
+    /// item still needs. The answer is what to say of the covers that fall short, and of those a
+    /// bill no longer needs.
     pub(super) fn enter(
-        self,
+        mut self,
         input: &ForecastInput,
         past_budgets: &BTreeMap<PoolKey, i128>,
         by_item: &mut [ItemAdjustment],
@@ -361,6 +383,23 @@ impl CoverMoves {
             } else {
                 let figures = Figures::of_payments(item, adjustment, self.month);
                 adjustment.covered = self.after(index, figures).left - figures.left;
+                // A bill holds none of what it doesn't need, so it is free, which must be said.
+                let moved = self.moves.get(index);
+                let mut unused = moved.map_or(0, |moves| moves.into - moves.out_of - figures.over);
+                let mut said = Vec::new();
+                // What was given last is what is no longer needed first.
+                for (cover, given) in self.given.iter().rev() {
+                    let of_cover = unused.min(*given);
+                    if of_cover > 0 && item.source == (LineSource::PlannedItem { id: cover.to }) {
+                        unused -= of_cover;
+                        said.push(Caution::CoverNotNeeded {
+                            cover: cover.id,
+                            to: cover.to,
+                            unused: money(of_cover, cover.amount.currency)?,
+                        });
+                    }
+                }
+                self.cautions.extend(said.into_iter().rev());
             }
         }
         for (adjustment, moves) in by_item.iter_mut().zip(self.moves) {
@@ -374,9 +413,12 @@ impl CoverMoves {
 /// bucket. A side that doesn't keep the covers of the cover's month is left alone: for an earlier
 /// one that is only a goal or a budget repeating less often than monthly, and what the other side
 /// did then is over and taken as done.
+///
+/// With `finished` the cover's month is over. It moved what it did then, so a side that is no longer
+/// in the plan, or whose tier or currency changed, takes nothing from the other.
 fn apply(
     cover: &CoverInput,
-    month: CalendarMonth,
+    finished: bool,
     parties: &mut BTreeMap<PlannedItemId, Party>,
     by_item: &mut [Moves],
 ) -> i128 {
@@ -384,7 +426,6 @@ fn apply(
     let keeps = |party: &Party| {
         party.currency == cover.amount.currency && (party.is_goal || party.since <= cover.month)
     };
-    let current = cover.month == month;
     let to = parties
         .get(&cover.to)
         .filter(|party| !party.is_goal && keeps(party))
@@ -400,7 +441,7 @@ fn apply(
                 amount
             }
             Some(source) => {
-                let allowed = !current || to.is_some_and(|(_, tier)| may_lend(source.tier, tier));
+                let allowed = finished || to.is_some_and(|(_, tier)| may_lend(source.tier, tier));
                 let given = if allowed { amount.min(source.room) } else { 0 };
                 source.room -= given;
                 if let Some(moves) = by_item.get_mut(source.index) {
@@ -409,8 +450,8 @@ fn apply(
                 }
                 given
             }
-            None if current => 0,
-            None => amount,
+            None if finished => amount,
+            None => 0,
         },
     };
     let Some((index, _)) = to else {
