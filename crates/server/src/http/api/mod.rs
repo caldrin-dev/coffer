@@ -17,6 +17,7 @@ mod household;
 pub(super) mod mcp;
 mod me;
 mod members;
+mod needs_a_look;
 pub mod openapi;
 mod plan_items;
 mod projection;
@@ -99,6 +100,7 @@ fn routes() -> ApiRouter {
         .op(routes!(forecast::what_if))
         .op(routes!(free_money::get))
         .op(routes!(buckets::get))
+        .op(routes!(needs_a_look::get))
         .op(routes!(projection::get))
         .op(routes!(future::get))
         .op(routes!(future::update_settings))
