@@ -64,7 +64,7 @@ const fn hint(area: WriteArea) -> &'static str {
         WriteArea::Plan => {
             "Create and change planned items, and mark a month paid or skipped. Not delete them."
         }
-        WriteArea::Balances => "Record an account's balance by hand.",
+        WriteArea::Balances => "Record an account's balance by hand, or take one back.",
         WriteArea::Sync => "Ask a bank connection to sync now.",
     }
 }

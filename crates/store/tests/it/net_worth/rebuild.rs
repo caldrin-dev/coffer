@@ -231,6 +231,8 @@ enum Op {
         minor: i64,
         manual: bool,
     },
+    /// Takes back one of the balances recorded so far.
+    Remove(usize),
     Rates {
         currency: &'static str,
         on: i8,
@@ -295,6 +297,7 @@ fn op() -> impl Strategy<Value = Op> {
                 manual
             }
         ),
+        2 => (0_usize..8).prop_map(Op::Remove),
         3 => (
             sample::select(vec!["USD", "JPY", "KWD"]),
             offset(),
@@ -335,6 +338,7 @@ struct World {
     store: Store,
     bank: ConnectionId,
     accounts: Vec<(AccountId, &'static str)>,
+    recorded: Vec<(AccountId, Date)>,
     feeds: usize,
     through: Date,
 }
@@ -367,6 +371,16 @@ impl World {
                     tx.upsert_balance(snapshot(account, day(on), minor, source))
                         .await
                         .unwrap();
+                    tx.commit().await.unwrap();
+                    self.recorded.push((account, day(on)));
+                }
+            }
+            Op::Remove(index) => {
+                let count = self.recorded.len();
+                if count > 0 {
+                    let (account, on) = self.recorded.swap_remove(index % count);
+                    let mut tx = self.store.begin().await.unwrap();
+                    tx.remove_balance(account, on).await.unwrap();
                     tx.commit().await.unwrap();
                 }
             }
@@ -467,6 +481,7 @@ proptest! {
                 store,
                 bank,
                 accounts: Vec::new(),
+                recorded: Vec::new(),
                 feeds: 0,
                 through: day(20),
             };

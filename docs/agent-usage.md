@@ -761,7 +761,7 @@ amount the account already holds changes nothing. Anything else is refused, the
 account's transactions still come in, and the provider account's `old_balance_note`
 says so until a newer balance arrives, from a sync or set with `PUT`. It isn't an
 `error`, and it raises nothing in the forecast, where `balance_stale` is the only
-sign of an old balance. A balance you set with `PUT` may be dated any day.
+sign of an old balance. A balance you set with `PUT` may be dated any day up to today.
 
 - `GET /api/v1/connections` returns `{"items": [...]}`, the connections the
   token may see: each one's
