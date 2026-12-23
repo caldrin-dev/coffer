@@ -25,10 +25,11 @@ use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
-use super::expected::{Row, by_key, lone};
-use super::feed;
+use super::expected::{Key, Row, by_key};
+use super::feed::{self, cleaned};
 use super::model::{
-    Acct, CATEGORIES, Cat, FIRST_SYNC, Filing, Household, LATE_RULE, OPENING_DAY, Pending, RULES,
+    Acct, CATEGORIES, Cat, Entry, FIRST_SYNC, Filing, Household, LATE_RULE, OPENING_DAY, Pending,
+    RULES,
 };
 
 /// How many days before its last sync a windowed provider is asked again for.
@@ -251,44 +252,38 @@ impl<'h> World<'h> {
         assert_eq!(requests.last().unwrap().window_start, Some(start));
     }
 
-    /// Leaves a note on some purchases still pending, to find on their posted form.
+    /// Leaves a note on two of three purchases still pending, to find on their posted form.
+    /// Several alike, such as two fares of a day, may each have one, or only some of them.
     pub(super) async fn note_pending(&mut self, day: Date) {
-        let mut shown: HashMap<(Acct, Date, i64, &str), Vec<usize>> = HashMap::new();
-        for entry in &self.home.entries {
+        let mut shown: HashMap<Key, Vec<usize>> = HashMap::new();
+        let not_noted = |entry: &&Entry| !self.notes.contains_key(&entry.seq);
+        for entry in self.home.entries.iter().filter(not_noted) {
             if let Some(amount) = entry.pending_amount(day) {
-                let key = (entry.account, entry.made, amount, entry.text.as_str());
+                let key = (entry.account, entry.made, amount, cleaned(&entry.text));
                 shown.entry(key).or_default().push(entry.seq);
             }
         }
-        let lone = lone(self.home);
         let pending = self.list("pending=true").await;
-        for found in &pending {
+        for found in pending.iter().filter(|one| one["notes"].is_null()) {
             let row = Row::read(self, found);
-            let key = (row.account, row.posted_on, row.amount, row.text.as_str());
-            let Some([seq]) = shown.get(&key).map(Vec::as_slice) else {
+            let key = (row.account, row.posted_on, row.amount, cleaned(&row.text));
+            // Nothing in the ledger is behind a hold that is never taken: a note would only
+            // keep it for good, which `matching::exactly_once` covers.
+            let Some(seq) = shown.get_mut(&key).and_then(Vec::pop) else {
                 continue;
             };
-            // The dollar a pump holds is another record than the purchase it becomes, and of
-            // two alike nobody can say which one posted: the same amount, or two bills of one
-            // place once each has its tip.
-            let entry = &self.home.entries[*seq];
-            let pump = Pending::OtherId { held: -100 };
-            let same_place = self.home.entries.iter().filter(|other| {
-                let near = (other.made - entry.made).get_days().abs() <= 9;
-                near && (other.account, &other.text) == (entry.account, &entry.text)
-            });
-            let tipped = row.amount != entry.amount;
-            if entry.pending == pump
-                || !lone(row.account, row.posted_on, row.amount)
-                || (tipped && same_place.count() > 1)
-            {
+            // Nor is the dollar a pump holds noted. The first provider doesn't say what it
+            // became and the amounts are far apart, so by the rules it stays, noted, beside
+            // the purchase: `matching::pending` covers that too.
+            let pump = self.home.entries[seq].pending == Pending::OtherId { held: -100 };
+            if pump || seq % 3 == 0 {
                 continue;
             }
             let note = format!("noted while pending: {seq}");
             let uri = format!("/transactions/{}", id_of(found));
             self.send(Method::PATCH, &uri, &json!({"notes": note}))
                 .await;
-            self.notes.insert(*seq, note);
+            self.notes.insert(seq, note);
         }
     }
 

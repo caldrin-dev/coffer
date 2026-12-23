@@ -137,8 +137,11 @@ pub(super) fn window(home: &Household, accounts: &[Acct], start: Date, day: Date
     fetched(accounts.iter().map(|&account| of(account)).collect())
 }
 
-/// The second provider's answer on `day`: what changed since `last`, or 80 days of history
-/// the first time. It has its own ids, writes money out as positive, cleans up
+/// How many days back the second provider's first answer goes.
+pub(super) const HISTORY: i64 = 80;
+
+/// The second provider's answer on `day`: what changed since `last`, or its [`HISTORY`] the
+/// first time. It has its own ids, writes money out as positive, cleans up
 /// descriptions, and says which pending record a posted one replaces.
 pub(super) fn changes(
     home: &Household,
@@ -149,7 +152,7 @@ pub(super) fn changes(
     let of = |account: Acct| {
         let mut records = Vec::new();
         let mut removed = Vec::new();
-        let since = last.unwrap_or(day - 80.days());
+        let since = last.unwrap_or(day - HISTORY.days());
         for entry in home.entries.iter().filter(|e| e.account == account) {
             if entry.posted <= since || entry.made > day {
                 continue;

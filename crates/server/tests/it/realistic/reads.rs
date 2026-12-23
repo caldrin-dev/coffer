@@ -4,10 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axum::http::Method;
+use jiff::ToSpan as _;
 use serde_json::{Value, json};
 
 use super::expected::{
-    self, LINKED_FROM, REVIEWED_THROUGH, Row, day_of, key_of, links, minor, month, same,
+    self, LINKED_FROM, REVIEWED_THROUGH, Row, day_of, key_of, links, minor, month, notes_are_kept,
+    same,
 };
 use super::feed::sync_days;
 use super::model::{Acct, Cat, Household, LATE_RULE, LATE_RULE_ON, OPENING_DAY, TODAY};
@@ -46,9 +48,7 @@ async fn lived(home: &Household) -> World<'_> {
     let mut world = World::open(home).await;
     for day in sync_days() {
         world.sync(day).await;
-        if day != day.last_of_month() {
-            world.note_pending(day).await;
-        }
+        world.note_pending(day).await;
         if day == LATE_RULE_ON {
             let ran = world.run_late_rule().await;
             let there = home.entries.iter().filter(|entry| {
@@ -143,30 +143,25 @@ fn nothing_is_lost_or_doubled(world: &World<'_>, listed: &[Value]) {
     same(&found, &wanted, "transactions");
 
     assert!(world.notes.len() > 100, "{} notes", world.notes.len());
-    let mut noted: Vec<_> = listed
-        .iter()
-        .filter(|one| !one["notes"].is_null())
-        .map(|one| {
-            let row = Row::read(world, one);
-            (row.key(), one["notes"].as_str().unwrap().to_owned())
-        })
-        .collect();
-    noted.sort();
-    let mut written: Vec<_> = world
-        .notes
-        .iter()
-        .map(|(seq, note)| {
-            let entry = &world.home.entries[*seq];
-            let key = entry.pending_amount(TODAY).map_or_else(
-                || key_of(entry),
-                |held| (entry.account, entry.made, held, entry.text.clone()),
-            );
-            (key, note.clone())
-        })
-        .collect();
-    written.sort();
-    same(&noted, &written, "notes");
+    notes_are_kept(world, listed, TODAY);
+    let later = expected::FLAGGED_LATER;
+    let wanted: [&[&str]; 3] = [&expected::FLAGGED_IN_2024, &later, &BESIDE_PENDING];
+    expected::flags_are(world, listed, &wanted);
 }
+
+/// What M6 of spec §8.4 flags today, on purpose: a posted purchase within 4 days of a pending
+/// one at the same place for the same amount, or up to 20 % more or less. The provider hasn't
+/// said that the pending one is another purchase; once it posts too, the flag goes, as those
+/// of the 81 syncs before did.
+const BESIDE_PENDING: [&str; 7] = [
+    "GreenCard 2026-11-09 -290 METRO TRANSIT FARE: possible_duplicate of 2026-11-12 -290 METRO TRANSIT FARE pending | 2026-11-13 -290 METRO TRANSIT FARE pending | 2026-11-13 -290 METRO TRANSIT FARE pending",
+    "GreenCard 2026-11-10 -425 SQ *MORNING CUP COFFEE: possible_duplicate of 2026-11-13 -525 SQ *MORNING CUP COFFEE pending",
+    "GreenCard 2026-11-11 -290 METRO TRANSIT FARE: possible_duplicate of 2026-11-12 -290 METRO TRANSIT FARE pending | 2026-11-13 -290 METRO TRANSIT FARE pending | 2026-11-13 -290 METRO TRANSIT FARE pending",
+    "GreenCard 2026-11-12 -290 METRO TRANSIT FARE: possible_duplicate of 2026-11-12 -290 METRO TRANSIT FARE pending | 2026-11-13 -290 METRO TRANSIT FARE pending | 2026-11-13 -290 METRO TRANSIT FARE pending",
+    "GreenCard 2026-11-12 -290 METRO TRANSIT FARE: possible_duplicate of 2026-11-12 -290 METRO TRANSIT FARE pending | 2026-11-13 -290 METRO TRANSIT FARE pending | 2026-11-13 -290 METRO TRANSIT FARE pending",
+    "GreenCard 2026-11-13 -290 METRO TRANSIT FARE: possible_duplicate of 2026-11-12 -290 METRO TRANSIT FARE pending | 2026-11-13 -290 METRO TRANSIT FARE pending | 2026-11-13 -290 METRO TRANSIT FARE pending",
+    "GreenCard 2026-11-14 -290 METRO TRANSIT FARE: possible_duplicate of 2026-11-12 -290 METRO TRANSIT FARE pending | 2026-11-13 -290 METRO TRANSIT FARE pending | 2026-11-13 -290 METRO TRANSIT FARE pending",
+];
 
 /// Each account's balance is its opening balance, plus what the listing adds up to, plus the
 /// growth no transaction makes.
@@ -223,51 +218,57 @@ async fn spending_is_reported_by_month(world: &World<'_>, over: Over) {
     let moves = |cat: Cat| cat.kind() == "transfer";
     assert!(!rows().any(|row| moves(key(row).1)), "no transfer is spent");
 
-    let this_month = TODAY.first_of_month();
-    let next_month = TODAY.last_of_month().tomorrow().unwrap();
-    let mut planned: BTreeMap<Cat, i64> = BTreeMap::new();
-    for item in plan::items() {
-        *planned.entry(item.cat).or_insert(0) += item.planned(this_month, next_month);
+    let mut planned: BTreeMap<_, i64> = BTreeMap::new();
+    for starts in (0..36).map(|after| first + after.months()) {
+        let ends = starts.last_of_month().tomorrow().unwrap();
+        for item in plan::items() {
+            let on = (month(starts), item.cat, "USD");
+            *planned.entry(on).or_insert(0) += item.planned(starts, ends);
+        }
     }
     planned.retain(|_, amount| *amount != 0);
-    let found: BTreeMap<Cat, i64> = rows()
-        .filter(|row| row["month"] == month(TODAY))
-        .map(|row| (key(row).1, minor(&row["planned"])))
+    let planned: Vec<_> = planned.into_iter().collect();
+    let mut found: Vec<_> = rows()
+        .map(|row| (key(row), minor(&row["planned"])))
         .filter(|(_, amount)| *amount != 0)
         .collect();
-    assert_eq!(found, planned);
+    found.sort();
+    same(&found, &planned, "planned by month and category");
 
-    let unfiled: BTreeMap<_, _> = report["uncategorized"]
-        .as_array()
-        .unwrap()
-        .iter()
+    let unfiled = report["uncategorized"].as_array().unwrap().iter();
+    let mut unfiled: Vec<_> = unfiled
         .map(|line| {
             let count = line["count"].as_u64().unwrap();
+            let currency = line["total"]["currency"].as_str().unwrap().to_owned();
             let on = line["month"].as_str().unwrap().to_owned();
-            (on, (count, minor(&line["total"])))
+            ((on, currency), (count, minor(&line["total"])))
         })
         .collect();
-    assert_eq!(unfiled, expected::unfiled(home));
+    unfiled.sort();
+    let wanted: Vec<_> = expected::unfiled(home).into_iter().collect();
+    same(&unfiled, &wanted, "uncategorized by month");
     what_is_not_spending(&report, home);
 }
 
 /// The 529's deposits and the money moved between the household's own accounts are told
 /// apart from spending.
 fn what_is_not_spending(report: &Value, home: &Household) {
-    let mut deposits: BTreeMap<String, i64> = BTreeMap::new();
+    let mut deposits: BTreeMap<(String, String), i64> = BTreeMap::new();
     for entry in home.posted_by(TODAY).filter(|e| !e.account.ours()) {
-        *deposits.entry(month(entry.posted)).or_insert(0) += entry.amount;
+        let on = (month(entry.posted), entry.account.currency().to_owned());
+        *deposits.entry(on).or_insert(0) += entry.amount;
     }
-    let found: BTreeMap<_, _> = report["not_the_households"]
-        .as_array()
-        .unwrap()
-        .iter()
+    let deposits: Vec<_> = deposits.into_iter().collect();
+    let found = report["not_the_households"].as_array().unwrap().iter();
+    let mut found: Vec<_> = found
         .map(|line| {
             let on = line["month"].as_str().unwrap().to_owned();
-            (on, minor(&line["net"]))
+            let currency = line["net"]["currency"].as_str().unwrap().to_owned();
+            ((on, currency), minor(&line["net"]))
         })
         .collect();
-    assert_eq!(found, deposits);
+    found.sort();
+    same(&found, &deposits, "what isn't the household's");
 
     let mut moved: BTreeMap<(String, &str), (i64, i64)> = BTreeMap::new();
     let between = links(home).into_iter();
@@ -378,13 +379,13 @@ async fn what_is_left_to_link(world: &World<'_>) {
         let moves = entry.parts.iter().any(|(cat, _)| cat.kind() == "transfer");
         moves && !linked.contains(&entry.seq)
     });
-    let mut wanted: Vec<_> = left.map(|entry| (entry.posted, entry.amount)).collect();
+    let mut wanted: Vec<_> = left.map(key_of).collect();
     wanted.sort_unstable();
-    assert!(wanted.iter().any(|(on, _)| *on < LINKED_FROM));
+    assert!(wanted.iter().any(|(_, on, ..)| *on < LINKED_FROM));
     let listed = world.list("unmatched_transfer=true").await;
     let mut found: Vec<_> = listed
         .iter()
-        .map(|one| (day_of(&one["posted_on"]), minor(&one["amount"])))
+        .map(|one| Row::read(world, one).key())
         .collect();
     found.sort_unstable();
     same(&found, &wanted, "transfers left to link");

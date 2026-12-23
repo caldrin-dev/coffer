@@ -1,7 +1,6 @@
 //! The household changes data providers: a second one, which writes everything its own way,
 //! is bound to the same accounts, both report for a month, then the first is removed.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::http::Method;
@@ -10,14 +9,14 @@ use coffer_server::sync::provider::{
     ProviderFuture, ProviderKind,
 };
 use coffer_server::testkit::FakeProvider;
-use jiff::SignedDuration;
 use jiff::civil::{Date, date};
+use jiff::{SignedDuration, ToSpan as _};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 
-use super::expected::{self, Row, lone, same};
+use super::expected::{self, Row, key_of, notes_are_kept, same};
 use super::feed::{self, cleaned, sync_days};
-use super::model::{Entry, Household, Pending};
+use super::model::{Cat, Household};
 use super::simulate::household;
 use super::world::{World, id_of, items, linked_accounts, reported_as};
 
@@ -87,6 +86,7 @@ async fn changing_providers_doubles_nothing_and_keeps_what_people_did() {
             world.review_through(day).await;
         }
     }
+    let saved_for = spend_from_a_goal(&mut world).await;
     let before = world.list("").await;
 
     let fake = Second::scripted();
@@ -112,6 +112,7 @@ async fn changing_providers_doubles_nothing_and_keeps_what_people_did() {
             super::world::set_clock(&world.server, day);
         }
         second_syncs(&world, &fake, &second, Some(last), day).await;
+        world.note_pending(day).await;
         last = day;
         if day == LEAVES {
             let first = format!("/connections/{}", world.connection);
@@ -122,13 +123,26 @@ async fn changing_providers_doubles_nothing_and_keeps_what_people_did() {
     let listed = world.list("").await;
     let mut found: Vec<Row> = listed.iter().map(|one| Row::read(&world, one)).collect();
     found.sort();
-    let mut wanted = after_the_change(&home);
-    let told_apart = told_apart(&home);
-    found.retain(&told_apart);
-    wanted.retain(&told_apart);
-    assert!(wanted.len() > 1_000, "only {} told apart", wanted.len());
+    let wanted = after_the_change(&home, saved_for);
+    assert!(wanted.len() > 1_800, "only {} purchases", wanted.len());
     same(&found, &wanted, "transactions");
     assert_kept(&before, &listed);
+    notes_are_kept(&world, &listed, END);
+    // By M6 of spec §8.4: posted within 4 days of a pending one, for the same amount or at the
+    // same place for up to 20 % more or less. The change of provider flags nothing.
+    let beside_pending = [
+        "BlueCard 2024-11-25 -175 Breakroom Vending 9: possible_duplicate of 2024-11-29 -175 Breakroom Vending 9 pending",
+        "BlueCard 2024-11-28 -475 Morning Cup Coffee: possible_duplicate of 2024-11-29 -425 Morning Cup Coffee pending",
+        "BlueCard 2024-11-29 -425 Juniper Coffee: possible_duplicate of 2024-11-29 -425 Morning Cup Coffee pending",
+        "BlueCard 2024-11-29 -475 Morning Cup Coffee: possible_duplicate of 2024-11-29 -425 Morning Cup Coffee pending",
+        "GreenCard 2024-11-25 -290 Metro Transit Fare: possible_duplicate of 2024-11-28 -290 Metro Transit Fare pending",
+        "GreenCard 2024-11-28 -290 Metro Transit Fare: possible_duplicate of 2024-11-28 -290 Metro Transit Fare pending",
+        "GreenCard 2024-11-28 -290 Metro Transit Fare: possible_duplicate of 2024-11-28 -290 Metro Transit Fare pending",
+        "GreenCard 2024-11-29 -290 Metro Transit Fare: possible_duplicate of 2024-11-28 -290 Metro Transit Fare pending",
+        "GreenCard 2024-11-30 -290 Metro Transit Fare: possible_duplicate of 2024-11-28 -290 Metro Transit Fare pending",
+    ];
+    let wanted: [&[&str]; 2] = [&expected::FLAGGED_IN_2024, &beside_pending];
+    expected::flags_are(&world, &listed, &wanted);
     for account in linked_accounts() {
         let uri = format!("/accounts/{}", world.accounts[&account]);
         let held = expected::minor(&world.get(&uri).await["latest_balance"]["balance"]);
@@ -162,8 +176,37 @@ async fn bind(world: &World<'_>) {
     }
 }
 
+/// Spends a purchase filed in two parts, which the second provider reports again, from a
+/// goal: which one.
+async fn spend_from_a_goal(world: &mut World<'_>) -> usize {
+    let goal = json!({
+        "name": "New bicycles",
+        "category": world.cats[&Cat::Goods],
+        "amount": {"minor_units": 90_000, "currency": "USD"},
+        "direction": "outflow",
+        "schedule": {"type": "goal", "start_on": "2024-01-01", "due_on": "2024-12-31"},
+    });
+    let goal = id_of(&world.send(Method::POST, "/plan-items", &goal).await);
+    world.goal = Some(goal.clone());
+    let overlap = JOINS - feed::HISTORY.days();
+    let mut entries = world.home.entries.iter();
+    let entry = entries
+        .find(|entry| entry.posted > overlap && entry.posted <= REVIEWED && entry.parts.len() == 2);
+    let entry = entry.unwrap();
+    let listed = world.list("").await;
+    let mut listed = listed.iter();
+    let found = listed.find(|one| Row::read(world, one).key() == key_of(entry));
+    let parts = entry.parts.iter().map(
+        |(cat, amount)| json!({"category": world.cats[cat], "minor_units": amount, "goal": goal}),
+    );
+    let body = json!({"splits": parts.collect::<Vec<_>>()});
+    let uri = format!("/transactions/{}", id_of(found.unwrap()));
+    world.send(Method::PATCH, &uri, &body).await;
+    entry.seq
+}
+
 /// Every transaction someone reviewed or wrote on is still there under its id, with its
-/// categories, its note and its review.
+/// categories, its goal, its note and its review.
 fn assert_kept(before: &[Value], after: &[Value]) {
     let touched = |one: &&Value| one["review"] == "reviewed" || !one["notes"].is_null();
     let mut count = 0;
@@ -173,44 +216,28 @@ fn assert_kept(before: &[Value], after: &[Value]) {
         for field in ["account", "notes", "review", "reviewed_by"] {
             assert_eq!(new[field], old[field], "{field} of {old:#}");
         }
-        let cats = |one: &Value| {
+        let parts = |one: &Value| {
             let parts = one["splits"].as_array().unwrap().iter();
-            parts
-                .map(|part| part["category"].clone())
-                .collect::<Vec<_>>()
+            let filed = parts.map(|part| {
+                // One still pending gets its tip as it posts, and its part follows.
+                let amount = (old["pending"] == false).then(|| part["amount"].clone());
+                (part["category"].clone(), part["goal"].clone(), amount)
+            });
+            filed.collect::<Vec<_>>()
         };
-        assert_eq!(cats(new), cats(old), "{old:#}");
+        assert_eq!(parts(new), parts(old), "{old:#}");
         count += 1;
     }
     assert!(count > 500, "only {count} touched");
 }
 
-/// The purchases this test answers for: those with no other of the same amount near them on
-/// the same account, and whose amount didn't change as they posted while both providers
-/// reported.
-fn told_apart(home: &Household) -> impl Fn(&Row) -> bool {
-    let while_both = |entry: &&Entry| entry.posted > JOINS && entry.posted <= LEAVES;
-    let changed: HashSet<_> = home
-        .entries
-        .iter()
-        .filter(while_both)
-        .filter(|entry| match entry.pending {
-            Pending::OtherId { held } => held != entry.amount,
-            Pending::Never | Pending::SameId => false,
-        })
-        .map(|entry| (entry.account, entry.posted, entry.amount))
-        .collect();
-    let lone = lone(home);
-    move |row| {
-        lone(row.account, row.posted_on, row.amount)
-            && !changed.contains(&(row.account, row.posted_on, row.amount))
-    }
-}
-
 /// The ledger's rows, in the first provider's words up to the day it left and in the
-/// second's from then on.
-fn after_the_change(home: &Household) -> Vec<Row> {
+/// second's from then on. `saved_for` is spent from a goal.
+fn after_the_change(home: &Household, saved_for: usize) -> Vec<Row> {
     let mut rows = expected::rows(home, END, REVIEWED);
+    let saved_for = key_of(&home.entries[saved_for]);
+    let bought = rows.iter_mut().find(|row| row.key() == saved_for);
+    bought.unwrap().for_goal = true;
     // The second provider doesn't show what a shop only checks.
     rows.retain(|row| row.text != "CARD CHECK HOLD");
     for row in rows.iter_mut().filter(|row| row.posted_on > LEAVES) {

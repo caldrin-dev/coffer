@@ -301,11 +301,11 @@ impl Life {
             let size = self.dice.between(300, 7_500);
             self.buy(card, size, text, None);
         }
-        // A shop checks the card and takes nothing. No purchase has this amount: matching
-        // would take one that posts as the hold goes for the hold itself.
+        // A shop checks the card and takes nothing, for an amount other things cost too: a
+        // purchase that posts as the hold goes is not what the hold became.
         if self.dice.chance(2) {
             let account = self.either_card();
-            self.hold(account, 513, "CARD CHECK HOLD", 3);
+            self.hold(account, 500, "CARD CHECK HOLD", 3);
         }
     }
 

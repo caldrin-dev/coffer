@@ -7,7 +7,8 @@ use std::fmt::Debug;
 use jiff::civil::{Date, date};
 use serde_json::Value;
 
-use super::model::{Acct, Cat, Entry, Filing, Household, LATE_RULE, Pending, RULES, TODAY};
+use super::feed::cleaned;
+use super::model::{Acct, Cat, Entry, Filing, Household, LATE_RULE, RULES, TODAY};
 use super::world::World;
 
 /// The last day someone reviewed: what posted later still waits.
@@ -28,6 +29,8 @@ pub(super) struct Row {
     pub(super) pending: bool,
     pub(super) reviewed: bool,
     pub(super) parts: Vec<(Cat, i64)>,
+    /// Whether every part of it is spent from the holiday goal.
+    pub(super) for_goal: bool,
 }
 
 impl Row {
@@ -35,7 +38,13 @@ impl Row {
         let parts = found["splits"].as_array().unwrap().iter();
         let account = world.account(&found["account"]);
         assert_eq!(found["amount"]["currency"], account.currency());
+        let goals: BTreeSet<_> = parts.clone().map(|part| part["goal"].as_str()).collect();
+        let for_goal = goals.iter().any(Option::is_some);
+        if for_goal {
+            assert_eq!(goals, BTreeSet::from([world.goal.as_deref()]));
+        }
         Self {
+            for_goal,
             account,
             posted_on: day_of(&found["posted_on"]),
             amount: minor(&found["amount"]),
@@ -84,28 +93,91 @@ pub(super) fn filed(entry: &Entry, reviewed: Date) -> &[(Cat, i64)] {
     }
 }
 
-/// Tells a purchase that nothing near it can be mistaken for: no other record of its account
-/// has its amount within nine days, twice what matching allows between two dates and a day.
-/// An amount the ledger doesn't have is one too, so that comparing with the ledger shows it.
-pub(super) fn lone(home: &Household) -> impl Fn(Acct, Date, i64) -> bool {
-    let mut days: HashMap<(Acct, i64), Vec<Date>> = HashMap::new();
-    let mut add = |account, amount, day| days.entry((account, amount)).or_default().push(day);
-    for entry in &home.entries {
-        add(entry.account, entry.amount, entry.posted);
-        if let Pending::OtherId { held } = entry.pending
-            && held != entry.amount
-        {
-            add(entry.account, held, entry.made);
-        }
+/// The entries whose hold stays beside what they posted as. Dinners at one place on days
+/// close together were still pending, and more than one of the bills that then posted fits
+/// this hold: by spec §8.4 none is guessed to be it, and the note keeps it for a person to
+/// settle. These three are the only purchases that show twice.
+const KEPT_HOLDS: [usize; 3] = [1135, 2939, 4747];
+
+/// What M4 and M6 flag for the first of [`KEPT_HOLDS`]: the hold, and each posted bill of the
+/// place within 4 days and 20 % of it.
+pub(super) const FLAGGED_IN_2024: [&str; 3] = [
+    "GreenCard 2024-07-21 -7649 TST* HARBOR TABLE pending: source_removed",
+    "GreenCard 2024-07-22 -7775 TST* HARBOR TABLE: possible_duplicate of 2024-07-21 -7649 TST* HARBOR TABLE pending",
+    "GreenCard 2024-07-23 -9178 TST* HARBOR TABLE: possible_duplicate of 2024-07-21 -7649 TST* HARBOR TABLE pending",
+];
+
+/// The same for the two later ones.
+pub(super) const FLAGGED_LATER: [&str; 9] = [
+    "BlueCard 2025-07-16 -4629 TACO GARDEN 5: possible_duplicate of 2025-07-20 -4847 TACO GARDEN 5 pending",
+    "BlueCard 2025-07-20 -4847 TACO GARDEN 5 pending: source_removed",
+    "BlueCard 2025-07-22 -5670 TACO GARDEN 5: possible_duplicate of 2025-07-20 -4847 TACO GARDEN 5 pending",
+    "BlueCard 2025-07-23 -5574 TACO GARDEN 5: possible_duplicate of 2025-07-20 -4847 TACO GARDEN 5 pending",
+    "GreenCard 2026-07-15 -4812 TST* OLIVE AND FIG: possible_duplicate of 2026-07-19 -4303 TST* OLIVE AND FIG pending",
+    "GreenCard 2026-07-19 -4303 TST* OLIVE AND FIG pending: source_removed",
+    "GreenCard 2026-07-21 -4290 TST* OLIVE AND FIG: possible_duplicate of 2026-07-19 -4303 TST* OLIVE AND FIG pending",
+    "GreenCard 2026-07-22 -5077 TST* OLIVE AND FIG: possible_duplicate of 2026-07-19 -4303 TST* OLIVE AND FIG pending",
+    "GreenCard 2026-07-23 -3797 TST* OLIVE AND FIG: possible_duplicate of 2026-07-19 -4303 TST* OLIVE AND FIG pending",
+];
+
+/// Fails unless the flagged transactions of a listing are exactly `wanted`: each a line that
+/// says what it is, its flags, and what it may be a second record of.
+pub(super) fn flags_are(world: &World<'_>, listed: &[Value], wanted: &[&[&str]]) {
+    let by_id: HashMap<_, _> = listed.iter().map(|one| (one["id"].as_str(), one)).collect();
+    let line = |one: &Value| {
+        let row = Row::read(world, one);
+        let pending = if row.pending { " pending" } else { "" };
+        format!("{} {} {}{pending}", row.posted_on, row.amount, row.text)
+    };
+    let carries_one = |one: &&Value| !one["flags"].as_array().unwrap().is_empty();
+    let mut found: Vec<String> = listed
+        .iter()
+        .filter(carries_one)
+        .map(|one| {
+            let flags = one["flags"].as_array().unwrap().iter();
+            let flags: Vec<_> = flags.map(|flag| flag.as_str().unwrap()).collect();
+            let others = one["duplicate_candidates"].as_array().unwrap().iter();
+            let mut others: Vec<_> = others.map(|id| line(by_id[&id.as_str()])).collect();
+            others.sort();
+            let of = if others.is_empty() { "" } else { " of " };
+            let account = world.account(&one["account"]);
+            let (what, flags, others) = (line(one), flags.join(" "), others.join(" | "));
+            format!("{account:?} {what}: {flags}{of}{others}")
+        })
+        .collect();
+    found.sort();
+    let mut wanted: Vec<String> = wanted.concat().into_iter().map(str::to_owned).collect();
+    wanted.sort();
+    same(&found, &wanted, "flagged transactions");
+}
+
+/// What someone wrote on a purchase while it was pending is on it, once. Of purchases alike
+/// in everything but their day nobody can say which one a hold became, so a note may be on
+/// any of them within the four days that matching allows.
+pub(super) fn notes_are_kept(world: &World<'_>, listed: &[Value], day: Date) {
+    let noted = listed.iter().filter(|one| !one["notes"].is_null());
+    let mut noted: BTreeMap<&str, Vec<Row>> = noted.fold(BTreeMap::new(), |mut all, one| {
+        let note = one["notes"].as_str().unwrap();
+        all.entry(note).or_default().push(Row::read(world, one));
+        all
+    });
+    for (seq, note) in &world.notes {
+        let entry = &world.home.entries[*seq];
+        let on = noted.remove(note.as_str()).unwrap_or_default();
+        let [row] = on.as_slice() else {
+            panic!("a note on {} transactions: {entry:?} {on:?}", on.len());
+        };
+        let kept = KEPT_HOLDS.contains(seq);
+        let held = entry.pending_amount(if kept { entry.made } else { day });
+        let (amount, shown_on) =
+            held.map_or((entry.amount, entry.posted), |held| (held, entry.made));
+        let what = (row.account, row.amount, row.pending, cleaned(&row.text));
+        let wanted = (entry.account, amount, held.is_some(), cleaned(&entry.text));
+        assert_eq!(what, wanted, "{entry:?}");
+        let apart = (row.posted_on - shown_on).get_days().abs();
+        assert!(apart <= 4, "{apart} days apart: {entry:?} {row:?}");
     }
-    for void in &home.voids {
-        add(void.account, void.amount, void.made);
-    }
-    move |account, day, amount| {
-        let same_amount = days.get(&(account, amount)).into_iter().flatten();
-        let near = same_amount.filter(|other| (**other - day).get_days().abs() <= 9);
-        near.count() <= 1
-    }
+    assert!(noted.is_empty(), "notes nobody wrote: {noted:?}");
 }
 
 /// The category the rules give a text.
@@ -128,6 +200,7 @@ pub(super) fn rows(home: &Household, day: Date, reviewed: Date) -> Vec<Row> {
             pending: false,
             reviewed: entry.posted <= reviewed,
             parts: filed(entry, reviewed).to_vec(),
+            for_goal: entry.for_goal && entry.posted <= reviewed,
         })
         .collect();
     let pending = |account, posted_on, amount, text: &str| Row {
@@ -138,9 +211,11 @@ pub(super) fn rows(home: &Household, day: Date, reviewed: Date) -> Vec<Row> {
         pending: true,
         reviewed: false,
         parts: by_rule(text).map(|cat| (cat, amount)).into_iter().collect(),
+        for_goal: false,
     };
     for entry in &home.entries {
-        if let Some(amount) = entry.pending_amount(day) {
+        let kept = entry.posted <= day && KEPT_HOLDS.contains(&entry.seq);
+        if let Some(amount) = entry.pending_amount(if kept { entry.made } else { day }) {
             rows.push(pending(entry.account, entry.made, amount, &entry.text));
         }
     }
@@ -193,15 +268,16 @@ pub(super) fn actuals(home: &Household) -> Actuals {
     found
 }
 
-/// Money out that nobody filed, by month: `(count, total)`. An exchange into euros is linked,
-/// so it is known to be no spending.
-pub(super) fn unfiled(home: &Household) -> BTreeMap<String, (u64, i64)> {
+/// Money out that nobody filed, by month and currency: `(count, total)`. An exchange into
+/// euros is linked, so it is known to be no spending.
+pub(super) fn unfiled(home: &Household) -> BTreeMap<(String, String), (u64, i64)> {
     let mut found = BTreeMap::new();
     let linked: BTreeSet<_> = links(home).iter().map(|(out, _)| out.seq).collect();
     let unlinked = |entry: &&Entry| !linked.contains(&entry.seq);
     for entry in home.posted_by(TODAY).filter(unlinked) {
         if entry.amount < 0 && filed(entry, REVIEWED_THROUGH).is_empty() {
-            let line = found.entry(month(entry.posted)).or_insert((0, 0));
+            let on = (month(entry.posted), entry.account.currency().to_owned());
+            let line = found.entry(on).or_insert((0, 0));
             *line = (line.0 + 1, line.1 - entry.amount);
         }
     }
