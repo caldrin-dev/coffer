@@ -621,7 +621,7 @@ impl Apply<'_> {
         let current = self.tx.get_transaction(transaction).await?;
         let source = match held {
             Some(source) => {
-                self.tx.attach_source(source, transaction).await?;
+                self.tx.attach_source(source, transaction, self.now).await?;
                 source
             }
             None => self.insert_source(record, Some(transaction)).await?,

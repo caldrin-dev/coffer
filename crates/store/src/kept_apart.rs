@@ -7,18 +7,34 @@
 use std::collections::HashMap;
 
 use coffer_domain::ids::{AccountId, ConnectionId, ProviderAccountId, TransactionId};
+use jiff::Timestamp;
 use jiff::civil::Date;
-use sqlx::Row as _;
+use sqlx::{QueryBuilder, Row as _, Sqlite};
 
 use crate::convert::parsed;
 use crate::{StoreError, StoreTx};
+
+mod merging;
+
+pub use merging::SplitAnswers;
+
+/// Whether the pair `k` is an open question, whichever of the two lists the other.
+macro_rules! asked {
+    () => {
+        "(EXISTS (SELECT 1 FROM duplicate_candidates c \
+         WHERE c.transaction_id = k.first_id AND c.candidate_id = k.second_id) \
+         OR EXISTS (SELECT 1 FROM duplicate_candidates c \
+         WHERE c.transaction_id = k.second_id AND c.candidate_id = k.first_id))"
+    };
+}
 
 /// One side of a pair kept apart: `transaction` isn't the purchase `from` is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptApart {
     pub transaction: TransactionId,
     pub from: TransactionId,
-    /// What the answer rested on is gone, so the pair may be asked about again.
+    /// No answer stands: what they rested on is gone, so the pair may be asked about again,
+    /// or it is being asked about.
     pub lapsed: bool,
     /// The day and amount `transaction` shows.
     pub posted_on: Date,
@@ -26,9 +42,47 @@ pub struct KeptApart {
 }
 
 impl StoreTx {
-    /// Remember that `transaction` is another purchase than each of `others`. A pair
-    /// already remembered, from whichever side, stays as it is, and stands again if it had
-    /// lapsed.
+    /// Refuses a pair of `transaction` and one of `others` in another account.
+    ///
+    /// The paths that change the other side of a pair (dismissing, merging,
+    /// dropping a stale candidate) check access to one account only, so a pair
+    /// never spans two.
+    pub(crate) async fn refuse_across_accounts(
+        &mut self,
+        transaction: TransactionId,
+        others: &[TransactionId],
+    ) -> Result<(), StoreError> {
+        if others.is_empty() {
+            return Ok(());
+        }
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "SELECT count(*) FROM transactions AS other, transactions AS own \
+             WHERE own.id = ",
+        );
+        query
+            .push_bind(transaction.to_string())
+            .push(" AND other.account_id != own.account_id AND other.id IN (");
+        let mut ids = query.separated(", ");
+        for other in others {
+            ids.push_bind(other.to_string());
+        }
+        query.push(")");
+        let (mismatched,): (i64,) = query
+            .build_query_as()
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        if mismatched > 0 {
+            return Err(StoreError::Invalid(
+                "duplicate candidates are within one account",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Remember that `transaction` is another purchase than each of `others`, as someone
+    /// answered at `answered_at`. A pair already remembered, from whichever side, stays one,
+    /// and stands again if it had lapsed.
     ///
     /// # Errors
     ///
@@ -39,15 +93,19 @@ impl StoreTx {
         &mut self,
         transaction: TransactionId,
         others: &[TransactionId],
+        answered_at: Timestamp,
     ) -> Result<(), StoreError> {
         self.refuse_across_accounts(transaction, others).await?;
         for other in others {
             sqlx::query(
-                "INSERT INTO transactions_kept_apart (first_id, second_id) VALUES (?, ?) \
-                 ON CONFLICT (first_id, second_id) DO UPDATE SET lapsed = 0",
+                "INSERT INTO transactions_kept_apart (first_id, second_id, first_given, \
+                 second_given, answered_at) VALUES (?1, ?2, ?1, ?2, ?3) \
+                 ON CONFLICT (first_id, second_id, first_given, second_given) \
+                 DO UPDATE SET lapsed = 0, answered_at = excluded.answered_at",
             )
             .bind(transaction.min(*other).to_string())
             .bind(transaction.max(*other).to_string())
+            .bind(answered_at.as_millisecond())
             .execute(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;
@@ -66,21 +124,19 @@ impl StoreTx {
         transaction: TransactionId,
     ) -> Result<Vec<TransactionId>, StoreError> {
         let standing = self.kept_apart_from(transaction).await?;
-        if !standing.is_empty() {
-            sqlx::query(
-                "UPDATE transactions_kept_apart SET lapsed = 1 \
-                 WHERE first_id = ?1 OR second_id = ?1",
-            )
-            .bind(transaction.to_string())
-            .execute(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        }
+        sqlx::query(
+            "UPDATE transactions_kept_apart SET lapsed = 1 WHERE first_id = ?1 OR second_id = ?1",
+        )
+        .bind(transaction.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         Ok(standing)
     }
 
     /// The transactions `transaction` is kept apart from by an answer that stands, in id
-    /// order.
+    /// order. While a question about the two is open, none does: one a merge brought to a
+    /// transaction with a question of its own waits until that is gone.
     ///
     /// # Errors
     ///
@@ -89,13 +145,15 @@ impl StoreTx {
         &mut self,
         transaction: TransactionId,
     ) -> Result<Vec<TransactionId>, StoreError> {
-        let rows = sqlx::query(
-            "SELECT second_id AS other FROM transactions_kept_apart \
-             WHERE first_id = ?1 AND lapsed = 0 \
-             UNION ALL \
-             SELECT first_id FROM transactions_kept_apart WHERE second_id = ?1 AND lapsed = 0 \
-             ORDER BY other",
-        )
+        let rows = sqlx::query(concat!(
+            "SELECT second_id AS other FROM transactions_kept_apart k \
+             WHERE first_id = ?1 AND lapsed = 0 AND NOT ",
+            asked!(),
+            " UNION SELECT first_id FROM transactions_kept_apart k \
+             WHERE second_id = ?1 AND lapsed = 0 AND NOT ",
+            asked!(),
+            " ORDER BY other",
+        ))
         .bind(transaction.to_string())
         .fetch_all(&mut *self.tx)
         .await
@@ -111,15 +169,18 @@ impl StoreTx {
     pub async fn kept_apart(&mut self, account: AccountId) -> Result<Vec<KeptApart>, StoreError> {
         // CROSS JOIN holds SQLite to this order: the pairs are few, the account's
         // transactions many.
-        let rows = sqlx::query(
-            "SELECT t.id, k.second_id AS other, k.lapsed, t.posted_on, t.amount_minor \
-             FROM transactions_kept_apart k CROSS JOIN transactions t ON t.id = k.first_id \
+        let rows = sqlx::query(concat!(
+            "WITH pairs AS (SELECT first_id, second_id, MIN(lapsed OR ",
+            asked!(),
+            ") AS lapsed FROM transactions_kept_apart k GROUP BY first_id, second_id) \
+             SELECT t.id, k.second_id AS other, k.lapsed, t.posted_on, t.amount_minor \
+             FROM pairs k CROSS JOIN transactions t ON t.id = k.first_id \
              WHERE t.account_id = ?1 \
              UNION ALL \
              SELECT t.id, k.first_id, k.lapsed, t.posted_on, t.amount_minor \
-             FROM transactions_kept_apart k CROSS JOIN transactions t ON t.id = k.second_id \
+             FROM pairs k CROSS JOIN transactions t ON t.id = k.second_id \
              WHERE t.account_id = ?1",
-        )
+        ))
         .bind(account.to_string())
         .fetch_all(&mut *self.tx)
         .await

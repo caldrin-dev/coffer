@@ -6,7 +6,10 @@ use super::{
     Link, World, account, advance, apply, bound_link, only_transaction, record, transactions,
     window, world,
 };
+use std::collections::BTreeSet;
+
 use coffer_domain::ids::{AccountId, TransactionId};
+use coffer_domain::matching::MOST_CANDIDATES;
 use coffer_domain::time::Clock as _;
 use coffer_server::sync::apply::{Coverage, NormalizedTransaction};
 use coffer_store::{ConnectionStatus, ConnectionStatusChange};
@@ -75,8 +78,22 @@ impl Shared {
     /// Someone says the two are two purchases.
     async fn keep_apart(&self, one: TransactionId, other: TransactionId) {
         let mut tx = self.world.server.store.begin().await.unwrap();
-        tx.keep_apart(one, &[other]).await.unwrap();
+        let now = self.world.server.clock.now();
+        tx.keep_apart(one, &[other], now).await.unwrap();
         tx.commit().await.unwrap();
+    }
+
+    /// The transactions that a stored pair says are another purchase than the one of `id`.
+    async fn told_apart_from(&self, id: &str) -> BTreeSet<TransactionId> {
+        let all = transactions(&self.world, self.account).await;
+        let about = holding(&all, id).id;
+        let mut tx = self.world.server.store.begin().await.unwrap();
+        let others = tx.kept_apart_from(about).await.unwrap();
+        others.into_iter().collect()
+    }
+
+    async fn answers_about(&self, id: &str) -> usize {
+        self.told_apart_from(id).await.len()
     }
 
     async fn remove_connection(&self, provider: usize) {
@@ -162,7 +179,10 @@ async fn a_late_fare_is_still_asked_about_after_an_answer() {
         let shared = shared().await;
         shared.tell(0, vec![fare_after("extra", 0)]).await;
         assert_eq!(shared.daily_fares(0, 30).await, 1);
+        let before = shared.told_apart_from("extra").await;
         shared.tell(1, vec![fare_after("late", 30)]).await;
+        let waits = "the first provider hasn't gone past its day";
+        assert_eq!(shared.dismiss_all().await, 0, "{waits}");
         if removed {
             // It will not report it any more.
             let mut tx = shared.world.server.store.begin().await.unwrap();
@@ -183,6 +203,9 @@ async fn a_late_fare_is_still_asked_about_after_an_answer() {
         if last > 30 {
             let asked = shared.daily_fares(31, last).await;
             assert_eq!(asked, 1, "the late fare, once");
+            let late = shared.answers_about("late").await > 0;
+            let extra = shared.told_apart_from("extra").await != before;
+            assert!(late || extra, "the question is about one of the two");
             continue;
         }
         // No other fare comes, only another purchase.
@@ -200,6 +223,34 @@ async fn a_late_fare_is_still_asked_about_after_an_answer() {
             flagged(late) || all.iter().any(|one| one.duplicate_candidates == [late.id]),
             "a silent second transaction"
         );
+    }
+}
+
+/// A fare was told apart from as many others as a question ever lists. One more that may be it
+/// is still asked about, whether it is as near as they are or further.
+#[tokio::test]
+async fn many_answers_do_not_crowd_out_a_question() {
+    for day in [6, 7] {
+        let shared = shared().await;
+        shared
+            .tell(0, vec![fare("a1", 1, false), fare("a3", 3, false)])
+            .await;
+        shared.tell(1, vec![fare("b1", 4, false)]).await;
+        let many = (0..MOST_CANDIDATES).map(|number| fare(&format!("b-{number}"), 6, false));
+        shared.tell(1, many.collect()).await;
+        shared.dismiss_all().await;
+        assert_eq!(shared.answers_about("a1").await, MOST_CANDIDATES);
+
+        shared.tell(1, vec![fare("b-open", day, false)]).await;
+        let waits = "the first provider may still report it";
+        assert_eq!(shared.dismiss_all().await, 0, "{waits}");
+        for (provider, id) in ["a-other", "b-other"].into_iter().enumerate() {
+            let other = record(id, 20, -777, OTHER_SHOP, false);
+            shared.tell(provider, vec![other]).await;
+        }
+        shared
+            .assert_together("a1", "b-open", "after as many answers as are listed")
+            .await;
     }
 }
 

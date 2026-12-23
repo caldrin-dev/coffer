@@ -17,6 +17,14 @@ use sqlx::sqlite::SqliteConnectOptions;
 use crate::duplicates::{new_account, new_transaction, open};
 use crate::plan_tiers::migrations_up_to;
 
+const ANSWERED: Timestamp = Timestamp::UNIX_EPOCH;
+
+/// Checks that `id` is known not to be `others`, and nothing else.
+async fn assert_apart(tx: &mut StoreTx, id: TransactionId, others: &[TransactionId], case: &str) {
+    let known = tx.kept_apart_from(id).await.unwrap();
+    assert!(known == others, "{case}");
+}
+
 async fn began_as_hold(tx: &mut StoreTx, account: AccountId, id: TransactionId) -> bool {
     let day = date(2026, 10, 2);
     let rows = tx.match_candidates(account, day, day).await.unwrap();
@@ -34,28 +42,29 @@ async fn a_pair_is_one_whichever_side_it_is_told_from() {
     let other = new_transaction(&mut tx, account).await;
     let far = new_transaction(&mut tx, elsewhere).await;
 
-    tx.keep_apart(one, &[other]).await.unwrap();
-    tx.keep_apart(other, &[one]).await.unwrap();
-    assert_eq!(tx.kept_apart_from(one).await.unwrap(), [other]);
-    assert_eq!(tx.kept_apart_from(other).await.unwrap(), [one]);
+    tx.keep_apart(one, &[other], ANSWERED).await.unwrap();
+    tx.keep_apart(other, &[one], ANSWERED).await.unwrap();
+    assert_apart(&mut tx, one, &[other], "from the one").await;
+    assert_apart(&mut tx, other, &[one], "from the other").await;
     let pairs = tx.kept_apart(account).await.unwrap();
     assert_eq!(pairs.len(), 2, "one pair, seen from each side");
-    assert_eq!(tx.kept_apart(elsewhere).await.unwrap(), []);
+    let none = tx.kept_apart(elsewhere).await.unwrap().is_empty();
+    assert!(none, "another account has none");
 
     assert!(
         matches!(
-            tx.keep_apart(one, &[far]).await,
+            tx.keep_apart(one, &[far], ANSWERED).await,
             Err(StoreError::Invalid(_))
         ),
         "a pair across accounts is refused"
     );
     assert!(
-        tx.keep_apart(one, &[one]).await.is_err(),
+        tx.keep_apart(one, &[one], ANSWERED).await.is_err(),
         "a transaction is not its own pair"
     );
 
     tx.delete_transaction(one).await.unwrap();
-    assert_eq!(tx.kept_apart_from(other).await.unwrap(), []);
+    assert_apart(&mut tx, other, &[], "the one was deleted").await;
     tx.commit().await.unwrap();
 }
 
@@ -69,19 +78,46 @@ async fn an_answer_that_lapsed_stands_again_once_given_again() {
         new_transaction(&mut tx, account).await,
         new_transaction(&mut tx, account).await,
     ];
-    tx.keep_apart(one, &[other]).await.unwrap();
-    tx.keep_apart(other, &[third]).await.unwrap();
+    tx.keep_apart(one, &[other], ANSWERED).await.unwrap();
+    tx.keep_apart(other, &[third], ANSWERED).await.unwrap();
 
-    assert_eq!(tx.lapse_answers(one).await.unwrap(), [other]);
-    assert_eq!(tx.lapse_answers(one).await.unwrap(), [], "it had lapsed");
-    assert_eq!(tx.kept_apart_from(one).await.unwrap(), []);
-    assert_eq!(tx.kept_apart_from(other).await.unwrap(), [third]);
+    let lapsed = tx.lapse_answers(one).await.unwrap();
+    assert!(lapsed == [other], "the one it had lapses");
+    let lapsed = tx.lapse_answers(one).await.unwrap();
+    assert!(lapsed.is_empty(), "it had lapsed");
+    assert_apart(&mut tx, one, &[], "lapsed").await;
+    assert_apart(&mut tx, other, &[third], "the one that stands").await;
     let pairs = tx.kept_apart(account).await.unwrap();
     let lapsed = pairs.iter().filter(|side| side.lapsed);
     assert_eq!(lapsed.count(), 2, "it is still known, from each side");
 
-    tx.keep_apart(other, &[one]).await.unwrap();
-    assert_eq!(tx.kept_apart_from(one).await.unwrap(), [other]);
+    tx.keep_apart(other, &[one], ANSWERED).await.unwrap();
+    assert_apart(&mut tx, one, &[other], "answered again").await;
+}
+
+/// An answer about a pair that is an open question waits: it lapses with the others, and
+/// stands once the question is gone.
+#[tokio::test]
+async fn no_answer_stands_beside_an_open_question() {
+    for lapses in [false, true] {
+        let (_dir, store) = open().await;
+        let mut tx = store.begin().await.unwrap();
+        let account = new_account(&mut tx, "Checking").await;
+        let one = new_transaction(&mut tx, account).await;
+        let other = new_transaction(&mut tx, account).await;
+        tx.keep_apart(one, &[other], ANSWERED).await.unwrap();
+        tx.add_duplicate_candidates(other, &[one]).await.unwrap();
+        assert_apart(&mut tx, one, &[], "while it is asked").await;
+        let pairs = tx.kept_apart(account).await.unwrap();
+        assert!(pairs.iter().all(|side| side.lapsed), "none stands");
+
+        if lapses {
+            tx.lapse_answers(one).await.unwrap();
+        }
+        tx.clear_duplicate_candidates(other).await.unwrap();
+        let standing: &[_] = if lapses { &[] } else { &[other] };
+        assert_apart(&mut tx, one, standing, "once it is gone").await;
+    }
 }
 
 #[tokio::test]
@@ -157,8 +193,9 @@ INSERT INTO duplicate_candidates (transaction_id, candidate_id) VALUES ('{posted
         "nothing says a posted one was"
     );
     let kept = tx.get_transaction(posted).await.unwrap();
-    assert_eq!(kept.duplicate_candidates, [held], "its question is kept");
-    assert_eq!(tx.kept_apart(account).await.unwrap(), []);
-    tx.keep_apart(posted, &[held]).await.unwrap();
+    assert!(kept.duplicate_candidates == [held], "its question is kept");
+    let none = tx.kept_apart(account).await.unwrap().is_empty();
+    assert!(none, "no answer is made up");
+    tx.keep_apart(posted, &[held], ANSWERED).await.unwrap();
     tx.commit().await.unwrap();
 }

@@ -21,8 +21,9 @@
 //!   instead.
 //!
 //! - So do the pairs someone said are two purchases: what the duplicate isn't,
-//!   the target isn't either. Where the target has a question or an answer of
-//!   its own about a transaction, that one stands and the duplicate's goes.
+//!   the target isn't either, unless the target has an open question of its
+//!   own about it. An un-merge takes each answer back to the record it was
+//!   about, and leaves none on a transaction nobody gave it about.
 //!
 //! Stale candidate pairs are forgotten after a merge; see
 //! [`crate::canonical`]. Dismissing a pair and un-merging one are remembered,
@@ -135,11 +136,11 @@ fn merged_away(
     Ok(changes)
 }
 
-/// Deletes `duplicate`, merged into `target`, moving its candidacies to
-/// the target: its own candidates become the target's and transactions
-/// listing it list the target instead, apart from those the target is known
-/// not to be. The pairs it was kept apart in become the target's too, apart
-/// from those the target has a question about. Sets or clears the target's
+/// Deletes `duplicate`, merged into `target`, moving its records and its
+/// candidacies to the target: its own candidates become the target's and
+/// transactions listing it list the target instead, apart from those the
+/// target is known not to be. The pairs it was kept apart in become the
+/// target's too. Sets or clears the target's
 /// `PossibleDuplicate` flag to match its candidates, appending all to
 /// `changes`. Returns them with the transactions that listed the
 /// duplicate, each with whether it only loses it: it already listed the
@@ -168,14 +169,9 @@ async fn delete_into(
         .copied()
         .filter(|candidate| *candidate != target.id && !answered.contains(candidate))
         .collect();
-    let mut kept_apart = tx.kept_apart_from(duplicate.id).await?;
-    kept_apart.retain(|other| {
-        *other != target.id
-            && !answered.contains(other)
-            && !asking.contains(other)
-            && !target.duplicate_candidates.contains(other)
-    });
-    // Deleting it forgets every pair it was in.
+    tx.merge_records(duplicate.id, target.id).await?;
+    let mut kept_apart = tx.kept_apart_from(target.id).await?;
+    kept_apart.retain(|other| !answered.contains(other));
     tx.delete_transaction(duplicate.id).await?;
     tx.add_duplicate_candidates(target.id, &inherited).await?;
     for (lister, only_loses) in &listers {
@@ -183,7 +179,6 @@ async fn delete_into(
             tx.add_duplicate_candidates(*lister, &[target.id]).await?;
         }
     }
-    tx.keep_apart(target.id, &kept_apart).await?;
     if let Some(others) = listed(&kept_apart) {
         changes = changes.set("kept_apart_from", others);
     }
@@ -263,9 +258,6 @@ impl Ledger {
             discard_in_merge(&mut tx, now, actor, &access, side, target.id).await?;
         }
 
-        for source in &duplicate.sources {
-            tx.attach_source(source.id, target.id).await?;
-        }
         let moved: Vec<String> = duplicate.sources.iter().map(|s| s.id.to_string()).collect();
         let mut changes = AuditChanges::new()
             .set("merged", duplicate.id)
@@ -335,8 +327,10 @@ impl Ledger {
     /// the fields of its remaining records (a posted one before a pending
     /// one, then the one seen last); a single split follows a new amount.
     /// Later syncs keep them apart: a record stays on the transaction that
-    /// holds it, and the pair is remembered as two purchases. With `slot`, the idempotency key is completed with the
-    /// response in the same transaction.
+    /// holds it, and the pair is remembered as two purchases. What was answered
+    /// about the record before a merge brought it here goes with it. With
+    /// `slot`, the idempotency key is completed with the response in the same
+    /// transaction.
     ///
     /// # Errors
     ///
@@ -383,11 +377,15 @@ impl Ledger {
                 created_at: now,
             })
             .await?;
-        tx.attach_source(source, created.id).await?;
-        tx.keep_apart(current.id, &[created.id]).await?;
-        let changes = AuditChanges::new()
+        let split = tx.split_record(current.id, source, created.id).await?;
+        tx.keep_apart(current.id, &[created.id], now).await?;
+        let mut changes = AuditChanges::new()
             .unset("source", source)
             .set("unmerged_into", created.id);
+        let gone: Vec<_> = split.moved.iter().chain(&split.lapsed).copied().collect();
+        if let Some(others) = listed(&gone) {
+            changes = changes.unset("kept_apart_from", others);
+        }
         let changes = apply_imported_fields(
             &mut tx,
             &current,
@@ -397,7 +395,7 @@ impl Ledger {
         )
         .await?;
 
-        let created_changes = AuditChanges::new()
+        let mut created_changes = AuditChanges::new()
             .set("unmerged_from", current.id)
             .set("account", created.account)
             .set("origin", created.origin.as_str())
@@ -410,6 +408,9 @@ impl Ledger {
             .set("payee", created.payee.as_ref().map(Payee::as_str))
             .set("memo", created.memo.as_ref().map(Memo::as_str))
             .set("source", source);
+        if let Some(others) = listed(&split.moved) {
+            created_changes = created_changes.set("kept_apart_from", others);
+        }
         audit(
             &mut tx,
             now,
@@ -461,7 +462,7 @@ impl Ledger {
         let mut changes = AuditChanges::new();
         if let Some(candidates) = listed(&current.duplicate_candidates) {
             tx.clear_duplicate_candidates(current.id).await?;
-            tx.keep_apart(current.id, &current.duplicate_candidates)
+            tx.keep_apart(current.id, &current.duplicate_candidates, now)
                 .await?;
             changes = changes.unset("duplicate_candidates", candidates);
         }

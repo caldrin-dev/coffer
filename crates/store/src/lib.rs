@@ -64,7 +64,7 @@ pub use forecast::{
 pub use household::HouseholdSettingsRecord;
 pub use idempotency::{IdempotencyOwner, Reservation};
 pub use invites::{Invite, InviteKind, NewInvite};
-pub use kept_apart::KeptApart;
+pub use kept_apart::{KeptApart, SplitAnswers};
 pub use kept_balances::{BroughtIn, KeptBalance};
 pub use members::{Member, NewMember};
 pub use net_worth::{NetWorthData, NetWorthState, RebuildBatch, RunsThrough};

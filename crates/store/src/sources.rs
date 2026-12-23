@@ -305,8 +305,8 @@ impl StoreTx {
             "INSERT INTO transaction_sources (id, connection_id, provider_account_ref, \
              provider_txn_id, transaction_id, posted_on, transacted_on, amount_raw, \
              amount_minor, description, payee, memo, pending, fingerprint, \
-             fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             fingerprint_version, first_seen_at, last_seen_at, joined_at, dated_in, \
+             transacted_in) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.to_string())
         .bind(new.connection.to_string())
@@ -326,6 +326,7 @@ impl StoreTx {
             fields.description.as_str(),
         ))
         .bind(i64::from(FINGERPRINT_VERSION))
+        .bind(seen)
         .bind(seen)
         .bind(seen)
         .bind(new.dated_in.as_ref().map(IanaZone::name))
@@ -395,7 +396,8 @@ impl StoreTx {
         expect_one(result.rows_affected())
     }
 
-    /// Link a source record to `transaction`.
+    /// Link a source record to `transaction`, which it joins at `at` unless it is there.
+    /// [`StoreTx::merge_records`] and [`StoreTx::split_record`] move one as a person says.
     ///
     /// # Errors
     ///
@@ -405,13 +407,19 @@ impl StoreTx {
         &mut self,
         id: SourceRecordId,
         transaction: TransactionId,
+        at: Timestamp,
     ) -> Result<(), StoreError> {
-        let result = sqlx::query("UPDATE transaction_sources SET transaction_id = ? WHERE id = ?")
-            .bind(transaction.to_string())
-            .bind(id.to_string())
-            .execute(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
+        let result = sqlx::query(
+            "UPDATE transaction_sources SET transaction_id = ?1, \
+             merged_from = CASE WHEN transaction_id IS ?1 THEN merged_from END, \
+             joined_at = CASE WHEN transaction_id IS ?1 THEN joined_at ELSE ?3 END WHERE id = ?2",
+        )
+        .bind(transaction.to_string())
+        .bind(id.to_string())
+        .bind(at.as_millisecond())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         expect_one(result.rows_affected())
     }
 
@@ -668,44 +676,6 @@ impl StoreTx {
             .await
             .map_err(StoreError::from_sqlx)?;
         expect_one(result.rows_affected())
-    }
-
-    /// Refuses a pair of `transaction` and one of `others` in another account.
-    ///
-    /// The paths that change the other side of a pair (dismissing, merging,
-    /// dropping a stale candidate) check access to one account only, so a pair
-    /// never spans two.
-    pub(crate) async fn refuse_across_accounts(
-        &mut self,
-        transaction: TransactionId,
-        others: &[TransactionId],
-    ) -> Result<(), StoreError> {
-        if others.is_empty() {
-            return Ok(());
-        }
-        let mut query = QueryBuilder::<Sqlite>::new(
-            "SELECT count(*) FROM transactions AS other, transactions AS own \
-             WHERE own.id = ",
-        );
-        query
-            .push_bind(transaction.to_string())
-            .push(" AND other.account_id != own.account_id AND other.id IN (");
-        let mut ids = query.separated(", ");
-        for other in others {
-            ids.push_bind(other.to_string());
-        }
-        query.push(")");
-        let (mismatched,): (i64,) = query
-            .build_query_as()
-            .fetch_one(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        if mismatched > 0 {
-            return Err(StoreError::Invalid(
-                "duplicate candidates are within one account",
-            ));
-        }
-        Ok(())
     }
 
     /// Record `candidates` as transactions `transaction` may duplicate;
