@@ -220,13 +220,16 @@ pub(super) async fn update(
     operation_id = "deletePlanItem",
     tag = tags::PLAN,
     description = "Deletes a planned item; the audit log keeps what it held. A goal with linked \
-                   splits can't be deleted: mark it complete instead. Needs `write`; a token \
-                   with account grants also needs `all` at `write`.",
+                   splits can't be deleted: mark it complete instead. This month's covers that \
+                   name it go with it, and one that a finished month's cover names can't be \
+                   deleted: make it inactive instead. Needs `write`; a token with account grants \
+                   also needs `all` at `write`.",
     security(("bearer" = [])),
     params(PlannedItemPath),
     responses(
         (status = 204, description = "The planned item is deleted."),
-        (status = 409, description = "The goal has linked splits.",
+        (status = 409, description = "The goal has linked splits, or a finished month's cover \
+                                      names the item.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),

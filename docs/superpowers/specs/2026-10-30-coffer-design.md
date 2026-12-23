@@ -1070,8 +1070,9 @@ on its line and in the first month. Later months count only inside the window, a
 occurrence before the budget's start or after its end date does not count. Each category
 and currency has one pool: the month's actual spending, minus the transactions in it that
 paid a recurring bill or a one-off (R9b), floored at 0. It reduces the month's budget
-occurrences in date order, and then in the deterministic order items load in, since applied
-per item, one purchase would reduce every item in the category. So this month's budget
+occurrences, those of budgets repeating monthly or more often first and the others after, as the
+buckets do (redesign §10.10), each in date order and then in the deterministic order items load
+in, since applied per item, one purchase would reduce every item in the category. So this month's budget
 amount, less the category's spending that paid no bill, floored at 0, is still needed. A paid
 bill therefore never eats a budget. A recurring bill or a one-off, a specific expected
 payment, counts in full until its date passes, so one dated `as_of` counts in full even if
@@ -1286,10 +1287,15 @@ that fits it and paid nothing else leaves the pool, all of it. With none that fi
 as a charge of 230 on a bill of 200 or a rent paid in two parts, the bill's amount comes off the pool
 whatever it holds, for an occurrence looked at or later in `as_of`'s month; for last month's, what last
 month's unmatched spending in the category didn't cover. That caps it at the bill, so of that 230 the
-30 beyond the bill still reduces a budget. And so that settling can't raise the need, no pool ends
+30 beyond the bill still reduces a budget. And so that settling can't raise the need before covers
+(redesign §4.6), which don't count here so that none changes whose a purchase is, no pool ends
 lower than what its budgets would use with nothing settled, less what settling saved in its category, which can be
 nothing: an occurrence dated before the first transaction owed nothing, so it takes nothing, and a
-payment sent on to a bill dated `as_of` pays one that counts in full anyway. Known limit: both can read
+payment sent on to a bill dated `as_of` pays one that counts in full anyway. So settling a bill that
+lent its money may raise the need by up to what covers took from it, which its bucket shows as `over`:
+free money never reads too high in silence, even where that means settling holds more. A budget a cover
+gave money, in a settled bill's category, may need more too, by up to what it was given: this errs
+towards holding more. Known limit: both can read
 low with no caution, and the forecast says so in `settled_budgets`, a note per budget with the
 `reduced_by` its need may be low by, up to that much, which never changes `status` (a person decided). Rent of 2,000 charged 2,300 doesn't
 fit, so 300 reduces a budget of 500, which reads 200 against a truth of 500; up to the whole budget.

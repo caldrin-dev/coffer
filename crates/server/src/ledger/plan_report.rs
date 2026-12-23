@@ -169,6 +169,7 @@ fn bills_paid(
                 .copied()
                 .collect(),
             data.earliest_transaction,
+            super::covers::cover_inputs(&data.covers),
         )
     });
     let record = record_months(MonthsInput {

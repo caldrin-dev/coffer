@@ -9,7 +9,6 @@ use coffer_domain::forecast::{FreeMoney, compute_free_money};
 use coffer_domain::identity::Actor;
 use coffer_domain::plan::{ForecastSettings, validate_as_of};
 
-use super::forecast::{TOO_LARGE, input};
 use super::{Ledger, LedgerError, plan_items};
 
 impl Ledger {
@@ -24,7 +23,7 @@ impl Ledger {
         self.authorize_forecast(actor).await?;
         let today = self.today().await?;
         validate_as_of(today).map_err(plan_items::invalid)?;
-        let mut data = self.forecast_data(today).await?;
+        let (mut data, cover_months) = self.forecast_data(today, today).await?;
         // Free money looks at its own window and never counts income, whatever these say.
         let settings = ForecastSettings {
             include_income: false,
@@ -32,7 +31,10 @@ impl Ledger {
             stale_after_days: data.settings.stale_after_days,
         };
         let funds = std::mem::take(&mut data.emergency_funds);
-        compute_free_money(&input(today, today, settings, funds, data, Vec::new()))
-            .map_err(|_| LedgerError::Invalid(TOO_LARGE))
+        compute_free_money(&coffer_domain::forecast::ForecastInput {
+            cover_months,
+            ..super::forecast::input(today, today, settings, funds, data, Vec::new())
+        })
+        .map_err(super::forecast::refused)
     }
 }

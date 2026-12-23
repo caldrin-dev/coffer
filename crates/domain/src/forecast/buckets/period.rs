@@ -72,7 +72,7 @@ pub fn long_budgets(
 }
 
 /// Whether `item` is a stored budget whose occurrences are always further apart than a month.
-pub(super) fn is_long_budget(item: &ItemInput) -> bool {
+pub(in crate::forecast) fn is_long_budget(item: &ItemInput) -> bool {
     let PlanSchedule::Recurring { every, unit, .. } = item.schedule else {
         return false;
     };
@@ -88,7 +88,7 @@ pub(super) fn is_long_budget(item: &ItemInput) -> bool {
 /// Whether `item` is a stored budget of 29 to 31 days whose occurrences pass over `month` while it
 /// runs, as one of 31 January and 3 March passes over February. It plans nothing in it, and what
 /// is spent there is still its category's.
-pub(super) fn skips_a_month(item: &ItemInput, month: CalendarMonth) -> bool {
+pub(in crate::forecast) fn skips_a_month(item: &ItemInput, month: CalendarMonth) -> bool {
     is_stored_budget(item)
         && !is_long_budget(item)
         && item.in_force.contains_month(month)

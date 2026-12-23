@@ -4,7 +4,7 @@ use coffer_domain::forecast::{
     Blocker, Caution, FeedProblemReason, FeedStatus, HintEffect, LineSource, RuleFiledTransfers,
 };
 use coffer_domain::ids::{
-    AccountId, CategoryId, ConnectionId, PlannedItemId, ProviderAccountId, TransactionId,
+    AccountId, CategoryId, ConnectionId, CoverId, PlannedItemId, ProviderAccountId, TransactionId,
     TransferLinkId,
 };
 use coffer_domain::money::{Currency, Money};
@@ -73,6 +73,17 @@ fn cautions() -> Vec<Caution> {
         name: "Salary".to_owned(),
         on: ON,
         amount: usd(400_000),
+    });
+    all.push(Caution::CoverFallsShort {
+        cover: CoverId::new(),
+        from: PlannedItemId::new(),
+        to: PlannedItemId::new(),
+        missing: usd(6_400),
+    });
+    all.push(Caution::CoverNotNeeded {
+        cover: CoverId::new(),
+        to: PlannedItemId::new(),
+        unused: usd(10_000),
     });
     all
 }

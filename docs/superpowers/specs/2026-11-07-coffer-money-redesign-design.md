@@ -94,7 +94,8 @@ planned items (`crates/domain/src/plan*`):
   Income items have no tier.
 - A Budget bucket draws from its category's spending, as budgets already do (R10 of the
   original design). Several budgets sharing a category keep today's behaviour (the category's
-  pool pays them in date order, `reduction.rs`); no new restriction.
+  pool pays them in date order, the ones repeating monthly or more often first (§10.10),
+  `reduction.rs`); no new restriction.
 - Uncategorized spending draws from free money directly.
 
 ### 4.2 This month's state of a bucket
@@ -322,9 +323,19 @@ change something above, this section wins.
 2. **Covers from a goal or the emergency fund.** A cover from a Saving toward bucket is a **draw
    on the goal**: it lowers what the goal has set aside by that amount, exactly as goal-linked
    spending already does (`plan/goal.rs`), so the goal shows "$N short" until the accrual catches
-   up or the target date moves. A cover from the emergency fund is a **record that changes no
-   number** (the fund is stateless, §4.4); it exists so the owner's choice is visible and the
-   overspend leaves Needs a look. Undo deletes the cover.
+   up or the target date moves: the goal still needs its whole target by that date, so the
+   shortfall shrinks evenly to nothing from the day of the draw to the due date. A bill that was
+   given cover money owes only its unpaid occurrences, and what is past its excess is saved, with
+   a caution naming the cover and what of it is unused. The same caution names what a budget that
+   repeats less often than monthly no longer needs over its period, in a month it has no
+   occurrence in, since nothing is held for it then. A draw made before the goal's start date
+   counts for nothing, since a goal started again accrues from 0. A finished month's covers are
+   history: they move their money whatever becomes of their items, and raise no caution. So this
+   month reads the plan as it is now, and a finished month its covers as they were made. A cover
+   that isn't needed must be taken back before its month ends: after it, money moved out of a goal
+   stays moved and counts as free, and the goal says so itself until it has caught up. A
+   cover from the emergency fund, which must be set in that currency, is a **record that changes no number** (the fund is stateless, §4.4); it exists so the owner's choice is visible and the
+   overspend leaves Needs a look, and removing the fund later leaves it as it was. Undo deletes the cover.
 3. **Plan history.** Planned items get **effective-dated versions** of amount, category, tier and
    spending kind (one row per change, effective from a month). Past months read the version in
    force then; "change the plan from next month" adds a version; editing "from this month" is also

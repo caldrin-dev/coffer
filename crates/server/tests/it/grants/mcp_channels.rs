@@ -4,7 +4,9 @@
 use super::{World, grant, on, world};
 use axum::http::{Method, StatusCode};
 use coffer_domain::identity::Scope;
-use coffer_domain::ids::{AccountId, CategoryId, ConnectionId, PlannedItemId, TransactionId};
+use coffer_domain::ids::{
+    AccountId, CategoryId, ConnectionId, CoverId, PlannedItemId, TransactionId,
+};
 use coffer_domain::policy::{AccountLevel, GrantTarget};
 use coffer_server::secrets::SecretToken;
 use serde_json::{Value, json};
@@ -97,6 +99,7 @@ fn sample(ids: &Ids) -> Vec<(&'static str, Value, String)> {
         ),
         ("get_forecast", json!({}), "/api/v1/forecast".to_owned()),
         ("get_buckets", json!({}), "/api/v1/buckets".to_owned()),
+        ("list_covers", json!({}), "/api/v1/covers".to_owned()),
         ("get_future", json!({}), "/api/v1/future".to_owned()),
         (
             "get_plan_vs_actual",
@@ -363,7 +366,7 @@ fn household_writes(
     bank: ConnectionId,
     plan: PlannedItemId,
     category: CategoryId,
-) -> [(&'static str, Value, &'static str); 6] {
+) -> [(&'static str, Value, &'static str); 8] {
     let month = json!({"item_id": plan, "month": "2026-10"});
     let mut paid = month.clone();
     paid["kind"] = json!("paid");
@@ -381,6 +384,12 @@ fn household_writes(
         ),
         ("settle_plan_item", paid),
         ("unsettle_plan_item", month),
+        (
+            "create_cover",
+            json!({"from": {"kind": "emergency_fund"}, "to": plan, "confirmed": true,
+                   "amount": {"minor_units": 1, "currency": "USD"}}),
+        ),
+        ("remove_cover", json!({"cover_id": CoverId::new()})),
     ]
     .map(|(name, arguments)| (name, arguments, "forbidden"))
 }

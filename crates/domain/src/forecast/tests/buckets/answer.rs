@@ -288,6 +288,11 @@ fn json_shape_is_stable() {
             "spent": money(150),
             "left": money(150),
             "over": money(0),
+            "covered_in": money(0),
+            "covered_out": money(0),
+            "covered_by_emergency_fund": money(0),
+            "uncovered": money(0),
+            "covers": [],
             "period": null,
             "pace": {"elapsed_permille": 333, "spent_permille": 500, "ahead": true},
         })

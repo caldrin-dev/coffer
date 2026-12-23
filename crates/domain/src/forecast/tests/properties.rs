@@ -12,17 +12,20 @@ use super::{currency, eur, inflow, usd};
 use crate::accounts::LiquidityClass;
 use crate::forecast::{
     AccountInput, BalanceInput, Blocker, CategorySpent, Caution, Forecast, ForecastInput,
-    ForecastStatus, ItemInput, LooseEnds, SpentTransaction, compute_forecast, payments_read_from,
+    ForecastStatus, ItemInput, LineSource, LooseEnds, SpentTransaction, compute_forecast,
+    payments_read_from,
 };
 use crate::ids::{CategoryId, TransactionId};
 use crate::money::{Currency, Money};
 use crate::plan::{
     CalendarMonth, EmergencyFundTarget, EmergencyFunds, IntervalUnit, PlanDirection, PlanItemType,
-    PlanSchedule, PlanTier, SettlementKind,
+    PlanSchedule, PlanSpending, PlanTier, SettlementKind,
 };
 
+mod covers;
 mod oracle;
 
+pub(super) use covers::{CoverPick, cover_picks, covers_of, held, settling_allowance};
 use oracle::{check_reduction, check_settled_list, dated, unsettled};
 
 pub(super) const MAX_AMOUNT: i64 = 1_000_000_000;
@@ -223,7 +226,49 @@ pub(super) fn emergency_funds() -> impl Strategy<Value = EmergencyFunds> {
     })
 }
 
+/// Any household, with any covers.
 pub(super) fn input() -> impl Strategy<Value = ForecastInput> {
+    (without_covers(), cover_picks()).prop_map(|(input, picks)| {
+        // Gathered at `as_of`, so a property that moves today there has the months it reads.
+        let gathered = super::with_cover_months(ForecastInput {
+            today: input.as_of,
+            covers: covers_of(&picks, &input.items, input.as_of),
+            ..input.clone()
+        });
+        ForecastInput {
+            today: input.today,
+            ..gathered
+        }
+    })
+}
+
+/// One per item, mostly settled: covers move money in `as_of`'s month only, so settlements
+/// spread over other months would almost never meet one.
+fn settled_this_month() -> impl Strategy<Value = Vec<Option<SettlementKind>>> {
+    let kind = prop_oneof![Just(SettlementKind::Paid), Just(SettlementKind::Skipped)];
+    collection::vec(proptest::option::weighted(0.6, kind), 12)
+}
+
+/// Settles `as_of`'s month of the stored bills and one-offs going out that `now` picks.
+fn settle(
+    mut items: Vec<ItemInput>,
+    now: &[Option<SettlementKind>],
+    as_of: Date,
+) -> Vec<ItemInput> {
+    let month = CalendarMonth::of(as_of).unwrap();
+    for (item, kind) in items.iter_mut().zip(now) {
+        let is_bill = item.direction == PlanDirection::Outflow
+            && matches!(item.source, LineSource::PlannedItem { .. })
+            && !matches!(item.schedule, PlanSchedule::Goal { .. })
+            && item.spending != Some(PlanSpending::Budget);
+        if let Some(kind) = kind.filter(|_| is_bill) {
+            item.settled.insert(month, kind);
+        }
+    }
+    items
+}
+
+fn without_covers() -> impl Strategy<Value = ForecastInput> {
     let categories = vec![CategoryId::new(), CategoryId::new(), CategoryId::new()];
     let spent = collection::vec(
         (0..categories.len(), -1_000..MAX_AMOUNT, any::<bool>()),
@@ -241,6 +286,7 @@ pub(super) fn input() -> impl Strategy<Value = ForecastInput> {
         (
             as_of(),
             collection::vec((0_usize..12, -15_i64..15, 0_i32..70, 0_u8..6), 0..12),
+            settled_this_month(),
         ),
     )
         .prop_map(
@@ -253,8 +299,9 @@ pub(super) fn input() -> impl Strategy<Value = ForecastInput> {
                 include_income,
                 shift,
                 loose,
-                (as_of, picks),
+                (as_of, picks, now),
             )| {
+                let items = settle(items, &now, as_of);
                 ForecastInput {
                     today: as_of.checked_add(i64::from(shift).days()).unwrap(),
                     as_of,
@@ -414,6 +461,7 @@ proptest! {
             prop_assert!(
                 line.gross.minor_units != 0
                     || line.unpaid.minor_units != 0
+                    || line.covered.minor_units != 0
                     || !line.payments.is_empty(),
                 "no zero lines"
             );
@@ -422,9 +470,9 @@ proptest! {
                 if line.direction == PlanDirection::Inflow && !input.include_income {
                     0
                 } else {
-                    line.gross.minor_units + line.unpaid.minor_units
+                    line.gross.minor_units + line.unpaid.minor_units + line.covered.minor_units
                 },
-                "gross less reduction plus the unpaid gap is counted"
+                "gross less reduction plus the unpaid gap and what covers moved is counted"
             );
             prop_assert!(line.counted.minor_units >= 0, "never negative");
             prop_assert!(line.reduced_by.minor_units >= 0, "never negative");
@@ -446,25 +494,30 @@ proptest! {
 
     /// A settled occurrence owes nothing, so spending moves on to other bills and budgets, and
     /// what it keeps off a budget is no more than settling saved: the need can only fall,
-    /// whatever the plan.
+    /// whatever the plan. Covers may raise it, by what they took from settled bills and gave the
+    /// budgets sharing a category with one.
     #[test]
     fn settling_never_raises_the_need_nor_touches_cash_or_the_emergency_fund(input in input()) {
         let settled = compute_forecast(&input).unwrap();
         let plain = compute_forecast(&unsettled(&input)).unwrap();
+        let allowed = settling_allowance(&input);
         for row in &settled.totals {
             let before = plain.totals.iter().find(|other| other.currency == row.currency);
             let Some(before) = before else {
                 panic!("settling never adds a currency");
             };
-            prop_assert!(row.cash_needed.minor_units <= before.cash_needed.minor_units, "need");
+            let allowed = allowed.get(&row.currency).copied().unwrap_or_default();
+            let most = wide(before.cash_needed) + allowed;
+            prop_assert!(wide(row.cash_needed) <= most, "need");
             prop_assert_eq!(row.cash_available, before.cash_available, "cash");
             prop_assert_eq!(row.emergency_fund, before.emergency_fund, "emergency fund");
         }
         let extra = settled.cautions.iter().filter(|caution| !plain.cautions.contains(caution));
         for caution in extra {
             // What a caution says can change with the need: a gap's amount, as spending moves
-            // to another bill, which may then be unclear, how much history is missing, and the
-            // first month cash dips below the emergency fund.
+            // to another bill, which may then be unclear, how much history is missing, the
+            // first month cash dips below the emergency fund, and how much of a cover is needed,
+            // as what its bill was over by falls.
             prop_assert!(
                 matches!(
                     caution,
@@ -473,6 +526,7 @@ proptest! {
                         | Caution::BillHistoryMissing { .. }
                         | Caution::RefundBesidePaidBill { .. }
                         | Caution::CashDipsBelowEmergencyFund { .. }
+                        | Caution::CoverNotNeeded { .. }
                 ),
                 "settling adds no caution of its own"
             );

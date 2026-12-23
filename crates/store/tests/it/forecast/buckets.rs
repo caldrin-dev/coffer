@@ -5,7 +5,7 @@ use coffer_store::{BucketsData, MonthsToRead, SpentTransactionRow};
 use jiff::civil::{Date, date};
 
 use super::super::plan::{World, world};
-use super::AS_OF;
+use super::{AS_OF, read_forecast};
 
 const LAST_OF_OCTOBER: Date = date(2026, 10, 31);
 
@@ -83,7 +83,7 @@ async fn a_later_payment_is_read_and_leaves_the_months_forecast_alone() {
     world.spend(world.account, date(2026, 11, 3), -20).await;
     world.spend(world.account, date(2026, 11, 12), -30).await;
 
-    let october = world.store.forecast_data(LAST_OF_OCTOBER).await.unwrap();
+    let october = read_forecast(&world.store, LAST_OF_OCTOBER).await;
     let data = world
         .store
         .buckets_data(LAST_OF_OCTOBER, next_month_end, |_| {
@@ -203,11 +203,11 @@ async fn goal_spending_reads_the_same_alone_and_inside_a_change() {
         .spend_on_goal(world.account, date(2026, 11, 12), goal, -5)
         .await;
 
-    let alone = world.store.goal_spent(AS_OF).await.unwrap();
+    let alone = world.store.goals_used(AS_OF).await.unwrap();
     let mut tx = world.store.begin().await.unwrap();
-    let inside = tx.goal_spent(AS_OF).await.unwrap();
+    let inside = tx.goals_used(AS_OF).await.unwrap();
     drop(tx);
 
-    assert_eq!(alone, [(goal, 70)]);
+    assert_eq!(alone.spent, [(goal, 70)]);
     assert_eq!(inside, alone);
 }

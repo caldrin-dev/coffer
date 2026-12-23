@@ -1,0 +1,131 @@
+//! Which part of this month's covers pays for nothing, the one place that says it
+//! ([`Caution::CoverNotNeeded`]).
+//!
+//! What a bucket needs of what it was given is how far it went over its own plan, and what it gave
+//! on. The rest counts as free unless free money holds it for the bucket, so it must be said:
+//!
+//! - **A bill or a one-off** has its unpaid occurrences held and no more.
+//! - **A budget that repeats less often than monthly** has nothing held in a month it has no
+//!   occurrence in. How far it is over is read over its period through today, as its bucket reads
+//!   it, so the months before this one are needed: [`ForecastInput::cover_months`].
+//! - **Any other budget** has all it was given held: nothing of it is free, so nothing is said.
+//!
+//! A finished month's cover is history: what it moved stays moved, and a goal that is short of it
+//! says so itself.
+
+use std::collections::BTreeMap;
+
+use jiff::civil::Date;
+
+use super::{CoverInput, CoverMoves, Figures, Moves};
+use crate::forecast::buckets::{long_budgets, long_budgets_spent};
+use crate::forecast::reduction::{Reduction, is_stored_budget};
+use crate::forecast::{Caution, ForecastError, ForecastInput, ItemInput, LineSource, money};
+use crate::plan::{CalendarMonth, CoverSource};
+
+/// The first month [`ForecastInput::cover_months`] must hold for a forecast from `as_of`: where the
+/// first period of a budget that repeats less often than monthly starts, when a cover of this month
+/// gave to one. `None` when no cover did, or in another month than today's.
+///
+/// # Errors
+/// [`ForecastError::OutOfRange`] when a day has no calendar month, or a period runs past the
+/// calendar's end.
+pub fn covers_read_from(
+    items: &[ItemInput],
+    covers: &[CoverInput],
+    as_of: Date,
+    today: Date,
+) -> Result<Option<CalendarMonth>, ForecastError> {
+    let month = month_of(as_of)?;
+    if month != month_of(today)? {
+        return Ok(None);
+    }
+    let long = long_budgets(items, month)?;
+    let is_read = covers
+        .iter()
+        .filter(|cover| cover.month == month && cover.from != CoverSource::EmergencyFund)
+        .any(|cover| long.iter().any(|one| one.item == cover.to));
+    let first = long.iter().map(|one| one.period.from).min();
+    first.filter(|_| is_read).map(month_of).transpose()
+}
+
+fn month_of(day: Date) -> Result<CalendarMonth, ForecastError> {
+    CalendarMonth::of(day).map_err(|_| ForecastError::OutOfRange)
+}
+
+/// What to say of the covers of `input.as_of`'s month with a part nothing needs, in the order they
+/// were made. What a bucket was given last is what it needs least.
+///
+/// # Errors
+/// [`ForecastError::IncompleteInput`] when [`ForecastInput::cover_months`] misses a month since the
+/// one [`covers_read_from`] answers; [`ForecastError::OutOfRange`] when a total doesn't fit in
+/// `i64`.
+pub(in crate::forecast) fn not_needed(
+    input: &ForecastInput,
+    reduction: &Reduction,
+) -> Result<Vec<Caution>, ForecastError> {
+    let month = month_of(input.as_of)?;
+    let covers = CoverMoves::read(input, month)?;
+    if covers.given.is_empty() {
+        return Ok(Vec::new());
+    }
+    let from = covers_read_from(&input.items, &input.covers, input.as_of, input.today)?;
+    let long_spent = if from.is_some() {
+        long_budgets_spent(&covers.long, month, input.cover_months.as_ref())?
+    } else {
+        BTreeMap::new()
+    };
+    let of_month = |is_side: &dyn Fn(&CoverInput) -> bool| -> i128 {
+        let sides = covers.given.iter().filter(|(cover, _)| is_side(cover));
+        sides.map(|(_, given)| given).sum()
+    };
+
+    let mut said = Vec::new();
+    let of_items = input.items.iter().zip(&reduction.by_item);
+    for ((item, adjustment), moves) in of_items.zip(&covers.moves) {
+        let LineSource::PlannedItem { id } = item.source else {
+            continue;
+        };
+        if !item.in_force.contains_month(month) {
+            continue;
+        }
+        let figures = if !is_stored_budget(item) {
+            Figures::of_payments(item, adjustment, month)
+        } else if let Some(&spent) = long_spent.get(&id) {
+            Figures::of_budget(item.amount.minor_units.into(), spent)
+        } else {
+            continue;
+        };
+        // A longer budget's earlier covers are done: only what it is over by after them is needed.
+        let into = of_month(&|cover| cover.to == id);
+        // What one gives in a month with nothing held for it comes out of what it had left first,
+        // so only what it gave past that needs a cover.
+        let is_held = !is_stored_budget(item) || !item.occurrences_in(month).is_empty();
+        let out_of = if is_held {
+            of_month(&|cover| cover.from == CoverSource::Bucket(id))
+        } else {
+            0
+        };
+        let before = figures.after(&Moves {
+            into: moves.into - into,
+            out_of: moves.out_of - out_of,
+            ..Moves::default()
+        });
+        let held = adjustment.covered.max(0);
+        let mut unused = into - out_of - before.over - held;
+        for (position, (cover, given)) in covers.given.iter().enumerate().rev() {
+            let of_cover = unused.min(*given);
+            if of_cover > 0 && cover.to == id {
+                unused -= of_cover;
+                let caution = Caution::CoverNotNeeded {
+                    cover: cover.id,
+                    to: id,
+                    unused: money(of_cover, cover.amount.currency)?,
+                };
+                said.push((position, caution));
+            }
+        }
+    }
+    said.sort_by_key(|&(position, _)| position);
+    Ok(said.into_iter().map(|(_, caution)| caution).collect())
+}

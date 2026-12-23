@@ -2630,13 +2630,361 @@
         ]
       }
     },
+    "/api/v1/covers": {
+      "get": {
+        "tags": [
+          "plan"
+        ],
+        "summary": "A month's covers.",
+        "description": "The covers made for one month, in the order they were made. A cover takes a bucket's overspend from another bucket, a goal or the emergency fund instead of from free money; `getBuckets` says what each moved. Needs `read`; a token with account grants also needs `all` at `transactions`, as `getForecast` does.",
+        "operationId": "listCovers",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "description": "The month, written `YYYY-MM`: by default this month.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarMonth"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The month's covers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "plan"
+        ],
+        "summary": "Covers an overspend of this month.",
+        "description": "Takes all or part of a bucket's overspend of this month from `from` instead of from free money. It moves what is planned, never money between accounts.\n\nAnother bucket plans that much less this month and the one that was over that much more, so free money rises by it. It doesn't when the source is a budget that repeats less often than monthly, in a month it has no occurrence in, since free money holds nothing for it then. A goal has that much less set aside, so free money rises by it too, and catches up evenly by its due date. The emergency fund changes no number: the overspend only counts as covered, in `covered_by_emergency_fund`, and one must be set in that currency.\n\nThe source's `tier` says what it may cover: `must_pay` nothing, `essentials` only `essentials`, `flexible` those two, and a goal or the emergency fund any bucket, only with `confirmed: true`, for which a person must have said so. The amount is at most the bucket's `uncovered`, and at most the source's `left`, or a goal's `set_aside`. Both sides and the amount are in one currency. Anything else is 422, and an unknown planned item 404.\n\nA cover no longer needed, which `cover_not_needed` names, must be taken back before the month ends: after it, what it drew from a goal stays drawn and counts as free money until the goal has caught up, and only the goal's `short` says so.\n\nNeeds `write`; a token with account grants also needs `all` at `write`, decided before anything is looked up. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response instead of covering again.",
+        "operationId": "createCover",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "1 to 128 visible ASCII characters naming this create, unique per token (or session) for 24 hours.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCover"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The cover, made now or by an earlier request with the same `Idempotency-Key`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The month already holds 200 covers, or a request with this `Idempotency-Key` is still in progress.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/covers/{cover_id}": {
+      "delete": {
+        "tags": [
+          "plan"
+        ],
+        "summary": "Takes a cover back.",
+        "description": "Takes back a cover of this month: its overspend comes out of free money again, and the source has its money back. A finished month's cover stays. Needs `write`; a token with account grants also needs `all` at `write`, decided before anything is looked up.",
+        "operationId": "deleteCover",
+        "parameters": [
+          {
+            "name": "cover_id",
+            "in": "path",
+            "description": "The cover's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CoverId"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The cover is gone."
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The cover is of a month that is over.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/forecast": {
       "get": {
         "tags": [
           "forecast"
         ],
         "summary": "The cash forecast.",
-        "description": "How much cash the household needs over the window, and how much above that could be invested: `surplus` is `cash_available` minus `cash_needed`, and `cash_needed` is the planned outflows, plus the goals, plus the emergency fund, minus any income counted. Each currency has its own emergency fund target (`setEmergencyFund`), applied only to that currency's totals: a fixed amount, or some months of that currency's recurring `must_pay` and `essentials` outflows, from `as_of`, whatever the horizon. `emergency_funds` lists the targets of the currencies in `totals`.\n\nA currency in use without a target holds nothing back, with the caution `emergency_fund_not_set` naming it.\n\n`status` says how far to trust it. `firm` is a number with nothing to warn about. `provisional` is a number with `cautions`, each saying what might change it. `unavailable` is no number: `surplus` is `null` and `blockers` say why, such as an account without a balance. Several currencies are never netted: `surplus` is `null`, with the blocker `mixed_currencies`, and each row of `totals` has its own.\n\nA planned amount is a positive magnitude with a `direction`. Balances, `cash_available`, `projected_cash` and `surplus` carry a sign: a card owing money is negative, and a negative `surplus` is a shortfall. Amounts are integer minor units.\n\nA bill or one-off a person settled for a month (`settlePlanItem`) counts as nothing in that month: no gross, no gap, no caution. Settled as `paid`, it keeps what it was paid with off its category's budgets, never so far that settling raises the need. `settled` lists it with its amount, so no number silently differs, and it doesn't make the status `provisional` of itself, since a person decided.\n\nPlanned income that already arrived, matched to a deposit up to 7 days early, is in the balance and counts nowhere else: its line's `payments` says which deposit it was. With `include_income`, `income_due_soon` names each income due within 7 days after `as_of` that no deposit was matched to, and a later one when an earlier deposit matched to nothing may be it. Both still count.\n\nEvery number traces to its lines: `accounts` says which balances counted, `items` what each planned item added, `months` the same by calendar month. A stored budget counts its whole month: its occurrences earlier in `as_of`'s month are on its line and in the first month, less the spending bills and one-offs dated up to `as_of` leave in its category. This month's spending counts only where a balance already shows it: posted, not pending, on or before its account's balance date, and not removed or revised by its provider, though a refund flagged so still counts. Money out a balance may not show raises the caution `spending_newer_than_balance`, with `total` for what posted after the balance's date and `pending` for what has not posted, and leaves the number as it is: the forecast assumes each balance already reflects them, so where one doesn't, the cash available is overstated by up to those amounts. Only `expense` spending lowers what a goal needs, so moving money to savings for a goal doesn't.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "How much cash the household needs over the window, and how much above that could be invested: `surplus` is `cash_available` minus `cash_needed`, and `cash_needed` is the planned outflows, plus the goals, plus the emergency fund, minus any income counted. Each currency has its own emergency fund target (`setEmergencyFund`), applied only to that currency's totals: a fixed amount, or some months of that currency's recurring `must_pay` and `essentials` outflows, from `as_of`, whatever the horizon. `emergency_funds` lists the targets of the currencies in `totals`.\n\nA currency in use without a target holds nothing back, with the caution `emergency_fund_not_set` naming it.\n\n`status` says how far to trust it. `firm` is a number with nothing to warn about. `provisional` is a number with `cautions`, each saying what might change it. `unavailable` is no number: `surplus` is `null` and `blockers` say why, such as an account without a balance. Several currencies are never netted: `surplus` is `null`, with the blocker `mixed_currencies`, and each row of `totals` has its own.\n\nA planned amount is a positive magnitude with a `direction`. Balances, `cash_available`, `projected_cash` and `surplus` carry a sign: a card owing money is negative, and a negative `surplus` is a shortfall. Amounts are integer minor units.\n\nA bill or one-off a person settled for a month (`settlePlanItem`) counts as nothing in that month: no gross, no gap, no caution. Settled as `paid`, it keeps what it was paid with off its category's budgets, never so far that settling raises the need before covers. A bill that lent its money keeps off as much as if it had not, so settling it may raise the need by up to what it lent, which its bucket shows as `over`. A budget a cover gave money, in a settled bill's category, may need more too, by up to what it was given: this errs towards holding more. `settled` lists it with its amount, so no number silently differs, and it doesn't make the status `provisional` of itself, since a person decided.\n\nPlanned income that already arrived, matched to a deposit up to 7 days early, is in the balance and counts nowhere else: its line's `payments` says which deposit it was. With `include_income`, `income_due_soon` names each income due within 7 days after `as_of` that no deposit was matched to, and a later one when an earlier deposit matched to nothing may be it. Both still count.\n\nEvery number traces to its lines: `accounts` says which balances counted, `items` what each planned item added, `months` the same by calendar month. A stored budget counts its whole month: its occurrences earlier in `as_of`'s month are on its line and in the first month, less the spending bills and one-offs dated up to `as_of` leave in its category. This month's spending counts only where a balance already shows it: posted, not pending, on or before its account's balance date, and not removed or revised by its provider, though a refund flagged so still counts. Money out a balance may not show raises the caution `spending_newer_than_balance`, with `total` for what posted after the balance's date and `pending` for what has not posted, and leaves the number as it is: the forecast assumes each balance already reflects them, so where one doesn't, the cash available is overstated by up to those amounts. Only `expense` spending lowers what a goal needs, so moving money to savings for a goal doesn't.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getForecast",
         "parameters": [
           {
@@ -4736,7 +5084,7 @@
           "plan"
         ],
         "summary": "Deletes a planned item.",
-        "description": "Deletes a planned item; the audit log keeps what it held. A goal with linked splits can't be deleted: mark it complete instead. Needs `write`; a token with account grants also needs `all` at `write`.",
+        "description": "Deletes a planned item; the audit log keeps what it held. A goal with linked splits can't be deleted: mark it complete instead. This month's covers that name it go with it, and one that a finished month's cover names can't be deleted: make it inactive instead. Needs `write`; a token with account grants also needs `all` at `write`.",
         "operationId": "deletePlanItem",
         "parameters": [
           {
@@ -4804,7 +5152,7 @@
             }
           },
           "409": {
-            "description": "The goal has linked splits.",
+            "description": "The goal has linked splits, or a finished month's cover names the item.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9819,12 +10167,36 @@
           "spent",
           "left",
           "over",
+          "covered_in",
+          "covered_out",
+          "covered_by_emergency_fund",
+          "uncovered",
+          "covers",
           "period",
           "pace"
         ],
         "properties": {
           "category": {
             "$ref": "#/components/schemas/CategoryId"
+          },
+          "covered_by_emergency_fund": {
+            "$ref": "#/components/schemas/Money",
+            "description": "How much of `over` a cover takes from the emergency fund. It changes no other number."
+          },
+          "covered_in": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What covers gave it from another bucket or a goal, already in `planned`."
+          },
+          "covered_out": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What covers took from it for another bucket, already out of `planned`."
+          },
+          "covers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoverId"
+            },
+            "description": "The covers it gave to or got from, in the order they were made: `month`'s, or all of\n`period`'s so far."
           },
           "effective_from": {
             "oneOf": [
@@ -9886,6 +10258,10 @@
           },
           "tier": {
             "$ref": "#/components/schemas/PlanTier"
+          },
+          "uncovered": {
+            "$ref": "#/components/schemas/Money",
+            "description": "`over` less `covered_by_emergency_fund`: what is still taken from free money, and the most\na new cover may be for."
           }
         }
       },
@@ -11034,6 +11410,64 @@
           },
           {
             "type": "object",
+            "description": "`missing` of a cover made this month moves nothing, since the plan changed after it: its\nsource or the bucket it covers isn't in the month's plan any more or is in another\ncurrency, the source's tier no longer lends to that bucket, or the source plans less than\nit gave. That much of the overspend is on free money again, unless the source is a goal\nstill in the plan, which stays drawn on. Undo the cover or make another.",
+            "required": [
+              "cover",
+              "from",
+              "to",
+              "missing",
+              "kind"
+            ],
+            "properties": {
+              "cover": {
+                "$ref": "#/components/schemas/CoverId"
+              },
+              "from": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cover_falls_short"
+                ]
+              },
+              "missing": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "to": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`unused` of a cover made this month isn't needed any more: the bucket it went to, `to`, is\nno longer over by that much, since a payment was changed, filed elsewhere or settled. A bill\nneeds its unpaid occurrences and no more, and nothing is held for a budget that repeats\nless often than monthly in a month it has no occurrence in, so that money may count as\nfree: it does if it was held for the cover's source.\nUndo the cover before the month ends if it is no longer needed: after it, the cover stays.",
+            "required": [
+              "cover",
+              "to",
+              "unused",
+              "kind"
+            ],
+            "properties": {
+              "cover": {
+                "$ref": "#/components/schemas/CoverId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cover_not_needed"
+                ]
+              },
+              "to": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "unused": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Planned income that no deposit was matched to, so it still counts, on `on`: due within 7\ndays after `as_of` (and after today), or later when a deposit matched to nothing may be it.\nIf it has already arrived, the balance shows it and it counts twice, `amount` too high from\nthat day. Look for a deposit posted more than 7 days before `on`, filed under another\ncategory or under none, paid in parts, more than 10% below `amount`, marked as a possible\nduplicate, pending,\nor newer than its account's balance. The cash projection raises it, and a forecast with\n`include_income`.",
             "required": [
               "item",
@@ -11190,6 +11624,124 @@
           "too_large",
           "no_display_currency"
         ]
+      },
+      "CoverId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "UUIDv7"
+      },
+      "CoverList": {
+        "type": "object",
+        "description": "A month's covers. A month holds at most 200, so a list has no cursor.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoverView"
+            }
+          }
+        }
+      },
+      "CoverSource": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Another bucket or a goal, by its planned item.",
+            "required": [
+              "item",
+              "kind"
+            ],
+            "properties": {
+              "item": {
+                "$ref": "#/components/schemas/PlannedItemId",
+                "description": "Another bucket or a goal, by its planned item."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "bucket"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The emergency fund of the cover's currency.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "emergency_fund"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Where a cover takes its money from."
+      },
+      "CoverView": {
+        "type": "object",
+        "description": "An overspend taken from somewhere other than free money.",
+        "required": [
+          "id",
+          "month",
+          "on",
+          "from",
+          "to",
+          "amount",
+          "member",
+          "agent",
+          "created_at"
+        ],
+        "properties": {
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentTokenId",
+                "description": "The agent token the member acted through; `null` when signed in."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "$ref": "#/components/schemas/CoverSource"
+          },
+          "id": {
+            "$ref": "#/components/schemas/CoverId"
+          },
+          "member": {
+            "$ref": "#/components/schemas/MemberId",
+            "description": "Who made it."
+          },
+          "month": {
+            "$ref": "#/components/schemas/CalendarMonth",
+            "description": "The month whose overspend it covers."
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "description": "The household's day it was made, in `month`."
+          },
+          "to": {
+            "$ref": "#/components/schemas/PlannedItemId",
+            "description": "The planned item of the bucket that was over."
+          }
+        }
       },
       "Currency": {
         "type": "string",
@@ -11779,7 +12331,7 @@
           },
           "set_aside": {
             "$ref": "#/components/schemas/Money",
-            "description": "What goals have set aside by today, less what was spent from them."
+            "description": "What goals have set aside by today, less what was spent from them or drawn by covers."
           },
           "shortfall": {
             "oneOf": [
@@ -12662,11 +13214,25 @@
           "completed",
           "set_aside",
           "spent",
-          "remaining"
+          "drawn",
+          "short",
+          "remaining",
+          "covers"
         ],
         "properties": {
           "completed": {
             "type": "boolean"
+          },
+          "covers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoverId"
+            },
+            "description": "The covers that drew on it, in the order they were made."
+          },
+          "drawn": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What covers took from it for overspent buckets, in `month` or before."
           },
           "due_on": {
             "type": "string",
@@ -12680,11 +13246,15 @@
           },
           "remaining": {
             "$ref": "#/components/schemas/Money",
-            "description": "The target less `spent`, never below 0."
+            "description": "The target less `spent`, never below 0. What was drawn bought nothing of it, so it is\nstill in here."
           },
           "set_aside": {
             "$ref": "#/components/schemas/Money",
-            "description": "What should be set aside by `as_of`, less what was spent, as free money counts it: 0 once\nthe goal is completed."
+            "description": "What should be set aside by `as_of`, less what was spent and drawn, as free money counts it:\n0 once the goal is completed."
+          },
+          "short": {
+            "$ref": "#/components/schemas/Money",
+            "description": "How much less it has set aside than without those covers: 0 once it is completed."
           },
           "spent": {
             "$ref": "#/components/schemas/Money",
@@ -12705,10 +13275,15 @@
         "required": [
           "target",
           "spent",
+          "drawn",
           "due_on",
           "due_in_horizon"
         ],
         "properties": {
+          "drawn": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What covers took from it for other buckets, which lowers its need as `spent` does."
+          },
           "due_in_horizon": {
             "type": "boolean",
             "description": "Whether `due_on` falls in the window: false when it has already passed."
@@ -12732,6 +13307,8 @@
           "accrued",
           "set_aside",
           "spent",
+          "drawn",
+          "short",
           "remaining"
         ],
         "properties": {
@@ -12739,13 +13316,21 @@
             "$ref": "#/components/schemas/Money",
             "description": "The share of the target its schedule says should have been put aside by today, whatever\nwas spent."
           },
+          "drawn": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What covers took from it for overspent buckets, up to this month."
+          },
           "remaining": {
             "$ref": "#/components/schemas/Money",
-            "description": "The target less `spent`, never below 0."
+            "description": "The target less `spent`, never below 0. What was drawn bought nothing of it, so it is\nstill in here."
           },
           "set_aside": {
             "$ref": "#/components/schemas/Money",
-            "description": "What should be set aside today: `accrued` less `spent`, never below 0. 0 once the goal is\ncompleted."
+            "description": "What should be set aside today: `accrued` less `spent` and `short`, never below 0. 0 once\nthe goal is completed."
+          },
+          "short": {
+            "$ref": "#/components/schemas/Money",
+            "description": "How much less it has set aside than without those covers: 0 once it is completed."
           },
           "spent": {
             "$ref": "#/components/schemas/Money",
@@ -13024,6 +13609,7 @@
           "gross",
           "reduced_by",
           "unpaid",
+          "covered",
           "counted",
           "goal",
           "payments"
@@ -13051,7 +13637,11 @@
           },
           "counted": {
             "$ref": "#/components/schemas/Money",
-            "description": "What goes into the totals, `gross - reduced_by + unpaid`: 0 for an inflow unless\n`include_income`, and always for one hinted at an account that isn't the household's."
+            "description": "What goes into the totals, `gross - reduced_by + unpaid + covered`: 0 for an inflow unless\n`include_income`, and always for one hinted at an account that isn't the household's."
+          },
+          "covered": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What this month's covers add to what it still needs: negative for one that gave money it\nhadn't spent, and 0 for one whose overspend they only absorb."
           },
           "direction": {
             "$ref": "#/components/schemas/PlanDirection"
@@ -14234,6 +14824,34 @@
                 "type": "null"
               }
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewCover": {
+        "type": "object",
+        "description": "A cover to make for this month.",
+        "required": [
+          "from",
+          "to",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "At most the bucket's `uncovered`, and at most what the source has: a bucket's `left` or a\ngoal's `set_aside`."
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "Whether a person said to take it from a goal or the emergency fund, which needs `true`.\nBy default `false`."
+          },
+          "from": {
+            "$ref": "#/components/schemas/CoverSource",
+            "description": "Where the money comes from: another bucket or a goal, by its planned item, or the\nemergency fund of the amount's currency."
+          },
+          "to": {
+            "$ref": "#/components/schemas/PlannedItemId",
+            "description": "The planned item of the bucket that is over."
           }
         },
         "additionalProperties": false
@@ -16313,7 +16931,7 @@
         "properties": {
           "amount": {
             "$ref": "#/components/schemas/Money",
-            "description": "What came off the budget's need: its `reduced_by`, a positive amount."
+            "description": "What spending took off the budget's need, covers counted: its `reduced_by` when no cover\nmoved it. A positive amount."
           },
           "category": {
             "oneOf": [
@@ -16911,7 +17529,7 @@
       },
       "StillNeed": {
         "type": "object",
-        "description": "What the plan's outflows still need, by tier: what each item plans less what was spent on\nit, never below 0, so one overspent item takes nothing from another.",
+        "description": "What the plan's outflows still need, by tier: what each item plans, after this month's covers,\nless what was spent on it, never below 0, so one overspent item takes nothing from another\nunless a cover says so.",
         "required": [
           "must_pay_this_month",
           "must_pay_coming",

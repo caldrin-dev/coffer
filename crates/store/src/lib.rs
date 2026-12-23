@@ -9,6 +9,7 @@ mod balances;
 mod categories;
 mod connections;
 mod convert;
+mod covers;
 mod emergency_funds;
 mod error;
 mod forecast;
@@ -58,10 +59,11 @@ pub use connections::{
     ConnectionRecord, ConnectionStatus, ConnectionStatusChange, NewConnection,
     UnknownConnectionStatus,
 };
+pub use covers::CoverRecord;
 pub use error::StoreError;
 pub use forecast::{
-    BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, LooseEndsRow, MonthsToRead,
-    NewerSpendingRow, SpentTransactionRow,
+    BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, GoalsUsed, LooseEndsRow,
+    MonthsToRead, NewerSpendingRow, SpentTransactionRow,
 };
 pub use future::FutureData;
 pub use household::HouseholdSettingsRecord;
