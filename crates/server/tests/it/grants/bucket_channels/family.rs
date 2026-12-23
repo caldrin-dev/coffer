@@ -25,7 +25,7 @@ pub(in super::super) const SINCE: &str = "2026-10-26";
 
 /// Every read a restricted token might compare, in every shape: the second report is wholly
 /// before anything a [`Family`] holds has a value, which a hidden older sibling must not fill.
-pub(in super::super) const READS: [&str; 29] = [
+pub(in super::super) const READS: [&str; 30] = [
     RANGE,
     "/api/v1/reports/net-worth?from=2026-10-01&to=2026-10-20&interval=day",
     "/api/v1/reports/net-worth?from=2026-01-01&interval=week",
@@ -48,6 +48,7 @@ pub(in super::super) const READS: [&str; 29] = [
     "/api/v1/plan-items",
     "/api/v1/plan-items?include_inactive=true",
     "/api/v1/forecast",
+    "/api/v1/future",
     "/api/v1/household/settings",
     "/api/v1/categories",
     "/api/v1/category-groups",
