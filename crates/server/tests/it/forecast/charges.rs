@@ -578,6 +578,47 @@ async fn a_purchase_entered_by_hand_and_reported_is_in_doubt_until_someone_answe
     }
 }
 
+/// A monthly and a quarterly budget of one category and currency: a doubtful purchase of this
+/// month is the monthly one's to tell, so the quarterly one adds only those of its earlier
+/// months, and each is counted once.
+#[tokio::test]
+async fn a_doubtful_purchase_two_budgets_read_is_counted_once() {
+    let world = world().await;
+    let checking = world.funded("Checking", 5_000_000).await;
+    let food = world.expense("Food").await;
+    let quarterly =
+        json!({"type": "recurring", "every": 3, "unit": "months", "anchor_on": "2026-10-01"});
+    for schedule in [monthly("2026-11-01"), quarterly] {
+        let budget = outflow("Food", 30_000, food, &schedule);
+        world
+            .item(&with(budget, "spending", json!("budget")))
+            .await;
+    }
+    for on in ["2026-10-20", "2026-11-02"] {
+        world.spend(checking, on, 2_000, food).await;
+    }
+    // Planted: a sync's matching has its own tests, and only the flag matters here.
+    world
+        .server
+        .store
+        .execute_unchecked_for_tests(
+            "UPDATE transactions SET flag_possible_duplicate = 1 WHERE posted_on >= ?",
+            "2026-10-01",
+        )
+        .await
+        .unwrap();
+
+    // Each once: without the filter this month's would be told twice.
+    for path in ["buckets", "needs-a-look"] {
+        let answer = world.read(&format!("/api/v1/{path}")).await;
+        let cautions = answer["cautions"].as_array().unwrap();
+        let about = cautions
+            .iter()
+            .find(|one| one["kind"] == "possible_duplicates");
+        assert_eq!(about.map(|one| &one["count"]), Some(&json!(2)), "{path}");
+    }
+}
+
 /// A purchase of 400,000 on Roof, and a refund of it that may be another refund again: it
 /// still counts, so the goal has spent nothing.
 #[tokio::test]
