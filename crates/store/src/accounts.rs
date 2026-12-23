@@ -166,17 +166,22 @@ pub(crate) async fn accounts_in_scope<'e>(
     rows.iter().map(account_from_row).collect()
 }
 
-/// Whether some provider account is bound to `account`.
+/// Whether a live connection feeds `account`: a provider account bound to it is of a connection
+/// that isn't removed. One that fails or waits for a new login is live. The one place that
+/// decides it (spec §8.4).
 async fn is_linked<'e>(
     executor: impl SqliteExecutor<'e>,
     account: AccountId,
 ) -> Result<bool, StoreError> {
-    let (linked,): (bool,) =
-        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM provider_accounts WHERE account_id = ?)")
-            .bind(account.to_string())
-            .fetch_one(executor)
-            .await
-            .map_err(StoreError::from_sqlx)?;
+    let (linked,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM provider_accounts p \
+             JOIN connections c ON c.id = p.connection_id \
+             WHERE p.account_id = ? AND c.status <> 'removed')",
+    )
+    .bind(account.to_string())
+    .fetch_one(executor)
+    .await
+    .map_err(StoreError::from_sqlx)?;
     Ok(linked)
 }
 
@@ -294,7 +299,7 @@ impl StoreTx {
         fetch_account(&mut *self.tx, id).await
     }
 
-    /// Whether some provider account is bound to `account`, as seen by this
+    /// Whether a connection that isn't removed feeds `account`, as seen by this
     /// transaction.
     ///
     /// # Errors
@@ -329,7 +334,7 @@ impl Store {
         accounts_in_scope(&self.pool, scope, include_closed).await
     }
 
-    /// Whether some provider account is bound to `account`.
+    /// Whether a connection that isn't removed feeds `account`.
     ///
     /// # Errors
     ///

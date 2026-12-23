@@ -26,11 +26,11 @@ use crate::http::idempotency::IdempotencySlot;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AccountSource {
-    /// Kept by hand: balances (and transactions) are entered by members or
-    /// agents, never by a sync.
+    /// Kept by hand: no live connection feeds it, so members or agents enter its balances and
+    /// transactions. What a removed connection brought stays.
     Manual,
-    /// Bound to a provider account: syncs bring its transactions and
-    /// balances. Transactions entered by hand before it was linked stay
+    /// Bound to a provider account of a connection that isn't removed: syncs bring its
+    /// transactions and balances. Transactions entered by hand before it was linked stay
     /// and are never touched by a sync; no new ones can be entered.
     Linked,
 }
@@ -75,6 +75,8 @@ pub struct AccountView {
     pub liquidity_overridden: bool,
     pub include_in_net_worth: bool,
     pub include_in_forecast: bool,
+    /// `linked` while a connection that isn't removed feeds it, even one that fails now: only
+    /// syncs bring its transactions. `manual` otherwise: they are entered by hand.
     pub source: AccountSource,
     pub closed: bool,
     /// The most recent snapshot; `null` when there is none.

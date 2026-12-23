@@ -12,6 +12,7 @@
 mod authorize_create;
 mod balance_age;
 mod binding;
+mod by_hand_after_removal;
 mod credentials;
 mod dismissal;
 mod entered_by_hand;
