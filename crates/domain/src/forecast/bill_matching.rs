@@ -119,17 +119,18 @@ struct Payment<'a> {
 impl Payment<'_> {
     /// Whether it could pay `bill`, leaving its budget aside.
     fn fits(self, bill: &Bill, input: &ForecastInput) -> bool {
-        let earliest = bill
-            .on
-            .checked_sub(Span::new().days(BILL_EARLY_PAYMENT_DAYS))
-            .unwrap_or(Date::MIN);
+        // The dates last: working them out costs the most, and most payments fit no amount.
         key_of(self.row) == bill.key
-            && earliest <= self.row.posted_on
             && (close_enough(self.amount, bill.amount)
                 || input.items.get(bill.index).is_some_and(|item| {
                     item.also_matches_on(bill.on)
                         .any(|held| close_enough(self.amount, held))
                 }))
+            && bill
+                .on
+                .checked_sub(Span::new().days(BILL_EARLY_PAYMENT_DAYS))
+                .unwrap_or(Date::MIN)
+                <= self.row.posted_on
             && (self.row.posted_on >= bills_looked_at_from(input.as_of)
                 || self.is_closest_to(bill, input))
     }
