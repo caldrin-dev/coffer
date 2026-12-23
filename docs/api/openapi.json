@@ -15156,7 +15156,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Caution"
-            }
+            },
+            "description": "The month's buckets': free money's, and possible duplicates that only a budget repeating\nless often than monthly counts."
           },
           "cover_limit_reached": {
             "type": "boolean",
@@ -15174,7 +15175,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/ForecastStatus",
-            "description": "How far to trust the amounts: free money's own status. `blockers` and `cautions` say why."
+            "description": "How far to trust the amounts: the month's buckets' own status. `blockers` and `cautions` say\nwhy."
           }
         }
       },

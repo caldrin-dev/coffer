@@ -50,10 +50,13 @@ pub struct NeedsALookInput<'a> {
 pub struct NeedsALook {
     pub month: CalendarMonth,
     pub as_of: Date,
-    /// How far to trust the amounts: free money's own status. `blockers` and `cautions` say why.
+    /// How far to trust the amounts: the month's buckets' own status. `blockers` and `cautions` say
+    /// why.
     pub status: ForecastStatus,
     /// Free money's, as the month's buckets give them.
     pub blockers: Vec<Blocker>,
+    /// The month's buckets': free money's, and possible duplicates that only a budget repeating
+    /// less often than monthly counts.
     pub cautions: Vec<Caution>,
     /// Whether the month already holds all the covers it may, so that a new one would be refused:
     /// no `sources` are offered until one is taken back.
@@ -214,9 +217,9 @@ pub fn needs_a_look(input: &NeedsALookInput<'_>) -> Result<NeedsALook, ForecastE
     Ok(NeedsALook {
         month: buckets.month,
         as_of: buckets.as_of,
-        status: free_money.status,
-        blockers: free_money.blockers.clone(),
-        cautions: free_money.cautions.clone(),
+        status: buckets.status,
+        blockers: buckets.blockers.clone(),
+        cautions: buckets.cautions.clone(),
         cover_limit_reached: cover_limit_reached(input),
         entries,
     })

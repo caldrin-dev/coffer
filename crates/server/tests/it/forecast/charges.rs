@@ -483,6 +483,101 @@ async fn a_revised_refund_keeps_a_goal_s_need() {
     assert_eq!(forecast["surplus"], usd(4_100_000));
 }
 
+/// Groceries of 20,000 a person entered by hand, which the bank reports two days later and which
+/// are filed too: both come off the budget of 30,000, so it is over by 10,000. Whatever tells of
+/// that budget says that they may be one purchase, however often it repeats and in whichever month
+/// of its period they were, until someone answers. A forecast holds nothing for a quarter's budget
+/// after its first month, so there the purchase changes no number of its.
+#[tokio::test]
+async fn a_purchase_entered_by_hand_and_reported_is_in_doubt_until_someone_answers() {
+    let quarterly =
+        json!({"type": "recurring", "every": 3, "unit": "months", "anchor_on": "2026-10-01"});
+    let everywhere = &["forecast", "free-money", "buckets", "needs-a-look"][..];
+    let its_bucket = &["buckets", "needs-a-look"][..];
+    for (case, schedule, [on, reported_on], said_by) in [
+        (
+            "monthly",
+            monthly("2026-11-01"),
+            ["2026-11-02", "2026-11-04"],
+            everywhere,
+        ),
+        (
+            "quarterly",
+            quarterly.clone(),
+            ["2026-11-02", "2026-11-04"],
+            its_bucket,
+        ),
+        (
+            "quarterly, last month",
+            quarterly,
+            ["2026-10-20", "2026-10-22"],
+            its_bucket,
+        ),
+    ] {
+        let fed = fed().await;
+        let world = &fed.world;
+        // Nothing is entered by hand in an account once it is linked.
+        let checking = fed.checking().await;
+        let food = world.expense("Food").await;
+        let budget = with(
+            outflow("Food", 30_000, food, &schedule),
+            "spending",
+            json!("budget"),
+        );
+        world.item(&budget).await;
+        world.spend(checking, on, 20_000, food).await;
+        let entered = fed.only_transaction().await;
+        let doubts = async || {
+            let mut said = Vec::new();
+            for &path in everywhere {
+                let answer = world.read(&format!("/api/v1/{path}")).await;
+                let cautions = answer["cautions"].as_array().unwrap();
+                let about = cautions
+                    .iter()
+                    .find(|one| one["kind"] == "possible_duplicates");
+                said.push((path, about.map(|one| one["count"].clone())));
+            }
+            said
+        };
+        assert!(
+            doubts().await.iter().all(|(_, said)| said.is_none()),
+            "{case}: entered only"
+        );
+        fed.linked_checking().await;
+
+        fed.report(vec![charge("bank", reported_on, "-200.00")], Vec::new())
+            .await;
+
+        let listed = world.read(TRANSACTIONS).await;
+        let mut listed = listed["items"].as_array().unwrap().iter();
+        let reported = listed.find(|one| one["id"] != entered.as_str()).unwrap();
+        let uri = format!("{TRANSACTIONS}/{}", reported["id"].as_str().unwrap());
+        let filed = json!({"splits": [{"category": food, "minor_units": -20_000}]});
+        world.admin_send(Method::PATCH, &uri, &filed).await;
+        let buckets = world.read("/api/v1/buckets").await;
+        assert_eq!(
+            buckets["buckets"][0]["over"],
+            usd(10_000),
+            "{case}: both count"
+        );
+        for (path, said) in doubts().await {
+            let wanted = said_by.contains(&path).then(|| json!(1));
+            assert_eq!(said, wanted, "{case}: {path}");
+        }
+        let look = world.read("/api/v1/needs-a-look").await;
+        assert_eq!(look["status"], "provisional", "{case}");
+
+        let answer = json!({});
+        world
+            .admin_send(Method::POST, &format!("{uri}/dismiss-duplicate"), &answer)
+            .await;
+        assert!(
+            doubts().await.iter().all(|(_, said)| said.is_none()),
+            "{case}: answered"
+        );
+    }
+}
+
 /// A purchase of 400,000 on Roof, and a refund of it that may be another refund again: it
 /// still counts, so the goal has spent nothing.
 #[tokio::test]

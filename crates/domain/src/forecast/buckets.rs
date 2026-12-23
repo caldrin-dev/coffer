@@ -24,7 +24,8 @@ use super::lines::not_counted;
 use super::reduction::{ItemAdjustment, is_stored_budget, reduce_with};
 use super::{
     AccountInput, Blocker, Caution, ForecastError, ForecastInput, ForecastStatus, FreeMoney,
-    ItemInput, LineSource, MonthsRecord, count, forecast_with, money, months_after,
+    ItemInput, LineSource, MonthsRecord, SpentTransaction, count, forecast_with, money,
+    months_after,
 };
 use crate::ids::PlannedItemId;
 use crate::money::{Currency, Money};
@@ -132,7 +133,21 @@ pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
     });
     goals.sort_by(|one, other| (&one.name, one.item).cmp(&(&other.name, other.item)));
 
-    let (status, blockers, cautions) = doubts(input, &buckets, free_money, closed)?;
+    let (mut status, blockers, mut cautions) = doubts(input, &buckets, free_money, closed)?;
+    // Those the cautions above count already: this month's, where a budget dated in it reads them.
+    let counted = |row: &SpentTransaction| {
+        row.posted_on >= month.first_day()
+            && reduction
+                .spending_sensitive_currencies
+                .contains(&row.currency)
+    };
+    let more = period::possible_duplicates(&long, input.months.as_ref(), counted);
+    if more > 0 {
+        add_possible_duplicates(&mut cautions, more);
+        if status == ForecastStatus::Firm {
+            status = ForecastStatus::Provisional;
+        }
+    }
     Ok(Buckets {
         month,
         as_of,
@@ -145,6 +160,17 @@ pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
         blockers,
         cautions,
     })
+}
+
+/// Adds `more` to what the one caution about possible duplicates counts.
+fn add_possible_duplicates(cautions: &mut Vec<Caution>, more: u32) {
+    for caution in &mut *cautions {
+        if let Caution::PossibleDuplicates { count } = caution {
+            *count = count.saturating_add(more);
+            return;
+        }
+    }
+    cautions.push(Caution::PossibleDuplicates { count: more });
 }
 
 impl Buckets {

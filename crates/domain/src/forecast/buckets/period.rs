@@ -4,13 +4,15 @@
 //! next one, since a budget counts its whole month whatever day it is dated (spec §8.9 R9): the
 //! forecast lowers it by what was spent from the 1st, and this must agree.
 
+use std::collections::BTreeSet;
+
 use jiff::Span;
 use jiff::civil::Date;
 use serde::Serialize;
 
 use crate::forecast::reduction::is_stored_budget;
-use crate::forecast::{ForecastError, ItemInput, LineSource};
-use crate::ids::{CategoryId, PlannedItemId};
+use crate::forecast::{ForecastError, ItemInput, LineSource, MonthsRecord, SpentTransaction};
+use crate::ids::{CategoryId, PlannedItemId, TransactionId};
 use crate::money::Money;
 use crate::plan::{CalendarMonth, IntervalUnit, PlanSchedule};
 
@@ -69,6 +71,28 @@ pub fn long_budgets(
         }
     }
     Ok(found)
+}
+
+/// How many transactions that may be another one again `record` holds in the categories of `long`,
+/// each since its budget's period started, without those `counted` already. Another month's
+/// forecast says nothing of them, and the budget has the money twice until someone answers.
+pub(super) fn possible_duplicates(
+    long: &[LongBudget],
+    record: Option<&MonthsRecord>,
+    counted: impl Fn(&SpentTransaction) -> bool,
+) -> u32 {
+    let on_a_budget = |row: &SpentTransaction| {
+        long.iter().any(|one| {
+            (one.category, one.amount.currency) == (row.category, row.currency)
+                && one.period.from <= row.posted_on
+        })
+    };
+    let rows = record.into_iter().flat_map(|record| &record.rows);
+    let doubtful: BTreeSet<TransactionId> = rows
+        .filter(|row| row.possible_duplicate && on_a_budget(row) && !counted(row))
+        .map(|row| row.transaction)
+        .collect();
+    u32::try_from(doubtful.len()).unwrap_or(u32::MAX)
 }
 
 /// Whether `item` is a stored budget whose occurrences are always further apart than a month.

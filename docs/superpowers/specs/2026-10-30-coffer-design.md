@@ -1445,7 +1445,9 @@ on such a transaction keeps counting, split by split, because leaving a refund o
 raise net spending, the opposite direction: a reversal the provider revised still reverses
 the charge, and a refund the provider removed still counts, since whether it was real is
 unknown and counting it holds more. A possible duplicate in a category keeps counting
-there, with the caution `possible_duplicates`, but pays no bill (R9b).
+there, with the caution `possible_duplicates`, but pays no bill (R9b). The caution is in every
+answer whose numbers it may change: a budget that repeats less often than monthly holds it in its
+bucket for its whole period, so buckets and what needs a look say it in each month of the period.
 
 **R11. No base or display currency yet.** §6.8's "in the requester's display
 currency" waits for FX. A fixed floor carries its own currency.
