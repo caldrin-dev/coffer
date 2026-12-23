@@ -111,14 +111,45 @@ async fn what_can_not_be_unbound_is_refused() {
     let done = sync.unbind(alice, feed, elsewhere).await;
     assert!(matches!(done, Err(SyncError::Conflict(_))), "elsewhere");
 
-    sync.remove_connection(alice, world.connection)
-        .await
-        .unwrap();
-    let preview = sync.unbind_preview(alice, feed).await;
-    assert!(matches!(preview, Err(SyncError::Conflict(_))), "removed");
-    let done = sync.unbind(alice, feed, target).await;
-    assert!(matches!(done, Err(SyncError::Conflict(_))), "removed");
     assert_eq!(world.provider_account(FEED).await.account, Some(target));
+}
+
+/// A household that goes on by hand once its provider is gone: everything it reported stays,
+/// since nothing could bring it back, and the account takes hand-entered transactions.
+#[tokio::test]
+async fn a_removed_connections_account_goes_on_by_hand() {
+    let world = world().await;
+    let mut data = balance_of(FEED, "USD", world.day(1), "10.00");
+    data.transactions = vec![txn("t-1", "-4.50"), txn("t-2", "-7.25")];
+    world.sync_once(vec![data]).await;
+    let target = world.account("Checking", "USD").await;
+    world.bind_feed(target).await;
+    let sync = &world.server.sync;
+    let removed = sync.remove_connection(&world.alice, world.connection);
+    removed.await.unwrap();
+    let (before, history) = (
+        world.transactions(target).await,
+        world.history(target).await,
+    );
+    let store = &world.server.store;
+    assert!(store.account_is_linked(target).await.unwrap());
+
+    let done = world.unbind_feed().await.unwrap();
+
+    assert!(done.history_stays, "not said");
+    let counts = [done.records_held, done.transactions_deleted];
+    assert_eq!(counts, [0, 0], "taken away");
+    let after = world.transactions(target).await;
+    assert!(after == before, "the history changed");
+    assert_eq!(world.history(target).await, history);
+    let linked = store.account_is_linked(target).await.unwrap();
+    assert!(!linked, "still refuses what is entered by hand");
+    let entries = world.audit_actions("provider_account.unbind").await;
+    assert_eq!(entries.len(), 1);
+
+    let feed = world.provider_account(FEED).await.id;
+    let again = sync.bind(&world.alice, feed, target).await;
+    assert!(matches!(again, Err(SyncError::Conflict(_))), "bound again");
 }
 
 /// Refused before any lookup, so an unknown provider account answers the same.

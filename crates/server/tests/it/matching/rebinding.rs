@@ -23,6 +23,7 @@ use super::{
 };
 
 mod any_order;
+mod new_account_id;
 mod told_apart;
 
 /// Two providers, first bound to `wrong`, and the account they belong to.

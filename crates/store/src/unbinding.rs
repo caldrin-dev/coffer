@@ -8,6 +8,7 @@ use coffer_domain::ids::{ProviderAccountId, SourceRecordId, TransactionId};
 use sqlx::{QueryBuilder, Sqlite};
 
 use crate::convert::parsed;
+use crate::members::expect_one;
 use crate::transactions::{attach_children, columns, transaction_from_row};
 use crate::{ProviderAccountRecord, Store, StoreError, StoreTx, TransactionRecord};
 
@@ -108,6 +109,24 @@ impl StoreTx {
         .await
         .map_err(StoreError::from_sqlx)?;
         self.get_provider_account(id).await
+    }
+
+    /// End the binding of `id` and nothing else: its records and balances stay in the account
+    /// it fed. For one whose connection is removed, which can never be bound again.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the provider account does not exist or is not bound; backend failures.
+    pub async fn end_binding(&mut self, id: ProviderAccountId) -> Result<(), StoreError> {
+        let result = sqlx::query(
+            "UPDATE provider_accounts SET account_id = NULL, old_balance_refused = 0 \
+             WHERE id = ? AND account_id IS NOT NULL",
+        )
+        .bind(id.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
     }
 
     /// Delete each of `ids` with its splits, and return the pairs `(transaction, candidate)`

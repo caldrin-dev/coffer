@@ -757,6 +757,14 @@ the question or by un-merging them, is an answer about the provider records each
   whichever account the other one is in and whether or not the answer stands now. The two that would have
   joined are flagged together instead, and nothing else takes that transaction, so a person is asked. A pair
   already answered isn't. A record going back to the very transaction it left is not a guess and is unchanged.
+- **An amount never becomes another currency's.** Every record keeps the currency it was converted in, since a
+  provider can change its account's while the record is held. Binding is refused when that account's currency
+  now isn't the coffer account's. Otherwise only the records in the account's currency are bound: the others
+  stay held, counted in the answer. A transaction someone wrote on never moves to an account of another
+  currency: it stays where it is, counted as left behind.
+- **Unbinding after the connection was removed only ends the binding.** Nothing could bring its records back, so
+  every transaction and balance stays, and the account takes transactions entered by hand again. Such a
+  provider account can't be bound again.
 - A dismissed pair can still be merged by hand. While a transaction has an open question about another,
   no answer about the two stands: one a merge brought waits until the question is gone.
 

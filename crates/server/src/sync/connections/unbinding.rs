@@ -30,7 +30,7 @@ use super::{audit, requester};
 use crate::canonical::{apply_imported_fields, drop_candidate};
 use crate::sync::SyncError;
 use crate::sync::apply::{handed_over, look_again_without};
-use crate::sync::engine::{SyncService, ensure_not_removed};
+use crate::sync::engine::SyncService;
 
 const NOT_BOUND: &str = "the provider account is not bound";
 const BOUND_ELSEWHERE: &str = "the provider account is bound to another account";
@@ -41,6 +41,10 @@ pub struct UnbindView {
     pub provider_account: ProviderAccountId,
     /// The account it feeds, or fed.
     pub account: AccountId,
+    /// Its connection is removed, so nothing could bring its records back: every transaction
+    /// and balance stays in the account as it is, the counts below are 0, and the account
+    /// takes transactions entered by hand again once no other provider feeds it.
+    pub history_stays: bool,
     /// Its records, held again until it is bound.
     pub records_held: u32,
     /// Transactions only it reported and nobody touched, deleted.
@@ -65,6 +69,8 @@ struct Plan {
     /// The provider account while it is bound.
     fed: ProviderAccountRecord,
     account: AccountId,
+    /// Its connection is removed: only the binding ends.
+    history_stays: bool,
     deleted: Vec<TransactionRecord>,
     kept: Vec<TransactionRecord>,
     left_to_another: Vec<TransactionRecord>,
@@ -80,6 +86,23 @@ impl Plan {
         fed: ProviderAccountRecord,
         account: AccountId,
     ) -> Result<Self, SyncError> {
+        if tx.get_connection(fed.connection).await?.status == ConnectionStatus::Removed {
+            return Ok(Self {
+                fed,
+                account,
+                history_stays: true,
+                deleted: Vec::new(),
+                kept: Vec::new(),
+                left_to_another: Vec::new(),
+                days: ReportedDays {
+                    own: 0,
+                    unattributed: 0,
+                    first_day: None,
+                    last_day: None,
+                },
+                told: Vec::new(),
+            });
+        }
         let told = tx.kept_apart(account, &[]).await?;
         // Whether or not the answer stands now, binding again must know which these were.
         let mut needed: HashSet<TransactionId> = tx.told_apart_from_any().await?;
@@ -90,6 +113,7 @@ impl Plan {
         let mut plan = Self {
             fed,
             account,
+            history_stays: false,
             deleted: Vec::new(),
             kept: Vec::new(),
             left_to_another: Vec::new(),
@@ -141,6 +165,7 @@ impl Plan {
         UnbindView {
             provider_account: self.fed.id,
             account: self.account,
+            history_stays: self.history_stays,
             records_held: count(held.sum()),
             transactions_deleted: count(self.deleted.len()),
             transactions_kept: count(self.kept.len()),
@@ -176,8 +201,8 @@ impl SyncService {
     ///
     /// [`SyncError::Denied`] without [`Action::ManageConnections`] and write access to every
     /// account; [`SyncError::NotFound`] for an unknown provider account;
-    /// [`SyncError::Conflict`] when it is not bound, bound to another account than `account`,
-    /// or its connection is removed, since it could never be bound again; storage failures.
+    /// [`SyncError::Conflict`] when it is not bound, or bound to another account than
+    /// `account`; storage failures.
     pub async fn unbind(
         &self,
         actor: &Actor,
@@ -215,7 +240,6 @@ async fn bound(
     provider_account: ProviderAccountId,
 ) -> Result<(ProviderAccountRecord, AccountId), SyncError> {
     let fed = tx.get_provider_account(provider_account).await?;
-    ensure_not_removed(tx, fed.connection).await?;
     let account = fed.account.ok_or(SyncError::Conflict(NOT_BOUND))?;
     Ok((fed, account))
 }
@@ -227,6 +251,15 @@ async fn carry_out(
     actor: &Actor,
     plan: Plan,
 ) -> Result<(), SyncError> {
+    if plan.history_stays {
+        tx.end_binding(plan.fed.id).await?;
+        let changes = AuditChanges::new()
+            .unset("account", plan.account)
+            .set("connection", plan.fed.connection)
+            .set("history_stays", true);
+        let entity = ("provider_account", plan.fed.id.to_string());
+        return audit(tx, now, actor, "provider_account.unbind", entity, changes).await;
+    }
     let latest = tx.latest_record_of(plan.fed.id).await?;
     tx.unbind_provider_account(plan.fed.id).await?;
     tx.take_back_balances(plan.fed.id, plan.account).await?;

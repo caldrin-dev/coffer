@@ -149,7 +149,11 @@ pub(crate) async fn look_again(
     before: Vec<KeptApart>,
     changed: &[TransactionId],
 ) -> Result<(), SyncError> {
-    let fed = tx.get_provider_account(moved.provider_account).await?;
+    let mut fed = tx.get_provider_account(moved.provider_account).await?;
+    // One of a removed connection may be unbound while its records stay where they are.
+    if let Some(one) = changed.first() {
+        fed.account = Some(tx.get_transaction(*one).await?.account);
+    }
     flag_beside(tx, now, &fed, |apply| {
         apply.told = before;
         apply.touched.extend(changed);
