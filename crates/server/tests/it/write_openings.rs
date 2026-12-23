@@ -2,6 +2,11 @@
 //! transaction didn't check, but a write with no entry would slip past that, so every
 //! transaction opened without [`coffer_store::Store::begin_for`] is listed here.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test: helpers outside #[test] functions panic to fail the test"
+)]
+
 use std::path::Path;
 
 /// How often each source file of the server calls `needle`, the testkit and unit tests left out.
