@@ -43,10 +43,16 @@ pub struct PlanTerms<'a> {
 }
 
 impl PlanTerms<'_> {
-    /// Whether the item may be settled for `month`: [`settlement_applies`] to the version in
-    /// force then, whatever the item is today.
+    /// Whether the item may be settled for `month`, asked in `this_month`:
+    /// [`settlement_applies`] to the version its occurrence then is read at
+    /// ([`PlanSchedule::read_in`]).
     #[must_use]
-    pub fn may_settle(self, month: CalendarMonth) -> bool {
+    pub fn may_settle(self, month: CalendarMonth, this_month: CalendarMonth) -> bool {
+        self.applies_in(self.schedule.read_in(month, this_month))
+    }
+
+    /// Whether the item is something a person settles in `month`.
+    fn applies_in(self, month: CalendarMonth) -> bool {
         let values = self.versions.in_force(month);
         settlement_applies(values.direction, self.schedule, values.spending)
     }
@@ -85,7 +91,7 @@ pub fn settlement_after(
             SettlementAfter::Stands
         };
     }
-    if month == this_month && before.may_settle(month) && !after.may_settle(month) {
+    if month == this_month && before.applies_in(month) && !after.applies_in(month) {
         return SettlementAfter::Refuses;
     }
     let (was, is) = (

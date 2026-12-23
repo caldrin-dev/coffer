@@ -1063,7 +1063,7 @@
           "forecast"
         ],
         "summary": "A month's buckets.",
-        "description": "For one month, what each planned outflow planned, spent and has left. This month is answered as of today, and one of the 36 months before it as of its last day, with the plan in force that month; a later or older month is 422.\n\nEvery outflow with an occurrence in the month is a bucket. `left` is what it still needs and `over` how far spending went past the plan, neither below 0. A `bill` or `one_off` is spent by the payment matched to it, as the forecast matches them, even one posted in the month after; one paid for less than planned, settled or skipped has nothing left. A `budget` is spent by its category's spending, less what bills took. Each purchase counts on one budget: those sharing a category are used up in date order, budgets that repeat monthly or more often first, and the last one carries what is past them all.\n\nA budget that repeats less often than monthly answers for its whole `period`, in whole calendar months, with what was spent in it through `as_of`. `period` is `null` on any other bucket. `pace`, for this month's other budgets only, compares the share of the month gone by with the share of the plan spent, in thousandths.\n\n`goals` are listed apart, each with what it should have set aside by `as_of`. `totals` adds the buckets up per currency, goals left out, and mixes periods when a budget has its own. Currencies are never added together or converted. `emergency_funds` and each total's `free_money` are this month's only, as `getFreeMoney` answers them, and `null` for a past month.\n\nSpending counts as far as the accounts' balances on `as_of` show it, as in the forecast. `status` is `unavailable` when no currency has a balance to read spending by: the buckets are still listed, but what they say was spent and is left isn't known. It is `provisional` with any blocker or caution, and `firm` otherwise; `getForecast` describes the blockers and cautions.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "For one month, what each planned outflow planned, spent and has left. This month is answered as of today, and one of the 36 months before it as of its last day, with the plan in force that month (a one-off as it is now); a later or older month is 422.\n\nEvery outflow with an occurrence in the month is a bucket. `left` is what it still needs and `over` how far spending went past the plan, neither below 0. A `bill` or `one_off` is spent by the payment matched to it, as the forecast matches them, even one posted in the month after; one paid for less than planned, settled or skipped has nothing left. A `budget` is spent by its category's spending, less what bills took. Each purchase counts on one budget: those sharing a category are used up in date order, budgets that repeat monthly or more often first, and the last one carries what is past them all.\n\nA budget that repeats less often than monthly answers for its whole `period`, in whole calendar months, with what was spent in it through `as_of`. `period` is `null` on any other bucket. `pace`, for this month's other budgets only, compares the share of the month gone by with the share of the plan spent, in thousandths.\n\n`goals` are listed apart, each with what it should have set aside by `as_of`. `totals` adds the buckets up per currency, goals left out, and mixes periods when a budget has its own. Currencies are never added together or converted. `emergency_funds` and each total's `free_money` are this month's only, as `getFreeMoney` answers them, and `null` for a past month.\n\nSpending counts as far as the accounts' balances on `as_of` show it, as in the forecast. `status` is `unavailable` when no currency has a balance to read spending by: the buckets are still listed, but what they say was spent and is left isn't known. It is `provisional` with any blocker or caution, and `firm` otherwise; `getForecast` describes the blockers and cautions.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getBuckets",
         "parameters": [
           {
@@ -11798,7 +11798,7 @@
           },
           {
             "type": "object",
-            "description": "One goal has spending linked to it, in the goal's own currency, on both the household's\naccounts, counted or not, and an account that isn't the household's. What is linked in\nanother currency lowers no need, so it is no side. A contribution and the payment it funded would then both lower its need,\nand the data can't tell, so the number stays and stops being firm. Link the payment or\nthe contribution, never both. A finished goal raises nothing.",
+            "description": "One goal has spending linked to it, in the goal's own currency, on both the household's\naccounts, counted or not, and an account that isn't the household's. A contribution and\nthe payment it funded would then both lower its need, and the data can't tell, so the\nnumber stays and stops being firm. Link the payment or the contribution, never both. A\nfinished goal raises nothing. What is linked in another currency lowers no need, so it is\nno side.",
             "required": [
               "goal",
               "kind"
@@ -13919,7 +13919,7 @@
             "items": {
               "$ref": "#/components/schemas/Money"
             },
-            "description": "What is linked to it in another currency than `target`'s, which is `month`'s, one amount\nper currency: it is not in `spent` and changes no other number."
+            "description": "What is linked to it in another currency than `target`'s, which is `month`'s, one net\namount per currency, positive for spending and negative where more was refunded than\nspent: it is not in `spent` and changes no other number."
           },
           "remaining": {
             "$ref": "#/components/schemas/Money",
@@ -13975,7 +13975,7 @@
             "items": {
               "$ref": "#/components/schemas/Money"
             },
-            "description": "What is linked to it in another currency than `target`'s, one amount per currency: it is\nnot in `spent` and lowers no need."
+            "description": "What is linked to it in another currency than `target`'s, one net amount per currency,\npositive for spending and negative where more was refunded than spent: it is not in\n`spent` and lowers no need."
           },
           "spent": {
             "$ref": "#/components/schemas/Money"
@@ -14012,7 +14012,7 @@
             "items": {
               "$ref": "#/components/schemas/Money"
             },
-            "description": "What is linked to it in another currency than its target's, one amount per currency: it is\nnot in `spent` and changes no other number."
+            "description": "What is linked to it in another currency than its target's, one net amount per currency,\npositive for spending and negative where more was refunded than spent: it is not in\n`spent` and changes no other number."
           },
           "remaining": {
             "$ref": "#/components/schemas/Money",
@@ -14075,7 +14075,7 @@
             "items": {
               "$ref": "#/components/schemas/Money"
             },
-            "description": "What was linked to it in another currency than `currency`, the month's target's, one amount\nper currency, net: it is in neither `spent_against` nor `left_out`. What `left_out` would\nhold of it, were it in `currency`, is in here too."
+            "description": "What was linked to it in another currency than `currency`, the month's target's, one amount\nper currency, net, negative where more was refunded than spent: it is in neither\n`spent_against` nor `left_out`. What `left_out` would hold of it, were it in `currency`,\nis in here too."
           },
           "spent_against": {
             "$ref": "#/components/schemas/Money",

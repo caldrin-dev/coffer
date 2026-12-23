@@ -138,8 +138,9 @@ pub struct GoalBucket {
     pub set_aside: Money,
     /// The spending linked to it in `target`'s currency, never below 0.
     pub spent: Money,
-    /// What is linked to it in another currency than `target`'s, which is `month`'s, one amount
-    /// per currency: it is not in `spent` and changes no other number.
+    /// What is linked to it in another currency than `target`'s, which is `month`'s, one net
+    /// amount per currency, positive for spending and negative where more was refunded than
+    /// spent: it is not in `spent` and changes no other number.
     pub other_currencies: Vec<Money>,
     /// What covers took from it for overspent buckets, in `month` or before.
     pub drawn: Money,

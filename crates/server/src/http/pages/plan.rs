@@ -135,6 +135,16 @@ struct GoalSoFar {
     apart: Vec<Money>,
 }
 
+/// One currency's net of what is linked apart, a refund said in words: a bare sign reads as
+/// spending.
+fn linked_apart(amount: Money) -> String {
+    if amount.minor_units < 0 {
+        format!("{} more refunded than spent", magnitude(amount))
+    } else {
+        money(amount)
+    }
+}
+
 /// What was spent from each goal, from the forecast's goal lines. Only a goal that still needs
 /// money in the forecast's window has a line, so one that is complete, set aside or past due
 /// shows no figure. The figures are a courtesy: a forecast that can't be read costs them, and
@@ -321,7 +331,7 @@ fn item_row(
                 @if let Some(goal) = goal_spent {
                     span.item-meta { "Spent from it so far " (magnitude(goal.spent)) }
                     @if !goal.apart.is_empty() {
-                        @let amounts: Vec<String> = goal.apart.iter().copied().map(money).collect();
+                        @let amounts: Vec<String> = goal.apart.iter().copied().map(linked_apart).collect();
                         span.item-meta {
                             "Linked in another currency, so not counted: " (amounts.join(", "))
                         }

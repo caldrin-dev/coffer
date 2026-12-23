@@ -33,19 +33,21 @@ pub(super) fn by_goal(spent: Vec<GoalSpent>) -> BTreeMap<PlannedItemId, Vec<Goal
 /// look-back, which is one per version in force from last month on, each counting only the
 /// months it is in force for. A bill is matched to the amounts it held during a month as
 /// well as its own, so lowering one already paid doesn't make it unpaid. A goal holds the values in
-/// force in `as_of`'s month and counts what was spent in their currency. A one-off holds those of
-/// its own month, which are what a settlement of it was made on, or of `as_of`'s when that is
-/// later: one still unpaid is owed at what the plan says since, not at what it once said.
+/// force in `as_of`'s month and counts what was spent in their currency. A one-off is read as
+/// [`PlanSchedule::read_in`] says, asked in `today`'s month, or in `as_of`'s when that is later:
+/// a forecast from an earlier day reads it as the report and a settlement do.
 pub(super) fn stored_items(
     item: &PlannedItemRecord,
     as_of: Date,
+    today: Date,
     goal_spent: &BTreeMap<PlannedItemId, Vec<GoalSpent>>,
     both_sides: &BTreeSet<(PlannedItemId, Currency)>,
     settled: &BTreeMap<CalendarMonth, SettlementKind>,
 ) -> Vec<ItemInput> {
-    let (Ok(this_month), Ok(first)) = (
+    let (Ok(this_month), Ok(first), Ok(today_month)) = (
         CalendarMonth::of(as_of),
         CalendarMonth::of(bills_looked_at_from(as_of)),
+        CalendarMonth::of(today),
     ) else {
         return Vec::new();
     };
@@ -57,12 +59,9 @@ pub(super) fn stored_items(
         let months = [first, first.next(), first.next().next()];
         return recurring_inputs(item, looked_at, &months, settled);
     }
-    let month = match item.schedule {
-        PlanSchedule::OneOff { on } => {
-            CalendarMonth::of(on).map_or(this_month, |its_month| its_month.max(this_month))
-        }
-        _ => this_month,
-    };
+    let month = item
+        .schedule
+        .read_in(this_month, this_month.max(today_month));
     let input = dated_once_input(item, month, settled);
     let currency = input.amount.currency;
     let linked = goal_spent.get(&item.id).into_iter().flatten();
@@ -77,10 +76,11 @@ pub(super) fn stored_items(
     }]
 }
 
-/// `items` as a forecast from `as_of` reads them, without what goals spent.
+/// `items` as a forecast from `as_of`, asked on `today`, reads them, without what goals spent.
 pub(in crate::ledger) fn items_at<T: Borrow<PlannedItemRecord>>(
     items: &[T],
     as_of: Date,
+    today: Date,
     settled: &Settled,
 ) -> Vec<ItemInput> {
     let not_settled = BTreeMap::new();
@@ -89,23 +89,35 @@ pub(in crate::ledger) fn items_at<T: Borrow<PlannedItemRecord>>(
         .map(Borrow::borrow)
         .flat_map(|item| {
             let settled = settled.get(&item.id).unwrap_or(&not_settled);
-            stored_items(item, as_of, &BTreeMap::new(), &BTreeSet::new(), settled)
+            stored_items(
+                item,
+                as_of,
+                today,
+                &BTreeMap::new(),
+                &BTreeSet::new(),
+                settled,
+            )
         })
         .collect()
 }
 
 /// The recurring items and one-offs of `items` as the record of closed months reads them: every
 /// version in force in a month of `days`, or of the week after, whose bills a payment made early
-/// may be for. A one-off holds the values in force in its own month.
+/// may be for. A one-off holds what a forecast from `today` reads it at.
 pub(in crate::ledger) fn items_over<T: Borrow<PlannedItemRecord>>(
     items: &[T],
     (from, through): (Date, Date),
+    today: Date,
     settled: &Settled,
 ) -> Vec<ItemInput> {
     let paid_until = through
         .checked_add(Span::new().days(BILL_EARLY_PAYMENT_DAYS))
         .unwrap_or(Date::MAX);
-    let (Ok(first), Ok(last)) = (CalendarMonth::of(from), CalendarMonth::of(paid_until)) else {
+    let (Ok(first), Ok(last), Ok(this_month)) = (
+        CalendarMonth::of(from),
+        CalendarMonth::of(paid_until),
+        CalendarMonth::of(today),
+    ) else {
         return Vec::new();
     };
     let looked_at = MonthSpan {
@@ -125,10 +137,10 @@ pub(in crate::ledger) fn items_over<T: Borrow<PlannedItemRecord>>(
                 PlanSchedule::Recurring { .. } => {
                     recurring_inputs(item, looked_at, &months, settled)
                 }
-                PlanSchedule::OneOff { on } => CalendarMonth::of(on)
-                    .map(|month| dated_once_input(item, month, settled))
-                    .into_iter()
-                    .collect(),
+                PlanSchedule::OneOff { .. } => {
+                    let month = item.schedule.read_in(this_month, this_month);
+                    vec![dated_once_input(item, month, settled)]
+                }
                 PlanSchedule::Goal { .. } => Vec::new(),
             }
         })

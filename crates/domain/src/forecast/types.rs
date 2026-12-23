@@ -561,8 +561,9 @@ pub struct SettledBudget {
 pub struct GoalLine {
     pub target: Money,
     pub spent: Money,
-    /// What is linked to it in another currency than `target`'s, one amount per currency: it is
-    /// not in `spent` and lowers no need.
+    /// What is linked to it in another currency than `target`'s, one net amount per currency,
+    /// positive for spending and negative where more was refunded than spent: it is not in
+    /// `spent` and lowers no need.
     pub other_currencies: Vec<Money>,
     /// What covers took from it for other buckets, which lowers its need as `spent` does.
     pub drawn: Money,
