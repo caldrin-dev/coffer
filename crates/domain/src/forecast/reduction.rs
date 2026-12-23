@@ -223,7 +223,10 @@ pub(super) fn reduce_with(
     let unclaimed = month.after_payments(&matching);
     let covers = CoverMoves::read(input, in_month)?;
     let (left_to_budgets, assumed) = match closed {
-        None => pools_settled(&month, &bills, &matching, &month_budgets, &covers)?,
+        None => {
+            let until = (reducible_until, end_exclusive);
+            pools_settled(&month, &bills, &matching, &month_budgets, &covers, until)?
+        }
         Some(record) => record.left_in(in_month),
     };
 
@@ -271,7 +274,7 @@ pub(super) fn reduce_with(
 
 /// The occurrences that could take a payment, by date and then input order, and those of the
 /// budgets from the start of `input.as_of`'s month up to `reducible_until`.
-fn bills_and_budgets(
+pub(super) fn bills_and_budgets(
     input: &ForecastInput,
     reducible_until: Date,
     end_exclusive: Date,

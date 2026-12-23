@@ -13,7 +13,8 @@ use jiff::civil::Date;
 use super::bill_matching::{Bill, Matching, Seen, match_bills};
 use super::covers::{CoverMoves, Figures};
 use super::reduction::{
-    MonthSpent, Occurrence, PoolKey, is_stored_budget, pool_key, spend_on_budgets,
+    MonthSpent, Occurrence, PoolKey, bills_and_budgets, is_stored_budget, pool_key,
+    spend_on_budgets,
 };
 use super::settled::settlement_of;
 use super::{ForecastError, ForecastInput};
@@ -32,6 +33,7 @@ pub(super) fn pools_settled(
     matching: &Matching,
     month_budgets: &[Occurrence],
     covers: &CoverMoves,
+    (reducible_until, end_exclusive): (Date, Date),
 ) -> Result<(BTreeMap<PoolKey, i128>, BTreeSet<PoolKey>), ForecastError> {
     let mut pools = month.after(bills, matching);
     if bills.iter().all(|bill| bill.settled.is_none()) {
@@ -43,22 +45,22 @@ pub(super) fn pools_settled(
         .filter(|&(_, &charged)| charged > 0)
         .filter_map(|(&position, _)| Some(bills.get(position)?.key))
         .collect();
-    let plain: Vec<Bill> = bills
-        .iter()
-        .map(|bill| Bill {
-            settled: None,
-            ..*bill
-        })
-        .collect();
-    let unsettled = match_bills(&plain, month.input);
+    // Read again rather than cleared in `bills`, which leaves out what was skipped ahead of its
+    // date: with nothing settled a payment may pay it.
+    let mut clear = month.input.clone();
+    for item in &mut clear.items {
+        item.settled.clear();
+    }
+    let (plain, _) = bills_and_budgets(&clear, reducible_until, end_exclusive);
+    let unsettled = match_bills(&plain, &clear);
     let pools_unsettled = month.after(&plain, &unsettled);
     let needs = Needs {
         input: month.input,
         month_budgets,
         covers,
     };
-    let bills_before = needs.of_bills(&plain, &unsettled.seen, false);
-    let bills_now = needs.of_bills(bills, &matching.seen, true);
+    let bills_before = needs.of_bills(&clear, &plain, &unsettled.seen);
+    let bills_now = needs.of_bills(month.input, bills, &matching.seen);
     for (key, pool) in &mut pools {
         let of_key = |amounts: &BTreeMap<PoolKey, i128>| amounts.get(key).copied().unwrap_or(0);
         let before = needs.of_budgets(*key, of_key(&pools_unsettled))? + of_key(&bills_before);
@@ -79,10 +81,16 @@ struct Needs<'a> {
 }
 
 impl Needs<'_> {
-    /// What `seen` leaves `bills` needing, per category and currency: an occurrence counts in full
-    /// unless it was paid, whatever its date. Nothing that is `settled` or dated before the
-    /// history counts. Those of the month are read with what covers gave their item or took.
-    fn of_bills(&self, bills: &[Bill], seen: &[Seen], settled: bool) -> BTreeMap<PoolKey, i128> {
+    /// What `seen` leaves `bills`, those of `input`, needing per category and currency: an
+    /// occurrence counts in full unless it was paid, whatever its date. Nothing that is settled or
+    /// dated before the history counts. Those of the month are read with what covers gave their
+    /// item or took.
+    fn of_bills(
+        &self,
+        input: &ForecastInput,
+        bills: &[Bill],
+        seen: &[Seen],
+    ) -> BTreeMap<PoolKey, i128> {
         let month = self.covers.month;
         let mut needed: BTreeMap<PoolKey, i128> = BTreeMap::new();
         let mut paid: BTreeMap<(usize, Date), i128> = BTreeMap::new();
@@ -94,14 +102,14 @@ impl Needs<'_> {
                 *needed.entry(bill.key).or_default() += bill.amount;
             }
         }
-        for (index, item) in self.input.items.iter().enumerate() {
+        for (index, item) in input.items.iter().enumerate() {
             let Some(key) = pool_key(item).filter(|_| !is_stored_budget(item)) else {
                 continue;
             };
-            let occurrences = item.occurrences_in(month).into_iter().map(|on| {
-                let kind = settlement_of(item, on).filter(|_| settled);
-                (kind, paid.get(&(index, on)).copied())
-            });
+            let occurrences = item
+                .occurrences_in(month)
+                .into_iter()
+                .map(|on| (settlement_of(item, on), paid.get(&(index, on)).copied()));
             let figures = Figures::of_occurrences(item.amount.minor_units.into(), occurrences);
             *needed.entry(key).or_default() += self.covers.after(index, figures).left;
         }

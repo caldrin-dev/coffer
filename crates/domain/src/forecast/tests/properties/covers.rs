@@ -247,6 +247,6 @@ fn random_covers_cover_the_cases() {
         count("short", !reduction.cover_cautions.is_empty());
     }
     for (name, count) in counts {
-        assert!(count >= 25,"{name}: {count} of 512");
+        assert!(count >= 25, "{name}: {count} of 512");
     }
 }
