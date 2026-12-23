@@ -4,13 +4,15 @@
 
 use std::sync::Arc;
 
+use coffer_domain::accounts::AccountKind;
 use coffer_domain::audit::AuditActor;
 use coffer_domain::identity::{Actor, Role, Scope, Via};
 use coffer_domain::ids::{AgentTokenId, ProviderAccountId};
 use coffer_domain::policy::{TokenAreas, WriteArea};
 use coffer_domain::sync::SyncTrigger;
+use coffer_server::ledger::transactions::{Patch, TransactionPatch};
 use coffer_server::sync::SyncError;
-use coffer_server::sync::connections::UnbindView;
+use coffer_server::sync::connections::{NewLinkedAccountInput, UnbindView};
 use coffer_server::sync::provider::FetchResult;
 use jiff::SignedDuration;
 
@@ -193,6 +195,54 @@ async fn an_unbind_during_a_sync_holds_what_it_brings() {
     let feed = world.provider_account(FEED).await;
     let mut tx = world.server.store.begin_read().await.unwrap();
     assert_eq!(tx.held_sources(feed.id).await.unwrap().len(), 2);
+}
+
+/// The provider changes its account's currency after someone wrote on a transaction of it:
+/// no account of the new currency takes that transaction, and nothing is bound or created.
+#[tokio::test]
+async fn a_transaction_never_moves_to_an_account_of_another_currency() {
+    let world = world().await;
+    let spent = |currency| reported(FEED, currency, None, vec![txn("t-1", "-4.50")]);
+    world.sync_once(vec![spent("USD")]).await;
+    let dollars = world.account("Checking", "USD").await;
+    let euros = world.account("Euro account", "EUR").await;
+    world.bind_feed(dollars).await;
+    let written_on = world.transactions(dollars).await.remove(0).id;
+    let patch = TransactionPatch {
+        notes: Patch::Set("mine".into()),
+        ..TransactionPatch::default()
+    };
+    let ledger = world.server.app_state().ledger;
+    let noted = ledger.update_transaction(&world.alice, written_on, patch);
+    noted.await.unwrap();
+    world.unbind_feed().await.unwrap();
+    world.sync_once(vec![spent("EUR")]).await;
+    let feed = world.provider_account(FEED).await;
+    assert_eq!(feed.currency_raw, "EUR");
+    let (before, audited) = (world.transactions(dollars).await, world.audit().await.len());
+
+    let sync = &world.server.sync;
+    let refused = sync.bind(&world.alice, feed.id, euros).await;
+    assert!(matches!(refused, Err(SyncError::MovesAnotherCurrency)));
+    let input = NewLinkedAccountInput {
+        name: None,
+        kind: Some(AccountKind::Checking),
+        liquidity: None,
+        include_in_net_worth: None,
+        include_in_forecast: None,
+        belongs_to: None,
+        beneficiary: None,
+    };
+    let refused = sync.create_account_and_bind(&world.alice, feed.id, input);
+    let refused = refused.await;
+    assert!(matches!(refused, Err(SyncError::MovesAnotherCurrency)));
+
+    let after = world.transactions(dollars).await;
+    assert!(after == before, "the transaction changed");
+    assert!(world.transactions(euros).await.is_empty(), "moved");
+    assert_eq!(world.provider_account(FEED).await.account, None);
+    let now = world.audit().await.len();
+    assert_eq!(now, audited, "something was written, or an account created");
 }
 
 /// A failure at the unbind's last write undoes all of it.

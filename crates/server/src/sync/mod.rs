@@ -66,6 +66,10 @@ pub enum SyncError {
     /// supported ISO 4217 currency.
     #[error("the provider account's currency does not match the account's")]
     CurrencyMismatch,
+    /// Binding would move a transaction to an account of another currency: the provider
+    /// changed the currency of its account after it was first bound.
+    #[error("a transaction that would move to this account is in another currency")]
+    MovesAnotherCurrency,
 }
 
 impl SyncError {
@@ -172,7 +176,7 @@ impl From<SyncError> for Problem {
                 "Sync in progress",
             )
             .with_detail(message),
-            SyncError::CurrencyMismatch => Self::new(
+            SyncError::CurrencyMismatch | SyncError::MovesAnotherCurrency => Self::new(
                 StatusCode::CONFLICT,
                 ProblemCode::CurrencyMismatch,
                 "Currency mismatch",
@@ -225,6 +229,11 @@ mod tests {
             ),
             (
                 SyncError::CurrencyMismatch,
+                StatusCode::CONFLICT,
+                ProblemCode::CurrencyMismatch,
+            ),
+            (
+                SyncError::MovesAnotherCurrency,
                 StatusCode::CONFLICT,
                 ProblemCode::CurrencyMismatch,
             ),

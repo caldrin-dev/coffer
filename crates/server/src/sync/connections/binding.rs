@@ -74,8 +74,10 @@ impl SyncService {
     /// account answers like an unknown one); [`SyncError::NotFound`] for
     /// an unknown provider account or account; [`SyncError::Conflict`] when
     /// the provider account is already bound, its connection is removed or
-    /// the account is closed; [`SyncError::CurrencyMismatch`] when the
-    /// currencies differ; storage failures.
+    /// the account is closed, or a transaction would move to the account its transfer's
+    /// other leg is in; [`SyncError::CurrencyMismatch`] when the
+    /// currencies differ; [`SyncError::MovesAnotherCurrency`] when a transaction that would
+    /// move there is in another; storage failures.
     pub async fn bind(
         &self,
         actor: &Actor,
@@ -256,6 +258,13 @@ async fn bind_in(
         Currency::parse(&current.currency_raw).map_err(|_| SyncError::CurrencyMismatch)?;
     if currency != target.currency {
         return Err(SyncError::CurrencyMismatch);
+    }
+    // The provider may have changed its account's currency since it was last bound.
+    if tx
+        .would_move_another_currency(provider_account, account)
+        .await?
+    {
+        return Err(SyncError::MovesAnotherCurrency);
     }
     let mut bound = tx.bind_provider_account(provider_account, account).await?;
     let brought_in = tx
