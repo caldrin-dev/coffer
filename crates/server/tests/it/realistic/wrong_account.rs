@@ -41,7 +41,71 @@ async fn cards_bound_the_wrong_way_round_and_undone_leave_no_trace() {
         }
     }
     same_ledger(&right, &wrong, "weeks later").await;
-    same_answers(&right, &wrong, LATER[2], "weeks later").await;
+    same_answers(&right, &wrong, LATER[2], "weeks later", |_| ()).await;
+}
+
+/// Right after the bind too, but for what [`without_flag_order`] leaves out: the pairs asked
+/// about are the same.
+#[tokio::test]
+async fn cards_bound_right_at_last_ask_nothing_new() {
+    let home = household();
+    let (right, wrong) = Box::pin(undone(&home)).await;
+
+    let when = "once bound right";
+    same_answers(&right, &wrong, WEEK[2], when, without_flag_order).await;
+}
+
+/// The amounts of flagged transactions in the two reports that give them, `*` standing for any
+/// field or item.
+const FLAGGED_AMOUNTS: [&str; 5] = [
+    // Plan versus actual.
+    "/rows/*/possible_duplicate/minor_units",
+    // Spending.
+    "/currencies/*/spending/total/possible_duplicate/minor_units",
+    "/currencies/*/spending/total/months/*/possible_duplicate/minor_units",
+    "/currencies/*/spending/lines/*/possible_duplicate/minor_units",
+    "/currencies/*/spending/lines/*/months/*/possible_duplicate/minor_units",
+];
+
+/// Takes out of an answer what depends on which side of a possible duplicate carries the flag.
+/// The flag goes to the one that came last, and a bind places everything held at once, in its
+/// own order, where the syncs brought the two days apart (see [`questions`]). So the count in
+/// the caution about possible duplicates and the amounts of the flagged ones may differ until
+/// the pairs are next placed alike. Nothing else is left out.
+fn without_flag_order(answer: &mut Value) {
+    for path in FLAGGED_AMOUNTS {
+        let steps: Vec<_> = path.split('/').skip(1).collect();
+        take_out(answer, &steps);
+    }
+    let Some(cautions) = answer.get_mut("cautions").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for caution in cautions {
+        if caution["kind"] == "possible_duplicates" {
+            caution.as_object_mut().unwrap().remove("count").unwrap();
+        }
+    }
+}
+
+/// Removes the field `steps` leads to from `value`, wherever there is one.
+fn take_out(value: &mut Value, steps: &[&str]) {
+    match (value, steps) {
+        (Value::Object(fields), [last]) => {
+            fields.remove(*last);
+        }
+        (Value::Object(fields), ["*", rest @ ..]) => {
+            fields.values_mut().for_each(|one| take_out(one, rest));
+        }
+        (Value::Array(items), ["*", rest @ ..]) => {
+            items.iter_mut().for_each(|one| take_out(one, rest));
+        }
+        (Value::Object(fields), [step, rest @ ..]) => {
+            if let Some(one) = fields.get_mut(*step) {
+                take_out(one, rest);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A household whose cards were bound right from the start, and one that had them the wrong way
@@ -163,8 +227,14 @@ async fn same_ledger(right: &World<'_>, wrong: &World<'_>, when: &str) {
 }
 
 /// Fails unless both households ask about the same possible duplicates and every report says
-/// the same of them on `today`.
-async fn same_answers(right: &World<'_>, wrong: &World<'_>, today: Date, when: &str) {
+/// the same of them on `today`, but for what `leave_out` takes out of an answer.
+async fn same_answers(
+    right: &World<'_>,
+    wrong: &World<'_>,
+    today: Date,
+    when: &str,
+    leave_out: fn(&mut Value),
+) {
     let same = questions(right).await == questions(wrong).await;
     assert!(same, "{when}: other possible duplicates are asked about");
     let mut paths = vec![
@@ -186,11 +256,17 @@ async fn same_answers(right: &World<'_>, wrong: &World<'_>, today: Date, when: &
             "/reports/spending?from=2023-12-01&to=2024-04-01&by={by}"
         ));
     }
+    let mut differing = Vec::new();
     for path in paths {
-        let (one, other) = (right.get(&path).await, wrong.get(&path).await);
+        let (mut one, mut other) = (right.get(&path).await, wrong.get(&path).await);
+        leave_out(&mut one);
+        leave_out(&mut other);
         let differs = differences(&named(right, &one), &named(wrong, &other));
-        assert!(differs.is_empty(), "{when}: {path} differs at {differs:?}");
+        if !differs.is_empty() {
+            differing.push(format!("{path} at {differs:?}"));
+        }
     }
+    assert!(differing.is_empty(), "{when}: other reports: {differing:#?}");
 }
 
 /// Every transaction as the API gives it, without ids, when it was written and what it is
