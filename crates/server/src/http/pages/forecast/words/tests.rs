@@ -4,7 +4,7 @@ use coffer_domain::forecast::{
     Blocker, Caution, FeedProblemReason, FeedStatus, HintEffect, LineSource, RuleFiledTransfers,
 };
 use coffer_domain::ids::{
-    AccountId, CategoryId, ConnectionId, PlannedItemId, ProviderAccountId, TransactionId,
+    AccountId, CategoryId, ConnectionId, CoverId, PlannedItemId, ProviderAccountId, TransactionId,
     TransferLinkId,
 };
 use coffer_domain::money::{Currency, Money};

@@ -21,8 +21,10 @@ use crate::plan::{
     PlanSchedule, PlanTier, SettlementKind,
 };
 
+mod covers;
 mod oracle;
 
+pub(super) use covers::{cover_picks, covers_of};
 use oracle::{check_reduction, check_settled_list, dated, unsettled};
 
 pub(super) const MAX_AMOUNT: i64 = 1_000_000_000;
@@ -223,7 +225,15 @@ pub(super) fn emergency_funds() -> impl Strategy<Value = EmergencyFunds> {
     })
 }
 
+/// Any household, with any covers.
 pub(super) fn input() -> impl Strategy<Value = ForecastInput> {
+    (without_covers(), cover_picks()).prop_map(|(input, picks)| ForecastInput {
+        covers: covers_of(&picks, &input.items, input.as_of),
+        ..input
+    })
+}
+
+fn without_covers() -> impl Strategy<Value = ForecastInput> {
     let categories = vec![CategoryId::new(), CategoryId::new(), CategoryId::new()];
     let spent = collection::vec(
         (0..categories.len(), -1_000..MAX_AMOUNT, any::<bool>()),
@@ -414,6 +424,7 @@ proptest! {
             prop_assert!(
                 line.gross.minor_units != 0
                     || line.unpaid.minor_units != 0
+                    || line.covered.minor_units != 0
                     || !line.payments.is_empty(),
                 "no zero lines"
             );
@@ -422,9 +433,9 @@ proptest! {
                 if line.direction == PlanDirection::Inflow && !input.include_income {
                     0
                 } else {
-                    line.gross.minor_units + line.unpaid.minor_units
+                    line.gross.minor_units + line.unpaid.minor_units + line.covered.minor_units
                 },
-                "gross less reduction plus the unpaid gap is counted"
+                "gross less reduction plus the unpaid gap and what covers moved is counted"
             );
             prop_assert!(line.counted.minor_units >= 0, "never negative");
             prop_assert!(line.reduced_by.minor_units >= 0, "never negative");

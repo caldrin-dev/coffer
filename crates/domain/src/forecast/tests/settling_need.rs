@@ -386,4 +386,24 @@ proptest! {
             "settling raised the need"
         );
     }
+
+    /// The same with covers between its bills and budgets, and from a goal.
+    #[test]
+    fn settling_never_raises_the_need_with_covers(
+        crowded in crowded_household(),
+        picks in super::properties::cover_picks(),
+    ) {
+        let mut input = crowded;
+        let day = |offset: i32| input.as_of.checked_add(offset.days()).unwrap();
+        let trip = super::goal("Trip", usd(100_000), day(-100), day(100), 0);
+        for item in &mut input.items {
+            item.tier = Some(crate::plan::PlanTier::Flexible);
+        }
+        input.items.push(trip);
+        input.covers = super::properties::covers_of(&picks, &input.items, input.as_of);
+        prop_assert!(
+            need(&input) <= need(&unsettled(&input)),
+            "settling raised the need"
+        );
+    }
 }

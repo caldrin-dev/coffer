@@ -300,7 +300,8 @@ pub(super) fn check_reduction(input: &ForecastInput, forecast: &Forecast) -> Res
                     .iter()
                     .filter(|line| line.source == item.source)
             })
-            .map(|line| wide(line.counted))
+            // What covers move is checked apart: this is about spending.
+            .map(|line| wide(line.counted) - wide(line.covered))
             .sum();
         if budgets_counted != figures.month_budgets - reduced_expected + figures.later_budgets {
             return Err("a budget's month was not held back".to_owned());
@@ -395,7 +396,7 @@ pub(super) fn check_budget_months(
             return Err("a line's gross has the wrong occurrences".to_owned());
         }
         if is_stored_budget(item) {
-            let reduced = line.map_or(0, |line| wide(line.reduced_by));
+            let reduced = line.map_or(0, |line| wide(line.reduced_by) - wide(line.covered));
             let in_first: i128 = first
                 .lines
                 .iter()

@@ -9819,12 +9819,36 @@
           "spent",
           "left",
           "over",
+          "covered_in",
+          "covered_out",
+          "covered_by_emergency_fund",
+          "uncovered",
+          "covers",
           "period",
           "pace"
         ],
         "properties": {
           "category": {
             "$ref": "#/components/schemas/CategoryId"
+          },
+          "covered_by_emergency_fund": {
+            "$ref": "#/components/schemas/Money",
+            "description": "How much of `over` a cover takes from the emergency fund. It changes no other number."
+          },
+          "covered_in": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What covers gave it from another bucket or a goal, already in `planned`."
+          },
+          "covered_out": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What covers took from it for another bucket, already out of `planned`."
+          },
+          "covers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoverId"
+            },
+            "description": "The covers it gave to or got from, in the order they were made: `month`'s, or all of\n`period`'s so far."
           },
           "effective_from": {
             "oneOf": [
@@ -9886,6 +9910,10 @@
           },
           "tier": {
             "$ref": "#/components/schemas/PlanTier"
+          },
+          "uncovered": {
+            "$ref": "#/components/schemas/Money",
+            "description": "`over` less `covered_by_emergency_fund`: what is still taken from free money, and the most\na new cover may be for."
           }
         }
       },
@@ -11034,6 +11062,37 @@
           },
           {
             "type": "object",
+            "description": "`missing` of a cover made this month moves nothing, since the plan changed after it: its\nsource or the bucket it covers isn't in the month's plan any more or is in another\ncurrency, the source's tier no longer lends to that bucket, or the source plans less than\nit gave. That much of the overspend is on free money again, unless the source is a goal\nstill in the plan, which stays drawn on. Undo the cover or make another.",
+            "required": [
+              "cover",
+              "from",
+              "to",
+              "missing",
+              "kind"
+            ],
+            "properties": {
+              "cover": {
+                "$ref": "#/components/schemas/CoverId"
+              },
+              "from": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cover_falls_short"
+                ]
+              },
+              "missing": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "to": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Planned income due within a week after today, which the cash projection adds on `on`. If\nit has already arrived, the balance shows it and the line counts it twice, `amount` too\nhigh from that day. Only the cash projection raises it.",
             "required": [
               "item",
@@ -11190,6 +11249,11 @@
           "too_large",
           "no_display_currency"
         ]
+      },
+      "CoverId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "UUIDv7"
       },
       "Currency": {
         "type": "string",
@@ -11779,7 +11843,7 @@
           },
           "set_aside": {
             "$ref": "#/components/schemas/Money",
-            "description": "What goals have set aside by today, less what was spent from them."
+            "description": "What goals have set aside by today, less what was spent from them or drawn by covers."
           },
           "shortfall": {
             "oneOf": [
@@ -12662,11 +12726,25 @@
           "completed",
           "set_aside",
           "spent",
-          "remaining"
+          "drawn",
+          "short",
+          "remaining",
+          "covers"
         ],
         "properties": {
           "completed": {
             "type": "boolean"
+          },
+          "covers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoverId"
+            },
+            "description": "The covers that drew on it, in the order they were made."
+          },
+          "drawn": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What covers took from it for overspent buckets, in `month` or before."
           },
           "due_on": {
             "type": "string",
@@ -12680,11 +12758,15 @@
           },
           "remaining": {
             "$ref": "#/components/schemas/Money",
-            "description": "The target less `spent`, never below 0."
+            "description": "The target less `spent`, never below 0. What was drawn bought nothing of it, so it is\nstill in here."
           },
           "set_aside": {
             "$ref": "#/components/schemas/Money",
-            "description": "What should be set aside by `as_of`, less what was spent, as free money counts it: 0 once\nthe goal is completed."
+            "description": "What should be set aside by `as_of`, less what was spent and drawn, as free money counts it:\n0 once the goal is completed."
+          },
+          "short": {
+            "$ref": "#/components/schemas/Money",
+            "description": "How much less it has set aside than without those covers: 0 once it is completed."
           },
           "spent": {
             "$ref": "#/components/schemas/Money",
@@ -12705,10 +12787,15 @@
         "required": [
           "target",
           "spent",
+          "drawn",
           "due_on",
           "due_in_horizon"
         ],
         "properties": {
+          "drawn": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What covers took from it for other buckets, which lowers its need as `spent` does."
+          },
           "due_in_horizon": {
             "type": "boolean",
             "description": "Whether `due_on` falls in the window: false when it has already passed."
@@ -13024,6 +13111,7 @@
           "gross",
           "reduced_by",
           "unpaid",
+          "covered",
           "counted",
           "goal",
           "payments"
@@ -13051,7 +13139,11 @@
           },
           "counted": {
             "$ref": "#/components/schemas/Money",
-            "description": "What goes into the totals, `gross - reduced_by + unpaid`: 0 for an inflow unless\n`include_income`, and always for one hinted at an account that isn't the household's."
+            "description": "What goes into the totals, `gross - reduced_by + unpaid + covered`: 0 for an inflow unless\n`include_income`, and always for one hinted at an account that isn't the household's."
+          },
+          "covered": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What this month's covers add to what it still needs: negative for one that gave money it\nhadn't spent, and 0 for one whose overspend they only absorb."
           },
           "direction": {
             "$ref": "#/components/schemas/PlanDirection"
@@ -16911,7 +17003,7 @@
       },
       "StillNeed": {
         "type": "object",
-        "description": "What the plan's outflows still need, by tier: what each item plans less what was spent on\nit, never below 0, so one overspent item takes nothing from another.",
+        "description": "What the plan's outflows still need, by tier: what each item plans, after this month's covers,\nless what was spent on it, never below 0, so one overspent item takes nothing from another\nunless a cover says so.",
         "required": [
           "must_pay_this_month",
           "must_pay_coming",
