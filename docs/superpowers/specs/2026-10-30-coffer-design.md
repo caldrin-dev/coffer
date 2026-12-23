@@ -1412,10 +1412,12 @@ from next month counts too. It does so in the same transaction and audit entry, 
 when they settled a 100.00 bill, or four weekly payments when they settled one monthly one, and
 a one-off moved away and back doesn't bring one back: a one-off has one occurrence, so a new date
 removes its settlements in every month, earlier ones too. It errs toward counting, and the member
-can settle again. Earlier months of a recurring bill stay as history. A forecast reads a one-off at
-the version of the month it falls in, or of `as_of`'s month when that is later, so one asked from an
-earlier day never takes a settled expense for the income it was first planned as. A change to anything else, such as a name or
-category, keeps them, and a patch that changes nothing writes nothing.
+can settle again. Earlier months of a recurring bill stay as history. Every reading of a one-off (a
+forecast, a month's buckets, plan versus actual, whether it may be settled) takes the version of the
+later of the month it falls in and the month asked in, which is today's, or `as_of`'s when a forecast
+is asked from a later one. So no two disagree about a month, and one asked from an earlier day never
+takes a settled expense for the income it was first planned as. A change to anything else, such as a
+name or category, keeps them, and a patch that changes nothing writes nothing.
 
 `PUT` and `DELETE /api/v1/plan-items/{id}/settlements/{month}` follow R3's rules for a plan
 write: `all` at `write`, decided before any lookup, so hidden and missing answer alike;

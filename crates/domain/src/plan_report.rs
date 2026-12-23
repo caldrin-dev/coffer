@@ -369,7 +369,7 @@ pub fn plan_vs_actual(input: &PlanReportInput) -> Result<PlanReport, ForecastErr
     }
     let reported = &all_months[average_months - 1..];
 
-    let planned = planned_by_month(input, reported);
+    let planned = planned_by_month(input, reported, today_month);
     let actuals = actuals_by_month(&input.actuals);
     let mut rows = Vec::new();
     let pairs: BTreeSet<Pair> = planned
@@ -437,7 +437,7 @@ pub fn plan_vs_actual(input: &PlanReportInput) -> Result<PlanReport, ForecastErr
                 },
             })
             .collect(),
-        settled: settled_rows(input, reported)?,
+        settled: settled_rows(input, reported, today_month)?,
         rollovers: rollover_rows(
             input,
             &pairs,
@@ -504,11 +504,17 @@ struct Happened {
     possible_duplicate: i128,
 }
 
-fn planned_by_month(input: &PlanReportInput, reported: &[CalendarMonth]) -> BTreeMap<Key, Planned> {
+fn planned_by_month(
+    input: &PlanReportInput,
+    reported: &[CalendarMonth],
+    today_month: CalendarMonth,
+) -> BTreeMap<Key, Planned> {
     let mut planned: BTreeMap<Key, Planned> = BTreeMap::new();
     for item in input.items.iter().filter(|item| item.active) {
         for &month in reported {
-            let values = item.versions.in_force(month);
+            let values = item
+                .versions
+                .in_force(item.schedule.read_in(month, today_month));
             let amount = i128::from(values.amount.minor_units);
             let is_budget = values.spending == Some(PlanSpending::Budget);
             let is_settled = item.settled.contains_key(&month);
@@ -598,6 +604,7 @@ fn plan_row(
 fn settled_rows(
     input: &PlanReportInput,
     reported: &[CalendarMonth],
+    today_month: CalendarMonth,
 ) -> Result<Vec<SettledRow>, ForecastError> {
     let mut rows = Vec::new();
     for &month in reported {
@@ -605,7 +612,9 @@ fn settled_rows(
             let Some(&kind) = item.settled.get(&month) else {
                 continue;
             };
-            let values = item.versions.in_force(month);
+            let values = item
+                .versions
+                .in_force(item.schedule.read_in(month, today_month));
             let occurrences = occurrences_in(&item.schedule, month).len();
             if occurrences == 0 {
                 continue;

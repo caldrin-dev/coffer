@@ -292,7 +292,8 @@ pub(super) fn refused(err: ForecastError) -> LedgerError {
 /// The first month `data`'s covers need read. A period out of range reads no more here: the
 /// calculation refuses it.
 fn covers_from(data: &ForecastData, as_of: Date, today: Date) -> Option<CalendarMonth> {
-    let items = items_at(&data.items, as_of, &settled_months(&data.settlements));
+    let settled = settled_months(&data.settlements);
+    let items = items_at(&data.items, as_of, today, &settled);
     let covers = super::covers::cover_inputs(&data.covers);
     covers_read_from(&items, &covers, as_of, today)
         .ok()
@@ -320,7 +321,7 @@ fn cover_months(
         today,
         from,
         through,
-        items: items_over(&now.items, months_read(from, through, today), &settled),
+        items: items_over(&now.items, months_read(from, through, today), today, &settled),
         spent_transactions: read
             .spent_transactions
             .iter()
@@ -329,7 +330,7 @@ fn cover_months(
         refunds: RefundsUndo::ItsMonth,
         this_month: Some(ForecastInput::to_match_bills(
             today,
-            items_at(&now.items, today, &settled),
+            items_at(&now.items, today, today, &settled),
             category_spent.collect(),
             now.spent_transactions
                 .iter()
@@ -444,7 +445,7 @@ pub(super) fn input(
             .iter()
             .flat_map(|item| {
                 let months = settled.remove(&item.id).unwrap_or_default();
-                stored_items(item, as_of, &spent_by_goal, &both_sides, &months)
+                stored_items(item, as_of, today, &spent_by_goal, &both_sides, &months)
             })
             .chain(hypothetical)
             .collect(),
