@@ -161,7 +161,8 @@ fn moves(input: &ForecastInput) -> Vec<Moves> {
 /// settled in `as_of`'s month, and what they gave the budgets sharing a category with one or with
 /// a bill settled as paid last month, which may take this month's spending too (spec §8.9 R9a).
 /// One skipped last month, or dated before the history, takes nothing, so it allows nothing.
-/// What last month's bills lent allows nothing either: settling that month saves none of it.
+/// What an unsettled bill lent isn't in it, although settling another may send it a payment
+/// (cof-132).
 pub(in crate::forecast::tests) fn settling_allowance(
     input: &ForecastInput,
 ) -> BTreeMap<Currency, i128> {
