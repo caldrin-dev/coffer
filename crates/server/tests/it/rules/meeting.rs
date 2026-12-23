@@ -365,7 +365,9 @@ async fn a_held_record_is_filed_when_its_account_is_bound() {
         .bind_provider_account(unbound.id, other.id)
         .await
         .unwrap();
-    apply_held(&mut tx, now, bound, other).await.unwrap();
+    let by = (&world.alice).into();
+    let applied = apply_held(&mut tx, now, &by, bound, other).await;
+    applied.unwrap();
     tx.commit().await.unwrap();
 
     let id = world.holding(&feed, "held").await;

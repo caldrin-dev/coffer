@@ -90,7 +90,7 @@ async fn bind_applies_held_records() {
         .bind(&world.alice, held.id, checking)
         .await
         .unwrap();
-    assert_eq!(bound.account, Some(checking));
+    assert_eq!(bound.provider_account.account, Some(checking));
 
     let mut amounts: Vec<i64> = world
         .transactions(checking)

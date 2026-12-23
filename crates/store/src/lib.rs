@@ -22,10 +22,12 @@ mod kept_apart;
 mod kept_balances;
 mod members;
 mod net_worth;
+mod parted;
 mod passkeys;
 mod plan_report;
 mod planned_items;
 mod provider_accounts;
+mod rebinding;
 mod rule_filed_transfers;
 mod rules;
 mod saving_ledger;
@@ -39,6 +41,7 @@ mod token_grants;
 mod transactions;
 mod transfer_links;
 mod transfer_rates;
+mod unbinding;
 mod writer;
 
 use std::path::Path;
@@ -71,7 +74,7 @@ pub use household::HouseholdSettingsRecord;
 pub use idempotency::{IdempotencyOwner, Reservation};
 pub use invites::{Invite, InviteKind, NewInvite};
 pub use kept_apart::KeptApart;
-pub use kept_balances::{BroughtIn, KeptBalance};
+pub use kept_balances::{BroughtIn, KeptBalance, ReportedDays};
 pub use members::{Member, NewMember};
 pub use net_worth::{NetWorthData, NetWorthState, RebuildBatch, RunsThrough};
 pub use passkeys::{NewPasskey, PasskeyRecord};
@@ -91,6 +94,7 @@ pub use transactions::{
     SplitRecord, TransactionFilter, TransactionRecord, UserFieldChanges,
 };
 pub use transfer_links::{NewTransferLink, TransferLinkRecord, TransferLinkSide};
+pub use unbinding::LeftRecord;
 
 use writer::Writer;
 

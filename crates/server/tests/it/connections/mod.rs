@@ -18,6 +18,8 @@ mod kept_balances;
 mod removal;
 mod suggestion;
 mod sync_limits;
+mod unbinding;
+mod unbinding_api;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};

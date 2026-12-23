@@ -51,6 +51,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   transactions, counted without reading them in `transactions/count.rs` with the
   listing's own filter, planned items and their settlements, the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), covers (`covers.rs`),
+  what undoing a binding takes out and puts back (`unbinding.rs`, `rebinding.rs`, and `parted.rs`,
+  the records of two provider accounts a bind took apart),
   exchange rates and their coverage, the daily net worth
   table (`net_worth.rs`, **the only file that writes `account_daily_values`**:
   a snapshot, a rate, the display currency or a time zone that puts today before its
@@ -131,10 +133,15 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `SimpleFin` provider and `sync::plaid` (`client.rs`, Plaid's API over
   `egress`; `provider.rs`, the `Provider` implementation; `kinds.rs`, what
   Plaid says an account is); connections, sync requests and their rate limits,
-  and provider account binding; the engine that performs sync runs
+  and provider account binding (`connections/binding.rs`) and its undoing (`connections/unbinding.rs`,
+  whose `Plan` alone decides what leaves the account, for the preview and the unbind both; an API
+  call, no MCP tool); the engine that performs sync runs
   (`engine/coverage.rs` says up to which day an account's bank was heard from, which days are
   lost and which pending records an answer may remove); the
-  provider-agnostic apply step (`apply.rs`; `apply/matching.rs` carries out where
+  provider-agnostic apply step (`apply.rs`; `apply/record.rs` checks and sanitizes an incoming
+  record; `apply/holding.rs` keeps the records of an unbound provider account, a later form of a
+  held one in its place; `apply/rejoining.rs` puts held records back at a bind;
+  `apply/matching.rs` carries out where
   `coffer_domain::matching::place` puts a whole fetch's new records, the one place the
   rules of spec §8.4 live);
   the scheduler, whose worker performs queued runs and whose ticker queues

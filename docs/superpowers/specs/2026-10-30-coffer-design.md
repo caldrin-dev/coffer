@@ -288,14 +288,17 @@ coffer uses:
   review. SimpleFin never says a pending record was withdrawn, so leaving one out counts
   only if the answer shows that the bank has spoken since the day it was last listed: its
   balance says so for a later day, or it lists a transaction dated on or after that day that
-  coffer
-  first got after the pending one was last listed, in this answer or a shorter one before
-  (one that can't be stored is new every time, so it says nothing). The days compared are all
-  read in the zone of that moment, so a change of zone removes none. A record last listed
-  today goes when an answer leaves it out. A record that posts it always takes its place. A
-  shorter window says nothing about pending records dated before it; a whole one judges
-  every open one, so one dated more than 88 days ago, which SimpleFin no longer lists, goes
-  once the bank speaks again. Accepted: a charge that posts it with another amount and keeps
+  coffer first got after the pending one was last listed, in this answer or a shorter one
+  before (one that can't be stored is new every time, so it says nothing). The days compared
+  are all read in the zone of that moment, so a change of zone removes none. Accepted: while
+  no zone is chosen in the settings, nothing keeps the one a record was dated in, so a restart
+  with another `COFFER_TIMEZONE` can read a repeated record as a new one and drop a silent
+  bank's pending record. A record last listed today goes when an answer leaves it out. A
+  record that posts it always takes its place. A shorter window says nothing about pending
+  records dated before it; a whole one judges every open one, so one dated more than 88 days
+  ago, which SimpleFin no longer lists, goes once the bank speaks again. All of this, and the
+  last heard and missing days, is about the bank, not the binding: unbinding a provider
+  account and binding it again changes none of it. Accepted: a charge that posts it with another amount and keeps
   a date before the day it was last listed leaves it beside the charge until the bank next
   speaks. That errs towards counting more.
 - **New accounts** from a provider appear unbound; the API reports them so an
@@ -745,7 +748,12 @@ it replaces, and a record joins at most one transaction.
   connection to a next one, and so on, until one that connection doesn't report. Words
   decide nothing, since two providers word one purchase differently, not even those of a
   source that has just vanished: it may have been paired with another purchase's record. The
-  days are those of every record of a transaction and the one it shows.
+  days are those of every record of a transaction and the one it shows. Records that left a
+  transaction when their provider account was unbound still count here, as a reporter of their
+  own: without them, a transaction kept for what someone entered would be no provider's and never
+  be asked about. The connection's other provider accounts are other reporters than that one, since
+  one bank account may come back under a new id. A pair told apart whose answer lapsed only because
+  a side's records are all held isn't asked about: the answer stands again once they are bound.
   When an end is one that none of the transaction's connections reports, the two are
   flagged together. When there is none, but the records of every connection could move,
   the transaction isn't needed, and what is left at the ends for one connection is
@@ -788,9 +796,11 @@ the question or by un-merging them, is an answer about the provider records each
 - Under M7, a transaction told apart from any other is a purchase only some providers report,
   and each day's new purchase of its amount looks like it until the others report that too. So
   a question with such a transaction on either side waits until, for each of the two, a
-  connection of the other has a record of the account more than a day later or was removed. What
-  waited is asked when that connection goes on, whatever it then reports and however long it was
-  silent, or in the removal itself. An apply looks again at the answered transactions from 99 days
+  connection of the other has a record of the account more than a day later or was removed, or a
+  provider account that reported the other was unbound since. What waited is asked when that
+  connection goes on, whatever it then reports and however long it was silent, or in the removal or the
+  unbinding itself. Such a question stays when the provider account is bound again, even to the same
+  account: nobody has answered it. An apply looks again at the answered transactions from 99 days
   before its connection's latest record until then: about three months for a connection that is up to
   date, and once as much more as it was silent for one that comes back.
 - A new record doesn't join (M3 to M5) a transaction told apart, by an answer that stands or has ended,
@@ -799,12 +809,56 @@ the question or by un-merging them, is an answer about the provider records each
   again. What this fetch lost may come back in other words; one gone since an earlier fetch takes only
   a record in its words. Any other record is placed as if nothing had been answered. A record in the
   words of a withdrawn transaction someone wrote on joins that one, and is then asked about.
+- **Binding a provider account never undoes an answer.** Its held records are placed again, so one could
+  join another alike purchase and vanish into it. While it is bound, a record that left a transaction told
+  apart from any other joins nothing under M3 to M5, and no held record joins such a transaction that way,
+  whichever account the other one is in and whether or not the answer stands now. The two that would have
+  joined are flagged together instead, and nothing else takes that transaction, so a person is asked. A pair
+  already answered isn't. A record going back to the very transaction it left is not a guess and is unchanged.
+- **An amount never becomes another currency's.** Every record keeps the currency it was converted in, since a
+  provider can change its account's while the record is held. Binding is refused when that account's currency
+  now isn't the coffer account's. Otherwise only the records in the account's currency are bound: the others
+  stay held, counted in the answer. A transaction someone wrote on never moves to an account of another
+  currency: it stays where it is, counted as left behind.
+- **Unbinding after the connection was removed only ends the binding.** Nothing could bring its records back, so
+  every transaction and balance stays, and the account takes transactions entered by hand again. Such a
+  provider account can't be bound again.
+- **Undoing a wrong binding is an API call**, `GET /api/v1/provider-accounts/{id}/unbind-preview` then
+  `POST .../unbind` naming the account it is bound to now (409 when it isn't), with the access of a bind.
+  The preview counts what leaves and what stays, and warns that an account the bank gave a new id would
+  lose the older history the new id doesn't report. A bind answers `rejoined`, `moved`, `left_behind`
+  and `records_other_currency`. It is no MCP tool. An unbind takes back the balances that provider
+  account reported, and doesn't restore one its sync wrote over, another provider's or a person's of
+  the same day: the day stays empty until a balance is reported or recorded for it again. A category
+  only a rule filled comes back only from a rule still enabled. A bind moves kept transactions with
+  their notes and splits, so whoever reads the account bound to can read them.
+- **A transaction that waits for its own record is no other's to join.** One kept without a record,
+  which a held record of another provider account left, is asked about and not joined (M3 to M5),
+  in a sync as in a bind: the new record becomes a transaction, flagged with it. Otherwise two cards
+  bound to each other's account would trade a note to the wrong purchase. It waits no longer for a
+  provider account whose connection was removed, nor for one of the same connection that had stopped
+  being listed before the run that first listed this one: that is the same bank account under a new
+  id. The same bank account under a new connection, the old one unbound and not removed, is asked
+  about.
+- **Records a bind parts are put together again.** Where a bind takes one provider account's record
+  to another account than the one that another's record of the same transaction stays in, the two are
+  remembered (`parted_records`). Once both are in one account, the one placed joins the other's
+  transaction as a named replacement would (M2), whatever it says: a merge a person made holds across
+  any detour. A later form of either keeps this. Dismissing or un-merging the two ends it. Where
+  the records it was parted from are in more than one transaction by then, none is picked for it:
+  it is placed by the matching rules.
+- **A hold that posts while unbound** is found as in a bound account's fetch. A record naming the
+  hold takes its place. One naming nothing takes it if the usual rules place it on that hold alone,
+  among the holds the same fetch takes back, so that the next bind puts it in the transaction the
+  hold left. The hold then goes even if the bank said nothing more (§6.2). A hold whose transaction
+  was told apart from another is not guessed at.
 - A dismissed pair can still be merged by hand. While a transaction has an open question about another,
   no answer about the two stands: one a merge brought waits until the question is gone.
 
 A transaction that is or was pending is remembered as having begun as a hold
 (`transactions.began_as_hold`). One it posted from has no other form left, so M6 doesn't flag a
-pending record beside it; a posted one that came back under a new id is flagged. Transactions posted before
+pending record beside it; a posted one that came back under a new id is flagged. Unbinding keeps this
+with the record, so a purchase made again by the next bind isn't asked about either. Transactions posted before
 migration 0039 count as never having been a hold, which can only ask a question too many. A merge keeps
 it if either was one; an un-merge forgets it of the one kept, unless that is still pending.
 Answers given before migration 0039 aren't remembered: each such pair may be asked about once more.
@@ -820,7 +874,12 @@ under M5, when each provider has reported only one of them: the count comes righ
 but each transaction may show one shop's text and hold a record of the other's, and a note
 stays where it was written. A posted purchase someone wrote on, which the bank takes back,
 gives what they wrote to the next one of its amount and key within 4 days, unflagged (M3):
-that can't be told from the same purchase under a new id. A record whose description has no
+that can't be told from the same purchase under a new id. A hold someone wrote on, which posts
+while its provider account is unbound with no name for it, stays where it was and the purchase may
+count twice, when the amount moved more than 20 %, when another amount comes in other words or none,
+or when the posted form arrives in a later fetch than the one that took the hold back. Of several
+records of one provider account parted from one transaction, only the first goes back to it. A
+record whose description has no
 usable words takes a hold of its amount that has just gone, another shop's included, with what
 someone wrote on it, unflagged. Two tipped bills at one place whose holds fit both are flagged
 for a person. A provider that dates purchases later than another, over more than 90 days of
@@ -1003,7 +1062,7 @@ today in any case.
 ### 8.8 Deferred
 
 Rules (a §2 goal), transfer links, a starter category set and unbinding a
-provider account move to a later plan (FX: §8.10), as did MCP (§6.12, since built). Household settings
+provider account (since built, §8.4) move to a later plan (FX: §8.10), as did MCP (§6.12, since built). Household settings
 arrive in plan 3, the time zone later (§8.7).
 
 ### 8.9 Plan and forecast

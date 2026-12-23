@@ -174,10 +174,11 @@ pub(super) async fn record_balance(
         return keep_reported(tx, now, provider_account, balance, today).await;
     };
     let minor = balance.balance_minor;
+    let fed = (provider_account, account);
     let judged = judge_reported(tx, account, balance.on, minor, today).await?;
     match judged {
         Judged::Write(on) => {
-            write_balance(tx, now, account, on, balance.on, minor).await?;
+            write_balance(tx, now, fed, on, balance.on, minor).await?;
         }
         Judged::Known => {}
         Judged::Refused => {
@@ -188,7 +189,7 @@ pub(super) async fn record_balance(
         for day in later_days_past_today(balance.on.min(today), today) {
             let row = tx.balance_on(account, day).await?;
             if row.is_some_and(|row| row.source == BalanceSource::Sync) {
-                write_balance(tx, now, account, day, balance.on, minor).await?;
+                write_balance(tx, now, fed, day, balance.on, minor).await?;
             }
         }
     }

@@ -1,0 +1,184 @@
+//! What a provider account that feeds no account reports: its records are held until it is
+//! bound (spec §8.4). One that is a later form of a held one takes its place, so that the
+//! binding puts it back in the transaction that one left.
+
+use std::collections::BTreeMap;
+
+use coffer_domain::ids::{SourceRecordId, TransactionId};
+use coffer_domain::matching::{
+    ByLooks, Candidate, Placement, Replaced, Reported, description_key, place,
+};
+use coffer_store::SourceRecord;
+
+use super::matching::incoming;
+use super::{Apply, RECORD_MOVED, Record};
+use crate::sync::SyncError;
+
+/// A record held for the first time.
+struct New {
+    source: SourceRecordId,
+    record: Record,
+}
+
+impl Apply<'_> {
+    /// Keeps the records of an unbound provider account, without a transaction. `vanished`
+    /// are those this fetch takes back, still there.
+    pub(super) async fn hold_all(
+        &mut self,
+        records: Vec<Record>,
+        vanished: &BTreeMap<SourceRecordId, SourceRecord>,
+    ) -> Result<(), SyncError> {
+        let mut new = Vec::new();
+        for record in records {
+            new.extend(self.hold(record).await?);
+        }
+        self.leave_as_posted(&new, vanished).await
+    }
+
+    /// Keeps one, and returns it if it is new.
+    async fn hold(&mut self, mut record: Record) -> Result<Option<New>, SyncError> {
+        let existing = self
+            .tx
+            .find_source(self.connection, &record.provider_id)
+            .await?;
+        let Some(existing) = existing else {
+            let source = self.insert_source(&record, None).await?;
+            if let Some(named) = record.replaces.as_deref() {
+                self.leave_as_named((source, &record), named).await?;
+            }
+            self.report.held += 1;
+            return Ok(Some(New { source, record }));
+        };
+        if existing.provider_account != self.provider_account {
+            return Err(SyncError::Invalid(RECORD_MOVED));
+        }
+        record.keep_known_date(&existing);
+        self.tx
+            .update_source(existing.id, record.update(self.now))
+            .await?;
+        if existing.fields != record.fields {
+            self.tx.show_when_back(existing.id).await?;
+        }
+        Ok(None)
+    }
+
+    /// `source`, a new held record, says it replaces the one its provider calls `named`: if
+    /// that is held too, it left the same transaction.
+    async fn leave_as_named(
+        &mut self,
+        (source, record): (SourceRecordId, &Record),
+        named: &str,
+    ) -> Result<(), SyncError> {
+        let earlier = self.tx.find_source(self.connection, named).await?;
+        if let Some(earlier) = earlier
+            && earlier.provider_account == self.provider_account
+            && earlier.id != source
+        {
+            self.takes_place_of(earlier.id, record);
+            self.leave_as(earlier.id, source).await?;
+        }
+        Ok(())
+    }
+
+    /// `record`, new in this fetch, is a later form of the held `earlier`: if it is posted, it
+    /// posts it, whether or not the bank is known to have said more since.
+    fn takes_place_of(&mut self, earlier: SourceRecordId, record: &Record) {
+        if !record.fields.pending {
+            self.posted.insert(earlier);
+        }
+    }
+
+    /// Whether a posted record is known to be of the same purchase as the held `source`: one of
+    /// this fetch took its place, or one left the transaction it left.
+    pub(super) async fn is_posted_while_held(
+        &mut self,
+        source: SourceRecordId,
+    ) -> Result<bool, SyncError> {
+        if self.posted.contains(&source) {
+            return Ok(true);
+        }
+        let others = self.tx.left_with(source).await?;
+        Ok(others.iter().any(|(_, pending)| !pending))
+    }
+
+    /// `source` left the transaction `earlier` left, unless another record that is still
+    /// reported does already. Several replacing one record are several purchases.
+    async fn leave_as(
+        &mut self,
+        earlier: SourceRecordId,
+        source: SourceRecordId,
+    ) -> Result<(), SyncError> {
+        let others = self.tx.left_with(earlier).await?;
+        if others.iter().all(|(other, _)| self.is_vanished(other)) {
+            self.tx.leave_as(earlier, source).await?;
+        }
+        Ok(())
+    }
+
+    /// Each of `new` that names nothing but fits a hold among `vanished`, by the rules of a
+    /// bound account's fetch, left what that hold left. What someone told apart from another
+    /// purchase is no guess's to give.
+    async fn leave_as_posted(
+        &mut self,
+        new: &[New],
+        vanished: &BTreeMap<SourceRecordId, SourceRecord>,
+    ) -> Result<(), SyncError> {
+        let holds = vanished.values().filter(|source| source.fields.pending);
+        let holds: Vec<&SourceRecord> = holds.collect();
+        let currency = new.first().and_then(|one| one.record.currency);
+        if holds.is_empty() || new.is_empty() {
+            return Ok(());
+        }
+        let left = self.tx.left_transactions(self.provider_account).await?;
+        let apart = self.tx.told_apart_from_any().await?;
+        // Each hold stands for the transaction it was, which may be gone: those nobody wrote
+        // on count too, or a record that fits two would seem to fit one.
+        let stands_for = |hold: &SourceRecord| TransactionId::from_uuid(hold.id.as_uuid());
+        let of_currency = holds.iter().filter(|hold| hold.currency == currency);
+        let candidates: Vec<Candidate> = of_currency
+            .map(|hold| Candidate {
+                transaction: stands_for(hold),
+                posted_on: hold.fields.posted_on,
+                amount_minor: hold.fields.amount_minor,
+                description_key: description_key(hold.fields.description.as_str()),
+                own_key: None,
+                own_form: Reported::Nothing,
+                own_hold_posted: false,
+                own_hold: true,
+                orphaned: false,
+                reported: Reported::Nothing,
+                apart_from_lost: Vec::new(),
+                by_looks: if left.get(&hold.id).is_some_and(|one| apart.contains(one)) {
+                    ByLooks::Asks
+                } else {
+                    ByLooks::Joins
+                },
+            })
+            .collect();
+        let named = |record: &Record| {
+            let named = record.replaces.as_deref()?;
+            let hold = holds.iter().find(|hold| hold.provider_txn_id == named)?;
+            Some(Replaced::Transaction(stands_for(hold)))
+        };
+        let records: Vec<_> = new
+            .iter()
+            .map(|one| incoming(&one.record, named(&one.record)))
+            .collect();
+        for ((one, record), placed) in new.iter().zip(&records).zip(place(&records, &candidates)) {
+            let Placement::Join(found) = placed else {
+                continue;
+            };
+            let hold = holds.iter().find(|hold| stands_for(hold) == found);
+            let Some(hold) = hold.filter(|_| record.replaces.is_none()) else {
+                continue;
+            };
+            self.takes_place_of(hold.id, &one.record);
+            if left.contains_key(&hold.id) {
+                self.leave_as(hold.id, one.source).await?;
+            } else {
+                self.tx.parted_like(hold.id, one.source).await?;
+            }
+        }
+        Ok(())
+    }
+}
