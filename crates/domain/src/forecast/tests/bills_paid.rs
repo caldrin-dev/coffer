@@ -11,8 +11,8 @@ use super::{
     AS_OF, budget, goal, household, hypothetical, inflow, monthly, one_off, paid_on, stored, usd,
 };
 use crate::forecast::{
-    ForecastInput, ItemInput, LineSource, PaidBy, PaidOccurrence, SpentTransaction, bills_paid_in,
-    compute_forecast,
+    ForecastInput, ItemInput, LineSource, PaidBy, PaidOccurrence, SpentTransaction,
+    bill_payments_posted_in, bills_paid_in, compute_forecast,
 };
 use crate::ids::CategoryId;
 use crate::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending, SettlementKind};
@@ -88,6 +88,32 @@ fn a_payment_in_the_next_month_pays_last_months_bill() {
     let bills = paid_in(date(2026, 10, 31), vec![rent], vec![row]);
     let paid: Vec<(Date, Option<PaidBy>)> = bills.iter().map(|bill| (bill.on, bill.paid)).collect();
     assert_eq!(paid, [(date(2026, 10, 28), Some(paid_by(&row, 1_000, 0)))]);
+}
+
+/// The payments posted in November for a rent of the 28th: late for October's on the 3rd, and
+/// November's own. The one posted in October isn't November's, whichever bill it paid, and food
+/// bought from a budget pays none.
+#[test]
+fn a_months_payments_are_those_posted_in_it() {
+    let home = CategoryId::new();
+    let rent = monthly("Rent", usd(1_000), date(2026, 9, 28), home);
+    let food = budget(monthly("Food", usd(300), date(2026, 9, 1), home));
+    let rows = vec![
+        paid_on(home, usd(1_000), date(2026, 10, 2)),
+        paid_on(home, usd(1_080), date(2026, 11, 3)),
+        paid_on(home, usd(40), date(2026, 11, 4)),
+        paid_on(home, usd(1_000), date(2026, 11, 28)),
+    ];
+    let expected = [paid_by(&rows[1], 1_080, 80), paid_by(&rows[3], 1_000, 0)];
+    let as_of = date(2026, 11, 30);
+    let seen_since = Some(date(2026, 9, 1));
+    let input = ForecastInput::to_match_bills(as_of, vec![rent, food], rows, seen_since);
+
+    let payments = bill_payments_posted_in(&input, month(as_of)).unwrap();
+
+    let paid: Vec<PaidBy> = payments.iter().map(|payment| payment.paid).collect();
+    assert_eq!(paid, expected);
+    assert!(payments.iter().all(|payment| payment.category == home));
 }
 
 /// Every bill and one-off of the month is listed, by date, paid or not, one not yet due and one

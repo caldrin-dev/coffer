@@ -48,9 +48,9 @@ use crate::ledger::plan_report::PlanReportQuery;
                    since that spending wasn't for it.\n\n\
                    `rollovers` has a line for each category and currency with a budget: what was \
                    `budgeted` over the reported months up to today's, what they `spent` on it while \
-                   a budget was running, once bills and one-offs dated up to today have taken \
-                   their share, and the `rollover` between them, positive for unspent and negative \
-                   for overspent. It is a window over those months, not a running balance, so \
+                   a budget was running, less the payments that paid a bill or a one-off, matched \
+                   as the forecast matches them, and the `rollover` between them, positive for \
+                   unspent and negative for overspent. A bill nothing paid takes nothing. It is a window over those months, not a running balance, so \
                    moving `from` changes it, and today's month counts all its budget occurrences. \
                    A bill has none, and the forecast doesn't carry it over. `partial_months` names \
                    the reported month holding today, whose figures aren't final. Amounts are \

@@ -352,7 +352,9 @@ fn category_spent_from_row(row: &SqliteRow) -> Result<CategorySpentRow, StoreErr
     })
 }
 
-fn spent_transaction_from_row(row: &SqliteRow) -> Result<SpentTransactionRow, StoreError> {
+pub(crate) fn spent_transaction_from_row(
+    row: &SqliteRow,
+) -> Result<SpentTransactionRow, StoreError> {
     Ok(SpentTransactionRow {
         transaction: parsed(row, "id")?,
         category: parsed(row, "category")?,
@@ -421,6 +423,19 @@ async fn transaction_spending(
         .iter()
         .map(spent_transaction_from_row)
         .collect()
+}
+
+/// [`EARLIEST_TRANSACTION`] up to the day `through`.
+pub(crate) async fn earliest_transaction(
+    conn: &mut SqliteConnection,
+    through: &str,
+) -> Result<Option<Date>, StoreError> {
+    let row = sqlx::query(EARLIEST_TRANSACTION)
+        .bind(through)
+        .fetch_one(conn)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+    parsed_opt(&row, "earliest")
 }
 
 /// What could yet change a category's spending: from `month_start` to `as_of`, and in the month
@@ -563,12 +578,7 @@ impl Store {
             transaction_spending(&mut tx, &read_from, &payments_through.to_string()).await?;
         let (loose_ends, last_month_loose_ends) =
             loose_ends(&mut tx, &day, &month_start, &looked_at_from).await?;
-        let earliest_transaction = sqlx::query(EARLIEST_TRANSACTION)
-            .bind(&day)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(StoreError::from_sqlx)
-            .and_then(|row| parsed_opt(&row, "earliest"))?;
+        let earliest_transaction = earliest_transaction(&mut tx, &day).await?;
         let newer_spending = sqlx::query(NEWER_SPENDING)
             .bind(&day)
             .fetch_all(&mut *tx)
@@ -625,24 +635,5 @@ impl Store {
         };
         let mut conn = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
         category_spending(&mut conn, &from.to_string(), &through.to_string()).await
-    }
-
-    /// What each transaction spent in each category from `from` up to, not including,
-    /// `until_exclusive`, ordered by date and id, by the rules of what can pay a bill.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::SumTooLarge`] for a sum too large for the database; backend
-    /// failures, including a row that no longer parses.
-    pub async fn spent_transactions_between(
-        &self,
-        from: Date,
-        until_exclusive: Date,
-    ) -> Result<Vec<SpentTransactionRow>, StoreError> {
-        let Ok(through) = until_exclusive.yesterday() else {
-            return Ok(Vec::new());
-        };
-        let mut conn = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
-        transaction_spending(&mut conn, &from.to_string(), &through.to_string()).await
     }
 }

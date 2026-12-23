@@ -171,30 +171,15 @@ async fn spending_between_two_days_reads_that_range() {
             .map(|row| (row.category, row.spent_minor))
             .collect::<Vec<_>>()
     };
-    let by_transaction = |until| async move {
-        world
-            .store
-            .spent_transactions_between(from, until)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|row| (row.posted_on, row.spent_minor))
-            .collect::<Vec<_>>()
-    };
 
     let until = date(2026, 11, 15);
     assert_eq!(by_category(until).await, [(world.category, 110)]);
-    assert_eq!(
-        by_transaction(until).await,
-        [(date(2026, 10, 1), 10), (date(2026, 11, 13), 100)]
-    );
     assert_eq!(
         by_category(date(2026, 12, 1)).await,
         [(world.category, 1_110)]
     );
     for empty in [from, Date::MIN] {
         assert_eq!(by_category(empty).await, []);
-        assert_eq!(by_transaction(empty).await, []);
     }
 }
 

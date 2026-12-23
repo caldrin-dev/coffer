@@ -30,7 +30,7 @@ pub use bill_matching::{
     BILL_AMOUNT_TOLERANCE_PERCENT, BILL_EARLY_PAYMENT_DAYS, BILL_LOOK_BACK_MONTHS,
     REFUND_UNDOES_FROM_PERCENT, REFUND_UNDOES_TO_PERCENT, bills_looked_at_from, payments_read_from,
 };
-pub use bills_paid::{PaidOccurrence, bills_paid_in};
+pub use bills_paid::{BillPayment, PaidOccurrence, bill_payments_posted_in, bills_paid_in};
 pub use free_money::{FreeMoney, FreeMoneyCurrency, MUST_PAY_DAYS, StillNeed, compute_free_money};
 pub use lines::{CountingFacts, left_out_of_forecast};
 pub use types::{

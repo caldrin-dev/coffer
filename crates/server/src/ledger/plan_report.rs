@@ -4,19 +4,23 @@
 //! It needs `all` at `transactions` before anything is read, like the forecast, so there
 //! is no partial answer. It writes nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use coffer_domain::identity::Actor;
-use coffer_domain::ids::PlannedItemId;
-use coffer_domain::plan::{CalendarMonth, validate_as_of};
-use coffer_domain::plan_report::{
-    GoalMonth, PlanReport, PlanReportInput, ReportItem, plan_vs_actual, report_window,
+use coffer_domain::forecast::{
+    ForecastError, ForecastInput, SpentTransaction, bill_payments_posted_in, payments_read_from,
 };
-use coffer_store::{PlanReportData, StoreError};
+use coffer_domain::identity::Actor;
+use coffer_domain::ids::{CategoryId, PlannedItemId};
+use coffer_domain::plan::{CalendarMonth, PlanSpending, validate_as_of};
+use coffer_domain::plan_report::{
+    GoalMonth, MonthPaid, PlanReport, PlanReportInput, ReportItem, plan_vs_actual, report_window,
+};
+use coffer_store::{PlanReportData, PlannedItemRecord, StoreError};
 use jiff::civil::Date;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
+use super::forecast::{spent_transaction, stored_items};
 use super::settlements::settled_months;
 use super::{Ledger, LedgerError, plan_items};
 
@@ -72,15 +76,93 @@ impl Ledger {
             .map_err(|_| LedgerError::Invalid(TOO_LARGE))?;
         let data = self
             .store
-            .plan_report_data(start, end_exclusive)
+            .plan_report_data(
+                start,
+                end_exclusive,
+                payments_read_from(query.from.first_day()),
+            )
             .await
             .map_err(|err| match err {
                 StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
                 other => other.into(),
             })?;
-        plan_vs_actual(&input(query.from, months, average_months, today, data))
+        bills_paid(query.from, months, today, &data)
+            .and_then(|paid| {
+                plan_vs_actual(&input(
+                    query.from,
+                    months,
+                    average_months,
+                    today,
+                    data,
+                    paid,
+                ))
+            })
             .map_err(|_| LedgerError::Invalid(TOO_LARGE))
     }
+}
+
+/// What paid a bill in each of the `months` from `from` up to today's, by the month it was
+/// posted in: matched once a month, as the forecast on the month's last day, or today, does.
+///
+/// Each matching also reads the payments posted later in the report, for the refunds among
+/// them: a payment refunded in a reported month paid nothing, as `actual` nets the two. They
+/// can't take a bill from an earlier payment, since the oldest is matched first.
+fn bills_paid(
+    from: CalendarMonth,
+    months: u8,
+    today: Date,
+    data: &PlanReportData,
+) -> Result<Vec<MonthPaid>, ForecastError> {
+    let active: Vec<&PlannedItemRecord> = data.items.iter().filter(|item| item.active).collect();
+    // Only a payment in a category that ever had a bill can pay one, and a household's budgets
+    // hold most of its transactions.
+    let bill_categories: BTreeSet<CategoryId> = active
+        .iter()
+        .flat_map(|item| item.versions.rows())
+        .filter(|version| version.values.spending != Some(PlanSpending::Budget))
+        .map(|version| version.values.category)
+        .collect();
+    let payments: Vec<SpentTransaction> = data
+        .spent_transactions
+        .iter()
+        .filter(|row| bill_categories.contains(&row.category))
+        .map(spent_transaction)
+        .collect();
+    let settled = settled_months(&data.settlements);
+    let not_settled = BTreeMap::new();
+
+    let mut found = Vec::new();
+    let mut month = from;
+    for _ in 0..months {
+        if month.first_day() > today {
+            break;
+        }
+        let as_of = month.first_day().last_of_month().min(today);
+        let read_from = payments_read_from(as_of);
+        let items = active
+            .iter()
+            .flat_map(|item| {
+                let settled = settled.get(&item.id).unwrap_or(&not_settled);
+                stored_items(item, as_of, &BTreeMap::new(), &BTreeSet::new(), settled)
+            })
+            .collect();
+        let readable = payments
+            .iter()
+            .filter(|row| row.posted_on >= read_from)
+            .copied()
+            .collect();
+        let matched =
+            ForecastInput::to_match_bills(as_of, items, readable, data.earliest_transaction);
+        let paid = bill_payments_posted_in(&matched, month)?;
+        found.extend(paid.into_iter().map(|payment| MonthPaid {
+            month,
+            category: payment.category,
+            currency: payment.paid.amount.currency,
+            paid_minor: payment.paid.amount.minor_units,
+        }));
+        month = month.next();
+    }
+    Ok(found)
 }
 
 /// The calculation's input. An inactive item is in it too: it plans nothing, but a goal's
@@ -91,6 +173,7 @@ fn input(
     average_months: u8,
     today: Date,
     data: PlanReportData,
+    bills_paid: Vec<MonthPaid>,
 ) -> PlanReportInput {
     let mut goal_spent: BTreeMap<PlannedItemId, Vec<GoalMonth>> = BTreeMap::new();
     for (goal, month) in data.goal_spent {
@@ -116,6 +199,7 @@ fn input(
             })
             .collect(),
         actuals: data.actuals,
+        bills_paid,
         uncategorized: data.uncategorized,
         not_household: data.not_household,
         moved: data.moved,

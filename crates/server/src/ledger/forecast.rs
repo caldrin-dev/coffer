@@ -401,7 +401,7 @@ fn loose(row: &LooseEndsRow) -> LooseEnds {
     }
 }
 
-fn spent_transaction(row: &SpentTransactionRow) -> SpentTransaction {
+pub(super) fn spent_transaction(row: &SpentTransactionRow) -> SpentTransaction {
     SpentTransaction {
         transaction: row.transaction,
         category: row.category,
@@ -518,8 +518,9 @@ fn feed_problems(record: &ProviderAccountRecord, expected: Option<Currency>) -> 
 /// The inputs of a stored item: one, but for a recurring item whose history reaches the
 /// look-back, which is one per version in force from last month on, each counting only the
 /// months it is in force for. A bill is matched to the amounts it held during a month as
-/// well as its own, so lowering one already paid doesn't make it unpaid.
-fn stored_items(
+/// well as its own, so lowering one already paid doesn't make it unpaid. A one-off or a goal
+/// holds the values in force in `as_of`'s month.
+pub(super) fn stored_items(
     item: &PlannedItemRecord,
     as_of: Date,
     goal_spent: &BTreeMap<PlannedItemId, i64>,
@@ -552,34 +553,22 @@ fn stored_items(
             .collect();
         stored.also_matches.insert(month, held);
     };
-    if let PlanSchedule::OneOff { on } = item.schedule {
+    let (Ok(this_month), Ok(first)) = (
+        CalendarMonth::of(as_of),
+        CalendarMonth::of(bills_looked_at_from(as_of)),
+    ) else {
+        return Vec::new();
+    };
+    if item.schedule.item_type() != PlanItemType::Recurring {
+        let mut stored = input(item.versions.in_force(this_month), MonthSpan::ALWAYS);
         // A one-off is matched like a bill: to the amounts it held during its month too.
-        let values = PlanValues {
-            amount: item.amount,
-            direction: item.direction,
-            category: item.category,
-            spending: item.spending,
-            tier: item.tier,
-        };
-        let mut stored = input(&values, MonthSpan::ALWAYS);
-        if let Ok(month) = CalendarMonth::of(on) {
+        if let PlanSchedule::OneOff { on } = item.schedule
+            && let Ok(month) = CalendarMonth::of(on)
+        {
             held_in(&mut stored, month);
         }
         return vec![stored];
     }
-    if item.schedule.item_type() != PlanItemType::Recurring {
-        let values = PlanValues {
-            amount: item.amount,
-            direction: item.direction,
-            category: item.category,
-            spending: item.spending,
-            tier: item.tier,
-        };
-        return vec![input(&values, MonthSpan::ALWAYS)];
-    }
-    let Ok(first) = CalendarMonth::of(bills_looked_at_from(as_of)) else {
-        return Vec::new();
-    };
     let looked_at = MonthSpan {
         from: Some(first),
         until: None,

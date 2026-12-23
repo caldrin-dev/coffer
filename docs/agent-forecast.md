@@ -1142,17 +1142,22 @@ per list.)
   another month shows as the two differing. A fee isn't here: it stays what its leg is filed as.
 - `rollovers` has a line per category and currency with a budget: what was
   `budgeted` over the reported months up to today's, what they `spent` while a
-  budget was running once bills and one-offs dated up to and including today took
-  their share,
-  and the `rollover` between them (positive unspent, negative overspent). It is
-  a window over the months you asked for, not a running balance: moving or
-  widening `from` changes it. Today's month counts all its budget occurrences,
-  including those still to come, and a refund in a month where a bill absorbs the
-  spending is lost to it. A bill has no rollover, and the forecast carries nothing
-  over.
-- A settled bill or one-off takes no share of the month's spending in `rollovers`, as
-  in the forecast: it was paid some other way, so spending in its category wasn't
-  for it, and all of that goes on the budget.
+  budget was running, and the `rollover` between them (positive unspent, negative
+  overspent). It is a window over the months you asked for, not a running balance:
+  moving or widening `from` changes it. Today's month counts all its budget
+  occurrences, including those still to come. A bill has no rollover, and the
+  forecast carries nothing over.
+- A rollover's `spent` is the category's `actual` less the payments that paid a bill or
+  a one-off in it, matched as the forecast matches them: a bill planned at 1,000 and
+  paid 1,080 takes 1,080. A payment comes out of the month it was posted in, even when
+  it was early or late for its bill, and pays one bill only. A bill nothing matched takes
+  nothing, so if one was paid at an amount too far off, its payment shows as spent on
+  the budget. Unlike the forecast, the matching reads every payment `actual` counts,
+  on any of the household's accounts and whatever its last balance shows. A payment
+  refunded within the reported months paid nothing, and any other refund lowers `spent`.
+- A settled bill or one-off takes nothing from the month's spending in `rollovers`: it
+  was paid some other way, so spending in its category wasn't for it, and all of that
+  goes on the budget.
 - `cautions` lists what to look at, changing no amount above. For now only
   `transfer_link_rate_mismatch` (`link`, `outflow`, `inflow`, `expected_inflow`, `rate_on`,
   `manual_rate`): a [transfer link](agent-usage.md#across-currencies) between counted accounts in

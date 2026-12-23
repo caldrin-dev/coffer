@@ -13,6 +13,7 @@ use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 
 use crate::convert::{parsed, text};
+use crate::forecast::{SpentTransactionRow, earliest_transaction, spent_transaction_from_row};
 use crate::planned_items::read_all as read_planned_items;
 use crate::settlements;
 use crate::spending_sql::{
@@ -35,6 +36,11 @@ pub struct PlanReportData {
     pub settlements: Vec<SettlementRecord>,
     /// Per month, category and currency, ordered by them.
     pub actuals: Vec<MonthActual>,
+    /// What each transaction spent in each category, by the rules of `actuals`, from
+    /// `payments_from` on, ordered by date and id: what can have paid a bill.
+    pub spent_transactions: Vec<SpentTransactionRow>,
+    /// The first posted transaction on any of the household's accounts, through `to_exclusive`.
+    pub earliest_transaction: Option<Date>,
     /// Per goal and month, ordered by them.
     pub goal_spent: Vec<(PlannedItemId, GoalMonth)>,
     /// Per month and currency, ordered by them.
@@ -81,6 +87,26 @@ const REPORT_ACTUALS: &str = concat!(
     the_households!(),
     " GROUP BY month, s.category_id, c.kind, t.currency \
      ORDER BY month, s.category_id, t.currency"
+);
+
+/// The spending of [`REPORT_ACTUALS`] per transaction, by the same rules: what can have paid a
+/// bill in it. The forecast's own read leaves out what no balance shows yet and accounts out of
+/// its cash, so a bill paid there would stay in `actual` with nothing to say it paid a bill.
+const REPORT_SPENT_TRANSACTIONS: &str = concat!(
+    "SELECT t.id AS id, s.category_id AS category, t.currency AS currency, \
+     t.posted_on AS posted_on, t.flag_possible_duplicate AS possible_duplicate, -SUM(",
+    after_moved!("s.minor_units", both_counted_when_posted),
+    ") AS spent_minor \
+     FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
+     JOIN transactions t ON t.id = s.transaction_id \
+     JOIN accounts a ON a.id = t.account_id \
+     WHERE s.goal_id IS NULL AND t.pending = 0 AND t.posted_on >= ?1 AND t.posted_on < ?2 \
+     AND c.kind = 'expense' AND NOT ",
+    left_out_of_category!(),
+    " AND ",
+    the_households!(),
+    " GROUP BY t.id, s.category_id, t.currency HAVING spent_minor <> 0 \
+     ORDER BY t.posted_on, t.id, s.category_id"
 );
 
 /// What [`REPORT_ACTUALS`] leaves out for being on an account that isn't the household's:
@@ -209,7 +235,8 @@ fn month_moved_from_row(row: &SqliteRow) -> Result<MonthMoved, StoreError> {
 
 impl Store {
     /// Everything a plan versus actual report over `[from, to_exclusive)` reads, seen at
-    /// one moment.
+    /// one moment. [`PlanReportData::spent_transactions`] is read from `payments_from`, which
+    /// may be before `from`: the window's first payments may be for bills before it.
     ///
     /// # Errors
     ///
@@ -219,6 +246,7 @@ impl Store {
         &self,
         from: Date,
         to_exclusive: Date,
+        payments_from: Date,
     ) -> Result<PlanReportData, StoreError> {
         let (from_date, to_date) = (from, to_exclusive);
         let (from, to_exclusive) = (from.to_string(), to_exclusive.to_string());
@@ -236,6 +264,16 @@ impl Store {
             .iter()
             .map(month_actual_from_row)
             .collect::<Result<_, _>>()?;
+        let spent_transactions = sqlx::query(REPORT_SPENT_TRANSACTIONS)
+            .bind(payments_from.to_string())
+            .bind(&to_exclusive)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(StoreError::from_sqlx)?
+            .iter()
+            .map(spent_transaction_from_row)
+            .collect::<Result<_, _>>()?;
+        let earliest_transaction = earliest_transaction(&mut tx, &to_exclusive).await?;
         let goal_spent = sqlx::query(REPORT_GOAL_SPENT)
             .bind(&from)
             .bind(&to_exclusive)
@@ -279,6 +317,8 @@ impl Store {
             items,
             settlements,
             actuals,
+            spent_transactions,
+            earliest_transaction,
             goal_spent,
             uncategorized,
             not_household,

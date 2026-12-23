@@ -881,17 +881,17 @@ balance dates decide what a forecast may trust, not what happened.
 
 Unlike the forecast, which carries no leftovers over, the report shows a rollover per
 category and currency with a budget (R9): what was budgeted over the reported months up
-to today's, less what they spent on it. Spending pays each month's bills and one-offs
-dated up to and including today first, those settled (R9a) excepted, floored at 0 unless the month is a net refund, which adds to
-what is left. Items share a category's pool, so it isn't per item. A bill has none.
+to today's, less what they spent on it: each month's `actual` less the payments posted in it
+that paid a bill or a one-off, matched as the forecast on the month's last day, or today, matches
+them (R9b), but among every payment `actual` counts. A settled occurrence (R9a) takes none, and a
+net refund adds to what is left. Items share a category's pool, so it isn't per item. A bill has none.
 A month's spending counts only while a budget in that category and currency is running,
 from the month of its first occurrence through the month of its end date, so a
 bi-monthly budget's off-month counts and what came before or after doesn't.
 
 The rollover is a window over the reported months, not a running balance, so widening or
 moving `from` changes it, and today's month counts all its budget occurrences. A known
-limit: a refund in a month where a bill absorbs the spending is lost to the rollover,
-because of the floor. `left_out` holds the stale splits, not the transaction's revised
+limit: a payment refunded after the last reported month still paid its bill. `left_out` holds the stale splits, not the transaction's revised
 amount. A category's kind can't change while a goal-linked split uses it, so a linked
 split can't vanish from every report.
 
@@ -1002,8 +1002,8 @@ elsewhere takes the transaction out. The page shows the cautions and buttons to 
 Known limits. A bill's past occurrences are read at the item's amount and category today, so
 changing either can leave last month's unpaid, the safe direction. A coincidence at the exact amount
 beside a budget is taken as the bill, which in `as_of`'s month changes no total while the budget has
-room, and which `payments` shows. Plan versus actual's rollovers still give bills their share of a
-month by amount (above): they say what a month came to, and pay no one occurrence. A refund goes against the
+room, and which `payments` shows. Plan versus actual's rollovers take the
+same payments out of a budget's spending (above). A refund goes against the
 newest charge it fits, so it can undo the wrong bill or land on a newer unrelated charge: 1,500 meant
 for a rent lands on a newer furniture charge of 1,600, with no caution, and the rent stays paid, so
 the surplus reads high. And for a bill of last month settled as `paid` with nothing that fits, unmatched
@@ -1060,8 +1060,8 @@ what-if reads settlements as they stand and can't add one, and a hypothetical it
 
 Plan versus actual keeps a settled occurrence in `planned`, since it is what was planned; a
 row's `settled` says how much of `planned` is, and the report's `settled` which item, month
-and kind, so the difference is no surprise. A settled occurrence takes no share of a rollover's
-spending, so the rollover and the forecast agree: a settlement says that bill was paid some other
+and kind, so the difference is no surprise. A settled occurrence takes nothing from a rollover's
+spending: a settlement says that bill was paid some other
 way, so spending in its category wasn't for it. The forecast page says what is settled in plain
 words, says each `settled_budgets` note in a sentence, can settle what a caution asks about and can undo what it lists (R14).
 

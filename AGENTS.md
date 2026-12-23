@@ -27,7 +27,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `book.rs`, `lines.rs` and `cautions.rs` hold the running amounts, the line each
   account, item and goal gets, and what makes the answer provisional; `free_money.rs`
   computes free money per currency from the same pieces, so the two can't disagree, and
-  `bills_paid.rs` says what paid each bill of a month); `fx`, exchange rates held
+  `bills_paid.rs` says what paid each bill of a month, and which of a month's payments paid one,
+  which `plan_report/rollover.rs` takes out of a budget's spending); `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
   periods and the report). No I/O.

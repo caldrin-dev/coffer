@@ -8,6 +8,7 @@
 
 mod access;
 mod belonging;
+mod bills_paid;
 mod flagged;
 mod goals;
 mod limits;

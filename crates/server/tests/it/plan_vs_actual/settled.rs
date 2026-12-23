@@ -76,9 +76,9 @@ async fn an_inactive_item_shows_nothing_settled() {
     assert_eq!(report["settled"], json!([]));
 }
 
-/// 150.00 spent in Food, with a 100.00 bill and a 300.00 budget. The bill takes its 100.00
-/// first, so 50.00 went on the budget. Settled, the spending wasn't for it: all 150.00 did,
-/// as the forecast has it, and the row still plans both.
+/// 100.00 and 50.00 spent in Food, with a 100.00 bill and a 300.00 budget. The 100.00 paid the
+/// bill, so 50.00 went on the budget. Settled, the spending wasn't for it: all 150.00 did, and
+/// the row still plans both.
 #[tokio::test]
 async fn a_settled_bill_takes_no_share_of_the_rollover() {
     let world = world().await;
@@ -88,7 +88,8 @@ async fn a_settled_bill_takes_no_share_of_the_rollover() {
         .item(&monthly("Kit", "outflow", 10_000, food, "2026-01-01"))
         .await;
     world.item(&budget("Groceries", 30_000, food)).await;
-    world.posted(checking, "2026-11-05", -15_000, food).await;
+    world.posted(checking, "2026-11-05", -10_000, food).await;
+    world.posted(checking, "2026-11-06", -5_000, food).await;
     let before = world.report("from=2026-11&months=1").await;
     assert_eq!(before["rollovers"][0]["spent"], usd(5_000));
 
