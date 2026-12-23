@@ -264,7 +264,10 @@ fn passkeys_card(passkeys: &[PasskeyRecord], admin: bool, csrf: &str) -> Markup 
                 "Name for the new passkey"
                 input #passkey-label .input type="text" maxlength="64" value="passkey";
             }
-            button #add-passkey .btn type="button" data-csrf=(csrf) { "Add a passkey" }
+            // The script may put a second button beside this one.
+            div.item-actions {
+                button #add-passkey .btn type="button" data-csrf=(csrf) { "Add a passkey" }
+            }
             p.fine { "Adding or removing one first asks for a passkey you already have." }
         }
     }
