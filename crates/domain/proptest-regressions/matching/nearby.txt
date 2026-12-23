@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3a0f0187bf075487891ff5842216eb6e2472e03d78569830094fdce87ed66131 # shrinks to (all, order) = ([Drawn { day: 1, amount: -1000, keys: ["HARBOR TABLE", "HARBOR TABLE"], by_key: true, accepted: true }, Drawn { day: 1, amount: -1000, keys: ["HARBOR TABLE", "METRO FARE"], by_key: true, accepted: true }], [0, 1]), wanted = Drawn { day: 1, amount: -1050, keys: ["HARBOR TABLE", ""], by_key: false, accepted: false }, most = 2
