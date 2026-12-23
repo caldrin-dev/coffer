@@ -319,11 +319,23 @@ async fn a_bind_refused_after_an_unbind_leaves_it_unbound() {
     let set = bound_wrong().await;
     let world = &set.world;
     let euros = world.account("Euro account", "EUR").await;
+    let other = balance_of("acct-2", "USD", world.day(1), "20.00");
+    world.sync_once(vec![other]).await;
+    let other = world.provider_account("acct-2").await.id;
+    let body = json!({"account": set.right});
+    let (status, _) = set.post(&bind_of(other), body).await;
+    assert_eq!(status, StatusCode::OK);
     set.unbind().await;
 
     let conflict = StatusCode::CONFLICT;
     let (missing, unknown) = (StatusCode::NOT_FOUND, AccountId::new());
     for (case, account, status, code) in [
+        (
+            "fed by the connection's other one",
+            set.right,
+            conflict,
+            "conflict",
+        ),
         ("another currency", euros, conflict, "currency_mismatch"),
         ("an unknown account", unknown, missing, "not_found"),
     ] {

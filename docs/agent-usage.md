@@ -947,6 +947,9 @@ decides, since it rewrites the history of both accounts. It needs `write` and `e
    member about the last two when they aren't 0. A transaction whose transfer is linked with one in
    the right account can't move there: the bind is a 409 until a member unlinks them.
 
+Two accounts bound the wrong way round are both unbound first, then both bound: while one still feeds an
+account, binding the connection's other one there is a 409.
+
 Until the bind, the account lacks what left it, and reports and forecasts change with it. Don't
 remove the connection in between: its records could then never be bound.
 
