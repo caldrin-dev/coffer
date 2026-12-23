@@ -16,7 +16,9 @@ use coffer_domain::audit::AuditActor;
 use coffer_domain::identity::{DisplayName, Role, Scope, TokenName, Username};
 use coffer_domain::ids::MemberId;
 use coffer_domain::time::Clock as _;
-use coffer_domain::transactions::{MISSING_DESCRIPTION, ReviewStatus, TransactionOrigin};
+use coffer_domain::transactions::{
+    MISSING_DESCRIPTION, ReviewStatus, TransactionFlag, TransactionOrigin,
+};
 use coffer_server::http::router;
 use coffer_server::ledger::transactions::{NewManualTransactionInput, Patch, TransactionPatch};
 use coffer_server::sync::apply::{ApplyReport, Coverage, apply_held};
@@ -142,7 +144,7 @@ async fn user_state_survives_reimport() {
 }
 
 #[tokio::test]
-async fn manual_transactions_never_matched() {
+async fn a_manual_transaction_is_asked_about_never_joined() {
     let world = world().await;
     let checking = account(&world).await;
     let manual = world
