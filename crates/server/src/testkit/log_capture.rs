@@ -11,6 +11,8 @@ use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Subscriber};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
 
+use super::statement_hold::Holds;
+
 /// A signal that fires once code under test, on any thread, logs the event
 /// `message` whose field `field` displays as `value`. Await it to know that
 /// the code has reached that point, instead of sleeping. Matching a field
@@ -46,8 +48,9 @@ pub fn event_signal(
 }
 
 /// Installs, once per process, the global subscriber that captures every
-/// log event (read with [`captured_log_text`]) and fires
-/// [`event_signal`]s. Every [`TestServer`](super::TestServer) constructor
+/// log event (read with [`captured_log_text`]), fires
+/// [`event_signal`]s and applies statement holds
+/// ([`hold_after_statements`](super::hold_after_statements)). Every [`TestServer`](super::TestServer) constructor
 /// calls it.
 ///
 /// # Panics
@@ -56,7 +59,8 @@ pub fn event_signal(
 pub fn capture_logs() {
     static INSTALLED: OnceLock<()> = OnceLock::new();
     INSTALLED.get_or_init(|| {
-        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(Signals))
+        let subscriber = tracing_subscriber::registry().with(Signals).with(Holds);
+        tracing::subscriber::set_global_default(subscriber)
             .expect("no other global subscriber in a test process");
     });
 }
