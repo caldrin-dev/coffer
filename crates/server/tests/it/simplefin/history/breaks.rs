@@ -570,7 +570,7 @@ async fn live_through(seeds: impl IntoIterator<Item = u64>, error: &'static str)
             let id = format!("{shop}-false");
             let known = tx.find_source(home.connection, &id).await.unwrap();
             let told = account == CARD && is_named(second, &named, &lived_in);
-            assert!(known.is_some() || told, "{account}, seed {seed}");
+            assert!(known.is_some() || told, "lost in silence, seed {seed}");
         }
     }
 }
