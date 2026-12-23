@@ -1,19 +1,14 @@
-//! What paid each bill of a month, as the forecast matches it. The month's buckets and plan
-//! versus actual read it from here, so neither can disagree with the forecast about a payment.
-
-use std::collections::BTreeMap;
+//! What paid each bill of a month, as the forecast or a closed month's record matches it.
 
 use jiff::civil::Date;
 
-use super::claims::{Claims, budget_runs};
-use super::reduction::{ItemAdjustment, PoolKey, reduce};
+use super::reduction::{ItemAdjustment, reduce};
 use super::settled::settlement_of;
 use super::{
     CategorySpent, ForecastError, ForecastInput, ItemInput, LineSource, PaidBy, SpentTransaction,
-    money, months_after,
+    months_after,
 };
 use crate::fx::RateBook;
-use crate::ids::CategoryId;
 use crate::money::Money;
 use crate::plan::{CalendarMonth, EmergencyFunds, PlanDirection, PlanSpending, SettlementKind};
 
@@ -29,18 +24,10 @@ pub struct PaidOccurrence {
     pub settled: Option<SettlementKind>,
 }
 
-/// What bills and one-offs take from a month's spending in one category, which is then no
-/// budget's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TakenByBills {
-    pub month: CalendarMonth,
-    pub category: CategoryId,
-    pub amount: Money,
-}
-
 impl ForecastInput {
     /// Only what matching payments to bills reads, at `as_of`. It has no account, so it is for
-    /// [`bills_paid_in`] and [`taken_by_bills`], and never for a forecast.
+    /// [`bills_paid_in`] and [`MonthsInput::this_month`](super::MonthsInput::this_month), and never
+    /// for a forecast.
     #[must_use]
     pub fn to_match_bills(
         as_of: Date,
@@ -76,8 +63,7 @@ impl ForecastInput {
 }
 
 /// Each occurrence in `month` of a stored bill or one-off in `input`, and what paid it, as the
-/// forecast at `input.as_of` (the month's last day, or today) matches them. By date, and in the
-/// items' order on the same day.
+/// forecast at `input.as_of` matches them. By date, and in the items' order on the same day.
 ///
 /// # Errors
 /// Returns [`ForecastError::OutOfRange`] when a total does not fit in `i64`.
@@ -96,51 +82,6 @@ pub fn bills_paid_in(
         .collect();
     bills.sort_by_key(|bill| bill.on);
     Ok(bills)
-}
-
-/// What the stored bills and one-offs take from each month's spending before a budget has any of
-/// it, one of `months` per calendar month, oldest first. Each is an input at the month's last day,
-/// or today, whose `category_spent` holds the whole month's spending, and it takes what the
-/// forecast at that `as_of` takes: what paid a bill, what an unclear payment holds beyond its
-/// bill, and what a bill settled as paid claims, with the same floor.
-///
-/// A payment comes out of the month it was posted in, and it is posted in one, so no two months
-/// take it. A settled bill nothing fits can claim from the month before its own, its own and the
-/// one after, so here, unlike in one forecast, a month claims only what the months before it in
-/// `months` didn't, and only while a budget runs in the category. When its payment is found after
-/// that, what it claimed is given back: in the payment's month, or, with no budget running then,
-/// in the months that lost it. And it claims no more than there is, where the forecast's budgets
-/// just find nothing left.
-///
-/// # Errors
-/// Returns [`ForecastError::OutOfRange`] when a total does not fit in `i64`.
-pub fn taken_by_bills(
-    months: impl IntoIterator<Item = ForecastInput>,
-) -> Result<Vec<TakenByBills>, ForecastError> {
-    let mut claims = Claims::default();
-    let mut taken: BTreeMap<(CalendarMonth, PoolKey), i128> = BTreeMap::new();
-    for input in months {
-        let in_month = CalendarMonth::of(input.as_of).map_err(|_| ForecastError::OutOfRange)?;
-        let left = claims.left_in(&input, in_month, |key| budget_runs(&input, in_month, key))?;
-        for (&key, &spent) in &left.spent {
-            let on_budgets = left.on_budgets.get(&key).copied().unwrap_or_default();
-            *taken.entry((in_month, key)).or_default() += spent - on_budgets;
-        }
-        for (month, key, back) in left.given_back {
-            *taken.entry((month, key)).or_default() -= back;
-        }
-    }
-    taken
-        .into_iter()
-        .filter(|&(_, minor)| minor != 0)
-        .map(|((month, (category, currency)), minor)| {
-            Ok(TakenByBills {
-                month,
-                category,
-                amount: money(minor, currency)?,
-            })
-        })
-        .collect()
 }
 
 /// A stored outflow that isn't a budget. A goal has no occurrences, so it lists none.

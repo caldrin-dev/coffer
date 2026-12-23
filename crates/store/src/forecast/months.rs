@@ -1,19 +1,13 @@
-//! What a month's buckets read (money redesign §10): the forecast's data, and for a budget that
-//! repeats less often than monthly, what was spent in each month since its period began, all in one
-//! read transaction.
+//! What a month's buckets read (money redesign §10): the forecast's data, and for the record of
+//! closed months (spec §8.9 R9c) every transaction of the days it covers, all in one read
+//! transaction.
 
-use super::{
-    CategorySpentRow, ForecastData, SpentTransactionRow, category_spent_from_row, read_forecast,
-    transaction_spending,
-};
-use crate::convert::parsed;
+use super::{ForecastData, SpentTransactionRow, read_forecast, spent_transaction_from_row};
 use crate::spending_sql::{adds_to_category, left_out_of_category, splits_hold};
 use crate::transfer_links::{
     after_moved, both_counted, counted_cash, link_amount, link_legs, link_stands, moved_minor,
 };
 use crate::{Store, StoreError};
-use coffer_domain::forecast::payments_read_from;
-use coffer_domain::plan::CalendarMonth;
 use jiff::civil::Date;
 use sqlx::SqliteConnection;
 
@@ -21,65 +15,61 @@ use sqlx::SqliteConnection;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BucketsData {
     pub forecast: ForecastData,
-    /// `None` when no earlier month was asked for.
-    pub since: Option<MonthsSpending>,
-}
-
-/// What was spent from the first month asked for on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MonthsSpending {
-    /// Each category's spending in each month through `as_of`, ordered by month, by the rules of
-    /// [`ForecastData::category_spent`] but negative when refunds exceed what was spent. All of it
-    /// is as far as `as_of`'s balances show it, whatever balance each month had.
-    pub category_spent: Vec<(CalendarMonth, CategorySpentRow)>,
-    /// As [`ForecastData::spent_transactions`], from what can have paid the first month's bills.
+    /// What today's forecast reads, where the record needs today's month and `forecast` is of
+    /// another day.
+    pub today: Option<ForecastData>,
+    /// As [`ForecastData::spent_transactions`], over the days asked for, each as far as its
+    /// account's latest balance by today shows it. Empty when none was asked for.
     pub spent_transactions: Vec<SpentTransactionRow>,
 }
 
-/// [`CATEGORY_SPENT`](super::CATEGORY_SPENT) by month, and not floored: a refund lowers what the
-/// months before it spent.
-const CATEGORY_SPENT_BY_MONTH: &str = concat!(
-    "SELECT substr(t.posted_on, 1, 7) AS month, s.category_id AS category, \
-     t.currency AS currency, -SUM(",
+/// What a month's buckets read besides the forecast of its day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MonthsToRead {
+    /// The first and last day whose transactions are read.
+    pub days: (Date, Date),
+    /// Whether today's forecast is read too.
+    pub with_today: bool,
+}
+
+/// [`SPENT_TRANSACTIONS`](super::SPENT_TRANSACTIONS) through the bound day `?3`, whatever the day
+/// `?1` its balances are read at: one cut for every month, so that none counts what another
+/// leaves out.
+const SPENT_TRANSACTIONS_SHOWN_LATER: &str = concat!(
+    "SELECT t.id AS id, s.category_id AS category, t.currency AS currency, \
+     t.posted_on AS posted_on, t.flag_possible_duplicate AS possible_duplicate, -SUM(",
     after_moved!("s.minor_units", both_counted),
     ") AS spent_minor \
      FROM transaction_splits s JOIN categories c ON c.id = s.category_id, ",
     shown_this_month!(),
-    " AND s.transaction_id = t.id AND s.goal_id IS NULL AND c.kind = 'expense' \
-     AND NOT ",
+    " AND t.posted_on <= ?3 AND s.transaction_id = t.id AND s.goal_id IS NULL \
+     AND c.kind = 'expense' AND NOT ",
     left_out_of_category!(),
-    " GROUP BY month, s.category_id, t.currency ORDER BY month, s.category_id, t.currency"
+    " GROUP BY t.id, s.category_id, t.currency HAVING spent_minor <> 0 \
+     ORDER BY t.posted_on, t.id, s.category_id"
 );
 
-/// The spending of each month from `first` through the day `as_of`.
-async fn months_spending(
+async fn spent_transactions(
     conn: &mut SqliteConnection,
-    first: CalendarMonth,
-    as_of: Date,
-    payments_through: Date,
-) -> Result<MonthsSpending, StoreError> {
-    let category_spent = sqlx::query(CATEGORY_SPENT_BY_MONTH)
-        .bind(as_of.to_string())
-        .bind(first.first_day().to_string())
-        .fetch_all(&mut *conn)
+    (from, through): (Date, Date),
+    today: Date,
+) -> Result<Vec<SpentTransactionRow>, StoreError> {
+    sqlx::query(SPENT_TRANSACTIONS_SHOWN_LATER)
+        .bind(today.to_string())
+        .bind(from.to_string())
+        .bind(through.to_string())
+        .fetch_all(conn)
         .await
         .map_err(StoreError::from_sqlx)?
         .iter()
-        .map(|row| Ok((parsed(row, "month")?, category_spent_from_row(row)?)))
-        .collect::<Result<_, StoreError>>()?;
-    let read_from = payments_read_from(first.first_day()).to_string();
-    let spent_transactions =
-        transaction_spending(conn, &read_from, &payments_through.to_string()).await?;
-    Ok(MonthsSpending {
-        category_spent,
-        spent_transactions,
-    })
+        .map(spent_transaction_from_row)
+        .collect()
 }
 
 impl Store {
     /// Everything the buckets of `as_of`'s month read, seen at one moment: what
-    /// [`Store::forecast_data`] reads, then the spending of every month from the one `first_month`
-    /// answers, which it works out from that. `None` reads no more.
+    /// [`Store::forecast_data`] reads, then what `months` answers it needs of other months, which
+    /// it works out from that. `None` reads no more.
     ///
     /// # Errors
     ///
@@ -88,17 +78,24 @@ impl Store {
     pub async fn buckets_data(
         &self,
         as_of: Date,
-        payments_through: Date,
-        first_month: impl FnOnce(&ForecastData) -> Option<CalendarMonth> + Send,
+        today: Date,
+        months: impl FnOnce(&ForecastData) -> Option<MonthsToRead> + Send,
     ) -> Result<BucketsData, StoreError> {
         // One read transaction: a sync committing midway can't make the parts disagree.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let forecast = read_forecast(&mut tx, as_of, payments_through).await?;
-        let since = match first_month(&forecast) {
-            Some(first) => Some(months_spending(&mut tx, first, as_of, payments_through).await?),
-            None => None,
+        let forecast = read_forecast(&mut tx, as_of, as_of).await?;
+        let mut data = BucketsData {
+            forecast,
+            today: None,
+            spent_transactions: Vec::new(),
         };
+        if let Some(months) = months(&data.forecast) {
+            data.spent_transactions = spent_transactions(&mut tx, months.days, today).await?;
+            if months.with_today && as_of != today {
+                data.today = Some(read_forecast(&mut tx, today, today).await?);
+            }
+        }
         tx.commit().await.map_err(StoreError::from_sqlx)?;
-        Ok(BucketsData { forecast, since })
+        Ok(data)
     }
 }

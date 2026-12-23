@@ -132,30 +132,20 @@ fn bills_paid(
         .map(spent_transaction)
         .collect();
     let settled = settled_months(&data.settlements);
-    let not_settled = BTreeMap::new();
-
-    let up_to_today = iter::successors(Some(from), |month| Some(month.next()))
+    let this_month = CalendarMonth::of(today).map_err(|_| ForecastError::OutOfRange)?;
+    let Some(through) = iter::successors(Some(from), |month| Some(month.next()))
         .take(usize::from(months))
-        .take_while(|month| month.first_day() <= today);
-    let taken = taken_by_bills(up_to_today.map(|month| {
-        let as_of = month.first_day().last_of_month().min(today);
-        let read_from = payments_read_from(as_of);
-        let items = active
-            .iter()
-            .flat_map(|item| {
-                let settled = settled.get(&item.id).unwrap_or(&not_settled);
-                stored_items(item, as_of, &BTreeMap::new(), &BTreeSet::new(), settled)
-            })
-            .collect();
-        let readable = payments
-            .iter()
-            .filter(|row| row.posted_on >= read_from)
-            .copied()
-            .collect();
+        .take_while(|month| *month <= this_month)
+        .last()
+    else {
+        return Ok(Vec::new());
+    };
+    // Today's month is as the forecast at today matches it, over all of the month's spending.
+    let forecast = (through.next() >= this_month).then(|| {
         let spent = data
             .actuals
             .iter()
-            .filter(|row| row.month == month && row.kind == CategoryKind::Expense)
+            .filter(|row| row.month == this_month && row.kind == CategoryKind::Expense)
             .filter(|row| bill_categories.contains(&row.category))
             .map(|row| CategorySpent {
                 category: row.category,
@@ -163,9 +153,32 @@ fn bills_paid(
                 spent_minor: row.net_minor.saturating_neg(),
             })
             .collect();
-        ForecastInput::to_match_bills(as_of, items, spent, readable, data.earliest_transaction)
-    }))?;
-    Ok(taken
+        let read_from = payments_read_from(today);
+        ForecastInput::to_match_bills(
+            today,
+            items_at(&active, today, &settled),
+            spent,
+            payments
+                .iter()
+                .filter(|row| row.posted_on >= read_from)
+                .copied()
+                .collect(),
+            data.earliest_transaction,
+        )
+    });
+    let record = record_months(MonthsInput {
+        today,
+        from,
+        through,
+        items: items_over(&active, months_read(from, through, today), &settled),
+        spent_transactions: payments,
+        // The months are reported as one, so a payment refunded in any of them paid nothing, as
+        // `actual` nets the two (R6).
+        refunds: RefundsUndo::AnyMonthThrough(through.first_day().last_of_month()),
+        this_month: forecast,
+    })?;
+    Ok(record
+        .taken_by_bills()?
         .into_iter()
         .map(|taken| MonthPaid {
             month: taken.month,

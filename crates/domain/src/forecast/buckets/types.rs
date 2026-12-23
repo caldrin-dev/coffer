@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::pace::Pace;
 use super::period::BucketPeriod;
-use crate::forecast::{Blocker, Caution, ForecastInput, ForecastStatus, FreeMoney};
+use crate::forecast::{Blocker, Caution, ForecastInput, ForecastStatus, FreeMoney, MonthsRecord};
 use crate::ids::{CategoryId, PlannedItemId};
 use crate::money::{Currency, Money};
 use crate::plan::{CalendarMonth, PlanTier};
@@ -14,25 +14,16 @@ use crate::plan::{CalendarMonth, PlanTier};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BucketsInput {
     /// The forecast's input at the household's today for this month, and at the month's last day
-    /// for a past one. `spent_transactions` run past that day, through the month after, so that a
-    /// late payment pays its bill; everything else stops at `as_of`.
+    /// for a past one, whose spending and payments are read from `months` instead.
     pub forecast: ForecastInput,
     /// The month `forecast.as_of` falls in.
     pub month: CalendarMonth,
-    /// What [`long_budgets_spent`](super::long_budgets_spent) says of `forecast.items` and
-    /// `month`: one per budget that [`long_budgets`](super::long_budgets) lists.
-    pub long_period_spent: Vec<PeriodSpent>,
+    /// The record of every month from the first day any period
+    /// [`long_budgets`](super::long_budgets) lists for `month` starts, or from `month` without
+    /// any, through `month`. Not needed for this month without any.
+    pub months: Option<MonthsRecord>,
     /// Free money at the same day, from the same input. Only read for this month.
     pub free_money: Option<FreeMoney>,
-}
-
-/// What a budget that repeats less often than monthly spent over its period, through `as_of`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PeriodSpent {
-    pub item: PlannedItemId,
-    /// Its share of what its category spent each month past the bills and the budgets repeating
-    /// monthly or more often. Never below 0.
-    pub spent_minor: i64,
 }
 
 /// For one month, what every bill, budget and goal planned, spent and has left.

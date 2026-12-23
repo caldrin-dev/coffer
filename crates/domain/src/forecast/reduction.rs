@@ -31,13 +31,15 @@ use super::bill_matching::{
     BILL_EARLY_PAYMENT_DAYS, Bill, Matching, Seen, bills_looked_at_from, match_bills,
 };
 use super::money;
+use super::months::MonthsRecord;
 use super::settled::settlement_of;
 use super::types::{
     Caution, ForecastError, ForecastInput, ItemInput, LineSource, OccurrencePayment, PaidBy,
+    SpentTransaction,
 };
 use crate::ids::CategoryId;
 use crate::money::Currency;
-use crate::plan::{PlanDirection, PlanSchedule, PlanSpending, SettlementKind};
+use crate::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending, SettlementKind};
 
 pub(super) type PoolKey = (CategoryId, Currency);
 
@@ -148,15 +150,35 @@ pub(super) fn reduce(
     end_exclusive: Date,
     spent_through: Date,
 ) -> Result<Reduction, ForecastError> {
+    reduce_with(input, end_exclusive, spent_through, None)
+}
+
+/// [`reduce`], or for a closed month, whose last day is `as_of`, what the record `closed` says of
+/// its spending and of what paid its bills and those of the month before.
+pub(super) fn reduce_with(
+    input: &ForecastInput,
+    end_exclusive: Date,
+    spent_through: Date,
+    closed: Option<&MonthsRecord>,
+) -> Result<Reduction, ForecastError> {
     let month_start = input.as_of.first_of_month();
+    let in_month = CalendarMonth::of(month_start).map_err(|_| ForecastError::OutOfRange)?;
     let reducible_until = month_start
         .checked_add(Span::new().months(1))
         .map_or(end_exclusive, |next_month| next_month.min(end_exclusive));
 
-    let mut spent: BTreeMap<PoolKey, i128> = BTreeMap::new();
-    for row in &input.category_spent {
-        *spent.entry((row.category, row.currency)).or_default() += i128::from(row.spent_minor);
-    }
+    let rows = closed.map_or(&input.spent_transactions, |record| &record.rows);
+    let spent = closed.map_or_else(
+        || {
+            let mut spent: BTreeMap<PoolKey, i128> = BTreeMap::new();
+            for row in &input.category_spent {
+                *spent.entry((row.category, row.currency)).or_default() +=
+                    i128::from(row.spent_minor);
+            }
+            spent
+        },
+        |record| record.spent_in(in_month),
+    );
 
     let looked_at_from = bills_looked_at_from(input.as_of);
     let through_as_of = input.as_of.tomorrow().unwrap_or(Date::MAX);
@@ -206,15 +228,23 @@ pub(super) fn reduce(
     }
     bills.sort_by_key(|bill| (bill.on, bill.index));
 
-    let matching = match_bills(&bills, input);
+    let matching = closed.map_or_else(
+        || match_bills(&bills, input),
+        |record| record.matching(&bills, &input.items, input.as_of),
+    );
     let mut by_item = vec![ItemAdjustment::default(); input.items.len()];
     let mut outcome = Outcome::default();
+    let read = Read {
+        as_of: input.as_of,
+        closed: closed.is_some(),
+        rows,
+    };
     for (bill, seen) in bills.iter().zip(&matching.seen) {
         if bill.settled.is_none()
             && let (Some(item), Some(adjustment)) =
                 (input.items.get(bill.index), by_item.get_mut(bill.index))
         {
-            record(input, bill, *seen, item, adjustment, &mut outcome)?;
+            record(&read, bill, *seen, item, adjustment, &mut outcome)?;
         }
     }
 
@@ -224,7 +254,10 @@ pub(super) fn reduce(
         input,
     };
     let unclaimed = month.after_payments(&matching);
-    let (left_to_budgets, assumed) = pools_settled(&month, &bills, &matching, &month_budgets);
+    let (left_to_budgets, assumed) = closed.map_or_else(
+        || pools_settled(&month, &bills, &matching, &month_budgets),
+        |record| record.left_in(in_month),
+    );
 
     let Outcome {
         not_seen,
@@ -233,7 +266,7 @@ pub(super) fn reduce(
         missing_history,
         mut spending_sensitive_currencies,
     } = outcome;
-    bill_cautions.extend(refund_cautions(input, &bills, &matching)?);
+    bill_cautions.extend(refund_cautions(rows, &bills, &matching)?);
     for (currency, (occurrences, amount)) in missing_history {
         bill_cautions.push(Caution::BillHistoryMissing {
             starts_on: input.earliest_transaction,
@@ -376,7 +409,7 @@ fn pools_settled(
 
 /// What to say of refunds that undid no charge, beside a bill paid in their category.
 fn refund_cautions(
-    input: &ForecastInput,
+    rows: &[SpentTransaction],
     bills: &[Bill],
     matching: &Matching,
 ) -> Result<Vec<Caution>, ForecastError> {
@@ -389,7 +422,7 @@ fn refund_cautions(
     matching
         .uncounted_refunds
         .iter()
-        .filter_map(|&at| input.spent_transactions.get(at))
+        .filter_map(|&at| rows.get(at))
         .filter(|row| paid_keys.contains(&(row.category, row.currency)))
         .map(|row| {
             Ok(Caution::RefundBesidePaidBill {
@@ -399,6 +432,15 @@ fn refund_cautions(
             })
         })
         .collect()
+}
+
+/// What the bills are read at.
+struct Read<'a> {
+    as_of: Date,
+    /// Whether `as_of` is the last day of a month that is over.
+    closed: bool,
+    /// The transactions a [`Seen`] holds positions in.
+    rows: &'a [SpentTransaction],
 }
 
 /// What the occurrences add up to, across items.
@@ -414,21 +456,22 @@ struct Outcome {
 
 /// Enters what the transactions say of one unsettled occurrence. One dated `as_of` or later owes
 /// nothing yet: paid, it is listed for what paid it and needs nothing; if not, it counts in full,
-/// from the window, and only today's is listed.
+/// from the window, and only today's is listed. Every day of a closed month has passed.
 fn record(
-    input: &ForecastInput,
+    read: &Read<'_>,
     bill: &Bill,
     seen: Seen,
     item: &ItemInput,
     adjustment: &mut ItemAdjustment,
     outcome: &mut Outcome,
 ) -> Result<(), ForecastError> {
+    let as_of = read.as_of;
     let currency = bill.key.1;
     let paid = matches!(seen, Seen::Paid(..));
-    if bill.on > input.as_of && !paid {
+    if bill.on > as_of && !paid {
         return Ok(());
     }
-    let row_at = |at: usize| input.spent_transactions.get(at);
+    let row_at = |at: usize| read.rows.get(at);
     let paid_by = if let Seen::Paid(at, spent) = seen {
         row_at(at).map(|row| {
             Ok(PaidBy {
@@ -455,7 +498,7 @@ fn record(
         *total += bill.amount;
         return Ok(());
     }
-    let due = bill.on < input.as_of;
+    let due = bill.on < as_of || (read.closed && bill.on == as_of);
     if paid && !due {
         adjustment.paid_ahead.push(bill.on);
     }
@@ -465,7 +508,7 @@ fn record(
 
     adjustment.unpaid += bill.amount;
     outcome.spending_sensitive_currencies.insert(currency);
-    if bill.on < input.as_of.first_of_month() {
+    if bill.on < as_of.first_of_month() {
         outcome.last_month_unpaid_currencies.insert(currency);
         outcome.bill_cautions.push(Caution::BillUnpaidLastMonth {
             item: item.source,

@@ -14,6 +14,7 @@ use crate::ids::{CategoryId, PlannedItemId};
 use crate::money::Money;
 use crate::plan::{CalendarMonth, IntervalUnit, PlanSchedule};
 
+const SHORTEST_MONTH_DAYS: u16 = 28;
 const LONGEST_MONTH_DAYS: u16 = 31;
 const DAYS_PER_WEEK: u16 = 7;
 
@@ -41,9 +42,8 @@ pub struct LongBudget {
 }
 
 /// The stored budgets of `items` that repeat less often than monthly and whose period holds
-/// `month`: each needs a [`PeriodSpent`](super::PeriodSpent), which
-/// [`long_budgets_spent`](super::long_budgets_spent) works out from the months since the first of
-/// their periods starts.
+/// `month`. What they spent is read from the record of every month since the first of their periods
+/// starts, [`BucketsInput::months`](super::BucketsInput::months).
 ///
 /// # Errors
 /// [`ForecastError::OutOfRange`] when a period runs past the calendar's end.
@@ -83,6 +83,20 @@ pub(super) fn is_long_budget(item: &ItemInput) -> bool {
         IntervalUnit::Years => true,
     };
     longer && is_stored_budget(item)
+}
+
+/// Whether `item` is a stored budget of 29 to 31 days whose occurrences pass over `month` while it
+/// runs, as one of 31 January and 3 March passes over February. It plans nothing in it, and what
+/// is spent there is still its category's.
+pub(super) fn skips_a_month(item: &ItemInput, month: CalendarMonth) -> bool {
+    is_stored_budget(item)
+        && !is_long_budget(item)
+        && item.in_force.contains_month(month)
+        && item.schedule.runs_in(month)
+        && matches!(item.schedule, PlanSchedule::Recurring { every, unit: IntervalUnit::Days, end_on, .. }
+            if every >= SHORTEST_MONTH_DAYS
+                && end_on.is_none_or(|end| end >= month.first_day().last_of_month()))
+        && item.occurrences_in(month).is_empty()
 }
 
 /// The period of `item`, a budget [`is_long_budget`] is true of, that holds `month`, and the

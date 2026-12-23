@@ -10,8 +10,8 @@
 //!
 //! No purchase counts on two budgets: `shares.rs` says which one each counts on.
 //!
-//! A past month is read on its last day. A payment posted later may pay one of its bills, and
-//! changes nothing else in it.
+//! A past month's spending and payments are read from the record of closed months
+//! ([`months`](super::months)), the same for every answer about it.
 
 use std::collections::BTreeMap;
 
@@ -19,16 +19,17 @@ use jiff::civil::Date;
 
 use super::bills_paid::occurrences_paid;
 use super::free_money::{self, set_aside};
-use super::reduction::{ItemAdjustment, is_stored_budget, reduce};
+use super::reduction::{ItemAdjustment, is_stored_budget, reduce_with};
 use super::{
     Blocker, Caution, ForecastError, ForecastInput, ForecastStatus, FreeMoney, ItemInput,
-    LineSource, compute_forecast, count, money, months_after,
+    LineSource, MonthsRecord, count, forecast_with, money, months_after,
 };
 use crate::ids::PlannedItemId;
 use crate::money::{Currency, Money};
 use crate::plan::{
     CalendarMonth, PlanDirection, PlanSchedule, PlanTier, SettlementKind, goal_remaining,
 };
+use period::skips_a_month;
 
 mod pace;
 mod period;
@@ -37,10 +38,8 @@ mod types;
 
 pub use pace::Pace;
 pub use period::{BucketPeriod, LongBudget, long_budgets};
-pub use shares::long_budgets_spent;
 pub use types::{
     Bucket, BucketKind, BucketTotals, Buckets, BucketsInput, EmergencyFundBucket, GoalBucket,
-    PeriodSpent,
 };
 
 /// Running amounts, in minor units.
@@ -81,9 +80,18 @@ pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
     let current = CalendarMonth::of(forecast.today) == Ok(month);
     let free_money = input.free_money.as_ref().filter(|_| current);
 
-    let reduction = reduce(forecast, months_after(as_of, 1), as_of)?;
+    // `None` for this month, which the forecast answers for.
+    let closed = if current {
+        None
+    } else {
+        let record = input.months.as_ref();
+        let holds = record.filter(|record| record.covers(month, month));
+        Some(holds.ok_or(ForecastError::IncompleteInput)?)
+    };
+    let reduction = reduce_with(forecast, months_after(as_of, 1), as_of, closed)?;
     let long = long_budgets(&forecast.items, month)?;
     let shares = shares::monthly_shares(&forecast.items, month, reduction.left_to_budgets, &long);
+    let long_spent = shares::long_budgets_spent(&long, month, input.months.as_ref())?;
     let mut buckets = Vec::new();
     let mut goals = Vec::new();
     for (index, (item, adjustment)) in forecast.items.iter().zip(&reduction.by_item).enumerate() {
@@ -102,7 +110,8 @@ pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
             goals.push(goal_bucket(id, item, start_on, due_on, completed, as_of));
         } else {
             let used = if let Some(one) = long.iter().find(|one| one.item == id) {
-                Used::OverPeriod(one.period, spent_over_period(id, input)?)
+                let spent = long_spent.get(&id).copied();
+                Used::OverPeriod(one.period, spent.ok_or(ForecastError::IncompleteInput)?)
             } else if is_stored_budget(item) {
                 Used::ThisMonth(shares.get(&index).copied().unwrap_or_default())
             } else {
@@ -156,7 +165,8 @@ fn bucket(
     let currency = item.amount.currency;
     let each = i128::from(item.amount.minor_units);
     let occurrences = count(&item.occurrences_in(input.month))?;
-    if occurrences == 0 && !matches!(used, Used::OverPeriod(..)) {
+    let shown = matches!(used, Used::OverPeriod(..)) || skips_a_month(item, input.month);
+    if occurrences == 0 && !shown {
         return Ok(None);
     }
     let (amounts, period) = match used {
@@ -220,16 +230,6 @@ fn paid(item: &ItemInput, adjustment: &ItemAdjustment, month: CalendarMonth) -> 
         }
     }
     amounts
-}
-
-/// What the budget `id`, which has a period of its own, spent over it.
-fn spent_over_period(id: PlannedItemId, input: &BucketsInput) -> Result<i128, ForecastError> {
-    input
-        .long_period_spent
-        .iter()
-        .find(|row| row.item == id)
-        .map(|row| i128::from(row.spent_minor))
-        .ok_or(ForecastError::IncompleteInput)
 }
 
 fn goal_bucket(

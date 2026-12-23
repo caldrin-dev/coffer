@@ -4,24 +4,19 @@
 //! It sums every account, so it needs the forecast's access, decided before anything is read. It
 //! writes nothing.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::iter;
-
 use coffer_domain::forecast::{
-    Buckets, BucketsInput, CategorySpent, ForecastError, ForecastInput, ItemInput, LongBudget,
-    SpentTransaction, compute_buckets, compute_free_money, long_budgets, long_budgets_spent,
-    payments_read_from,
+    Buckets, BucketsInput, ForecastError, ForecastInput, MonthsInput, RefundsUndo, compute_buckets,
+    compute_free_money, long_budgets, months_read, record_months,
 };
 use coffer_domain::identity::Actor;
-use coffer_domain::ids::{CategoryId, PlannedItemId};
-use coffer_domain::plan::{CalendarMonth, ForecastSettings, SettlementKind, validate_as_of};
-use coffer_store::{BucketsData, ForecastData, MonthsSpending, PlannedItemRecord, StoreError};
+use coffer_domain::plan::{CalendarMonth, ForecastSettings, validate_as_of};
+use coffer_store::{BucketsData, ForecastData, MonthsToRead, StoreError};
 use jiff::Span;
 use jiff::civil::Date;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use super::forecast::{input, spent_transaction, stored_items};
+use super::forecast::{input, items_over, spent_transaction};
 use super::settlements::settled_months;
 use super::{Ledger, LedgerError, plan_items};
 
@@ -43,8 +38,15 @@ pub struct BucketsQuery {
     pub month: Option<CalendarMonth>,
 }
 
-/// Each planned item's settled months.
-type Settled = BTreeMap<PlannedItemId, BTreeMap<CalendarMonth, SettlementKind>>;
+/// The month asked for, and today.
+#[derive(Clone, Copy)]
+struct Asked {
+    today: Date,
+    this_month: CalendarMonth,
+    month: CalendarMonth,
+    /// Today, or a past month's last day.
+    as_of: Date,
+}
 
 impl Ledger {
     /// The buckets of `month`, by default the household's current one: at its today for that one,
@@ -74,19 +76,27 @@ impl Ledger {
         if month.first_day() < oldest {
             return Err(LedgerError::Invalid(TOO_OLD));
         }
-        let last_day_of = |month: CalendarMonth| month.first_day().last_of_month().min(today);
-        let as_of = last_day_of(month);
+        let asked = Asked {
+            today,
+            this_month,
+            month,
+            as_of: month.first_day().last_of_month().min(today),
+        };
         let data = self
             .store
-            .buckets_data(as_of, last_day_of(month.next()), |data| {
-                first_month_read(data, as_of, month)
+            .buckets_data(asked.as_of, today, |data| {
+                let from = first_month(data, asked)?;
+                Some(MonthsToRead {
+                    days: months_read(from, month, today),
+                    with_today: month.next() >= this_month,
+                })
             })
             .await
             .map_err(|err| match err {
                 StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
                 other => other.into(),
             })?;
-        answer(today, as_of, month, data).map_err(|err| match err {
+        answer(asked, data).map_err(|err| match err {
             ForecastError::OutOfRange => LedgerError::Invalid(TOO_LARGE),
             // `IncompleteInput`, a mistake in what is gathered here and never the caller's, and
             // whatever else `ForecastError`, which is non-exhaustive, comes to hold.
@@ -95,137 +105,72 @@ impl Ledger {
     }
 }
 
-/// The first month of the periods of the budgets that repeat less often than monthly; `None`
-/// without any. A period out of range reads no more here: the calculation refuses it.
-fn first_month_read(
-    data: &ForecastData,
-    as_of: Date,
-    month: CalendarMonth,
-) -> Option<CalendarMonth> {
-    let items = plan_on(as_of, &data.items, &settled_months(&data.settlements));
-    let first_day = long_budgets(&items, month)
-        .ok()?
+/// The first month the record needs: where the first period of a budget that repeats less often
+/// than monthly starts, or the past month asked for. `None` for this month without such a budget.
+/// A period out of range reads no more here: the calculation refuses it.
+fn first_month(data: &ForecastData, asked: Asked) -> Option<CalendarMonth> {
+    let days = (asked.month.first_day(), asked.as_of);
+    let items = items_over(&data.items, days, &settled_months(&data.settlements));
+    let long = long_budgets(&items, asked.month).ok()?;
+    let first = long
         .iter()
         .map(|budget| budget.period.from)
+        .chain((asked.month < asked.this_month).then(|| asked.month.first_day()))
         .min()?;
-    CalendarMonth::of(first_day).ok()
+    CalendarMonth::of(first).ok()
 }
 
-/// The stored items as a forecast from `as_of` reads them, without what goals spent.
-fn plan_on(as_of: Date, items: &[PlannedItemRecord], settled: &Settled) -> Vec<ItemInput> {
-    let not_settled = BTreeMap::new();
-    items
-        .iter()
-        .flat_map(|item| {
-            let settled = settled.get(&item.id).unwrap_or(&not_settled);
-            stored_items(item, as_of, &BTreeMap::new(), &BTreeSet::new(), settled)
-        })
-        .collect()
-}
-
-fn answer(
-    today: Date,
-    as_of: Date,
-    month: CalendarMonth,
-    data: BucketsData,
-) -> Result<Buckets, ForecastError> {
-    let BucketsData {
-        mut forecast,
-        since,
-    } = data;
-    let months = since.map(|since| Months::new(&forecast, since));
+/// `data` as a forecast from `as_of` reads it.
+fn read_at(today: Date, as_of: Date, mut data: ForecastData) -> ForecastInput {
     // As free money: its own window, and never income, whatever these say.
     let settings = ForecastSettings {
         include_income: false,
         default_horizon_months: 1,
-        stale_after_days: forecast.settings.stale_after_days,
+        stale_after_days: data.settings.stale_after_days,
     };
-    let funds = std::mem::take(&mut forecast.emergency_funds);
-    let forecast = input(today, as_of, settings, funds, forecast, Vec::new());
-    let long = long_budgets(&forecast.items, month)?;
-    let inputs = months
-        .into_iter()
-        .flat_map(|months| months.inputs(&long, month, as_of));
-    let long_period_spent = long_budgets_spent(&forecast.items, month, inputs)?;
+    let funds = std::mem::take(&mut data.emergency_funds);
+    input(today, as_of, settings, funds, data, Vec::new())
+}
+
+fn answer(asked: Asked, data: BucketsData) -> Result<Buckets, ForecastError> {
+    let Asked {
+        today,
+        month,
+        as_of,
+        ..
+    } = asked;
+    let from = first_month(&data.forecast, asked);
+    let items = data.forecast.items.clone();
+    let settled = settled_months(&data.forecast.settlements);
+    let forecast = read_at(today, as_of, data.forecast);
     let current = as_of == today;
+    let months = from
+        .map(|from| {
+            let this_month = if current {
+                Some(forecast.clone())
+            } else {
+                data.today.map(|data| read_at(today, today, data))
+            };
+            record_months(MonthsInput {
+                today,
+                from,
+                through: month,
+                items: items_over(&items, months_read(from, month, today), &settled),
+                spent_transactions: data
+                    .spent_transactions
+                    .iter()
+                    .map(spent_transaction)
+                    .collect(),
+                refunds: RefundsUndo::ItsMonth,
+                this_month,
+            })
+        })
+        .transpose()?;
     let free_money = current.then(|| compute_free_money(&forecast)).transpose()?;
     compute_buckets(&BucketsInput {
         forecast,
         month,
-        long_period_spent,
+        months,
         free_money,
     })
-}
-
-/// What the months since the first long period began are matched with, each as the forecast on its
-/// last day matches its bills. Only the categories of the budgets that repeat less often than
-/// monthly are kept: bills and budgets only share spending within a category.
-struct Months {
-    items: Vec<PlannedItemRecord>,
-    settled: Settled,
-    earliest_transaction: Option<Date>,
-    spending: MonthsSpending,
-}
-
-impl Months {
-    fn new(data: &ForecastData, spending: MonthsSpending) -> Self {
-        Self {
-            items: data.items.clone(),
-            settled: settled_months(&data.settlements),
-            earliest_transaction: data.earliest_transaction,
-            spending,
-        }
-    }
-
-    /// One input per month from the first that a period of `long` holds through `month`, whose
-    /// `as_of` is given.
-    fn inputs(
-        mut self,
-        long: &[LongBudget],
-        month: CalendarMonth,
-        as_of: Date,
-    ) -> impl Iterator<Item = ForecastInput> {
-        let categories: BTreeSet<CategoryId> = long.iter().map(|budget| budget.category).collect();
-        self.items.retain(|item| {
-            let mut versions = item.versions.rows().iter();
-            versions.any(|version| categories.contains(&version.values.category))
-        });
-        let mut spent: BTreeMap<CalendarMonth, Vec<CategorySpent>> = BTreeMap::new();
-        for (in_month, row) in self.spending.category_spent {
-            if categories.contains(&row.category) {
-                spent.entry(in_month).or_default().push(CategorySpent {
-                    category: row.category,
-                    currency: row.currency,
-                    spent_minor: row.spent_minor,
-                });
-            }
-        }
-        let payments: Vec<SpentTransaction> = self
-            .spending
-            .spent_transactions
-            .iter()
-            .filter(|row| categories.contains(&row.category))
-            .map(spent_transaction)
-            .collect();
-        let first = long.iter().map(|budget| budget.period.from).min();
-        iter::successors(first.and_then(|day| CalendarMonth::of(day).ok()), |one| {
-            Some(one.next())
-        })
-        .take_while(move |one| *one <= month)
-        .map(move |one| {
-            let as_of = one.first_day().last_of_month().min(as_of);
-            let read_from = payments_read_from(as_of);
-            ForecastInput::to_match_bills(
-                as_of,
-                plan_on(as_of, &self.items, &self.settled),
-                spent.remove(&one).unwrap_or_default(),
-                payments
-                    .iter()
-                    .filter(|row| row.posted_on >= read_from)
-                    .copied()
-                    .collect(),
-                self.earliest_transaction,
-            )
-        })
-    }
 }

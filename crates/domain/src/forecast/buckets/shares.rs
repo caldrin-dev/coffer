@@ -9,13 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
 
-use super::period::{LongBudget, is_long_budget, long_budgets};
-use super::types::PeriodSpent;
-use crate::forecast::claims::Claims;
+use super::period::{LongBudget, is_long_budget, long_budgets, skips_a_month};
+use crate::forecast::months::MonthsRecord;
 use crate::forecast::reduction::{
     Occurrence, PoolKey, is_stored_budget, occurrences, pool_key, spend_on_budgets,
 };
-use crate::forecast::{ForecastError, ForecastInput, ItemInput};
+use crate::forecast::{ForecastError, ItemInput};
 use crate::ids::PlannedItemId;
 use crate::plan::CalendarMonth;
 
@@ -31,17 +30,18 @@ pub(super) fn monthly_shares(
     long: &[LongBudget],
 ) -> BTreeMap<usize, i128> {
     let budgets = monthly_budgets(items, month);
-    let last_of: BTreeMap<PoolKey, usize> = budgets
-        .iter()
-        .map(|budget| budget.key)
-        .collect::<BTreeSet<PoolKey>>()
-        .into_iter()
-        .filter(|&key| long.iter().all(|one| key_of(one) != key))
-        .filter_map(|key| {
-            let of_key = budgets.iter().filter(|budget| budget.key == key);
-            Some((key, of_key.max_by_key(|budget| budget.on)?.index))
-        })
-        .collect();
+    let mut last_of: BTreeMap<PoolKey, usize> = BTreeMap::new();
+    // One that skips the month plans nothing in it, so it has what no other budget does.
+    for (index, item) in items.iter().enumerate() {
+        if let Some(key) = pool_key(item).filter(|_| skips_a_month(item, month)) {
+            last_of.insert(key, index);
+        }
+    }
+    let mut by_date: Vec<&Occurrence> = budgets.iter().collect();
+    by_date.sort_by_key(|budget| budget.on);
+    last_of.extend(by_date.into_iter().map(|budget| (budget.key, budget.index)));
+    last_of.retain(|&key, _| long.iter().all(|one| key_of(one) != key));
+
     let mut spent = spend_on_budgets(budgets, &mut pools);
     for (key, index) in last_of {
         let past = pools.get(&key).copied().unwrap_or_default().max(0);
@@ -50,76 +50,61 @@ pub(super) fn monthly_shares(
     spent
 }
 
-/// What each budget that [`long_budgets`] lists for `items` and `month` spent over its period, up
-/// to the last day of `months` read: every calendar month from the first day any of those periods
-/// starts through `month`, oldest first, one input each as
-/// [`taken_by_bills`](crate::forecast::taken_by_bills) reads them. Each holds the plan in force
-/// that month, since a purchase fills the budgets of its own month. `months` is not read when no
-/// budget is listed.
+/// What each budget in `asked`, those [`long_budgets`] lists for `month`, spent over its period
+/// through `month`, never below 0: its share of what its category spent each month past the bills
+/// and the budgets repeating monthly or more often. Each month fills the budgets it had then.
 ///
 /// # Errors
-/// [`ForecastError::IncompleteInput`] when a month is missing, out of order or, before `month`,
-/// not read on its last day; [`ForecastError::OutOfRange`] when a total doesn't fit in `i64`.
-pub fn long_budgets_spent(
-    items: &[ItemInput],
+/// [`ForecastError::IncompleteInput`] when `record` misses a month since the first of the periods
+/// starts; [`ForecastError::OutOfRange`] when a period is past the calendar's end.
+pub(super) fn long_budgets_spent(
+    asked: &[LongBudget],
     month: CalendarMonth,
-    months: impl IntoIterator<Item = ForecastInput>,
-) -> Result<Vec<PeriodSpent>, ForecastError> {
-    let asked = long_budgets(items, month)?;
+    record: Option<&MonthsRecord>,
+) -> Result<BTreeMap<PlannedItemId, i128>, ForecastError> {
     let Some(first_day) = asked.iter().map(|one| one.period.from).min() else {
-        return Ok(Vec::new());
+        return Ok(BTreeMap::new());
     };
     let mut in_month = CalendarMonth::of(first_day).map_err(|_| ForecastError::OutOfRange)?;
-    let mut claims = Claims::default();
+    let record = record
+        .filter(|record| record.covers(in_month, month))
+        .ok_or(ForecastError::IncompleteInput)?;
     let mut spent: BTreeMap<PeriodId, i128> = BTreeMap::new();
-    for input in months {
-        let whole = input.as_of == input.as_of.last_of_month();
-        if CalendarMonth::of(input.as_of) != Ok(in_month) || (in_month < month && !whole) {
-            return Err(ForecastError::IncompleteInput);
-        }
+    while in_month <= month {
         let started: Vec<LongBudget> = asked
             .iter()
             .filter(|one| one.period.from <= in_month.first_day())
             .copied()
             .collect();
         let keys: BTreeSet<PoolKey> = started.iter().map(key_of).collect();
-        let mut pools = claims
-            .left_in(&input, in_month, |key| keys.contains(&key))?
-            .on_budgets;
-        spend_on_budgets(monthly_budgets(&input.items, in_month), &mut pools);
+        let mut pools: BTreeMap<PoolKey, i128> = keys
+            .iter()
+            .map(|&key| (key, record.on_budgets(in_month, key)))
+            .collect();
+        spend_on_budgets(monthly_budgets(&record.items, in_month), &mut pools);
 
         // A period that ended before `month` had its share of the months it held.
         let mut sharing = started;
         sharing.extend(
-            long_budgets(&input.items, in_month)?
+            long_budgets(&record.items, in_month)?
                 .into_iter()
                 .filter(|one| asked.iter().all(|other| period_id(other) != period_id(one))),
         );
         sharing.sort_by_key(|one| one.dated);
-        for key in keys {
+        for (key, left) in pools {
             let of_key: Vec<&LongBudget> =
                 sharing.iter().filter(|one| key_of(one) == key).collect();
-            share(
-                pools.get(&key).copied().unwrap_or_default(),
-                &of_key,
-                &mut spent,
-            );
+            share(left, &of_key, &mut spent);
         }
         in_month = in_month.next();
     }
-    if in_month != month.next() {
-        return Err(ForecastError::IncompleteInput);
-    }
-    asked
+    Ok(asked
         .iter()
         .map(|one| {
             let minor = spent.get(&period_id(one)).copied().unwrap_or_default();
-            Ok(PeriodSpent {
-                item: one.item,
-                spent_minor: i64::try_from(minor.max(0)).map_err(|_| ForecastError::OutOfRange)?,
-            })
+            (one.item, minor.max(0))
         })
-        .collect()
+        .collect())
 }
 
 fn key_of(one: &LongBudget) -> PoolKey {
