@@ -8,7 +8,6 @@
 
 use super::{Script, World, world};
 use axum::extract::{Query, State};
-use axum::http::Method;
 use axum::routing::get;
 use axum::{Json, Router};
 use coffer_domain::accounts::AccountKind;
@@ -26,6 +25,8 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+
+mod breaks;
 
 const CHECKING: &str = "ACT-CHECKING";
 const CARD: &str = "ACT-CARD";
@@ -235,7 +236,7 @@ impl Household {
         )
     }
 
-    async fn missing(&self, id: &str) -> Option<MissingDays> {
+    async fn missing(&self, id: &str) -> Vec<MissingDays> {
         self.world.provider_account(id).await.missing
     }
 
@@ -381,14 +382,13 @@ impl Household {
         tx.commit().await.unwrap();
     }
 
-    /// As the upgrade leaves every account: nothing is known to be covered.
+    /// As the upgrade leaves a connection: no whole window is known.
     async fn upgrades(&self) {
         self.world
             .server
             .store
             .execute_unchecked_for_tests(
-                "UPDATE provider_accounts SET covered_to = NULL, reached_to = NULL, \
-                 last_answered_at = last_seen_at WHERE connection_id = ?",
+                "UPDATE connections SET whole_window_at = NULL WHERE id = ?",
                 &self.connection.to_string(),
             )
             .await
@@ -493,18 +493,18 @@ async fn days_without_a_usable_answer_are_asked_for_again() {
             home.bank.lock().unwrap().accounts.push(away);
         }
         home.learns(CARD, vec![home.purchase(27, "MEANWHILE", "-20.00")]);
-        home.sync().await;
+        home.live_with(CHECKING, 1).await;
 
         assert_eq!(home.shops(card).await, ["MEANWHILE"], "refused: {refused}");
-        assert_eq!(home.missing(CARD).await, None, "refused: {refused}");
+        assert_eq!(home.missing(CARD).await, [], "refused: {refused}");
     }
 }
 
-/// The first sync after the upgrade asks once for the whole window again. It brings back 88
+/// The first sync after the upgrade asks for the whole window again. It brings back 88
 /// days the household already has, some of them from a connection since removed, and changes
 /// nothing of them.
 #[tokio::test]
-async fn the_upgrade_asks_once_for_everything_and_changes_nothing() {
+async fn the_upgrade_asks_for_everything_and_changes_nothing() {
     for replaced in [false, true] {
         let mut home = Household::new().await;
         home.opens(CHECKING);
@@ -541,8 +541,6 @@ async fn the_upgrade_asks_once_for_everything_and_changes_nothing() {
         assert!(home.asked().0 < 20, "replaced: {replaced}");
 
         home.upgrades().await;
-        home.day_passes();
-        home.learns(CHECKING, Vec::new());
         assert_eq!(home.sync().await, SyncRunStatus::Succeeded);
 
         assert!(home.asked().0 > 80, "replaced: {replaced}");
@@ -551,8 +549,8 @@ async fn the_upgrade_asks_once_for_everything_and_changes_nothing() {
             after == before,
             "a transaction changed, replaced: {replaced}"
         );
-        assert_eq!(home.missing(CHECKING).await, None);
-        home.live_with(CHECKING, 1).await;
+        assert_eq!(home.missing(CHECKING).await, []);
+        home.sync().await;
         assert!(home.asked().0 < 20, "once, replaced: {replaced}");
     }
 }
@@ -621,172 +619,4 @@ async fn the_upgrade_keeps_a_merge_whose_hold_is_no_longer_listed() {
     let after = home.bought_at(checking, "INN").await;
     let shown = |txn: &TransactionRecord| (txn.id, txn.posted_on, txn.amount_minor, txn.pending);
     assert!(shown(&after) == shown(&merged), "the charge changed");
-}
-
-/// An error says nothing about a hold at the bank it names, and nothing against what another
-/// bank answers.
-#[tokio::test]
-async fn a_hold_stays_while_its_own_bank_is_in_doubt() {
-    let home = Household::new().await;
-    home.opens(CHECKING);
-    home.opens_at(OAK_BANK, CARD);
-    home.learns(CHECKING, vec![home.hold("HOTEL")]);
-    home.learns(CARD, vec![home.hold("RENTAL")]);
-    home.sync().await;
-    let checking = home.world.bind(CHECKING, AccountKind::Checking).await;
-    let card = home.world.bind(CARD, AccountKind::CreditCard).await;
-
-    home.change(CHECKING, |account| account.purchases.clear());
-    home.change(CARD, |account| account.purchases.clear());
-    home.errors(vec![EXAMPLE_BANK_DOWN]);
-    home.sync().await;
-    assert_eq!(home.shops(checking).await, ["HOTEL (hold)"]);
-    assert_eq!(home.shops(card).await, Vec::<String>::new());
-
-    home.errors(Vec::new());
-    home.sync().await;
-    assert_eq!(home.shops(checking).await, Vec::<String>::new());
-}
-
-/// An answer in doubt that brings a hold's charge posts the hold, as any answer does: what a
-/// person did to it is kept, and nothing is there twice. A hold it says nothing of stays, and
-/// is named as what a charge in other words may be.
-#[tokio::test]
-async fn a_charge_in_an_answer_in_doubt_posts_its_hold() {
-    for charged in ["-500.00", "-510.00"] {
-        let home = Household::new().await;
-        home.opens(CHECKING);
-        let rental = home.purchase(0, "RENTAL", "-90.00");
-        let rental = Purchase {
-            pending: true,
-            ..rental
-        };
-        home.learns(CHECKING, vec![home.hold("HOTEL"), rental]);
-        home.sync().await;
-        let checking = home.world.bind(CHECKING, AccountKind::Checking).await;
-        home.files(&home.bought_at(checking, "HOTEL").await).await;
-        let hold = home.bought_at(checking, "HOTEL").await;
-
-        home.day_passes();
-        home.change(CHECKING, |account| account.purchases.clear());
-        let hotel = home.purchase(0, "HOTEL", charged);
-        home.learns(CHECKING, vec![hotel, home.purchase(0, "GARAGE", "-90.00")]);
-        home.errors(vec![EXAMPLE_BANK_DOWN]);
-        home.sync().await;
-
-        let shops = home.shops(checking).await;
-        assert_eq!(shops, ["GARAGE", "HOTEL", "RENTAL (hold)"], "{charged}");
-        let charge = home.bought_at(checking, "HOTEL").await;
-        assert!(charge.id == hold.id, "it is another one, {charged}");
-        assert!(charge.review == hold.review, "the review went, {charged}");
-        assert_eq!(charge.splits.len(), 1, "{charged}");
-        let garage = home.bought_at(checking, "GARAGE").await;
-        let rental = home.bought_at(checking, "RENTAL").await;
-        assert!(
-            garage.duplicate_candidates == [rental.id],
-            "nobody is asked whether they are one, {charged}"
-        );
-
-        home.errors(Vec::new());
-        home.sync().await;
-        let shops = home.shops(checking).await;
-        assert_eq!(shops, ["GARAGE", "HOTEL"], "once trusted, {charged}");
-    }
-}
-
-/// An old balance alone is a doubt, not a fault: an idle account has one too. Its holds stay,
-/// and however long it was idle, no transaction is said to be missing when it is used again.
-/// The syncs then go back as far as the bridge does.
-#[tokio::test]
-async fn an_idle_account_keeps_its_holds_and_is_never_said_to_miss_anything() {
-    let home = Household::new().await;
-    home.opens(CARD);
-    home.opens_at(OAK_BANK, CHECKING);
-    home.learns(CARD, vec![home.hold("HOTEL")]);
-    home.sync().await;
-    let card = home.world.bind(CARD, AccountKind::CreditCard).await;
-    home.live_with(CHECKING, 6).await;
-    home.change(CARD, |account| account.purchases.clear());
-    home.live_with(CHECKING, 100).await;
-    assert_eq!(home.shops(card).await, ["HOTEL (hold)"]);
-    assert!(home.asked().0 < 20, "an idle account asks for no more");
-
-    home.learns(CARD, vec![home.purchase(60, "LATE NEWS", "-20.00")]);
-    let first = home.run().await;
-    let second = home.run().await;
-
-    assert!(home.asked().0 > 80);
-    for run in [first, second] {
-        assert!(!run.detail.unwrap().contains("missing"));
-    }
-    assert_eq!(home.missing(CARD).await, None);
-    let shops = home.shops(card).await;
-    assert!(shops.contains(&"LATE NEWS".to_owned()));
-}
-
-/// A link nobody repairs makes the syncs ask for more days only until the bridge would have
-/// none of its missing ones left, and never makes them ask twice.
-#[tokio::test]
-async fn a_link_broken_for_good_does_not_widen_every_sync_for_ever() {
-    let home = Household::new().await;
-    home.opens(CARD);
-    home.opens_at(OAK_BANK, CHECKING);
-    home.sync().await;
-    home.errors(vec![EXAMPLE_BANK_DOWN]);
-
-    home.live_with(CHECKING, 50).await;
-    assert!(home.asked().0 > 50);
-    home.live_with(CHECKING, 45).await;
-    let (days, requests) = home.asked();
-    assert!(days < 20);
-    assert_eq!(requests, 96, "one for each sync");
-}
-
-/// After an outage longer than the bridge goes back, the days nobody can give any more are
-/// named, and a second such outage adds its own.
-#[tokio::test]
-async fn days_lost_to_a_long_outage_are_named() {
-    let home = Household::new().await;
-    home.opens(CARD);
-    home.opens_at(OAK_BANK, CHECKING);
-    let mut lost: Option<MissingDays> = None;
-    for outage in ["first", "second"] {
-        home.learns(CARD, Vec::new());
-        home.sync().await;
-        home.sync().await;
-        let last_good = home.world.server.clock.now();
-        home.errors(vec![EXAMPLE_BANK_DOWN]);
-        home.live_with(CHECKING, 100).await;
-        home.errors(Vec::new());
-        home.learns(CARD, Vec::new());
-
-        home.sync().await;
-        assert_eq!(home.missing(CARD).await, lost, "not asked for all yet");
-        let run = home.run().await;
-
-        let missing = home.missing(CARD).await.unwrap();
-        let last_good = last_good.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
-        assert_eq!(missing.until, last_good + jiff::Span::new().days(11));
-        assert_eq!(missing.from, lost.map_or(last_good, |days| days.from));
-        lost = Some(missing);
-        assert_eq!(run.status, SyncRunStatus::Partial, "{outage}");
-        assert!(run.detail.unwrap().contains("may be missing"), "{outage}");
-        home.day_passes();
-        home.learns(CARD, Vec::new());
-        home.learns(CHECKING, Vec::new());
-        assert_eq!(home.sync().await, SyncRunStatus::Succeeded, "said once");
-    }
-    assert_eq!(home.missing(CHECKING).await, None);
-
-    let (_, _, listed) = home
-        .world
-        .call(Method::GET, "/api/v1/provider-accounts", &Value::Null)
-        .await;
-    let items = listed["items"].as_array().unwrap();
-    let card = items.iter().find(|item| item["name"] == CARD).unwrap();
-    let days = lost.unwrap();
-    assert_eq!(
-        card["missing_transactions"],
-        json!({ "from": days.from, "until": days.until })
-    );
 }

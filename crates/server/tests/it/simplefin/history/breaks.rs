@@ -1,0 +1,388 @@
+//! What a household ends up with when a bank stops answering the bridge, or coffer is off: the
+//! bridge then repeats its last answer, with or without an error beside it.
+
+use coffer_domain::accounts::AccountKind;
+use coffer_domain::ids::AccountId;
+use coffer_domain::sync::SyncRunStatus;
+use coffer_store::MissingDays;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Span, Timestamp};
+use serde_json::{Value, json};
+
+use super::{CARD, CHECKING, EXAMPLE_BANK_DOWN, Household, OAK_BANK, Purchase};
+
+const NAMELESS: &str = "One of your connections may need attention";
+
+impl Household {
+    fn hours_pass(&self, hours: i64) {
+        let clock = &self.world.server.clock;
+        clock.advance(SignedDuration::from_hours(hours));
+    }
+
+    fn day(&self, days_ago: i64) -> Date {
+        day_of(self.days_ago(days_ago))
+    }
+
+    /// An account at each of two banks, both synced once.
+    async fn two_banks() -> (Self, AccountId, AccountId) {
+        let home = Self::new().await;
+        home.opens(CARD);
+        home.opens_at(OAK_BANK, CHECKING);
+        home.sync().await;
+        let card = home.world.bind(CARD, AccountKind::CreditCard).await;
+        let checking = home.world.bind(CHECKING, AccountKind::Checking).await;
+        (home, card, checking)
+    }
+}
+
+fn day_of(second: i64) -> Date {
+    let at = Timestamp::from_second(second).unwrap();
+    at.to_zoned_datetime(TimeZone::UTC).date()
+}
+
+/// The balance is of day 0 and a transaction of day 1, and both are repeated for 40 days.
+#[tokio::test]
+async fn an_answer_repeated_for_weeks_is_not_taken_for_a_complete_one() {
+    let (home, card, _) = Household::two_banks().await;
+    home.day_passes();
+    let bought = home.purchase(0, "BEFORE", "-10.00");
+    home.change(CARD, |account| account.purchases.push(bought));
+    home.live_with(CHECKING, 40).await;
+
+    home.learns(CARD, vec![home.purchase(35, "MEANWHILE", "-20.00")]);
+    home.live_with(CHECKING, 1).await;
+
+    assert_eq!(home.shops(card).await, ["BEFORE", "MEANWHILE"]);
+    assert_eq!(home.missing(CARD).await, []);
+}
+
+/// An error that names no bank and lasts changes nothing, for the healthy bank or for the one
+/// that was broken for 30 of its days.
+#[tokio::test]
+async fn an_error_that_names_no_bank_and_lasts_hides_nothing() {
+    let (home, card, checking) = Household::two_banks().await;
+    home.errors(vec![NAMELESS]);
+    home.live_with(CHECKING, 30).await;
+    home.learns(CARD, vec![home.purchase(27, "MEANWHILE", "-20.00")]);
+    for _ in 0..70 {
+        home.learns(CARD, Vec::new());
+        home.live_with(CHECKING, 1).await;
+    }
+    home.learns(CHECKING, vec![home.purchase(0, "LAST", "-30.00")]);
+    home.sync().await;
+
+    assert_eq!(home.shops(card).await, ["MEANWHILE"]);
+    assert_eq!(home.shops(checking).await, ["LAST"]);
+    assert_eq!(home.missing(CARD).await, []);
+    assert_eq!(home.missing(CHECKING).await, []);
+}
+
+/// Two silent breaks of 100 days each: the days nobody can give any more are named exactly,
+/// each stretch apart, once, from the last day heard of on. That one was heard only in part:
+/// what was bought on its evening never came.
+#[tokio::test]
+async fn days_lost_to_long_breaks_are_named_each_apart() {
+    let (home, card, _) = Household::two_banks().await;
+    let mut named = Vec::new();
+    for outage in ["first", "second"] {
+        home.live_with(CHECKING, 1).await;
+        home.learns(CARD, Vec::new());
+        home.sync().await;
+        let evening = home.day(0);
+        home.live_with(CHECKING, 100).await;
+        home.change(CARD, |account| account.purchases.clear());
+        home.learns(CARD, vec![home.purchase(80, outage, "-20.00")]);
+        home.day_passes();
+        let run = home.run().await;
+
+        // The bank was fixed on the 100th day, and the sync came on the 101st.
+        let until = home.day(89);
+        named.push(MissingDays {
+            from: evening,
+            until,
+        });
+        assert_eq!(home.missing(CARD).await.len(), named.len(), "{outage}");
+        assert_eq!(home.missing(CARD).await.last(), named.last(), "{outage}");
+        assert_eq!(run.status, SyncRunStatus::Partial, "{outage}");
+        assert!(run.detail.unwrap().contains("may be missing"), "{outage}");
+        let again = home.run().await;
+        assert_eq!(again.status, SyncRunStatus::Succeeded, "said once");
+    }
+    assert_eq!(home.missing(CARD).await, named);
+    assert_eq!(home.missing(CHECKING).await, []);
+    assert_eq!(home.shops(card).await, ["first", "second"]);
+
+    let (_, _, listed) = home
+        .world
+        .call(
+            axum::http::Method::GET,
+            "/api/v1/provider-accounts",
+            &Value::Null,
+        )
+        .await;
+    let items = listed["items"].as_array().unwrap();
+    let card = items.iter().find(|item| item["name"] == CARD).unwrap();
+    let stretches: Vec<Value> = named
+        .iter()
+        .map(|days| json!({ "from": days.from, "until": days.until }))
+        .collect();
+    assert_eq!(card["missing_transactions"], json!(stretches));
+}
+
+/// The bank is back between the day's whole answer and a shorter one, which can't tell that
+/// days are lost: the next whole one still does.
+#[tokio::test]
+async fn a_short_answer_does_not_hide_lost_days() {
+    let (home, _, _) = Household::two_banks().await;
+    let last = home.day(0);
+    home.live_with(CHECKING, 100).await;
+    home.hours_pass(2);
+    home.learns(CARD, Vec::new());
+    home.hours_pass(4);
+    home.sync().await;
+    assert!(home.asked().0 < 20);
+    assert_eq!(home.missing(CARD).await, [], "a short answer can't say");
+
+    home.hours_pass(18);
+    home.sync().await;
+    let until = home.day(89);
+    assert_eq!(
+        home.missing(CARD).await,
+        [MissingDays { from: last, until }]
+    );
+}
+
+/// Coffer was off for 100 days. The bank of a card nobody used says nothing new, so nothing is
+/// said until the card is used, on day 200.
+#[tokio::test]
+async fn an_idle_card_is_asked_about_once_it_is_used() {
+    let (home, card, _) = Household::two_banks().await;
+    let last = home.day(0);
+    home.hours_pass(24 * 100);
+    home.live_with(CHECKING, 100).await;
+    assert_eq!(home.missing(CARD).await, []);
+    let off = MissingDays {
+        from: last,
+        until: last + Span::new().days(12),
+    };
+    assert_eq!(home.missing(CHECKING).await, [off], "101 days less 88");
+
+    home.day_passes();
+    home.learns(CARD, vec![home.purchase(0, "USED", "-20.00")]);
+    home.sync().await;
+    let until = home.day(89);
+    assert_eq!(
+        home.missing(CARD).await,
+        [MissingDays { from: last, until }]
+    );
+    assert_eq!(home.shops(card).await, ["USED"]);
+}
+
+/// A hold open for longer than the short window is still open, though a short answer can't
+/// list it: it stays the transaction it was.
+#[tokio::test]
+async fn a_short_answer_leaves_an_older_open_hold_alone() {
+    let (home, card, _) = Household::two_banks().await;
+    home.learns(CARD, vec![home.hold("HOTEL")]);
+    home.sync().await;
+    let hold = home.bought_at(card, "HOTEL").await.id;
+    for _ in 0..16 {
+        home.learns(CARD, Vec::new());
+        home.live_with(CHECKING, 1).await;
+    }
+    // Midnight passes before a whole answer is due again.
+    home.hours_pass(18);
+    home.learns(CARD, Vec::new());
+    home.sync().await;
+
+    assert!(home.asked().0 < 20);
+    assert!(home.bought_at(card, "HOTEL").await.id == hold);
+}
+
+/// A hold the bridge drops while its bank is silent stays until the bank is heard of again.
+#[tokio::test]
+async fn a_hold_cancelled_in_a_break_goes_once_the_bank_speaks() {
+    for errors in [Vec::new(), vec![EXAMPLE_BANK_DOWN]] {
+        let (home, card, _) = Household::two_banks().await;
+        home.learns(CARD, vec![home.hold("HOTEL")]);
+        home.sync().await;
+        home.errors(errors);
+        home.change(CARD, |account| account.purchases.clear());
+        home.live_with(CHECKING, 30).await;
+        assert_eq!(home.shops(card).await, ["HOTEL (hold)"]);
+
+        home.learns(CARD, Vec::new());
+        home.live_with(CHECKING, 1).await;
+        assert_eq!(home.shops(card).await, Vec::<String>::new());
+    }
+}
+
+/// A hold the bank drops when it posts the charge under another id goes, however long it was
+/// open.
+#[tokio::test]
+async fn a_hold_goes_when_its_charge_posts_however_long_it_was_open() {
+    for open_days in [10, 20] {
+        let (home, card, _) = Household::two_banks().await;
+        home.learns(CARD, vec![home.hold("HARBOR HOTEL")]);
+        home.sync().await;
+        for _ in 0..open_days {
+            home.learns(CARD, Vec::new());
+            home.live_with(CHECKING, 1).await;
+        }
+        home.change(CARD, |account| account.purchases.clear());
+        home.learns(CARD, vec![home.purchase(0, "HARBOR HOTEL", "-450.00")]);
+        home.live(3).await;
+
+        assert_eq!(home.shops(card).await, ["HARBOR HOTEL"], "{open_days} days");
+    }
+}
+
+/// An answer no newer than the day a hold was last listed keeps the hold, but the charge it
+/// brings still posts it, with what a person did to it. Another hold, which it says nothing
+/// of, is named as what a charge in other words may be.
+#[tokio::test]
+async fn a_charge_posts_its_hold_before_the_bank_says_more() {
+    for charged in ["-500.00", "-510.00"] {
+        let (home, card, _) = Household::two_banks().await;
+        let rental = Purchase {
+            pending: true,
+            ..home.purchase(0, "RENTAL", "-90.00")
+        };
+        home.learns(CARD, vec![home.hold("HOTEL"), rental]);
+        home.sync().await;
+        home.files(&home.bought_at(card, "HOTEL").await).await;
+        let hold = home.bought_at(card, "HOTEL").await;
+
+        home.day_passes();
+        let hotel = home.purchase(1, "HOTEL", charged);
+        let garage = home.purchase(1, "GARAGE", "-90.00");
+        home.change(CARD, |account| account.purchases = vec![hotel, garage]);
+        home.sync().await;
+
+        let shops = home.shops(card).await;
+        assert_eq!(shops, ["GARAGE", "HOTEL", "RENTAL (hold)"], "{charged}");
+        let charge = home.bought_at(card, "HOTEL").await;
+        assert!(charge.id == hold.id, "it is another one, {charged}");
+        assert!(charge.review == hold.review, "the review went, {charged}");
+        assert_eq!(charge.splits.len(), 1, "{charged}");
+        let garage = home.bought_at(card, "GARAGE").await;
+        let rental = home.bought_at(card, "RENTAL").await;
+        assert!(
+            garage.duplicate_candidates == [rental.id],
+            "nobody is asked whether they are one, {charged}"
+        );
+    }
+}
+
+/// However often the schedule syncs, a day has at most two whole windows, and each sync is one
+/// request.
+#[tokio::test]
+async fn a_day_of_syncs_has_at_most_two_whole_windows() {
+    let (home, _, _) = Household::two_banks().await;
+    for hours in [2, 6, 24] {
+        let before = home.asked().1;
+        let syncs = 24 * 6 / hours;
+        for _ in 0..syncs {
+            home.hours_pass(hours);
+            home.sync().await;
+        }
+        let start = home.days_ago(6);
+        let bank = home.bank.lock().unwrap();
+        let asked = &bank.asked_from[before..];
+        assert_eq!(i64::try_from(asked.len()).unwrap(), syncs, "{hours} hours");
+        // Each went back 88 days from its own day, so before 80 days before the first.
+        let whole = asked.iter().filter(|&&from| from < start - 80 * 86_400);
+        assert!(whole.count() <= 8, "every {hours} hours");
+    }
+}
+
+/// Numbers that look random, the same on every run.
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, sides: u64) -> u64 {
+        let next = self.0.wrapping_mul(6_364_136_223_846_793_005);
+        self.0 = next.wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) % sides
+    }
+}
+
+/// Over timelines of breaks with and without errors, idle weeks, days with coffer off and an
+/// account added late, whatever a bank listed is stored, or its day is named. A bank that
+/// always answered is never said to miss anything.
+#[tokio::test]
+async fn whatever_a_bank_listed_is_stored_or_its_day_is_named() {
+    for seed in 1..=4 {
+        let mut dice = Dice(seed);
+        let (home, card, checking) = Household::two_banks().await;
+        let mut late = None;
+        let mut bought: Vec<(bool, &'static str, Date)> = Vec::new();
+        let mut unheard = Vec::new();
+        let (mut broken_for, mut idle_for, mut off_for) = (0, 0, 0);
+        for step in 0..600 {
+            home.hours_pass(8);
+            if broken_for == 0 && dice.below(60) == 0 {
+                broken_for = 1 + dice.below(400);
+                let error = [NAMELESS, EXAMPLE_BANK_DOWN][usize::try_from(seed % 2).unwrap()];
+                home.errors(if dice.below(2) == 0 {
+                    vec![error]
+                } else {
+                    vec![]
+                });
+            }
+            if idle_for == 0 && dice.below(60) == 0 {
+                idle_for = 1 + dice.below(60);
+            }
+            if off_for == 0 && dice.below(90) == 0 {
+                off_for = 1 + dice.below(120);
+            }
+            if idle_for == 0 && dice.below(3) == 0 {
+                let shop: &'static str = Box::leak(format!("CARD {step}").into_boxed_str());
+                let amount = Box::leak(format!("-{step}.10").into_boxed_str());
+                bought.push((true, shop, home.day(0)));
+                unheard.push(home.purchase(0, shop, amount));
+            }
+            if broken_for == 0 {
+                home.errors(Vec::new());
+                home.learns(CARD, std::mem::take(&mut unheard));
+            }
+            let shop: &'static str = Box::leak(format!("CHECKING {step}").into_boxed_str());
+            bought.push((false, shop, home.day(0)));
+            home.learns(CHECKING, vec![home.purchase(0, shop, "-7.00")]);
+            if step == 300 {
+                home.opens("ACT-LATE");
+                home.learns("ACT-LATE", vec![home.purchase(80, "LATE", "-1.00")]);
+            }
+            if off_for == 0 && dice.below(2) == 0 {
+                home.sync().await;
+            }
+            broken_for = broken_for.saturating_sub(1);
+            idle_for = idle_for.saturating_sub(1);
+            off_for = off_for.saturating_sub(1);
+        }
+        home.learns(CARD, unheard);
+        home.day_passes();
+        home.sync().await;
+        if late.is_none() {
+            late = Some(home.world.bind("ACT-LATE", AccountKind::Savings).await);
+        }
+
+        assert_eq!(home.shops(late.unwrap()).await, ["LATE"], "seed {seed}");
+        assert_eq!(home.missing(CHECKING).await, [], "seed {seed}");
+        let named = home.missing(CARD).await;
+        for (of_card, account) in [(true, card), (false, checking)] {
+            let mut tx = home.world.server.store.begin().await.unwrap();
+            let provider = if of_card { CARD } else { CHECKING };
+            let _ = account;
+            for (_, shop, day) in bought.iter().filter(|one| one.0 == of_card) {
+                let id = format!("{shop}-false");
+                let known = tx.find_source(home.connection, &id).await.unwrap();
+                let told = named
+                    .iter()
+                    .any(|days| of_card && days.from <= *day && *day <= days.until);
+                assert!(known.is_some() || told, "{provider}, seed {seed}");
+            }
+        }
+    }
+}

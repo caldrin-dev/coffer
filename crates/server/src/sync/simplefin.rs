@@ -69,8 +69,7 @@ const ACCESS_URL_UNUSABLE: &str =
 const SUBSCRIPTION_INACTIVE: &str = "SimpleFin subscription inactive";
 const ANSWER_UNREADABLE: &str = "SimpleFin sent an answer coffer could not read";
 const ACCOUNT_UNREADABLE: &str = "SimpleFin sent this account in a form coffer could not read";
-pub(super) const ACCOUNT_WITHOUT_ID: &str = "SimpleFin sent an account without a usable id";
-const ERRORS_LEFT_OUT: &str = "SimpleFin reported more errors than coffer keeps";
+const ACCOUNT_WITHOUT_ID: &str = "SimpleFin sent an account without a usable id";
 const ERROR_WITHHELD: &str = "SimpleFin reported an error that coffer does not show";
 const TOO_MANY_ACCOUNTS: &str = "SimpleFin listed more accounts than one sync accepts";
 const TOO_MANY_TRANSACTIONS: &str = "SimpleFin sent more transactions than one sync accepts";
@@ -427,10 +426,6 @@ fn parse_account_set(
         .map(|raw| serde_json::from_str::<String>(raw.get()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| ProviderError::Invalid(ANSWER_UNREADABLE.into()))?;
-    if set.errors.len() > MAX_ERRORS {
-        // Those left out may be about any bank, which this one says by naming none.
-        connection_errors.push(ERRORS_LEFT_OUT.to_owned());
-    }
     let mut accounts = Vec::with_capacity(read.len());
     for (raw, parsed) in read {
         match account(raw.get(), parsed, request, start) {

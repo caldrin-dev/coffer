@@ -13,16 +13,15 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 
 use super::convert::{AccountRefusal, Converted, check_account, convert};
-use super::coverage::{Answer, Doubts};
+use super::coverage::Answer;
+use super::fetch::Asked;
 use super::results::{AccountOutcome, Totals, joined_errors, outcome};
 use super::{ReportedBalance, SyncService, record_balance, same_credentials, still_current};
 use crate::sync::SyncError;
 use crate::sync::apply::{
     AccountBatch, ApplyReport, Coverage, apply_account_batch, sync_actor, valid_provider_id,
 };
-use crate::sync::provider::{
-    FetchMode, FetchResult, LeftOut, ProviderAccountData, sanitize_provider_message,
-};
+use crate::sync::provider::{FetchResult, LeftOut, ProviderAccountData, sanitize_provider_message};
 
 const BALANCE_UNREPRESENTABLE: &str =
     "the provider reported a balance too large to store, so it was left out";
@@ -228,37 +227,13 @@ fn readable_balance(
     }
 }
 
-/// What the errors of `result` leave in doubt, among the banks of the `known` accounts and
-/// of those it lists.
-fn doubts(result: &FetchResult, known: &[ProviderAccountRecord]) -> Doubts {
-    let listed = result.accounts.iter().map(|data| &data.institution);
-    let banks = known.iter().map(|account| &account.institution);
-    Doubts::of(
-        &result.connection_errors,
-        banks.chain(listed).filter_map(Option::as_deref),
-    )
-}
-
-/// The accounts a member released, by their provider's id, each with how many records the
-/// member agreed to give up.
-fn releases(known: Vec<ProviderAccountRecord>) -> HashMap<String, (ProviderAccountId, u32)> {
-    known
-        .into_iter()
-        .filter(|account| account.hold_released)
-        .map(|account| {
-            let agreed = (account.id, account.released_records);
-            (account.provider_account_id, agreed)
-        })
-        .collect()
-}
-
 impl SyncService {
     pub(super) async fn apply(
         &self,
         run: &SyncRunRecord,
         connection: &ConnectionRecord,
         result: FetchResult,
-        mode: FetchMode,
+        asked: Asked,
         started_at: Timestamp,
     ) -> Result<SyncRunRecord, SyncError> {
         let mut totals = Totals::default();
@@ -267,20 +242,23 @@ impl SyncService {
             .iter()
             .map(|data| data.provider_account_id.clone())
             .collect();
-        let known = self
+        // The accounts a member released, by their provider's id, each with how many records
+        // the member agreed to give up.
+        let released: HashMap<String, (ProviderAccountId, u32)> = self
             .store
             .list_provider_accounts(Some(connection.id))
-            .await?;
-        let doubts = doubts(&result, &known);
-        let answer = Answer {
-            mode,
-            doubts: &doubts,
-        };
-        let released = releases(known);
+            .await?
+            .into_iter()
+            .filter(|account| account.hold_released)
+            .map(|account| {
+                let agreed = (account.id, account.released_records);
+                (account.provider_account_id, agreed)
+            })
+            .collect();
         for data in result.accounts {
             let release = released.get(&data.provider_account_id).copied();
             let outcome = self
-                .apply_account(connection.id, data, release, answer)
+                .apply_account(connection.id, data, release, asked)
                 .await;
             totals.add(&outcome);
             if totals.connection_removed {
@@ -320,7 +298,7 @@ impl SyncService {
             && same_credentials(&stored, connection)
             && (current || !reported_errors)
             && !totals.refetch
-            && matches!(mode, FetchMode::Cursor)
+            && asked == Asked::Changes
         {
             result.cursor
         } else {
@@ -348,6 +326,9 @@ impl SyncService {
                 },
             )
             .await?;
+            if asked == Asked::Whole {
+                tx.set_whole_window(connection.id, now).await?;
+            }
         }
         if let Some(cursor) = new_cursor {
             tx.set_provider_state(connection.id, Some(cursor)).await?;
@@ -373,9 +354,9 @@ impl SyncService {
         connection: ConnectionId,
         data: ProviderAccountData,
         released: Option<(ProviderAccountId, u32)>,
-        answer: Answer<'_>,
+        asked: Asked,
     ) -> AccountOutcome {
-        let records = Records::of(&data, matches!(answer.mode, FetchMode::Cursor));
+        let records = Records::of(&data, asked == Asked::Changes);
         // A member asked for the cursor to move past its failing records:
         // applied one by one, so only the ones that fail are given up.
         // Only for a delta, whose records stand alone.
@@ -422,7 +403,7 @@ impl SyncService {
             seen_at: now,
         };
         match self
-            .try_apply_account(upsert.clone(), data, (&records, release), answer)
+            .try_apply_account(upsert.clone(), data, (&records, release), asked)
             .await
         {
             Ok(outcome) => outcome,
@@ -468,7 +449,7 @@ impl SyncService {
         mut upsert: ProviderAccountUpsert,
         data: ProviderAccountData,
         (records, release): (&Records, bool),
-        answer: Answer<'_>,
+        asked: Asked,
     ) -> Result<AccountOutcome, SyncError> {
         let now = upsert.seen_at;
         let connection = upsert.connection;
@@ -516,12 +497,6 @@ impl SyncService {
             chosen.as_ref(),
         );
         let balance_on = data.balance.as_ref().map(|(on, _)| *on);
-        let newest = transactions
-            .iter()
-            .filter(|record| record.date_reported)
-            .map(|record| record.posted_on)
-            .max();
-        let reading = answer.about(&record, data.coverage, (balance_on, newest), today);
         let (balance, note) = readable_balance(data.balance, currency);
         if record.error != note {
             tx.set_provider_account_error(record.id, note).await?;
@@ -539,6 +514,19 @@ impl SyncService {
             };
             return self.apply_one_by_one(job).await;
         }
+        let (coverage, missing) = if let Coverage::Window { start } = data.coverage {
+            let dated = transactions.iter().filter(|record| record.date_reported);
+            let answer = Answer {
+                asked,
+                start,
+                latest: balance_on.max(dated.map(|record| record.posted_on).max()),
+                today,
+                zone: &zone,
+            };
+            answer.hear(&mut tx, &record).await?
+        } else {
+            (data.coverage, None)
+        };
         let provider_account = record.id;
         let bound = account.as_ref().map(|account| account.id);
         let report = apply_account_batch(
@@ -550,7 +538,7 @@ impl SyncService {
                 account,
                 transactions,
                 removed: data.removed,
-                coverage: reading.map_or(data.coverage, |reading| reading.coverage()),
+                coverage,
                 unusable,
             },
         )
@@ -560,10 +548,6 @@ impl SyncService {
         }
         tx.set_provider_account_applied(provider_account, now)
             .await?;
-        let missing = match reading {
-            Some(reading) => reading.record(&mut tx, now, today, &zone).await?,
-            None => None,
-        };
         tx.commit().await?;
         tracing::debug!(provider_account = %provider_account, "provider account applied");
         Ok(match missing {

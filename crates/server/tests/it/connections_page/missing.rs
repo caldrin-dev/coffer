@@ -1,7 +1,6 @@
 //! The line naming the days whose transactions may be missing for good (spec §6.2, "Missing
 //! days").
 
-use coffer_domain::time::Clock as _;
 use coffer_store::MissingDays;
 
 use super::{assert_inline_free, world};
@@ -23,9 +22,9 @@ async fn an_account_that_lost_days_names_them_and_nothing_else() {
         from: jiff::civil::date(2026, 1, 9),
         until: jiff::civil::date(2026, 1, 20),
     };
-    let now = world.server.clock.now();
+    let heard = jiff::civil::date(2026, 4, 18);
     let mut tx = world.server.store.begin().await.unwrap();
-    tx.set_provider_account_covered(lost.id, now, Some(missing))
+    tx.set_provider_account_heard(lost.id, heard, Some(missing))
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -35,8 +34,8 @@ async fn an_account_that_lost_days_names_them_and_nothing_else() {
     assert_eq!(page.body.matches(ANY_LINE).count(), 1, "one account's line");
     assert!(
         page.body.contains(
-            "<span class=\"item-meta\">Transactions from 2026-01-09 to 2026-01-20 may be missing: \
-             the bank answered again too late to get them.</span>"
+            "<span class=\"item-meta\">The bank sent nothing for 2026-01-09 to 2026-01-20. \
+             If this account was used then, transactions may be missing.</span>"
         ),
         "the line is the two days and coffer's words"
     );

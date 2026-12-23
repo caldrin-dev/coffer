@@ -3,11 +3,16 @@
 use coffer_domain::ids::ProviderAccountId;
 use coffer_domain::sync::SyncRunStatus;
 use coffer_store::{ConnectionStatus, MissingDays};
+use jiff::civil::Date;
+use std::collections::BTreeSet;
 
 use super::CONNECTION_REMOVED;
 use crate::sync::SyncError;
 use crate::sync::apply::ApplyReport;
 use crate::sync::provider::{MAX_PROVIDER_MESSAGE_CHARS, ProviderError, sanitize_provider_message};
+
+/// The most stretches of missing days a run's detail names; each account lists its own.
+const MOST_STRETCHES: usize = 3;
 
 /// How one provider account fared.
 pub(super) enum AccountOutcome {
@@ -62,8 +67,8 @@ pub(super) struct Totals {
     /// The released accounts with records that fail, and how many: passed
     /// only if the cursor moves on.
     pub(super) released: Vec<(ProviderAccountId, u32)>,
-    /// The days this run found lost, over every account.
-    pub(super) missing: Option<MissingDays>,
+    /// The stretches of days this run found lost, each once however many accounts lost it.
+    pub(super) missing: BTreeSet<(Date, Date)>,
 }
 
 impl Totals {
@@ -77,10 +82,7 @@ impl Totals {
             AccountOutcome::Applied(report) => self.report.absorb(report),
             AccountOutcome::AppliedPastGap(report, missing) => {
                 self.report.absorb(report);
-                self.missing = Some(match self.missing {
-                    Some(known) => known.joined(*missing),
-                    None => *missing,
-                });
+                self.missing.insert((missing.from, missing.until));
             }
             AccountOutcome::Released {
                 account,
@@ -122,12 +124,19 @@ impl Totals {
         if connection_errors {
             detail.push_str("; the provider reported errors");
         }
-        if let Some(MissingDays { from, until }) = self.missing {
-            return format!("{detail}; transactions from {from} to {until} may be missing");
+        if self.missing.len() > MOST_STRETCHES {
+            detail.push_str("; transactions of several periods may be missing");
+        } else {
+            for (from, until) in &self.missing {
+                detail.push_str(&format!(
+                    "; transactions from {from} to {until} may be missing"
+                ));
+            }
         }
         detail
     }
 }
+
 /// The status and detail of a run that applied `totals`. When the
 /// connection was removed meanwhile, the accounts applied before the removal
 /// committed stay and the run says the rest was abandoned.
@@ -149,7 +158,7 @@ pub(super) fn outcome(
     } else if connection_errors
         || totals.failed_accounts > 0
         || totals.report.skipped > 0
-        || totals.missing.is_some()
+        || !totals.missing.is_empty()
     {
         (SyncRunStatus::Partial, detail)
     } else {

@@ -51,7 +51,7 @@ fn drawn(binding: &Binding, bound: &AccountView) -> String {
         balance: None,
         error: None,
         old_balance_note: None,
-        missing_transactions: None,
+        missing_transactions: Vec::new(),
         last_seen_at: Timestamp::UNIX_EPOCH,
         dismissed_at: None,
     };

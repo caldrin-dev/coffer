@@ -1,24 +1,35 @@
--- Up to when each provider account's transactions are known to be complete, for a provider
--- asked for a window of days. Apart from `last_applied_at`: an answer can be applied and still
--- say nothing about the days it covers, when the bank behind the account can't be reached.
--- NULL until an answer that can be trusted covered the whole window the account needed, so
--- every account starts without: the next sync asks once for the longest window and fills what
--- earlier ones missed.
-ALTER TABLE provider_accounts ADD COLUMN covered_to INTEGER;
--- The last answer about the account that could be trusted. One not answered for longer than
--- the provider's longest window no longer makes every sync ask for that window. It starts at
--- the last sighting (the first one, for an account seen from now on).
-ALTER TABLE provider_accounts ADD COLUMN last_answered_at INTEGER NOT NULL DEFAULT 0;
-UPDATE provider_accounts SET last_answered_at = last_seen_at;
--- Up to when answers reported nothing wrong with the account, without a gap. Later than
--- `covered_to` while only the balance date is old, as an idle account's is: only days after
--- this one are ever said to be missing.
-ALTER TABLE provider_accounts ADD COLUMN reached_to INTEGER;
--- The days whose transactions may be missing for good, because they were already further back
--- than the provider goes when the account answered again. Both or neither.
-ALTER TABLE provider_accounts ADD COLUMN missing_from TEXT
-    CHECK (missing_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]');
-ALTER TABLE provider_accounts ADD COLUMN missing_until TEXT
-    CHECK (missing_until GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
-        AND (missing_from IS NULL) = (missing_until IS NULL)
-        AND missing_from <= missing_until);
+-- When a fetch of the connection last succeeded for the provider's whole window. NULL until
+-- one does, so the first sync after the upgrade is one. Never set for a cursor provider.
+ALTER TABLE connections ADD COLUMN whole_window_at INTEGER;
+-- The latest day the bank behind the account is known to have spoken of, by a balance or a
+-- transaction. NULL until an answer is applied, and for a cursor provider.
+ALTER TABLE provider_accounts ADD COLUMN heard_to TEXT
+    CHECK (heard_to GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]');
+-- What is stored already says it: the last balance's day or the newest record's, and without
+-- either the day it was last seen. Never after that day, and never before the 88 days its
+-- first sync asked for: nobody expects older transactions.
+UPDATE provider_accounts SET heard_to = max(
+    date(first_seen_at / 1000, 'unixepoch', '-88 days'),
+    min(
+        date(last_seen_at / 1000, 'unixepoch'),
+        coalesce(
+            nullif(max(
+                coalesce(last_balance_on, ''),
+                coalesce((SELECT max(posted_on) FROM transaction_sources
+                    WHERE provider_account_ref = provider_accounts.id), '')
+            ), ''),
+            date(last_seen_at / 1000, 'unixepoch')
+        )
+    )
+) WHERE connection_id IN (SELECT id FROM connections WHERE provider = 'simplefin');
+-- Stretches of days whose transactions may be missing for good: they were already further
+-- back than the provider goes when the bank spoke again. Both days included.
+CREATE TABLE missing_days (
+    provider_account_id TEXT NOT NULL REFERENCES provider_accounts (id),
+    first_day TEXT NOT NULL
+        CHECK (first_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    last_day TEXT NOT NULL
+        CHECK (last_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+            AND first_day <= last_day),
+    PRIMARY KEY (provider_account_id, first_day)
+) STRICT;

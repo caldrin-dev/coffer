@@ -115,9 +115,15 @@ pub enum Coverage {
     /// Every record posted on or after `start`: a pending record of that
     /// period that is absent has vanished.
     Window { start: Date },
-    /// The same period in an answer that may leave out records: an absent
-    /// pending record has vanished only if a record of the fetch posts it.
-    DoubtfulWindow { start: Date },
+    /// The same, from a bank last heard of on the day that starts at `silent_from`, while
+    /// today starts at `today_from`: an absent pending record last reported between the two
+    /// has vanished only if a record of the fetch posts it, since the bank said nothing of
+    /// it since.
+    HeardWindow {
+        start: Date,
+        silent_from: Timestamp,
+        today_from: Timestamp,
+    },
     /// Only changes: nothing vanishes unless named in `removed`.
     Delta,
 }
@@ -290,9 +296,9 @@ struct Apply<'a> {
     provider_account: ProviderAccountId,
     /// Sources that vanished from this fetch; removed after matching.
     vanished: HashSet<SourceRecordId>,
-    /// Whether the fetch may leave records out: a vanished one that nothing
-    /// posted stays.
-    in_doubt: bool,
+    /// Those of `vanished` that stay if nothing posts them (see
+    /// [`Coverage::HeardWindow`]).
+    unsure: HashSet<SourceRecordId>,
     /// Sources gone from the same fetch that another batch deletes: to
     /// matching they already are, and this one leaves them in place.
     vanishing: &'a HashSet<SourceRecordId>,
@@ -323,7 +329,7 @@ impl<'a> Apply<'a> {
             connection: provider_account.connection,
             provider_account: provider_account.id,
             vanished: HashSet::new(),
-            in_doubt: false,
+            unsure: HashSet::new(),
             vanishing,
             report: ApplyReport::default(),
             rules: None,
@@ -410,8 +416,16 @@ pub(super) async fn apply_account_batch_beside(
             vanished.insert(source.id, source);
         }
     }
-    apply.in_doubt = matches!(batch.coverage, Coverage::DoubtfulWindow { .. });
-    if let Coverage::Window { start } | Coverage::DoubtfulWindow { start } = batch.coverage {
+    let window = match batch.coverage {
+        Coverage::Window { start } => Some((start, None)),
+        Coverage::HeardWindow {
+            start,
+            silent_from,
+            today_from,
+        } => Some((start, Some(silent_from..today_from))),
+        Coverage::Delta => None,
+    };
+    if let Some((start, silent)) = window {
         let zone_now = apply.tx.household_zone().await?;
         for source in apply
             .tx
@@ -421,6 +435,12 @@ pub(super) async fn apply_account_batch_beside(
             if !present.contains(source.provider_txn_id.as_str())
                 && !may_precede_window(&source, start, zone_now.as_ref())
             {
+                if silent
+                    .as_ref()
+                    .is_some_and(|silent| silent.contains(&source.last_seen_at))
+                {
+                    apply.unsure.insert(source.id);
+                }
                 vanished.insert(source.id, source);
             }
         }
@@ -439,7 +459,7 @@ pub(super) async fn apply_account_batch_beside(
 
     // 3. Remove the leftovers.
     for source in vanished.into_values() {
-        if apply.in_doubt && !apply.is_posted(&source).await? {
+        if apply.unsure.contains(&source.id) && !apply.is_posted(&source).await? {
             apply.vanished.remove(&source.id);
             continue;
         }
