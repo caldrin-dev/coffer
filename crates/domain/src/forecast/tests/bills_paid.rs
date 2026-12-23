@@ -19,6 +19,8 @@ use crate::ids::CategoryId;
 use crate::money::Currency;
 use crate::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending, SettlementKind};
 
+mod settled_once;
+
 fn month(of: Date) -> CalendarMonth {
     CalendarMonth::of(of).unwrap()
 }
@@ -289,7 +291,10 @@ fn a_settled_bill_claims_its_amount_once() {
     ] {
         let mut bill = one_off("Bill", usd(100), bill_on, home);
         bill.settled.insert(month(bill_on), SettlementKind::Paid);
-        let items = [bill];
+        let items = [
+            bill,
+            budget(monthly("Upkeep", usd(500), date(2026, 9, 20), home)),
+        ];
         let rows = posted.map(|(minor, on)| paid_on(home, usd(minor), on));
         assert_eq!(taken_in(&days, &items, &rows), together, "{name}");
         let each = days.map(|day| taken_in(&[day], &items, &rows)[0]);

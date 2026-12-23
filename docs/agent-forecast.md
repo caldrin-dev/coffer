@@ -1174,7 +1174,10 @@ per list.)
 - A bill settled as `paid` that no payment fits takes its amount once over the reported
   months, the earliest first. One forecast sees one month, so it can take that amount in
   the month before the bill's, in its own and in the next. That is why reports of single
-  months may not add up to one report of them all.
+  months may not add up to one report of them all. When a later reported month holds the
+  payment itself, what the bill already took is given back there: a bill of 100 taken from
+  October, whose payment of 100 posts in November, takes nothing more in November. A month
+  in which no budget of the category runs takes nothing for such a bill.
 - `cautions` lists what to look at, changing no amount above. For now only
   `transfer_link_rate_mismatch` (`link`, `outflow`, `inflow`, `expected_inflow`, `rate_on`,
   `manual_rate`): a [transfer link](agent-usage.md#across-currencies) between counted accounts in

@@ -6,8 +6,9 @@
 //! and what makes the numbers doubtful from the forecast at the same day. So what is left this
 //! month is what free money says the plan still needs, but for two things. A bill still unpaid
 //! from last month is in last month's buckets, with a caution in this month's. And a budget that
-//! repeats less often than monthly reads its category's spending over its whole period, the
-//! purchases another budget of the category counts included.
+//! repeats less often than monthly has its whole period, of which free money only sees this month.
+//!
+//! No purchase counts on two budgets: `shares.rs` says which one each counts on.
 //!
 //! A past month is read on its last day. A payment posted later may pay one of its bills, and
 //! changes nothing else in it.
@@ -31,10 +32,12 @@ use crate::plan::{
 
 mod pace;
 mod period;
+mod shares;
 mod types;
 
 pub use pace::Pace;
 pub use period::{BucketPeriod, LongBudget, long_budgets};
+pub use shares::long_budgets_spent;
 pub use types::{
     Bucket, BucketKind, BucketTotals, Buckets, BucketsInput, EmergencyFundBucket, GoalBucket,
     PeriodSpent,
@@ -47,6 +50,17 @@ struct Amounts {
     spent: i128,
     left: i128,
     over: i128,
+}
+
+/// What uses an item up.
+#[derive(Clone, Copy)]
+enum Used<'a> {
+    /// A bill or a one-off: what paid each occurrence.
+    ByPayments(&'a ItemAdjustment),
+    /// A budget: its share of the month's spending.
+    ThisMonth(i128),
+    /// A budget that repeats less often than monthly: its share of its period's spending.
+    OverPeriod(BucketPeriod, i128),
 }
 
 /// Computes the buckets of `input.month`.
@@ -68,9 +82,11 @@ pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
     let free_money = input.free_money.as_ref().filter(|_| current);
 
     let reduction = reduce(forecast, months_after(as_of, 1), as_of)?;
+    let long = long_budgets(&forecast.items, month)?;
+    let shares = shares::monthly_shares(&forecast.items, month, reduction.left_to_budgets, &long);
     let mut buckets = Vec::new();
     let mut goals = Vec::new();
-    for (item, adjustment) in forecast.items.iter().zip(&reduction.by_item) {
+    for (index, (item, adjustment)) in forecast.items.iter().zip(&reduction.by_item).enumerate() {
         let LineSource::PlannedItem { id } = item.source else {
             continue;
         };
@@ -85,7 +101,14 @@ pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
         {
             goals.push(goal_bucket(id, item, start_on, due_on, completed, as_of));
         } else {
-            buckets.extend(bucket(id, item, adjustment, input, current)?);
+            let used = if let Some(one) = long.iter().find(|one| one.item == id) {
+                Used::OverPeriod(one.period, spent_over_period(id, input)?)
+            } else if is_stored_budget(item) {
+                Used::ThisMonth(shares.get(&index).copied().unwrap_or_default())
+            } else {
+                Used::ByPayments(adjustment)
+            };
+            buckets.extend(bucket(id, item, used, input, current)?);
         }
     }
     buckets.sort_by(|one, other| {
@@ -126,40 +149,22 @@ fn order_of(tier: PlanTier) -> u8 {
 fn bucket(
     id: PlannedItemId,
     item: &ItemInput,
-    adjustment: &ItemAdjustment,
+    used: Used<'_>,
     input: &BucketsInput,
     current: bool,
 ) -> Result<Option<Bucket>, ForecastError> {
     let currency = item.amount.currency;
-    let budget = is_stored_budget(item);
-    let period = if period::is_long_budget(item) {
-        let Some(period) = period::period_of(item, input.month)? else {
-            return Ok(None);
-        };
-        Some(period)
-    } else {
-        None
+    let each = i128::from(item.amount.minor_units);
+    let occurrences = count(&item.occurrences_in(input.month))?;
+    if occurrences == 0 && !matches!(used, Used::OverPeriod(..)) {
+        return Ok(None);
+    }
+    let (amounts, period) = match used {
+        Used::ByPayments(adjustment) => (paid(item, adjustment, input.month), None),
+        Used::ThisMonth(spent) => (used_up(each * i128::from(occurrences), spent), None),
+        Used::OverPeriod(period, spent) => (used_up(each, spent), Some(period)),
     };
-    let amounts = if let Some(period) = period {
-        used_up(
-            i128::from(item.amount.minor_units),
-            spent_over(period, id, item, input)?,
-        )
-    } else {
-        let occurrences = count(&item.occurrences_in(input.month))?;
-        if occurrences == 0 {
-            return Ok(None);
-        }
-        if budget {
-            used_up(
-                i128::from(item.amount.minor_units) * i128::from(occurrences),
-                adjustment.reduced_by + adjustment.beyond_plan,
-            )
-        } else {
-            paid(item, adjustment, input.month)
-        }
-    };
-    let pace = if current && budget && period.is_none() {
+    let pace = if current && matches!(used, Used::ThisMonth(_)) {
         pace::pace(input.forecast.as_of, amounts.planned, amounts.spent)
     } else {
         None
@@ -170,8 +175,10 @@ fn bucket(
         // One without a tier counts as must pay in free money too.
         tier: item.tier.unwrap_or(PlanTier::MustPay),
         kind: match item.schedule {
-            PlanSchedule::Recurring { .. } if budget => BucketKind::Budget,
-            PlanSchedule::Recurring { .. } => BucketKind::Bill,
+            PlanSchedule::Recurring { .. } if matches!(used, Used::ByPayments(_)) => {
+                BucketKind::Bill
+            }
+            PlanSchedule::Recurring { .. } => BucketKind::Budget,
             PlanSchedule::OneOff { .. } | PlanSchedule::Goal { .. } => BucketKind::OneOff,
         },
         category: item.category.ok_or(ForecastError::IncompleteInput)?,
@@ -215,31 +222,14 @@ fn paid(item: &ItemInput, adjustment: &ItemAdjustment, month: CalendarMonth) -> 
     amounts
 }
 
-/// What the category of `item`, a budget with a `period` of its own, spent over it, less what
-/// bills took of that, as they take it from a month's budgets.
-fn spent_over(
-    period: BucketPeriod,
-    id: PlannedItemId,
-    item: &ItemInput,
-    input: &BucketsInput,
-) -> Result<i128, ForecastError> {
-    let found = input
+/// What the budget `id`, which has a period of its own, spent over it.
+fn spent_over_period(id: PlannedItemId, input: &BucketsInput) -> Result<i128, ForecastError> {
+    input
         .long_period_spent
         .iter()
         .find(|row| row.item == id)
-        .ok_or(ForecastError::IncompleteInput)?;
-    let bills: i128 = found
-        .taken_by_bills
-        .iter()
-        .filter(|row| {
-            Some(row.category) == item.category
-                && row.amount.currency == item.amount.currency
-                && row.month.first_day() >= period.from
-                && row.month <= input.month
-        })
-        .map(|row| i128::from(row.amount.minor_units))
-        .sum();
-    Ok((i128::from(found.category_spent_minor) - bills).max(0))
+        .map(|row| i128::from(row.spent_minor))
+        .ok_or(ForecastError::IncompleteInput)
 }
 
 fn goal_bucket(

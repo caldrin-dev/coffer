@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::forecast::reduction::is_stored_budget;
 use crate::forecast::{ForecastError, ItemInput, LineSource};
 use crate::ids::{CategoryId, PlannedItemId};
-use crate::money::Currency;
+use crate::money::Money;
 use crate::plan::{CalendarMonth, IntervalUnit, PlanSchedule};
 
 const LONGEST_MONTH_DAYS: u16 = 31;
@@ -27,17 +27,23 @@ pub struct BucketPeriod {
     pub until_exclusive: Date,
 }
 
-/// A budget that repeats less often than monthly, with what to read its spending by.
+/// A budget that repeats less often than monthly, at the values in force in one month of its
+/// period.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LongBudget {
     pub item: PlannedItemId,
     pub category: CategoryId,
-    pub currency: Currency,
+    pub amount: Money,
+    /// The occurrence the period starts from: budgets sharing a category are used up in this
+    /// order.
+    pub dated: Date,
     pub period: BucketPeriod,
 }
 
 /// The stored budgets of `items` that repeat less often than monthly and whose period holds
-/// `month`: each needs a [`PeriodSpent`](super::PeriodSpent).
+/// `month`: each needs a [`PeriodSpent`](super::PeriodSpent), which
+/// [`long_budgets_spent`](super::long_budgets_spent) works out from the months since the first of
+/// their periods starts.
 ///
 /// # Errors
 /// [`ForecastError::OutOfRange`] when a period runs past the calendar's end.
@@ -50,13 +56,14 @@ pub fn long_budgets(
         .iter()
         .filter(|item| item.in_force.contains_month(month) && is_long_budget(item))
     {
-        if let (LineSource::PlannedItem { id }, Some(category), Some(period)) =
+        if let (LineSource::PlannedItem { id }, Some(category), Some((dated, period))) =
             (item.source, item.category, period_of(item, month)?)
         {
             found.push(LongBudget {
                 item: id,
                 category,
-                currency: item.amount.currency,
+                amount: item.amount,
+                dated,
                 period,
             });
         }
@@ -78,13 +85,14 @@ pub(super) fn is_long_budget(item: &ItemInput) -> bool {
     longer && is_stored_budget(item)
 }
 
-/// The period of `item`, a budget [`is_long_budget`] is true of, that holds `month`. `None` before
-/// its first occurrence and once it has ended. The occurrence it starts from may be older than the
-/// values in force in `month`, so it is read from the schedule alone.
-pub(super) fn period_of(
+/// The period of `item`, a budget [`is_long_budget`] is true of, that holds `month`, and the
+/// occurrence it starts from. `None` before its first occurrence and once it has ended. That
+/// occurrence may be older than the values in force in `month`, so it is read from the schedule
+/// alone.
+fn period_of(
     item: &ItemInput,
     month: CalendarMonth,
-) -> Result<Option<BucketPeriod>, ForecastError> {
+) -> Result<Option<(Date, BucketPeriod)>, ForecastError> {
     let PlanSchedule::Recurring {
         every,
         unit,
@@ -122,8 +130,11 @@ pub(super) fn period_of(
     let next = latest
         .checked_add(step)
         .map_err(|_| ForecastError::OutOfRange)?;
-    Ok(Some(BucketPeriod {
-        from: latest.first_of_month(),
-        until_exclusive: next.first_of_month(),
-    }))
+    Ok(Some((
+        latest,
+        BucketPeriod {
+            from: latest.first_of_month(),
+            until_exclusive: next.first_of_month(),
+        },
+    )))
 }

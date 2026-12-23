@@ -28,9 +28,11 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   account, item and goal gets, and what makes the answer provisional; `free_money.rs`
   computes free money per currency from the same pieces, so the two can't disagree,
   `bills_paid.rs` says what paid each bill of a month, and what bills take from a month's spending,
-  which `plan_report/rollover.rs` takes out of a budget's spending, and `buckets.rs` says what each
+  which `plan_report/rollover.rs` takes out of a budget's spending, with `claims.rs` keeping one
+  record per settled bill so that several months take it once, and `buckets.rs` says what each
   bill, budget and goal planned, spent and has left in one month, from the same pieces again, with
-  `buckets/period.rs` for a budget that repeats less often than monthly); `fx`, exchange rates held
+  `buckets/period.rs` for a budget that repeats less often than monthly and `buckets/shares.rs`
+  for which budget of a category each purchase counts on, never two); `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
   periods and the report). No I/O.

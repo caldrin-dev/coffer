@@ -5,14 +5,15 @@ use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
-use super::reduction::{ItemAdjustment, PoolKey, Reduction, reduce};
+use super::claims::{Claims, budget_runs};
+use super::reduction::{ItemAdjustment, PoolKey, reduce};
 use super::settled::settlement_of;
 use super::{
     CategorySpent, ForecastError, ForecastInput, ItemInput, LineSource, PaidBy, SpentTransaction,
     money, months_after,
 };
 use crate::fx::RateBook;
-use crate::ids::{CategoryId, PlannedItemId};
+use crate::ids::CategoryId;
 use crate::money::Money;
 use crate::plan::{CalendarMonth, EmergencyFunds, PlanDirection, PlanSpending, SettlementKind};
 
@@ -36,9 +37,6 @@ pub struct TakenByBills {
     pub category: CategoryId,
     pub amount: Money,
 }
-
-/// What earlier months took for each occurrence settled as paid, so that no month takes it again.
-type Claimed = BTreeMap<(PlannedItemId, Date), i128>;
 
 impl ForecastInput {
     /// Only what matching payments to bills reads, at `as_of`. It has no account, so it is for
@@ -109,77 +107,40 @@ pub fn bills_paid_in(
 /// A payment comes out of the month it was posted in, and it is posted in one, so no two months
 /// take it. A settled bill nothing fits can claim from the month before its own, its own and the
 /// one after, so here, unlike in one forecast, a month claims only what the months before it in
-/// `months` didn't. And it claims no more than there is, where the forecast's budgets just find
-/// nothing left.
+/// `months` didn't, and only while a budget runs in the category. When its payment is found after
+/// that, what it claimed is given back: in the payment's month, or, with no budget running then,
+/// in the months that lost it. And it claims no more than there is, where the forecast's budgets
+/// just find nothing left.
 ///
 /// # Errors
 /// Returns [`ForecastError::OutOfRange`] when a total does not fit in `i64`.
 pub fn taken_by_bills(
     months: impl IntoIterator<Item = ForecastInput>,
 ) -> Result<Vec<TakenByBills>, ForecastError> {
-    let mut claimed = Claimed::new();
-    let mut found = Vec::new();
+    let mut claims = Claims::default();
+    let mut taken: BTreeMap<(CalendarMonth, PoolKey), i128> = BTreeMap::new();
     for input in months {
-        let month = CalendarMonth::of(input.as_of).map_err(|_| ForecastError::OutOfRange)?;
-        let end_exclusive = months_after(input.as_of, input.horizon_months);
-        let reduction = reduce(&input, end_exclusive, input.as_of.last_of_month())?;
-        for (&key, &spent) in &reduction.spent {
-            let taken = spent - on_budgets(&input, &reduction, key, &mut claimed);
-            if taken != 0 {
-                found.push(TakenByBills {
-                    month,
-                    category: key.0,
-                    amount: money(taken, key.1)?,
-                });
-            }
+        let in_month = CalendarMonth::of(input.as_of).map_err(|_| ForecastError::OutOfRange)?;
+        let left = claims.left_in(&input, in_month, |key| budget_runs(&input, in_month, key))?;
+        for (&key, &spent) in &left.spent {
+            let on_budgets = left.on_budgets.get(&key).copied().unwrap_or_default();
+            *taken.entry((in_month, key)).or_default() += spent - on_budgets;
+        }
+        for (month, key, back) in left.given_back {
+            *taken.entry((month, key)).or_default() -= back;
         }
     }
-    Ok(found)
-}
-
-/// What the bills leave of `key`'s spending to its budgets, below 0 only when refunds exceed what
-/// was spent. Adds to `claimed` what the bills settled as paid claim of it.
-fn on_budgets(
-    input: &ForecastInput,
-    reduction: &Reduction,
-    key: PoolKey,
-    claimed: &mut Claimed,
-) -> i128 {
-    let mut left = reduction
-        .left_to_budgets
-        .get(&key)
-        .copied()
-        .unwrap_or_default();
-    let mut claims = Vec::new();
-    for (position, bill) in reduction.bills.iter().enumerate() {
-        let source = input.items.get(bill.index).map(|item| item.source);
-        let (Some(LineSource::PlannedItem { id }), true, Some(SettlementKind::Paid)) =
-            (source, bill.key == key, bill.settled)
-        else {
-            continue;
-        };
-        let already = claimed.entry((id, bill.on)).or_default();
-        match reduction.matching.settled_charges.get(&position) {
-            Some(&charge) => {
-                let claim = charge.min(bill.amount - *already);
-                left += charge - claim;
-                claims.push(((id, bill.on), claim));
-            }
-            // A transaction fits it, and that is all it takes, in the month it was posted in. Or
-            // it is dated before the history, and takes nothing.
-            None => *already = bill.amount,
-        }
-    }
-    // The claims come last, so what they lack is what `left` is below 0.
-    let claims_total: i128 = claims.iter().map(|&(_, claim)| claim).sum();
-    let mut available = (claims_total + left.min(0)).max(0);
-    let on_budgets = left.max((left + claims_total).min(0));
-    for (occurrence, claim) in claims {
-        let took = claim.min(available);
-        available -= took;
-        *claimed.entry(occurrence).or_default() += took;
-    }
-    on_budgets
+    taken
+        .into_iter()
+        .filter(|&(_, minor)| minor != 0)
+        .map(|((month, (category, currency)), minor)| {
+            Ok(TakenByBills {
+                month,
+                category,
+                amount: money(minor, currency)?,
+            })
+        })
+        .collect()
 }
 
 /// A stored outflow that isn't a budget. A goal has no occurrences, so it lists none.

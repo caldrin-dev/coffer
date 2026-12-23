@@ -3,7 +3,7 @@
 use jiff::Span;
 use jiff::civil::Date;
 
-use crate::plan::{IntervalUnit, PlanSchedule, days_between};
+use crate::plan::{CalendarMonth, IntervalUnit, PlanSchedule, days_between};
 
 const DAYS_PER_WEEK: i64 = 7;
 const MONTHS_PER_YEAR: i64 = 12;
@@ -40,6 +40,21 @@ impl PlanSchedule {
             }
             Self::OneOff { on } if (from..to_exclusive).contains(&on) => vec![on],
             Self::OneOff { .. } | Self::Goal { .. } => Vec::new(),
+        }
+    }
+
+    /// Whether it recurs over `month`: from the month of its first occurrence through the month
+    /// of its end date, whether or not an occurrence falls there.
+    #[must_use]
+    pub fn runs_in(&self, month: CalendarMonth) -> bool {
+        let first_day = month.first_day();
+        match *self {
+            Self::Recurring {
+                anchor_on, end_on, ..
+            } => {
+                anchor_on.first_of_month() <= first_day && end_on.is_none_or(|end| first_day <= end)
+            }
+            Self::OneOff { .. } | Self::Goal { .. } => false,
         }
     }
 }

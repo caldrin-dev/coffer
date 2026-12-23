@@ -42,20 +42,17 @@ use crate::plan::{PlanDirection, PlanSchedule, PlanSpending, SettlementKind};
 pub(super) type PoolKey = (CategoryId, Currency);
 
 /// One occurrence of an item, by its position in the input.
-struct Occurrence {
-    on: Date,
-    index: usize,
-    key: PoolKey,
-    amount: i128,
+pub(super) struct Occurrence {
+    pub(super) on: Date,
+    pub(super) index: usize,
+    pub(super) key: PoolKey,
+    pub(super) amount: i128,
 }
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct ItemAdjustment {
     /// What comes off a budget's occurrences this month.
     pub(super) reduced_by: i128,
-    /// What the month spent past every budget sharing the pool, on the last of them by date: it is
-    /// the one that ran out. It lowers no need.
-    pub(super) beyond_plan: i128,
     /// What a recurring bill or one-off dated before `as_of` still needs.
     pub(super) unpaid: i128,
     /// What the transactions say of each occurrence the look-back reaches, and of each later one
@@ -93,6 +90,9 @@ pub(super) struct Reduction {
     pub(super) matching: Matching,
     /// What each category and currency spent this month.
     pub(super) spent: BTreeMap<PoolKey, i128>,
+    /// `spent` less what `matching` says transactions paid, before any charge for a bill settled
+    /// as paid.
+    pub(super) unclaimed: BTreeMap<PoolKey, i128>,
     /// What `bills` left of `spent` to the budgets. Below 0 there is nothing left.
     pub(super) left_to_budgets: BTreeMap<PoolKey, i128>,
 }
@@ -126,7 +126,7 @@ pub(super) fn counts_from(item: &ItemInput, as_of: Date) -> Date {
     }
 }
 
-fn occurrences(
+pub(super) fn occurrences(
     dates: Vec<Date>,
     index: usize,
     key: PoolKey,
@@ -223,6 +223,7 @@ pub(super) fn reduce(
         days: month_start..=spent_through,
         input,
     };
+    let unclaimed = month.after_payments(&matching);
     let (left_to_budgets, assumed) = pools_settled(&month, &bills, &matching, &month_budgets);
 
     let Outcome {
@@ -242,7 +243,11 @@ pub(super) fn reduce(
         });
     }
     spending_sensitive_currencies.extend(month_budgets.iter().map(|one| one.key.1));
-    reduce_budgets(month_budgets, left_to_budgets.clone(), &mut by_item);
+    for (index, taken) in spend_on_budgets(month_budgets, &mut left_to_budgets.clone()) {
+        if let Some(adjustment) = by_item.get_mut(index) {
+            adjustment.reduced_by = taken;
+        }
+    }
 
     Ok(Reduction {
         by_item,
@@ -254,6 +259,7 @@ pub(super) fn reduce(
         bills,
         matching,
         spent,
+        unclaimed,
         left_to_budgets,
     })
 }
@@ -266,8 +272,8 @@ struct MonthSpent<'a> {
 }
 
 impl MonthSpent<'_> {
-    /// What each pool holds once `matching`, of `bills`, has taken what paid a bill.
-    fn after(&self, bills: &[Bill], matching: &Matching) -> BTreeMap<PoolKey, i128> {
+    /// What each pool holds once `matching` has taken the transactions that paid a bill.
+    fn after_payments(&self, matching: &Matching) -> BTreeMap<PoolKey, i128> {
         let mut pools = self.spent.clone();
         for (&at, &amount) in &matching.taken {
             if let Some(row) = self
@@ -280,6 +286,12 @@ impl MonthSpent<'_> {
                 *pool -= amount;
             }
         }
+        pools
+    }
+
+    /// The same, less what the bills settled as paid are charged.
+    fn after(&self, bills: &[Bill], matching: &Matching) -> BTreeMap<PoolKey, i128> {
+        let mut pools = self.after_payments(matching);
         for (&position, &charged) in &matching.settled_charges {
             if let Some(pool) = bills
                 .get(position)
@@ -481,30 +493,20 @@ fn record(
     Ok(())
 }
 
-/// Spends each pool on its budgets, earliest first and in input order on the same
-/// day. A pool below 0 is empty. What a pool still holds after its last budget is beyond the plan.
-fn reduce_budgets(
+/// Spends each pool on its budgets, earliest first and in input order on the same day, and says
+/// what each item took. A pool below 0 is empty. `pools` keeps what is past its budgets.
+pub(super) fn spend_on_budgets(
     mut budgets: Vec<Occurrence>,
-    mut pools: BTreeMap<PoolKey, i128>,
-    by_item: &mut [ItemAdjustment],
-) {
+    pools: &mut BTreeMap<PoolKey, i128>,
+) -> BTreeMap<usize, i128> {
     budgets.sort_by_key(|budget| budget.on);
-    let last_of: BTreeMap<PoolKey, usize> = budgets
-        .iter()
-        .map(|budget| (budget.key, budget.index))
-        .collect();
+    let mut taken_by: BTreeMap<usize, i128> = BTreeMap::new();
     for budget in budgets {
-        let (Some(pool), Some(item)) = (pools.get_mut(&budget.key), by_item.get_mut(budget.index))
-        else {
-            continue;
-        };
-        let taken = budget.amount.min((*pool).max(0));
-        *pool -= taken;
-        item.reduced_by += taken;
-    }
-    for (key, index) in last_of {
-        if let (Some(&pool), Some(item)) = (pools.get(&key), by_item.get_mut(index)) {
-            item.beyond_plan = pool.max(0);
+        if let Some(pool) = pools.get_mut(&budget.key) {
+            let taken = budget.amount.min((*pool).max(0));
+            *pool -= taken;
+            *taken_by.entry(budget.index).or_default() += taken;
         }
     }
+    taken_by
 }

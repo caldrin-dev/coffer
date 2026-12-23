@@ -92,6 +92,9 @@ pub(super) struct Matching {
     /// What each occurrence settled as paid takes from its pool, by its position in the bills,
     /// where no transaction fits it: the money was spent somehow, and may be in the pool.
     pub(super) settled_charges: BTreeMap<usize, i128>,
+    /// The transaction in `taken` that fits an occurrence settled as paid, by its position in the
+    /// bills.
+    pub(super) settled_payments: BTreeMap<usize, usize>,
     /// The refunds that undid no charge.
     pub(super) uncounted_refunds: Vec<usize>,
 }
@@ -255,6 +258,7 @@ pub(super) fn match_bills(bills: &[Bill], input: &ForecastInput) -> Matching {
         seen: vec![Seen::Nothing; bills.len()],
         taken: BTreeMap::new(),
         settled_charges: BTreeMap::new(),
+        settled_payments: BTreeMap::new(),
         uncounted_refunds,
     };
     for &payment in &payments {
@@ -322,6 +326,7 @@ fn point_at_the_rest(
             // it matched.
             (Some(payment), Some(_)) => {
                 matching.taken.insert(payment.at, payment.amount);
+                matching.settled_payments.insert(position, payment.at);
             }
             // Paid some way nothing fits, such as in two parts: any of the category's money may
             // be how, so that much of it is no budget's. For last month's bill, that is what

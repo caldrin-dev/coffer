@@ -19,6 +19,7 @@ mod bills_paid;
 mod book;
 mod buckets;
 mod cautions;
+mod claims;
 mod free_money;
 mod item_input;
 mod lines;
@@ -34,7 +35,7 @@ pub use bill_matching::{
 pub use bills_paid::{PaidOccurrence, TakenByBills, bills_paid_in, taken_by_bills};
 pub use buckets::{
     Bucket, BucketKind, BucketPeriod, BucketTotals, Buckets, BucketsInput, EmergencyFundBucket,
-    GoalBucket, LongBudget, Pace, PeriodSpent, compute_buckets, long_budgets,
+    GoalBucket, LongBudget, Pace, PeriodSpent, compute_buckets, long_budgets, long_budgets_spent,
 };
 pub use free_money::{FreeMoney, FreeMoneyCurrency, MUST_PAY_DAYS, StillNeed, compute_free_money};
 pub use lines::{CountingFacts, left_out_of_forecast};

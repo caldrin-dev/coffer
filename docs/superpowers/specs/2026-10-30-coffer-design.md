@@ -885,7 +885,8 @@ to today's, less what they spent on it: each month's `actual` less what the bill
 take of it, exactly what the forecast on the month's last day, or today, takes off the category's pool
 (R9, R9a, R9b), but among every payment `actual` counts. A payment comes out of the month it was posted
 in, once. A bill settled as `paid` that nothing fits can come off the pool in three forecasts, a month
-apart; over several reported months it takes its amount once, earliest first. A net refund adds to what
+apart; over several reported months it takes its amount once, earliest first, only from months with a
+budget running, and when a later month holds its payment, what it took is given back. A net refund adds to what
 is left. Items share a category's pool, so it isn't per item. A bill has none.
 A month's spending counts only while a budget in that category and currency is running,
 from the month of its first occurrence through the month of its end date, so a

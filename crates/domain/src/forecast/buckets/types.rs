@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::pace::Pace;
 use super::period::BucketPeriod;
-use crate::forecast::{Blocker, Caution, ForecastInput, ForecastStatus, FreeMoney, TakenByBills};
+use crate::forecast::{Blocker, Caution, ForecastInput, ForecastStatus, FreeMoney};
 use crate::ids::{CategoryId, PlannedItemId};
 use crate::money::{Currency, Money};
 use crate::plan::{CalendarMonth, PlanTier};
@@ -19,23 +19,20 @@ pub struct BucketsInput {
     pub forecast: ForecastInput,
     /// The month `forecast.as_of` falls in.
     pub month: CalendarMonth,
-    /// One per budget that [`long_budgets`](super::long_budgets) lists, one that spent nothing
-    /// included.
+    /// What [`long_budgets_spent`](super::long_budgets_spent) says of `forecast.items` and
+    /// `month`: one per budget that [`long_budgets`](super::long_budgets) lists.
     pub long_period_spent: Vec<PeriodSpent>,
     /// Free money at the same day, from the same input. Only read for this month.
     pub free_money: Option<FreeMoney>,
 }
 
-/// What was spent over the period of a budget that repeats less often than monthly.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a budget that repeats less often than monthly spent over its period, through `as_of`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeriodSpent {
     pub item: PlannedItemId,
-    /// What its category spent in its currency from the period's first day through `as_of`.
-    pub category_spent_minor: i64,
-    /// What [`taken_by_bills`](crate::forecast::taken_by_bills) says of the months from the
-    /// period's first through the one asked for. Rows of other categories, currencies and months
-    /// are left out here.
-    pub taken_by_bills: Vec<TakenByBills>,
+    /// Its share of what its category spent each month past the bills and the budgets repeating
+    /// monthly or more often. Never below 0.
+    pub spent_minor: i64,
 }
 
 /// For one month, what every bill, budget and goal planned, spent and has left.
@@ -93,8 +90,10 @@ pub struct Bucket {
     /// Its occurrences in the month, or in `period`, at the values in force in the month.
     pub planned: Money,
     /// For a bill or a one-off, what paid it, or its planned amount where a person settled it as
-    /// paid. For a budget, its share of the category's spending, never below 0: budgets sharing a
-    /// category are used up in date order, and the last carries what is past them all.
+    /// paid. For a budget, its share of the category's spending, never below 0, so that each
+    /// purchase counts on one budget. Those sharing a category are used up in date order, and the
+    /// last carries what is past them all; one that repeats less often than monthly comes after
+    /// the others, and only what a month spent past them counts for it.
     pub spent: Money,
     /// What it still needs, never below 0. For a bill or a one-off, its unpaid occurrences: one
     /// paid for less, or skipped, needs nothing.

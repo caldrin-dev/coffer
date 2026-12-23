@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Happened, Key, MonthPaid, Pair, PlanReportInput, Planned, ReportItem, RolloverRow};
 use crate::forecast::{ForecastError, money};
-use crate::plan::{CalendarMonth, PlanSchedule, PlanSpending};
+use crate::plan::{CalendarMonth, PlanSpending};
 
 /// What bills take, added up by month, category and currency.
 pub(super) fn paid_by_month(bills_paid: &[MonthPaid]) -> BTreeMap<Key, i128> {
@@ -39,7 +39,7 @@ pub(super) fn rollover_rows(
                 let values = item.versions.in_force(month);
                 values.spending == Some(PlanSpending::Budget)
                     && (values.category, values.amount.currency) == pair
-                    && runs_in(&item.schedule, month)
+                    && item.schedule.runs_in(month)
             });
             if !running {
                 continue;
@@ -58,16 +58,4 @@ pub(super) fn rollover_rows(
         }
     }
     Ok(rows)
-}
-
-/// Whether a budget on `schedule` is running in `month`: from the month of its first
-/// occurrence through the month of its end date, whether or not an occurrence falls there.
-fn runs_in(schedule: &PlanSchedule, month: CalendarMonth) -> bool {
-    let first_day = month.first_day();
-    match *schedule {
-        PlanSchedule::Recurring {
-            anchor_on, end_on, ..
-        } => anchor_on.first_of_month() <= first_day && end_on.is_none_or(|end| first_day <= end),
-        PlanSchedule::OneOff { .. } | PlanSchedule::Goal { .. } => false,
-    }
 }

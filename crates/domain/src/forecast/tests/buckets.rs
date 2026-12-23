@@ -12,8 +12,8 @@ use super::{
 use crate::forecast::{
     AccountInput, Blocker, Bucket, BucketKind, BucketPeriod, BucketTotals, Buckets, BucketsInput,
     CategorySpent, Caution, EmergencyFundBucket, ForecastError, ForecastInput, ForecastStatus,
-    ItemInput, Pace, PeriodSpent, SpentTransaction, compute_buckets, compute_free_money,
-    long_budgets, taken_by_bills,
+    ItemInput, Pace, SpentTransaction, compute_buckets, compute_free_money, long_budgets,
+    long_budgets_spent,
 };
 use crate::ids::CategoryId;
 use crate::money::Currency;
@@ -22,6 +22,7 @@ use crate::plan::{
 };
 
 mod agreement;
+mod shared_category;
 
 const TODAY: Date = date(2026, 11, 10);
 const LAST_OF_OCTOBER: Date = date(2026, 10, 31);
@@ -49,6 +50,29 @@ fn spent_in(rows: &[SpentTransaction], from: Date, through: Date) -> Vec<Categor
         .collect()
 }
 
+/// Each month from the first day a long budget's period starts through `forecast`'s.
+fn period_months(forecast: &ForecastInput, rows: &[SpentTransaction]) -> Vec<ForecastInput> {
+    let as_of = forecast.as_of;
+    let first = long_budgets(&forecast.items, month(as_of))
+        .unwrap()
+        .iter()
+        .map(|long| month(long.period.from))
+        .min();
+    iter::successors(first, |one| Some(one.next()))
+        .take_while(|one| *one <= month(as_of))
+        .map(|one| {
+            let day = one.first_day().last_of_month().min(as_of);
+            ForecastInput::to_match_bills(
+                day,
+                forecast.items.clone(),
+                spent_in(rows, one.first_day(), day),
+                rows.to_vec(),
+                forecast.earliest_transaction,
+            )
+        })
+        .collect()
+}
+
 /// What `items` and `rows` give the buckets of `as_of`'s month, gathered as the ledger does.
 fn gathered(as_of: Date, items: Vec<ItemInput>, rows: &[SpentTransaction]) -> BucketsInput {
     let forecast = ForecastInput {
@@ -59,37 +83,14 @@ fn gathered(as_of: Date, items: Vec<ItemInput>, rows: &[SpentTransaction]) -> Bu
         items,
         ..household()
     };
-    let long_period_spent = long_budgets(&forecast.items, month(as_of))
-        .unwrap()
-        .into_iter()
-        .map(|long| {
-            let from = long.period.from;
-            let months = iter::successors(Some(month(from)), |one| Some(one.next()))
-                .take_while(|one| *one <= month(as_of))
-                .map(|one| {
-                    let day = one.first_day().last_of_month().min(as_of);
-                    ForecastInput::to_match_bills(
-                        day,
-                        forecast.items.clone(),
-                        spent_in(rows, one.first_day(), day),
-                        rows.to_vec(),
-                        forecast.earliest_transaction,
-                    )
-                });
-            PeriodSpent {
-                item: long.item,
-                category_spent_minor: spent_in(rows, from, as_of)
-                    .iter()
-                    .filter(|row| (row.category, row.currency) == (long.category, long.currency))
-                    .map(|row| row.spent_minor)
-                    .sum(),
-                taken_by_bills: taken_by_bills(months).unwrap(),
-            }
-        })
-        .collect();
     BucketsInput {
         month: month(as_of),
-        long_period_spent,
+        long_period_spent: long_budgets_spent(
+            &forecast.items,
+            month(as_of),
+            period_months(&forecast, rows),
+        )
+        .unwrap(),
         free_money: (as_of == TODAY).then(|| compute_free_money(&forecast).unwrap()),
         forecast,
     }

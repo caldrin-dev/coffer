@@ -183,7 +183,7 @@ async fn months_outside_the_range_are_left_out() {
     assert_eq!(report["not_the_households"], says(-30));
 }
 
-/// The plan has no history, and neither has whose money an account is.
+/// Whose money an account is has no history, unlike the plan: past months follow what it is now.
 #[tokio::test]
 async fn moving_an_account_moves_its_past() {
     let world = world().await;

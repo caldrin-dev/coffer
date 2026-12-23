@@ -352,3 +352,7 @@ change something above, this section wins.
 10. **Budgets that don't repeat monthly.** Weekly budgets count their occurrences in the month, as
     today, and pace is linear over the month. Budgets repeating less often than monthly show
     planned and spent for their own period and get **no pace marker and no run-out heads-up**.
+    **No purchase counts in two buckets:** each month's spending, less its bills, first fills
+    that month's budgets repeating monthly or more often, and only what is past them counts for
+    the longer one. Several longer budgets sharing a category fill in date order, and the last
+    carries the excess.
