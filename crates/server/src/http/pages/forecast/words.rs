@@ -668,7 +668,7 @@ fn cover_unused_sentence(names: &Names<'_>, target: PlannedItemId, unused: Money
     let name = names.item(LineSource::PlannedItem { id: target });
     format!(
         "{} given to {} this month isn't needed any more, because it is no longer over its plan \
-         by that much. It counts as free. The cover can be taken back until the month ends.",
+         by that much. It may count as free. The cover can be taken back until the month ends.",
         money(unused),
         name.unwrap_or("a planned item"),
     )

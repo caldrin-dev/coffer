@@ -11441,7 +11441,7 @@
           },
           {
             "type": "object",
-            "description": "`unused` of a cover made this month pays for nothing: the bucket it went to, `to`, is no\nlonger over by that much, since a payment was changed, filed elsewhere or settled. A bill\nneeds its unpaid occurrences and no more, and nothing is held for a budget that repeats\nless often than monthly in a month it has no occurrence in, so that money counts as free.\nUndo the cover before the month ends if it is no longer needed: after it, the cover stays.",
+            "description": "`unused` of a cover made this month isn't needed any more: the bucket it went to, `to`, is\nno longer over by that much, since a payment was changed, filed elsewhere or settled. A bill\nneeds its unpaid occurrences and no more, and nothing is held for a budget that repeats\nless often than monthly in a month it has no occurrence in, so that money may count as\nfree: it does if it was held for the cover's source.\nUndo the cover before the month ends if it is no longer needed: after it, the cover stays.",
             "required": [
               "cover",
               "to",
