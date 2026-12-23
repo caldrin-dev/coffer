@@ -20,7 +20,7 @@
 //!
 //! A settled occurrence (R9a) is out of all of this: it owes no gap and pays no transaction away
 //! from another bill. One settled as paid does keep what it was paid with off a budget, but never
-//! so far that settling raises the need.
+//! so far that settling raises the need before covers.
 //!
 //! Spending does nothing to stored income, but a deposit does (R9d): an occurrence that
 //! [`income_arrived`] says has already arrived is in the balance, so it needs no counting.
@@ -53,7 +53,6 @@ use crate::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending, Sett
 pub(super) type PoolKey = (CategoryId, Currency);
 
 /// One occurrence of an item, by its position in the input.
-#[derive(Clone, Copy)]
 pub(super) struct Occurrence {
     pub(super) on: Date,
     pub(super) index: usize,
@@ -241,7 +240,7 @@ pub(super) fn reduce_with(
     let (left_to_budgets, assumed) = match closed {
         None => {
             let until = (reducible_until, end_exclusive);
-            pools_settled(&month, &bills, &matching, &month_budgets, &covers, until)?
+            pools_settled(&month, &bills, &matching, &month_budgets, in_month, until)
         }
         Some(record) => record.left_in(in_month),
     };

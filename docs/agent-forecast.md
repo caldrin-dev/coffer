@@ -853,7 +853,9 @@ one pool of spending:
    `unpaid`, no caution and no payment of its own, so a transaction goes to the next bill
    or a budget. Settled as `paid` it also keeps what it was paid with off the budgets: all of a
    transaction that fits, or else up to its amount of the pool, never so far that settling
-   raises the need. A budget can then read low with no caution, and only its `reduced_by`
+   raises the need before covers. A bill that lent its money keeps off as much as if it had
+   not, so settling it may raise the need by up to what it lent, which its bucket shows as
+   `over`. A budget can then read low with no caution, and only its `reduced_by`
    shows it: rent of 2,000 charged 2,300 doesn't fit, so 300 reduces a budget of 500. Its
    other months are as ever.
 5. A bill or one-off dated `as_of` or within the next 7 days that a payment already

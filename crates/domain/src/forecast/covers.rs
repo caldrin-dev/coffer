@@ -143,23 +143,14 @@ impl Figures {
         adjustment: &ItemAdjustment,
         month: CalendarMonth,
     ) -> Self {
-        let occurrences = occurrences_paid(item, adjustment, month).map(|one| {
-            let paid = one.paid.map(|paid| i128::from(paid.amount.minor_units));
-            (one.settled, paid)
-        });
-        Self::of_occurrences(item.amount.minor_units.into(), occurrences)
-    }
-
-    /// The same for occurrences of `planned` each: what a person said of each, and what a
-    /// transaction paid for it.
-    pub(super) fn of_occurrences(
-        planned: i128,
-        occurrences: impl Iterator<Item = (Option<SettlementKind>, Option<i128>)>,
-    ) -> Self {
+        let planned = i128::from(item.amount.minor_units);
         let mut figures = Self::default();
-        for occurrence in occurrences {
+        for occurrence in occurrences_paid(item, adjustment, month) {
             figures.planned += planned;
-            match occurrence {
+            let paid = occurrence
+                .paid
+                .map(|paid| i128::from(paid.amount.minor_units));
+            match (occurrence.settled, paid) {
                 (Some(SettlementKind::Paid), _) => figures.spent += planned,
                 (Some(SettlementKind::Skipped), _) => figures.saved += planned,
                 (None, Some(paid)) => {
@@ -254,7 +245,7 @@ fn parties(
 /// What an input's covers move in one month. It is read from the plan alone, so it is the same
 /// whatever was spent, paid or settled.
 pub(super) struct CoverMoves {
-    pub(super) month: CalendarMonth,
+    month: CalendarMonth,
     /// One per item, in input order.
     pub(super) moves: Vec<Moves>,
     /// What to say of the covers that fall short.
@@ -336,7 +327,7 @@ impl CoverMoves {
     /// its occurrences is spent, and what `past_budgets` says its category spent past all its
     /// budgets, if that is on it. `None` for one that repeats less often than monthly and has no
     /// occurrence in the month, since no money is held for it.
-    pub(super) fn budget_figures(
+    fn budget_figures(
         &self,
         index: usize,
         item: &ItemInput,

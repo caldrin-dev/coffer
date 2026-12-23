@@ -155,6 +155,21 @@ fn moves(input: &ForecastInput) -> Vec<Moves> {
     by_item.map(|adjustment| adjustment.moves).collect()
 }
 
+/// What covers took in each currency from the bills settled in `as_of`'s month: the most settling
+/// them may raise the need by.
+pub(in crate::forecast::tests) fn lent_by_settled(
+    input: &ForecastInput,
+) -> BTreeMap<Currency, i128> {
+    let month = CalendarMonth::of(input.as_of).unwrap();
+    let mut lent = BTreeMap::new();
+    for (item, moves) in input.items.iter().zip(moves(input)) {
+        if item.settled.contains_key(&month) {
+            *lent.entry(item.amount.currency).or_default() += moves.out_of;
+        }
+    }
+    lent
+}
+
 /// What free money holds back in each currency: what the plan still needs, and what goals have.
 pub(in crate::forecast::tests) fn held(input: &ForecastInput) -> BTreeMap<Currency, (i128, i128)> {
     let answer = compute_free_money(input).unwrap();

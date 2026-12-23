@@ -23,7 +23,7 @@ use crate::forecast::{
 };
 use crate::ids::CategoryId;
 use crate::money::Money;
-use crate::plan::{IntervalUnit, PlanDirection, PlanSchedule};
+use crate::plan::{IntervalUnit, PlanDirection, PlanSchedule, PlanTier, SettlementKind};
 
 /// Upkeep of 300 a quarter from 1 November and a garden of 100 a month on the 15th share a
 /// category; a flexible budget of 100 in its own is over.
@@ -88,6 +88,38 @@ fn a_longer_budget_frees_all_it_lends_beside_a_monthly_one() {
     let after = on(TODAY, &home.items(), &rows, &[cover]);
     assert_eq!(figures(&after, "Upkeep"), [50, 50, 0, 0]);
     assert_eq!(free(&after) - free(&before), 250);
+}
+
+/// Lessons of 100 that lent 60 to Big, over by 60, share a category with an unspent fun budget of
+/// 100. 80 was spent there, which doesn't fit the lessons. Settled as paid, the lessons keep all 80
+/// off the fun, as they do with no cover: they are over by the 60 they no longer had, and the
+/// fun's 100 stay held.
+#[test]
+fn a_bill_that_lent_is_settled_as_paid() {
+    let (shared, other) = (CategoryId::new(), CategoryId::new());
+    let mut lessons = ItemInput {
+        tier: Some(PlanTier::Flexible),
+        ..monthly("Lessons", usd(100), date(2026, 11, 5), shared)
+    };
+    lessons.settled.insert(month(TODAY), SettlementKind::Paid);
+    let fun = budget(monthly("Fun", usd(100), date(2026, 11, 1), shared));
+    let big = budget(monthly("Big", usd(100), date(2026, 11, 1), other));
+    let cover = from_item(&lessons, &big, 60);
+    let items = [lessons, fun, big];
+    let rows = [
+        paid_on(other, usd(160), date(2026, 11, 7)),
+        paid_on(shared, usd(80), date(2026, 11, 5)),
+    ];
+    for (covers, lessons, big) in [
+        (vec![], [100, 100, 0, 0], [100, 160, 0, 60]),
+        (vec![cover], [40, 100, 0, 60], [160, 160, 0, 0]),
+    ] {
+        let answer = on(TODAY, &items, &rows, &covers);
+        assert_eq!(figures(&answer, "Lessons"), lessons);
+        assert_eq!(figures(&answer, "Fun"), [100, 0, 100, 0]);
+        assert_eq!(figures(&answer, "Big"), big);
+        assert_eq!(1_000_000 - free(&answer), 100, "the fun's 100 are held");
+    }
 }
 
 /// What a stored outflow becomes: 0 a budget of three months, 1 a monthly one, from this day of the

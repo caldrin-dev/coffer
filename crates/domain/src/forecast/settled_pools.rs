@@ -1,28 +1,29 @@
 //! How much of a category's spending is its budgets' when a bill in it was settled (spec §8.9
 //! R9a). One settled as paid was paid with something, which may be in the category's spending, so
 //! it keeps that off the budgets, but never so far that settling raises what the category still
-//! needs, [covers](super::covers) counted.
+//! needs before [covers](super::covers).
 //!
-//! Covers matter to that because they move the plan. A bill that lent its money saves nothing when
-//! it is settled, so it may not take any spending off the budget it lent to either.
+//! Covers count for nothing here: they move the plan and never the spending. So a bill that lent
+//! its money keeps off the budgets what it would have kept without lending, and settling it may
+//! raise the need by up to what it lent, which its bucket shows as `over`. Counting covers would
+//! leave its budgets that much spending instead, and free money too high with nothing to say so.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
 
+use super::ForecastInput;
 use super::bill_matching::{Bill, Matching, Seen, match_bills};
-use super::covers::{CoverMoves, Figures};
 use super::reduction::{
     MonthSpent, Occurrence, PoolKey, bills_and_budgets, is_stored_budget, pool_key,
-    spend_on_budgets,
 };
 use super::settled::settlement_of;
-use super::{ForecastError, ForecastInput};
 use crate::plan::CalendarMonth;
 
-/// The pools `matching` leaves, and none lower than settling can have made it: what a category
-/// needs with its bills settled is no more than with none settled. That holds however a settled
-/// bill sends a payment on: to one not yet due, which then needs nothing, or to a smaller one in
+/// The pools `matching` leaves in `in_month`, none lower than what its budgets would use with
+/// nothing settled, less what settling saved in its category. A budget's need rises by no more
+/// than that use falls, so settling can't raise the need before covers, however a settled bill
+/// sends a payment on: to one not yet due, which then needs nothing, or to a smaller one in
 /// tolerance.
 ///
 /// Also the pools where that assumption moved the pool: a charge no transaction fits, or the
@@ -32,12 +33,12 @@ pub(super) fn pools_settled(
     bills: &[Bill],
     matching: &Matching,
     month_budgets: &[Occurrence],
-    covers: &CoverMoves,
+    in_month: CalendarMonth,
     (reducible_until, end_exclusive): (Date, Date),
-) -> Result<(BTreeMap<PoolKey, i128>, BTreeSet<PoolKey>), ForecastError> {
+) -> (BTreeMap<PoolKey, i128>, BTreeSet<PoolKey>) {
     let mut pools = month.after(bills, matching);
     if bills.iter().all(|bill| bill.settled.is_none()) {
-        return Ok((pools, BTreeSet::new()));
+        return (pools, BTreeSet::new());
     }
     let mut assumed: BTreeSet<PoolKey> = matching
         .settled_charges
@@ -54,113 +55,55 @@ pub(super) fn pools_settled(
     let (plain, _) = bills_and_budgets(&clear, reducible_until, end_exclusive);
     let unsettled = match_bills(&plain, &clear);
     let pools_unsettled = month.after(&plain, &unsettled);
-    let needs = Needs {
-        input: month.input,
-        month_budgets,
-        covers,
-    };
-    let bills_before = needs.of_bills(&clear, &plain, &unsettled.seen);
-    let bills_now = needs.of_bills(month.input, bills, &matching.seen);
+    let bills_before = bills_need(&clear, in_month, &plain, &unsettled.seen);
+    let bills_now = bills_need(month.input, in_month, bills, &matching.seen);
+    let mut planned: BTreeMap<PoolKey, i128> = BTreeMap::new();
+    for budget in month_budgets {
+        *planned.entry(budget.key).or_default() += budget.amount;
+    }
     for (key, pool) in &mut pools {
         let of_key = |amounts: &BTreeMap<PoolKey, i128>| amounts.get(key).copied().unwrap_or(0);
-        let before = needs.of_budgets(*key, of_key(&pools_unsettled))? + of_key(&bills_before);
-        let floored = needs.least_pool(*key, *pool, before - of_key(&bills_now))?;
+        let planned = of_key(&planned);
+        let used_before = of_key(&pools_unsettled).min(planned);
+        let saved = of_key(&bills_before) - of_key(&bills_now);
+        // The budgets can use no more than they plan.
+        let floored = (*pool).max((used_before - saved).min(planned));
         if floored > *pool {
             assumed.insert(*key);
         }
         *pool = floored;
     }
-    Ok((pools, assumed))
+    (pools, assumed)
 }
 
-/// What a category still needs, once covers have moved its plan.
-struct Needs<'a> {
-    input: &'a ForecastInput,
-    month_budgets: &'a [Occurrence],
-    covers: &'a CoverMoves,
-}
-
-impl Needs<'_> {
-    /// What `seen` leaves `bills`, those of `input`, needing per category and currency: an
-    /// occurrence counts in full unless it was paid, whatever its date. Nothing that is settled or
-    /// dated before the history counts. Those of the month are read with what covers gave their
-    /// item or took.
-    fn of_bills(
-        &self,
-        input: &ForecastInput,
-        bills: &[Bill],
-        seen: &[Seen],
-    ) -> BTreeMap<PoolKey, i128> {
-        let month = self.covers.month;
-        let mut needed: BTreeMap<PoolKey, i128> = BTreeMap::new();
-        let mut paid: BTreeMap<(usize, Date), i128> = BTreeMap::new();
-        for (bill, seen) in bills.iter().zip(seen) {
-            let of_month = CalendarMonth::of(bill.on) == Ok(month);
-            if let Seen::Paid(_, amount) = *seen {
-                paid.insert((bill.index, bill.on), amount);
-            } else if bill.settled.is_none() && !bill.before_history && !of_month {
-                *needed.entry(bill.key).or_default() += bill.amount;
+/// What `seen` leaves `bills`, those of `input`, needing per category and currency: an occurrence
+/// counts in full unless it was paid, whatever its date, and so does each of `month` that is too
+/// far ahead to be one of `bills`. Nothing that is settled or dated before the history counts.
+fn bills_need(
+    input: &ForecastInput,
+    month: CalendarMonth,
+    bills: &[Bill],
+    seen: &[Seen],
+) -> BTreeMap<PoolKey, i128> {
+    let mut needed: BTreeMap<PoolKey, i128> = BTreeMap::new();
+    let mut paid: BTreeSet<(usize, Date)> = BTreeSet::new();
+    for (bill, seen) in bills.iter().zip(seen) {
+        let of_month = CalendarMonth::of(bill.on) == Ok(month);
+        if matches!(seen, Seen::Paid(..)) {
+            paid.insert((bill.index, bill.on));
+        } else if bill.settled.is_none() && !bill.before_history && !of_month {
+            *needed.entry(bill.key).or_default() += bill.amount;
+        }
+    }
+    for (index, item) in input.items.iter().enumerate() {
+        let Some(key) = pool_key(item).filter(|_| !is_stored_budget(item)) else {
+            continue;
+        };
+        for on in item.occurrences_in(month) {
+            if settlement_of(item, on).is_none() && !paid.contains(&(index, on)) {
+                *needed.entry(key).or_default() += i128::from(item.amount.minor_units);
             }
         }
-        for (index, item) in input.items.iter().enumerate() {
-            let Some(key) = pool_key(item).filter(|_| !is_stored_budget(item)) else {
-                continue;
-            };
-            let occurrences = item
-                .occurrences_in(month)
-                .into_iter()
-                .map(|on| (settlement_of(item, on), paid.get(&(index, on)).copied()));
-            let figures = Figures::of_occurrences(item.amount.minor_units.into(), occurrences);
-            *needed.entry(key).or_default() += self.covers.after(index, figures).left;
-        }
-        needed
     }
-
-    /// What the budgets of `key` need when `pool` is what they spent.
-    fn of_budgets(&self, key: PoolKey, pool: i128) -> Result<i128, ForecastError> {
-        let of_key = self.month_budgets.iter().filter(|budget| budget.key == key);
-        let mut past_budgets = BTreeMap::from([(key, pool)]);
-        let taken = spend_on_budgets(of_key.copied().collect(), &mut past_budgets);
-        let mut needed = 0;
-        for (index, item) in self.input.items.iter().enumerate() {
-            if is_stored_budget(item) && pool_key(item) == Some(key) {
-                let taken = taken.get(&index).copied().unwrap_or_default();
-                let figures = self
-                    .covers
-                    .budget_figures(index, item, taken, &past_budgets)?;
-                needed += figures.map_or(0, |plain| self.covers.after(index, plain).left);
-            }
-        }
-        Ok(needed)
-    }
-
-    /// The least pool, `pool` or more, that leaves the budgets of `key` needing `at_most`, or as
-    /// little as any pool can. What they need never rises with the pool.
-    fn least_pool(&self, key: PoolKey, pool: i128, at_most: i128) -> Result<i128, ForecastError> {
-        if self.of_budgets(key, pool)? <= at_most {
-            return Ok(pool);
-        }
-        // Past all they plan and all they were given, more spending changes nothing.
-        let of_key = self.month_budgets.iter().filter(|budget| budget.key == key);
-        let planned: i128 = of_key.map(|budget| budget.amount).sum();
-        let items = self.input.items.iter().zip(&self.covers.moves);
-        let given: i128 = items
-            .filter(|(item, _)| pool_key(item) == Some(key))
-            .map(|(_, moves)| moves.into)
-            .sum();
-        let (mut too_little, mut enough) = (pool, planned + given);
-        let at_most = at_most.max(self.of_budgets(key, enough)?);
-        if self.of_budgets(key, too_little)? <= at_most {
-            return Ok(pool);
-        }
-        while enough - too_little > 1 {
-            let middle = too_little + (enough - too_little) / 2;
-            if self.of_budgets(key, middle)? <= at_most {
-                enough = middle;
-            } else {
-                too_little = middle;
-            }
-        }
-        Ok(enough)
-    }
+    needed
 }

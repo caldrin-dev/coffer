@@ -280,22 +280,20 @@ fn covered(from: &ItemInput, to: &ItemInput, minor: i64) -> CoverInput {
 
 /// The household behind the committed seed, by hand. A course of 1,000 on 5 November that nothing
 /// paid, and an upkeep budget of 500 with 900 spent, whose 400 over the course covered. The two
-/// plan 1,500 and 900 of it is spent, so 600 is needed, all of it the course's. Settling the course
-/// saves only those 600: the 400 it lent were spent by the budget. So it may take 600 of the 900
-/// off the budget, which needs its 900 less the 300 left, and not all 900, which would raise the
-/// need to 900. The note says those 300 may have been the course's.
+/// plan 1,500 and 900 of it is spent, so 600 is needed, all of it the course's. Settled as paid, the
+/// course was paid with its 1,000, so it keeps all 900 off the budget, as it does with no cover,
+/// and the budget still has its 900. The need rises by 300, less than the 400 the course lent and
+/// is now over by. No spending lowers the budget, so there is no note.
 #[test]
-fn a_settled_bill_that_lent_takes_no_more_than_it_had_left() {
+fn a_settled_bill_that_lent_keeps_all_it_was_paid_with_off_the_budget() {
     let input = a_course_that_lent();
     assert_eq!(need(&unsettled(&input)), 600);
-    assert_eq!(need(&input), 600);
-    let notes = run_as_given(&input).settled_budgets;
-    assert_eq!(notes.len(), 1, "one budget");
-    assert_eq!(notes[0].amount, usd(300));
+    assert_eq!(need(&input), 900);
+    assert!(run_as_given(&input).settled_budgets.is_empty(), "no budget");
 }
 
 /// A report reads today's month from the bills and budgets alone, and the settled course takes
-/// there what it takes in the forecast and the buckets: 600 of the 900, not all of it.
+/// there what it takes in the forecast and the buckets: all 900.
 #[test]
 fn a_report_takes_of_a_settled_bill_that_lent_what_the_forecast_does() {
     let input = a_course_that_lent();
@@ -309,7 +307,7 @@ fn a_report_takes_of_a_settled_bill_that_lent_what_the_forecast_does() {
     );
     let taken = taken_this_month(&input);
     assert_eq!(taken.len(), 1, "one category");
-    assert_eq!(taken[0].amount, usd(600));
+    assert_eq!(taken[0].amount, usd(900));
     assert_eq!(taken_this_month(&report), taken);
 }
 
@@ -502,9 +500,10 @@ proptest! {
         );
     }
 
-    /// The same with covers between its bills and budgets, and from a goal.
+    /// With covers between its bills and budgets, and from a goal, a settled bill that lent may
+    /// raise the need, by what covers took from it at most. Without one it still never rises.
     #[test]
-    fn settling_never_raises_the_need_with_covers(
+    fn settling_raises_the_need_by_no_more_than_settled_bills_lent(
         crowded in crowded_household(),
         picks in super::properties::cover_picks(),
     ) {
@@ -516,9 +515,11 @@ proptest! {
         }
         input.items.push(trip);
         input.covers = super::properties::covers_of(&picks, &input.items, input.as_of);
+        let lent = super::properties::lent_by_settled(&input);
+        let lent = lent.get(&usd(0).currency).copied().unwrap_or_default();
         prop_assert!(
-            need(&input) <= need(&unsettled(&input)),
-            "settling raised the need"
+            i128::from(need(&input)) <= i128::from(need(&unsettled(&input))) + lent,
+            "settling raised the need by more than was lent"
         );
     }
 }

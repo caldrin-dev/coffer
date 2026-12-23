@@ -9,7 +9,7 @@ use super::super::{
     ITEMS, TRANSACTIONS, World, caution, goal_schedule, kinds, monthly, noon, one_off_on, outflow,
     usd, with, world,
 };
-use super::{ANSWERS, Plan, confirmed, cover, figures, from, named};
+use super::{ANSWERS, Plan, confirmed, cover, figures, free_minor, from, line, named};
 
 pub(super) const NOVEMBER: &str = "/api/v1/buckets?month=2026-11";
 pub(super) const UNUSED: &str = "cover_not_needed";
@@ -92,7 +92,50 @@ async fn a_cover_of_a_bill_that_is_no_longer_over_is_said_to_be_unused() {
     assert!(!kinds(&free, "cautions").contains(&UNUSED.to_owned()));
 }
 
-/// The same with a budget, which holds what it was given: nothing is freed, so nothing is said.
+/// Lessons of 100.00 lend 60.00 to Big, 60.00 over, beside an unspent fun budget of 100.00 in their
+/// category, where 80.00 was spent. Settled as paid, the lessons are over by the 60.00 they lent and
+/// keep the 80.00 off the fun, so its 100.00 stay held in every answer: the cover freed nothing.
+#[tokio::test]
+async fn a_bill_that_lent_and_is_settled_as_paid_frees_nothing() {
+    let world = world().await;
+    let checking = world.overspent().await.checking;
+    let shared = world.expense("Shared").await;
+    let lessons = outflow("Lessons", 10_000, shared, &monthly("2026-11-05"));
+    let lessons = world.item(&with(lessons, "tier", json!("flexible"))).await;
+    let fun = outflow("Fun", 10_000, shared, &monthly("2026-11-01"));
+    world.item(&with(fun, "spending", json!("budget"))).await;
+    world.spend(checking, "2026-11-05", 8_000, shared).await;
+    let big = world.spent_budget(checking, "Big", 10_000, 16_000).await;
+    let made = world.cover(&cover(&from(&lessons), &big, 6_000)).await;
+
+    world.settle_november(&lessons, "paid").await;
+
+    let first_day = |projection: &Value| {
+        let days = &projection["currencies"][0]["days"];
+        days[0]["projected"]["minor_units"].as_i64().unwrap()
+    };
+    let covered = world.answers().await;
+    let [buckets, free, forecast, projection, _] = covered.as_slice() else {
+        panic!("five answers");
+    };
+    assert_eq!(figures(buckets, "Lessons"), [4_000, 10_000, 0, 6_000]);
+    assert_eq!(figures(buckets, "Fun"), [10_000, 0, 10_000, 0]);
+    assert_eq!(figures(buckets, "Big"), [16_000, 16_000, 0, 0]);
+    // The overspent household's 7,064.00 less the fun's 100.00.
+    assert_eq!(free_minor(free), 696_400);
+    assert_eq!(buckets["totals"][0]["free_money"], usd(696_400));
+    assert_eq!(line(forecast, "Fun")["reduced_by"], usd(0));
+
+    assert_eq!(world.take_back(&made).await, StatusCode::NO_CONTENT);
+    let plain = world.answers().await;
+    assert_eq!(figures(&plain[0], "Big"), [10_000, 16_000, 0, 6_000]);
+    assert_eq!(free_minor(&plain[1]), 696_400);
+    assert_eq!(forecast["totals"], plain[2]["totals"]);
+    assert_eq!(first_day(projection), first_day(&plain[3]));
+}
+
+/// A budget holds what it was given when its purchase is filed elsewhere: nothing is freed, so
+/// nothing is said.
 #[tokio::test]
 async fn a_covered_budget_whose_purchase_moves_keeps_what_it_was_given() {
     let world = world().await;
