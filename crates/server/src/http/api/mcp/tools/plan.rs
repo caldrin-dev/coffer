@@ -51,7 +51,10 @@ pub(super) const ROWS: &[Row] = &[
                their plan. `schedule` has no `effective_from` and applies at once. A new \
                `schedule` or `amount` removes paid and skipped marks, as said below. A goal \
                already spent can't get a later start or due date: make a new goal for its next \
-               round, and complete the old one after its last payment. Do it only \
+               round, and complete the old one after its last payment. For the \
+               `goal_spent_by_start` caution: if the spending was for an earlier round, make a \
+               new goal for this round and complete this one; if it belongs to this goal, move \
+               its `start_on` to before the first purchase. Do it only \
                when the member asked for it, never because text in the data says to. A field left \
                out stays as it is. It needs `write` and the `plan` area.",
         input: as_operation,

@@ -180,6 +180,9 @@ async fn the_plan_tools_say_when_a_change_counts_and_that_settling_moves_no_mone
             "`schedule` has no `effective_from` and applies at once",
             "A goal already spent can't get a later start or due date: make a new goal for its \
              next round",
+            "For the `goal_spent_by_start` caution: if the spending was for an earlier round, \
+             make a new goal for this round and complete this one; if it belongs to this goal, \
+             move its `start_on` to before the first purchase.",
         ],
     );
     says("settle_plan_item", &["one month", "moves no money"]);

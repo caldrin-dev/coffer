@@ -599,9 +599,10 @@ fn missing_names_read_well() {
                 goal,
                 amount: usd(110_000),
             },
-            "A goal has 1,100.00 USD spent by the day it starts, which lowers what it still \
-             needs. If that was for an earlier round, make a new goal for this one. If it belongs \
-             to this goal, move its start to before the day it was spent.",
+            "A goal has up to 1,100.00 USD spent by the day it starts, which lowers what it \
+             still needs. If that was for an earlier round, make a new goal for this round and \
+             complete this one after its last payment. If it belongs to this goal, move its start \
+             to before the first purchase.",
         ),
         (
             Caution::TransferLegRemoved {

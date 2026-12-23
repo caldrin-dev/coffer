@@ -330,14 +330,15 @@ fn both_sides_sentence(goal: &str) -> String {
     )
 }
 
-/// A goal whose need is lowered by what was spent on or before its start. The start day itself
-/// counts, so a start moved there would not clear it.
+/// A goal whose need is lowered by what was spent on or before its start, "up to" since a refund
+/// after the start can make part of it this round's. A new goal alone leaves this one cautioned,
+/// and the start day itself counts, so both ways out are said whole.
 fn early_goal_sentence(names: &Names<'_>, goal: LineSource, amount: Money) -> String {
     let goal = names.goal(goal);
     format!(
-        "{goal} has {} spent by the day it starts, which lowers what it still needs. If that was \
-         for an earlier round, make a new goal for this one. If it belongs to this goal, move its \
-         start to before the day it was spent.",
+        "{goal} has up to {} spent by the day it starts, which lowers what it still needs. If that \
+         was for an earlier round, make a new goal for this round and complete this one after its \
+         last payment. If it belongs to this goal, move its start to before the first purchase.",
         money(amount),
     )
 }
