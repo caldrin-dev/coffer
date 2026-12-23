@@ -119,6 +119,11 @@ fn input(holdings: &[Holding], display: Option<&str>, book: &RateBook) -> NetWor
             Some((held.line.id, first.on))
         })
         .collect();
+    let with_balance = holdings
+        .iter()
+        .filter(|held| !held.snapshots.is_empty())
+        .map(|held| held.line.id)
+        .collect();
     NetWorthInput {
         today: TODAY,
         from: date(2026, 10, 26),
@@ -132,6 +137,7 @@ fn input(holdings: &[Holding], display: Option<&str>, book: &RateBook) -> NetWor
         accounts: holdings.iter().map(|held| held.line.clone()).collect(),
         rows,
         first_on,
+        with_balance,
         coverage: Vec::<CurrencyState>::new(),
     }
 }

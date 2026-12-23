@@ -1534,6 +1534,11 @@ row on a day after its first has no amount, so that period's `total` and its cla
 and `unconverted` names it, with the caution `daily_value_missing`, since a sum without it
 would read as money leaving. Its balance can't be in that day's sum per currency.
 
+An open account in the sums that never had a balance keeps its total, since nothing ever
+counted it, but could owe anything: the caution `balance_missing` names it, whatever the range,
+and the report is `provisional`. One whose first balance comes later only started late, so the
+days before it say nothing. The future projection takes its start from the same status.
+
 **N6. The default provider is the ECB's data API.** `RateProvider` is the interface, and
 providers answer in units of a currency per one euro. `COFFER_FX_PROVIDER` is `ecb` (the
 default) or `none`. `ecb` asks `https://data-api.ecb.europa.eu/service/data/EXR/D.<CCY>.EUR.SP00.A?format=csvdata&detail=dataonly`,

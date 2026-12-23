@@ -20,7 +20,9 @@ use super::net_worth::{World, world, world_on};
 
 mod careful;
 mod closed;
+mod cold;
 mod edge;
+mod one_moment;
 
 const FUTURE: &str = "/api/v1/future";
 const SETTINGS: &str = "/api/v1/future/settings";
