@@ -58,7 +58,7 @@ impl GoalProgress {
             }
         };
         let has = set_aside(&draws);
-        let drawn = draws
+        let taken = draws
             .iter()
             .fold(0_i64, |sum, draw| sum.saturating_add(draw.amount_minor));
         let money = |minor_units| Money {
@@ -69,7 +69,7 @@ impl GoalProgress {
             accrued: money(goal_accrued(target, start_on, due_on, today)),
             set_aside: money(has),
             spent: money(spent_minor.max(0)),
-            drawn: money(drawn),
+            drawn: money(taken),
             short: money(set_aside(&[]) - has),
             remaining: money(goal_remaining(target, spent_minor)),
         })
