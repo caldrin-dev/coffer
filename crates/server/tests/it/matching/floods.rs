@@ -33,7 +33,7 @@ async fn thousands_that_take_another_amount_are_applied_in_time() {
     let report = apply(&world, &link, next, &[], window()).await;
     assert_eq!(report.updated as usize, RECORDS);
     assert_eq!(report.possible_duplicates, 0);
-    assert!(listed(&world, checking.id).await.is_empty());
+    assert_eq!(listed(&world, checking.id).await, [0_usize; 0]);
 }
 
 /// They take the amount of thousands another provider posted, in its own words: each is
@@ -53,6 +53,6 @@ async fn thousands_that_take_the_amount_of_anothers_list_few() {
     let report = apply(&world, &first, mine, &[], window()).await;
     assert_eq!(report.possible_duplicates as usize, RECORDS);
     let listed = listed(&world, checking.id).await;
-    assert!(!listed.is_empty());
+    assert_ne!(listed.len(), 0);
     assert!(listed.iter().all(|&others| others == 20));
 }
