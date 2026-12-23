@@ -91,6 +91,12 @@ impl<'h> World<'h> {
     /// connection, an account for each one the provider reports, and the balances it knows
     /// from its own papers.
     pub(super) async fn open(home: &'h Household) -> Self {
+        Self::open_fed(home, |account| account).await
+    }
+
+    /// As [`World::open`], with each linked account bound to what the bank reports for
+    /// `fed_by` of it.
+    pub(super) async fn open_fed(home: &'h Household, fed_by: fn(Acct) -> Acct) -> Self {
         let (server, fake) = TestServer::with_fake_provider().await;
         set_clock(&server, FIRST_SYNC);
         let link = server.identity.bootstrap_link().await.unwrap().unwrap();
@@ -131,7 +137,7 @@ impl<'h> World<'h> {
             world.create_rule(text, *cat).await;
         }
         world.connect().await;
-        world.open_accounts().await;
+        world.open_accounts(fed_by).await;
         world.daily_jobs().await;
         world
     }
@@ -180,7 +186,7 @@ impl<'h> World<'h> {
         self.asked_from(start);
     }
 
-    async fn open_accounts(&mut self) {
+    async fn open_accounts(&mut self, fed_by: fn(Acct) -> Acct) {
         let reported = self.get("/provider-accounts?unbound=true").await;
         for account in Acct::ALL {
             let mut body = json!({"name": account.name(), "kind": account.kind()});
@@ -188,7 +194,7 @@ impl<'h> World<'h> {
                 body["beneficiary"] = json!("The child");
             }
             let uri = if account.linked() {
-                let found = reported_as(&reported, account);
+                let found = reported_as(&reported, fed_by(account));
                 format!("/provider-accounts/{}/create-account", id_of(found))
             } else {
                 body["currency"] = json!(account.currency());
