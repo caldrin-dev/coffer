@@ -61,8 +61,13 @@ async fn a_stolen_session_cannot_take_the_member_over() {
         (1, true, 0),
         "the owner's passkey alone, and no token"
     );
-    for (what, answer) in [("add", added), ("remove", removed), ("token", token)] {
-        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{what}");
+    // Nothing was added, so the owner's is the last one, which is refused before any check.
+    for (what, answer, status) in [
+        ("add", added, StatusCode::FORBIDDEN),
+        ("remove", removed, StatusCode::CONFLICT),
+        ("token", token, StatusCode::FORBIDDEN),
+    ] {
+        assert_eq!(answer.status, status, "{what}");
     }
     assert_eq!(owner.get("/account").await.status, StatusCode::OK);
 }
