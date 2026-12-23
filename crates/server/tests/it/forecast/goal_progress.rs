@@ -117,7 +117,10 @@ async fn anything_but_a_goal_has_no_progress() {
 async fn a_token_short_of_every_account_gets_no_progress() {
     let world = world().await;
     let (_, trip) = world.trip().await;
-    let other = world.funded("Joint", 100).await;
+    let other = world
+        .account_with("Joint", "checking", "USD", json!({}))
+        .await;
+    world.balance(other, "2026-11-09", 100).await;
     let partial = world
         .token(Scope::Read, vec![on(other, Transactions)])
         .await;
