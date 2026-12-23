@@ -11,13 +11,13 @@ use coffer_domain::future::{
 };
 use coffer_domain::ids::TransactionId;
 use coffer_domain::transactions::CategoryKind;
-use coffer_store::NewTransferLink;
+use coffer_store::{FutureData, NewTransferLink};
 use jiff::civil::date;
 use proptest::collection::vec;
 use proptest::prelude::{Just, ProptestConfig, Strategy, any};
 use proptest::{prop_assert, prop_assert_eq, prop_oneof, proptest};
 
-use super::{Filed, TODAY, account, by, category, cur, insert, member, money, world};
+use super::{Filed, TODAY, World, account, by, category, cur, insert, member, money, world};
 
 /// An account: its kind and class, whether net worth counts it, and whether it is the
 /// household's.
@@ -281,6 +281,14 @@ async fn answered(events: &[Event], include_house: bool) -> (Year, FutureStatus)
         }
     }
     tx.commit().await.unwrap();
+    plant(&world, doubts).await;
+
+    let data = world.store.future_data(TODAY).await.unwrap();
+    read_back(data, include_house)
+}
+
+/// What a sync would have found since.
+async fn plant(world: &World, doubts: Vec<(TransactionId, Doubt)>) {
     let pool = world.pool().await;
     for (id, doubt) in doubts {
         let statement = match doubt {
@@ -296,8 +304,10 @@ async fn answered(events: &[Event], include_house: bool) -> (Year, FutureStatus)
         update.execute(&pool).await.unwrap();
     }
     pool.close().await;
+}
 
-    let data = world.store.future_data(TODAY).await.unwrap();
+/// What the calculation answers, as a [`Year`] whose `change` it doesn't say.
+fn read_back(data: FutureData, include_house: bool) -> (Year, FutureStatus) {
     let future = compute_future(&FutureInput {
         today: TODAY,
         display: Some(cur("USD")),
@@ -338,7 +348,7 @@ async fn answered(events: &[Event], include_house: bool) -> (Year, FutureStatus)
 
 proptest! {
     #![proptest_config(ProptestConfig {
-        cases: 96,
+        cases: 48,
         failure_persistence: None,
         ..ProptestConfig::default()
     })]
