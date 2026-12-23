@@ -18,8 +18,8 @@ use jiff::civil::date;
 
 use super::exactly_once::{flagged, holding, note, notes, records, replacing};
 use super::{
-    Link, World, account, actions_for, advance, apply, bound_link, categorize, category, record,
-    transactions, world,
+    Link, World, account, actions_for, advance, apply, bound_link, categorize, category, enter,
+    record, transactions, world,
 };
 
 mod any_order;
@@ -260,6 +260,46 @@ async fn a_purchase_the_right_account_has_takes_what_moved_or_is_flagged() {
             assert!(!flagged(&here[0]), "asked about itself");
         }
     }
+}
+
+/// The purchase that moves here was entered by hand, so what a bank reported here goes into it.
+/// That one was asked about with another entered here, which is then asked about with the next
+/// nearest.
+#[tokio::test]
+async fn a_purchase_that_goes_into_what_moved_leaves_its_question_to_the_next() {
+    let mut fed = fed().await;
+    let (wrong, right) = (fed.wrong.clone(), fed.right.clone());
+    fed.unbind(0).await;
+    fed.unbind(1).await;
+    let own = enter(&fed.world, &wrong, 5, -4200).await;
+    let there = enter(&fed.world, &right, 5, -4200).await;
+    let bill = |id: &str, day| record(id, day, -4200, "HARBOR TABLE", false);
+    fed.bind(0, &wrong).await;
+    fed.tell(0, vec![bill("a", 5)], &[]).await;
+    let reported = fed.id_of("a").await;
+    let (ledger, alice) = (&fed.world.ledger, &fed.world.alice);
+    ledger.merge(alice, own, reported, false).await.unwrap();
+    fed.bind(1, &right).await;
+    fed.tell(1, vec![bill("b", 5), bill("next", 8)], &[]).await;
+    let here = fed.of(&right).await;
+    assert!(
+        holding(&here, "b").duplicate_candidates == [there],
+        "the nearest isn't asked about"
+    );
+    assert!(!flagged(holding(&here, "next")), "two questions about one");
+
+    fed.unbind(0).await;
+    fed.bind(0, &right).await;
+
+    let here = fed.of(&right).await;
+    assert_eq!(here.len(), 3, "the same purchase stands twice");
+    let moved = holding(&here, "a");
+    assert!(moved.id == own, "what was entered is on another");
+    assert_eq!(records(moved), ["a", "b"]);
+    assert!(
+        holding(&here, "next").duplicate_candidates == [there],
+        "nobody is asked about the next one"
+    );
 }
 
 /// A purchase posted from its hold isn't asked about beside another pending one (M6 of spec

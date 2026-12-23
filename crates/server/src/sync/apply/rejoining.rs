@@ -419,7 +419,9 @@ impl Apply<'_> {
         }
         let asking = self.tx.listed_as_candidate(gone.id).await?;
         absorb(self.tx, self.now, &sync_actor(), &kept, &gone, changes).await?;
+        // Whichever side listed the other, one asked about with `gone` may be left to another.
         self.touched.extend(asking);
+        self.touched.extend(&gone.duplicate_candidates);
         self.touched.remove(&gone.id);
         self.touched.insert(kept.id);
         Ok((kept.id, Some(gone.id)))
