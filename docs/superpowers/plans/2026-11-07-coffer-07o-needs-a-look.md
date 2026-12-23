@@ -10,7 +10,7 @@
 
 **Spec:** §4.6 (1, 4, 5, the pace heads-up), §10.6 (derived), §10.7 (bills over or under), §10.10 (no pace for long-period budgets). Overview: unit 07o, planner's call 10.
 
-**Depends on:** 07n (#153) merged. **Branch / worktree:** `money-07o-needs-a-look`, `../coffer-07o`. **Migration:** `0034_currency_thresholds.sql`.
+**Depends on:** 07n (#153) merged. **Branch / worktree:** `money-07o-needs-a-look`, `../coffer-07o`. **Migration:** `0041_currency_thresholds.sql` (planned as 0034; 0034 to 0039 were taken meanwhile and 0040 is cof-5pv's. The migrator runs what is missing in order and needs no contiguous numbers).
 
 ## Global Constraints
 
@@ -68,14 +68,14 @@ pub struct CoverOption { pub from: CoverSource, pub available: Money, /// min(re
 ### Task 2: Thresholds: table, store, API, MCP
 
 **Files:**
-- Create: `crates/store/migrations/0034_currency_thresholds.sql`, `crates/store/src/thresholds.rs`, `crates/store/tests/it/thresholds.rs`, `crates/domain/src/plan/thresholds.rs` (`default_auto_cover(Currency) -> Money`, `validate_threshold`), `crates/server/src/ledger/thresholds.rs`, `crates/server/tests/it/thresholds.rs` (+ `mod` lines)
+- Create: `crates/store/migrations/0041_currency_thresholds.sql`, `crates/store/src/thresholds.rs`, `crates/store/tests/it/thresholds.rs`, `crates/domain/src/plan/thresholds.rs` (`default_auto_cover(Currency) -> Money`, `validate_threshold`), `crates/server/src/ledger/thresholds.rs`, `crates/server/tests/it/thresholds.rs` (+ `mod` lines)
 - Modify: `crates/store/src/lib.rs`, `crates/server/src/http/api/household.rs` (two operations: `listThresholds`, `setCurrencyThresholds`; if it passes ~700 lines, `household/thresholds.rs`), `crates/server/src/http/api/{mod.rs, openapi.rs}`, `crates/server/src/http/api/mcp/tools.rs` (`get_thresholds`, `set_currency_thresholds`, `Needs::Write`, admin token), `crates/server/tests/it/mcp/parity/` (two rows)
 
 **Migration:** `currency_thresholds (currency TEXT PRIMARY KEY CHECK (length(currency) = 3 AND currency NOT GLOB '*[^A-Z]*'), auto_cover_minor INTEGER CHECK (auto_cover_minor BETWEEN 0 AND 1000000000000000)) STRICT, WITHOUT ROWID`. NULL: the default. 07r adds `invest_minimum_minor` the same way.
 
 - [ ] **Step 1: Write the failing tests:** store `thresholds_roundtrip_and_reset`; server `thresholds_list_defaults_for_currencies_in_use` (USD 100.00, JPY 100, `is_default` true), `an_admin_sets_and_resets` (`{"auto_cover": 5000}` then `{"auto_cover": null}`; `{}` changes nothing), `a_member_cant_set` (403), `out_of_range_is_422`, parity rows.
 - [ ] **Step 2: Run** `… -p coffer-store … -E 'test(thresholds)'`, `… -p coffer-server … -E 'test(thresholds) | test(parity)'`. Expected: FAIL. **Step 3: Implement.** **Step 4: Run.** Expected: PASS.
-- [ ] **Step 5: Commit** — `git -C ../coffer-07o commit -m "Keep an auto-cover threshold per currency (migration 0034)"`.
+- [ ] **Step 5: Commit** — `git -C ../coffer-07o commit -m "Keep an auto-cover threshold per currency (migration 0041)"`.
 
 ### Task 3: Ledger, API and MCP for the list
 

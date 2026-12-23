@@ -357,6 +357,12 @@ fn connection_writes(account: AccountId) -> Vec<Write> {
             json!({"account": account}),
         ),
         row(
+            "unbindProviderAccount",
+            Everything,
+            &format!("POST {provider_account}/unbind"),
+            json!({"account": account}),
+        ),
+        row(
             "createAccountForProviderAccount",
             Everything,
             &format!("POST {provider_account}/create-account"),
@@ -423,6 +429,12 @@ async fn household_writes(world: &World, account: AccountId, category: CategoryI
             Everything,
             "DELETE household/emergency-funds/USD",
             None,
+        ),
+        row(
+            "setCurrencyThresholds",
+            Everything,
+            "PUT household/thresholds/USD",
+            json!({"auto_cover": 5_000}),
         ),
         row(
             "updateHouseholdSettings",

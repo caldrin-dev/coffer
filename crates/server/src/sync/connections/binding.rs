@@ -11,7 +11,9 @@ use coffer_store::{BalanceSnapshot, ProviderAccountRecord, StoreTx};
 use jiff::Timestamp;
 use jiff::civil::Date;
 
-use super::{LinkedAccountView, NewLinkedAccountInput, ProviderAccountView, audit, visible};
+use super::{
+    BoundView, LinkedAccountView, NewLinkedAccountInput, ProviderAccountView, audit, visible,
+};
 use crate::ledger::Ledger;
 use crate::ledger::accounts::{
     AccountView, NewAccountInput, ValidNewAccount, parse_beneficiary, parse_name,
@@ -72,14 +74,16 @@ impl SyncService {
     /// account answers like an unknown one); [`SyncError::NotFound`] for
     /// an unknown provider account or account; [`SyncError::Conflict`] when
     /// the provider account is already bound, its connection is removed or
-    /// the account is closed; [`SyncError::CurrencyMismatch`] when the
-    /// currencies differ; storage failures.
+    /// the account is closed, or a transaction would move to the account its transfer's
+    /// other leg is in; [`SyncError::CurrencyMismatch`] when the
+    /// currencies differ now (records held in another one stay held, and are counted);
+    /// storage failures.
     pub async fn bind(
         &self,
         actor: &Actor,
         provider_account: ProviderAccountId,
         account: AccountId,
-    ) -> Result<ProviderAccountView, SyncError> {
+    ) -> Result<BoundView, SyncError> {
         let access = self.access.resolve(actor).await?;
         authorize_account(actor, &access, account, AccountLevel::Write)?;
         authorize_every_account(actor, &access, AccountLevel::Write)?;
@@ -227,7 +231,7 @@ async fn bind_in(
     access: &AccountAccess,
     provider_account: ProviderAccountId,
     account: AccountId,
-) -> Result<(ProviderAccountView, Option<BalanceSnapshot>), SyncError> {
+) -> Result<(BoundView, Option<BalanceSnapshot>), SyncError> {
     let current = tx.get_provider_account(provider_account).await?;
     if !visible(access, &current) {
         return Err(SyncError::NotFound);
@@ -273,7 +277,8 @@ async fn bind_in(
         match judge_reported(tx, account, reported_on, balance_minor, today).await? {
             Judged::Write(on) => {
                 if tx.balance_on(account, on).await?.is_none() {
-                    write_balance(tx, now, account, on, reported_on, balance_minor).await?;
+                    let fed = (provider_account, account);
+                    write_balance(tx, now, fed, on, reported_on, balance_minor).await?;
                 }
             }
             Judged::Known => {}
@@ -284,7 +289,8 @@ async fn bind_in(
         }
     }
     let balance = tx.latest_balance(account).await?;
-    let report = apply_held(tx, now, bound.clone(), target).await?;
+    let report = apply_held(tx, now, &actor.into(), bound.clone(), target).await?;
+    let left_behind = tx.left_behind(provider_account).await?;
     audit(
         tx,
         now,
@@ -294,6 +300,10 @@ async fn bind_in(
         AuditChanges::new()
             .set("account", account.to_string())
             .set("connection", current.connection.to_string())
+            .set("rejoined", i64::from(report.rejoined))
+            .set("moved", i64::from(report.moved))
+            .set("left_behind", i64::from(left_behind))
+            .set("records_other_currency", i64::from(report.other_currency))
             .set("balances_brought_in", i64::from(brought_in.written))
             .set("balances_first_day", brought_in.first_day)
             .set("balances_last_day", brought_in.last_day)
@@ -314,5 +324,12 @@ async fn bind_in(
         brought_in = brought_in.written,
         "held records and kept balances applied"
     );
-    Ok((ProviderAccountView::from(bound), balance))
+    let bound = BoundView {
+        provider_account: ProviderAccountView::from(bound),
+        rejoined: report.rejoined,
+        moved: report.moved,
+        left_behind,
+        records_other_currency: report.other_currency,
+    };
+    Ok((bound, balance))
 }

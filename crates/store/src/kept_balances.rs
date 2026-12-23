@@ -1,13 +1,16 @@
 //! Balances a provider reported for an account that isn't bound yet, kept so
 //! that binding it brings its history: providers only report today's balance,
-//! and a snapshot needs an account. Nothing reads them but the bind.
+//! and a snapshot needs an account. Nothing reads them but the bind. Unbinding
+//! an account keeps what it had reported again, for the next one.
 
 use coffer_domain::accounts::BalanceSource;
 use coffer_domain::ids::{AccountId, ConnectionId, ProviderAccountId};
 use coffer_domain::money::Currency;
 use jiff::Timestamp;
 use jiff::civil::Date;
+use sqlx::Row as _;
 
+use crate::convert::parsed_opt;
 use crate::{StoreError, StoreTx};
 
 /// A balance reported for an unbound provider account on one calendar day.
@@ -38,6 +41,20 @@ pub struct BroughtIn {
     pub other_currency: u32,
     /// How many were skipped because the account has a snapshot of that day.
     pub already_there: u32,
+}
+
+/// The days of an account's balances that a provider account wrote. Holds no amount.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReportedDays {
+    /// How many it wrote.
+    pub own: u32,
+    /// The earliest day of those, if any.
+    pub first_day: Option<Date>,
+    /// The latest day of those, if any.
+    pub last_day: Option<Date>,
+    /// How many a provider wrote before which one was remembered, so that nothing says
+    /// whose they are.
+    pub unattributed: u32,
 }
 
 fn count(rows: u64) -> u32 {
@@ -140,8 +157,9 @@ impl StoreTx {
         .map_err(StoreError::from_sqlx)?;
         let written: Vec<(String,)> = sqlx::query_as(
             "INSERT INTO balance_snapshots \
-             (account_id, on_date, balance_minor, source, recorded_at) \
-             SELECT ?, on_date, balance_minor, ?, recorded_at FROM kept_balances \
+             (account_id, on_date, balance_minor, source, recorded_at, provider_account_id) \
+             SELECT ?, on_date, balance_minor, ?, recorded_at, provider_account_id \
+             FROM kept_balances \
              WHERE provider_account_id = ? AND currency = ? \
              ON CONFLICT (account_id, on_date) DO NOTHING RETURNING on_date",
         )
@@ -177,6 +195,80 @@ impl StoreTx {
             other_currency: count(removed.saturating_sub(matching)),
             already_there: count(matching.saturating_sub(written_count)),
         })
+    }
+
+    /// The snapshots of `account` that `provider_account` wrote: what
+    /// [`StoreTx::take_back_balances`] would take back.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a day that no longer parses.
+    pub async fn reported_days(
+        &mut self,
+        provider_account: ProviderAccountId,
+        account: AccountId,
+    ) -> Result<ReportedDays, StoreError> {
+        let row = sqlx::query(
+            "SELECT COUNT(provider_account_id = ?1 OR NULL) AS own, \
+                 COUNT(provider_account_id IS NULL OR NULL) AS unattributed, \
+                 MIN(CASE WHEN provider_account_id = ?1 THEN on_date END) AS first_day, \
+                 MAX(CASE WHEN provider_account_id = ?1 THEN on_date END) AS last_day \
+             FROM balance_snapshots WHERE account_id = ?2 AND source = 'sync'",
+        )
+        .bind(provider_account.to_string())
+        .bind(account.to_string())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        Ok(ReportedDays {
+            own: row.try_get("own").map_err(StoreError::from_sqlx)?,
+            unattributed: row.try_get("unattributed").map_err(StoreError::from_sqlx)?,
+            first_day: parsed_opt(&row, "first_day")?,
+            last_day: parsed_opt(&row, "last_day")?,
+        })
+    }
+
+    /// Undo [`StoreTx::bring_in_kept_balances`] and every balance written since: the
+    /// snapshots of `account` that `provider_account` wrote are kept for it again, in the
+    /// account's currency, and gone from the account. One a person entered, another
+    /// provider account wrote, or nothing says who wrote stays. The daily rows of the
+    /// account are rewritten in this transaction, from the earliest day taken on.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including a day already kept for `provider_account`: nothing is
+    /// while it is bound.
+    pub async fn take_back_balances(
+        &mut self,
+        provider_account: ProviderAccountId,
+        account: AccountId,
+    ) -> Result<ReportedDays, StoreError> {
+        let days = self.reported_days(provider_account, account).await?;
+        let Some(first_day) = days.first_day else {
+            return Ok(days);
+        };
+        sqlx::query(
+            "INSERT INTO kept_balances \
+             (provider_account_id, on_date, balance_minor, currency, recorded_at) \
+             SELECT b.provider_account_id, b.on_date, b.balance_minor, a.currency, b.recorded_at \
+             FROM balance_snapshots b JOIN accounts a ON a.id = b.account_id \
+             WHERE b.account_id = ? AND b.provider_account_id = ?",
+        )
+        .bind(account.to_string())
+        .bind(provider_account.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        sqlx::query(
+            "DELETE FROM balance_snapshots WHERE account_id = ? AND provider_account_id = ?",
+        )
+        .bind(account.to_string())
+        .bind(provider_account.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        self.refresh_after_take_back(account, first_day).await?;
+        Ok(days)
     }
 
     /// Remove everything kept for the provider accounts of `connection`.

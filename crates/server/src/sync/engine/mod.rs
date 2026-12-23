@@ -1,11 +1,10 @@
 //! The sync engine (spec §6.2): performs a queued run of one connection.
 //!
 //! A run opens the connection's credentials only for the provider call,
-//! asks for a window computed from when each provider account was last
-//! applied and the household's `today`, then applies each provider account
-//! in its own store transaction, so a failing account leaves nothing of
-//! itself behind, never blocks the others, and is fetched again from where
-//! it stopped. A cursor provider's cursor moves on only once every record it
+//! asks for the provider's whole window about once a day and for the last two
+//! weeks otherwise, then applies each provider account in its own store
+//! transaction, so a failing account leaves nothing of itself behind, never
+//! blocks the others, and is fetched again. A cursor provider's cursor moves on only once every record it
 //! covers was stored or can never be: a failed account's records would
 //! otherwise never be reported again. The outcome is recorded on the
 //! connection, its provider accounts and the run. Every provider text is
@@ -17,7 +16,7 @@ use std::time::Duration;
 
 use coffer_domain::accounts::BalanceSource;
 use coffer_domain::audit::{AuditChanges, AuditEntry};
-use coffer_domain::ids::{AccountId, ConnectionId, SyncRunId};
+use coffer_domain::ids::{AccountId, ConnectionId, ProviderAccountId, SyncRunId};
 use coffer_domain::sync::{SyncRunStatus, SyncTrigger};
 use coffer_domain::time::Clock;
 use coffer_store::{
@@ -41,6 +40,7 @@ use crate::vault::CredentialVault;
 
 mod accounts;
 mod convert;
+mod coverage;
 mod fetch;
 mod released;
 mod reported_balance;
@@ -275,19 +275,22 @@ impl SyncService {
         started_at: Timestamp,
     ) -> Result<SyncRunRecord, SyncError> {
         let connection = self.store.get_connection(run.connection).await?;
-        let accounts: Vec<(Timestamp, Option<Timestamp>)> = self
+        let first_seen: Vec<Timestamp> = self
             .store
             .list_provider_accounts(Some(connection.id))
             .await?
             .iter()
-            .map(|account| (account.last_seen_at, account.last_applied_at))
+            .map(|account| account.first_seen_at)
             .collect();
         // Only the window asked for. What is written is dated in the zone its own
         // transaction sees, since one can change during a fetch.
         let zone = self.time.zone().await?;
-        let today = self.time.today_in(&zone);
-        match self.fetch(&connection, &accounts, &zone, today).await {
-            Ok((result, mode)) => self.apply(run, &connection, result, mode, started_at).await,
+        let now = self.clock.now();
+        match self.fetch(&connection, &first_seen, &zone, now).await {
+            Ok((result, asked)) => {
+                // On the heap: it is by far the largest part of a run.
+                Box::pin(self.apply(run, &connection, result, asked, started_at)).await
+            }
             Err(failure) => {
                 self.record_failure(run, &connection, failure, started_at)
                     .await
@@ -327,23 +330,25 @@ pub(super) async fn ensure_not_removed(
 /// Writes the day's `sync` snapshot of `account`, audited when it changes
 /// the day's value or source. The provider dated it `reported_on`, which the
 /// audit entry also gives when that isn't the day written, so the trail says what
-/// was reported.
+/// was reported. The snapshot remembers that `provider_account` wrote it, so that
+/// unbinding it can take the day back.
 pub(super) async fn write_balance(
     tx: &mut StoreTx,
     now: Timestamp,
-    account: AccountId,
+    (provider_account, account): (ProviderAccountId, AccountId),
     on: Date,
     reported_on: Date,
     balance_minor: i64,
 ) -> Result<(), SyncError> {
+    let snapshot = BalanceSnapshot {
+        account,
+        on,
+        balance_minor,
+        source: BalanceSource::Sync,
+        recorded_at: now,
+    };
     let previous = tx
-        .upsert_balance(BalanceSnapshot {
-            account,
-            on,
-            balance_minor,
-            source: BalanceSource::Sync,
-            recorded_at: now,
-        })
+        .upsert_reported_balance(snapshot, provider_account)
         .await?;
     let unchanged = previous.as_ref().is_some_and(|previous| {
         previous.balance_minor == balance_minor && previous.source == BalanceSource::Sync

@@ -364,6 +364,18 @@ async fn restricted_token_cannot_read_audit_or_trigger_sync() {
             "write",
         ),
         (
+            Method::GET,
+            format!("/api/v1/provider-accounts/{unbound}/unbind-preview"),
+            None,
+            "write",
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/provider-accounts/{unbound}/unbind"),
+            Some(json!({"account": a})),
+            "write",
+        ),
+        (
             Method::POST,
             format!("/api/v1/provider-accounts/{unbound}/create-account"),
             Some(json!({})),

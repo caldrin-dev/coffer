@@ -57,6 +57,20 @@ impl PlanSchedule {
             Self::OneOff { .. } | Self::Goal { .. } => false,
         }
     }
+
+    /// The month whose values an occurrence in `month` is read at, by someone asking in `asked`:
+    /// its own, but for a one-off the later of the month it falls in and `asked` (spec §8.9 R9a).
+    /// It has only one occurrence, so what a change says since is what was owed. Every reading
+    /// of a one-off goes through here, so that no two disagree.
+    #[must_use]
+    pub fn read_in(&self, month: CalendarMonth, asked: CalendarMonth) -> CalendarMonth {
+        match *self {
+            Self::OneOff { on } => {
+                CalendarMonth::of(on).map_or(asked, |its_month| its_month.max(asked))
+            }
+            Self::Recurring { .. } | Self::Goal { .. } => month,
+        }
+    }
 }
 
 /// The `k` to start walking from, so a far-future `from` costs no scan: every

@@ -2,7 +2,9 @@
 
 use axum::http::StatusCode;
 
-use super::{PAGE, admin, audited, items, monthly_bill, post, with};
+use serde_json::json;
+
+use super::{PAGE, admin, audited, item, items, monthly_bill, post, with, with_all};
 use crate::forecast::world;
 
 #[tokio::test]
@@ -96,6 +98,45 @@ async fn refusals_are_fixed_text_that_never_echo_the_input() {
 
     assert!(items(&world).await.is_empty(), "nothing written");
     assert_eq!(audited(&world).await.len(), 0, "nothing audited");
+}
+
+#[tokio::test]
+async fn a_spent_goal_moved_later_is_refused_with_what_to_do_instead() {
+    let world = world().await;
+    let mut admin = admin(&world).await;
+    let checking = world
+        .account_with("Checking", "checking", "USD", json!({}))
+        .await;
+    world.balance(checking, "2026-11-01", 1_000_000).await;
+    let travel = world.expense("Travel").await;
+    let category = travel.to_string();
+    let goal = with_all(
+        monthly_bill("Trip", &category),
+        &[
+            ("type", "goal"),
+            ("start_on", "2026-01-01"),
+            ("due_on", "2026-12-01"),
+        ],
+    );
+    post(&mut admin, PAGE, &goal).await;
+    let before = item(&world, "Trip").await;
+    world
+        .spend_linked(checking, "2026-10-20", 123_456, travel, &before["id"])
+        .await;
+
+    let later = with_all(
+        goal,
+        &[("start_on", "2026-12-01"), ("due_on", "2027-12-01")],
+    );
+    let path = format!("{PAGE}/{}", before["id"].as_str().unwrap());
+    let reply = post(&mut admin, &path, &later).await;
+
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    let said = "This goal was already spent. Make a new goal for the next round, and leave this \
+                one as it is.";
+    assert!(reply.body.contains(said));
+    let after = item(&world, "Trip").await;
+    assert_eq!(after["schedule"], before["schedule"], "its dates stay");
 }
 
 #[tokio::test]

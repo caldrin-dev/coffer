@@ -295,7 +295,15 @@ impl World {
         let data = read_forecast(&self.store, AS_OF).await;
         data.goal_spent
             .iter()
-            .find(|(found, _)| *found == goal)
-            .map_or(0, |(_, spent)| spent.minor_units)
+            .find(|one| one.goal == goal)
+            .map_or(0, |one| one.spent.minor_units)
+    }
+
+    async fn goal_spent_by_start(&self, goal: PlannedItemId) -> i64 {
+        let data = read_forecast(&self.store, AS_OF).await;
+        data.goal_spent
+            .iter()
+            .find(|one| one.goal == goal)
+            .map_or(0, |one| one.by_start.minor_units)
     }
 }

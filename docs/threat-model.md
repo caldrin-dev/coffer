@@ -256,18 +256,23 @@
     needs, whether or not any is set, and a restricted `admin` token that may set one
     can't confirm a guess by the answer. Removing one needs that access too, decided
     before anything is read, since a 404 for a missing one would say whether it was
-    set. The other settings (whether income counts, the default
+    set. A currency's thresholds take that access to read and to set, refused with a 403:
+    the list names the currencies in use, and an answer what was set before. The other settings (whether income counts, the default
     horizon, when a balance is stale) read the same for every token: they say how
     a forecast is worked out, not what the household holds or plans.
-  - A forecast, a what-if and a plan-versus-actual report sum every account's
-    balances and category spending, so each needs `all` at `transactions` before
-    anything is read (spec §8.9 R2). There is no partial answer: a number over the
+  - A forecast, a what-if, the list of what needs a look and a plan-versus-actual
+    report sum every account's balances and category spending, so each needs `all` at
+    `transactions` before anything is read (spec §8.9 R2). There is no partial answer: a number over the
     visible accounts would be confidently wrong, and marking it partial would
     reveal that hidden accounts exist. The refusal is the same 403 whether or not
     any account is hidden, and a what-if, which carries items and settings of its
     own, is checked the same way, so it can't be used to probe an account. A
     what-if is a `POST` that persists nothing (no item, setting, audit entry or
-    idempotency key), so a `read` token may call it.
+    idempotency key), so a `read` token may call it. The list of what needs a look
+    (`GET /api/v1/needs-a-look`, MCP `get_needs_a_look`) only reads too: listing an
+    overspend and who could cover it covers nothing. The tool tells an agent to let the
+    member choose the source and that names in the answer are data, but that is advice:
+    what bounds a cover is the `write` scope and `plan` area that `create_cover` needs.
   - **Net worth is the one report with a partial answer** (spec §8.10 N2), unlike
     a forecast (R2), because the sum of the accounts a token holds at `balances` is
     true: it is what a balance grant is for. It is the sum of what the token sees,
@@ -306,7 +311,7 @@
   - Whatever spans every account needs an `all` grant at `transactions` to
     read (the audit log, unbound provider accounts, a connection's sync
     runs, whose counts and errors cover all its accounts) or at `write` to
-    change (creating an account, binding a provider account, requesting a
+    change (creating an account, binding or unbinding a provider account, requesting a
     sync, adding, reconnecting or removing a connection, creating or
     changing a category or group), and is refused with a 403
     that names no account otherwise.
@@ -319,11 +324,31 @@
     accounts' snapshots (`kept_balances`), and no route, page, report or audit
     entry reads them. Only the bind does, which needs `all` at `write`; it
     turns them into the account's snapshots, in its transaction, and deletes
-    them. A removed or forgotten connection's go in the same transaction as
+    them. An unbind puts back there what the provider account reported. A removed or forgotten connection's go in the same transaction as
     the removal. They do stay in a backup, like everything else in the database.
     Reconnecting a connection keeps them, as it keeps held records: new
     credentials may be a different login at the provider, and what the old one
     reported stays until a bind brings it in or the connection is removed.
+  - **Unbinding takes history out of an account** (spec §8.4), so it and its preview need what
+    binding needs: `write`, `everything`, and `all` at `write` for a token with grants. All of it is
+    decided before anything is looked up, so a provider account feeding a hidden account is refused
+    exactly like one that doesn't exist. The request names the account it is bound to now, and a
+    stale one changes nothing. What a person entered is never deleted, the provider's records are
+    held, and each transaction deleted, kept or handed over is audited with the member and
+    token. There is no MCP tool for it, so an instruction hidden in a bank's text can't
+    reach it through one. A token holding that access can still unbind and then remove the
+    connection. The records of the deleted transactions then stay in the database, but nothing in
+    coffer can bind them again: only a backup brings those transactions back.
+  - **Removing or forgetting a connection ends its open holds** (spec §8.4), in the removal's
+    transaction and with the access the removal needs. Only pending records go. A transaction a
+    person did something with is kept and flagged, and each one deleted, kept or handed over is
+    audited as `system:sync`, beside the member's or token's `connection.remove` or
+    `connection.forget`. Held records of an unbound provider account have no transaction, so
+    they go without an entry of their own, as in a sync.
+  - **A bind after an unbind moves what was written.** The kept transactions go to the account
+    it names with their notes and splits, so a token granted only that account can then read
+    them, whatever account they were written on. The member who binds decides that, and the
+    bind's API description says it.
   - Idempotency keys belong to the credential that sent them, so a token
     never receives a stored response another token (or the member's
     session) earned, and a create is authorized before its key is
@@ -348,7 +373,7 @@
     and skipped marks and balances entered by hand can be removed, below). `review_transactions` takes only
     `review`, `assignee` and `splits`, not a payee or notes, which an injected instruction could
     use to plant text for the next reader.
-    `set_emergency_fund` needs `admin` and `everything`. The four category tools create, rename,
+    `set_emergency_fund` and `set_currency_thresholds` need `admin` and `everything`. The four category tools create, rename,
     move and archive categories and groups, which every account shares, and need the
     `categories` area; archiving keeps existing splits and can be undone. `update_category`
     takes no `kind`: moving a category to `transfer` takes its money out of spending, past
@@ -515,7 +540,8 @@
   (`review`); create, rename, move and archive categories and groups (`categories`); create and
   change planned items, mark their months paid or skipped, cover an overspend and set what the
   future projection assumes (`plan`); record a day's balance
-  (`balances`); ask for a sync (`sync`); and set an emergency fund (`admin` and `everything`).
+  (`balances`); ask for a sync (`sync`); and set an emergency fund or how large an
+  overspend free money absorbs without asking (`admin` and `everything`).
   Such a token could still mark everything reviewed, rename or archive every category, change or
   stop every planned item, mark unpaid bills paid, record wrong balances, or reach another tool
   the client holds, such as email, with what it read. That is for the client's permissions and
@@ -580,6 +606,16 @@
   holds for every URL, redirects are never followed) and it never receives
   more than the connection's own credentials. Members review imported
   transactions, and removing the connection stops further imports.
+  Whether a bank has spoken rests on its word too, and no error text is read for it. A
+  balance date or a new transaction it invents, dated no later than tomorrow (a later date
+  is ignored, and tomorrow counts as today), lets it drop pending records it leaves out,
+  and hide lost days: the account looks
+  heard from, so days it never sent are not named. An answer over the size or count limits is
+  refused, and the whole window, asked about once a day and after every failure to get one,
+  is the largest: an account that outgrows the limits stops syncing with an error. This is
+  accepted, since a connection that works has already passed one whole answer. The days said
+  to be missing are coffer's own dates, never provider text, and grow by at most one stored
+  row per separate stretch.
 - **A provider chooses the day of a balance it reports.**
   coffer keeps one row per provider account per day, about 135 bytes, so an
   honest provider costs about 50 KB per unbound account per year, kept until the

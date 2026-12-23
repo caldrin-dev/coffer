@@ -6,12 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::ids::{ConnectionId, TransactionId};
+use coffer_domain::ids::{ConnectionId, ProviderAccountId, TransactionId};
 use coffer_domain::matching::{
     DATE_TOLERANCE_DAYS, MOST_CANDIDATES, REGROUPED_DAYS, Regrouping, Shared,
 };
 use coffer_domain::transactions::TransactionFlag;
-use coffer_store::{AccountRecord, CandidateRow, StoreError};
+use coffer_store::{AccountRecord, CandidateRow};
 use jiff::Span;
 use jiff::civil::Date;
 
@@ -26,30 +26,38 @@ pub(super) struct Changed {
     pub(super) posted_on: Date,
 }
 
-/// A connection's record.
+/// Who reported a transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum Reporter {
+    Connection(ConnectionId),
+    /// A provider account unbound since, whose record is held: it says nothing more of the
+    /// account. Another one of its connection may report the same purchase again.
+    Unbound(ProviderAccountId),
+}
+
+/// A record, and who reported it.
 struct Reported {
-    connection: ConnectionId,
+    by: Reporter,
     posted_on: Date,
 }
 
 /// An imported transaction of one of the amounts asked about.
 struct Known {
     row: CandidateRow,
-    /// The records it still has.
+    /// The records it still has, and those that left it when they were unbound: without
+    /// these, one a person kept would be no provider's, and never be asked about.
     records: Vec<Reported>,
 }
 
 impl Known {
-    fn connections(&self) -> BTreeSet<ConnectionId> {
-        let records = self.records.iter();
-        records.map(|record| record.connection).collect()
+    fn reporters(&self) -> BTreeSet<Reporter> {
+        self.records.iter().map(|record| record.by).collect()
     }
 
-    /// This transaction as `connection` sees it, if another reports it.
-    fn shared(&self, connection: ConnectionId) -> Option<Shared> {
+    /// This transaction as `reporter` sees it, if another reports it.
+    fn shared(&self, reporter: Reporter) -> Option<Shared> {
         let records = self.records.iter();
-        let (own, others): (Vec<_>, Vec<_>) =
-            records.partition(|record| record.connection == connection);
+        let (own, others): (Vec<_>, Vec<_>) = records.partition(|record| record.by == reporter);
         if others.is_empty() {
             return None;
         }
@@ -74,7 +82,7 @@ impl Known {
         let days = self.records.iter().map(|record| record.posted_on);
         Side {
             transaction: self.row.transaction,
-            connections: self.connections(),
+            reporters: self.reporters(),
             last_day: days.fold(self.row.posted_on, Date::max),
         }
     }
@@ -91,9 +99,9 @@ struct Alternatives<'a> {
     /// What isn't to be asked about.
     answers: &'a Answers,
     by_amount: HashMap<i64, Vec<&'a Known>>,
-    groups: HashMap<(ConnectionId, i64), Regrouping>,
+    groups: HashMap<(Reporter, i64), Regrouping>,
     /// What was asked before: many records are of one day.
-    reached: HashMap<(ConnectionId, i64, Date), Vec<TransactionId>>,
+    reached: HashMap<(Reporter, i64, Date), Vec<TransactionId>>,
 }
 
 impl<'a> Alternatives<'a> {
@@ -118,22 +126,19 @@ impl<'a> Alternatives<'a> {
             return false;
         };
         let (one, other) = (one.side(), other.side());
-        one.connections.is_disjoint(&other.connections) && self.answers.leave_open(&one, &other)
+        one.reporters.is_disjoint(&other.reporters) && self.answers.leave_open(&one, &other)
     }
 
     /// Where `record`, of a transaction of `amount`, could go instead.
     fn reached_from(&mut self, amount: i64, record: &Reported) -> &[TransactionId] {
-        let connection = record.connection;
-        let asked = (connection, amount, record.posted_on);
+        let by = record.by;
+        let asked = (by, amount, record.posted_on);
         self.reached.entry(asked).or_insert_with(|| {
-            let group = self.groups.entry((connection, amount)).or_insert_with(|| {
+            let group = self.groups.entry((by, amount)).or_insert_with(|| {
                 let of_amount = || self.by_amount.get(&amount).into_iter().flatten();
                 let answered = of_amount().map(|one| self.answers.about(one.row.transaction));
                 let answered = answered.max().unwrap_or(0);
-                Regrouping::new(
-                    of_amount().filter_map(|one| one.shared(connection)),
-                    answered,
-                )
+                Regrouping::new(of_amount().filter_map(|one| one.shared(by)), answered)
             });
             group.reached_from(record.posted_on)
         })
@@ -147,14 +152,14 @@ impl<'a> Alternatives<'a> {
     /// between them.
     fn apart(&mut self, one: &'a Known) -> Vec<(TransactionId, Vec<TransactionId>)> {
         let mut places: Vec<Vec<TransactionId>> = Vec::new();
-        for connection in one.connections() {
+        for by in one.reporters() {
             let mut its: Vec<TransactionId> = Vec::new();
             let as_shown = Reported {
-                connection,
+                by,
                 posted_on: one.row.posted_on,
             };
             let records = one.records.iter();
-            let its_own = records.filter(|record| record.connection == connection);
+            let its_own = records.filter(|record| record.by == by);
             for record in its_own.chain([&as_shown]) {
                 for other in self.reached_from(one.row.amount_minor, record) {
                     if !its.contains(other) {
@@ -201,22 +206,20 @@ impl Apply<'_> {
         let mut changed = std::mem::take(&mut self.created);
         let answers = self.answers(account).await?;
         self.touched.extend(&answers.ended);
-        for transaction in std::mem::take(&mut self.touched) {
-            let current = match self.tx.get_transaction(transaction).await {
-                // One side of an answer that ended.
-                Err(StoreError::NotFound) => continue,
-                current => current?,
-            };
+        let touched: Vec<_> = std::mem::take(&mut self.touched).into_iter().collect();
+        let now = self.tx.transactions_by_id(&touched).await?;
+        // One side of an answer that ended may be gone.
+        for current in touched.iter().filter_map(|one| now.get(one)) {
             changed.push(Changed {
-                transaction,
+                transaction: current.id,
                 amount_minor: current.amount_minor,
                 posted_on: current.posted_on,
             });
         }
         changed.extend(answers.waiting(self.latest_before));
         let known = self.known_alike(account, &changed).await?;
-        let connections: BTreeSet<_> = known.values().flat_map(Known::connections).collect();
-        if connections.len() < 2 {
+        let reporters: BTreeSet<_> = known.values().flat_map(Known::reporters).collect();
+        if reporters.len() < 2 {
             return Ok(());
         }
         let mut alternatives = Alternatives::new(&known, &answers);
@@ -256,12 +259,21 @@ impl Apply<'_> {
         };
         let around = Span::new().days(REGROUPED_DAYS + DATE_TOLERANCE_DAYS);
         let (from, to) = (first.saturating_sub(around), last.saturating_add(around));
-        if !self
-            .tx
-            .reported_by_another(account.id, from, to, self.connection)
-            .await?
+        let left = self.tx.records_that_left(account.id, from, to).await?;
+        if left.iter().all(|one| one.connection == self.connection)
+            && !self
+                .tx
+                .reported_by_another(account.id, from, to, self.connection)
+                .await?
         {
             return Ok(HashMap::new());
+        }
+        let mut left_by: HashMap<TransactionId, Vec<Reported>> = HashMap::new();
+        for one in left {
+            left_by.entry(one.transaction).or_default().push(Reported {
+                by: Reporter::Unbound(one.provider_account),
+                posted_on: one.posted_on,
+            });
         }
         let amounts: BTreeSet<i64> = changed.iter().map(|one| one.amount_minor).collect();
         let amounts: Vec<i64> = amounts.into_iter().collect();
@@ -273,10 +285,11 @@ impl Apply<'_> {
             let live = row.sources.iter();
             let live = live.filter(|source| !self.is_vanished(&source.id));
             let records = live.map(|source| Reported {
-                connection: source.connection,
+                by: Reporter::Connection(source.connection),
                 posted_on: source.fields.posted_on,
             });
-            let records = records.collect();
+            let left = left_by.remove(&row.transaction).unwrap_or_default();
+            let records = records.chain(left).collect();
             (row.transaction, Known { row, records })
         });
         Ok(known.collect())
@@ -284,11 +297,17 @@ impl Apply<'_> {
 
     /// Flags `transaction` with the first of `others` it has room for, apart from
     /// those one of the two already lists.
-    async fn flag_apart(
+    pub(super) async fn flag_apart(
         &mut self,
         transaction: TransactionId,
         others: impl Iterator<Item = TransactionId>,
     ) -> Result<(), SyncError> {
+        let mut others = others.peekable();
+        // Before any read: a binding asks this of every transaction it moves, and most have
+        // no other.
+        if others.peek().is_none() {
+            return Ok(());
+        }
         let current = self.tx.get_transaction(transaction).await?;
         let listing = self.tx.listed_as_candidate(transaction).await?;
         let room = MOST_CANDIDATES.saturating_sub(current.duplicate_candidates.len());

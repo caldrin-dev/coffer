@@ -32,9 +32,7 @@ use super::model::{
     RULES,
 };
 
-/// How many days before its last sync a windowed provider is asked again for.
-const OVERLAP: i64 = 14;
-/// The most a windowed provider is asked for.
+/// How many days a windowed provider is asked for by the first sync of a day.
 const MOST_DAYS: i64 = 88;
 /// The most operations one batch takes, and the most transactions a page holds.
 const PAGE: usize = 200;
@@ -91,6 +89,12 @@ impl<'h> World<'h> {
     /// connection, an account for each one the provider reports, and the balances it knows
     /// from its own papers.
     pub(super) async fn open(home: &'h Household) -> Self {
+        Self::open_fed(home, |account| account).await
+    }
+
+    /// As [`World::open`], with each linked account bound to what the bank reports for
+    /// `fed_by` of it.
+    pub(super) async fn open_fed(home: &'h Household, fed_by: fn(Acct) -> Acct) -> Self {
         let (server, fake) = TestServer::with_fake_provider().await;
         set_clock(&server, FIRST_SYNC);
         let link = server.identity.bootstrap_link().await.unwrap().unwrap();
@@ -131,7 +135,7 @@ impl<'h> World<'h> {
             world.create_rule(text, *cat).await;
         }
         world.connect().await;
-        world.open_accounts().await;
+        world.open_accounts(fed_by).await;
         world.daily_jobs().await;
         world
     }
@@ -180,7 +184,7 @@ impl<'h> World<'h> {
         self.asked_from(start);
     }
 
-    async fn open_accounts(&mut self) {
+    async fn open_accounts(&mut self, fed_by: fn(Acct) -> Acct) {
         let reported = self.get("/provider-accounts?unbound=true").await;
         for account in Acct::ALL {
             let mut body = json!({"name": account.name(), "kind": account.kind()});
@@ -188,7 +192,7 @@ impl<'h> World<'h> {
                 body["beneficiary"] = json!("The child");
             }
             let uri = if account.linked() {
-                let found = reported_as(&reported, account);
+                let found = reported_as(&reported, fed_by(account));
                 format!("/provider-accounts/{}/create-account", id_of(found))
             } else {
                 body["currency"] = json!(account.currency());
@@ -220,7 +224,7 @@ impl<'h> World<'h> {
     pub(super) async fn sync(&mut self, day: Date) {
         set_clock(&self.server, day);
         self.daily_jobs().await;
-        let start = self.last_sync - OVERLAP.days();
+        let start = day - MOST_DAYS.days();
         let linked = linked_accounts();
         self.fake
             .push(Ok(feed::window(self.home, &linked, start, day)));
@@ -242,7 +246,8 @@ impl<'h> World<'h> {
 
     pub(super) async fn perform(&self, run: &Value) {
         let run = serde_json::from_value(run["id"].clone()).unwrap();
-        let done = self.server.sync.run(run).await.unwrap();
+        // On the heap, as the worker's task is: every caller would hold a whole sync's state.
+        let done = Box::pin(self.server.sync.run(run)).await.unwrap();
         assert_eq!(done.status, SyncRunStatus::Succeeded, "{:?}", done.detail);
     }
 

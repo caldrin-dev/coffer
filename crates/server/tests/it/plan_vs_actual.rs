@@ -14,6 +14,7 @@ mod goal_currency;
 mod goals;
 mod limits;
 mod merged;
+mod rebound;
 mod rollover;
 mod rule_numbers;
 mod same_answer;

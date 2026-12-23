@@ -302,6 +302,7 @@ async fn provider_account_refresh_keeps_binding_and_balance() {
         .await
         .unwrap();
     let balance = RawBalance {
+        at: None,
         on: date(2026, 10, 30),
         amount_raw: "1250.00".into(),
     };

@@ -14,7 +14,9 @@ use coffer_domain::sync::SyncTrigger;
 use coffer_domain::time::Clock as _;
 use coffer_server::secrets::SecretToken;
 use coffer_server::sync::apply::Coverage;
-use coffer_server::sync::provider::{FetchResult, ProviderAccountData, ProviderKind};
+use coffer_server::sync::provider::{
+    FetchResult, ProviderAccountData, ProviderBalance, ProviderKind,
+};
 use coffer_server::testkit::FakeProvider;
 use coffer_server::testkit::browser::{Browser, with_admin};
 use coffer_store::NewSyncRun;
@@ -67,7 +69,8 @@ fn feed(hint: Option<AccountKind>, balance: Option<(Date, &str)>) -> ProviderAcc
         institution: Some("Example Bank".into()),
         currency: "USD".into(),
         kind_hint: hint,
-        balance: balance.map(|(on, value)| (on, DecimalAmount::parse(value).unwrap())),
+        balance: balance
+            .map(|(on, value)| ProviderBalance::of_day(on, DecimalAmount::parse(value).unwrap())),
         transactions: Vec::new(),
         removed: Vec::new(),
         coverage: Coverage::Delta,

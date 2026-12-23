@@ -14,7 +14,9 @@ use coffer_domain::sync::SyncTrigger;
 use coffer_domain::time::{Clock as _, IanaZone};
 use coffer_server::secrets::SecretToken;
 use coffer_server::sync::SyncError;
-use coffer_server::sync::provider::{FetchResult, ProviderAccountData, ProviderKind};
+use coffer_server::sync::provider::{
+    FetchResult, ProviderAccountData, ProviderBalance, ProviderKind,
+};
 use coffer_server::testkit::browser::{Browser, with_admin};
 use coffer_store::NewSyncRun;
 use jiff::civil::{Date, date};
@@ -134,7 +136,10 @@ impl World {
 
 pub(super) fn balance_of(id: &str, currency: &str, on: Date, value: &str) -> ProviderAccountData {
     let mut data = reported(id, currency, Some(AccountKind::Checking), Vec::new());
-    data.balance = Some((on, DecimalAmount::parse(value).unwrap()));
+    data.balance = Some(ProviderBalance::of_day(
+        on,
+        DecimalAmount::parse(value).unwrap(),
+    ));
     data
 }
 

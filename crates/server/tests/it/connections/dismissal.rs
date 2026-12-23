@@ -10,7 +10,7 @@ use coffer_domain::money::DecimalAmount;
 use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
 use coffer_server::sync::SyncError;
 use coffer_server::sync::connections::NewLinkedAccountInput;
-use coffer_server::sync::provider::ProviderAccountData;
+use coffer_server::sync::provider::{ProviderAccountData, ProviderBalance};
 use jiff::civil::date;
 use serde_json::json;
 
@@ -265,7 +265,7 @@ async fn binding_a_dismissed_account_ends_the_dismissal() {
         .await
         .unwrap();
 
-    assert!(bound.dismissed_at.is_none());
+    assert!(bound.provider_account.dismissed_at.is_none());
     assert!(
         world
             .provider_account("acct-1")
@@ -313,7 +313,8 @@ async fn creating_an_account_for_a_dismissed_one_ends_the_dismissal() {
         .await
         .unwrap();
 
-    assert!(linked.provider_account.dismissed_at.is_none());
+    let bound = linked.provider_account.provider_account;
+    assert!(bound.dismissed_at.is_none());
 }
 
 #[tokio::test]
@@ -329,7 +330,10 @@ async fn syncing_keeps_a_dismissed_account_dismissed_and_tracks_its_report() {
 
     world
         .sync_once(vec![ProviderAccountData {
-            balance: Some((date(2027, 1, 10), DecimalAmount::parse("12.34").unwrap())),
+            balance: Some(ProviderBalance::of_day(
+                date(2027, 1, 10),
+                DecimalAmount::parse("12.34").unwrap(),
+            )),
             name: "Renamed".into(),
             transactions: vec![txn("t-1", "-4.50")],
             ..reported("acct-1", "USD", None, Vec::new())

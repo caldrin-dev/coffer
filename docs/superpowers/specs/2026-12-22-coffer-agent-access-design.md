@@ -94,7 +94,7 @@ New tools, each calling its operation's handler, listed only to tokens that can 
 | `list_rules` | read |
 
 - `review_transactions` needs `review` and stays as narrow as it is: it can't edit a payee or notes.
-- `set_emergency_fund` keeps needing `admin`, and `everything`.
+- `set_emergency_fund` keeps needing `admin`, and `everything`; `set_currency_thresholds` needs the same.
 - **Never tools, whatever the token:** deletes (but for taking back a balance entered by hand), merges, rule changes and runs, bank connections, tokens,
   members and secrets. A client that needs one uses the API with a token allowed to.
 - The create tools take an idempotency key as an argument, since a model retries and MCP has no header for

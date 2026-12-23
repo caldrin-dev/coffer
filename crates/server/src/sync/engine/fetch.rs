@@ -4,7 +4,7 @@ use coffer_domain::sync::SyncRunStatus;
 use coffer_store::{ConnectionRecord, ConnectionStatus, ConnectionStatusChange, SyncRunRecord};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{Span, Timestamp};
+use jiff::{SignedDuration, Span, Timestamp};
 
 use super::results::{Failure, failure};
 use super::{CONNECTION_REMOVED, PROVIDER_NOT_OFFERED, SyncService, still_current};
@@ -14,17 +14,32 @@ use crate::vault::SealedCredentials;
 
 const FETCH_TOO_SLOW: &str = "the provider did not finish within the time one sync may take";
 
+/// How long a fetch of the whole window is enough: less than a day, so that a daily sync
+/// always asks for one, whatever minute it starts.
+const WHOLE_WINDOW_HOURS: i64 = 20;
+
+/// What a fetch asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Asked {
+    /// Every day the provider goes back.
+    Whole,
+    /// The days since shortly before the last whole window.
+    Recent,
+    /// The changes since a cursor.
+    Changes,
+}
+
 impl SyncService {
     /// Calls the provider with the connection's credentials, opened only
-    /// for the call, for at most [`super::FETCH_DEADLINE`]. `applied` is when each provider account it still
-    /// reports was last applied (see [`window_start`]).
+    /// for the call, for at most [`super::FETCH_DEADLINE`]. `first_seen` is when each provider
+    /// account was first seen (see [`window`]).
     pub(super) async fn fetch(
         &self,
         connection: &ConnectionRecord,
-        accounts: &[(Timestamp, Option<Timestamp>)],
+        first_seen: &[Timestamp],
         zone: &TimeZone,
-        today: Date,
-    ) -> Result<(FetchResult, FetchMode), Failure> {
+        now: Timestamp,
+    ) -> Result<(FetchResult, Asked), Failure> {
         let sealed = match (&connection.credentials, connection.status) {
             (_, ConnectionStatus::Removed) | (None, _) => return Err(Failure::Removed),
             (Some(sealed), _) => SealedCredentials::from(sealed.clone()),
@@ -38,23 +53,17 @@ impl SyncService {
                 status: ConnectionStatus::Error,
                 text: PROVIDER_NOT_OFFERED.to_owned(),
             })?;
-        let mode = provider.capabilities().mode;
-        let (window_start, cursor) = match mode {
+        let (window_start, cursor, asked) = match provider.capabilities().mode {
             FetchMode::Window {
                 max_days,
                 overlap_days,
-            } => (
-                Some(window_start(
-                    accounts,
-                    connection.last_success_at,
-                    today,
-                    zone,
-                    max_days,
-                    overlap_days,
-                )),
-                None,
-            ),
-            FetchMode::Cursor => (None, connection.provider_state.as_deref()),
+            } => {
+                let days = (max_days, overlap_days);
+                let (start, asked) =
+                    window(connection.whole_window_at, first_seen, now, zone, days);
+                (Some(start), None, asked)
+            }
+            FetchMode::Cursor => (None, connection.provider_state.as_deref(), Asked::Changes),
         };
         let fetched = {
             let credentials = self
@@ -65,7 +74,7 @@ impl SyncService {
                 credentials: &credentials,
                 window_start,
                 cursor,
-                today,
+                today: now.to_zoned_datetime(zone.clone()).date(),
                 timezone: zone,
             });
             // No store transaction is open here. Dropping the call on expiry
@@ -75,7 +84,7 @@ impl SyncService {
                 .unwrap_or_else(|_| Err(ProviderError::Unavailable(FETCH_TOO_SLOW.into())))
         };
         fetched
-            .map(|result| (result, mode))
+            .map(|result| (result, asked))
             .map_err(|err| failure(&SyncError::Provider(err)))
     }
 
@@ -116,43 +125,30 @@ impl SyncService {
     }
 }
 
-/// The first day to fetch, so that every provider account the provider
-/// reported within its maximum window gets the records it missed:
-/// `overlap_days` before the day its data was last applied, or the
-/// maximum window for one never applied; the earliest of those over
-/// `accounts` (each `(last seen, last applied)`). An account the provider
-/// left out of a few answers still counts, so its missing days are fetched
-/// when it returns; one not seen for longer than the window (a closed bank
-/// account) no longer holds every fetch at the maximum. Without any such
-/// account (the first run, or a connection reporting none), the same rule
-/// on the connection's last success. Never more than `max_days` before
-/// `today`, however long ago that was. A time on a day after `today` came from
-/// a clock that ran ahead and counts as unknown, so it gives that same
-/// maximum window, which the bridge accepts, instead of one that skips records
-/// or starts in the future.
+/// The first day to fetch at `now`: `max_days` ago when no fetch of that whole window
+/// succeeded in the last [`WHOLE_WINDOW_HOURS`] (the last one did at `whole_at`), or when an
+/// account was first seen since (`first_seen`), else `overlap_days` before that last one. So
+/// about once a day, whatever a bank left out while nobody could reach it is asked for again.
+/// A time after `now` came from a clock that ran ahead and counts as unknown: it never leads
+/// to a window that skips records or starts in the future.
 #[must_use]
-pub(super) fn window_start(
-    accounts: &[(Timestamp, Option<Timestamp>)],
-    last_success: Option<Timestamp>,
-    today: Date,
+pub(super) fn window(
+    whole_at: Option<Timestamp>,
+    first_seen: &[Timestamp],
+    now: Timestamp,
     timezone: &TimeZone,
-    max_days: i64,
-    overlap_days: i64,
-) -> Date {
-    let earliest = days_before(today, max_days);
+    (max_days, overlap_days): (i64, i64),
+) -> (Date, Asked) {
     let day = |at: Timestamp| at.to_zoned_datetime(timezone.clone()).date();
-    let start = |at: Option<Timestamp>| match at {
-        None => earliest,
-        // A time later than today came from a clock that ran ahead: unknown.
-        Some(at) if day(at) > today => earliest,
-        Some(at) => days_before(day(at), overlap_days).max(earliest),
-    };
-    accounts
-        .iter()
-        .filter(|&&(seen, _)| day(seen) >= earliest)
-        .map(|&(_, applied)| start(applied))
-        .min()
-        .unwrap_or_else(|| start(last_success))
+    let recent = whole_at.filter(|&at| {
+        at <= now
+            && now.duration_since(at) < SignedDuration::from_hours(WHOLE_WINDOW_HOURS)
+            && !first_seen.iter().any(|&seen| at < seen && seen <= now)
+    });
+    match recent {
+        Some(at) => (days_before(day(at), overlap_days), Asked::Recent),
+        None => (days_before(day(now), max_days), Asked::Whole),
+    }
 }
 
 /// `day` minus `days` (a negative count counts as none), saturating at the

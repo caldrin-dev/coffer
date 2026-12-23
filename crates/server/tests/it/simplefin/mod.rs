@@ -11,6 +11,7 @@
 mod claim;
 mod connect;
 mod fetch;
+mod history;
 mod limits;
 mod sync;
 

@@ -17,6 +17,7 @@ mod household;
 pub(super) mod mcp;
 mod me;
 mod members;
+mod needs_a_look;
 pub mod openapi;
 mod plan_items;
 mod projection;
@@ -55,6 +56,8 @@ fn routes() -> ApiRouter {
             household::set_emergency_fund,
             household::remove_emergency_fund
         ))
+        .op(routes!(household::list_thresholds))
+        .op(routes!(household::set_thresholds))
         .op(routes!(members::list))
         .op(routes!(audit::list))
         .op(routes!(accounts::list, accounts::create))
@@ -97,6 +100,7 @@ fn routes() -> ApiRouter {
         .op(routes!(forecast::what_if))
         .op(routes!(free_money::get))
         .op(routes!(buckets::get))
+        .op(routes!(needs_a_look::get))
         .op(routes!(projection::get))
         .op(routes!(future::get))
         .op(routes!(future::update_settings))
@@ -115,6 +119,8 @@ fn routes() -> ApiRouter {
         .op(routes!(connections::list_runs))
         .op(routes!(provider_accounts::list))
         .op(routes!(provider_accounts::bind))
+        .op(routes!(provider_accounts::unbind_preview))
+        .op(routes!(provider_accounts::unbind))
         .op(routes!(provider_accounts::create_account))
         .op(routes!(provider_accounts::dismiss))
         .op(routes!(provider_accounts::restore))

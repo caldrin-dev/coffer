@@ -20,8 +20,12 @@ use coffer_domain::ids::{AgentTokenId, ConnectionId};
 use coffer_domain::policy::{Action, DenyReason};
 use coffer_domain::sync::SyncRunStatus;
 use coffer_domain::sync::SyncTrigger;
+use coffer_domain::time::Clock as _;
 use coffer_server::http::router;
 use coffer_server::sync::SyncError;
+use coffer_server::sync::apply::{
+    AccountBatch, Coverage, NormalizedTransaction, apply_account_batch,
+};
 use coffer_server::sync::provider::ProviderKind;
 use coffer_server::testkit::browser::{Browser, Reply, with_admin};
 use coffer_server::testkit::{CallGate, MockUpstream, TestServer};
@@ -502,6 +506,71 @@ async fn gated(State(gate): State<Arc<Mutex<Option<CallGate>>>>, uri: Uri) -> Re
 /// when it is forgotten.
 #[tokio::test]
 async fn forgetting_clears_the_kept_balances() {
+    let (world, id) = synced_then_lost().await;
+    let kept = world.server.store.kept_balances_for_tests(id);
+    assert!(
+        !kept.await.unwrap().is_empty(),
+        "the sync kept the reported balances"
+    );
+
+    let sync = &world.server.sync;
+    let forgotten = sync.forget_connection(&world.alice, id, LABEL).await;
+    forgotten.unwrap();
+
+    let after = world.server.store.kept_balances_for_tests(id);
+    assert_eq!(after.await.unwrap(), []);
+}
+
+/// A forgotten connection reports nothing more either, so its open holds go as a removed one's
+/// do.
+#[tokio::test]
+async fn forgetting_ends_the_open_holds() {
+    let (world, id) = synced_then_lost().await;
+    let store = &world.server.store;
+    let account = store.list_provider_accounts(Some(id)).await.unwrap();
+    let account = account.into_iter().next().unwrap();
+    let day = jiff::civil::date(2026, 10, 10);
+    let hold = NormalizedTransaction {
+        provider_id: "hold".into(),
+        posted_on: day,
+        date_reported: true,
+        transacted_on: None,
+        amount_minor: -500,
+        amount_raw: "5.00".into(),
+        description: "HARBOR HOTEL".into(),
+        payee: None,
+        memo: None,
+        pending: true,
+        replaces_provider_id: None,
+        dating: None,
+    };
+    let batch = AccountBatch {
+        provider_account: account.clone(),
+        account: None,
+        transactions: vec![hold],
+        removed: Vec::new(),
+        coverage: Coverage::Delta,
+        unusable: Vec::new(),
+    };
+    let mut tx = store.begin().await.unwrap();
+    let applied = apply_account_batch(&mut tx, world.server.clock.now(), id, batch).await;
+    assert_eq!(applied.unwrap().held, 1);
+    tx.commit().await.unwrap();
+
+    let sync = &world.server.sync;
+    let forgotten = sync.forget_connection(&world.alice, id, LABEL).await;
+    forgotten.unwrap();
+
+    let mut tx = store.begin_read().await.unwrap();
+    let left = tx.held_sources(account.id).await.unwrap();
+    assert!(
+        left.iter().all(|one| !one.fields.pending),
+        "a hold nothing can report again is still held"
+    );
+}
+
+/// A Plaid connection that synced once, unbound, and whose sealed token no longer opens.
+async fn synced_then_lost() -> (World, ConnectionId) {
     let gate = Arc::new(Mutex::new(None::<CallGate>));
     let (server, signed_in, _) = with_admin().await;
     let mock =
@@ -515,27 +584,6 @@ async fn forgetting_clears_the_kept_balances() {
         .await
         .unwrap();
     world.server.sync.run(run.id).await.unwrap();
-    let before = world
-        .server
-        .store
-        .kept_balances_for_tests(id)
-        .await
-        .unwrap();
-    assert!(!before.is_empty(), "the sync kept the reported balances");
     world.corrupt(id).await;
-
-    world
-        .server
-        .sync
-        .forget_connection(&world.alice, id, LABEL)
-        .await
-        .unwrap();
-
-    let after = world
-        .server
-        .store
-        .kept_balances_for_tests(id)
-        .await
-        .unwrap();
-    assert_eq!(after, []);
+    (world, id)
 }

@@ -14,11 +14,14 @@ mod floods;
 mod kept_apart;
 mod ownership;
 mod pending;
+mod rebinding;
 mod regrouping;
 mod reimport;
+mod removed_connection;
 mod sequences;
 mod split_amounts;
 mod two_forms;
+mod unbinding;
 
 use coffer_domain::accounts::{AccountKind, ConnectionLabel};
 use coffer_domain::identity::{Actor, Role, Via};

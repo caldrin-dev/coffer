@@ -27,6 +27,7 @@ mod manual_rates;
 mod reads;
 mod rebuild;
 mod runners;
+mod taking_back;
 
 /// What `mark` leaves in a row: any other balance was written after it.
 const MARK: i64 = -999;

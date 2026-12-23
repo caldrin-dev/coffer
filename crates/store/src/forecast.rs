@@ -25,7 +25,7 @@ use crate::covers::{self, CoverRecord};
 use crate::emergency_funds::fetch_emergency_funds;
 use crate::household::fetch_forecast_settings;
 use crate::planned_items::read_all as read_planned_items;
-use crate::provider_accounts::provider_account_from_row;
+use crate::provider_accounts::read_all as read_all_provider_accounts;
 use crate::rule_filed_transfers;
 use crate::settlements;
 use crate::spending_sql::{
@@ -42,7 +42,18 @@ use crate::{
     SettlementRecord, Store, StoreError, StoreTx,
 };
 
+pub(crate) use months::read_buckets;
 pub use months::{BucketsData, MonthsToRead};
+
+/// The spending linked to one goal in one currency, positive for money spent and negative when
+/// more came back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GoalSpent {
+    pub goal: PlannedItemId,
+    pub spent: Money,
+    /// The part of `spent` dated on or before the goal's start, in the same currency.
+    pub by_start: Money,
+}
 
 /// Everything a forecast reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,9 +71,9 @@ pub struct ForecastData {
     pub settlements: Vec<SettlementRecord>,
     /// Every cover made for `as_of`'s month or an earlier one, ordered by month and id.
     pub covers: Vec<CoverRecord>,
-    /// Spending linked to each goal, positive for money spent: one amount per currency, whatever
-    /// currency the goal is in, ordered by goal and currency.
-    pub goal_spent: Vec<(PlannedItemId, Money)>,
+    /// Spending linked to each goal: one per currency, whatever currency the goal is in, ordered
+    /// by goal and currency.
+    pub goal_spent: Vec<GoalSpent>,
     /// The goals with spending linked, in the currency beside them, on both the household's
     /// accounts and an account that isn't the household's, ordered by both.
     pub goals_linked_both_sides: Vec<(PlannedItemId, Currency)>,
@@ -302,10 +313,14 @@ macro_rules! goal_spending {
 /// Spending linked to each goal, positive for money spent and negative when more came back: see
 /// [`goal_spending`]. By currency, as a goal may have been in another when some of it was bought,
 /// and nothing adds the two up. Only what lowers a need is floored at 0, where the need is computed.
+/// Beside it, the part dated on or before the goal's start, its first day included.
 const GOAL_SPENT: &str = concat!(
     "SELECT s.goal_id AS goal, t.currency AS currency, -SUM(",
     after_moved!("s.minor_units", both_counted),
-    ") AS spent_minor ",
+    ") AS spent_minor, -COALESCE(SUM(",
+    after_moved!("s.minor_units", both_counted),
+    ") FILTER (WHERE t.posted_on <= \
+       (SELECT goal_start_on FROM planned_items WHERE id = s.goal_id)), 0) AS by_start_minor ",
     goal_spending!(),
     " GROUP BY s.goal_id, t.currency ORDER BY s.goal_id, t.currency"
 );
@@ -537,13 +552,7 @@ async fn loose_ends(
 async fn feeds(
     conn: &mut SqliteConnection,
 ) -> Result<(Vec<ProviderAccountRecord>, Vec<ConnectionHealth>), StoreError> {
-    let provider_accounts = sqlx::query("SELECT * FROM provider_accounts ORDER BY id")
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(StoreError::from_sqlx)?
-        .iter()
-        .map(provider_account_from_row)
-        .collect::<Result<_, _>>()?;
+    let provider_accounts = read_all_provider_accounts(&mut *conn).await?;
     let connections = sqlx::query("SELECT id, label, status FROM connections ORDER BY id")
         .fetch_all(&mut *conn)
         .await
@@ -591,7 +600,7 @@ async fn accounts_with_balances(
 async fn goal_spending(
     conn: &mut SqliteConnection,
     through: &str,
-) -> Result<Vec<(PlannedItemId, Money)>, StoreError> {
+) -> Result<Vec<GoalSpent>, StoreError> {
     sqlx::query(GOAL_SPENT)
         .bind(through)
         .fetch_all(conn)
@@ -599,11 +608,18 @@ async fn goal_spending(
         .map_err(StoreError::from_sqlx)?
         .iter()
         .map(|row| {
-            let spent = Money {
-                minor_units: summed(row, "spent_minor")?,
-                currency: currency_of(row)?,
+            let currency = currency_of(row)?;
+            let money = |column| -> Result<Money, StoreError> {
+                Ok(Money {
+                    minor_units: summed(row, column)?,
+                    currency,
+                })
             };
-            Ok((parsed(row, "goal")?, spent))
+            Ok(GoalSpent {
+                goal: parsed(row, "goal")?,
+                spent: money("spent_minor")?,
+                by_start: money("by_start_minor")?,
+            })
         })
         .collect()
 }
@@ -712,9 +728,9 @@ impl StoreTx {
 /// What lowers what goals have set aside.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GoalsUsed {
-    /// The spending linked to each goal that has any, positive for money spent: one amount per
-    /// currency, ordered by goal and currency.
-    pub spent: Vec<(PlannedItemId, Money)>,
+    /// The spending linked to each goal that has any: one per currency, ordered by goal and
+    /// currency.
+    pub spent: Vec<GoalSpent>,
     /// Every cover made for the day's month or an earlier one, a goal its source or not.
     pub covers: Vec<CoverRecord>,
 }

@@ -42,6 +42,9 @@ mod reconnect;
 mod remove;
 mod requests;
 mod setup;
+mod unbinding;
+
+pub use self::unbinding::UnbindView;
 
 const SERIALIZATION_FAILED: &str = "response serialization failed";
 const OLD_BALANCE_NOTE: &str = "The bank sent an old balance that doesn't match what coffer \
@@ -59,7 +62,7 @@ pub enum ConnectionState {
     Error,
     /// The provider refuses the credentials: reconnect it.
     ReauthRequired,
-    /// Removed; its accounts and transactions stay.
+    /// Removed; its accounts and posted transactions stay.
     Removed,
 }
 
@@ -81,6 +84,15 @@ pub struct RawBalanceView {
     pub on: Date,
     /// The amount as the provider's decimal text.
     pub amount_raw: String,
+}
+
+/// The days whose transactions may be missing, both included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct MissingTransactionsView {
+    /// The first day (ISO 8601).
+    pub from: Date,
+    /// The last day (ISO 8601).
+    pub until: Date,
 }
 
 /// An account as a provider reports it.
@@ -115,6 +127,12 @@ pub struct ProviderAccountView {
     /// balance clears it.
     #[schema(required)]
     pub old_balance_note: Option<String>,
+    /// Stretches of days the bank sent nothing for, oldest first; empty for most accounts. If
+    /// the account was used then, transactions may be missing: when the bank was heard of again,
+    /// those days lay further back than the provider goes. An account nobody used can have one
+    /// too. No sync brings them any more: only the bank's statement shows them, and a linked
+    /// account takes no transaction entered by hand.
+    pub missing_transactions: Vec<MissingTransactionsView>,
     pub last_seen_at: Timestamp,
     /// When a member dismissed it, leaving it unbound on purpose: it raises no forecast caution
     /// and is not counted as waiting to be set up, and can still be bound. `null` unless
@@ -148,6 +166,14 @@ impl From<ProviderAccountRecord> for ProviderAccountView {
             old_balance_note: record
                 .old_balance_refused
                 .then(|| OLD_BALANCE_NOTE.to_owned()),
+            missing_transactions: record
+                .missing
+                .iter()
+                .map(|days| MissingTransactionsView {
+                    from: days.from,
+                    until: days.until,
+                })
+                .collect(),
             last_seen_at: record.last_seen_at,
             dismissed_at: record.dismissed_at,
         }
@@ -216,7 +242,26 @@ assert_no_debug!(NewLinkedAccountInput);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LinkedAccountView {
     pub account: AccountView,
+    pub provider_account: BoundView,
+}
+
+/// A provider account just bound, and what its held records found of a binding undone before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct BoundView {
+    #[serde(flatten)]
     pub provider_account: ProviderAccountView,
+    /// Transactions of the account that got back the records that had left them.
+    pub rejoined: u32,
+    /// Transactions moved here from the account it was bound to before, with everything
+    /// entered on them.
+    pub moved: u32,
+    /// Transactions kept when it was unbound that got no record back, since the provider took
+    /// it back or they are in another currency than this account. They stay where they are,
+    /// flagged `source_removed`, and may show a purchase twice.
+    pub left_behind: u32,
+    /// Records the provider reported in another currency than this account's, before it
+    /// changed its own. An amount is never converted: they stay held, in no transaction.
+    pub records_other_currency: u32,
 }
 
 /// Whether an actor holding `access` may see `provider_account`: a bound

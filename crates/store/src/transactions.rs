@@ -23,6 +23,7 @@ use crate::convert::{corrupt, parsed, parsed_opt, text, text_opt, time, time_opt
 use crate::members::expect_one;
 use crate::sources::{SourceRecord, candidates_by_transaction, sources_by_transaction};
 use crate::transfer_links::{TransferLinkSide, sides_by_transaction};
+use crate::unbinding::AT_ONCE;
 use crate::{Page, PageRequest, Store, StoreError, StoreTx};
 
 macro_rules! columns {
@@ -37,6 +38,7 @@ macro_rules! columns {
     };
 }
 pub(crate) use columns;
+pub(crate) use count::count_matching;
 
 /// Who made a change and when: a member (possibly through one of their
 /// agent tokens), or the system with its reason (such as `system:sync`).
@@ -604,23 +606,22 @@ async fn accounts_of(
     ids: &[TransactionId],
 ) -> Result<HashMap<TransactionId, AccountId>, StoreError> {
     let mut accounts = HashMap::new();
-    if ids.is_empty() {
-        return Ok(accounts);
-    }
-    let mut query =
-        QueryBuilder::<Sqlite>::new("SELECT id, account_id FROM transactions WHERE id IN (");
-    let mut separated = query.separated(", ");
-    for id in ids {
-        separated.push_bind(id.to_string());
-    }
-    separated.push_unseparated(")");
-    let rows = query
-        .build()
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-    for row in &rows {
-        accounts.insert(parsed(row, "id")?, parsed(row, "account_id")?);
+    for some in ids.chunks(AT_ONCE) {
+        let mut query =
+            QueryBuilder::<Sqlite>::new("SELECT id, account_id FROM transactions WHERE id IN (");
+        let mut separated = query.separated(", ");
+        for id in some {
+            separated.push_bind(id.to_string());
+        }
+        separated.push_unseparated(")");
+        let rows = query
+            .build()
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        for row in &rows {
+            accounts.insert(parsed(row, "id")?, parsed(row, "account_id")?);
+        }
     }
     Ok(accounts)
 }

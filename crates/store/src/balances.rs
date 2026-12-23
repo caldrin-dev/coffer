@@ -1,7 +1,7 @@
 //! Daily balance snapshots: one per account per day, the last write wins.
 
 use coffer_domain::accounts::BalanceSource;
-use coffer_domain::ids::AccountId;
+use coffer_domain::ids::{AccountId, ProviderAccountId};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
@@ -107,21 +107,47 @@ impl StoreTx {
         &mut self,
         snapshot: BalanceSnapshot,
     ) -> Result<Option<BalanceSnapshot>, StoreError> {
+        self.write_snapshot(snapshot, None).await
+    }
+
+    /// [`StoreTx::upsert_balance`] for a `sync` snapshot, remembering that
+    /// `provider_account` reported it: unbinding takes back its own only.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including an account or provider account that does not exist, or a
+    /// snapshot of another source.
+    pub async fn upsert_reported_balance(
+        &mut self,
+        snapshot: BalanceSnapshot,
+        provider_account: ProviderAccountId,
+    ) -> Result<Option<BalanceSnapshot>, StoreError> {
+        self.write_snapshot(snapshot, Some(provider_account)).await
+    }
+
+    async fn write_snapshot(
+        &mut self,
+        snapshot: BalanceSnapshot,
+        provider_account: Option<ProviderAccountId>,
+    ) -> Result<Option<BalanceSnapshot>, StoreError> {
         let previous = self.balance_on(snapshot.account, snapshot.on).await?;
         let account = snapshot.account.to_string();
         let on = snapshot.on.to_string();
         sqlx::query(
             "INSERT INTO balance_snapshots \
-             (account_id, on_date, balance_minor, source, recorded_at) VALUES (?, ?, ?, ?, ?) \
+             (account_id, on_date, balance_minor, source, recorded_at, provider_account_id) \
+             VALUES (?, ?, ?, ?, ?, ?) \
              ON CONFLICT (account_id, on_date) DO UPDATE SET \
              balance_minor = excluded.balance_minor, source = excluded.source, \
-             recorded_at = excluded.recorded_at",
+             recorded_at = excluded.recorded_at, \
+             provider_account_id = excluded.provider_account_id",
         )
         .bind(&account)
         .bind(&on)
         .bind(snapshot.balance_minor)
         .bind(snapshot.source.as_str())
         .bind(snapshot.recorded_at.as_millisecond())
+        .bind(provider_account.map(|id| id.to_string()))
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;

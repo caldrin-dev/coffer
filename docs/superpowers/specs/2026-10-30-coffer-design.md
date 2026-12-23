@@ -246,9 +246,36 @@ coffer uses:
 - **Schedule:** periodic sync (default a few times per day, configurable, and
   bounded to respect SimpleFin limits), plus an on-demand trigger via API/MCP
   that is rate-limited the same way.
-- **Window:** each sync requests from (last successful sync − overlap, default
-  14 days) to now, so late-posting and pending→posted changes are caught. First
-  sync uses the maximum window SimpleFin allows.
+- **Window:** a sync asks for the whole window SimpleFin allows (88 days) when no
+  whole-window sync of the connection succeeded in the last 20 hours, or when a listed
+  account was first seen since the last one, such as one added to a connection that already
+  syncs. The others start 14 days before the last whole one, so late-posting and
+  pending→posted changes are caught. A sync is one request, whatever its window. So about
+  once a day, whatever a bank left out while nobody could reach it is asked for again. No
+  error text decides anything; errors are only shown.
+- **Last heard:** for each account coffer keeps the latest day its bank is known to have
+  spoken on, starting from the first day of the window of the first answer that lists the
+  account, and never going back. The date of a balance or a transaction of an applied answer
+  counts at once, as the earlier of that date and the day coffer was first told it. A date
+  more than a day ahead when coffer was first told it never counts; a day ahead is what a bank
+  ahead of the household's zone gives. A balance is the same one while its instant is, so an
+  answer repeated for weeks, or read in another zone, says nothing more. A transaction whose
+  date moves later under the same id counts in the answer that moves it, and in later ones as
+  if first told with the transaction: they can only take the bank as heard from less. An
+  answer that coffer refuses says nothing, though the first one starts the history:
+  nothing before its window is owed, so no note names older days, and everything after is.
+- **Missing days:** when a whole-window answer moves that day forward, and the day kept
+  before lies before the window, the days from that one (heard only in part) to the new one,
+  or to the one before the window if that is earlier, may be missing: "The bank sent nothing
+  for <from> to <to>. If this account was used then, transactions may be missing." That is
+  true of a broken bank link and of a server that was off, and harmless for an idle account.
+  They are named once, in the run, which is then partial, and stay on the provider account
+  and the Connections page. Each stretch is kept apart; one that goes on where the last ended
+  makes it longer. A shorter window that begins after the day kept can't tell, so it leaves
+  both to the next whole one. The range is what the bank was silent about: a purchase it
+  delivers late with an older date is not named. A date to come that coffer first gets once
+  it has come can't be told from any other, and after a change of zone an edge can be read
+  as the day beside it.
 - **Upsert via the matching pipeline above.** Imported fields (amounts,
   dates, pending, raw description) update; user fields (payee if
   user-edited, splits, notes, review status, assignee, transfer link) are
@@ -258,7 +285,23 @@ coffer uses:
   transaction. A pending record that disappears without a posted match is
   removed from its transaction; a transaction left with no source records
   and no user state is deleted, one with user state is kept and flagged for
-  review.
+  review. SimpleFin never says a pending record was withdrawn, so leaving one out counts
+  only if the answer shows that the bank has spoken since the day it was last listed: its
+  balance says so for a later day, or it lists a transaction dated on or after that day that
+  coffer first got after the pending one was last listed, in this answer or a shorter one
+  before (one that can't be stored is new every time, so it says nothing). The days compared
+  are all read in the zone of that moment, so a change of zone removes none. Accepted: while
+  no zone is chosen in the settings, nothing keeps the one a record was dated in, so a restart
+  with another `COFFER_TIMEZONE` can read a repeated record as a new one and drop a silent
+  bank's pending record. A record last listed today goes when an answer leaves it out. A
+  record that posts it always takes its place. A shorter window says nothing about pending
+  records dated before it; a whole one judges every open one, so one dated more than 88 days
+  ago, which SimpleFin no longer lists, goes once the bank speaks again. All of this, and the
+  last heard and missing days, is about the bank, not the binding: unbinding a provider
+  account and binding it again changes none of it. Removing the connection does end its open
+  holds, whatever the bank last said (§8.4). Accepted: a charge that posts it with another amount and keeps
+  a date before the day it was last listed leaves it beside the charge until the bank next
+  speaks. That errs towards counting more.
 - **New accounts** from a provider appear unbound; the API reports them so an
   agent can ask the user whether to create a new Account (defaults from
   kind) or bind to an existing one. Source records for unbound accounts are
@@ -719,7 +762,12 @@ it replaces, and a record joins at most one transaction.
   connection to a next one, and so on, until one that connection doesn't report. Words
   decide nothing, since two providers word one purchase differently, not even those of a
   source that has just vanished: it may have been paired with another purchase's record. The
-  days are those of every record of a transaction and the one it shows.
+  days are those of every record of a transaction and the one it shows. Records that left a
+  transaction when their provider account was unbound still count here, as a reporter of their
+  own: without them, a transaction kept for what someone entered would be no provider's and never
+  be asked about. The connection's other provider accounts are other reporters than that one, since
+  one bank account may come back under a new id. A pair told apart whose answer lapsed only because
+  a side's records are all held isn't asked about: the answer stands again once they are bound.
   When an end is one that none of the transaction's connections reports, the two are
   flagged together. When there is none, but the records of every connection could move,
   the transaction isn't needed, and what is left at the ends for one connection is
@@ -753,7 +801,7 @@ the question or by un-merging them, is an answer about the provider records each
   provider may be the whole reason two transactions were two purchases. The later form of a record that
   its provider names, or that keeps its id, is the same record. A new id that names nothing is another
   one, even placed on the same transaction, since it may be the other purchase's. A removed connection
-  keeps its records. A transaction that had no record when it was answered about is that side itself,
+  keeps its posted records, not its open holds. A transaction that had no record when it was answered about is that side itself,
   until a record joins it.
 - When an answer ends, M7 looks at both its transactions again in the same operation, the sync, the
   merge or the un-merge, so the pair, or a question that waited for it, may be asked about once more: an
@@ -762,9 +810,11 @@ the question or by un-merging them, is an answer about the provider records each
 - Under M7, a transaction told apart from any other is a purchase only some providers report,
   and each day's new purchase of its amount looks like it until the others report that too. So
   a question with such a transaction on either side waits until, for each of the two, a
-  connection of the other has a record of the account more than a day later or was removed. What
-  waited is asked when that connection goes on, whatever it then reports and however long it was
-  silent, or in the removal itself. An apply looks again at the answered transactions from 99 days
+  connection of the other has a record of the account more than a day later or was removed, or a
+  provider account that reported the other was unbound since. What waited is asked when that
+  connection goes on, whatever it then reports and however long it was silent, or in the removal or the
+  unbinding itself. Such a question stays when the provider account is bound again, even to the same
+  account: nobody has answered it. An apply looks again at the answered transactions from 99 days
   before its connection's latest record until then: about three months for a connection that is up to
   date, and once as much more as it was silent for one that comes back.
 - A new record doesn't join (M3 to M5) a transaction told apart, by an answer that stands or has ended,
@@ -773,12 +823,67 @@ the question or by un-merging them, is an answer about the provider records each
   again. What this fetch lost may come back in other words; one gone since an earlier fetch takes only
   a record in its words. Any other record is placed as if nothing had been answered. A record in the
   words of a withdrawn transaction someone wrote on joins that one, and is then asked about.
+- **Binding a provider account never undoes an answer.** Its held records are placed again, so one could
+  join another alike purchase and vanish into it. While it is bound, a record that left a transaction told
+  apart from any other joins nothing under M3 to M5, and no held record joins such a transaction that way,
+  whichever account the other one is in and whether or not the answer stands now. The two that would have
+  joined are flagged together instead, and nothing else takes that transaction, so a person is asked. A pair
+  already answered isn't. A record going back to the very transaction it left is not a guess and is unchanged.
+- **An amount never becomes another currency's.** Every record keeps the currency it was converted in, since a
+  provider can change its account's while the record is held. Binding is refused when that account's currency
+  now isn't the coffer account's. Otherwise only the records in the account's currency are bound: the others
+  stay held, counted in the answer. A transaction someone wrote on never moves to an account of another
+  currency: it stays where it is, counted as left behind.
+- **Removing a connection ends its open holds.** Nothing can report them again, so they would stay pending
+  for ever, beside the charge another provider reports. They go in the removal's own transaction, or that of
+  forgetting it, as if a fetch had left them out and the bank had spoken since: a transaction only they fed is
+  deleted when it holds no user state, and kept and flagged for review when it does, audited as any other. One
+  another connection reports too stays with that one. The holds of its unbound provider accounts go as well.
+  What posted stays, held or not.
+- **Unbinding after the connection was removed only ends the binding.** Nothing could bring its records back, so
+  every transaction and balance stays, and the account takes transactions entered by hand again. Such a
+  provider account can't be bound again.
+- **Undoing a wrong binding is an API call**, `GET /api/v1/provider-accounts/{id}/unbind-preview` then
+  `POST .../unbind` naming the account it is bound to now (409 when it isn't), with the access of a bind.
+  The preview counts what leaves and what stays, and warns that an account the bank gave a new id would
+  lose the older history the new id doesn't report. A bind answers `rejoined`, `moved`, `left_behind`
+  and `records_other_currency`. It is no MCP tool. An unbind takes back the balances that provider
+  account reported, and doesn't restore one its sync wrote over, another provider's or a person's of
+  the same day: the day stays empty until a balance is reported or recorded for it again. A category
+  only a rule filled comes back only from a rule still enabled. A bind moves kept transactions with
+  their notes and splits, so whoever reads the account bound to can read them.
+- **A transaction that waits for its own record is no other's to join.** One kept without a record,
+  which a held record of another provider account left, is asked about and not joined (M3 to M5),
+  in a sync as in a bind: the new record becomes a transaction, flagged with it. Otherwise two cards
+  bound to each other's account would trade a note to the wrong purchase. It waits no longer for a
+  provider account whose connection was removed, nor for one of the same connection that had stopped
+  being listed before the run that first listed this one: that is the same bank account under a new
+  id. The same bank account under a new connection, the old one unbound and not removed, is asked
+  about.
+- **Records a bind parts are put together again.** Where a bind takes one provider account's record
+  to another account than the one that another's record of the same transaction stays in, the two are
+  remembered (`parted_records`). Once both are in one account, the one placed joins the other's
+  transaction as a named replacement would (M2), whatever it says: a merge a person made holds across
+  any detour. A later form of either keeps this. Dismissing or un-merging the two ends it. Where
+  the records it was parted from are in more than one transaction by then, none is picked for it:
+  it is placed by the matching rules.
+- **A hold that posts while unbound** is found as in a bound account's fetch. A record naming the
+  hold takes its place. One naming nothing takes it if the usual rules place it on that hold alone,
+  among the holds the same fetch takes back, so that the next bind puts it in the transaction the
+  hold left. The hold then goes even if the bank said nothing more (§6.2), and so it does when what
+  took its place is the same hold listed under a new id: kept beside it, the two would each look like
+  the hold a later charge posts, which would then post neither. Two listings of one amount that were
+  in one transaction when the account was unbound count as one hold for the same reason. A hold also
+  goes once the transaction it left has, or had, a posted record of its connection, another provider
+  account's included, as after a person merged the two. A hold whose transaction was told apart from
+  another is not guessed at.
 - A dismissed pair can still be merged by hand. While a transaction has an open question about another,
   no answer about the two stands: one a merge brought waits until the question is gone.
 
 A transaction that is or was pending is remembered as having begun as a hold
 (`transactions.began_as_hold`). One it posted from has no other form left, so M6 doesn't flag a
-pending record beside it; a posted one that came back under a new id is flagged. Transactions posted before
+pending record beside it; a posted one that came back under a new id is flagged. Unbinding keeps this
+with the record, so a purchase made again by the next bind isn't asked about either. Transactions posted before
 migration 0039 count as never having been a hold, which can only ask a question too many. A merge keeps
 it if either was one; an un-merge forgets it of the one kept, unless that is still pending.
 Answers given before migration 0039 aren't remembered: each such pair may be asked about once more.
@@ -794,7 +899,12 @@ under M5, when each provider has reported only one of them: the count comes righ
 but each transaction may show one shop's text and hold a record of the other's, and a note
 stays where it was written. A posted purchase someone wrote on, which the bank takes back,
 gives what they wrote to the next one of its amount and key within 4 days, unflagged (M3):
-that can't be told from the same purchase under a new id. A record whose description has no
+that can't be told from the same purchase under a new id. A hold someone wrote on, which posts
+while its provider account is unbound with no name for it, stays where it was and the purchase may
+count twice, when the amount moved more than 20 %, when another amount comes in other words or none,
+or when the posted form arrives in a later fetch than the one that took the hold back. Of several
+records of one provider account parted from one transaction, only the first goes back to it. A
+record whose description has no
 usable words takes a hold of its amount that has just gone, another shop's included, with what
 someone wrote on it, unflagged. Two tipped bills at one place whose holds fit both are flagged
 for a person. A provider that dates purchases later than another, over more than 90 days of
@@ -831,7 +941,8 @@ posts, a record attaches, or the owner's last record vanishes, in which case
 the transaction takes the next owner's fields once. A next owner with only
 pending records takes over too, but a pending record never overwrites a posted
 transaction, so a posted transaction keeps its fields until that owner's record
-posts. A removed connection's fields stay until the owner next reports a change. With one connection nothing
+posts. A removed connection's posted fields stay until the owner next reports a change; those of its open
+holds go with them, as with any vanished record. With one connection nothing
 differs: all its records write as they always did.
 
 ### 8.5 Outbound network
@@ -874,8 +985,10 @@ in the fetch holds the saved cursor, and the next sync fetches them again; the
 apply step is idempotent, so the other accounts lose and repeat nothing. A
 currency coffer does not support cannot become storable by fetching again, and
 does not hold it; an account reported with no currency at all may get one, and
-does. A record that cannot be read is skipped and counted without failing its
-account.
+does. When an answer gives a bound account another currency than its own, a record in the
+account's own currency shows that the answer is wrong, and holds the cursor. A record in
+another currency than its bound account is skipped and counted, and holds nothing. A record
+that cannot be read is skipped and counted without failing its account.
 
 Balances are valuations, not ledger amounts, for every provider. One with more
 decimals than its currency allows is rounded half-even to minor units, and the
@@ -975,7 +1088,7 @@ today in any case.
 ### 8.8 Deferred
 
 Rules (a §2 goal), transfer links, a starter category set and unbinding a
-provider account move to a later plan (FX: §8.10), as did MCP (§6.12, since built). Household settings
+provider account (since built, §8.4) move to a later plan (FX: §8.10), as did MCP (§6.12, since built). Household settings
 arrive in plan 3, the time zone later (§8.7).
 
 ### 8.9 Plan and forecast
@@ -1089,6 +1202,26 @@ actor can't see (R3) reads `goal: null`, and naming that goal is refused like a
 missing one even on that transaction; a patch sending a split of the same amount
 with no goal keeps the link, since a token can't be asked to send what it isn't
 shown.
+
+**R8a. A spent goal isn't used again.** What is linked to a goal counts whatever its dates, so a
+goal spent and then moved to its next round would read as funded, and free money too high. The
+next round is a new goal, with its own dates, amount and links. A goal completed with spending or a
+cover's draw counted on it, or whose spending reaches its amount, the lower of the old and the new
+when a patch changes it, gets no later start and no later due date (409), whatever else the patch
+changes, reopening it included. Only its own currency counts (R8), and a purchase its account's
+balance doesn't show yet does not. Earlier dates, its name and its amount change as before.
+The refusal judges the goal as it stands before each request, not what was done to it earlier.
+What is spent on or before a goal's start, that day included, and lowers what a goal not completed
+still needs, raises the caution `goal_spent_by_start` with the amount, never more than what is
+spent in all nor than the goal's amount, and said as "up to" since a refund after the start can
+make part of it later spending's. The goal's progress carries it as `spent_by_start`: it may be the goal's own,
+paid early, or an earlier round's, and the data can't tell, so the number stays. Only who reads
+every account is told. A trip postponed with its deposit paid is the same goal, and moves. Accepted
+limits, since the data can't tell them from that: a goal whose amount is raised in one request and
+whose dates move in the next; one completed when spent in part, reopened, then moved; one with a
+purchase its account's balance doesn't show yet; one moved while unspent whose old payment posts
+after the new start; and one spent in part of which only the due date moves. When only the due
+date moves, none of them is cautioned.
 
 **R9. Bills and budgets.** A recurring outflow has a `spending` of `bill` or
 `budget`, which replaces §6.8's reduction of every recurring item. Only a budget is
@@ -1285,8 +1418,8 @@ count it until the month ends. A settlement records that one item's occurrences 
 calendar month are `paid` or `skipped`, with who and when, in a table keyed by item and
 month. It never changes the item and is deleted with it. Only a recurring bill or a one-off
 going out may be settled: a budget is reduced by spending, a goal has links, and income has
-no bill to mark paid. What the item is, is read from the version in force in the month settled,
-not today's. An item settled for this month can't become a budget or income in it until that
+no bill to mark paid. What a bill is, is read from the version in force in the month settled,
+not today's; a one-off is read as said below. An item settled for this month can't become a budget or income in it until that
 settlement is deleted, so a settlement never says what its item can't have said. One stored
 against a month that is a budget's or income's all the same is ignored by every calculation: a
 budget needs what is unspent.
@@ -1300,10 +1433,12 @@ from next month counts too. It does so in the same transaction and audit entry, 
 when they settled a 100.00 bill, or four weekly payments when they settled one monthly one, and
 a one-off moved away and back doesn't bring one back: a one-off has one occurrence, so a new date
 removes its settlements in every month, earlier ones too. It errs toward counting, and the member
-can settle again. Earlier months of a recurring bill stay as history. A forecast reads a one-off at
-the version of the month it falls in, or of `as_of`'s month when that is later, so one asked from an
-earlier day never takes a settled expense for the income it was first planned as. A change to anything else, such as a name or
-category, keeps them, and a patch that changes nothing writes nothing.
+can settle again. Earlier months of a recurring bill stay as history. Every reading of a one-off (a
+forecast, a month's buckets, plan versus actual, whether it may be settled) takes the version of the
+later of the month it falls in and the month asked in, which is today's, or `as_of`'s when a forecast
+is asked from a later one. So no two disagree about a month, and one asked from an earlier day never
+takes a settled expense for the income it was first planned as. A change to anything else, such as a
+name or category, keeps them, and a patch that changes nothing writes nothing.
 
 `PUT` and `DELETE /api/v1/plan-items/{id}/settlements/{month}` follow R3's rules for a plan
 write: `all` at `write`, decided before any lookup, so hidden and missing answer alike;

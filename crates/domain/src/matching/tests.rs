@@ -5,10 +5,12 @@ use proptest::prelude::{Just, Strategy, any, prop_oneof};
 use proptest::sample::Index;
 
 use super::{
-    Candidate, DATE_TOLERANCE_DAYS, Elsewhere, Incoming, MOST_CANDIDATES, Other, Placement,
-    Replaced, Reported, description_key, fingerprint, place,
+    ByLooks, Candidate, DATE_TOLERANCE_DAYS, Elsewhere, Incoming, MOST_CANDIDATES, Other,
+    Placement, Replaced, Reported, description_key, fingerprint, place,
 };
 use crate::ids::{ConnectionId, TransactionId};
+
+mod asking;
 
 fn posted(id: &str, day: i8, amount_minor: i64, description: &str) -> Incoming {
     Incoming {
@@ -17,7 +19,10 @@ fn posted(id: &str, day: i8, amount_minor: i64, description: &str) -> Incoming {
         amount_minor,
         description_key: description_key(description),
         pending: false,
+        took_hold: false,
         replaces: None,
+        apart: Vec::new(),
+        by_looks: ByLooks::Joins,
     }
 }
 
@@ -42,6 +47,7 @@ fn known(day: i8, amount_minor: i64, description: &str) -> Candidate {
         orphaned: false,
         reported: Reported::Posted,
         apart_from_lost: Vec::new(),
+        by_looks: ByLooks::Joins,
     }
 }
 
@@ -394,6 +400,30 @@ fn m6_flags_a_record_beside_its_other_form() {
         [new()],
         "that one posted from a hold of its own"
     );
+    let took_hold = Incoming {
+        took_hold: true,
+        ..posted("again", 11, held.amount_minor, "BISTRO CENTRAL")
+    };
+    assert_eq!(
+        place(&[took_hold.clone(), held.clone()], &[]),
+        [new(), new()],
+        "placed together, after an unbind"
+    );
+    assert_eq!(
+        place(std::slice::from_ref(&took_hold), &[pending_there]),
+        [new()],
+        "its connection lists that hold too"
+    );
+    let elsewhere = Candidate {
+        own_form: Reported::Nothing,
+        reported: Reported::Pending,
+        ..both.clone()
+    };
+    assert_eq!(
+        place(&[took_hold], std::slice::from_ref(&elsewhere)),
+        [flagged(&[&elsewhere])],
+        "another provider's hold may be its other form"
+    );
 }
 
 /// A connection lists its hold, in a transaction another one posted, and its posted form.
@@ -581,9 +611,10 @@ fn a_candidate() -> impl Strategy<Value = Candidate> {
         any::<bool>(),
         any::<bool>(),
         reported,
+        by_looks(),
     )
         .prop_map(
-            |(day, amount_minor, key, own_key, live, own_hold, reported)| Candidate {
+            |(day, amount_minor, key, own_key, live, own_hold, reported, by_looks)| Candidate {
                 transaction: TransactionId::new(),
                 posted_on: date(2026, 10, day),
                 amount_minor,
@@ -595,15 +626,29 @@ fn a_candidate() -> impl Strategy<Value = Candidate> {
                 orphaned: own_hold && !live && reported == Reported::Nothing,
                 reported,
                 apart_from_lost: Vec::new(),
+                by_looks,
             },
         )
 }
 
-type Draft = (i8, i64, String, bool, Option<(bool, Index)>);
+/// Most were never told apart from anything.
+fn by_looks() -> impl Strategy<Value = ByLooks> {
+    prop_oneof![4 => Just(ByLooks::Joins), 1 => Just(ByLooks::Asks)]
+}
+
+type Draft = (i8, i64, String, bool, Option<(bool, Index)>, ByLooks);
 
 fn drafts() -> impl Strategy<Value = Vec<Draft>> {
     let naming = proptest::option::weighted(0.2, (any::<bool>(), any::<Index>()));
-    proptest::collection::vec((1_i8..=20, amount(), words(), any::<bool>(), naming), 0..9)
+    let draft = (
+        1_i8..=20,
+        amount(),
+        words(),
+        any::<bool>(),
+        naming,
+        by_looks(),
+    );
+    proptest::collection::vec(draft, 0..9)
 }
 
 /// Records with ids of their own; some name a transaction or a record of the fetch.
@@ -622,14 +667,19 @@ fn fetch_of(drafts: Vec<Draft>, candidates: &[Candidate]) -> Vec<Incoming> {
     drafts
         .into_iter()
         .enumerate()
-        .map(|(id, (day, amount_minor, key, pending, naming))| Incoming {
-            id: id.to_string(),
-            posted_on: date(2026, 10, day),
-            amount_minor,
-            description_key: key,
-            pending,
-            replaces: naming.and_then(|(by_record, index)| named(by_record, index)),
-        })
+        .map(
+            |(id, (day, amount_minor, key, pending, naming, by_looks))| Incoming {
+                id: id.to_string(),
+                posted_on: date(2026, 10, day),
+                amount_minor,
+                description_key: key,
+                pending,
+                took_hold: !pending && id % 2 == 1,
+                replaces: naming.and_then(|(by_record, index)| named(by_record, index)),
+                apart: Vec::new(),
+                by_looks,
+            },
+        )
         .collect()
 }
 
@@ -690,6 +740,10 @@ proptest::proptest! {
                     proptest::prop_assert!(joined.insert(*transaction), "joined twice");
                     let one = candidates.iter().find(|c| c.transaction == *transaction).unwrap();
                     proptest::prop_assert!(one.own_form == Reported::Nothing);
+                    let both = [record.by_looks, one.by_looks];
+                    proptest::prop_assert!(
+                        !both.contains(&ByLooks::Asks) || record.replaces.is_some()
+                    );
                     let apart = i64::from((one.posted_on - record.posted_on).get_days()).abs();
                     proptest::prop_assert!(
                         apart <= DATE_TOLERANCE_DAYS || record.replaces.is_some()

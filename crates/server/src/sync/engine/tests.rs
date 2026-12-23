@@ -4,7 +4,7 @@ use jiff::tz::TimeZone;
 use coffer_domain::sync::SyncRunStatus;
 
 use super::CONNECTION_REMOVED;
-use super::fetch::{days_before, window_start};
+use super::fetch::{Asked, days_before, window};
 use super::results::{AccountOutcome, Totals, joined_errors, outcome};
 use crate::sync::apply::ApplyReport;
 
@@ -118,6 +118,136 @@ async fn a_store_failure_is_no_removal_in_a_one_by_one_apply() {
     }
 }
 
+/// An unbind that commits between two records of a one-by-one apply: those before it were
+/// taken back, those after it are held, and binding again gives each its transaction. The two
+/// take turns, since the store has one connection left and gives it to whoever asked first.
+#[tokio::test]
+async fn an_unbind_between_two_records_of_a_one_by_one_apply_loses_none() {
+    use coffer_domain::accounts::AccountKind;
+    use coffer_domain::identity::{Actor, Role, Via};
+    use coffer_domain::money::Currency;
+    use coffer_domain::time::Clock as _;
+    use coffer_store::ProviderAccountUpsert;
+
+    use super::released::OneByOne;
+    use crate::ledger::accounts::NewAccountInput;
+    use crate::sync::provider::ProviderKind;
+    use crate::testkit::TestServer;
+
+    /// The connections of the store's pool.
+    const CONNECTIONS: usize = 10;
+    const RECORDS: u32 = 6;
+
+    let server = TestServer::new().await;
+    let link = server.identity.bootstrap_link().await.unwrap().unwrap();
+    let member = server.authenticator().enroll(&link, "alice", "Alice").await;
+    let alice = Actor {
+        member,
+        role: Role::Admin,
+        via: Via::Session(crate::testkit::session_of(member)),
+    };
+    let checking = NewAccountInput {
+        name: "Checking".into(),
+        kind: AccountKind::Checking,
+        currency: Currency::parse("USD").unwrap(),
+        liquidity: None,
+        include_in_net_worth: Some(true),
+        include_in_forecast: Some(true),
+        belongs_to: None,
+        beneficiary: None,
+        opening_balance: None,
+    };
+    let ledger = server.app_state().ledger;
+    let account = ledger.create_account(&alice, checking, None).await;
+    let account = account.unwrap().id;
+    let connection = server
+        .seed_connection(ProviderKind::Plaid, "Plaid bank", member, "{}")
+        .await;
+    let now = server.clock.now();
+    let mut tx = server.store.begin().await.unwrap();
+    let feed = tx
+        .upsert_provider_account(ProviderAccountUpsert {
+            connection,
+            provider_account_id: "acct".into(),
+            name: "acct".into(),
+            institution: None,
+            currency_raw: "USD".into(),
+            kind_hint: None,
+            balance: None,
+            seen_at: now,
+        })
+        .await
+        .unwrap()
+        .id;
+    tx.commit().await.unwrap();
+    server.sync.bind(&alice, feed, account).await.unwrap();
+    let job = OneByOne {
+        connection,
+        provider_account: feed,
+        transactions: (1..=RECORDS).map(purchase).collect(),
+        removed: Vec::new(),
+        skipped: 0,
+        balance: None,
+        now,
+    };
+    let mut others = Vec::new();
+    for _ in 1..CONNECTIONS {
+        others.push(server.store.begin_read().await.unwrap());
+    }
+
+    // Looking first takes the turn before the first record.
+    let looked_at_then_unbound = async {
+        server.sync.unbind_preview(&alice, feed).await?;
+        server.sync.unbind(&alice, feed, account).await
+    };
+    let (applied, unbound) = tokio::join!(
+        Box::pin(server.sync.apply_one_by_one(job)),
+        Box::pin(looked_at_then_unbound),
+    );
+
+    drop(others);
+    let AccountOutcome::Applied(report) = applied.unwrap() else {
+        panic!("a record failed");
+    };
+    let taken_back = unbound.unwrap().transactions_deleted;
+    assert!(report.created > 0, "the unbind came before every record");
+    assert!(report.held > 0, "the unbind came after every record");
+    assert_eq!(report.created + report.held, RECORDS);
+    assert_eq!(taken_back, report.created, "one it made stayed");
+    let mut tx = server.store.begin_read().await.unwrap();
+    let held = tx.held_sources(feed).await.unwrap();
+    assert_eq!(held.len(), RECORDS as usize, "a record is lost");
+    let made = tx.transactions_fed_by(feed).await.unwrap();
+    assert_eq!(made.len(), 0, "one is still in the account");
+    drop(tx);
+
+    server.sync.bind(&alice, feed, account).await.unwrap();
+
+    let mut tx = server.store.begin_read().await.unwrap();
+    let held = tx.held_sources(feed).await.unwrap();
+    assert_eq!(held.len(), 0, "one is still held");
+    let made = tx.transactions_fed_by(feed).await.unwrap();
+    assert_eq!(made.len(), RECORDS as usize, "one transaction each");
+}
+
+/// A purchase no other `index` looks like.
+fn purchase(index: u32) -> crate::sync::apply::NormalizedTransaction {
+    crate::sync::apply::NormalizedTransaction {
+        provider_id: format!("record {index}"),
+        posted_on: date(2026, 10, 5),
+        date_reported: true,
+        transacted_on: None,
+        amount_minor: -100 * i64::from(index),
+        amount_raw: format!("-{index}"),
+        description: format!("SHOP {index}"),
+        payee: None,
+        memo: None,
+        pending: false,
+        replaces_provider_id: None,
+        dating: None,
+    }
+}
+
 /// The bridge refuses a window of more than 90 days. In every time zone,
 /// at every moment of a day, the first window of `SimpleFin` starts less
 /// than 90 days before the request. The last second of a day is the worst
@@ -152,8 +282,8 @@ fn simplefin_first_window_is_within_the_bridge_limit_in_every_time_zone() {
                 .timestamp()
                 .checked_sub(jiff::Span::new().seconds(1))
                 .unwrap();
-            let today = now.to_zoned_datetime(timezone.clone()).date();
-            let start = window_start(&[], None, today, &timezone, max_days, 14)
+            let start = window(None, &[], now, &timezone, (max_days, 14))
+                .0
                 .to_zoned_datetime(timezone.clone())
                 .unwrap()
                 .timestamp();
@@ -171,107 +301,46 @@ fn simplefin_first_window_is_within_the_bridge_limit_in_every_time_zone() {
 /// refuses, nor only today, which skips records posted late.
 #[test]
 fn a_time_in_the_future_gives_the_maximum_window() {
-    let utc = TimeZone::UTC;
-    let today = date(2026, 10, 31);
-    let earliest = date(2026, 8, 2);
-    let ahead: jiff::Timestamp = "2027-03-01T00:00:00Z".parse().unwrap();
-    assert_eq!(
-        window_start(&[], Some(ahead), today, &utc, 90, 14),
-        earliest
-    );
-    assert_eq!(
-        window_start(&[(ahead, Some(ahead))], None, today, &utc, 90, 14),
-        earliest
-    );
-    let tomorrow: jiff::Timestamp = "2026-11-01T12:00:00Z".parse().unwrap();
-    assert_eq!(
-        window_start(&[], Some(tomorrow), today, &utc, 90, 14),
-        earliest
-    );
+    let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+    let now = at("2026-10-31T12:00:00Z");
+    for ahead in ["2027-03-01T00:00:00Z", "2026-10-31T12:00:01Z"].map(at) {
+        assert_eq!(
+            window(Some(ahead), &[], now, &TimeZone::UTC, (90, 14)),
+            (date(2026, 8, 2), Asked::Whole)
+        );
+    }
 }
 
+/// The whole window when none succeeded in the last 20 hours or an account was first seen
+/// since, else the overlap before the last one.
 #[test]
 fn window_rules() {
     let utc = TimeZone::UTC;
-    let today = date(2026, 10, 31);
-    assert_eq!(
-        window_start(&[], None, today, &utc, 90, 14),
-        date(2026, 8, 2)
-    );
-    let yesterday: jiff::Timestamp = "2026-10-30T23:00:00Z".parse().unwrap();
-    assert_eq!(
-        window_start(&[], Some(yesterday), today, &utc, 90, 14),
-        date(2026, 10, 16)
-    );
-    // The day of the last success is the household's day.
+    let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+    let now = at("2026-10-31T12:00:00Z");
+    let asked = |whole, seen: &[_], zone| window(whole, seen, now, zone, (90, 14));
+    let whole = (date(2026, 8, 2), Asked::Whole);
+    assert_eq!(asked(None, &[], &utc), whole);
+    let evening = at("2026-10-30T16:00:01Z");
+    let recent = (date(2026, 10, 16), Asked::Recent);
+    assert_eq!(asked(Some(evening), &[], &utc), recent);
+    let just_due = at("2026-10-30T16:00:00Z");
+    assert_eq!(asked(Some(just_due), &[], &utc), whole);
+    // The day of the last whole window is the household's day.
     let auckland = TimeZone::get("Pacific/Auckland").unwrap();
     assert_eq!(
-        window_start(&[], Some(yesterday), today, &auckland, 90, 14),
-        date(2026, 10, 17)
+        asked(Some(evening), &[], &auckland),
+        (date(2026, 10, 17), Asked::Recent)
     );
-    let long_ago: jiff::Timestamp = "2025-01-01T00:00:00Z".parse().unwrap();
-    assert_eq!(
-        window_start(&[], Some(long_ago), today, &utc, 90, 14),
-        date(2026, 8, 2),
-        "clamped after a long gap"
-    );
-    // With accounts seen within the window, the one applied longest ago
-    // decides, and one never applied gets the maximum window.
-    let week_ago: jiff::Timestamp = "2026-10-24T12:00:00Z".parse().unwrap();
-    assert_eq!(
-        window_start(
-            &[(yesterday, Some(yesterday)), (yesterday, Some(week_ago))],
-            Some(yesterday),
-            today,
-            &utc,
-            90,
-            14
-        ),
-        date(2026, 10, 10)
-    );
-    assert_eq!(
-        window_start(
-            &[(yesterday, Some(yesterday)), (yesterday, None)],
-            Some(yesterday),
-            today,
-            &utc,
-            90,
-            14
-        ),
-        date(2026, 8, 2)
-    );
-    assert_eq!(
-        window_start(
-            &[(yesterday, Some(long_ago))],
-            Some(yesterday),
-            today,
-            &utc,
-            90,
-            14
-        ),
-        date(2026, 8, 2),
-        "clamped for an account applied long ago"
-    );
-    // An account left out of recent answers still counts, so its missing
-    // days are fetched when it returns; one not seen within the window
-    // (a closed bank account) does not hold every fetch at the maximum.
-    let month_ago: jiff::Timestamp = "2026-10-01T12:00:00Z".parse().unwrap();
-    assert_eq!(
-        window_start(
-            &[(yesterday, Some(yesterday)), (month_ago, Some(month_ago))],
-            Some(yesterday),
-            today,
-            &utc,
-            90,
-            14
-        ),
-        date(2026, 9, 17)
-    );
-    assert_eq!(
-        window_start(&[(long_ago, None)], Some(yesterday), today, &utc, 90, 14),
-        date(2026, 10, 16),
-        "an account not seen within the window is left out"
-    );
+    let long_ago = at("2025-01-01T00:00:00Z");
+    assert_eq!(asked(Some(long_ago), &[], &utc), whole);
+    // Accounts that whole window held don't ask for another; one first seen since does.
+    assert_eq!(asked(Some(evening), &[long_ago, evening], &utc), recent);
+    let since = at("2026-10-31T06:00:00Z");
+    assert_eq!(asked(Some(evening), &[long_ago, since], &utc), whole);
+    let ahead = at("2027-03-01T00:00:00Z");
+    assert_eq!(asked(Some(evening), &[ahead], &utc), recent);
+    let today = date(2026, 10, 31);
     assert_eq!(days_before(today, -3), today);
     assert_eq!(days_before(today, i64::MAX), jiff::civil::Date::MIN);
 }

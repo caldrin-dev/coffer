@@ -155,6 +155,10 @@ pub struct ItemInput {
     /// Spending linked to a goal in `amount`'s currency, positive for money spent. 0 for anything
     /// else.
     pub goal_spent_minor: i64,
+    /// The part of `goal_spent_minor` dated on or before the goal's start: see
+    /// [`GoalSpending::spent_by_start`](crate::plan::GoalSpending::spent_by_start). 0 for
+    /// anything else.
+    pub goal_spent_by_start_minor: i64,
     /// Spending linked to a goal in any other currency, which lowers nothing: see
     /// [`GoalSpending`](crate::plan::GoalSpending). Empty for anything else.
     pub goal_other_currencies: Vec<Money>,
@@ -557,8 +561,9 @@ pub struct SettledBudget {
 pub struct GoalLine {
     pub target: Money,
     pub spent: Money,
-    /// What is linked to it in another currency than `target`'s, one amount per currency: it is
-    /// not in `spent` and lowers no need.
+    /// What is linked to it in another currency than `target`'s, one net amount per currency,
+    /// positive for spending and negative where more was refunded than spent: it is not in
+    /// `spent` and lowers no need.
     pub other_currencies: Vec<Money>,
     /// What covers took from it for other buckets, which lowers its need as `spent` does.
     pub drawn: Money,

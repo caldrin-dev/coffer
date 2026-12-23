@@ -1063,7 +1063,7 @@
           "forecast"
         ],
         "summary": "A month's buckets.",
-        "description": "For one month, what each planned outflow planned, spent and has left. This month is answered as of today, and one of the 36 months before it as of its last day, with the plan in force that month; a later or older month is 422.\n\nEvery outflow with an occurrence in the month is a bucket. `left` is what it still needs and `over` how far spending went past the plan, neither below 0. A `bill` or `one_off` is spent by the payment matched to it, as the forecast matches them, even one posted in the month after; one paid for less than planned, settled or skipped has nothing left. A `budget` is spent by its category's spending, less what bills took. Each purchase counts on one budget: those sharing a category are used up in date order, budgets that repeat monthly or more often first, and the last one carries what is past them all.\n\nA budget that repeats less often than monthly answers for its whole `period`, in whole calendar months, with what was spent in it through `as_of`. `period` is `null` on any other bucket. `pace`, for this month's other budgets only, compares the share of the month gone by with the share of the plan spent, in thousandths.\n\n`goals` are listed apart, each with what it should have set aside by `as_of`. `totals` adds the buckets up per currency, goals left out, and mixes periods when a budget has its own. Currencies are never added together or converted. `emergency_funds` and each total's `free_money` are this month's only, as `getFreeMoney` answers them, and `null` for a past month.\n\nSpending counts as far as the accounts' balances on `as_of` show it, as in the forecast. `status` is `unavailable` when no currency has a balance to read spending by: the buckets are still listed, but what they say was spent and is left isn't known. It is `provisional` with any blocker or caution, and `firm` otherwise; `getForecast` describes the blockers and cautions.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "For one month, what each planned outflow planned, spent and has left. This month is answered as of today, and one of the 36 months before it as of its last day, with the plan in force that month (a one-off as it is now); a later or older month is 422.\n\nEvery outflow with an occurrence in the month is a bucket. `left` is what it still needs and `over` how far spending went past the plan, neither below 0. A `bill` or `one_off` is spent by the payment matched to it, as the forecast matches them, even one posted in the month after; one paid for less than planned, settled or skipped has nothing left. A `budget` is spent by its category's spending, less what bills took. Each purchase counts on one budget: those sharing a category are used up in date order, budgets that repeat monthly or more often first, and the last one carries what is past them all.\n\nA budget that repeats less often than monthly answers for its whole `period`, in whole calendar months, with what was spent in it through `as_of`. `period` is `null` on any other bucket. `pace`, for this month's other budgets only, compares the share of the month gone by with the share of the plan spent, in thousandths.\n\n`goals` are listed apart, each with what it should have set aside by `as_of`. `totals` adds the buckets up per currency, goals left out, and mixes periods when a budget has its own. Currencies are never added together or converted. `emergency_funds` and each total's `free_money` are this month's only, as `getFreeMoney` answers them, and `null` for a past month.\n\nSpending counts as far as the accounts' balances on `as_of` show it, as in the forecast. `status` is `unavailable` when no currency has a balance to read spending by: the buckets are still listed, but what they say was spent and is left isn't known. It is `provisional` with any blocker or caution, and `firm` otherwise; `getForecast` describes the blockers and cautions.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getBuckets",
         "parameters": [
           {
@@ -2111,7 +2111,7 @@
           "connections"
         ],
         "summary": "Removes a connection.",
-        "description": "Gives up the connection's access at the provider, erases its credentials and marks it `removed`. Its accounts, transactions and provider accounts stay; it is never synced again. Needs `write`; removing another member's connection needs `admin`; a token with account grants also needs `all` at `write`.",
+        "description": "Gives up the connection's access at the provider, erases its credentials and marks it `removed`. Its accounts, posted transactions and provider accounts stay; it is never synced again. Nothing can report its pending transactions again, so they go, unless another connection reports them too: one a person did something with stays, flagged `source_removed`. Needs `write`; removing another member's connection needs `admin`; a token with account grants also needs `all` at `write`.",
         "operationId": "removeConnection",
         "parameters": [
           {
@@ -4519,6 +4519,222 @@
         ]
       }
     },
+    "/api/v1/household/thresholds": {
+      "get": {
+        "tags": [
+          "household"
+        ],
+        "summary": "The thresholds of every currency.",
+        "description": "The thresholds in force, one row per currency, sorted by currency: every currency `getFreeMoney` has a row for, and every other one with a threshold set. `auto_cover` is the most an overspend may be for free money to absorb it without asking, `is_default` while nobody set it: then it is 100 of the currency's major units, such as 100.00 USD or 100 JPY. `setCurrencyThresholds` changes them.\n\nTotals too large to represent are 422, as in `getFreeMoney`.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since which currencies are in use is a figure of the whole household. The refusal is the same whatever exists.",
+        "operationId": "listThresholds",
+        "responses": {
+          "200": {
+            "description": "Every currency's thresholds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThresholdList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/household/thresholds/{currency}": {
+      "put": {
+        "tags": [
+          "household"
+        ],
+        "summary": "Changes one currency's thresholds.",
+        "description": "Changes this currency's thresholds and answers those then in force. A field left out stays as it is, and `null` puts its default back. `auto_cover` is the most an overspend may be, in the currency's minor units, for free money to absorb it without asking: 0 to 10^15, where 0 always asks. A currency the household doesn't use yet may have one. Audited as `household.thresholds.set` with the old and new amount, `null` for the default; what changes nothing writes nothing. A threshold out of range is 422; an unknown code, or a code not written as three capital letters, is 400.\n\nNeeds `admin`; a token with account grants also needs `all` at `transactions`, since the answer holds what was set before. The refusal is the same whatever is set.",
+        "operationId": "setCurrencyThresholds",
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "path",
+            "description": "The currency, an ISO 4217 code.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThresholdsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The currency's thresholds as they now are.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThresholdsInForce"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "tags": [
@@ -4631,6 +4847,103 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MemberList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/needs-a-look": {
+      "get": {
+        "tags": [
+          "forecast"
+        ],
+        "summary": "What needs a look this month.",
+        "description": "What needs the household's attention this month, as of today. Nothing is stored or changed by reading it: an entry is gone from the next answer once what it speaks of is over. `entries` holds, in this order:\n\n- `needs_a_source`: a bucket is over its plan by `over`, less what covers took, and free money absorbs only `free_money_covers` of it, the smallest overspends first. `rest` is to be found elsewhere, and `sources` says where: each can be sent to `createCover` as it is, with `takes` as the amount and, when `needs_confirmation`, `confirmed: true` once a person said yes. **Two entries can offer the same money, so read the list again after each cover.** `free_money_covers` is `null` when free money has no number in this currency. `sources` can be empty: a person can then take back a cover this item gave (`listCovers`, `deleteCover`; this month only), which gives it that money back and leaves as much uncovered in the bucket it covered, or leave the overspend. Taking back 50 to clear an overspend of 8 leaves 50 to cover elsewhere.\n- `covered_from_free_money`: an overspend free money absorbed whole, above the currency's `auto_cover` threshold (`listThresholds`).\n- `cover_not_needed`: `unused` of a cover pays for nothing any more. Take it back (`deleteCover`) before the month ends.\n- `ahead_of_pace`: a budget with money left that runs out on `runs_out_on` if it goes on being spent as it was. Never before a quarter of the month has gone by.\n- `bill_differs`: a bill or a one-off paid at another amount than planned, more or less. One that cost more is an overspend too, listed apart.\n- `transactions_to_check`: how many transactions wait for a review, as `countReviewQueue` counts them.\n- `auto_covered`: an overspend at or below the threshold, which free money absorbed. It needs no action.\n\nOf a budget that repeats less often than monthly, only what this month added to its overspend is listed: what it was already over by when last month ended is left out, though `getBuckets` still shows it.\n\nA cover from the `emergency_fund` moves no money. On the next read the overspend it covered is listed for that much less, and leaves the list when covered whole. What the fund already answers for is not asked for again.\n\n`cover_limit_reached` says the month holds as many covers as it may, so a new one would be refused: every `sources` is empty until one is taken back (`deleteCover`).\n\nAn entry's or a source's `name` is its planned item's, as `getBuckets` gives it (of a `cover_not_needed`, that of `to`; the emergency fund has none). `status` is free money's: `provisional` or `unavailable` when something is missing or in doubt, and `blockers` and `cautions` say what.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "operationId": "getNeedsALook",
+        "responses": {
+          "200": {
+            "description": "What needs a look, with no entries when nothing does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NeedsALook"
                 }
               }
             }
@@ -5278,7 +5591,7 @@
             }
           },
           "409": {
-            "description": "A new currency on a goal with linked splits, or an item settled for this month becoming a budget or income in it.",
+            "description": "A new currency on a goal with linked splits, a later start or due date on a goal already spent (completed with anything counted on it, or spent up to its amount), or an item settled for this month becoming a budget or income in it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5674,7 +5987,7 @@
           "connections"
         ],
         "summary": "Binds a provider account to an account.",
-        "description": "Binds an unbound provider account to an open account in the same currency. The records synced while it was unbound become the account's transactions and the balances reported meanwhile its history, without replacing a balance it has for that day, and later syncs bring the rest. Needs `write` on the account; a token with account grants also needs `all` at `write`.",
+        "description": "Binds an unbound provider account to an open account in the same currency. The records synced while it was unbound become the account's transactions and the balances reported meanwhile its history, without replacing a balance it has for that day, and later syncs bring the rest. After `unbindProviderAccount`, each record goes back to the transaction it left (`rejoined`), and one kept in the account it was bound to before moves here with everything entered on it (`moved`). `left_behind` counts those that got no record back and stay where they are: tell the member, since a purchase may show twice. A moved transaction brings its notes and splits, so whoever reads this account can then read them, a token granted only this account included. Needs `write` on the account; a token with account grants also needs `all` at `write`.",
         "operationId": "bindProviderAccount",
         "parameters": [
           {
@@ -5699,11 +6012,11 @@
         },
         "responses": {
           "200": {
-            "description": "The provider account, now bound.",
+            "description": "The provider account, now bound, and what its held records found.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProviderAccountView"
+                  "$ref": "#/components/schemas/BoundView"
                 }
               }
             }
@@ -5759,7 +6072,7 @@
             }
           },
           "409": {
-            "description": "`currency_mismatch` when the currencies differ; `conflict` when the provider account is already bound, its connection is removed or the account is closed.",
+            "description": "`currency_mismatch` when the currencies differ; `conflict` when the provider account is already bound, its connection is removed, the account is closed, another provider account of the connection feeds it, or a transaction would move to the account its transfer's other leg is in.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6124,6 +6437,252 @@
           },
           "409": {
             "description": "`conflict` when the provider account is not dismissed or its connection is removed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/provider-accounts/{provider_account_id}/unbind": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Unbinds a provider account from its account.",
+        "description": "Undoes a binding to the wrong account; `bindProviderAccount` then binds the right one. Transactions only this provider account reported and nobody touched leave the account, and so do the balances it reported. Those a person worked on stay, flagged `source_removed`, until a bind moves them. Its records are held, syncs go on holding what they bring, and binding it again brings them back, unless its connection is removed first. An account the bank gave a new id is not a wrong binding: unbinding the old id takes out its older history too, which the new one doesn't report. With two provider accounts bound the wrong way round, unbind both before binding either, on one connection or two: otherwise a purchase alike in both can take the other's note. With the same bank account under a new connection, remove the old connection, or bind the new one before unbinding the old: otherwise each purchase a person worked on comes twice, flagged. When the connection is removed only the binding ends, and the history stays (`history_stays`). Ask `previewUnbindProviderAccount` first. Audited. Needs `write` and every area; a token with account grants also needs `all` at `write`.",
+        "operationId": "unbindProviderAccount",
+        "parameters": [
+          {
+            "name": "provider_account_id",
+            "in": "path",
+            "description": "The provider account's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ProviderAccountId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnbindRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What unbinding did.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnbindView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict` when the provider account is not bound, or bound to another account than `account`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/provider-accounts/{provider_account_id}/unbind-preview": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Says what unbinding a provider account would do.",
+        "description": "What `unbindProviderAccount` would do now, changing nothing: how much leaves the account and from which day on, how much stays because a person worked on it, and `text`, which says it in words. Show both to the member, and unbind only once they agree. The counts are of now, and a sync before the unbind can change them: what an unbind deletes untouched returns with the next bind. Needs what unbinding needs: `write` and every area; a token with account grants also needs `all` at `write`.",
+        "operationId": "previewUnbindProviderAccount",
+        "parameters": [
+          {
+            "name": "provider_account_id",
+            "in": "path",
+            "description": "The provider account's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ProviderAccountId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What unbinding would do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnbindPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict` when the provider account is not bound.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10153,6 +10712,49 @@
         ],
         "description": "Why there is no number at all."
       },
+      "BoundView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProviderAccountView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rejoined",
+              "moved",
+              "left_behind",
+              "records_other_currency"
+            ],
+            "properties": {
+              "left_behind": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Transactions kept when it was unbound that got no record back, since the provider took\nit back or they are in another currency than this account. They stay where they are,\nflagged `source_removed`, and may show a purchase twice.",
+                "minimum": 0
+              },
+              "moved": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Transactions moved here from the account it was bound to before, with everything\nentered on them.",
+                "minimum": 0
+              },
+              "records_other_currency": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Records the provider reported in another currency than this account's, before it\nchanged its own. An amount is never converted: they stay held, in no transaction.",
+                "minimum": 0
+              },
+              "rejoined": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Transactions of the account that got back the records that had left them.",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "A provider account just bound, and what its held records found of a binding undone before."
+      },
       "Bucket": {
         "type": "object",
         "description": "One planned outflow in one month.",
@@ -11196,7 +11798,7 @@
           },
           {
             "type": "object",
-            "description": "One goal has spending linked to it, in the goal's own currency, on both the household's\naccounts, counted or not, and an account that isn't the household's. What is linked in\nanother currency lowers no need, so it is no side. A contribution and the payment it funded would then both lower its need,\nand the data can't tell, so the number stays and stops being firm. Link the payment or\nthe contribution, never both. A finished goal raises nothing.",
+            "description": "One goal has spending linked to it, in the goal's own currency, on both the household's\naccounts, counted or not, and an account that isn't the household's. A contribution and\nthe payment it funded would then both lower its need, and the data can't tell, so the\nnumber stays and stops being firm. Link the payment or the contribution, never both. A\nfinished goal raises nothing. What is linked in another currency lowers no need, so it is\nno side.",
             "required": [
               "goal",
               "kind"
@@ -11209,6 +11811,29 @@
                 "type": "string",
                 "enum": [
                   "goal_linked_both_sides"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Up to `amount` of what lowers one goal's need was spent on or before the day it starts\n(a refund since can make part of it later spending's). That may be its own, paid early,\nor an earlier round's, in a goal whose dates were moved to be used again: the data can't\ntell, so the number stays and stops being firm. If it was an earlier round's, make a new\ngoal for this round and complete this one after its last payment. If it belongs to this\ngoal, move its `start_on` to before the first purchase. A finished goal raises nothing.",
+            "required": [
+              "goal",
+              "amount",
+              "kind"
+            ],
+            "properties": {
+              "amount": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "goal": {
+                "$ref": "#/components/schemas/LineSource"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "goal_spent_by_start"
                 ]
               }
             }
@@ -11642,6 +12267,50 @@
             "items": {
               "$ref": "#/components/schemas/CoverView"
             }
+          }
+        }
+      },
+      "CoverOption": {
+        "type": "object",
+        "description": "Where the rest of an overspend could come from. A cover of `takes` from it is one\n[`Buckets::check_cover`] accepts, once confirmed if it must be.\n\nAn overspent bill or one-off that lent more than it was given gets back first what it had left\nto pay or had saved, which lowers no overspend. So a bucket or a goal is offered to it only for\nwhat it lent and no longer had, and for none when it lent no more than that money. An overspent\nbill is a source itself while it has money left, and once it lent, its own overspend stays\nlisted with that money no longer asked for.\n\nFour sources it accepts aren't offered, since their money isn't there to take:\n\n- a budget for which free money holds nothing this month, as for one that repeats less often than\n  monthly outside the month of its occurrence;\n- a bucket with a `cover_not_needed` entry, which would give that part first, and it is free\n  already: undo that cover and read the list again;\n- a bill or a one-off that was covered this month for more than it lent, which would give that\n  part first and be over again;\n- an emergency fund that paid for none of the overspends, or that nobody can say did, or whose\n  part is covered from it already.",
+        "required": [
+          "from",
+          "name",
+          "available",
+          "takes",
+          "needs_confirmation",
+          "goal_catches_up_by"
+        ],
+        "properties": {
+          "available": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What a bucket has left, or less when free money holds less for it, so that what it gives\ncomes back; or what a goal has set aside. For the emergency fund, how much of this\nmonth's uncovered overspends already came out of it: covering from it says so and moves\nnothing."
+          },
+          "from": {
+            "$ref": "#/components/schemas/CoverSource"
+          },
+          "goal_catches_up_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "For a goal, its due date, by which it has evenly caught up whatever is taken. Null for\nanything else."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bucket's or the goal's name. Null for the emergency fund."
+          },
+          "needs_confirmation": {
+            "type": "boolean",
+            "description": "Whether a person must say yes first: a goal or the emergency fund."
+          },
+          "takes": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What to take from it: the rest of the overspend, or all it has. The overspend is listed for\nexactly that much less once it is taken."
           }
         }
       },
@@ -13250,7 +13919,7 @@
             "items": {
               "$ref": "#/components/schemas/Money"
             },
-            "description": "What is linked to it in another currency than `target`'s, which is `month`'s, one amount\nper currency: it is not in `spent` and changes no other number."
+            "description": "What is linked to it in another currency than `target`'s, which is `month`'s, one net\namount per currency, positive for spending and negative where more was refunded than\nspent: it is not in `spent` and changes no other number."
           },
           "remaining": {
             "$ref": "#/components/schemas/Money",
@@ -13306,7 +13975,7 @@
             "items": {
               "$ref": "#/components/schemas/Money"
             },
-            "description": "What is linked to it in another currency than `target`'s, one amount per currency: it is\nnot in `spent` and lowers no need."
+            "description": "What is linked to it in another currency than `target`'s, one net amount per currency,\npositive for spending and negative where more was refunded than spent: it is not in\n`spent` and lowers no need."
           },
           "spent": {
             "$ref": "#/components/schemas/Money"
@@ -13323,6 +13992,7 @@
           "accrued",
           "set_aside",
           "spent",
+          "spent_by_start",
           "other_currencies",
           "drawn",
           "short",
@@ -13342,7 +14012,7 @@
             "items": {
               "$ref": "#/components/schemas/Money"
             },
-            "description": "What is linked to it in another currency than its target's, one amount per currency: it is\nnot in `spent` and changes no other number."
+            "description": "What is linked to it in another currency than its target's, one net amount per currency,\npositive for spending and negative where more was refunded than spent: it is not in\n`spent` and changes no other number."
           },
           "remaining": {
             "$ref": "#/components/schemas/Money",
@@ -13359,6 +14029,10 @@
           "spent": {
             "$ref": "#/components/schemas/Money",
             "description": "The spending linked to it in its target's currency, never below 0."
+          },
+          "spent_by_start": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Up to this much of `spent`, and never more than the goal's amount, is dated on or before\nthe day the goal starts (a refund since can make part of it later spending's). It may be\nthe goal's own, paid early, or an earlier round's: the forecast's `goal_spent_by_start`\ncaution says it. 0 once the goal is completed."
           }
         }
       },
@@ -13401,7 +14075,7 @@
             "items": {
               "$ref": "#/components/schemas/Money"
             },
-            "description": "What was linked to it in another currency than `currency`, the month's target's, one amount\nper currency, net: it is in neither `spent_against` nor `left_out`. What `left_out` would\nhold of it, were it in `currency`, is in here too."
+            "description": "What was linked to it in another currency than `currency`, the month's target's, one amount\nper currency, net, negative where more was refunded than spent: it is in neither\n`spent_against` nor `left_out`. What `left_out` would hold of it, were it in `currency`,\nis in here too."
           },
           "spent_against": {
             "$ref": "#/components/schemas/Money",
@@ -13807,7 +14481,7 @@
             "$ref": "#/components/schemas/AccountView"
           },
           "provider_account": {
-            "$ref": "#/components/schemas/ProviderAccountView"
+            "$ref": "#/components/schemas/BoundView"
           }
         }
       },
@@ -13850,6 +14524,249 @@
             "description": "An amount in this class was converted with a rate an admin entered."
           }
         }
+      },
+      "LookEntry": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An overspend that free money doesn't absorb whole, so the emergency fund or a shortfall is\nnext.",
+            "required": [
+              "item",
+              "name",
+              "over",
+              "free_money_covers",
+              "rest",
+              "sources",
+              "kind"
+            ],
+            "properties": {
+              "free_money_covers": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Money",
+                    "description": "How much of `over` came out of free money. It goes to the smallest overspends first.\nNull when free money has no number in this currency, so nobody can say."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "item": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "needs_a_source"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "over": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "rest": {
+                "$ref": "#/components/schemas/Money",
+                "description": "`over` less `free_money_covers`: what to find elsewhere."
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CoverOption"
+                },
+                "description": "Who could cover it. Each entry offers all a source has, so two entries may offer the\nsame money: read the list again after a cover."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An overspend that free money absorbed, above the auto-cover threshold.",
+            "required": [
+              "item",
+              "name",
+              "over",
+              "kind"
+            ],
+            "properties": {
+              "item": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "covered_from_free_money"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "over": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`unused` of a cover isn't needed any more. It can only be undone this month.",
+            "required": [
+              "cover",
+              "to",
+              "name",
+              "unused",
+              "kind"
+            ],
+            "properties": {
+              "cover": {
+                "$ref": "#/components/schemas/CoverId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cover_not_needed"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "description": "The name of `to`."
+              },
+              "to": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "unused": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A budget with money left that runs out this month at its pace. Never before a quarter of the\nmonth has gone by.",
+            "required": [
+              "item",
+              "name",
+              "spent",
+              "planned",
+              "runs_out_on",
+              "kind"
+            ],
+            "properties": {
+              "item": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "ahead_of_pace"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "planned": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "runs_out_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The last day its money reaches, today or later."
+              },
+              "spent": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An occurrence of a bill or a one-off paid at another amount than planned. When it cost more,\nits bucket's overspend is listed too, and this says why.",
+            "required": [
+              "item",
+              "name",
+              "on",
+              "planned",
+              "paid",
+              "difference",
+              "kind"
+            ],
+            "properties": {
+              "difference": {
+                "$ref": "#/components/schemas/Money",
+                "description": "`paid` less `planned`: negative when it cost less."
+              },
+              "item": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "bill_differs"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "on": {
+                "type": "string",
+                "format": "date",
+                "description": "The day it was planned for."
+              },
+              "paid": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "planned": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Transactions waiting for a review.",
+            "required": [
+              "count",
+              "kind"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transactions_to_check"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An overspend at or below the auto-cover threshold, which free money absorbed.",
+            "required": [
+              "item",
+              "name",
+              "over",
+              "kind"
+            ],
+            "properties": {
+              "item": {
+                "$ref": "#/components/schemas/PlannedItemId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "auto_covered"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "over": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          }
+        ],
+        "description": "One thing to look at.\n\nAn overspend is what its bucket is over by and no cover took, so each is in exactly one of\n`needs_a_source`, `covered_from_free_money` and `auto_covered`. Of a budget that repeats less\noften than monthly it is only what this month added, not what it was already over by. A `name` is\nits planned item's, as its bucket gives it."
       },
       "LowPoint": {
         "type": "object",
@@ -14110,6 +15027,26 @@
         },
         "additionalProperties": false
       },
+      "MissingTransactionsView": {
+        "type": "object",
+        "description": "The days whose transactions may be missing, both included.",
+        "required": [
+          "from",
+          "until"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day (ISO 8601)."
+          },
+          "until": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day (ISO 8601)."
+          }
+        }
+      },
       "Money": {
         "type": "object",
         "description": "An amount: an integer number of minor units plus its ISO 4217 currency\ncode. `{\"minor_units\": -1234, \"currency\": \"USD\"}` is -12.34 USD; negative\nis money out of the account. Never a floating-point number.",
@@ -14229,6 +15166,56 @@
           },
           "month": {
             "$ref": "#/components/schemas/CalendarMonth"
+          }
+        }
+      },
+      "NeedsALook": {
+        "type": "object",
+        "description": "What needs a look in the current month.",
+        "required": [
+          "month",
+          "as_of",
+          "status",
+          "blockers",
+          "cautions",
+          "cover_limit_reached",
+          "entries"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date"
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Blocker"
+            },
+            "description": "Free money's, as the month's buckets give them."
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Caution"
+            }
+          },
+          "cover_limit_reached": {
+            "type": "boolean",
+            "description": "Whether the month already holds all the covers it may, so that a new one would be refused:\nno `sources` are offered until one is taken back."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LookEntry"
+            },
+            "description": "By kind, in the order [`LookEntry`] lists them, then by tier, name and item."
+          },
+          "month": {
+            "$ref": "#/components/schemas/CalendarMonth"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ForecastStatus",
+            "description": "How far to trust the amounts: free money's own status. `blockers` and `cautions` say why."
           }
         }
       },
@@ -16051,6 +17038,7 @@
           "balance",
           "error",
           "old_balance_note",
+          "missing_transactions",
           "last_seen_at",
           "dismissed_at"
         ],
@@ -16122,6 +17110,13 @@
           "last_seen_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "missing_transactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MissingTransactionsView"
+            },
+            "description": "Stretches of days the bank sent nothing for, oldest first; empty for most accounts. If\nthe account was used then, transactions may be missing: when the bank was heard of again,\nthose days lay further back than the provider goes. An account nobody used can have one\ntoo. No sync brings them any more: only the bank's statement shows them, and a linked\naccount takes no transaction entered by hand."
           },
           "name": {
             "type": "string"
@@ -17768,6 +18763,72 @@
           }
         }
       },
+      "Threshold": {
+        "type": "object",
+        "description": "A threshold in force.",
+        "required": [
+          "amount",
+          "is_default"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "is_default": {
+            "type": "boolean",
+            "description": "Whether nobody set it, so that the default applies."
+          }
+        }
+      },
+      "ThresholdList": {
+        "type": "object",
+        "description": "Every currency's thresholds.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThresholdsInForce"
+            }
+          }
+        }
+      },
+      "ThresholdsInForce": {
+        "type": "object",
+        "description": "One currency's thresholds in force.",
+        "required": [
+          "currency",
+          "auto_cover"
+        ],
+        "properties": {
+          "auto_cover": {
+            "$ref": "#/components/schemas/Threshold",
+            "description": "The most an overspend may be for free money to absorb it without asking. The default is\n100 of the currency's major units, such as 100.00 USD."
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          }
+        }
+      },
+      "ThresholdsPatch": {
+        "type": "object",
+        "description": "The thresholds of one currency to change. A field left out stays as it is.",
+        "properties": {
+          "auto_cover": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most an overspend may be for free money to absorb it without asking, in the\ncurrency's minor units: 0 to 10^15, where 0 always asks. `null` puts the default back.",
+            "maximum": 1000000000000000,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "TransactionFlag": {
         "type": "string",
         "description": "Something about a transaction that needs a person's attention.",
@@ -18186,6 +19247,113 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "UnbindPreview": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UnbindView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "What leaves the account, what stays and how it comes back, in fixed words to show the\nmember before unbinding."
+              }
+            }
+          }
+        ],
+        "description": "What unbinding a provider account would do now."
+      },
+      "UnbindRequest": {
+        "type": "object",
+        "description": "The account to unbind a provider account from.",
+        "required": [
+          "account"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountId",
+            "description": "The account it is bound to now, as `previewUnbindProviderAccount` gave it: the unbind is\nrefused if it was bound to another one since."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UnbindView": {
+        "type": "object",
+        "description": "What unbinding a provider account does, or did.",
+        "required": [
+          "provider_account",
+          "account",
+          "history_stays",
+          "records_held",
+          "transactions_deleted",
+          "oldest_deleted_on",
+          "transactions_kept",
+          "transactions_left_to_another",
+          "balance_days_taken_back",
+          "balance_days_unattributed"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountId",
+            "description": "The account it feeds, or fed."
+          },
+          "balance_days_taken_back": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days whose balance it reported, taken back from the account.",
+            "minimum": 0
+          },
+          "balance_days_unattributed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days whose balance a provider reported before coffer remembered which one. They stay.",
+            "minimum": 0
+          },
+          "history_stays": {
+            "type": "boolean",
+            "description": "Its connection is removed, so nothing could bring its records back: every transaction\nand balance stays in the account as it is, the counts below are 0, and the account\ntakes transactions entered by hand again once no other provider feeds it."
+          },
+          "oldest_deleted_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day of the oldest of those, `null` when there is none: how far back the account's\nhistory goes with them."
+          },
+          "provider_account": {
+            "$ref": "#/components/schemas/ProviderAccountId"
+          },
+          "records_held": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its records, held again until it is bound.",
+            "minimum": 0
+          },
+          "transactions_deleted": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Transactions only it reported and nobody touched, deleted.",
+            "minimum": 0
+          },
+          "transactions_kept": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Transactions kept in the account and flagged `source_removed`: a person did something\nwith them, or they held several of its records.",
+            "minimum": 0
+          },
+          "transactions_left_to_another": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Transactions another provider reports too, which stay with that one.",
+            "minimum": 0
           }
         }
       },

@@ -29,8 +29,19 @@ impl Ledger {
         &self,
         actor: &Actor,
     ) -> Result<ReviewCount, LedgerError> {
+        let filter = self.waiting_for_review(actor).await?;
+        let unreviewed = self.store.count_transactions(&filter).await?;
+        Ok(ReviewCount { unreviewed })
+    }
+
+    /// What matches the unreviewed transactions the actor may list, in the accounts it reads at
+    /// `transactions`.
+    pub(super) async fn waiting_for_review(
+        &self,
+        actor: &Actor,
+    ) -> Result<TransactionFilter, LedgerError> {
         let access = self.access.resolve(actor).await?;
-        let filter = TransactionFilter {
+        Ok(TransactionFilter {
             scope: access.scope(AccountLevel::Transactions),
             accounts: Vec::new(),
             from: None,
@@ -46,8 +57,6 @@ impl Ledger {
             min_minor: None,
             max_minor: None,
             text: None,
-        };
-        let unreviewed = self.store.count_transactions(&filter).await?;
-        Ok(ReviewCount { unreviewed })
+        })
     }
 }

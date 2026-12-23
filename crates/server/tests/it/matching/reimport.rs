@@ -227,6 +227,7 @@ async fn held_sources_matched_by_apply_held() {
     let report = apply_held(
         &mut tx,
         now,
+        &AuditActor::from(&world.alice),
         link.provider_account.clone(),
         checking.clone(),
     )
