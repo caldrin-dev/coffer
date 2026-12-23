@@ -39,11 +39,19 @@ use crate::http::problem::{CommonProblems, Problem};
                    `countReviewQueue` counts them.\n\
                    - `auto_covered`: an overspend at or below the threshold, which free money \
                    absorbed. It needs no action.\n\n\
+                   Of a budget that repeats less often than monthly, only what this month added \
+                   to its overspend is listed: what it was already over by when last month ended \
+                   is left out, though `getBuckets` still shows it.\n\n\
+                   A cover from the `emergency_fund` moves no money. On the next read the \
+                   overspend it covered is listed for that much less, and leaves the list when \
+                   covered whole. What the fund already answers for is not asked for again.\n\n\
+                   `cover_limit_reached` says the month holds as many covers as it may, so a new \
+                   one would be refused: every `sources` is empty until one is taken back \
+                   (`deleteCover`).\n\n\
                    An entry's or a source's `name` is its planned item's, as `getBuckets` gives \
                    it (of a `cover_not_needed`, that of `to`; the emergency fund has none). \
-                   `status` is free money's: `provisional` or \
-                   `unavailable` when something is missing or in doubt, and `getFreeMoney` lists \
-                   the blockers and cautions that say what.\n\n\
+                   `status` is free money's: `provisional` or `unavailable` when something is \
+                   missing or in doubt, and `blockers` and `cautions` say what.\n\n\
                    Needs `read`; a token with account grants also needs `all` at `transactions`, \
                    since the answer sums every account. The refusal is the same whatever exists.",
     security(("bearer" = [])),
