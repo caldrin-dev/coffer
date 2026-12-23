@@ -131,8 +131,8 @@ impl PasskeyChecks {
         actor: &Actor,
         what: Guarded,
     ) -> Result<Option<(CeremonyId, RequestChallengeResponse)>, AuthError> {
-        let session = session_of(actor)?;
         authorize(actor, what.action())?;
+        let session = session_of(actor, what.action())?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
         let needed = needs_check(&mut tx, actor, now, &what).await?;
@@ -164,8 +164,8 @@ impl PasskeyChecks {
     ///
     /// # Errors
     ///
-    /// [`AuthError::Denied`] for an actor without a session;
-    /// [`AuthError::PasskeyCheckRequired`] without an answer; [`AuthError::CeremonyExpired`]
+    /// [`AuthError::Denied`] for an actor without a session, when `what` needs a check (an
+    /// agent may still lower a role); [`AuthError::PasskeyCheckRequired`] without an answer; [`AuthError::CeremonyExpired`]
     /// for a challenge that is unknown, spent, expired or made for something else;
     /// [`AuthError::PasskeyRejected`] when the answer doesn't verify or its passkey was removed
     /// meanwhile; storage failures.
@@ -177,10 +177,10 @@ impl PasskeyChecks {
         what: &Guarded,
         check: Check,
     ) -> Result<(), AuthError> {
-        let asking = session_of(actor)?;
         if !needs_check(tx, actor, now, what).await? {
             return Ok(());
         }
+        let asking = session_of(actor, what.action())?;
         let (id, credential) = match check {
             Check::Missing => return Err(AuthError::PasskeyCheckRequired),
             Check::Answered {
@@ -231,10 +231,9 @@ impl PasskeyChecks {
 }
 
 /// The session behind `actor`: a check is a person's, so an agent never has one.
-fn session_of(actor: &Actor) -> Result<coffer_domain::ids::SessionId, AuthError> {
-    authorize(actor, Action::ManageOwnCredentials)?;
+fn session_of(actor: &Actor, action: Action) -> Result<coffer_domain::ids::SessionId, AuthError> {
     actor.session().ok_or(AuthError::Denied(Denied {
-        action: Action::ManageOwnCredentials,
+        action,
         reason: DenyReason::SessionRequired,
     }))
 }

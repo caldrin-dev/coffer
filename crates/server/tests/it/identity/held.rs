@@ -104,7 +104,7 @@ async fn every_change_to_members_and_credentials_needs_a_live_session() {
     let passkey = server.store.list_passkeys(alice).await.unwrap()[0].id;
     end_sessions(&server, alice).await;
     let before = audit(&server).await.len();
-    let (identity, tokens) = (&server.identity, &server.agent_tokens);
+    let identity = &server.identity;
 
     let refused = [
         (
@@ -171,6 +171,23 @@ async fn every_change_to_members_and_credentials_needs_a_live_session() {
             "disable a member",
             gone(&identity.disable_member(&actor, bob).await),
         ),
+    ];
+
+    for (what, refused) in refused {
+        assert!(refused, "{what}");
+    }
+    assert_eq!(audit(&server).await.len(), before, "nothing was changed");
+}
+
+#[tokio::test]
+async fn every_change_to_tokens_and_looks_needs_a_live_session() {
+    let (server, mut phone, alice) = with_admin().await;
+    let actor = signed_in(&server, &mut phone, "alice").await;
+    end_sessions(&server, alice).await;
+    let before = audit(&server).await.len();
+    let tokens = &server.agent_tokens;
+
+    let refused = [
         (
             "create a token",
             gone(

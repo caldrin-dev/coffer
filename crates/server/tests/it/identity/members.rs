@@ -446,13 +446,41 @@ async fn agents_cannot_issue_enrollment_links() {
         server.identity.list_pending_invites(&agent).await.unwrap(),
         Vec::<Invite>::new()
     );
-    server
+    // Raising a member gives access that outlives the agent's token, so it takes a person's
+    // passkey.
+    let err = server
         .identity
         .set_role(
             &agent,
             coffer_server::auth::Check::AssumedForTests,
             bob,
             Role::Admin,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, AuthError::Denied(d)
+            if d.action == Action::ManageMembers && d.reason == DenyReason::SessionRequired),
+        "{err:?}"
+    );
+    // Lowering one only takes access away.
+    server
+        .identity
+        .set_role(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+            Role::Admin,
+        )
+        .await
+        .unwrap();
+    server
+        .identity
+        .set_role(
+            &agent,
+            coffer_server::auth::Check::Missing,
+            bob,
+            Role::Member,
         )
         .await
         .unwrap();
