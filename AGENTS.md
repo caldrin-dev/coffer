@@ -52,8 +52,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds
-  transactions, counted without reading them in `transactions/count.rs` with the
-  listing's own filter, planned items and their settlements, the household settings (with the
+  transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
+  counted without reading them in `transactions/count.rs` with the listing's own filter), planned items and their settlements, the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),
