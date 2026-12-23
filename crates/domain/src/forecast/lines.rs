@@ -160,6 +160,7 @@ pub(super) fn dated_line(
     let currency = item.amount.currency;
     let ItemAdjustment {
         reduced_by,
+        lowered_by: _,
         unpaid,
         ref payments,
         paid_ahead: _,

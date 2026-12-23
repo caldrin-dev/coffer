@@ -28,6 +28,7 @@ mod projection;
 mod reduction;
 mod settled;
 mod settled_budgets;
+mod settled_pools;
 mod types;
 
 pub use bill_matching::{

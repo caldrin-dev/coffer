@@ -11,10 +11,13 @@ use super::{
     budget, every, fixed_fund, household, monthly, one_off, paid_on, run_as_given, spent, stored,
     usd, usd_totals,
 };
-use crate::forecast::{Caution, ForecastInput, SpentTransaction};
-use crate::ids::CategoryId;
+use crate::forecast::{
+    Caution, CoverInput, ForecastInput, ItemInput, LineSource, SpentTransaction,
+};
+use crate::ids::{CategoryId, CoverId};
 use crate::plan::{
-    CalendarMonth, EmergencyFundTarget, EmergencyFunds, IntervalUnit, PlanSchedule, SettlementKind,
+    CalendarMonth, CoverSource, EmergencyFundTarget, EmergencyFunds, IntervalUnit, PlanSchedule,
+    PlanTier, SettlementKind,
 };
 
 fn month(text: &str) -> CalendarMonth {
@@ -256,6 +259,49 @@ fn the_floor_keeps_only_what_the_budget_could_use() {
     };
     assert_eq!(need(&unsettled(&input)), 1_000);
     assert_eq!(need(&input), 1_000);
+}
+
+/// The household behind the committed seed, by hand. A course of 1,000 on 5 November that nothing
+/// paid, and an upkeep budget of 500 with 900 spent, whose 400 over the course covered. The two
+/// plan 1,500 and 900 of it is spent, so 600 is needed, all of it the course's. Settling the course
+/// saves only those 600: the 400 it lent were spent by the budget. So it may take 600 of the 900
+/// off the budget, which needs its 900 less the 300 left, and not all 900, which would raise the
+/// need to 900. The note says those 300 may have been the course's.
+#[test]
+fn a_settled_bill_that_lent_takes_no_more_than_it_had_left() {
+    let home = CategoryId::new();
+    let mut course = one_off("Course", usd(1_000), date(2026, 11, 5), home);
+    course.tier = Some(PlanTier::Flexible);
+    course
+        .settled
+        .insert(month("2026-11"), SettlementKind::Paid);
+    let mut upkeep = budget(monthly("Upkeep", usd(500), date(2026, 11, 20), home));
+    upkeep.tier = Some(PlanTier::Flexible);
+    let id = |item: &ItemInput| match item.source {
+        LineSource::PlannedItem { id } => id,
+        LineSource::Hypothetical { .. } => panic!("a stored item"),
+    };
+    let cover = CoverInput {
+        id: CoverId::new(),
+        month: month("2026-11"),
+        on: date(2026, 11, 14),
+        from: CoverSource::Bucket(id(&course)),
+        to: id(&upkeep),
+        amount: usd(400),
+    };
+    let input = ForecastInput {
+        items: vec![course, upkeep],
+        category_spent: vec![spent(home, 900)],
+        horizon_months: 1,
+        emergency_funds: fixed_fund(usd(0)),
+        covers: vec![cover],
+        ..household()
+    };
+    assert_eq!(need(&unsettled(&input)), 600);
+    assert_eq!(need(&input), 600);
+    let notes = run_as_given(&input).settled_budgets;
+    assert_eq!(notes.len(), 1, "one budget");
+    assert_eq!(notes[0].amount, usd(300));
 }
 
 /// Dates where a month's length matters, an ordinary one, and a bill's own day.

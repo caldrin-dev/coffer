@@ -23,13 +23,13 @@ pub(super) fn settled_budgets(
         let Some(key) = pool_key(item) else {
             continue;
         };
-        if adjustment.reduced_by > 0 && reduction.assumed.contains(&key) {
+        if adjustment.lowered_by > 0 && reduction.assumed.contains(&key) {
             notes.push(SettledBudget {
                 source: item.source,
                 name: item.name.clone(),
                 category: item.category,
                 month,
-                amount: money(adjustment.reduced_by, key.1)?,
+                amount: money(adjustment.lowered_by, key.1)?,
             });
         }
     }
