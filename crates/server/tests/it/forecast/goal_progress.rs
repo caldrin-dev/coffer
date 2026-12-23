@@ -116,6 +116,40 @@ async fn a_purchase_is_held_to_the_currency_its_own_month_planned() {
     assert_eq!(october["goals"][0]["other_currencies"], json!([]));
 }
 
+/// 36.00 dollars of October and 5,000 yen of November are linked to a goal in yen since November:
+/// each is said in its own currency, and never as one sum.
+#[tokio::test]
+async fn a_goal_with_two_currencies_linked_adds_neither_to_the_other() {
+    let world = world().await;
+    let travel = world.expense("Travel").await;
+    let schedule = goal_schedule("2026-07-15", "2027-07-15");
+    let trip = world
+        .item(&outflow("Trip", 73_000, travel, &schedule))
+        .await;
+    let yen = |minor_units: i64| json!({"minor_units": minor_units, "currency": "JPY"});
+    let uri = format!("{ITEMS}/{}", trip.as_str().unwrap());
+    world
+        .admin_send(Method::PATCH, &uri, &json!({"amount": yen(100_000)}))
+        .await;
+    for (currency, on, spent) in [("USD", "2026-10-20", 3_600), ("JPY", "2026-11-02", 5_000)] {
+        let account = world
+            .account_with(currency, "checking", currency, json!({}))
+            .await;
+        world.spend_linked(account, on, spent, travel, &trip).await;
+        world.balance(account, "2026-11-09", 1_000_000).await;
+    }
+
+    let (status, text) = world.send(Method::GET, &uri, &world.admin, None).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let item: Value = serde_json::from_str(&text).unwrap();
+    assert!(item["goal"]["spent"] == yen(5_000), "the yen");
+    assert!(
+        item["goal"]["other_currencies"] == json!([usd(3_600)]),
+        "the dollars"
+    );
+}
+
 #[tokio::test]
 async fn a_goal_answers_its_progress() {
     let world = world().await;
