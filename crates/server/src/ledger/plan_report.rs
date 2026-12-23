@@ -24,7 +24,7 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 
 use super::forecast::{items_at, items_over, spent_transaction};
-use super::settlements::settled_months;
+use super::settlements::{settled_months, terms};
 use super::{Ledger, LedgerError, plan_items};
 
 const DEFAULT_MONTHS: u8 = 3;
@@ -220,7 +220,13 @@ fn input(
             .into_iter()
             .map(|item| ReportItem {
                 goal_spent: goal_spent.remove(&item.id).unwrap_or_default(),
-                settled: settled.remove(&item.id).unwrap_or_default(),
+                // As the forecast reads them: only of a month the item could be settled for.
+                settled: settled
+                    .remove(&item.id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|&(month, _)| terms(&item).may_settle(month))
+                    .collect(),
                 id: item.id,
                 name: item.name.as_str().to_owned(),
                 versions: item.versions,

@@ -31,8 +31,8 @@ pub use goal::{GoalDraw, goal_accrued, goal_need, goal_remaining, goal_set_aside
 pub use month::{CalendarMonth, InvalidMonth};
 pub use settings::ForecastSettings;
 pub use settlement::{
-    MAX_ITEM_SETTLEMENTS, SETTLEMENT_WINDOW_MONTHS, occurrences_in, settlement_applies,
-    validate_settlement_month,
+    MAX_ITEM_SETTLEMENTS, PlanTerms, SETTLEMENT_WINDOW_MONTHS, SettlementAfter, occurrences_in,
+    settlement_after, settlement_applies, validate_settlement_month,
 };
 pub use tier::{PlanTier, default_tier, resolved_tier};
 pub use version::{EffectiveFrom, MonthSpan, PlanValues, PlanVersion, PlanVersions, VersionSpan};

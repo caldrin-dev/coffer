@@ -21,6 +21,7 @@ mod income_arrived;
 mod projection;
 mod rule_numbers;
 pub(crate) mod settled;
+mod settled_versions;
 mod settlement_changes;
 mod too_large;
 mod transfer_links;

@@ -321,14 +321,18 @@ objects in its `settlements`, ordered by month.
   Settle when the owner says it was paid or won't be; a bill you merely can't find a
   payment for is what `bill_not_seen` is for.
 - **What may be settled:** a recurring `bill` and a one-off, going out. A budget is
-  reduced by spending and a goal has links, so each answers 422, as does income.
-  An item that has settlements can't become a budget or income: that `PATCH` is a
-  409 `conflict` until they are deleted.
+  reduced by spending and a goal has links, so each answers 422, as does income. What
+  counts is what the item is in the month you settle: a bill that becomes a budget next
+  month can be settled for this month and not for that one.
+  An item settled for this month can't become a budget or income this month: that
+  `PATCH` is a 409 `conflict` until the settlement is deleted.
 - **Changing the item:** a settlement was made on what the item then owed and when.
   A `PATCH` that really changes its `schedule` removes its settlements from the
-  household's current month on; one that really changes its `amount`, currency
-  included, removes those from next month on, and a bill settled for this month stays
-  paid. The occurrences count again until someone settles them again. The answer shows
+  household's current month on; one that really changes what a later month owes (its
+  `amount`, currency included, or bill to budget or income) removes that month's, and a
+  bill settled for this month stays paid. Each month is compared with what it held
+  before, so sending this month's amount again can end next month's settlement when
+  another amount was pending there. The occurrences count again until someone settles them again. The answer shows
   what is left, the `planned_item.update` audit entry says which went under
   `settlements`, and earlier months stay as history. Any other change, such as a name
   or category, keeps them.

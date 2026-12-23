@@ -22,7 +22,8 @@ use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::{
     CalendarMonth, EmergencyFund, EmergencyFunds, ForecastSettings, MAX_HYPOTHETICAL_ITEMS,
     MonthSpan, PlanDirection, PlanItemType, PlanSchedule, PlanSpending, PlanTier, PlanValues,
-    PlannedItemName, SettlementKind, resolved_tier, strict_date, validate_amount, validate_as_of,
+    PlannedItemName, SettlementKind, resolved_tier, settlement_applies, strict_date,
+    validate_amount, validate_as_of,
 };
 use coffer_domain::policy::{AccountLevel, Action, authorize};
 use coffer_store::{
@@ -750,7 +751,13 @@ fn input_of(
         tier: values.tier,
         goal_spent_minor: 0,
         goal_linked_both_sides: false,
-        settled: settled.clone(),
+        // One stored on a month these values make a budget or income says nothing of it: taking
+        // it at its word would lower a budget's need below what is unspent.
+        settled: if settlement_applies(values.direction, &item.schedule, values.spending) {
+            settled.clone()
+        } else {
+            BTreeMap::new()
+        },
         in_force,
         also_matches: BTreeMap::new(),
     }

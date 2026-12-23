@@ -6,15 +6,15 @@ use coffer_domain::ids::{AccountId, CategoryId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
     CalendarMonth, EffectiveFrom, PlanDirection, PlanError, PlanSchedule, PlanSpending, PlanTier,
-    PlanValues, PlannedItemName, resolved_tier, settlement_applies, validate_amount,
+    PlanValues, PlannedItemName, resolved_tier, validate_amount,
 };
 use coffer_domain::transactions::Notes;
 use coffer_store::{PlannedItemChanges, PlannedItemRecord, StoreTx};
 use jiff::civil::Date;
 
 use super::{
-    GOAL_LINKED_CURRENCY, NO_MONTH, PlannedItemPatch, SETTLED, TYPE_CHANGED, check_category,
-    check_hint, invalid, resolved_spending, schedule_text,
+    GOAL_LINKED_CURRENCY, NO_MONTH, PlannedItemPatch, TYPE_CHANGED, check_category, check_hint,
+    invalid, resolved_spending, schedule_text,
 };
 use crate::http::problem::ProblemCode;
 use crate::ledger::LedgerError;
@@ -63,9 +63,6 @@ pub(super) struct Planned {
     /// already pending there, as the later write is the one that reads.
     pub(super) versions: Vec<(CalendarMonth, PlanValues)>,
     pub(super) audited: AuditChanges,
-    /// Settlements from this month on end: the schedule changed; from next month on: the
-    /// amount did.
-    pub(super) settlements_end_from: Option<CalendarMonth>,
 }
 
 impl CheckedPatch {
@@ -140,13 +137,6 @@ impl CheckedPatch {
             &schedule,
         )?;
         let tier = tier_left(self.tier, &base, direction, &schedule, spending)?;
-        // A settlement says only what a bill or a one-off can have said of it.
-        if !settlement_applies(direction, &schedule, spending)
-            && settlement_applies(base.direction, &current.schedule, base.spending)
-            && !tx.settlements_of_item(current.id).await?.is_empty()
-        {
-            return Err(LedgerError::Conflict(ProblemCode::Conflict, SETTLED));
-        }
         let amount = self.amount.unwrap_or(base.amount);
         // A link promises the goal's currency is the transaction's.
         if amount.currency != base.amount.currency && tx.goal_has_links(current.id).await? {
@@ -186,20 +176,10 @@ impl CheckedPatch {
                 versions.push((next, carried));
             }
         }
-        let settlements_end_from = if changes.schedule.is_some() {
-            Some(this_month)
-        } else if values.amount != base.amount {
-            // A change from this month leaves the month's own settlement: a paid bill stays
-            // paid. What it settles in later months was on the amount they held.
-            Some(this_month.next())
-        } else {
-            None
-        };
         Ok(Planned {
             changes,
             versions,
             audited,
-            settlements_end_from,
         })
     }
 }
@@ -234,12 +214,6 @@ impl CheckedPatch {
             schedule,
         )?;
         let tier = tier_left(self.tier, &pending, direction, schedule, spending)?;
-        if !settlement_applies(direction, schedule, spending)
-            && settlement_applies(pending.direction, schedule, pending.spending)
-            && !tx.settlements_of_item(current.id).await?.is_empty()
-        {
-            return Err(LedgerError::Conflict(ProblemCode::Conflict, SETTLED));
-        }
         let carried = PlanValues {
             amount: self.amount.unwrap_or(pending.amount),
             direction,

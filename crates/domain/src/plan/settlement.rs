@@ -4,7 +4,10 @@
 
 use jiff::civil::Date;
 
-use super::{CalendarMonth, PlanDirection, PlanError, PlanSchedule, PlanSpending, validate_as_of};
+use super::{
+    CalendarMonth, PlanDirection, PlanError, PlanSchedule, PlanSpending, PlanVersions,
+    validate_as_of,
+};
 
 /// The most settlements one item may hold, five years of a monthly bill. Replacing a
 /// month's own settlement doesn't add one, and a month that has aged out of
@@ -30,6 +33,66 @@ pub fn settlement_applies(
             PlanSchedule::Recurring { .. } => spending != Some(PlanSpending::Budget),
             PlanSchedule::Goal { .. } => false,
         }
+}
+
+/// When an item is due and what it is, by month: what a settlement of it is judged on.
+#[derive(Debug, Clone, Copy)]
+pub struct PlanTerms<'a> {
+    pub schedule: &'a PlanSchedule,
+    pub versions: &'a PlanVersions,
+}
+
+impl PlanTerms<'_> {
+    /// Whether the item may be settled for `month`: [`settlement_applies`] to the version in
+    /// force then, whatever the item is today.
+    #[must_use]
+    pub fn may_settle(self, month: CalendarMonth) -> bool {
+        let values = self.versions.in_force(month);
+        settlement_applies(values.direction, self.schedule, values.spending)
+    }
+}
+
+/// What a change of plan does to a settlement already made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettlementAfter {
+    /// Its month says what it said when it was settled.
+    Stands,
+    /// Its month now owes something else, which nobody said was paid.
+    Ends,
+    /// This month was settled as a bill and can't become anything else: a person deletes the
+    /// settlement first.
+    Refuses,
+}
+
+/// What becomes of the settlement of `month` when its item goes from `before` to `after`: each
+/// month is compared with itself, at the version in force in it. A new schedule ends those from
+/// `this_month` on, and a new amount or currency those after it, since a bill paid this month
+/// stays paid. A month before `this_month` is history.
+#[must_use]
+pub fn settlement_after(
+    month: CalendarMonth,
+    this_month: CalendarMonth,
+    before: PlanTerms,
+    after: PlanTerms,
+) -> SettlementAfter {
+    if month < this_month {
+        return SettlementAfter::Stands;
+    }
+    if month == this_month && before.may_settle(month) && !after.may_settle(month) {
+        return SettlementAfter::Refuses;
+    }
+    let (was, is) = (
+        before.versions.in_force(month),
+        after.versions.in_force(month),
+    );
+    let owes_another_way = before.schedule != after.schedule
+        || was.direction != is.direction
+        || was.spending != is.spending;
+    if owes_another_way || (month > this_month && was.amount != is.amount) {
+        SettlementAfter::Ends
+    } else {
+        SettlementAfter::Stands
+    }
 }
 
 /// Checks a month to write a settlement for: inside the plan's years, and at most

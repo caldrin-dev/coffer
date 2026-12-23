@@ -1257,13 +1257,18 @@ count it until the month ends. A settlement records that one item's occurrences 
 calendar month are `paid` or `skipped`, with who and when, in a table keyed by item and
 month. It never changes the item and is deleted with it. Only a recurring bill or a one-off
 going out may be settled: a budget is reduced by spending, a goal has links, and income has
-no bill to mark paid. An item with settlements can't become a budget or income until they
-are deleted, so a settlement never says what its item can't have said.
+no bill to mark paid. What the item is, is read from the version in force in the month settled,
+not today's. An item settled for this month can't become a budget or income in it until that
+settlement is deleted, so a settlement never says what its item can't have said. One stored
+against a month that is a budget's or income's all the same is ignored by every calculation: a
+budget needs what is unspent.
 
 A settlement doesn't outlive the facts it was made on. A `PATCH` that changes an item's schedule
-removes its settlements from the household's current month on, and one that changes its amount,
-currency included, removes those from next month on, so a bill paid this month stays paid. It
-does so in the same transaction and audit entry, and its answer shows what is left: nobody said 5,000.00 was paid
+removes its settlements from the household's current month on, and one that changes what a later
+month owes (its amount, currency included, or its kind: bill, budget or income) removes that
+month's, so a bill paid this month stays paid. Every settled month is compared with itself, the
+version in force in it before against the one after, so a change that replaces another pending
+from next month counts too. It does so in the same transaction and audit entry, and its answer shows what is left: nobody said 5,000.00 was paid
 when they settled a 100.00 bill, or four weekly payments when they settled one monthly one, and
 a one-off moved away and back doesn't bring one back. It errs toward counting, and the member
 can settle again. Earlier months stay as history. A change to anything else, such as a name or
