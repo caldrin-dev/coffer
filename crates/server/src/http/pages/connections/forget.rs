@@ -39,7 +39,8 @@ pub(super) fn section(id: ConnectionId, label: &str, csrf: &str) -> Markup {
         }
         p {
             "Forgetting marks this connection removed and erases its sealed token here; "
-            "its accounts and transactions stay. "
+            "its accounts and posted transactions stay, and its pending ones go unless "
+            "someone worked on them or another connection reports them too. "
             strong {
                 "coffer can't end billing for this Item, because that needs the token. "
                 "Contact Plaid, or check your Plaid dashboard, to end it."

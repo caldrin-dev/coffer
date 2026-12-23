@@ -138,24 +138,6 @@ impl Answers {
     }
 }
 
-/// Asks about what waited for `connection`, which has just been removed: it won't report
-/// anything more (spec §8.4, M7).
-///
-/// # Errors
-///
-/// Storage failures.
-pub(in crate::sync) async fn stop_waiting_for(
-    tx: &mut StoreTx,
-    now: Timestamp,
-    connection: ConnectionId,
-) -> Result<(), SyncError> {
-    for fed in tx.bound_provider_accounts(connection).await? {
-        let before = tx.latest_record_of(fed.id).await?;
-        flag_beside(tx, now, &fed, |apply| apply.latest_before = before).await?;
-    }
-    Ok(())
-}
-
 /// Looks again at what a person changed by moving `moved`: at `changed`, and at what the
 /// answers that stood `before` and have ended kept from being asked (spec §8.4).
 ///
@@ -204,7 +186,7 @@ pub(in crate::sync) async fn look_again_without(
 }
 
 /// M7 for the account `fed` feeds, without any record of it, for what `about` says.
-async fn flag_beside(
+pub(super) async fn flag_beside(
     tx: &mut StoreTx,
     now: Timestamp,
     fed: &ProviderAccountRecord,

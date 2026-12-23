@@ -445,8 +445,7 @@ pub(super) async fn live(seed: u64, remembers: bool) -> Outcome {
     while let Some(first) = left.pop_first() {
         let (places, there) = together(&held, &BTreeSet::from([first]));
         left.retain(|one| !there.contains(one));
-        // One given up is no purchase, though the hold a removed provider left of it stays and may
-        // be taken for the next purchase.
+        // One given up is no purchase, though a hold of it may have been taken for another one.
         let real = there.iter().filter(|number| !purchases[**number].void);
         outcome.lost += real.count().saturating_sub(places.len());
         outcome.doubled += places.len().saturating_sub(there.len());

@@ -486,13 +486,17 @@ async fn reconnect_form_shown_and_used_for_reauth_required() {
 async fn remove_form_removes_own_connection() {
     let mut world = world().await;
     let connection = world.seeded(world.alice).await;
-    let csrf = world.admin.get("/connections").await.csrf();
+    let page = world.admin.get("/connections").await;
+    assert!(
+        page.body.contains("Its pending ones go"),
+        "the page says what removing deletes"
+    );
 
     let removed = world
         .admin
         .post_form(
             &format!("/connections/{connection}/remove"),
-            &[("csrf", &csrf)],
+            &[("csrf", &page.csrf())],
         )
         .await;
 

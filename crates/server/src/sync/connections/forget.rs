@@ -20,7 +20,7 @@ use coffer_store::{ConnectionStatus, ConnectionStatusChange};
 
 use super::{CONNECTION_CHANGED, audit};
 use crate::sync::SyncError;
-use crate::sync::apply::stop_waiting_for;
+use crate::sync::apply::retire;
 use crate::sync::engine::{CONNECTION_REMOVED, SyncService, ensure_not_removed};
 
 const TOKEN_STILL_OPENS: &str = "this connection's sealed token still opens, so it is not forgotten: \
@@ -66,8 +66,9 @@ impl SyncService {
 
     /// Marks the connection `removed`, erases its sealed credentials
     /// without giving them up at the provider, which may keep billing the
-    /// Item, and drops the balances kept for its unbound provider accounts. Only for a connection whose sealed token cannot be opened, and
-    /// only when `confirmation` is the connection's label. Audited as
+    /// Item, drops the balances kept for its unbound provider accounts, and ends its
+    /// open holds as a removal does. Only for a connection whose sealed token cannot
+    /// be opened, and only when `confirmation` is the connection's label. Audited as
     /// `connection.forget` with its reason, never as a removal.
     ///
     /// # Errors
@@ -140,7 +141,7 @@ impl SyncService {
                 .set("reason", "sealed token cannot be opened"),
         )
         .await?;
-        stop_waiting_for(&mut tx, now, id).await?;
+        retire(&mut tx, now, id).await?;
         tx.commit().await?;
         tracing::warn!(
             connection = %id,

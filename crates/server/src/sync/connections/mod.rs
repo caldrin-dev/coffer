@@ -62,7 +62,7 @@ pub enum ConnectionState {
     Error,
     /// The provider refuses the credentials: reconnect it.
     ReauthRequired,
-    /// Removed; its accounts and transactions stay.
+    /// Removed; its accounts and posted transactions stay.
     Removed,
 }
 

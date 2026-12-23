@@ -892,7 +892,9 @@ window of the first answer that lists it: older days were never promised and are
   (`queued`, `running`, `succeeded`, `partial` or `failed`) and `detail`.
 - `DELETE /api/v1/connections/{connection_id}` (`write`) gives up the
   connection's access at the provider and marks it `removed` (204). Its
-  accounts and transactions stay. If the provider cannot be reached, or
+  accounts and posted transactions stay. Its pending ones go, since nothing can
+  report them again: one another connection reports too stays, and one a person
+  did something with stays flagged `source_removed`. If the provider cannot be reached, or
   refuses (Plaid keeps billing an Item until it is removed there), it is an
   error and nothing changes: the connection stays and removing can be retried.
   A Plaid connection also answers 409 and stays if the server can no longer

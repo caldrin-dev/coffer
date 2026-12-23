@@ -628,20 +628,19 @@ impl StoreTx {
             .transpose()
     }
 
-    /// The provider accounts of `connection` that feed an account, oldest first.
+    /// The provider accounts of `connection`, bound or not, oldest first.
     ///
     /// # Errors
     ///
     /// Backend failures, or a row that no longer parses.
-    pub async fn bound_provider_accounts(
+    pub async fn provider_accounts_of(
         &mut self,
         connection: ConnectionId,
     ) -> Result<Vec<ProviderAccountRecord>, StoreError> {
         let rows = sqlx::query(concat!(
             "SELECT ",
             columns!(),
-            " FROM provider_accounts WHERE connection_id = ? AND account_id IS NOT NULL \
-             ORDER BY id"
+            " FROM provider_accounts WHERE connection_id = ? ORDER BY id"
         ))
         .bind(connection.to_string())
         .fetch_all(&mut *self.tx)
