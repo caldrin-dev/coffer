@@ -169,6 +169,7 @@ fn bills_paid(
                 .copied()
                 .collect(),
             data.earliest_transaction,
+            Vec::new(),
         )
     });
     let record = record_months(MonthsInput {

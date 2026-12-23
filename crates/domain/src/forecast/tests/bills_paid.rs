@@ -74,6 +74,7 @@ fn taken_in(
             spent,
             rows.to_vec(),
             seen_since,
+            Vec::new(),
         )),
     })
     .unwrap()

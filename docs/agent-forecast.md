@@ -174,7 +174,9 @@ bill. `spending` is refused (422).
 later. `amount` is the target; the money accrues evenly from `start_on` to
 `due_on` (which must be after it). A goal must be an `outflow`. What a goal
 holds back at a date is what has accrued by then, less what was spent against
-it, never below 0 and never more than the target not yet spent.
+it, never below 0 and never more than the target not yet spent. A cover that draws on a goal
+lowers that by what it drew, shrinking evenly to nothing by `due_on`: `goal` on
+`GET /plan-items` says how much was `drawn` and how much it is still `short`.
 
 ```json
 {

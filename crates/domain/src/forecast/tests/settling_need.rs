@@ -7,6 +7,7 @@ use jiff::civil::{Date, date};
 use proptest::prelude::{Just, Strategy, any, prop_assert, prop_oneof};
 use proptest::{collection, proptest};
 
+use super::bills_paid::taken_this_month;
 use super::{
     budget, every, fixed_fund, household, monthly, one_off, paid_on, run_as_given, spent, stored,
     usd, usd_totals,
@@ -285,6 +286,34 @@ fn covered(from: &ItemInput, to: &ItemInput, minor: i64) -> CoverInput {
 /// need to 900. The note says those 300 may have been the course's.
 #[test]
 fn a_settled_bill_that_lent_takes_no_more_than_it_had_left() {
+    let input = a_course_that_lent();
+    assert_eq!(need(&unsettled(&input)), 600);
+    assert_eq!(need(&input), 600);
+    let notes = run_as_given(&input).settled_budgets;
+    assert_eq!(notes.len(), 1, "one budget");
+    assert_eq!(notes[0].amount, usd(300));
+}
+
+/// A report reads today's month from the bills and budgets alone, and the settled course takes
+/// there what it takes in the forecast and the buckets: 600 of the 900, not all of it.
+#[test]
+fn a_report_takes_of_a_settled_bill_that_lent_what_the_forecast_does() {
+    let input = a_course_that_lent();
+    let report = ForecastInput::to_match_bills(
+        input.as_of,
+        input.items.clone(),
+        input.category_spent.clone(),
+        input.spent_transactions.clone(),
+        input.earliest_transaction,
+        input.covers.clone(),
+    );
+    let taken = taken_this_month(&input);
+    assert_eq!(taken.len(), 1, "one category");
+    assert_eq!(taken[0].amount, usd(600));
+    assert_eq!(taken_this_month(&report), taken);
+}
+
+fn a_course_that_lent() -> ForecastInput {
     let home = CategoryId::new();
     let mut course = one_off("Course", usd(1_000), date(2026, 11, 5), home);
     course.tier = Some(PlanTier::Flexible);
@@ -294,19 +323,14 @@ fn a_settled_bill_that_lent_takes_no_more_than_it_had_left() {
     let mut upkeep = budget(monthly("Upkeep", usd(500), date(2026, 11, 20), home));
     upkeep.tier = Some(PlanTier::Flexible);
     let cover = covered(&course, &upkeep, 400);
-    let input = ForecastInput {
+    ForecastInput {
         items: vec![course, upkeep],
         category_spent: vec![spent(home, 900)],
         horizon_months: 1,
         emergency_funds: fixed_fund(usd(0)),
         covers: vec![cover],
         ..household()
-    };
-    assert_eq!(need(&unsettled(&input)), 600);
-    assert_eq!(need(&input), 600);
-    let notes = run_as_given(&input).settled_budgets;
-    assert_eq!(notes.len(), 1, "one budget");
-    assert_eq!(notes[0].amount, usd(300));
+    }
 }
 
 /// The second committed seed, by hand. Lessons of 1,000 on 10, 17 and 24 November, a one-off of
