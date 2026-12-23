@@ -830,8 +830,8 @@ provider goes. If the account was used then, transactions may be missing for goo
 happens after a long broken bank link or a long time without a sync, and an idle account can
 be named too. The sync that finds a stretch is `partial` and its `detail` says so. Tell the
 member: only the bank's statement still shows those days, and a linked account takes no
-transaction entered by hand. An account's history begins at the first day of the first
-88-day answer that lists it: older days were never promised and are not listed.
+transaction entered by hand. An account's history begins at the first day of the
+window of the first answer that lists it: older days were never promised and are not listed.
 
 - `GET /api/v1/connections` returns `{"items": [...]}`, the connections the
   token may see: each one's

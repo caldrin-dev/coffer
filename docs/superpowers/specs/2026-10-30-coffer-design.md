@@ -253,19 +253,25 @@ coffer uses:
   pending→posted changes are caught. A sync is one request, whatever its window. So about
   once a day, whatever a bank left out while nobody could reach it is asked for again. No
   error text decides anything; errors are only shown.
-- **History begins:** an account's history begins at the first day of the first whole
-  answer that lists it. Older days were never promised, so no note names them.
 - **Last heard:** for each account coffer keeps the latest day its bank is known to have
-  spoken of: the later of the balance's date and the newest listed transaction's day, never
-  after the household's today and never going back.
+  spoken of: the newest day that a balance or a transaction of an applied answer is dated,
+  starting from the first day of the window of the first answer that lists the account, and
+  never going back. A date a day ahead when coffer first got it (a bank ahead of the
+  household's zone) counts as that earlier day once its own has come; one further ahead never
+  counts. An answer that coffer refuses says nothing, though the first one starts the history:
+  nothing before its window is owed, so no note names older days, and everything after is.
 - **Missing days:** when a whole-window answer moves that day forward, and the day kept
-  before lies before the window, the days from that one (heard only in part) to the one
-  before the window may be missing: "The bank sent nothing for <from> to <to>. If this
-  account was used then, transactions may be missing." That is true of a broken bank link
-  and of a server that was off, and harmless for an idle account. They are named once, in
-  the run, which is then partial, and stay on the provider account and the Connections
-  page. Each stretch is kept apart; one that goes on where the last ended makes it longer.
-  A shorter window can't tell, so it leaves them to the next whole one.
+  before lies before the window, the days from that one (heard only in part) to the new one,
+  or to the one before the window if that is earlier, may be missing: "The bank sent nothing
+  for <from> to <to>. If this account was used then, transactions may be missing." That is
+  true of a broken bank link and of a server that was off, and harmless for an idle account.
+  They are named once, in the run, which is then partial, and stay on the provider account
+  and the Connections page. Each stretch is kept apart; one that goes on where the last ended
+  makes it longer. A shorter window that begins after the day kept can't tell, so it leaves
+  both to the next whole one. The range is what the bank was silent about: a purchase it
+  delivers late with an older date is not named. A date to come that coffer first gets once
+  it has come can't be told from any other, and after a change of zone an edge can be read
+  as the day beside it.
 - **Upsert via the matching pipeline above.** Imported fields (amounts,
   dates, pending, raw description) update; user fields (payee if
   user-edited, splits, notes, review status, assignee, transfer link) are
@@ -276,9 +282,11 @@ coffer uses:
   removed from its transaction; a transaction left with no source records
   and no user state is deleted, one with user state is kept and flagged for
   review. SimpleFin never says a pending record was withdrawn, so leaving one out counts
-  only if the bank has spoken since the day it was last listed: the account's last heard day
-  is later, or the answer lists a transaction coffer did not know, dated on or after that
-  day (one that can't be stored is new every time, so it says nothing). A record last listed
+  only if the answer shows that the bank has spoken since the day it was last listed: its
+  balance is of a later day, or it lists a transaction dated on or after that day that coffer
+  first got after the pending one was last listed, in this answer or a shorter one before
+  (one that can't be stored is new every time, so it says nothing). The days compared are all
+  read in the zone of that moment, so a change of zone removes none. A record last listed
   today goes when an answer leaves it out. A record that posts it always takes its place. A
   shorter window says nothing about pending records dated before it; a whole one judges
   every open one, so one dated more than 88 days ago, which SimpleFin no longer lists, goes
