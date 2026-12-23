@@ -143,13 +143,13 @@ pub(super) const ROWS: &[Row] = &[
         call: |mut call| {
             Box::pin(async move {
                 let path = call.arguments.take(&Path)?;
-                let patch = call.arguments.body()?;
+                let changes = call.arguments.body()?;
                 reply(
                     household::set_thresholds(
                         State(call.state),
                         call.actor,
                         TypedPath(path),
-                        TypedJson(patch),
+                        TypedJson(changes),
                     )
                     .await,
                 )

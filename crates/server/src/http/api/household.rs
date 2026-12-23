@@ -217,12 +217,12 @@ pub(super) async fn set_thresholds(
     State(state): State<AppState>,
     ApiActor(actor): ApiActor,
     TypedPath(path): TypedPath<ThresholdsPath>,
-    TypedJson(patch): TypedJson<ThresholdsPatch>,
+    TypedJson(changes): TypedJson<ThresholdsPatch>,
 ) -> Result<Json<ThresholdsInForce>, Problem> {
     Ok(Json(
         state
             .ledger
-            .set_thresholds(&actor, path.currency, patch)
+            .set_thresholds(&actor, path.currency, changes)
             .await?,
     ))
 }
