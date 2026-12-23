@@ -215,6 +215,31 @@ async fn the_audit_entry_of_a_write_at_the_edge_gives_the_reported_day() {
     assert_eq!(reported_on(believed), None);
 }
 
+/// A balance entered over an imported one overwrote it. Taking it back leaves the day
+/// without one, and the next report of that day fills it again.
+#[tokio::test]
+async fn a_day_taken_back_is_filled_by_the_next_report_of_it() {
+    let world = world().await;
+    let target = world.bound_feed().await;
+    world.report(0, "20.00", "USD").await;
+    world.manual(target, world.today(), 99).await;
+
+    world
+        .server
+        .app_state()
+        .ledger
+        .remove_manual_balance(&world.alice, target, world.today())
+        .await
+        .unwrap();
+    assert_eq!(world.history(target).await, [world.sync_row(1, 1000)]);
+
+    world.report(0, "20.00", "USD").await;
+    assert_eq!(
+        world.history(target).await,
+        [world.sync_row(0, 2000), world.sync_row(1, 1000)]
+    );
+}
+
 // What the account already holds is a quiet no-op.
 
 /// A dormant account: its balance was reported in time, nothing has changed since,

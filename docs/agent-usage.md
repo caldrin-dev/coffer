@@ -63,7 +63,7 @@ A `write` or `admin` token names what it may change: one or more areas, or
 | `review` | Review transactions | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee and notes), `POST /api/v1/transactions/batch` |
 | `categories` | Change categories | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}`, `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` |
 | `plan` | Change the plan | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}`, `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}`. Not deleting a planned item. |
-| `balances` | Record balances | `PUT /api/v1/accounts/{account_id}/balances/{on}` |
+| `balances` | Record balances | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` |
 | `sync` | Ask for a sync | `POST /api/v1/connections/{connection_id}/sync` |
 
 `everything` covers those and every other change the token's scope allows:
@@ -75,7 +75,7 @@ area above names needs `everything`**, even from a token holding all five areas.
 Over MCP, `review` shows `review_transactions`, `categories` shows `create_category`,
 `update_category`, `create_category_group` and `update_category_group`, `plan` shows
 `create_plan_item`, `update_plan_item`, `settle_plan_item` and `unsettle_plan_item`,
-`balances` shows `set_account_balance`, and `sync` shows `request_sync`
+`balances` shows `set_account_balance` and `remove_account_balance`, and `sync` shows `request_sync`
 (see [Connecting over MCP](#connecting-over-mcp)).
 
 An area never widens what a token may do: its scope, its member's role and its
@@ -304,7 +304,14 @@ money owed or going out.
 - `PUT /api/v1/accounts/{account_id}/balances/{on}` (`write`) records
   `{"minor_units": n}` as that day's balance. A day holds one balance: the
   last write wins, so a linked account's next sync replaces a manual value
-  for the same day.
+  for the same day. A day after the household's today is a 422 `invalid`, as it is
+  for a new account's `opening_balance`.
+- `DELETE /api/v1/accounts/{account_id}/balances/{on}` (`write`) takes back a
+  balance entered by hand, one stored for a day to come included, and answers 204.
+  The balance before it carries on, in net worth too. An imported balance is a 409
+  `conflict`, and a day with none a 404. **An imported balance the entry had replaced
+  is not restored:** it was overwritten, so the day has none until a sync reports that
+  day again. The audit log keeps the amount (`balance.set`, then `balance.remove`).
 
 ### Categories
 
@@ -760,7 +767,7 @@ amount the account already holds changes nothing. Anything else is refused, the
 account's transactions still come in, and the provider account's `old_balance_note`
 says so until a newer balance arrives, from a sync or set with `PUT`. It isn't an
 `error`, and it raises nothing in the forecast, where `balance_stale` is the only
-sign of an old balance. A balance you set with `PUT` may be dated any day.
+sign of an old balance. A balance you set with `PUT` may be dated any day up to today.
 
 - `GET /api/v1/connections` returns `{"items": [...]}`, the connections the
   token may see: each one's
@@ -915,7 +922,7 @@ blockers applies word for word.
 | `create_category_group`, `update_category_group` | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
 | `create_plan_item`, `update_plan_item` | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `settle_plan_item`, `unsettle_plan_item` | `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
-| `set_account_balance` | `PUT /api/v1/accounts/{account_id}/balances/{on}` | `write` on the account, and the `balances` area |
+| `set_account_balance`, `remove_account_balance` | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` | `write` on the account, and the `balances` area |
 | `request_sync` | `POST /api/v1/connections/{connection_id}/sync` | `write`, `all` at `write` for a token with grants, and the `sync` area |
 | `list_connections` | `GET /api/v1/connections` | `read` |
 | `list_sync_runs` | `GET /api/v1/connections/{connection_id}/sync-runs` | `read`, and `all` at `transactions` for a token with grants |
@@ -925,8 +932,8 @@ blockers applies word for word.
 it. `request_sync` only requests a sync, refused with `sync_in_progress` while one is queued or
 running and with `sync_rate_limited` within the provider's minimum interval or past its daily
 budget, then with `retry_after`, the seconds to wait. `list_connections` shows no credential.
-Never record a balance for a day after today: the latest day is the account's latest balance,
-and none can be removed.
+A balance for a day after today is refused. `remove_account_balance` takes back one entered by
+hand, never an imported one, and answers `{}`; an imported one it had replaced doesn't come back.
 
 A change to a planned item's amount, category, direction, spending or tier takes effect from
 `effective_from`, this month or next. `schedule` has no `effective_from` and applies at once.
@@ -955,7 +962,8 @@ called anyway.
 `list_transactions` takes the `rule` filter, and a transaction says which rule filled it in
 `categorized_by` and `assigned_by`, as on the API. No tool moves money, manages tokens,
 members, connections or secrets, merges, or deletes an account, transaction, planned item or
-category (`unsettle_plan_item` and `update_plan_item` can remove paid and skipped marks), and
+category (`unsettle_plan_item` and `update_plan_item` can remove paid and skipped marks, and
+`remove_account_balance` a balance entered by hand), and
 none creates, changes, runs or deletes a rule: a rule fills every empty transaction it matches, so
 an injected instruction could reach far through one. Everything else is the API's alone.
 

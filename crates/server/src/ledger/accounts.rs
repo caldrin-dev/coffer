@@ -1,4 +1,4 @@
-//! Accounts and their daily balance snapshots.
+//! Accounts: creating, changing and reading them, each with its latest balance.
 
 use coffer_domain::accounts::belonging::{
     Belonging, BelongingAsked, BeneficiaryChange, resolve_belonging,
@@ -11,17 +11,14 @@ use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::AccountId;
 use coffer_domain::money::{Currency, Money};
-use coffer_domain::policy::{
-    AccountLevel, Action, WriteArea, authorize, authorize_account, authorize_account_change,
-};
-use coffer_store::{
-    AccountChanges, AccountRecord, BalanceSnapshot, NewAccount, PageRequest, StoreTx,
-};
+use coffer_domain::policy::{AccountLevel, Action, authorize, authorize_account};
+use coffer_store::{AccountChanges, AccountRecord, BalanceSnapshot, NewAccount, StoreTx};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use super::balances::record_by_hand;
 use super::{Ledger, LedgerError, audit, complete_created};
 use crate::http::idempotency::IdempotencySlot;
 
@@ -48,7 +45,7 @@ pub struct BalanceView {
 }
 
 impl BalanceView {
-    fn new(snapshot: &BalanceSnapshot, currency: Currency) -> Self {
+    pub(super) fn new(snapshot: &BalanceSnapshot, currency: Currency) -> Self {
         Self {
             on: snapshot.on,
             balance: Money {
@@ -350,8 +347,9 @@ impl Ledger {
     /// [`LedgerError::Denied`] without [`Action::WriteHousehold`], or
     /// without write access to every account (a new account is visible to
     /// a restricted token only through its `all` grant);
-    /// [`LedgerError::Invalid`] for an invalid name or beneficiary, or for what
-    /// [`resolve_belonging`] refuses; storage failures.
+    /// [`LedgerError::Invalid`] for an invalid name or beneficiary, for an opening balance
+    /// after the household's today, or for what [`resolve_belonging`] refuses; storage
+    /// failures.
     pub async fn create_account(
         &self,
         actor: &Actor,
@@ -364,7 +362,8 @@ impl Ledger {
         let valid = ValidNewAccount::parse(input)?;
         let now = self.clock.now();
         let mut tx = self.store.begin().await?;
-        let (record, opening) = Self::insert_account(&mut tx, now, actor, valid).await?;
+        let today = self.time.today_seen_by(&mut tx).await?;
+        let (record, opening) = Self::insert_account(&mut tx, now, today, actor, valid).await?;
         let view = AccountView::new(&record, opening.as_ref(), false);
         complete_created(&mut tx, slot, &view).await?;
         tx.commit().await?;
@@ -374,14 +373,15 @@ impl Ledger {
     /// Creates a manual account inside `tx`, with its opening balance if
     /// given, and audits it as `account.create`: the one path every
     /// account is created by. The caller has authorized
-    /// [`Action::WriteHousehold`].
+    /// [`Action::WriteHousehold`]. `today` is the household's day as `tx` sees it.
     ///
     /// # Errors
     ///
-    /// Storage failures.
+    /// [`LedgerError::Invalid`] for an opening balance after `today`; storage failures.
     pub(crate) async fn insert_account(
         tx: &mut StoreTx,
         now: Timestamp,
+        today: Date,
         actor: &Actor,
         valid: ValidNewAccount,
     ) -> Result<(AccountRecord, Option<BalanceSnapshot>), LedgerError> {
@@ -424,15 +424,9 @@ impl Ledger {
             changes = changes.set("beneficiary", beneficiary.as_str());
         }
         let opening = match input.opening_balance {
-            Some(opening) => {
-                let snapshot = BalanceSnapshot {
-                    account: record.id,
-                    on: opening.on,
-                    balance_minor: opening.minor_units,
-                    source: BalanceSource::Manual,
-                    recorded_at: now,
-                };
-                tx.upsert_balance(snapshot.clone()).await?;
+            Some(OpeningBalance { on, minor_units }) => {
+                let (snapshot, _) =
+                    record_by_hand(tx, now, today, record.id, on, minor_units).await?;
                 changes = changes
                     .set("opening_balance_on", snapshot.on)
                     .set("opening_balance_minor", snapshot.balance_minor);
@@ -587,88 +581,5 @@ impl Ledger {
             views.push(AccountView::new(record, latest.as_ref(), linked));
         }
         Ok(views)
-    }
-
-    /// Records a manual balance for `on`, replacing that day's snapshot
-    /// whatever its source. Linked accounts accept one too; their next sync
-    /// replaces the same day's snapshot in turn (the last write wins).
-    ///
-    /// # Errors
-    ///
-    /// [`LedgerError::NotFound`] for an unknown or hidden account;
-    /// [`LedgerError::Denied`] without write access to it; storage failures.
-    pub async fn set_manual_balance(
-        &self,
-        actor: &Actor,
-        id: AccountId,
-        on: Date,
-        minor_units: i64,
-    ) -> Result<BalanceView, LedgerError> {
-        let access = self.access.resolve(actor).await?;
-        authorize_account_change(actor, &access, id, WriteArea::Balances)?;
-        let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
-        let account = tx.get_account(id).await?;
-        let snapshot = BalanceSnapshot {
-            account: id,
-            on,
-            balance_minor: minor_units,
-            source: BalanceSource::Manual,
-            recorded_at: now,
-        };
-        // A balance that becomes the latest one answers a provider's old report; an
-        // older one leaves the note true.
-        if tx
-            .latest_balance(id)
-            .await?
-            .is_none_or(|latest| on >= latest.on)
-        {
-            tx.clear_old_balance_refused(id).await?;
-        }
-        let previous = tx.upsert_balance(snapshot.clone()).await?;
-        let changes = AuditChanges::new()
-            .set("on", on)
-            .change(
-                "balance_minor",
-                previous.as_ref().map(|p| p.balance_minor),
-                minor_units,
-            )
-            .change(
-                "source",
-                previous.as_ref().map(|p| p.source.as_str()),
-                BalanceSource::Manual.as_str(),
-            );
-        audit(&mut tx, now, actor, "balance.set", "account", id, changes).await?;
-        tx.commit().await?;
-        Ok(BalanceView::new(&snapshot, account.currency))
-    }
-
-    /// One page of an account's balances, newest day first; `from` is
-    /// inclusive and `to` exclusive.
-    ///
-    /// # Errors
-    ///
-    /// [`LedgerError::NotFound`] for an unknown or hidden account;
-    /// [`LedgerError::Store`] with an invalid cursor; storage failures.
-    pub async fn list_balances(
-        &self,
-        actor: &Actor,
-        id: AccountId,
-        from: Option<Date>,
-        to: Option<Date>,
-        page: &PageRequest,
-    ) -> Result<BalancePage, LedgerError> {
-        let access = self.access.resolve(actor).await?;
-        authorize_account(actor, &access, id, AccountLevel::Balances)?;
-        let account = self.store.get_account(id).await?;
-        let page = self.store.list_balances(id, from, to, page).await?;
-        Ok(BalancePage {
-            items: page
-                .items
-                .iter()
-                .map(|snapshot| BalanceView::new(snapshot, account.currency))
-                .collect(),
-            next: page.next,
-        })
     }
 }
