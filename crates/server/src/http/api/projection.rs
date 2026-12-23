@@ -43,11 +43,11 @@ pub struct ProjectionQuery {
                    date: the line may read low for it, never high. A bill paid, matched up to 7 \
                    days early or settled (`settlePlanItem`) needs nothing. Income due today isn't \
                    added, since a balance may already show it, nor is income expected in an \
-                   account that doesn't count as cash. So `projected` is the cash nothing has \
-                   claimed: negative when it falls short.\n\n\
-                   Income isn't matched to what arrived. Paid before its date, it is in the \
-                   balance and still added on its date, so the line reads too high by its amount \
-                   from then on. The caution `income_due_soon` names each planned income due \
+                   account that doesn't count as cash, or in a currency held only on a card. So \
+                   `projected` is the cash nothing has claimed: negative when it falls short.\n\n\
+                   Income isn't matched to what arrived. Paid before its date and already in the \
+                   balance, it is still added on its date, so the line reads too high by its \
+                   amount from then on. The caution `income_due_soon` names each planned income due \
                    within 7 days after today: check whether it has already arrived.\n\n\
                    `low_point` is the earliest day of the lowest `projected`. Its `causes` are \
                    what took the line down to it since its last peak, largest first and at most \

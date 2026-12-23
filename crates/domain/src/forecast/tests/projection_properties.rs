@@ -2,6 +2,7 @@
 //! are read beside it, and find its own low point and what caused it.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -12,6 +13,7 @@ use proptest::test_runner::TestRunner;
 
 use super::properties::{MAX_AMOUNT, input};
 use super::{inflow, one_off, usd};
+use crate::accounts::{BelongsTo, LiquidityClass};
 use crate::forecast::reduction::{ItemAdjustment, is_stored_budget, reduce};
 use crate::forecast::settled::is_settled;
 use crate::forecast::{
@@ -47,6 +49,17 @@ fn days(projection: &CashProjection, currency: Currency) -> &[ProjectedDay] {
         .iter()
         .find(|row| row.currency == currency)
         .map_or(&[], |row| &row.days)
+}
+
+/// Whether income in `currency` has an account to land in.
+fn has_cash_account(input: &ForecastInput, currency: Currency) -> bool {
+    input.accounts.iter().any(|account| {
+        account.currency == currency
+            && account.liquidity == LiquidityClass::Cash
+            && account.belongs_to == BelongsTo::Household
+            && account.include_in_forecast
+            && !account.closed
+    })
 }
 
 /// The day after `month`'s last.
@@ -244,13 +257,20 @@ proptest! {
     /// On any day. Goals too: the forecast's month end leaves them out, so what the line set aside
     /// by then goes back in. The last month stops on `through` for both up to the 28th, and the
     /// line then also holds the budgets dated after it; from the 29th the forecast may look a day
-    /// further, so only whole months compare.
+    /// further, so only whole months compare. The forecast counts income in a currency held only
+    /// on a card and the line doesn't, so all of it so far goes back in.
     #[test]
     fn month_ends_match_the_forecasts_projected_cash(input in input()) {
         let forecast = forecast(&input);
         let projection = compute_cash_projection(&input).unwrap();
         let through = projection.through;
+        let mut nowhere_to_land: BTreeMap<Currency, i128> = BTreeMap::new();
         for month in &forecast.months {
+            for line in &month.lines {
+                if !has_cash_account(&input, line.currency) {
+                    *nowhere_to_land.entry(line.currency).or_default() += wide(line.inflows);
+                }
+            }
             let last = end_of(month.month).yesterday().unwrap();
             if last > through && input.as_of.day() > 28 {
                 continue;
@@ -268,8 +288,12 @@ proptest! {
                 } else {
                     0
                 };
+                let left_out = nowhere_to_land.get(&line.currency).copied().unwrap_or_default();
+                if left_out != 0 {
+                    prop_assert!(days.iter().all(|day| day.inflows.minor_units == 0));
+                }
                 prop_assert_eq!(
-                    wide(end.projected) + set_aside + later,
+                    wide(end.projected) + set_aside + later + left_out,
                     wide(line.projected_cash)
                 );
             }

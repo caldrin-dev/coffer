@@ -1070,6 +1070,8 @@ low point         = the earliest day of the lowest projected cash
 - **Planned income always counts**, whatever `include_income` says, from tomorrow on: a balance may
   already show today's. Income expected in an account that doesn't count as cash is left out, with
   the caution `item_hint_not_counted`.
+  So is income in a currency held only on a card, with no caution: it has no account to land in,
+  and that currency's line can only go down. The forecast with `include_income` still counts it.
 - **Income that arrived early counts twice.** Bills are matched to what paid them; income isn't. A
   salary dated Monday and paid the Friday before is in the balance and still added on Monday, so
   the line is too high by it from then on. The caution `income_due_soon` names each planned income

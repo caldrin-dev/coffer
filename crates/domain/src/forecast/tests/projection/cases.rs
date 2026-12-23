@@ -305,6 +305,35 @@ fn a_currency_with_no_open_counted_account_has_no_line() {
     assert_eq!(answer.blockers, [], "an open account in euros counts");
 }
 
+/// An open card has a line, for what will be charged to it, but nobody is paid on a card: the
+/// salary has nowhere to land, and three rents take the line down.
+#[test]
+fn income_in_a_currency_held_only_on_a_card_is_left_out() {
+    let card = AccountInput {
+        liquidity: LiquidityClass::ShortTermLiability,
+        ..held("Karte", eur(0), JAN_15)
+    };
+    let closed_account = AccountInput {
+        closed: true,
+        ..held("Konto", eur(0), JAN_15)
+    };
+    for (case, accounts) in [
+        ("a card", vec![card.clone()]),
+        ("a card and a closed account", vec![card, closed_account]),
+    ] {
+        let answer = project(&earning_euros(accounts));
+        assert_eq!(answer.blockers, [], "{case}");
+        let euros = row(&answer, "EUR");
+        assert!(
+            euros.days.iter().all(|day| day.inflows == eur(0)),
+            "{case}: no income"
+        );
+        let low = euros.low_point.as_ref().unwrap();
+        assert_eq!(low.on, date(2027, 3, 28), "{case}");
+        assert_eq!(low.projected, eur(-300_000), "{case}");
+    }
+}
+
 #[test]
 fn two_currencies_each_have_their_line() {
     let rent = monthly("Rent", usd(200_000), date(2027, 1, 20), CategoryId::new());

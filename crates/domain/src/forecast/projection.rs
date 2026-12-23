@@ -35,6 +35,7 @@ use super::{
     Caution, CurrencyTotals, ForecastError, ForecastInput, ForecastStatus, ItemInput,
     compute_forecast, money,
 };
+use crate::accounts::LiquidityClass;
 use crate::ids::AccountId;
 use crate::money::Currency;
 use crate::plan::{PlanDirection, PlanSchedule, goal_need};
@@ -64,6 +65,9 @@ struct Days {
     soon_until: Date,
     /// The accounts that count as cash: income expected anywhere else may never reach them.
     counted: BTreeSet<AccountId>,
+    /// The currencies with an open cash account that counts: income in another, one held only on a
+    /// card, has nowhere to land.
+    income_lands_in: BTreeSet<Currency>,
 }
 
 /// One day's movements in one currency, in minor units.
@@ -111,13 +115,23 @@ pub fn compute_cash_projection(input: &ForecastInput) -> Result<CashProjection, 
         include_income: true,
         ..input.clone()
     })?;
-    let counted = forecast
+    let counted: BTreeSet<AccountId> = forecast
         .accounts
         .iter()
         .filter(|line| line.counted)
         .map(|line| line.account)
         .collect();
-    let days = days(input.as_of, counted)?;
+    let income_lands_in = input
+        .accounts
+        .iter()
+        .filter(|account| {
+            !account.closed
+                && account.liquidity == LiquidityClass::Cash
+                && counted.contains(&account.id)
+        })
+        .map(|account| account.currency)
+        .collect();
+    let days = days(input.as_of, counted, income_lands_in)?;
     let lines = lines(input, &forecast.totals, &days)?;
 
     let in_use = forecast.totals.iter().map(|totals| totals.currency);
@@ -162,7 +176,11 @@ pub fn compute_cash_projection(input: &ForecastInput) -> Result<CashProjection, 
 }
 
 /// The window from `as_of`.
-fn days(as_of: Date, counted: BTreeSet<AccountId>) -> Result<Days, ForecastError> {
+fn days(
+    as_of: Date,
+    counted: BTreeSet<AccountId>,
+    income_lands_in: BTreeSet<Currency>,
+) -> Result<Days, ForecastError> {
     let end_exclusive = months_on(as_of, PROJECTION_MONTHS)?;
     let through = end_exclusive
         .yesterday()
@@ -179,6 +197,7 @@ fn days(as_of: Date, counted: BTreeSet<AccountId>) -> Result<Days, ForecastError
             .checked_add(Span::new().days(INCOME_SOON_DAYS + 1))
             .map_err(|_| ForecastError::OutOfRange)?,
         counted,
+        income_lands_in,
     })
 }
 
@@ -307,7 +326,8 @@ fn add_outflow<'a>(
     Ok(())
 }
 
-/// Adds planned income on its days, but for one expected in an account that doesn't count.
+/// Adds planned income on its days, but for one expected in an account that doesn't count or in a
+/// currency with no cash account to land in.
 fn add_income(
     item: &ItemInput,
     adjustment: &ItemAdjustment,
@@ -317,7 +337,7 @@ fn add_income(
     let uncounted = item
         .account_hint
         .is_some_and(|hint| !days.counted.contains(&hint));
-    if uncounted {
+    if uncounted || !days.income_lands_in.contains(&item.amount.currency) {
         return Ok(());
     }
     for on in still_needed(item, adjustment, days.as_of, days.end_exclusive)?.dates {
