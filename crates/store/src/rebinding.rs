@@ -13,6 +13,52 @@ use crate::transactions::{attach_children, columns, transaction_from_row};
 use crate::unbinding::AT_ONCE;
 use crate::{StoreError, StoreTx, TransactionRecord};
 
+const AWAITED_BY_OTHERS: &str = "SELECT DISTINCT left_transaction_id FROM transaction_sources \
+    WHERE left_transaction_id IS NOT NULL AND provider_account_ref <> ?";
+
+/// The records that left a transaction are read first, through their partial index: they are
+/// few, and neither every record nor the account's transactions are. `CROSS JOIN` keeps that
+/// order.
+const WAITING_FOR_OTHERS: &str = "SELECT DISTINCT t.id AS id FROM transaction_sources s \
+    CROSS JOIN transactions t ON t.id = s.left_transaction_id \
+    JOIN connections c ON c.id = s.connection_id \
+    JOIN provider_accounts other ON other.id = s.provider_account_ref \
+    JOIN provider_accounts own ON own.id = ? \
+    WHERE s.left_transaction_id IS NOT NULL AND other.id <> own.id \
+    AND t.account_id = ? AND c.status <> 'removed' \
+    AND NOT (other.connection_id = own.connection_id \
+        AND other.last_seen_at < COALESCE( \
+            (SELECT max(run.started_at) FROM sync_runs run \
+             WHERE run.connection_id = own.connection_id \
+             AND run.started_at <= own.first_seen_at), own.first_seen_at)) \
+    AND NOT EXISTS (SELECT 1 FROM transaction_sources there WHERE there.transaction_id = t.id)";
+
+#[cfg(any(test, feature = "testkit"))]
+impl crate::Store {
+    /// How `SQLite` runs what every sync with a new record asks about the transactions that
+    /// wait for a record, step by step.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn explain_waiting_for_tests(&self) -> Result<Vec<String>, StoreError> {
+        let mut steps = Vec::new();
+        for query in [AWAITED_BY_OTHERS, WAITING_FOR_OTHERS] {
+            let explained = format!("EXPLAIN QUERY PLAN {query}");
+            let rows = sqlx::query(sqlx::AssertSqlSafe(explained))
+                .bind("")
+                .bind("")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+            for row in &rows {
+                steps.push(crate::convert::text(row, "detail")?);
+            }
+        }
+        Ok(steps)
+    }
+}
+
 impl StoreTx {
     /// Those of `ids` that exist, each with everything it holds. For a binding, which holds
     /// the write lock for years of them: one at a time, each takes five statements.
@@ -235,14 +281,11 @@ impl StoreTx {
         &mut self,
         provider_account: ProviderAccountId,
     ) -> Result<HashSet<TransactionId>, StoreError> {
-        let rows = sqlx::query(
-            "SELECT DISTINCT left_transaction_id FROM transaction_sources \
-             WHERE left_transaction_id IS NOT NULL AND provider_account_ref <> ?",
-        )
-        .bind(provider_account.to_string())
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
+        let rows = sqlx::query(AWAITED_BY_OTHERS)
+            .bind(provider_account.to_string())
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
         rows.iter()
             .map(|row| parsed(row, "left_transaction_id"))
             .collect()
@@ -262,28 +305,12 @@ impl StoreTx {
         provider_account: ProviderAccountId,
         account: AccountId,
     ) -> Result<HashSet<TransactionId>, StoreError> {
-        // The held records first: they are few, and the account's transactions aren't.
-        let rows = sqlx::query(
-            "SELECT DISTINCT t.id AS id FROM transaction_sources s \
-             CROSS JOIN transactions t ON t.id = s.left_transaction_id \
-             JOIN connections c ON c.id = s.connection_id \
-             JOIN provider_accounts other ON other.id = s.provider_account_ref \
-             JOIN provider_accounts own ON own.id = ? \
-             WHERE s.left_transaction_id IS NOT NULL AND other.id <> own.id \
-             AND t.account_id = ? AND c.status <> 'removed' \
-             AND NOT (other.connection_id = own.connection_id \
-                 AND other.last_seen_at < COALESCE( \
-                     (SELECT max(run.started_at) FROM sync_runs run \
-                      WHERE run.connection_id = own.connection_id \
-                      AND run.started_at <= own.first_seen_at), own.first_seen_at)) \
-             AND NOT EXISTS (SELECT 1 FROM transaction_sources there \
-                 WHERE there.transaction_id = t.id)",
-        )
-        .bind(provider_account.to_string())
-        .bind(account.to_string())
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
+        let rows = sqlx::query(WAITING_FOR_OTHERS)
+            .bind(provider_account.to_string())
+            .bind(account.to_string())
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
         rows.iter().map(|row| parsed(row, "id")).collect()
     }
 

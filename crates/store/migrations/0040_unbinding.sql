@@ -8,8 +8,10 @@ ALTER TABLE transaction_sources
     ADD COLUMN left_transaction_id TEXT REFERENCES transactions (id) ON DELETE SET NULL
         CHECK (left_transaction_id IS NULL OR transaction_id IS NULL);
 
+-- Partial, so that it holds the few records that left a transaction and nothing else: every
+-- sync with a new record reads those, and reads this rather than every record stored.
 CREATE INDEX transaction_sources_left_transaction_id
-    ON transaction_sources (left_transaction_id);
+    ON transaction_sources (left_transaction_id) WHERE left_transaction_id IS NOT NULL;
 
 -- Whether that transaction showed what this record says when it left, or the record has
 -- changed since: put back, it is what the transaction shows if its provider owns the fields.

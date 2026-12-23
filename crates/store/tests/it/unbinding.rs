@@ -1,4 +1,4 @@
-//! What migration 0040 says of the records stored before it.
+//! What migration 0040 says of the records stored before it, and what its index is for.
 
 use coffer_domain::ids::{
     AccountId, ConnectionId, MemberId, ProviderAccountId, SourceRecordId, TransactionId,
@@ -9,6 +9,29 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::SqliteConnectOptions;
 
 use crate::plan_tiers::migrations_up_to;
+
+/// Every sync with a new record asks which transactions wait for one, under the write lock:
+/// it reads the records that left one, never all of them.
+#[tokio::test]
+async fn what_waits_for_a_record_is_found_without_reading_every_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("coffer.db")).await.unwrap();
+
+    let steps = store.explain_waiting_for_tests().await.unwrap();
+
+    // `s` is what the queries call `transaction_sources` where they name it.
+    let records = |step: &&String| {
+        let mut words = step.split(' ').skip(1);
+        matches!(words.next(), Some("s" | "there" | "transaction_sources"))
+    };
+    let read: Vec<&String> = steps.iter().filter(records).collect();
+    assert!(!read.is_empty(), "no step reads the records: {steps:?}");
+    for step in read {
+        let whole = step.starts_with("SCAN")
+            && !step.ends_with("INDEX transaction_sources_left_transaction_id");
+        assert!(!whole, "every record is read: {steps:?}");
+    }
+}
 
 /// A record's amount was converted in the currency of the account it feeds, whatever the
 /// provider says of its own account since. One that feeds none has only what that says.
