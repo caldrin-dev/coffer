@@ -590,9 +590,7 @@ async fn a_doubtful_purchase_two_budgets_read_is_counted_once() {
         json!({"type": "recurring", "every": 3, "unit": "months", "anchor_on": "2026-10-01"});
     for schedule in [monthly("2026-11-01"), quarterly] {
         let budget = outflow("Food", 30_000, food, &schedule);
-        world
-            .item(&with(budget, "spending", json!("budget")))
-            .await;
+        world.item(&with(budget, "spending", json!("budget"))).await;
     }
     for on in ["2026-10-20", "2026-11-02"] {
         world.spend(checking, on, 2_000, food).await;

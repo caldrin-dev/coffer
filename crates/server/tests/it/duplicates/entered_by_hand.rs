@@ -379,6 +379,40 @@ async fn work_on_both_sides_is_never_dropped_unasked() {
     assert_eq!(merged["notes"], "with Sam");
 }
 
+/// The one that would be deleted holds nothing but that a person typed it: the refusal says
+/// that, not that it has work of its own.
+#[tokio::test]
+async fn deleting_a_bare_entry_is_refused_as_that() {
+    let (world, link, entered, imported) = lunch(false).await;
+    merge(&world, entered, json!({"duplicate": imported})).await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.end_binding(link.provider_account.id).await.unwrap();
+    tx.commit().await.unwrap();
+    let input = NewManualTransactionInput {
+        account: link.account.id,
+        posted_on: date(2026, 10, 2),
+        minor_units: -1_250,
+        description: "Lunch".into(),
+        payee: None,
+        memo: None,
+        notes: None,
+    };
+    let bare = world
+        .ledger
+        .create_manual_transaction(&world.alice, input, None);
+    let bare = bare.await.unwrap().id;
+
+    let (status, problem) = merge(&world, entered, json!({"duplicate": bare})).await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    let says = problem["detail"].as_str().unwrap();
+    assert!(says.contains("was entered by hand too"), "why");
+    assert!(says.contains("discard_duplicate_state"), "what works");
+    let body = json!({"duplicate": bare, "discard_duplicate_state": true});
+    let (status, _) = merge(&world, entered, body).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn un_merging_gives_each_its_own_and_tells_them_apart() {
     let (world, link, entered, imported) = lunch(false).await;

@@ -61,6 +61,9 @@ const MERGE_NOT_IMPORTED: &str =
 pub(crate) const MERGE_INTO_ENTERED: &str = "the transaction entered by hand is the one kept, and the other has work of its own that \
      would be lost: merge into the one entered by hand, with discard_duplicate_state to discard \
      the other's";
+/// The duplicate has nothing of its own but that a person typed it.
+pub(crate) const MERGE_DROPS_ENTRY: &str = "the duplicate was entered by hand too, so merging would \
+     delete what was typed: set discard_duplicate_state to discard it";
 const MERGE_REPORTED_APART: &str =
     "both transactions hold a posted record of the same connection: they are distinct purchases";
 const MERGE_CONFLICT: &str = "the duplicate has notes, splits, a review, an assignee, an edited \
@@ -341,6 +344,8 @@ impl Ledger {
         if duplicate.is_someones() && (turned || !discard_duplicate_state) {
             let conflict = if turned {
                 MERGE_INTO_ENTERED
+            } else if duplicate.user_state().is_empty() {
+                MERGE_DROPS_ENTRY
             } else {
                 MERGE_CONFLICT
             };

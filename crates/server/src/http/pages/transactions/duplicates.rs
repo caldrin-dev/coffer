@@ -18,7 +18,7 @@ use crate::http::pages::layout::csrf_field;
 use crate::http::pages::{PageError, PageForm, PageSession};
 use crate::http::problem::{Problem, ProblemCode};
 use crate::ledger::LedgerError;
-use crate::ledger::duplicates::MERGE_INTO_ENTERED;
+use crate::ledger::duplicates::{MERGE_DROPS_ENTRY, MERGE_INTO_ENTERED};
 use crate::ledger::transactions::TransactionView;
 
 const MERGE_FINE: &str = "Merging moves the other's bank records into the one kept and deletes the \
@@ -34,6 +34,9 @@ const MERGE_HOLDS: &str = "The one to delete holds a category, parts, a review, 
 const MERGE_HOLDS_TURNED: &str = "The one entered by hand is always the one kept, and the other \
     holds a category, parts, a review, notes, an assignee, a payee of its own or a transfer link. \
     To merge anyway, keep the one entered by hand and tick the box to discard what the other holds.";
+/// The same when the one to delete holds nothing but that a person typed it.
+const MERGE_DROPS: &str = "The one to delete was entered by hand too, so what was typed would be \
+    lost. To merge anyway, tick the box to discard it.";
 const CANDIDATES_GONE: &str = "The ones it may duplicate are gone.";
 const UNMERGE_FINE: &str = "Moving a record out makes it a transaction of its own, with nothing \
     filed or reviewed. This one keeps what it holds. Later syncs keep them apart.";
@@ -218,6 +221,12 @@ pub(super) async fn merge(
             Err(PageError(
                 Problem::new(StatusCode::CONFLICT, ProblemCode::MergeConflict, "Conflict")
                     .with_detail(MERGE_HOLDS_TURNED.to_owned()),
+            ))
+        }
+        Err(LedgerError::Conflict(ProblemCode::MergeConflict, MERGE_DROPS_ENTRY)) => {
+            Err(PageError(
+                Problem::new(StatusCode::CONFLICT, ProblemCode::MergeConflict, "Conflict")
+                    .with_detail(MERGE_DROPS.to_owned()),
             ))
         }
         Err(LedgerError::Conflict(ProblemCode::MergeConflict, _)) if !discard => Err(PageError(

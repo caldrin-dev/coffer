@@ -277,12 +277,9 @@ async fn deleting_the_one_entered_by_hand_says_to_keep_it() {
     assert_redirect(&reply, &detail(entered));
 }
 
-/// The page offers to delete one entered by hand again once the bank has taken back the only
-/// record it held, and not while it holds it.
-#[tokio::test]
-async fn one_entered_whose_record_the_bank_withdrew_is_deleted_from_its_page() {
-    let mut world = world().await;
-    let feed = feed(&world).await;
+/// A purchase entered by hand, merged with the pending record `pending-1` of the bank's.
+async fn merged_entry(world: &mut World) -> (Feed, TransactionId) {
+    let feed = feed(world).await;
     let mut tx = world.server.store.begin().await.unwrap();
     tx.end_binding(feed.provider_account.id).await.unwrap();
     tx.commit().await.unwrap();
@@ -305,6 +302,48 @@ async fn one_entered_whose_record_the_bank_withdrew_is_deleted_from_its_page() {
     let form = [("duplicate", imported.as_str())];
     let reply = world.post(&format!("{}/merge", detail(id)), &form).await;
     assert_redirect(&reply, &detail(id));
+    (feed, id)
+}
+
+/// Another typed once the account is no longer linked holds nothing but that: merging it away
+/// is refused in those words.
+#[tokio::test]
+async fn deleting_a_bare_entry_in_a_merge_is_refused_as_that() {
+    let mut world = world().await;
+    let (feed, id) = merged_entry(&mut world).await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.end_binding(feed.provider_account.id).await.unwrap();
+    tx.commit().await.unwrap();
+    let input = NewManualTransactionInput {
+        account: feed.account.id,
+        posted_on: date(2026, 10, 10),
+        minor_units: -1_250,
+        description: "Lunch".into(),
+        payee: None,
+        memo: None,
+        notes: None,
+    };
+    let ledger = &world.server.ledger;
+    let bare = ledger.create_manual_transaction(&world.alice, input, None);
+    let bare = bare.await.unwrap().id.to_string();
+
+    let form = [("duplicate", bare.as_str())];
+    let reply = world.post(&format!("{}/merge", detail(id)), &form).await;
+
+    assert_refused(
+        &reply,
+        StatusCode::CONFLICT,
+        "was entered by hand too",
+        "discard_duplicate_state",
+    );
+}
+
+/// The page offers to delete one entered by hand again once the bank has taken back the only
+/// record it held, and not while it holds it.
+#[tokio::test]
+async fn one_entered_whose_record_the_bank_withdrew_is_deleted_from_its_page() {
+    let mut world = world().await;
+    let (feed, id) = merged_entry(&mut world).await;
     let page = world.page(&detail(id)).await;
     assert!(
         !page.body.contains("Delete this transaction"),
