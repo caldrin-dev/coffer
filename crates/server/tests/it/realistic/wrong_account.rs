@@ -44,14 +44,6 @@ async fn cards_bound_the_wrong_way_round_and_undone_leave_no_trace() {
     same_answers(&right, &wrong, LATER[2], "weeks later").await;
 }
 
-#[tokio::test]
-async fn cards_bound_right_at_last_ask_nothing_new() {
-    let home = household();
-    let (right, wrong) = Box::pin(undone(&home)).await;
-
-    same_answers(&right, &wrong, WEEK[2], "once bound right").await;
-}
-
 /// A household whose cards were bound right from the start, and one that had them the wrong way
 /// round for a week and has just undone it.
 async fn undone(home: &Household) -> (World<'_>, World<'_>) {

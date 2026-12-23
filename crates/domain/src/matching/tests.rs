@@ -402,7 +402,7 @@ fn m6_flags_a_record_beside_its_other_form() {
     );
     let took_hold = Incoming {
         took_hold: true,
-        ..posted("again", 5, held.amount_minor, "HARBOR TABLE")
+        ..posted("again", 11, held.amount_minor, "BISTRO CENTRAL")
     };
     assert_eq!(
         place(&[took_hold.clone(), held.clone()], &[]),
@@ -674,6 +674,7 @@ fn fetch_of(drafts: Vec<Draft>, candidates: &[Candidate]) -> Vec<Incoming> {
                 amount_minor,
                 description_key: key,
                 pending,
+                took_hold: !pending && id % 2 == 1,
                 replaces: naming.and_then(|(by_record, index)| named(by_record, index)),
                 apart: Vec::new(),
                 by_looks,
