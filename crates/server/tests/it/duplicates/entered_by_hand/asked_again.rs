@@ -184,5 +184,9 @@ async fn an_unbind_that_takes_the_other_side_asks_about_the_next() {
     assert_eq!(unbound.await.unwrap().transactions_deleted, 1);
 
     assert_eq!(questions(&world, &wrong, far).await, 1, "the next one");
-    assert_eq!(questions(&world, &wrong, entered).await, 1, "the entered one");
+    assert_eq!(
+        questions(&world, &wrong, entered).await,
+        1,
+        "the entered one"
+    );
 }
