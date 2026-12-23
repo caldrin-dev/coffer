@@ -19,3 +19,4 @@ mod review_count;
 mod rules;
 mod spending;
 mod sync;
+mod token_areas;

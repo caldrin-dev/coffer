@@ -246,6 +246,7 @@ async fn read_token_cannot_change_preferences() {
             via: Via::Agent {
                 token: AgentTokenId::new(),
                 scope: Scope::Read,
+                areas: coffer_domain::policy::TokenAreas::Everything,
             },
         };
         let err = server
@@ -288,6 +289,7 @@ async fn write_token_changes_only_its_own_member() {
         via: Via::Agent {
             token,
             scope: Scope::Write,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
     };
     server

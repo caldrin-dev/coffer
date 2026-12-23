@@ -113,10 +113,11 @@ async fn a_tools_arguments_are_its_operations_parameters() {
 #[tokio::test]
 async fn a_read_token_is_shown_no_tool_that_writes_and_each_tool_says_which_it_is() {
     let household = household().await;
+    let admin = listed_tools(&household.server, &household.admin).await;
     let write = listed_tools(&household.server, &household.write).await;
     let read = listed_tools(&household.server, &household.read).await;
 
-    let writing: BTreeSet<String> = write
+    let writing: BTreeSet<String> = admin
         .iter()
         .filter(|tool| tool["annotations"]["readOnlyHint"] != true)
         .map(|tool| tool["name"].as_str().unwrap().to_owned())
@@ -125,13 +126,19 @@ async fn a_read_token_is_shown_no_tool_that_writes_and_each_tool_says_which_it_i
     assert_eq!(writing, BTreeSet::from(both));
     assert_eq!(
         names(&read),
-        names(&write).difference(&writing).cloned().collect()
+        names(&admin).difference(&writing).cloned().collect()
+    );
+    let hidden_from_write: BTreeSet<String> =
+        names(&admin).difference(&names(&write)).cloned().collect();
+    assert_eq!(
+        hidden_from_write,
+        BTreeSet::from(["set_emergency_fund".to_owned()])
     );
     for tool in &read {
         assert_eq!(tool["annotations"]["destructiveHint"], false);
     }
     for name in &writing {
-        let tool = write.iter().find(|tool| tool["name"] == *name).unwrap();
+        let tool = admin.iter().find(|tool| tool["name"] == *name).unwrap();
         assert_eq!(tool["annotations"]["destructiveHint"], true, "{name}");
     }
 }

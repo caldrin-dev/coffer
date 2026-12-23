@@ -10,7 +10,7 @@ pub mod staging_fixture;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::identity::IdentityError;
-use coffer_domain::policy::{Denied, DenyReason, GrantError};
+use coffer_domain::policy::{AreaError, Denied, DenyReason, GrantError, WriteArea};
 use coffer_store::{StoreError, StoreTx};
 use jiff::Timestamp;
 use webauthn_rs::prelude::WebauthnError;
@@ -81,10 +81,13 @@ pub enum AuthError {
     /// grant.
     #[error(transparent)]
     InvalidGrants(GrantError),
+    /// A token's areas break a rule; the message never echoes them.
+    #[error(transparent)]
+    InvalidAreas(AreaError),
     /// A grant names an account that does not exist.
     #[error("a granted account does not exist")]
     UnknownGrantedAccount,
-    /// A token that is revoked or expired takes no new grants.
+    /// A token that is revoked or expired takes no new grants or areas.
     #[error("this token is revoked or has expired")]
     TokenInactive,
     /// The authenticator's response did not verify: a client error. A
@@ -141,6 +144,17 @@ pub(crate) fn denied_message(denied: Denied) -> String {
                 needed.as_str()
             )
         }
+        DenyReason::Area { needed } => format!(
+            "this token isn't allowed to {}",
+            match needed {
+                Some(WriteArea::Review) => "review transactions",
+                Some(WriteArea::Categories) => "change categories",
+                Some(WriteArea::Plan) => "change the plan",
+                Some(WriteArea::Balances) => "record balances",
+                Some(WriteArea::Sync) => "ask for a sync",
+                None => "do this",
+            }
+        ),
     }
 }
 

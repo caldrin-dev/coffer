@@ -388,6 +388,7 @@ async fn read_token_cannot_merge() {
             Scope::Read,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();

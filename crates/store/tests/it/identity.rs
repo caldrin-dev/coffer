@@ -6,6 +6,7 @@ use coffer_domain::identity::{
     ColorScheme, DisplayName, Role, Scope, ThemeName, TokenName, Username,
 };
 use coffer_domain::ids::{InviteId, MemberId, SessionId};
+use coffer_domain::policy::{TokenAreas, WriteArea};
 use coffer_store::{
     Invite, InviteKind, Member, NewAgentToken, NewInvite, NewMember, NewPasskey, NewSession, Store,
     StoreError,
@@ -387,6 +388,7 @@ async fn add_token(
             member,
             name: TokenName::parse("claude").unwrap(),
             scope: Scope::Write,
+            areas: TokenAreas::only([WriteArea::Plan, WriteArea::Review]),
             token_hash: hash,
             prefix: "cof_abcd".into(),
             created_at: at(0),
@@ -412,6 +414,10 @@ async fn agent_token_roundtrip_and_touch() {
         .unwrap();
     assert_eq!(found.id, id);
     assert_eq!(found.scope, Scope::Write);
+    assert_eq!(
+        found.areas,
+        TokenAreas::only([WriteArea::Review, WriteArea::Plan])
+    );
     assert_eq!(found.name.as_str(), "claude");
     assert_eq!(found.prefix, "cof_abcd");
     assert_eq!(found.last_used_at, Some(at(500)));

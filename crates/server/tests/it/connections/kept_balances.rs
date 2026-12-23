@@ -121,6 +121,7 @@ impl World {
                     target: GrantTarget::Account(visible),
                     level: AccountLevel::Balances,
                 }],
+                coffer_server::testkit::unlimited_areas(Scope::Read),
             )
             .await
             .unwrap();

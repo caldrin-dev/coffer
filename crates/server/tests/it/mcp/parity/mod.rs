@@ -50,6 +50,7 @@ async fn token(server: &TestServer, alice: &Actor, scope: Scope) -> (AgentTokenI
             scope,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(scope),
         )
         .await
         .unwrap();

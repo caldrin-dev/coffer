@@ -148,6 +148,7 @@ impl World {
                 scope,
                 None,
                 Vec::new(),
+                coffer_server::testkit::unlimited_areas(scope),
             )
             .await
             .unwrap();

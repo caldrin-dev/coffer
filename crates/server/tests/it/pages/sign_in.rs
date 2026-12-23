@@ -88,6 +88,7 @@ async fn full_journey() {
                 ("name", "planner"),
                 ("scope", "write"),
                 ("expires_days", "30"),
+                ("area_plan", "yes"),
             ],
         )
         .await;

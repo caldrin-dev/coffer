@@ -11,7 +11,9 @@ use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::AccountId;
 use coffer_domain::money::{Currency, Money};
-use coffer_domain::policy::{AccountLevel, Action, authorize, authorize_account};
+use coffer_domain::policy::{
+    AccountLevel, Action, WriteArea, authorize, authorize_account, authorize_account_change,
+};
 use coffer_store::{
     AccountChanges, AccountRecord, BalanceSnapshot, NewAccount, PageRequest, StoreTx,
 };
@@ -603,7 +605,7 @@ impl Ledger {
         minor_units: i64,
     ) -> Result<BalanceView, LedgerError> {
         let access = self.access.resolve(actor).await?;
-        authorize_account(actor, &access, id, AccountLevel::Write)?;
+        authorize_account_change(actor, &access, id, WriteArea::Balances)?;
         let now = self.clock.now();
         let mut tx = self.store.begin().await?;
         let account = tx.get_account(id).await?;

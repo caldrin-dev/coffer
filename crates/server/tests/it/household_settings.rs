@@ -68,6 +68,7 @@ async fn token(world: &World, owner: &Actor, scope: Scope) -> (AgentTokenId, Sec
             scope,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(scope),
         )
         .await
         .unwrap();
@@ -233,6 +234,7 @@ async fn member_role_cannot_exceed_its_ceiling() {
             Scope::Admin,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Admin),
         )
         .await
         .unwrap_err();
@@ -386,6 +388,7 @@ async fn granted_token(world: &World, scope: Scope) -> SecretToken {
             scope,
             None,
             grants,
+            coffer_server::testkit::unlimited_areas(scope),
         )
         .await
         .unwrap();

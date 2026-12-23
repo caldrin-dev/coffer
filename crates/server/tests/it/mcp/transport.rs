@@ -28,6 +28,7 @@ async fn server_and_token() -> (TestServer, Actor, SecretToken) {
             Scope::Read,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();

@@ -8,7 +8,8 @@ use coffer_domain::audit::{AuditChanges, AuditEntry};
 use coffer_domain::identity::{Actor, Scope, TokenName, Via};
 use coffer_domain::ids::AgentTokenId;
 use coffer_domain::policy::{
-    Action, GrantTarget, TokenGrant, authorize, check_token_scope, validate_grants,
+    Action, GrantTarget, TokenAreas, TokenGrant, authorize, check_token_scope, validate_areas,
+    validate_grants,
 };
 use coffer_domain::time::Clock;
 use coffer_store::{AgentTokenRecord, Member, NewAgentToken, Store, StoreError, StoreTx};
@@ -44,15 +45,19 @@ impl AgentTokens {
     /// Creates a token for the acting member and returns it with its record.
     /// The secret is returned only here; listings carry just its prefix.
     /// Without `grants` the token has uniform access at its scope; with
-    /// them, only the accounts they name, at their levels.
+    /// them, only the accounts they name, at their levels. It changes only
+    /// what `areas` name: at least one for a scope that writes, none for
+    /// `read`.
     ///
     /// # Errors
     ///
     /// [`AuthError::Denied`] unless the actor signed in with a passkey
     /// ([`Action::ManageOwnCredentials`]) and `scope` is within the member's
-    /// role ceiling; [`AuthError::InvalidGrants`] when `grants` break a
-    /// rule of [`validate_grants`]; [`AuthError::UnknownGrantedAccount`]
-    /// when one names an account that does not exist; storage failures.
+    /// role ceiling; [`AuthError::InvalidAreas`] when `areas` break a rule
+    /// of [`validate_areas`]; [`AuthError::InvalidGrants`] when `grants`
+    /// break a rule of [`validate_grants`];
+    /// [`AuthError::UnknownGrantedAccount`] when one names an account that
+    /// does not exist; storage failures.
     pub async fn create(
         &self,
         actor: &Actor,
@@ -60,9 +65,11 @@ impl AgentTokens {
         scope: Scope,
         expires_at: Option<Timestamp>,
         grants: Vec<TokenGrant>,
+        areas: TokenAreas,
     ) -> Result<(AgentTokenRecord, SecretToken), AuthError> {
         authorize(actor, Action::ManageOwnCredentials)?;
         check_token_scope(actor.role, scope)?;
+        validate_areas(scope, areas).map_err(AuthError::InvalidAreas)?;
         if !grants.is_empty() {
             validate_grants(scope, &grants).map_err(AuthError::InvalidGrants)?;
         }
@@ -75,6 +82,7 @@ impl AgentTokens {
                 member: actor.member,
                 name,
                 scope,
+                areas,
                 token_hash: self.key.hash(TokenKind::Agent, secret.expose_secret()),
                 prefix: agent_token_prefix(secret.expose_secret()),
                 created_at: now,
@@ -129,19 +137,7 @@ impl AgentTokens {
         authorize(actor, Action::ManageOwnCredentials)?;
         let now = self.clock.now();
         let mut tx = self.store.begin().await?;
-        let record = match tx.get_agent_token(id).await {
-            Ok(record)
-                if record.member == actor.member
-                    || authorize(actor, Action::ManageMembers).is_ok() =>
-            {
-                record
-            }
-            Ok(_) | Err(StoreError::NotFound) => return Err(AuthError::NotFound),
-            Err(err) => return Err(err.into()),
-        };
-        if record.revoked_at.is_some() || record.expires_at.is_some_and(|at| at <= now) {
-            return Err(AuthError::TokenInactive);
-        }
+        let record = token_to_change(&mut tx, actor, id, now).await?;
         validate_grants(record.scope, &grants).map_err(AuthError::InvalidGrants)?;
         accounts_exist(&mut tx, &grants).await?;
         let before = tx.token_grants(id).await?;
@@ -162,6 +158,51 @@ impl AgentTokens {
                 } else {
                     AuditChanges::new().change("grants", grants_text(&before), after_text)
                 },
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Replaces the areas of a token that writes, by whom and when
+    /// [`Self::replace_grants`] allows. They can't be emptied: a token that
+    /// should change nothing is made with the `read` scope. The same areas
+    /// again record nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::Denied`], [`AuthError::NotFound`] and
+    /// [`AuthError::TokenInactive`] as [`Self::replace_grants`];
+    /// [`AuthError::InvalidAreas`] when `areas` break a rule of
+    /// [`validate_areas`]; storage failures.
+    pub async fn replace_areas(
+        &self,
+        actor: &Actor,
+        id: AgentTokenId,
+        areas: TokenAreas,
+    ) -> Result<(), AuthError> {
+        authorize(actor, Action::ManageOwnCredentials)?;
+        let now = self.clock.now();
+        let mut tx = self.store.begin().await?;
+        let record = token_to_change(&mut tx, actor, id, now).await?;
+        validate_areas(record.scope, areas).map_err(AuthError::InvalidAreas)?;
+        if record.areas == areas {
+            return Ok(());
+        }
+        tx.replace_token_areas(id, areas).await?;
+        tx.append_audit(
+            now,
+            &AuditEntry {
+                actor: actor.into(),
+                action: "token.areas".to_owned(),
+                entity_type: "agent_token".to_owned(),
+                entity_id: id.to_string(),
+                changes: AuditChanges::new().change(
+                    "areas",
+                    record.areas.to_string(),
+                    areas.to_string(),
+                ),
             },
         )
         .await?;
@@ -275,6 +316,7 @@ impl AgentTokens {
             via: Via::Agent {
                 token: token.id,
                 scope: token.scope,
+                areas: token.areas,
             },
         })
     }
@@ -311,6 +353,29 @@ impl AgentTokens {
     }
 }
 
+/// The working token `id`, for `actor` to change: its own, or anyone's when it may
+/// manage members. Another member's is otherwise missing.
+async fn token_to_change(
+    tx: &mut StoreTx,
+    actor: &Actor,
+    id: AgentTokenId,
+    now: Timestamp,
+) -> Result<AgentTokenRecord, AuthError> {
+    let record = match tx.get_agent_token(id).await {
+        Ok(record)
+            if record.member == actor.member || authorize(actor, Action::ManageMembers).is_ok() =>
+        {
+            record
+        }
+        Ok(_) | Err(StoreError::NotFound) => return Err(AuthError::NotFound),
+        Err(err) => return Err(err.into()),
+    };
+    if record.revoked_at.is_some() || record.expires_at.is_some_and(|at| at <= now) {
+        return Err(AuthError::TokenInactive);
+    }
+    Ok(record)
+}
+
 /// Checks that every account `grants` names exists.
 async fn accounts_exist(tx: &mut StoreTx, grants: &[TokenGrant]) -> Result<(), AuthError> {
     for grant in grants {
@@ -328,11 +393,16 @@ async fn accounts_exist(tx: &mut StoreTx, grants: &[TokenGrant]) -> Result<(), A
 /// What a token's audit entries record: who it belongs to and what it may
 /// do, never the secret or its hash.
 fn token_changes(record: &AgentTokenRecord) -> AuditChanges {
-    AuditChanges::new()
+    let changes = AuditChanges::new()
         .set("member", record.member)
         .set("name", record.name.as_str())
         .set("scope", record.scope.as_str())
-        .set("expires_at", record.expires_at)
+        .set("expires_at", record.expires_at);
+    if record.areas == TokenAreas::NONE {
+        changes
+    } else {
+        changes.set("areas", record.areas.to_string())
+    }
 }
 
 /// The canonical text of `grants` for the audit log: `all` first, then by

@@ -92,6 +92,7 @@ async fn connect_needs_manage_connections() {
             Scope::Read,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();

@@ -164,6 +164,7 @@ async fn a_token_with_grants_is_refused_the_same_for_a_real_id_and_a_missing_one
                 target: GrantTarget::Account(checking),
                 level: AccountLevel::Write,
             }],
+            coffer_server::testkit::unlimited_areas(Scope::Write),
         )
         .await
         .unwrap();

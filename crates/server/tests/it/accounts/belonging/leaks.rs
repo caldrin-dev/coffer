@@ -28,6 +28,7 @@ async fn limited(world: &World, target: GrantTarget, level: AccountLevel) -> Sec
             Scope::Read,
             None,
             vec![TokenGrant { target, level }],
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();

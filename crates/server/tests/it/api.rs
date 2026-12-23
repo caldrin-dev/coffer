@@ -57,6 +57,7 @@ async fn token(world: &World, scope: Scope) -> SecretToken {
             scope,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(scope),
         )
         .await
         .unwrap()
@@ -395,6 +396,7 @@ async fn disabled_members_token_is_401() {
             Scope::Read,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();

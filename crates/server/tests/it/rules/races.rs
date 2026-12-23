@@ -22,6 +22,7 @@ async fn agent(world: &World, grants: Vec<TokenGrant>) -> Actor {
             Scope::Write,
             None,
             grants,
+            coffer_server::testkit::unlimited_areas(Scope::Write),
         )
         .await
         .unwrap();
@@ -31,6 +32,7 @@ async fn agent(world: &World, grants: Vec<TokenGrant>) -> Actor {
         via: Via::Agent {
             token: record.id,
             scope: Scope::Write,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
     }
 }

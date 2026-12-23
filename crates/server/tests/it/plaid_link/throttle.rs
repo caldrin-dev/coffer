@@ -132,6 +132,7 @@ impl World {
                 Scope::Read,
                 None,
                 Vec::new(),
+                coffer_server::testkit::unlimited_areas(Scope::Read),
             )
             .await
             .unwrap();
@@ -141,6 +142,7 @@ impl World {
             via: Via::Agent {
                 token: record.id,
                 scope: Scope::Read,
+                areas: coffer_domain::policy::TokenAreas::Everything,
             },
         }
     }
