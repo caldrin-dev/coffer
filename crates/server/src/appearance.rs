@@ -88,7 +88,7 @@ impl Appearance {
             registered(name)?;
         }
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_member(actor.member).await?;
         let mut changes = AuditChanges::new();
         if current.theme != theme {
@@ -140,7 +140,7 @@ impl Appearance {
         authorize(actor, Action::ManageHousehold)?;
         registered(&theme)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.household_theme().await?;
         if current.as_ref() == Some(&theme) {
             return Ok(());

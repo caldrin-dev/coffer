@@ -1,5 +1,5 @@
 use crate::identity::{Actor, Role, Scope, Via};
-use crate::ids::{AccountId, AgentTokenId, MemberId};
+use crate::ids::{AccountId, AgentTokenId, MemberId, SessionId};
 use crate::policy::{
     AccountAccess, AccountLevel, AccountScope, Action, Denied, DenyReason, GrantTarget, TokenAreas,
     TokenGrant, account_access_with_grants, authorize_account,
@@ -15,7 +15,7 @@ fn session(role: Role) -> Actor {
     Actor {
         member: MemberId::new(),
         role,
-        via: Via::Session,
+        via: Via::Session(SessionId::new()),
     }
 }
 

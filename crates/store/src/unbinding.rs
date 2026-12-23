@@ -13,6 +13,7 @@ use sqlx::{QueryBuilder, Sqlite};
 use crate::convert::parsed;
 use crate::members::expect_one;
 use crate::transactions::{attach_children, columns, transaction_from_row};
+use crate::writer::Writer;
 use crate::{ProviderAccountRecord, Store, StoreError, StoreTx, TransactionRecord};
 
 /// How many transactions one statement names: a provider account may have fed years of them,
@@ -47,7 +48,8 @@ impl Store {
     /// Fails if no connection is available.
     pub async fn begin_read(&self) -> Result<StoreTx, StoreError> {
         let tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        Ok(StoreTx { tx })
+        let writer = Writer::System;
+        Ok(StoreTx { tx, writer })
     }
 }
 

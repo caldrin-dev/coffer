@@ -60,7 +60,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   or, past 25,000 rows, asks for a rebuild that runs in short transactions,
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
-  with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
+  with `writer.rs`, who a write transaction is for (`Store::begin_for` checks the actor's session or
+  token again under the write lock), and with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
   (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
   which the domain's one rule for the saving (`future/saving.rs`) reads.
@@ -266,6 +267,11 @@ a throwaway server and seed. What holds it together:
   exception is fetched exchange rates and the daily net worth rows (spec §8.10 N10): public
   reference data and derived values, written in the transaction of whatever changes
   them. What changes them is audited, and a rate an admin enters is (N16).
+- A write an actor asked for opens with `Store::begin_for(actor, now)`, never `Store::begin()`,
+  which is the server's own work, nor `begin_ceremony()`, which is for enrolling, signing in and
+  signing out. `append_audit` refuses an actor the transaction didn't check, and
+  `tests/it/write_openings.rs` lists every other opening with its reason. Ask a provider for
+  something only after `SyncService::asking_now`.
 - Every handler authorizes through `coffer_domain::policy`: `authorize` for
   household actions, `authorize_account` for anything tied to an account,
   `authorize_every_account` for what spans every account (the rule table in

@@ -256,7 +256,7 @@ fn visible(access: &AccountAccess, provider_account: &ProviderAccountRecord) -> 
 fn requester(actor: &Actor) -> (MemberId, Option<AgentTokenId>) {
     let agent = match actor.via {
         Via::Agent { token, .. } => Some(token),
-        Via::Session => None,
+        Via::Session(_) => None,
     };
     (actor.member, agent)
 }
@@ -362,6 +362,12 @@ impl SyncService {
         }
     }
 
+    /// `actor` as they stand now, for what asks a provider before it writes: the check of
+    /// [`coffer_store::Store::begin_for`] comes too late to take back what the provider did.
+    async fn asking_now(&self, actor: &Actor) -> Result<Actor, SyncError> {
+        Ok(self.access.current(actor, self.clock.now()).await?)
+    }
+
     /// Checks that `actor` may perform an action needing `level` on every
     /// account (the policy's rule table).
     async fn authorize_every_account(
@@ -412,7 +418,8 @@ impl SyncService {
             let mut next_sync_at = None;
             if connection.last_attempt_at.is_some_and(|at| at > now) {
                 // Due, but a refusal by the limits is what decides when.
-                self.bring_starts_to_now(connection.id, now).await?;
+                self.bring_starts_to_now(Some(actor), connection.id, now)
+                    .await?;
                 next_sync_at = Some(
                     now.checked_add(self.limits_wait(&connection, now).await?)
                         .unwrap_or(Timestamp::MAX),

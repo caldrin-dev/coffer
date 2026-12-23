@@ -41,7 +41,7 @@ async fn world() -> World {
     let alice = Actor {
         member: alice_id,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_server::testkit::session_of(alice_id)),
     };
     let invite = server
         .identity
@@ -92,7 +92,7 @@ fn bob_actor(world: &World) -> Actor {
     Actor {
         member: world.bob,
         role: Role::Member,
-        via: Via::Session,
+        via: Via::Session(coffer_server::testkit::session_of(world.bob)),
     }
 }
 

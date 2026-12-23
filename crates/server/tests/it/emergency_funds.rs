@@ -198,7 +198,7 @@ async fn a_member_cannot_set_one() {
     let bob = Actor {
         member: bob,
         role: Role::Member,
-        via: Via::Session,
+        via: Via::Session(coffer_server::testkit::session_of(bob)),
     };
     let (_, bob_write) = world
         .server

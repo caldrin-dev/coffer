@@ -144,7 +144,7 @@ async fn an_unbind_between_two_records_of_a_one_by_one_apply_loses_none() {
     let alice = Actor {
         member,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(crate::testkit::session_of(member)),
     };
     let checking = NewAccountInput {
         name: "Checking".into(),

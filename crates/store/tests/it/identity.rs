@@ -359,13 +359,33 @@ async fn deleting_sessions() {
         Err(StoreError::NotFound)
     ));
     store.find_live_session(&[2; 32], at(1)).await.unwrap();
+    let kept = add_session(&store, alice, [4; 32], 1_000, 5_000).await;
+    add_session(&store, alice, [5; 32], 10, 5_000).await;
     let mut tx = store.begin().await.unwrap();
-    tx.delete_sessions_for_member(alice).await.unwrap();
+    let live = tx
+        .delete_sessions_for_member(alice, Some(kept), at(10))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
-    assert!(matches!(
-        store.find_live_session(&[2; 32], at(1)).await,
-        Err(StoreError::NotFound)
-    ));
+    assert_eq!(live, 1, "an expired session isn't counted");
+    for gone in [[2; 32], [5; 32]] {
+        assert!(matches!(
+            store.find_live_session(&gone, at(1)).await,
+            Err(StoreError::NotFound)
+        ));
+    }
+    assert!(store.session_is_live(alice, kept, at(10)).await.unwrap());
+    assert!(!store.session_is_live(bob, kept, at(10)).await.unwrap());
+    assert!(!store.session_is_live(alice, kept, at(1_000)).await.unwrap());
+    let mut tx = store.begin().await.unwrap();
+    assert_eq!(
+        tx.delete_sessions_for_member(alice, None, at(10))
+            .await
+            .unwrap(),
+        1
+    );
+    tx.commit().await.unwrap();
+    assert!(!store.session_is_live(alice, kept, at(10)).await.unwrap());
     assert_eq!(
         store
             .find_live_session(&[3; 32], at(1))

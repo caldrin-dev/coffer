@@ -75,7 +75,7 @@ impl AgentTokens {
         }
         let now = self.clock.now();
         let secret = mint(TokenKind::Agent);
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         accounts_exist(&mut tx, &grants).await?;
         let record = tx
             .insert_agent_token(NewAgentToken {
@@ -136,7 +136,7 @@ impl AgentTokens {
     ) -> Result<(), AuthError> {
         authorize(actor, Action::ManageOwnCredentials)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let record = token_to_change(&mut tx, actor, id, now).await?;
         validate_grants(record.scope, &grants).map_err(AuthError::InvalidGrants)?;
         accounts_exist(&mut tx, &grants).await?;
@@ -184,7 +184,7 @@ impl AgentTokens {
     ) -> Result<(), AuthError> {
         authorize(actor, Action::ManageOwnCredentials)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let record = token_to_change(&mut tx, actor, id, now).await?;
         validate_areas(record.scope, areas).map_err(AuthError::InvalidAreas)?;
         if record.areas == areas {
@@ -260,7 +260,7 @@ impl AgentTokens {
             return Ok(());
         }
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         tx.revoke_agent_token(id, now).await?;
         tx.append_audit(
             now,

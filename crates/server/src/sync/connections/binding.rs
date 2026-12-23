@@ -89,7 +89,7 @@ impl SyncService {
         authorize_every_account(actor, &access, AccountLevel::Write)?;
         authorize(actor, Action::ManageConnections)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
         let (view, _) = bind_in(
             &mut tx,
@@ -163,7 +163,7 @@ impl SyncService {
         }
         parse_beneficiary(input.beneficiary.as_deref())?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_provider_account(provider_account).await?;
         if !visible(&access, &current) {
             return Err(SyncError::NotFound);

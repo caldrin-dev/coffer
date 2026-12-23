@@ -14,7 +14,7 @@ use webauthn_rs::prelude::{
 };
 
 use super::TEST_PUBLIC_URL;
-use crate::auth::{Identity, Sessions};
+use crate::auth::Identity;
 use crate::secrets::SecretToken;
 
 /// The token at the end of a setup, invite or re-enroll link.
@@ -38,19 +38,13 @@ fn origin() -> Url {
 pub struct SoftAuthenticator {
     inner: WebauthnAuthenticator<SoftPasskey>,
     identity: Arc<Identity>,
-    sessions: Arc<Sessions>,
 }
 
 impl SoftAuthenticator {
-    pub(super) fn new(
-        identity: Arc<Identity>,
-        sessions: Arc<Sessions>,
-        verifies_user: bool,
-    ) -> Self {
+    pub(super) fn new(identity: Arc<Identity>, verifies_user: bool) -> Self {
         Self {
             inner: WebauthnAuthenticator::new(SoftPasskey::new(verifies_user)),
             identity,
-            sessions,
         }
     }
 
@@ -103,6 +97,7 @@ impl SoftAuthenticator {
             )
             .await
             .expect("finish enrollment")
+            .member
     }
 
     /// Signs in as `username`: begin, sign, finish.
@@ -111,27 +106,27 @@ impl SoftAuthenticator {
     ///
     /// If any step fails.
     pub async fn login(&mut self, username: &str) -> MemberId {
+        self.login_with_session(username).await.0
+    }
+
+    /// Signs in as `username`: returns the member and the cookie value of the
+    /// session that started.
+    ///
+    /// # Panics
+    ///
+    /// If any step fails.
+    pub async fn login_with_session(&mut self, username: &str) -> (MemberId, SecretToken) {
         let (ceremony, options) = self
             .identity
             .begin_login(&Username::parse(username).expect("valid username"))
             .await
             .expect("begin login");
         let credential = self.sign(options);
-        self.identity
+        let signed_in = self
+            .identity
             .finish_login(ceremony, credential)
             .await
-            .expect("finish login")
-    }
-
-    /// Signs in as `username` and starts a session, as the login endpoint
-    /// does: returns the member and the cookie value.
-    ///
-    /// # Panics
-    ///
-    /// If sign-in or session creation fails.
-    pub async fn login_with_session(&mut self, username: &str) -> (MemberId, SecretToken) {
-        let member = self.login(username).await;
-        let cookie = self.sessions.create(member).await.expect("create session");
-        (member, cookie)
+            .expect("finish login");
+        (signed_in.member, signed_in.cookie)
     }
 }

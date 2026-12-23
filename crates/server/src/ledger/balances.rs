@@ -70,7 +70,7 @@ impl Ledger {
         let access = self.access.resolve(actor).await?;
         authorize_account_change(actor, &access, id, WriteArea::Balances)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let account = tx.get_account(id).await?;
         // Under the write lock, so a change of zone can't land between asking and writing.
         let today = self.time.today_seen_by(&mut tx).await?;
@@ -118,7 +118,7 @@ impl Ledger {
         let access = self.access.resolve(actor).await?;
         authorize_account_change(actor, &access, id, WriteArea::Balances)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let Some(current) = tx.balance_on(id, on).await? else {
             return Err(LedgerError::NotFound);
         };

@@ -103,6 +103,7 @@ impl SyncService {
         id: ConnectionId,
         input: ConnectInput,
     ) -> Result<ConnectionView, SyncError> {
+        let actor = &self.asking_now(actor).await?;
         let current = self.reconnectable(actor, id).await?;
         if current.status == ConnectionStatus::Removed {
             return Err(SyncError::Conflict(CONNECTION_REMOVED));
@@ -212,6 +213,7 @@ impl SyncService {
         actor: &Actor,
         id: ConnectionId,
     ) -> Result<SecretString, SyncError> {
+        let actor = &self.asking_now(actor).await?;
         let current = self.plaid_reconnectable(actor, id).await?;
         let provider = self
             .provider_of(&current)
@@ -256,7 +258,7 @@ impl SyncService {
             .provider_of(&current)
             .ok_or(SyncError::Invalid(PROVIDER_NOT_OFFERED))?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let before = ensure_not_removed(&mut tx, id).await?;
         // The credentials stay, so this is how a run in flight can tell.
         tx.bump_reauth_generation(id).await?;
@@ -280,7 +282,7 @@ impl SyncService {
         let id = current.id;
         let sealed = self.vault.seal(id, credentials).map_err(SyncError::Vault)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let before = ensure_not_removed(&mut tx, id).await?;
         if before.credentials != current.credentials {
             return Err(SyncError::Conflict(CONNECTION_CHANGED));

@@ -143,6 +143,52 @@ async fn a_write_is_allowed_by_its_area_alone_or_by_everything() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
+/// Every write whose request has a body to hold open: its token is revoked before it ends.
+#[tokio::test]
+async fn a_write_held_until_its_token_is_revoked_changes_nothing() {
+    let world = world().await;
+    let writes = writes(&world).await;
+    let mut browser = coffer_server::testkit::browser::Browser::new(&world.server);
+    let mut held = 0;
+    for row in writes {
+        let (Some(body), false) = (row.body, row.needs == Needs::PersistsNothing) else {
+            continue;
+        };
+        let (id, token) = world.token(Scope::Admin, Vec::new()).await;
+        let (tokens, alice) = (world.server.agent_tokens.clone(), world.alice);
+        let body = coffer_server::testkit::browser::held_body(body.to_string(), async move {
+            tokens.revoke(&alice, id).await.unwrap();
+        });
+        let request = axum::http::Request::builder()
+            .method(row.method)
+            .uri(&row.uri)
+            .header("authorization", format!("Bearer {}", token.expose_secret()))
+            .header("content-type", "application/json")
+            .body(body)
+            .unwrap();
+
+        let answer = browser.send(request).await;
+
+        // Those on a connection the table made up are missing before anything is written.
+        let missing = row.uri.contains("provider-accounts") || row.uri.contains("connections");
+        assert!(
+            answer.status == StatusCode::UNAUTHORIZED || missing && !answer.status.is_success(),
+            "{}: {}",
+            row.operation,
+            answer.status
+        );
+        let filter = coffer_store::AuditFilter {
+            agent: Some(id),
+            ..coffer_store::AuditFilter::default()
+        };
+        let page = coffer_store::PageRequest::default();
+        let events = world.server.store.list_audit(&filter, &page).await;
+        assert_eq!(events.unwrap().items.len(), 0, "{}", row.operation);
+        held += 1;
+    }
+    assert!(held >= 20, "most writes have a body");
+}
+
 #[tokio::test]
 async fn a_hidden_account_is_missing_whatever_the_scope_and_areas() {
     let world = world().await;

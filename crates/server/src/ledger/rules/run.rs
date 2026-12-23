@@ -296,7 +296,7 @@ impl Ledger {
         let now = self.clock.now();
         let actor = self.access.current(actor, now).await?;
         let access = self.access.resolve(&actor).await?;
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(&actor, now).await?;
         let records = tx.list_rules().await?;
         let mut done = RuleApplied::default();
         let Some(target) = records.iter().find(|record| record.rule.id == id) else {

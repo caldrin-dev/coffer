@@ -217,7 +217,7 @@ impl SyncService {
     ) -> Result<UnbindView, SyncError> {
         self.authorize_unbinding(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let (fed, current) = bound(&mut tx, provider_account).await?;
         if current != account {
             return Err(SyncError::Conflict(BOUND_ELSEWHERE));

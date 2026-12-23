@@ -236,10 +236,8 @@ impl LedgerError {
 
 impl From<StoreError> for LedgerError {
     fn from(err: StoreError) -> Self {
-        match err {
-            StoreError::NotFound => Self::NotFound,
-            other => Self::Store(other),
-        }
+        // Through `AuthError`, which says what a write by an actor who is gone answers.
+        Self::from(AuthError::from(err))
     }
 }
 

@@ -194,7 +194,7 @@ impl Ledger {
         let name = group_name(&input.name)?;
         let position = check_position(input.position)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let record = tx
             .insert_category_group(NewCategoryGroup {
                 name,
@@ -240,7 +240,7 @@ impl Ledger {
         let name = patch.name.as_deref().map(group_name).transpose()?;
         let position = check_position(patch.position)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_category_group(id).await?;
 
         let mut changes = CategoryGroupChanges::default();
@@ -295,7 +295,7 @@ impl Ledger {
         let name = category_name(&input.name)?;
         let position = check_position(input.position)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         tx.get_category_group(input.group)
             .await
             .map_err(group_must_exist)?;
@@ -348,7 +348,7 @@ impl Ledger {
         let name = patch.name.as_deref().map(category_name).transpose()?;
         let position = check_position(patch.position)?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_category(id).await?;
 
         let mut changes = CategoryChanges::default();

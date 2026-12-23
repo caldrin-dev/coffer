@@ -360,7 +360,7 @@ pub fn account_access_for_scope(actor: &Actor) -> AccountAccess {
 /// level, still capped.
 #[must_use]
 pub fn account_access_with_grants(actor: &Actor, grants: &[TokenGrant]) -> AccountAccess {
-    if grants.is_empty() || matches!(actor.via, Via::Session) {
+    if grants.is_empty() || matches!(actor.via, Via::Session(_)) {
         return account_access_for_scope(actor);
     }
     let ceiling = grant_ceiling(actor.effective_scope());
@@ -520,7 +520,7 @@ fn decide(actor: &Actor, action: Action, area: Option<WriteArea>) -> Result<(), 
         | Action::ReleaseHeldCursor { .. }
         | Action::IssueEnrollmentLink => Requirement::SessionWithScope(Scope::Admin),
     };
-    let session = matches!(actor.via, Via::Session);
+    let session = matches!(actor.via, Via::Session(_));
     let reason = match requirement {
         Requirement::Never(reason) => reason,
         Requirement::Session | Requirement::SessionWithScope(_) if !session => {
