@@ -20,7 +20,12 @@ use super::{
     transactions, unmerge, world,
 };
 
-async fn enter(world: &World, account: &AccountRecord, day: i8, minor_units: i64) -> TransactionId {
+pub(super) async fn enter(
+    world: &World,
+    account: &AccountRecord,
+    day: i8,
+    minor_units: i64,
+) -> TransactionId {
     let input = NewManualTransactionInput {
         account: account.id,
         posted_on: date(2026, 10, day),
@@ -53,7 +58,7 @@ async fn lunch(pending: bool) -> (World, Link, TransactionId, TransactionId) {
 }
 
 /// The bank takes back the record `id`.
-async fn take_back(world: &World, link: &Link, id: &str) {
+pub(super) async fn take_back(world: &World, link: &Link, id: &str) {
     let batch = AccountBatch {
         provider_account: link.provider_account.clone(),
         account: Some(link.account.clone()),

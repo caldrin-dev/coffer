@@ -13,6 +13,7 @@ mod dismissing;
 mod entered_by_hand;
 mod kept_apart;
 mod merging;
+mod stale_answers;
 mod transfer_links;
 mod unmerging;
 
@@ -391,12 +392,23 @@ async fn unmerge(
     .await
 }
 
+/// Says `id` is none of those it may duplicate now.
 async fn dismiss(world: &World, id: TransactionId) -> (StatusCode, Value) {
+    let asked = get(world, id).await.duplicate_candidates;
+    dismiss_about(world, id, &asked).await
+}
+
+/// Says `id` is none of `candidates`, whatever is asked about it now.
+async fn dismiss_about(
+    world: &World,
+    id: TransactionId,
+    candidates: &[TransactionId],
+) -> (StatusCode, Value) {
     send(
         world,
         &world.write,
         &format!("/api/v1/transactions/{id}/dismiss-duplicate"),
-        None,
+        Some(json!({ "candidates": candidates })),
         None,
     )
     .await

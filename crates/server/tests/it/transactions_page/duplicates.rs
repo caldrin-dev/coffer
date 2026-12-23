@@ -426,9 +426,12 @@ async fn keeping_that_one_merges_this_one_into_it() {
 async fn saying_it_isnt_a_duplicate_clears_the_mark() {
     let mut world = world().await;
     let (pending, posted) = flagged_pair(&mut world).await;
-    let reply = world
-        .post(&format!("{}/dismiss-duplicate", detail(posted)), &[])
-        .await;
+    let shown = pending.to_string();
+    let page = world.page(&detail(posted)).await;
+    let field = format!("name=\"candidates\" value=\"{shown}\"");
+    assert!(page.body.contains(&field), "the form names those it shows");
+    let path = format!("{}/dismiss-duplicate", detail(posted));
+    let reply = world.post(&path, &[("candidates", &shown)]).await;
     assert_redirect(&reply, &detail(posted));
     let read = world.read(posted).await;
     assert_eq!(read["flags"], json!([]));
@@ -442,6 +445,62 @@ async fn saying_it_isnt_a_duplicate_clears_the_mark() {
             .await
             .body
             .contains("id=\"duplicates\"")
+    );
+}
+
+/// The button pressed twice, or on a page read before the question changed: the next question,
+/// which the page didn't show, stays open.
+#[tokio::test]
+async fn pressing_it_isnt_a_duplicate_again_answers_no_other_question() {
+    let mut world = world().await;
+    let feed = feed(&world).await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.end_binding(feed.provider_account.id).await.unwrap();
+    tx.commit().await.unwrap();
+    let mut entered = Vec::new();
+    for day in [9, 12, 14] {
+        let day = date(2026, 10, day);
+        entered.push(world.manual_in(feed.account.id, -1_250, "Lunch", day).await);
+    }
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.bind_provider_account(feed.provider_account.id, feed.account.id)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    apply(&world, &feed, vec![record("posted-1", 10, false)]).await;
+    let uri = "/api/v1/transactions?flag=possible_duplicate";
+    let listed = world.api(uri, StatusCode::OK).await;
+    let reported = listed["items"][0]["id"].as_str().unwrap();
+    let reported: TransactionId = reported.parse().unwrap();
+    let path = format!("{}/dismiss-duplicate", detail(reported));
+    let shown = entered[0].to_string();
+
+    for press in ["first", "second"] {
+        let reply = world.post(&path, &[("candidates", &shown)]).await;
+        assert_redirect(&reply, &detail(reported));
+        let asked = &world.read(reported).await["duplicate_candidates"];
+        assert!(*asked == json!([entered[1]]), "{press} press");
+    }
+
+    let ledger = &world.server.ledger;
+    let gone = ledger.delete_transaction(&world.alice, entered[1]);
+    gone.await.unwrap();
+    let shown = entered[1].to_string();
+    let reply = world.post(&path, &[("candidates", &shown)]).await;
+    assert_refused(
+        &reply,
+        StatusCode::CONFLICT,
+        "look at the question again",
+        &shown,
+    );
+    let asked = &world.read(reported).await["duplicate_candidates"];
+    assert!(*asked == json!([entered[2]]), "a stale page");
+    let reply = world.post(&path, &[("candidates", "xyzzy")]).await;
+    assert_refused(
+        &reply,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the form could not be read",
+        "xyzzy",
     );
 }
 
@@ -551,7 +610,10 @@ async fn the_duplicate_forms_need_the_sessions_token_and_refuse_unknown_fields()
             vec![("duplicate", pending.as_str())],
         ),
         (format!("{base}/unmerge"), vec![("source", source.as_str())]),
-        (format!("{base}/dismiss-duplicate"), vec![]),
+        (
+            format!("{base}/dismiss-duplicate"),
+            vec![("candidates", pending.as_str())],
+        ),
     ];
     for (path, fields) in &forms {
         let mut forged = vec![("csrf", "forged")];

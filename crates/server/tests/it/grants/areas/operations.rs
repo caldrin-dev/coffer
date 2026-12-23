@@ -256,7 +256,7 @@ async fn transaction_writes(
             "dismissDuplicate",
             Everything,
             &format!("POST transactions/{first}/dismiss-duplicate"),
-            None,
+            json!({"candidates": []}),
         ),
         row(
             "mergeTransactions",

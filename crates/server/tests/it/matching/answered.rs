@@ -324,7 +324,9 @@ impl Household {
                 .retain(|answer| !open.iter().any(|pair| stands(answer, pair)));
             return true;
         }
-        ledger.dismiss_duplicate(alice, asked.id).await.unwrap();
+        let candidates = &asked.duplicate_candidates;
+        let dismissed = ledger.dismiss_duplicate(alice, asked.id, candidates).await;
+        dismissed.unwrap();
         self.answered.extend(pairs);
         self.forgets().await;
         true

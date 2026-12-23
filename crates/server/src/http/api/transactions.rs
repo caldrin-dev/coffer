@@ -219,6 +219,15 @@ pub struct MergeRequest {
     pub discard_duplicate_state: bool,
 }
 
+/// The question a dismissal answers.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DismissDuplicateRequest {
+    /// The transaction's `duplicate_candidates`, as read when the question was put to
+    /// whoever answers it: all of them, in any order.
+    pub candidates: Vec<TransactionId>,
+}
+
 /// A source record to move into a transaction of its own.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -614,13 +623,21 @@ pub(super) async fn unmerge(
                    the two or gives it a new id, or a record is un-merged from one. They can \
                    still be merged. If one was entered by hand, each is asked about at once with \
                    the next nearest purchase of the amount, if there is one: the answer can come \
-                   back flagged again, about another transaction. Dismissing a \
-                   transaction that is not flagged changes and records nothing. Needs \
-                   `write` on the account.",
+                   back flagged again, about another transaction. `candidates` names the \
+                   ones shown to whoever answers, so that no other question is answered: when they \
+                   are not the ones listed now, it is a 409 and nothing changes, unless each was \
+                   told apart from the transaction already. Then nothing changes either and the \
+                   transaction is returned as it is, so a retry of the same request is safe. \
+                   Needs `write` on the account.",
     security(("bearer" = [])),
     params(TransactionPath),
+    request_body = DismissDuplicateRequest,
     responses(
         (status = 200, description = "The transaction as it now is.", body = TransactionView),
+        (status = 409, description = "`conflict`: `candidates` are not the transaction's \
+                                      `duplicate_candidates` as they are now. Read it again \
+                                      and answer that question.",
+         body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
 )]
@@ -628,11 +645,12 @@ pub(super) async fn dismiss_duplicate(
     State(state): State<AppState>,
     ApiActor(actor): ApiActor,
     TypedPath(path): TypedPath<TransactionPath>,
+    TypedJson(body): TypedJson<DismissDuplicateRequest>,
 ) -> Result<Json<TransactionView>, Problem> {
     Ok(Json(
         state
             .ledger
-            .dismiss_duplicate(&actor, path.transaction_id)
+            .dismiss_duplicate(&actor, path.transaction_id, &body.candidates)
             .await?,
     ))
 }

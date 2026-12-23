@@ -466,7 +466,10 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   asked are flagged at the next sync of their account, once.
 - `POST /api/v1/transactions/{transaction_id}/dismiss-duplicate`
   (`write`) clears `possible_duplicate` when the candidates are distinct
-  purchases. The answer is remembered: no sync asks about the pair again, unless a
+  purchases. The body names them, `{"candidates": ["<transaction id>", ...]}`: every one of the
+  `duplicate_candidates` you read, in any order. If they aren't the ones listed now, it is a 409
+  `conflict` and nothing changes: read the transaction again and look at that question. A retry of a
+  dismissal that went through is a 200 that changes nothing. The answer is remembered: no sync asks about the pair again, unless a
   provider takes back a record of one of the two or gives it a new id, which may ask once more. Another
   transaction can still be flagged with either: if one was entered by hand, each is asked about at once with
   the next nearest of the amount, so read `flags` and `duplicate_candidates` in the answer. You can still merge a dismissed pair.
@@ -1164,7 +1167,7 @@ A typical pass over newly synced transactions with the owner:
    and `review: "reviewed"` as needed, and the batch applies atomically.
 3. For each flagged duplicate, compare it with its `duplicate_candidates`:
    merge the same purchase with `.../merge`, or dismiss distinct purchases
-   with `.../dismiss-duplicate`. A dismissal is remembered for the pair, so a
+   with `.../dismiss-duplicate`, naming the candidates you compared. A dismissal is remembered for the pair, so a
    flag that comes later is mostly a new question, about another transaction. The same pair
    can come back when a provider has since taken back a record of one of the two or given it a new id, when a
    deleted purchase is reported again, when a record was un-merged from one of them, or once

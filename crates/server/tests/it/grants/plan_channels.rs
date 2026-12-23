@@ -126,7 +126,7 @@ async fn no_list_or_write_answer_names_a_goal_it_cannot_see() {
                 Method::POST,
                 &format!("{}/dismiss-duplicate", linked.uri()),
                 token,
-                None,
+                Some(&json!({"candidates": []})),
                 None,
             )
             .await,
@@ -256,7 +256,7 @@ async fn dismissing_a_flag_names_no_goal_it_cannot_see() {
             Method::POST,
             &format!("/api/v1/transactions/{}/dismiss-duplicate", imported.target),
             &imported.token,
-            None,
+            Some(&json!({"candidates": [imported.duplicate]})),
             None,
         )
         .await;

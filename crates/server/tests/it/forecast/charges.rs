@@ -567,7 +567,7 @@ async fn a_purchase_entered_by_hand_and_reported_is_in_doubt_until_someone_answe
         let look = world.read("/api/v1/needs-a-look").await;
         assert_eq!(look["status"], "provisional", "{case}");
 
-        let answer = json!({});
+        let answer = json!({"candidates": [entered]});
         world
             .admin_send(Method::POST, &format!("{uri}/dismiss-duplicate"), &answer)
             .await;

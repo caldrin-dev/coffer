@@ -167,8 +167,9 @@ async fn a_dismissed_pair_is_told_apart_too() {
         let all = fed.all().await;
         assert!(asked(&all, "a", "b") && asked(&all, "a", "next"), "{way:?}");
         let (ledger, alice) = (&fed.world.ledger, &fed.world.alice);
-        let b = holding(&all, "b").id;
-        ledger.dismiss_duplicate(alice, b).await.unwrap();
+        let b = holding(&all, "b");
+        let dismissed = ledger.dismiss_duplicate(alice, b.id, &b.duplicate_candidates);
+        dismissed.await.unwrap();
 
         fed.go(way).await;
 

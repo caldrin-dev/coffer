@@ -8987,7 +8987,7 @@
           "transactions"
         ],
         "summary": "Dismisses a possible duplicate.",
-        "description": "Clears the `possible_duplicate` flag and forgets the duplicate candidates: the transaction is not a duplicate of them, and a candidate listing it back forgets it too. The answer is remembered: no sync asks about the pair again, unless a provider takes back a record of one of the two or gives it a new id, or a record is un-merged from one. They can still be merged. If one was entered by hand, each is asked about at once with the next nearest purchase of the amount, if there is one: the answer can come back flagged again, about another transaction. Dismissing a transaction that is not flagged changes and records nothing. Needs `write` on the account.",
+        "description": "Clears the `possible_duplicate` flag and forgets the duplicate candidates: the transaction is not a duplicate of them, and a candidate listing it back forgets it too. The answer is remembered: no sync asks about the pair again, unless a provider takes back a record of one of the two or gives it a new id, or a record is un-merged from one. They can still be merged. If one was entered by hand, each is asked about at once with the next nearest purchase of the amount, if there is one: the answer can come back flagged again, about another transaction. `candidates` names the ones shown to whoever answers, so that no other question is answered: when they are not the ones listed now, it is a 409 and nothing changes, unless each was told apart from the transaction already. Then nothing changes either and the transaction is returned as it is, so a retry of the same request is safe. Needs `write` on the account.",
         "operationId": "dismissDuplicate",
         "parameters": [
           {
@@ -9000,6 +9000,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissDuplicateRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "The transaction as it now is.",
@@ -9053,6 +9063,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict`: `candidates` are not the transaction's `duplicate_candidates` as they are now. Read it again and answer that question.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12565,6 +12585,23 @@
             ]
           }
         }
+      },
+      "DismissDuplicateRequest": {
+        "type": "object",
+        "description": "The question a dismissal answers.",
+        "required": [
+          "candidates"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionId"
+            },
+            "description": "The transaction's `duplicate_candidates`, as read when the question was put to\nwhoever answers it: all of them, in any order."
+          }
+        },
+        "additionalProperties": false
       },
       "EffectiveFrom": {
         "type": "string",

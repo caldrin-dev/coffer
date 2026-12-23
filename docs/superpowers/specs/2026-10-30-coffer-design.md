@@ -897,6 +897,14 @@ the question or by un-merging them, is an answer about the provider records each
   goes once the transaction it left has, or had, a posted record of its connection, another provider
   account's included, as after a person merged the two. A hold whose transaction was told apart from
   another is not guessed at.
+- **An answer is about the question the person saw.** A dismissal names the candidates it is about, all
+  of them, in any order: the page's form those it showed, the API's body (`candidates`, required) those
+  the caller read. Are they the ones listed now, it is done. Was each told apart from the transaction
+  already, nothing changes and the answer is the transaction as it is, so a button pressed twice or a
+  retried request is safe. Anything else is a 409 that changes nothing and says to look at the question
+  again, the same for an id there is nothing of and for one the caller isn't shown. The next question can
+  come up in the very transaction of the first answer, so a repeat would otherwise answer it unseen. A merge names
+  both its transactions, so it needs no such check.
 - A dismissed pair can still be merged by hand. While a transaction has an open question about another,
   no answer about the two stands: one a merge brought waits until the question is gone.
 

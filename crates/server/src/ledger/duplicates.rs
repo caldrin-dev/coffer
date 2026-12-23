@@ -31,6 +31,8 @@
 //! (see `coffer_store`'s `kept_apart`). When a merge or an un-merge ends one,
 //! what it kept from being asked is looked at again there and then.
 
+use std::collections::BTreeSet;
+
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{SourceRecordId, TransactionId};
@@ -71,6 +73,9 @@ const MERGE_CONFLICT: &str = "the duplicate has notes, splits, a review, an assi
                               to discard them";
 const SOURCE_NOT_OWN: &str = "the source is not one of the transaction's records";
 const LAST_SOURCE: &str = "a transaction keeps at least one source record";
+/// A dismissal of another question than the one there is. It says the same of an id there is
+/// nothing of, or in an account the caller isn't shown.
+const ASKED_ANEW: &str = "these are not the ones it may duplicate now: look at the question again";
 
 /// `ids`, comma-separated; `None` when there are none.
 fn listed(ids: &[TransactionId]) -> Option<String> {
@@ -524,21 +529,38 @@ impl Ledger {
     /// with the next nearest it wasn't told apart from. A transaction neither flagged
     /// nor listing candidates is returned as it is, and nothing is recorded.
     ///
+    /// `answered` are the candidates the person was shown, in any order: they answer that
+    /// question and no other. When each was told apart already, as by the same request sent
+    /// before, the transaction is returned as it is.
+    ///
     /// # Errors
     ///
     /// [`LedgerError::NotFound`] for an unknown transaction or one in a
     /// hidden account; [`LedgerError::Denied`] without write access to its
-    /// account; storage failures.
+    /// account; [`LedgerError::Conflict`] when `answered` are others than its
+    /// candidates; storage failures.
     pub async fn dismiss_duplicate(
         &self,
         actor: &Actor,
         transaction: TransactionId,
+        answered: &[TransactionId],
     ) -> Result<TransactionView, LedgerError> {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_transaction(transaction).await?;
         authorize_account(actor, &access, current.account, AccountLevel::Write)?;
+        let named: BTreeSet<TransactionId> = answered.iter().copied().collect();
+        if named != current.duplicate_candidates.iter().copied().collect() {
+            let apart = tx.kept_apart_from(current.id).await?;
+            if named.is_empty() || !named.iter().all(|one| apart.contains(one)) {
+                return Err(LedgerError::Conflict(ProblemCode::Conflict, ASKED_ANEW));
+            }
+            let mut views = [TransactionView::new(&current)];
+            hide_unseen_in_tx(&mut tx, &access, &mut views).await?;
+            let [view] = views;
+            return Ok(view);
+        }
         let flagged = current.flags.contains(&TransactionFlag::PossibleDuplicate);
         let mut changes = AuditChanges::new();
         if let Some(candidates) = listed(&current.duplicate_candidates) {

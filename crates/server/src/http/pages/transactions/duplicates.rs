@@ -98,6 +98,7 @@ pub(super) fn card(
                 @if writes {
                     form method="post" action={ (detail_path(transaction.id)) "/dismiss-duplicate" } {
                         (csrf_field(csrf))
+                        input type="hidden" name="candidates" value=(shown(candidates));
                         p.fine {
                             "Saying it isn't a duplicate clears the mark, here and on their side, and "
                             "is remembered: you aren't asked about these again unless a bank takes "
@@ -137,6 +138,13 @@ pub(super) fn card(
             }
         }
     }
+}
+
+/// The ids of the candidates the page shows, comma-separated: "It isn't a duplicate" is about
+/// these, whatever is asked by the time it is pressed.
+fn shown(candidates: &[TransactionView]) -> String {
+    let ids: Vec<String> = candidates.iter().map(|one| one.id.to_string()).collect();
+    ids.join(",")
 }
 
 /// A possible duplicate, with the forms that merge the two either way for an actor who can change
@@ -274,9 +282,13 @@ pub(super) async fn unmerge(
 pub(super) struct DismissForm {
     #[serde(default)]
     csrf: String,
+    /// Those the page showed, comma-separated; empty when they were gone.
+    #[serde(default)]
+    candidates: String,
 }
 
-/// Says the transaction isn't a duplicate of its candidates, as `dismissDuplicate` does.
+/// Says the transaction isn't a duplicate of the candidates the page showed, as
+/// `dismissDuplicate` does.
 pub(super) async fn dismiss(
     State(state): State<AppState>,
     session: PageSession,
@@ -285,9 +297,14 @@ pub(super) async fn dismiss(
 ) -> Result<Redirect, PageError> {
     let actor = session.verify(&state, &form.csrf)?;
     let id = transaction_id(&id)?;
+    let named = form.candidates.split(',').filter(|one| !one.is_empty());
+    let named = named
+        .map(str::parse)
+        .collect::<Result<Vec<TransactionId>, _>>()
+        .map_err(|_| PageError::invalid("the form could not be read"))?;
     state
         .ledger
-        .dismiss_duplicate(&actor, id)
+        .dismiss_duplicate(&actor, id, &named)
         .await
         .map_err(refused)?;
     Ok(Redirect::to(&detail_path(id)))
