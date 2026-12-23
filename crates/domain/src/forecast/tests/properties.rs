@@ -12,13 +12,14 @@ use super::{currency, eur, inflow, usd};
 use crate::accounts::LiquidityClass;
 use crate::forecast::{
     AccountInput, BalanceInput, Blocker, CategorySpent, Caution, Forecast, ForecastInput,
-    ForecastStatus, ItemInput, LooseEnds, SpentTransaction, compute_forecast, payments_read_from,
+    ForecastStatus, ItemInput, LineSource, LooseEnds, SpentTransaction, compute_forecast,
+    payments_read_from,
 };
 use crate::ids::{CategoryId, TransactionId};
 use crate::money::{Currency, Money};
 use crate::plan::{
     CalendarMonth, EmergencyFundTarget, EmergencyFunds, IntervalUnit, PlanDirection, PlanItemType,
-    PlanSchedule, PlanTier, SettlementKind,
+    PlanSchedule, PlanSpending, PlanTier, SettlementKind,
 };
 
 mod covers;
@@ -241,6 +242,32 @@ pub(super) fn input() -> impl Strategy<Value = ForecastInput> {
     })
 }
 
+/// One per item, mostly settled: covers move money in `as_of`'s month only, so settlements
+/// spread over other months would almost never meet one.
+fn settled_this_month() -> impl Strategy<Value = Vec<Option<SettlementKind>>> {
+    let kind = prop_oneof![Just(SettlementKind::Paid), Just(SettlementKind::Skipped)];
+    collection::vec(proptest::option::weighted(0.6, kind), 12)
+}
+
+/// Settles `as_of`'s month of the stored bills and one-offs going out that `now` picks.
+fn settle(
+    mut items: Vec<ItemInput>,
+    now: &[Option<SettlementKind>],
+    as_of: Date,
+) -> Vec<ItemInput> {
+    let month = CalendarMonth::of(as_of).unwrap();
+    for (item, kind) in items.iter_mut().zip(now) {
+        let is_bill = item.direction == PlanDirection::Outflow
+            && matches!(item.source, LineSource::PlannedItem { .. })
+            && !matches!(item.schedule, PlanSchedule::Goal { .. })
+            && item.spending != Some(PlanSpending::Budget);
+        if let Some(kind) = kind.filter(|_| is_bill) {
+            item.settled.insert(month, kind);
+        }
+    }
+    items
+}
+
 fn without_covers() -> impl Strategy<Value = ForecastInput> {
     let categories = vec![CategoryId::new(), CategoryId::new(), CategoryId::new()];
     let spent = collection::vec(
@@ -259,6 +286,7 @@ fn without_covers() -> impl Strategy<Value = ForecastInput> {
         (
             as_of(),
             collection::vec((0_usize..12, -15_i64..15, 0_i32..70, 0_u8..6), 0..12),
+            settled_this_month(),
         ),
     )
         .prop_map(
@@ -271,8 +299,9 @@ fn without_covers() -> impl Strategy<Value = ForecastInput> {
                 include_income,
                 shift,
                 loose,
-                (as_of, picks),
+                (as_of, picks, now),
             )| {
+                let items = settle(items, &now, as_of);
                 ForecastInput {
                     today: as_of.checked_add(i64::from(shift).days()).unwrap(),
                     as_of,
