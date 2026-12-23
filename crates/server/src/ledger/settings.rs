@@ -127,6 +127,7 @@ pub(super) fn invalid(error: PlanError) -> LedgerError {
             "a fixed emergency fund must be between 0 and 10^15 minor units"
         }
         PlanError::InvalidEmergencyFundMonths => "emergency fund months must be 1 to 60",
+        PlanError::InvalidThreshold => "a threshold must be between 0 and 10^15 minor units",
         PlanError::InvalidHorizon => "the horizon must be 1 to 60 months",
         PlanError::InvalidStaleDays => "stale after must be 1 to 365 days",
         // `PlanError` is non-exhaustive, and no other variant arises here.
