@@ -16,6 +16,7 @@ mod conversion;
 mod documented;
 mod fx_api;
 mod manual_rates;
+mod no_balance;
 mod settings;
 
 use axum::body::Body;
