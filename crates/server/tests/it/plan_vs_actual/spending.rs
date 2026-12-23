@@ -350,11 +350,11 @@ async fn a_deposit_nobody_filed_is_said_beside_income() {
     let checking = world.checking().await;
     let savings = world.savings().await;
     let brokerage = world.holding("Brokerage", "brokerage").await;
-    let fund = world.college_fund().await;
+    let grants = world.college_fund().await;
     let food = world.expense("Food").await;
     world.manual(checking, "2026-10-01", 300_000).await;
     world.manual(brokerage, "2026-10-02", 70).await;
-    world.manual(fund, "2026-10-02", 80).await;
+    world.manual(grants, "2026-10-02", 80).await;
     let outflow = world.manual(checking, "2026-10-03", -500).await;
     let inflow = world.manual(savings, "2026-10-03", 600).await;
     world.linked(&outflow, &inflow).await;
