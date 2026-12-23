@@ -40,6 +40,7 @@ mod plaid_sync;
 mod plan_items;
 mod plan_page;
 mod plan_vs_actual;
+mod realistic;
 mod rules;
 mod rules_page;
 mod scheduler_clock;

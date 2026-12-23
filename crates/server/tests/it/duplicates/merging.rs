@@ -299,7 +299,7 @@ async fn merge_drops_candidates_the_same_provider_reported_apart() {
     let first = link(&world, &checking).await;
     let second = link(&world, &checking).await;
     // Two purchases the second provider reports apart, and one from the
-    // first provider that matches both: flagged as ambiguous.
+    // first provider, in other words, that matches both: flagged as ambiguous.
     apply(
         &world,
         &second,
@@ -312,7 +312,7 @@ async fn merge_drops_candidates_the_same_provider_reported_apart() {
     apply(
         &world,
         &first,
-        vec![record("a-1", 10, -2_999, "HARDWARE STORE", false)],
+        vec![record("a-1", 10, -2_999, "TOOLS AND PAINT", false)],
     )
     .await;
     let flagged = holding(&world, &first, "a-1").await;

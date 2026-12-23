@@ -28,3 +28,10 @@ slow-timeout = { period = "20s", terminate-after = 3 }
 [[profile.default.overrides]]
 filter = "test(grants::bucket_channels::a_hidden_bucket_changes_no_byte)"
 slow-timeout = { period = "20s", terminate-after = 3 }
+
+# These live three years of a household, some 80 syncs and 5,000 transactions, before they
+# ask anything. The longer one took 24 s at a load of about 25, and up to 56 s at the same
+# load when it built the router for each request, so they get 120 s.
+[[profile.default.overrides]]
+filter = "test(realistic::)"
+slow-timeout = { period = "40s", terminate-after = 3 }
