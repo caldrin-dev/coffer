@@ -11,7 +11,8 @@ use serde_json::json;
 
 use super::{World, assert_redirect, assert_refused, detail, world};
 
-async fn goal(world: &World, category: CategoryId) -> PlannedItemId {
+/// A goal of 1,000.00 USD named "Holiday" in `category`.
+pub(super) async fn goal(world: &World, category: CategoryId) -> PlannedItemId {
     world
         .server
         .ledger

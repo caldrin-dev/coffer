@@ -11,7 +11,7 @@ const KIND_IN_USE: &str =
 
 impl World {
     /// The one line of `report`'s goals.
-    fn goal_line(report: &Value) -> &Value {
+    pub(super) fn goal_line(report: &Value) -> &Value {
         let lines = report["goals"].as_array().unwrap();
         let [only] = lines.as_slice() else {
             panic!("expected exactly one goal line");
@@ -46,6 +46,7 @@ async fn goal_split_counts_against_the_goal_not_the_category() {
             "accrued": usd(84_932),
             "spent_against": usd(300_000),
             "left_out": usd(0),
+            "other_currencies": [],
         }])
     );
 }

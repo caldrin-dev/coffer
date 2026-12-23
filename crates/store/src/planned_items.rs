@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId};
-use coffer_domain::money::Money;
+use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::{
     CalendarMonth, IntervalUnit, PlanDirection, PlanItemType, PlanSchedule, PlanSpending, PlanTier,
     PlanValues, PlanVersion, PlanVersions, PlannedItemName,
@@ -486,6 +486,31 @@ impl StoreTx {
                 .await
                 .map_err(StoreError::from_sqlx)?;
         Ok(exists)
+    }
+
+    /// The currencies of the transactions linked to `goal`, each once, as seen by this
+    /// transaction.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn goal_link_currencies(
+        &mut self,
+        goal: PlannedItemId,
+    ) -> Result<Vec<Currency>, StoreError> {
+        let found: Vec<(String,)> = sqlx::query_as(
+            "SELECT DISTINCT t.currency FROM transaction_splits s \
+             JOIN transactions t ON t.id = s.transaction_id \
+             WHERE s.goal_id = ? ORDER BY t.currency",
+        )
+        .bind(goal.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        found
+            .iter()
+            .map(|(code,)| Currency::parse(code).map_err(StoreError::backend))
+            .collect()
     }
 
     /// The account hints of `ids`, as [`Store::hints_of_planned_items`], read in

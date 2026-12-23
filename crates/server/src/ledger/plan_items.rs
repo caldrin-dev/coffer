@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use self::patch::{CheckedPatch, Planned};
-use super::settlements::{SettlementView, settlements_value};
+use super::settlements::{SettlementView, end_outdated, settlements_value};
 use super::transactions::{Patch, notes};
 use super::{Ledger, LedgerError, audit, complete_created};
 use crate::http::idempotency::IdempotencySlot;
@@ -53,10 +53,10 @@ const TYPE_CHANGED: &str = "a planned item's type never changes";
 const SPENDING_REFUSED: &str = "only a recurring outflow has a spending kind";
 const TOO_MANY: &str = "a household holds at most 500 planned items";
 const GOAL_LINKED: &str = "the goal has linked splits; mark it complete instead";
-const GOAL_LINKED_CURRENCY: &str = "the goal has linked splits, which hold it to its currency";
+const GOAL_LINKED_CURRENCY: &str = "the goal has linked splits in another currency: with links it \
+     can only change to the one currency they are all in";
 const SCHEDULE_TEXT_FAILED: &str = "schedule serialization failed";
 const NO_MONTH: &str = "today has no calendar month";
-const SETTLED: &str = "the item is settled for some months: delete those settlements first";
 
 /// A planned item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -213,7 +213,7 @@ pub struct PlannedItemPatch {
     /// not archived, nor in an archived group.
     pub category: Option<CategoryId>,
     /// A positive magnitude, 1 to 10^15 minor units. A goal with linked splits
-    /// keeps its currency.
+    /// keeps its currency, unless the new one is the only one they are in.
     pub amount: Option<Money>,
     /// A goal must be an `outflow`.
     pub direction: Option<PlanDirection>,
@@ -476,8 +476,9 @@ impl Ledger {
 
     /// Changes a planned item. A patch that changes nothing writes nothing. One that changes
     /// its schedule removes its settlements from the household's current month on, and one
-    /// that changes its amount or currency those from next month on (a bill settled for this
-    /// month stays paid), in the same transaction and audit entry, and earlier ones stay. A change to the category, amount,
+    /// that changes what a later month owes (its amount, currency or kind) that month's (a bill
+    /// settled for this month stays paid), in the same transaction and audit entry, and earlier
+    /// ones stay. A change to the category, amount,
     /// direction, spending kind or tier is a new version of the item's values, effective from
     /// this month or next as `effective_from` says; one from this month also applies its fields to
     /// a change already pending for next month, as a second version.
@@ -488,7 +489,7 @@ impl Ledger {
     /// it, whether or not the item exists; [`LedgerError::NotFound`] for an
     /// unknown item; [`LedgerError::Invalid`] for a value the item may not
     /// hold; [`LedgerError::Conflict`] for a new currency on a goal with
-    /// linked splits, or for making a settled bill a budget or income; storage
+    /// linked splits, or for making a bill settled for this month a budget or income; storage
     /// failures.
     pub async fn update_planned_item(
         &self,
@@ -507,28 +508,13 @@ impl Ledger {
             changes,
             versions,
             mut audited,
-            settlements_end_from,
         } = patch.changes(&mut tx, &current, today).await?;
-        let mut settlements = tx.settlements_of_item(id).await?;
+        let settlements = tx.settlements_of_item(id).await?;
         // Whoever may change the plan reads every account, so the progress is theirs to see.
         let used = tx.goals_used(today).await?;
         if audited.is_empty() {
             let goal = GoalProgress::of(&current, &used, today);
             return Ok(PlannedItemView::new(&current, views_of(&settlements), goal));
-        }
-        // A settlement was made on what the item then owed and when, so a change to either
-        // ends those still to matter. Earlier months are what happened. It errs toward
-        // counting, and the member can settle again.
-        if let Some(from) = settlements_end_from {
-            let (ended, earlier): (Vec<_>, Vec<_>) =
-                settlements.into_iter().partition(|one| one.month >= from);
-            for one in &ended {
-                tx.delete_settlement(id, one.month).await?;
-            }
-            if !ended.is_empty() {
-                audited = audited.unset("settlements", settlements_value(&ended)?);
-            }
-            settlements = earlier;
         }
         tx.update_planned_item(id, changes, now).await?;
         for (month, values) in versions {
@@ -536,6 +522,13 @@ impl Ledger {
                 .await?;
         }
         let record = tx.get_planned_item(id, this_month).await?;
+        // A settlement was made on what its month then owed and when, so a change to either ends
+        // it. It errs toward counting, and the member can settle again.
+        let (settlements, ended) =
+            end_outdated(&mut tx, settlements, this_month, &current, &record).await?;
+        if !ended.is_empty() {
+            audited = audited.unset("settlements", settlements_value(&ended)?);
+        }
         audit(
             &mut tx,
             now,
