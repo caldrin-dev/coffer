@@ -522,8 +522,11 @@ impl Apply<'_> {
 
     /// Forgets the stale candidate pairs of `transaction`, which just
     /// gained a posted record (see [`crate::canonical`]). Records
-    /// about to vanish do not count.
+    /// about to vanish do not count. Those that listed it may have lost their flag
+    /// and still be another's second record, so step 4 checks them again.
     async fn drop_stale_candidates(&mut self, transaction: TransactionId) -> Result<(), SyncError> {
+        let listing = self.tx.listed_as_candidate(transaction).await?;
+        self.touched.extend(listing);
         Ok(drop_stale_candidates(
             self.tx,
             self.now,
@@ -750,6 +753,7 @@ impl Apply<'_> {
             self.report.deleted += 1;
             for other in listing {
                 drop_candidate(self.tx, self.now, &sync_actor(), other, transaction).await?;
+                self.touched.insert(other);
             }
         } else if !current.flags.contains(&TransactionFlag::SourceRemoved) {
             self.tx

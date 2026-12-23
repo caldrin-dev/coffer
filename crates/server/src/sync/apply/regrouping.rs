@@ -1,16 +1,17 @@
 //! Step 4 of an apply: when the records of a transaction could all have gone to
-//! alike ones, the purchases may take one transaction fewer. Nobody can tell which
-//! pairing is right, so what is left of it is flagged (spec §8.4, M7).
+//! others of its amount, the purchases may take one transaction fewer. Nobody can tell
+//! which pairing is right, so what is left of it is flagged (spec §8.4, M7). Words are
+//! not asked: two providers rarely word one purchase alike.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::ids::{ConnectionId, TransactionId};
 use coffer_domain::matching::{
-    DATE_TOLERANCE_DAYS, MOST_CANDIDATES, REGROUPED_DAYS, Regrouping, Shared, description_key,
+    DATE_TOLERANCE_DAYS, MOST_CANDIDATES, REGROUPED_DAYS, Regrouping, Shared,
 };
 use coffer_domain::transactions::TransactionFlag;
-use coffer_store::{AccountRecord, CandidateRow, SourceRecord};
+use coffer_store::{AccountRecord, CandidateRow};
 use jiff::Span;
 use jiff::civil::Date;
 
@@ -24,21 +25,10 @@ pub(super) struct Changed {
     pub(super) posted_on: Date,
 }
 
-/// A connection's record: what tells it from others alike.
+/// A connection's record.
 struct Reported {
     connection: ConnectionId,
     posted_on: Date,
-    key: String,
-}
-
-impl Reported {
-    fn of(source: &SourceRecord) -> Self {
-        Self {
-            connection: source.connection,
-            posted_on: source.fields.posted_on,
-            key: description_key(source.fields.description.as_str()),
-        }
-    }
 }
 
 /// An imported transaction of one of the amounts asked about.
@@ -62,15 +52,26 @@ impl Known {
         if others.is_empty() {
             return None;
         }
-        let days = others.iter().map(|record| record.posted_on);
-        let keys = self.records.iter().map(|record| record.key.clone());
-        let shown = description_key(self.row.description.as_str());
+        // Reached by the day it shows, it is left by it too: what fits one way has to fit
+        // the other, or it would matter from which end the purchases are followed.
+        let with_shown = |records: Vec<&Reported>| -> Vec<Date> {
+            let days = records.iter().map(|record| record.posted_on);
+            days.chain([self.row.posted_on]).collect()
+        };
         Some(Shared {
             transaction: self.row.transaction,
-            days: days.chain([self.row.posted_on]).collect(),
-            keys: keys.chain([shown]).collect(),
-            own: own.iter().map(|record| record.posted_on).collect(),
+            days: with_shown(others),
+            own: if own.is_empty() {
+                Vec::new()
+            } else {
+                with_shown(own)
+            },
         })
+    }
+
+    /// How many days apart the two are shown.
+    fn days_from(&self, other: &Self) -> i32 {
+        (self.row.posted_on - other.row.posted_on).get_days().abs()
     }
 }
 
@@ -80,7 +81,7 @@ struct Alternatives<'a> {
     by_amount: HashMap<i64, Vec<&'a Known>>,
     groups: HashMap<(ConnectionId, i64), Regrouping>,
     /// What was asked before: many records are of one day.
-    answers: HashMap<(ConnectionId, i64, &'a str, Date), Vec<TransactionId>>,
+    answers: HashMap<(ConnectionId, i64, Date), Vec<TransactionId>>,
 }
 
 impl<'a> Alternatives<'a> {
@@ -98,15 +99,15 @@ impl<'a> Alternatives<'a> {
     }
 
     /// Where `record`, of a transaction of `amount`, could go instead.
-    fn reached_from(&mut self, amount: i64, record: &'a Reported) -> &[TransactionId] {
+    fn reached_from(&mut self, amount: i64, record: &Reported) -> &[TransactionId] {
         let connection = record.connection;
-        let asked = (connection, amount, record.key.as_str(), record.posted_on);
+        let asked = (connection, amount, record.posted_on);
         self.answers.entry(asked).or_insert_with(|| {
             let group = self.groups.entry((connection, amount)).or_insert_with(|| {
                 let of_amount = self.by_amount.get(&amount).into_iter().flatten();
                 Regrouping::new(of_amount.filter_map(|one| one.shared(connection)))
             });
-            group.reached_from(record.posted_on, &record.key)
+            group.reached_from(record.posted_on)
         })
     }
 
@@ -120,8 +121,13 @@ impl<'a> Alternatives<'a> {
         let mut places: Vec<Vec<TransactionId>> = Vec::new();
         for connection in one.connections() {
             let mut its: Vec<TransactionId> = Vec::new();
+            let as_shown = Reported {
+                connection,
+                posted_on: one.row.posted_on,
+            };
             let records = one.records.iter();
-            for record in records.filter(|record| record.connection == connection) {
+            let its_own = records.filter(|record| record.connection == connection);
+            for record in its_own.chain([&as_shown]) {
                 for other in self.reached_from(one.row.amount_minor, record) {
                     if !its.contains(other) {
                         its.push(*other);
@@ -191,13 +197,23 @@ impl Apply<'_> {
             }
         }
         for (transaction, others) in apart {
-            self.flag_apart(transaction, others).await?;
+            let Some(one) = known.get(&transaction) else {
+                continue;
+            };
+            let others = others.iter().filter_map(|other| known.get(other));
+            let mut nearest: Vec<_> = others
+                .map(|other| (other.days_from(one), other.row.transaction))
+                .collect();
+            nearest.sort_unstable();
+            let nearest = nearest.into_iter().map(|(_, other)| other);
+            self.flag_apart(transaction, nearest).await?;
         }
         Ok(())
     }
 
     /// The account's transactions of the amounts of `changed`, by id, as far around
-    /// them as alike ones are followed.
+    /// them as others are followed. None when only this connection reports what is
+    /// there: then nothing can be left apart, and most accounts have one provider.
     async fn known_alike(
         &mut self,
         account: &AccountRecord,
@@ -208,9 +224,16 @@ impl Apply<'_> {
             return Ok(HashMap::new());
         };
         let around = Span::new().days(REGROUPED_DAYS + DATE_TOLERANCE_DAYS);
+        let (from, to) = (first.saturating_sub(around), last.saturating_add(around));
+        if !self
+            .tx
+            .reported_by_another(account.id, from, to, self.connection)
+            .await?
+        {
+            return Ok(HashMap::new());
+        }
         let amounts: BTreeSet<i64> = changed.iter().map(|one| one.amount_minor).collect();
         let amounts: Vec<i64> = amounts.into_iter().collect();
-        let (from, to) = (first.saturating_sub(around), last.saturating_add(around));
         let rows = self
             .tx
             .match_candidates_of(account.id, from, to, &amounts)
@@ -218,24 +241,30 @@ impl Apply<'_> {
         let known = rows.into_iter().map(|row| {
             let live = row.sources.iter();
             let live = live.filter(|source| !self.is_vanished(&source.id));
-            let records = live.map(Reported::of).collect();
+            let records = live.map(|source| Reported {
+                connection: source.connection,
+                posted_on: source.fields.posted_on,
+            });
+            let records = records.collect();
             (row.transaction, Known { row, records })
         });
         Ok(known.collect())
     }
 
+    /// Flags `transaction` with the first of `others` it has room for, apart from
+    /// those one of the two already lists.
     async fn flag_apart(
         &mut self,
         transaction: TransactionId,
-        mut others: BTreeSet<TransactionId>,
+        others: impl Iterator<Item = TransactionId>,
     ) -> Result<(), SyncError> {
         let current = self.tx.get_transaction(transaction).await?;
         let listing = self.tx.listed_as_candidate(transaction).await?;
-        others.retain(|other| {
+        let room = MOST_CANDIDATES.saturating_sub(current.duplicate_candidates.len());
+        let new = others.filter(|other| {
             !listing.contains(other) && !current.duplicate_candidates.contains(other)
         });
-        let room = MOST_CANDIDATES.saturating_sub(current.duplicate_candidates.len());
-        let others: Vec<TransactionId> = others.into_iter().take(room).collect();
+        let others: Vec<TransactionId> = new.take(room).collect();
         if others.is_empty() {
             return Ok(());
         }

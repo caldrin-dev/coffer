@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 use coffer_domain::audit::{AuditActor, AuditChanges};
 use coffer_domain::ids::{SourceRecordId, TransactionId};
 use coffer_domain::matching::{
-    Candidate, DATE_TOLERANCE_DAYS, Incoming, Other, Placement, Replaced, Reported,
-    description_key, place, same_amount_elsewhere,
+    Candidate, DATE_TOLERANCE_DAYS, Elsewhere, Incoming, Other, Placement, Replaced, Reported,
+    description_key, place,
 };
 use coffer_domain::rules;
 use coffer_domain::transactions::{Memo, Payee, TransactionFlag, TransactionOrigin};
@@ -208,8 +208,23 @@ impl Apply<'_> {
                 self.attach(*transaction, &one.record, one.held).await?;
             }
         }
+        if repriced.is_empty() {
+            return Ok(());
+        }
+        // What each is posted by is worked out once, not again for every one repriced.
+        let elsewhere = {
+            let ignored = [&self.vanished, self.vanishing];
+            let open = around.candidates.iter();
+            let open = open.filter(|one| !joined.contains(&one.transaction));
+            Elsewhere::new(open.map(|one| {
+                let row = around.rows.get(&one.transaction);
+                let sources = row.map_or(&[][..], |row| &row.sources);
+                let posted = posted_connections(sources, &ignored);
+                (one, posted.into_iter().collect())
+            }))
+        };
         for one in repriced {
-            self.flag_repriced(&one, &around, &joined).await?;
+            self.flag_repriced(&one, &elsewhere).await?;
         }
         Ok(())
     }
@@ -337,27 +352,19 @@ impl Apply<'_> {
     async fn flag_repriced(
         &mut self,
         one: &Repriced,
-        around: &Around,
-        joined: &HashSet<TransactionId>,
+        elsewhere: &Elsewhere,
     ) -> Result<(), SyncError> {
         let current = self.tx.get_transaction(one.transaction).await?;
         if current.amount_minor != one.by.amount_minor {
             return Ok(());
         }
         let listing = self.tx.listed_as_candidate(one.transaction).await?;
+        let mut known: HashSet<TransactionId> = listing.into_iter().collect();
+        known.extend(&current.duplicate_candidates);
         // One connection reports a purchase once: two it posted are two.
-        let ignored = [&self.vanished, self.vanishing];
-        let posted = posted_connections(&current.sources, &ignored);
-        let open = around.candidates.iter().filter(|candidate| {
-            let other = &candidate.transaction;
-            let sources = around.rows.get(other).map_or(&[][..], |row| &row.sources);
-            candidate.amount_minor == one.by.amount_minor
-                && !joined.contains(other)
-                && !listing.contains(other)
-                && !current.duplicate_candidates.contains(other)
-                && posted_connections(sources, &ignored).is_disjoint(&posted)
-        });
-        let others = same_amount_elsewhere(&one.by, open);
+        let posted = posted_connections(&current.sources, &[&self.vanished, self.vanishing]);
+        let posted = posted.into_iter().collect();
+        let others = elsewhere.of_amount(&one.by, &posted, |other| known.contains(other));
         if others.is_empty() {
             return Ok(());
         }

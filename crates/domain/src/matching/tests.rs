@@ -5,10 +5,10 @@ use proptest::prelude::{Just, Strategy, any, prop_oneof};
 use proptest::sample::Index;
 
 use super::{
-    Candidate, DATE_TOLERANCE_DAYS, Incoming, MOST_CANDIDATES, Other, Placement, Replaced,
-    Reported, description_key, fingerprint, place, same_amount_elsewhere,
+    Candidate, DATE_TOLERANCE_DAYS, Elsewhere, Incoming, MOST_CANDIDATES, Other, Placement,
+    Replaced, Reported, description_key, fingerprint, place,
 };
-use crate::ids::TransactionId;
+use crate::ids::{ConnectionId, TransactionId};
 
 fn posted(id: &str, day: i8, amount_minor: i64, description: &str) -> Incoming {
     Incoming {
@@ -432,6 +432,31 @@ fn m5_what_is_gone_is_not_another_shops_purchase() {
     }
 }
 
+/// Without words on either side nothing says that what stayed for its notes is this purchase.
+#[test]
+fn m5_what_nobody_reports_is_joined_only_by_its_own_words() {
+    let orphan = |text: &str| Candidate {
+        own_key: None,
+        orphaned: true,
+        ..hold(3, -500, text)
+    };
+    for (kept, comes) in [
+        ("56 78", "BREAKROOM VENDING"),
+        ("BREAKROOM VENDING", "56 78"),
+        ("56 78", "56 78"),
+    ] {
+        let kept = orphan(kept);
+        let record = posted("a", 7, -500, comes);
+        assert_eq!(
+            place(&[record], std::slice::from_ref(&kept)),
+            [flagged(&[&kept])]
+        );
+    }
+    let kept = orphan("BREAKROOM VENDING");
+    let record = posted("a", 7, -500, "BREAKROOM VENDING");
+    assert_eq!(place(&[record], std::slice::from_ref(&kept)), [join(&kept)]);
+}
+
 /// Of one day, the hold this fetch lost goes before one that stayed for its notes.
 #[test]
 fn m3_takes_the_hold_just_gone_before_an_older_one() {
@@ -501,10 +526,29 @@ fn an_amount_just_taken_is_looked_for_elsewhere() {
         hold(7, -5_900, "X"),
         known(7, -5_901, "HARBOR TABLE"),
     ];
-    assert_eq!(
-        same_amount_elsewhere(&record, &candidates),
-        [candidates[0].transaction]
-    );
+    let elsewhere = Elsewhere::new(candidates.iter().map(|one| (one, BTreeSet::new())));
+    let found = elsewhere.of_amount(&record, &BTreeSet::new(), |_| false);
+    assert_eq!(found, [candidates[0].transaction]);
+    let found = elsewhere.of_amount(&record, &BTreeSet::new(), |_| true);
+    assert_eq!(found, [], "it is known already");
+}
+
+/// Thousands take the amount of thousands: the ones their own connection posted are skipped
+/// together, not one by one for each.
+#[test]
+fn thousands_of_one_amount_are_looked_for_elsewhere() {
+    const RECORDS: usize = 20_000;
+    let [mine, theirs] = [ConnectionId::new(), ConnectionId::new()];
+    let candidates: Vec<Candidate> = (0..RECORDS).map(|_| known(5, -600, "12")).collect();
+    let near = known(9, -600, "CITY PARKING");
+    let both = BTreeSet::from([mine, theirs]);
+    let known = candidates.iter().map(|one| (one, both.clone()));
+    let elsewhere = Elsewhere::new(known.chain([(&near, BTreeSet::from([theirs]))]));
+    for _ in 0..RECORDS {
+        let record = posted("a", 5, -600, "HARBOR TABLE");
+        let found = elsewhere.of_amount(&record, &BTreeSet::from([mine]), |_| false);
+        assert_eq!(found, [near.transaction]);
+    }
 }
 
 const AMOUNTS: [i64; 4] = [-1_000, -1_100, -1_150, 0];

@@ -46,10 +46,14 @@ impl<'a> Purchase<'a> {
         }
     }
 
+    /// Whether both are described by one key.
+    pub(super) fn shares_key(&self, other: &Self) -> bool {
+        self.keys.iter().any(|key| other.keys.contains(key))
+    }
+
     /// Whether both are described, and by different keys.
     pub(super) fn differs_in_key(&self, other: &Self) -> bool {
-        let shared = self.keys.iter().any(|key| other.keys.contains(key));
-        !self.keys.is_empty() && !other.keys.is_empty() && !shared
+        !self.keys.is_empty() && !other.keys.is_empty() && !self.shares_key(other)
     }
 }
 

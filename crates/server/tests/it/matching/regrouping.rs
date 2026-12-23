@@ -1,7 +1,7 @@
 //! Alike purchases of two providers, paired one way when the other way would have needed
 //! one transaction fewer: nobody can tell which is right, so what is left is flagged.
 
-use super::exactly_once::{assert_none_flagged, fare, flagged, holding, records};
+use super::exactly_once::{assert_none_flagged, fare, flagged, holding, note, notes, records};
 use super::{World, account, advance, apply, bound_link, record, transactions, window, world};
 use coffer_domain::ids::AccountId;
 use coffer_domain::transactions::TransactionFlag;
@@ -251,6 +251,108 @@ async fn a_purchase_two_providers_report_is_flagged_with_a_thirds() {
 
     apply(&world, &first, vec![fare("a1", 6, false)], &[], window()).await;
     assert_flagged_together(&world, checking.id, "a1", "c1").await;
+}
+
+fn paygo(id: &str, day: i8, pending: bool) -> NormalizedTransaction {
+    record(id, day, -290, "CITYLINK PAYGO", pending)
+}
+
+fn canteen(id: &str, day: i8, pending: bool) -> NormalizedTransaction {
+    record(id, day, -500, "CANTEEN SNACKS", pending)
+}
+
+/// Two providers word a purchase differently. Its hold was too far from the other's posted
+/// record to be taken for it, until it posted.
+#[tokio::test]
+async fn a_purchase_in_two_wordings_that_posts_nearer_is_flagged() {
+    for posted in ["a", "a-posted"] {
+        let (world, account) = told(vec![
+            (1, vec![paygo("b", 6, false)]),
+            (0, vec![fare("a", 1, true)]),
+            (0, vec![fare(posted, 4, false)]),
+        ])
+        .await;
+        assert_eq!(transactions(&world, account).await.len(), 2);
+        assert_flagged_together(&world, account, posted, "b").await;
+    }
+}
+
+/// Of two alike purchases, in the words of two providers, the bank voids one.
+#[tokio::test]
+async fn an_alike_purchase_in_two_wordings_given_up_is_flagged() {
+    let (world, account) = told(vec![
+        (0, vec![vending("a1h", 9, true)]),
+        (1, vec![canteen("b1h", 8, true)]),
+        (0, vec![vending("a1h", 9, true), vending("a2h", 10, true)]),
+        (1, vec![canteen("b1h", 8, true), canteen("b2h", 9, true)]),
+        (1, vec![canteen("b1", 10, false)]),
+        (0, vec![vending("a1", 11, false)]),
+    ])
+    .await;
+    assert_eq!(transactions(&world, account).await.len(), 2);
+    assert_flagged_together(&world, account, "a1", "b1").await;
+}
+
+/// A provider's new hold goes to an older one of its own words, given up but written on,
+/// before the hold the other provider already has of the purchase.
+#[tokio::test]
+async fn a_hold_that_takes_a_noted_one_is_flagged_with_the_other_providers() {
+    let world = world().await;
+    let checking = account(&world).await;
+    let first = bound_link(&world, &checking).await;
+    let second = bound_link(&world, &checking).await;
+    let given_up = vec![paygo("b1", 1, true)];
+    apply(&world, &second, given_up, &[], window()).await;
+    let held = transactions(&world, checking.id).await[0].id;
+    note(&world, held, "mine").await;
+    apply(&world, &first, vec![fare("a", 6, true)], &[], window()).await;
+    apply(&world, &second, Vec::new(), &[], window()).await;
+    apply(&world, &second, vec![paygo("b2", 5, true)], &[], window()).await;
+    let all = transactions(&world, checking.id).await;
+    assert_eq!(all.len(), 2);
+    assert_eq!(notes(holding(&all, "b2")), Some("mine"));
+    assert_flagged_together(&world, checking.id, "a", "b2").await;
+}
+
+/// The other provider's record of the second purchase went with the hold of the first, which is
+/// then given up. What the first provider called that one says nothing of the record left.
+#[tokio::test]
+async fn a_record_left_by_another_shops_hold_is_flagged() {
+    let (world, account) = told(vec![
+        (0, vec![parking("a1", 9, true)]),
+        (1, vec![canteen("b2", 9, false)]),
+        (0, vec![parking("a1", 9, true), vending("a2", 10, true)]),
+        (0, vec![vending("a2", 10, true)]),
+    ])
+    .await;
+    assert_eq!(transactions(&world, account).await.len(), 2);
+    assert_flagged_together(&world, account, "a2", "b2").await;
+}
+
+/// More could be one purchase than are listed: the nearest days are, not the oldest.
+#[tokio::test]
+async fn the_nearest_of_many_left_apart_are_listed() {
+    let world = world().await;
+    let checking = account(&world).await;
+    let first = bound_link(&world, &checking).await;
+    let second = bound_link(&world, &checking).await;
+    // The first ten are beside its hold, the next beside its posted form, the nearest last.
+    for day in [3, 10, 13] {
+        let ten = (0..10).map(|n| paygo(&format!("b{day}-{n}"), day, false));
+        apply(&world, &second, ten.collect(), &[], Coverage::Delta).await;
+        advance(&world);
+    }
+    apply(&world, &first, vec![fare("a", 1, true)], &[], window()).await;
+    let all = transactions(&world, checking.id).await;
+    assert_eq!(holding(&all, "a").duplicate_candidates.len(), 10);
+    apply(&world, &first, vec![fare("a", 14, false)], &[], window()).await;
+    let all = transactions(&world, checking.id).await;
+    let listed = &holding(&all, "a").duplicate_candidates;
+    let of_day = |day: i8| {
+        let its = all.iter().filter(|one| one.posted_on.day() == day);
+        its.filter(|one| listed.contains(&one.id)).count()
+    };
+    assert_eq!([3, 10, 13].map(of_day), [10, 0, 10]);
 }
 
 /// In step, one provider ahead of the other or alone after it, nothing is flagged.

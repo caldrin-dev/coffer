@@ -988,7 +988,10 @@ A typical pass over newly synced transactions with the owner:
    and `review: "reviewed"` as needed, and the batch applies atomically.
 3. For each flagged duplicate, compare it with its `duplicate_candidates`:
    merge the same purchase with `.../merge`, or dismiss distinct purchases
-   with `.../dismiss-duplicate`.
+   with `.../dismiss-duplicate`. A dismissal isn't remembered: while two
+   providers report an account, a later sync of another purchase of the same
+   amount can flag the same pair again, even daily for weeks. Dismiss it again
+   if nothing about the pair has changed.
 
 Amounts are always integers in minor units with their currency, and
 negative is money out of the account; splits sum exactly to the

@@ -24,6 +24,18 @@ const SHOPS: [(&str, i64, i64); 5] = [
     ("HARBOR TABLE", -5_000, -5_900),
 ];
 
+/// The same shops in the words of a provider that has its own.
+const IN_OTHER_WORDS: [&str; 5] = [
+    "CITYLINK PAYGO",
+    "CITYLINK PAYGO",
+    "CURBSIDE PAY",
+    "CANTEEN SNACKS",
+    "SQ PIER KITCHEN",
+];
+
+/// A text without a word to compare.
+const NO_WORDS: &str = "0042 17";
+
 /// Repeatable chance (`SplitMix64`).
 struct Chance(u64);
 
@@ -71,6 +83,47 @@ struct Provider {
     holds: bool,
     posted: Posted,
     delta: bool,
+    words: Words,
+}
+
+/// How a provider words purchases.
+#[derive(Debug, Default)]
+struct Words {
+    /// In its own words, not those of [`SHOPS`].
+    own: bool,
+    /// The purchases whose pending (`true`) or posted record has no words.
+    without: BTreeSet<(usize, bool)>,
+}
+
+impl Words {
+    fn any(own: bool, purchases: usize, chance: &mut Chance) -> Self {
+        let some_without = chance.one_in(3);
+        let forms = (0..purchases).flat_map(|number| [(number, true), (number, false)]);
+        let without = forms.filter(|_| some_without && chance.one_in(3));
+        Self {
+            own,
+            without: without.collect(),
+        }
+    }
+
+    fn of(&self, number: usize, shop: usize, pending: bool) -> &'static str {
+        if self.without.contains(&(number, pending)) {
+            NO_WORDS
+        } else if self.own {
+            IN_OTHER_WORDS[shop]
+        } else {
+            SHOPS[shop].0
+        }
+    }
+}
+
+/// How the providers of a sequence differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Differing {
+    /// Both word a purchase alike, and date it 2 days apart at most.
+    Little,
+    /// One may word it differently, or not at all, and date it 4 days after the other.
+    More,
 }
 
 impl Provider {
@@ -94,6 +147,7 @@ impl Provider {
             holds,
             posted,
             delta,
+            words: Words::default(),
         }
     }
 
@@ -102,9 +156,10 @@ impl Provider {
         let known = day - self.lag;
         let mut listed = Vec::new();
         for (number, one) in purchases.iter().enumerate() {
-            let (text, authorized, billed) = SHOPS[one.shop];
+            let (_, authorized, billed) = SHOPS[one.shop];
             let hold = format!("{}{number}-hold", self.name);
             if one.made <= known && known < one.settled && self.holds {
+                let text = self.words.of(number, one.shop, true);
                 listed.push(record(&hold, one.made + self.skew, authorized, text, true));
             } else if one.settled <= known && !one.void {
                 let id = if self.posted == Posted::SameId {
@@ -112,6 +167,7 @@ impl Provider {
                 } else {
                     format!("{}{number}", self.name)
                 };
+                let text = self.words.of(number, one.shop, false);
                 let mut posted = record(&id, one.settled + self.skew, billed, text, false);
                 if self.posted == Posted::NewIdNamingHold && self.holds {
                     posted.replaces_provider_id = Some(hold);
@@ -134,7 +190,7 @@ fn purchases_in(one: &TransactionRecord) -> BTreeSet<usize> {
 }
 
 /// Lives one sequence; what is wrong at its end, if anything.
-async fn live(seed: u64) -> Option<String> {
+async fn live(seed: u64, differing: Differing) -> Option<String> {
     let mut chance = Chance(seed);
     let count = 2 + i8::try_from(seed % 7).unwrap_or(0);
     let purchases: Vec<Purchase> = (0..count)
@@ -149,7 +205,17 @@ async fn live(seed: u64) -> Option<String> {
             }
         })
         .collect();
-    let providers = ['a', 'b'].map(|name| Provider::any(name, &mut chance));
+    let mut providers = ['a', 'b'].map(|name| Provider::any(name, &mut chance));
+    if differing == Differing::More {
+        // A generator of its own, so that a seed still means the same purchases and days.
+        let mut chance = Chance(!seed);
+        let own = !chance.one_in(4);
+        for (provider, own) in providers.iter_mut().zip([false, own]) {
+            provider.words = Words::any(own, purchases.len(), &mut chance);
+        }
+        providers[0].skew = 0;
+        providers[1].skew = chance.upto(4);
+    }
 
     let world = world().await;
     let checking = account(&world).await;
@@ -245,10 +311,49 @@ fn judge(
     None
 }
 
-async fn all_hold(seeds: impl Iterator<Item = u64>) {
+/// Those that went wrong among the first 800 while only equal words were followed, and 1637,
+/// where a transaction was reached by the day it shows but not left by it.
+const WRONG_IN_OTHER_WORDS: [u64; 65] = [
+    4, 5, 6, 17, 34, 37, 39, 41, 43, 48, 71, 76, 79, 83, 88, 89, 96, 115, 120, 132, 169, 172, 185,
+    202, 218, 230, 234, 241, 247, 265, 274, 278, 314, 338, 340, 368, 377, 390, 404, 411, 421, 431,
+    434, 441, 454, 516, 530, 537, 539, 559, 570, 578, 589, 598, 608, 643, 662, 688, 707, 755, 760,
+    764, 773, 793, 1637,
+];
+
+async fn a_part_that_went_wrong_in_other_words_holds(part: usize) {
+    let seeds = WRONG_IN_OTHER_WORDS.into_iter().skip(part).step_by(5);
+    all_hold(seeds, Differing::More).await;
+}
+
+#[tokio::test]
+async fn sequences_that_went_wrong_in_other_words_hold_part_1() {
+    a_part_that_went_wrong_in_other_words_holds(0).await;
+}
+
+#[tokio::test]
+async fn sequences_that_went_wrong_in_other_words_hold_part_2() {
+    a_part_that_went_wrong_in_other_words_holds(1).await;
+}
+
+#[tokio::test]
+async fn sequences_that_went_wrong_in_other_words_hold_part_3() {
+    a_part_that_went_wrong_in_other_words_holds(2).await;
+}
+
+#[tokio::test]
+async fn sequences_that_went_wrong_in_other_words_hold_part_4() {
+    a_part_that_went_wrong_in_other_words_holds(3).await;
+}
+
+#[tokio::test]
+async fn sequences_that_went_wrong_in_other_words_hold_part_5() {
+    a_part_that_went_wrong_in_other_words_holds(4).await;
+}
+
+async fn all_hold(seeds: impl Iterator<Item = u64>, differing: Differing) {
     let mut wrong = Vec::new();
     for seed in seeds {
-        if let Some(what) = live(seed).await {
+        if let Some(what) = live(seed, differing).await {
             wrong.push((what.len(), seed, what));
         }
     }
@@ -261,7 +366,14 @@ async fn all_hold(seeds: impl Iterator<Item = u64>) {
 
 async fn a_part_holds(part: u64) {
     let step = usize::try_from(APART * PARTS).unwrap_or(usize::MAX);
-    all_hold((part * APART..TRIED).step_by(step)).await;
+    let seeds = (part * APART..TRIED).step_by(step);
+    all_hold(seeds, Differing::Little).await;
+}
+
+async fn a_part_in_other_words_holds(part: u64) {
+    let step = usize::try_from(APART * PARTS).unwrap_or(usize::MAX);
+    let seeds = (part * APART..TRIED).step_by(step);
+    all_hold(seeds, Differing::More).await;
 }
 
 #[tokio::test]
@@ -307,5 +419,46 @@ async fn every_purchase_is_held_once_or_flagged_part_8() {
 /// Those that once went wrong, found by trying all 4,000. `regrouping` tells their stories.
 #[tokio::test]
 async fn sequences_that_went_wrong_hold() {
-    all_hold([662, 685, 805, 853, 1644, 2397, 2676, 3125, 3146].into_iter()).await;
+    let seeds = [662, 685, 805, 853, 1644, 2397, 2676, 3125, 3146];
+    all_hold(seeds.into_iter(), Differing::Little).await;
+}
+
+#[tokio::test]
+async fn a_purchase_in_other_words_is_held_once_or_flagged_part_1() {
+    a_part_in_other_words_holds(0).await;
+}
+
+#[tokio::test]
+async fn a_purchase_in_other_words_is_held_once_or_flagged_part_2() {
+    a_part_in_other_words_holds(1).await;
+}
+
+#[tokio::test]
+async fn a_purchase_in_other_words_is_held_once_or_flagged_part_3() {
+    a_part_in_other_words_holds(2).await;
+}
+
+#[tokio::test]
+async fn a_purchase_in_other_words_is_held_once_or_flagged_part_4() {
+    a_part_in_other_words_holds(3).await;
+}
+
+#[tokio::test]
+async fn a_purchase_in_other_words_is_held_once_or_flagged_part_5() {
+    a_part_in_other_words_holds(4).await;
+}
+
+#[tokio::test]
+async fn a_purchase_in_other_words_is_held_once_or_flagged_part_6() {
+    a_part_in_other_words_holds(5).await;
+}
+
+#[tokio::test]
+async fn a_purchase_in_other_words_is_held_once_or_flagged_part_7() {
+    a_part_in_other_words_holds(6).await;
+}
+
+#[tokio::test]
+async fn a_purchase_in_other_words_is_held_once_or_flagged_part_8() {
+    a_part_in_other_words_holds(7).await;
 }

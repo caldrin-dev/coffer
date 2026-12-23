@@ -517,6 +517,34 @@ impl StoreTx {
         Ok(found)
     }
 
+    /// Whether a connection other than `connection` has a record in an imported
+    /// transaction of `account` posted from `from` to `to` (both included).
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn reported_by_another(
+        &mut self,
+        account: AccountId,
+        from: Date,
+        to: Date,
+        connection: ConnectionId,
+    ) -> Result<bool, StoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM transactions t \
+             JOIN transaction_sources s ON s.transaction_id = t.id \
+             WHERE t.origin = 'imported' AND t.account_id = ? AND t.posted_on >= ? \
+             AND t.posted_on <= ? AND s.connection_id <> ?)",
+        )
+        .bind(account.to_string())
+        .bind(from.to_string())
+        .bind(to.to_string())
+        .bind(connection.to_string())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)
+    }
+
     async fn candidates(
         &mut self,
         account: AccountId,

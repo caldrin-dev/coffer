@@ -676,9 +676,10 @@ it replaces, and a record joins at most one transaction.
   with the same non-empty key and an amount within 20 % of the hold's.
 - **M5 Same amount, another description.** A record matches a candidate of its
   amount, since providers word one purchase differently. Not a candidate with a vanished
-  source of the record's connection, pending or posted, nor one without any source left,
-  when both keys are non-empty and differ: what one provider called by one shop's name
-  isn't its purchase at another. So a posted record that comes back under a new id and in
+  source of the record's connection, pending or posted, when both keys are non-empty and
+  differ: what one provider called by one shop's name isn't its purchase at another. One
+  without any source left is matched only by an equal non-empty key, since it keeps what a
+  person did to it. So a posted record that comes back under a new id and in
   other words is flagged, not joined.
 - A record and a candidate pair when each is the other's only match under M4 and M5
   together. Otherwise the record becomes new, flagged with all it matches.
@@ -688,20 +689,21 @@ it replaces, and a record joins at most one transaction.
   one the record's own connection still lists there, and only without any that of the
   others. A posted record that took a hold of its connection is not flagged with another
   pending record of that connection: it lists both, so they are two purchases.
-- **M7 Alike purchases paired another way.** Once a fetch is placed and its vanished
-  sources are removed, each transaction it created or changed is checked, whichever
-  connections report it. A record of it could move to another transaction of the same
-  amount and one of its keys within 4 days, that one's record of the same connection to a
-  next one, and so on, until one that connection doesn't report. The days are those of
-  every record of a transaction, not only the one it shows, and a record that moves on may
-  go by any key of the transaction it leaves, since M5 pairs two shops' purchases too.
+- **M7 Purchases of one amount paired another way.** Once a fetch is placed and its
+  vanished sources are removed, each transaction it created or changed is checked, and
+  each that lost a candidate, whichever connections report it. A record of it could move to
+  another transaction of the same amount within 4 days, that one's record of the same
+  connection to a next one, and so on, until one that connection doesn't report. Words
+  decide nothing, since two providers word one purchase differently, not even those of a
+  source that has just vanished: it may have been paired with another purchase's record. The
+  days are those of every record of a transaction and the one it shows.
   When an end is one that none of the transaction's connections reports, the two are
   flagged together. When there is none, but the records of every connection could move,
   the transaction isn't needed, and what is left at the ends for one connection is
   flagged with what is left for the next, one for one. Either way the purchases could have
-  been kept in one transaction fewer, and nobody can tell which pairing is right. Alike
-  transactions are followed for 90 days either way. The flag goes when both have a posted
-  record of one connection.
+  been kept in one transaction fewer, and nobody can tell which pairing is right. They
+  are followed for 90 days either way from each record. The flag goes when both have a
+  posted record of one connection.
 
 A transaction is flagged with 20 others at most: the nearest by day, then by amount,
 then by id. A provider can report thousands of one amount and day.
@@ -726,14 +728,23 @@ provider, within 4 days, join; when a provider later reports its missing one, it
 becomes a transaction of its own. The same goes for two shops' purchases of one amount,
 under M5, when each provider has reported only one of them: the count comes right later,
 but each transaction may show one shop's text and hold a record of the other's, and a note
-stays where it was written. Two tipped bills at one place whose holds fit both are flagged
+stays where it was written. A posted purchase someone wrote on, which the bank takes back,
+gives what they wrote to the next one of its amount and key within 4 days, unflagged (M3):
+that can't be told from the same purchase under a new id. Two tipped bills at one place whose holds fit both are flagged
 for a person. A provider that dates purchases later than another, over more than 90 days of
-alike purchases never more than 4 days apart, may leave a second transaction unflagged.
+alike purchases of one amount never more than 4 days apart, may leave a second transaction unflagged.
 With three providers on one account, two transactions left apart that both hold a record of
 one of them are not flagged: that provider lists two purchases.
 While one provider is ahead of another, a repeated purchase may be flagged under M7 until
-the other reports it too. A dismissed pair isn't remembered: a later change of amount or
-of records can flag it again.
+the other reports it too. A dismissed pair isn't remembered, nor is an un-merged one: any later sync that creates or
+changes a transaction of that amount, linked to the pair by others at most 4 days apart, can
+flag it again, so where two providers report a daily purchase the same question can come back
+each day for weeks, until the old ones are more than 90 days away. When a named hold and its
+posted form fail together and are applied one by one, the posted one goes first, so the hold
+is a second transaction until it is removed, unflagged when the amounts are more than 20 %
+apart. In a delta applied one by one, each record reads the 94 days around it when another
+connection reports the account, so a very large one is slow, but each is a transaction of its
+own and other writes go on between them.
 
 Removal of vanished sources happens after matching. When an imported amount changes and the transaction
 has one split, that split follows the amount (a `system:sync` change); with

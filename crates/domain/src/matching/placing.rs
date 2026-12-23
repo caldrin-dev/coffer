@@ -1,13 +1,11 @@
 //! The rules of matching v2, over one fetch (spec §8.4). M1, records already
 //! known, is the caller's: only new ones come here.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::nearby::{Apart, Nearby, Pending, Purchase, day_number};
+use super::nearby::{Apart, Nearby, Pending, Purchase};
 use super::pairing::pair_by_day;
-use super::{
-    Candidate, DATE_TOLERANCE_DAYS, Incoming, MOST_CANDIDATES, Other, Placement, Replaced, Reported,
-};
+use super::{Candidate, Incoming, MOST_CANDIDATES, Other, Placement, Replaced, Reported};
 use crate::ids::TransactionId;
 
 /// Where each of `records` goes, in their order: the new records of one fetch
@@ -45,34 +43,6 @@ pub fn place(records: &[Incoming], candidates: &[Candidate]) -> Vec<Placement> {
     }
     fetch.pair_only_matches();
     fetch.flag_the_rest()
-}
-
-/// The transactions that may be the same purchase as `record`, whose own
-/// transaction just took its amount: those near it of that amount that no
-/// record of its connection is in, unless they are holds of that connection; the
-/// nearest [`MOST_CANDIDATES`]. `candidates` leaves out the ones the fetch's
-/// records joined.
-#[must_use]
-pub fn same_amount_elsewhere<'a>(
-    record: &Incoming,
-    candidates: impl IntoIterator<Item = &'a Candidate>,
-) -> Vec<TransactionId> {
-    let day = day_number(record.posted_on);
-    let mut nearest = BTreeSet::new();
-    for candidate in candidates {
-        let apart = (day_number(candidate.posted_on) - day).abs();
-        if candidate.amount_minor == record.amount_minor
-            && apart <= DATE_TOLERANCE_DAYS
-            && candidate.own_form == Reported::Nothing
-            && !candidate.own_hold
-        {
-            nearest.insert((apart, candidate.transaction));
-            if nearest.len() > MOST_CANDIDATES {
-                nearest.pop_last();
-            }
-        }
-    }
-    nearest.into_iter().map(|(_, one)| one).collect()
 }
 
 /// Which records and candidates of one amount and key M3 pairs, in this order.
@@ -252,10 +222,15 @@ impl<'a> Fetch<'a> {
         let (candidate, known) = (&self.candidates[place], &self.known[place]);
         let bought = &self.bought[record];
         if known.amount == bought.amount {
-            // M5. What this connection called it, or nobody reports any more, isn't
-            // another shop's purchase.
-            let told = candidate.own_hold || candidate.own_key.is_some() || candidate.orphaned;
-            !(told && known.differs_in_key(bought))
+            // M5. What nobody reports any more keeps what a person did to it, so its
+            // words have to say it is this purchase. What this connection called it
+            // isn't another shop's purchase.
+            let told = candidate.own_hold || candidate.own_key.is_some();
+            if candidate.orphaned {
+                known.shares_key(bought)
+            } else {
+                !(told && known.differs_in_key(bought))
+            }
         } else {
             // M4. Another hold, for another amount, doesn't replace it, and one gone
             // since an earlier fetch may have been given up.

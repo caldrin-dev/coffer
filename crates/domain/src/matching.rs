@@ -8,13 +8,15 @@
 //! `fp1:<amount minor units>:<description key>`.
 //!
 //! `placing` holds the rules, `pairing` pairs purchases nothing but their day
-//! tells apart, `nearby` finds what lies near a record, and `regrouping` finds
-//! what alike purchases could have been paired with instead.
+//! tells apart, `nearby` finds what lies near a record, `elsewhere` finds another
+//! provider's purchases of an amount just taken, and `regrouping` finds what purchases
+//! of one amount could have been paired with instead.
 
 use jiff::civil::Date;
 
 use crate::ids::TransactionId;
 
+mod elsewhere;
 mod nearby;
 mod pairing;
 mod placing;
@@ -22,7 +24,8 @@ mod regrouping;
 #[cfg(test)]
 mod tests;
 
-pub use placing::{place, same_amount_elsewhere};
+pub use elsewhere::Elsewhere;
+pub use placing::place;
 pub use regrouping::{REGROUPED_DAYS, Regrouping, Shared};
 
 /// The most transactions one is flagged with as a possible duplicate of: the
