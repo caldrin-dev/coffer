@@ -114,7 +114,24 @@ impl World {
             .await
     }
 
+    /// One for a day to come goes straight to the store, as one entered before the ledger
+    /// refused those.
     pub(super) async fn balance_on(&self, holder: AccountId, on_day: &str, minor_units: i64) {
+        let now = self.server.clock.now();
+        if day(on_day) > now.to_zoned_datetime(jiff::tz::TimeZone::UTC).date() {
+            let mut tx = self.server.store.begin().await.unwrap();
+            tx.upsert_balance(coffer_store::BalanceSnapshot {
+                account: holder,
+                on: day(on_day),
+                balance_minor: minor_units,
+                source: coffer_domain::accounts::BalanceSource::Manual,
+                recorded_at: now,
+            })
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            return;
+        }
         self.server
             .ledger
             .set_manual_balance(&self.alice, holder, day(on_day), minor_units)

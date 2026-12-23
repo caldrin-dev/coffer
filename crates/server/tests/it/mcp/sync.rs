@@ -27,6 +27,33 @@ async fn a_balance_is_recorded_for_one_day_of_one_account() {
 }
 
 #[tokio::test]
+async fn a_day_to_come_is_refused_and_a_recorded_balance_is_taken_back() {
+    let writers = writers().await;
+    let account = writers.account("Checking").await;
+    let token = writers.writer_of(WriteArea::Balances).await;
+    let server = &writers.server;
+    let slip = json!({"account_id": account, "on": "2062-10-01", "minor_units": 1234});
+    let refused = problem(tool(server, &token, "set_account_balance", slip).await);
+    assert_eq!(refused["code"], "invalid");
+    assert_eq!(
+        refused["detail"],
+        "a balance can't be recorded for a day after today"
+    );
+    let recorded = json!({"account_id": account, "on": "2026-10-01", "minor_units": 1234});
+    value(tool(server, &token, "set_account_balance", recorded).await);
+
+    let day = json!({"account_id": account, "on": "2026-10-01"});
+    let done = value(tool(server, &token, "remove_account_balance", day.clone()).await);
+
+    assert_eq!(done, json!({}));
+    let one = json!({"account_id": account});
+    let list = value(tool(server, &token, "list_account_balances", one).await);
+    assert_eq!(list["items"], json!([]));
+    let again = problem(tool(server, &token, "remove_account_balance", day).await);
+    assert_eq!(again["code"], "not_found");
+}
+
+#[tokio::test]
 async fn a_sync_is_queued_and_refused_while_one_waits() {
     let writers = writers().await;
     let bank = connection(&writers.server, writers.alice.member).await;

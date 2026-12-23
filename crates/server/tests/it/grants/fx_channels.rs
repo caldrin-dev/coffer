@@ -574,14 +574,20 @@ async fn a_back_dated_balance_of_its_own_finds_nothing_hidden() {
             .token(Scope::Write, vec![on(scene.visible, Write)])
             .await
             .1;
-        for on_day in ["1970-01-01", "1999-01-04", "2026-11-02", "2027-06-01"] {
+        for (on_day, answered) in [
+            ("1970-01-01", StatusCode::OK),
+            ("1999-01-04", StatusCode::OK),
+            ("2026-11-02", StatusCode::OK),
+            // A day to come is refused, in the same bytes too.
+            ("2027-06-01", StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
             let uri = format!("/api/v1/accounts/{}/balances/{on_day}", scene.visible);
             let body = json!({"minor_units": 42});
             let (status, text) = scene
                 .world
                 .send(Method::PUT, &uri, &token, Some(&body), None)
                 .await;
-            assert_eq!(status, StatusCode::OK);
+            assert_eq!(status, answered, "{on_day}");
             answers.push(text);
         }
         for query in [
