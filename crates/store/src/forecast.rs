@@ -42,6 +42,7 @@ use crate::{
     SettlementRecord, Store, StoreError, StoreTx,
 };
 
+pub(crate) use months::read_buckets;
 pub use months::{BucketsData, MonthsToRead};
 
 /// Everything a forecast reads.

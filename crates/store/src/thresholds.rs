@@ -20,7 +20,9 @@ fn thresholds_from_row(row: &SqliteRow) -> Result<(Currency, CurrencyThresholds)
     Ok((currency, CurrencyThresholds { auto_cover_minor }))
 }
 
-async fn fetch_thresholds<'e>(executor: impl SqliteExecutor<'e>) -> Result<Thresholds, StoreError> {
+pub(crate) async fn fetch_thresholds<'e>(
+    executor: impl SqliteExecutor<'e>,
+) -> Result<Thresholds, StoreError> {
     sqlx::query("SELECT currency, auto_cover_minor FROM currency_thresholds")
         .fetch_all(executor)
         .await

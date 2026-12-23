@@ -18,6 +18,7 @@ mod covers;
 mod free_money;
 mod goal_progress;
 mod income_arrived;
+mod needs_a_look;
 mod projection;
 mod rule_numbers;
 pub(crate) mod settled;

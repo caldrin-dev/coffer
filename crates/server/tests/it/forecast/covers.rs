@@ -42,7 +42,7 @@ struct Plan {
     trip: Value,
 }
 
-fn from(item: &Value) -> Value {
+pub(super) fn from(item: &Value) -> Value {
     json!({"kind": "bucket", "item": item})
 }
 
@@ -50,7 +50,7 @@ fn fund() -> Value {
     json!({"kind": "emergency_fund"})
 }
 
-fn cover(from: &Value, to: &Value, minor_units: i64) -> Value {
+pub(super) fn cover(from: &Value, to: &Value, minor_units: i64) -> Value {
     json!({"from": from, "to": to, "amount": usd(minor_units)})
 }
 
@@ -119,7 +119,7 @@ impl World {
     }
 
     /// A flexible monthly budget in a category of its own, with `spent` spent on 7 November.
-    async fn spent_budget(
+    pub(super) async fn spent_budget(
         &self,
         account: AccountId,
         name: &str,
@@ -136,7 +136,7 @@ impl World {
     }
 
     /// What `path` answers, which must be 200.
-    async fn read(&self, path: &str) -> Value {
+    pub(super) async fn read(&self, path: &str) -> Value {
         let (status, text) = self.send(Method::GET, path, &self.admin, None).await;
         assert_eq!(status, StatusCode::OK, "{path}");
         serde_json::from_str(&text).unwrap()
@@ -162,7 +162,7 @@ impl World {
     }
 
     /// Makes a cover, which must succeed.
-    async fn cover(&self, body: &Value) -> Value {
+    pub(super) async fn cover(&self, body: &Value) -> Value {
         let (status, made) = self.try_cover(body).await;
         assert_eq!(status, StatusCode::CREATED);
         made
