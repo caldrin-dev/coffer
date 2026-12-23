@@ -298,7 +298,8 @@ coffer uses:
   records dated before it; a whole one judges every open one, so one dated more than 88 days
   ago, which SimpleFin no longer lists, goes once the bank speaks again. All of this, and the
   last heard and missing days, is about the bank, not the binding: unbinding a provider
-  account and binding it again changes none of it. Accepted: a charge that posts it with another amount and keeps
+  account and binding it again changes none of it. Removing the connection does end its open
+  holds, whatever the bank last said (§8.4). Accepted: a charge that posts it with another amount and keeps
   a date before the day it was last listed leaves it beside the charge until the bank next
   speaks. That errs towards counting more.
 - **New accounts** from a provider appear unbound; the API reports them so an
@@ -820,7 +821,7 @@ the question or by un-merging them, is an answer about the provider records each
   provider may be the whole reason two transactions were two purchases. The later form of a record that
   its provider names, or that keeps its id, is the same record. A new id that names nothing is another
   one, even placed on the same transaction, since it may be the other purchase's. A removed connection
-  keeps its records. A transaction that had no record when it was answered about is that side itself,
+  keeps its posted records, not its open holds. A transaction that had no record when it was answered about is that side itself,
   until a record joins it.
 - When an answer ends, M7 looks at both its transactions again in the same operation, the sync, the
   merge or the un-merge, so the pair, or a question that waited for it, may be asked about once more: an
@@ -853,6 +854,12 @@ the question or by un-merging them, is an answer about the provider records each
   now isn't the coffer account's. Otherwise only the records in the account's currency are bound: the others
   stay held, counted in the answer. A transaction someone wrote on never moves to an account of another
   currency: it stays where it is, counted as left behind.
+- **Removing a connection ends its open holds.** Nothing can report them again, so they would stay pending
+  for ever, beside the charge another provider reports. They go in the removal's own transaction, or that of
+  forgetting it, as if a fetch had left them out and the bank had spoken since: a transaction only they fed is
+  deleted when it holds no user state, and kept and flagged for review when it does, audited as any other. One
+  another connection reports too stays with that one. The holds of its unbound provider accounts go as well.
+  What posted stays, held or not.
 - **Unbinding after the connection was removed only ends the binding.** Nothing could bring its records back, so
   every transaction and balance stays, and the account takes transactions entered by hand again. Such a
   provider account can't be bound again.
@@ -954,7 +961,8 @@ posts, a record attaches, or the owner's last record vanishes, in which case
 the transaction takes the next owner's fields once. A next owner with only
 pending records takes over too, but a pending record never overwrites a posted
 transaction, so a posted transaction keeps its fields until that owner's record
-posts. A removed connection's fields stay until the owner next reports a change. With one connection nothing
+posts. A removed connection's posted fields stay until the owner next reports a change; those of its open
+holds go with them, as with any vanished record. With one connection nothing
 differs: all its records write as they always did.
 
 ### 8.5 Outbound network

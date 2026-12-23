@@ -102,6 +102,12 @@ pub(super) fn connection_card(
                     }
                 }
             }
+            @if live && may_remove {
+                p.fine {
+                    "Removing it keeps its accounts and posted transactions. Its pending ones go, "
+                    "unless someone worked on them or another connection reports them too."
+                }
+            }
             @if let Some(held) = &connection.held_cursor {
                 (held_notice(connection, held, may_release, csrf))
             }

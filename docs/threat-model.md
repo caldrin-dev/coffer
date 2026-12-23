@@ -312,6 +312,12 @@
     reach it through one. A token holding that access can still unbind and then remove the
     connection. The records of the deleted transactions then stay in the database, but nothing in
     coffer can bind them again: only a backup brings those transactions back.
+  - **Removing or forgetting a connection ends its open holds** (spec §8.4), in the removal's
+    transaction and with the access the removal needs. Only pending records go. A transaction a
+    person did something with is kept and flagged, and each one deleted, kept or handed over is
+    audited as `system:sync`, beside the member's or token's `connection.remove` or
+    `connection.forget`. Held records of an unbound provider account have no transaction, so
+    they go without an entry of their own, as in a sync.
   - **A bind after an unbind moves what was written.** The kept transactions go to the account
     it names with their notes and splits, so a token granted only that account can then read
     them, whatever account they were written on. The member who binds decides that, and the

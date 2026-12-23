@@ -33,10 +33,11 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 
 pub(crate) use self::kept_apart::look_again;
-pub(super) use self::kept_apart::{look_again_without, stop_waiting_for};
+pub(super) use self::kept_apart::look_again_without;
 use self::record::{Record, last_reported};
 use self::regrouping::Changed;
 pub use self::rejoining::apply_held;
+pub(super) use self::retiring::retire;
 use super::SyncError;
 use super::dating::{RecordDating, may_precede_window};
 use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
@@ -47,6 +48,7 @@ mod matching;
 mod record;
 mod regrouping;
 mod rejoining;
+mod retiring;
 
 /// The reason every sync change is attributed to.
 pub const SYNC_REASON: &str = "system:sync";

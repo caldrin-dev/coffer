@@ -17,6 +17,7 @@ mod pending;
 mod rebinding;
 mod regrouping;
 mod reimport;
+mod removed_connection;
 mod sequences;
 mod split_amounts;
 mod two_forms;

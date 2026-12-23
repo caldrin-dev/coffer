@@ -151,6 +151,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   provider-agnostic apply step (`apply.rs`; `apply/record.rs` checks and sanitizes an incoming
   record; `apply/holding.rs` keeps the records of an unbound provider account, a later form of a
   held one in its place; `apply/rejoining.rs` puts held records back at a bind;
+  `apply/retiring.rs` ends the open holds of a removed connection;
   `apply/matching.rs` carries out where
   `coffer_domain::matching::place` puts a whole fetch's new records, the one place the
   rules of spec §8.4 live);
