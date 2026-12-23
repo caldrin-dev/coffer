@@ -87,6 +87,29 @@ fn a_cover_of_this_month_never_pays_for_last_month() {
     }
 }
 
+/// Whether free money absorbed October's 2 or nothing was free, they are last month's: of the 4
+/// given for November's, the 1 refunded is not needed, and the list asks for none of the 2.
+#[test]
+fn last_month_is_the_same_absorbed_by_free_money_or_not() {
+    for (case, free) in [("absorbed", 1_000), ("nothing free", -4)] {
+        let (clothes, mut input) = clothes(5, 3, free);
+        let hobbies = flexible("Hobbies", d(10));
+        input.items.push(hobbies.clone());
+        input.accounts[0].balance.as_mut().unwrap().minor_units += d(10).minor_units;
+        input.covers = vec![from_item(&hobbies, &clothes, d(4).minor_units)];
+        let entries = look(&with_cover_months(input));
+        let unused: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                LookEntry::CoverNotNeeded { unused, .. } => Some(*unused),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(unused, [d(1)], "{case}");
+        assert!(overspends(entries).is_empty(), "{case}");
+    }
+}
+
 /// Today's plan says what last month was over by too: 3 raised to 6 in November were enough for
 /// October's 5, and 10 cut to 5 were not for October's 8, which November didn't spend.
 #[test]
