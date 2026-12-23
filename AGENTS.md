@@ -165,7 +165,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   duplicate candidates; `canonical/by_hand.rs` asks about purchases entered by hand that a bank
   reports too, paired by `coffer_domain::matching::pair_by_hand`, and gives one back to the person
   when its last record is gone); `cli` and
-  the `coffer` binary (`src/main.rs`). It never imports `sqlx`.
+  the `coffer` binary (`src/main.rs`); `cli/server_key.rs` alone decides whether a key goes with
+  the database, makes one only for an unused database, and replaces a lost one. It never imports `sqlx`.
 
 ## Commands
 

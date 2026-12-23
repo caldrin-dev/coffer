@@ -477,7 +477,7 @@ async fn neither_the_key_nor_the_check_value_is_shown() {
             assert!(stored == Some(check), "the value recorded for the new key");
         }
         for secret in [key.as_slice(), &check] {
-            let hex: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+            let hex = blake3::Hash::from_slice(secret).unwrap().to_string();
             let bytes = format!("{secret:?}");
             for form in [hex, bytes] {
                 assert!(!shown.contains(&form), "key {which} is shown");
