@@ -90,6 +90,7 @@ pub use transactions::{
     SplitRecord, TransactionFilter, TransactionRecord, UserFieldChanges,
 };
 pub use transfer_links::{NewTransferLink, TransferLinkRecord, TransferLinkSide};
+pub use unbinding::LeftRecord;
 
 /// How long a writer waits for the write lock before it fails. A sync
 /// applies each provider account in one transaction (spec: an interrupted

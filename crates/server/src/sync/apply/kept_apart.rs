@@ -13,7 +13,7 @@ use jiff::civil::Date;
 use jiff::{Span, Timestamp};
 
 use super::Apply;
-use super::regrouping::Changed;
+use super::regrouping::{Changed, Reporter};
 use crate::sync::SyncError;
 
 /// How many days past a purchase a provider may be and still report it: it dates one a day
@@ -53,15 +53,25 @@ impl Pairs {
 /// A transaction that could be another one reported apart.
 pub(super) struct Side {
     pub(super) transaction: TransactionId,
-    pub(super) connections: BTreeSet<ConnectionId>,
+    pub(super) reporters: BTreeSet<Reporter>,
     /// The latest day it shows or a record of it does.
     pub(super) last_day: Date,
+}
+
+impl Side {
+    /// Every record it had is held, waiting to be bound again.
+    fn waits_for_its_records(&self) -> bool {
+        let mut reporters = self.reporters.iter();
+        reporters.all(|one| matches!(one, Reporter::Unbound(_)))
+    }
 }
 
 /// The answers that stand, and how far each connection has come since.
 #[derive(Debug)]
 pub(super) struct Answers {
     pairs: Pairs,
+    /// The pairs whose answer doesn't stand now.
+    lapsed: Pairs,
     sides: Vec<KeptApart>,
     /// The day of the latest record of each connection that still reports the account.
     latest: HashMap<ConnectionId, Date>,
@@ -79,21 +89,31 @@ impl Answers {
     /// question. A pair already answered isn't. When one of them was told apart from any
     /// other, it is known to be a purchase only some providers report, and each day's new
     /// purchase looks like it until the others report that too: so it waits until they
-    /// have gone past it without, or don't report the account any more.
+    /// have gone past it without, or don't report the account any more. An answer about
+    /// records that are all held stands again once they are back, unless its pair is asked
+    /// about meanwhile, so it isn't.
     pub(super) fn leave_open(&self, one: &Side, other: &Side) -> bool {
         if self.pairs.apart(one.transaction, other.transaction) {
+            return false;
+        }
+        if (one.waits_for_its_records() || other.waits_for_its_records())
+            && self.lapsed.apart(one.transaction, other.transaction)
+        {
             return false;
         }
         let told = self.pairs.told(one.transaction) || self.pairs.told(other.transaction);
         !told || (self.passed(one, other) && self.passed(other, one))
     }
 
-    /// Whether a connection of `other` has gone past the day it would report `one` on. A
+    /// Whether one that reported `other` has gone past the day it would report `one` on. A
     /// longer wait than [`DAYS_WAITED`] would be for good where a purchase is made every
     /// day: what is left over moves on with them.
     fn passed(&self, one: &Side, other: &Side) -> bool {
         let last = one.last_day.saturating_add(Span::new().days(DAYS_WAITED));
-        let mut latest = other.connections.iter().map(|one| self.latest.get(one));
+        let mut latest = other.reporters.iter().map(|one| match one {
+            Reporter::Connection(connection) => self.latest.get(connection),
+            Reporter::Unbound(_) => None,
+        });
         latest.any(|latest| latest.is_none_or(|day| *day > last))
     }
 
@@ -206,20 +226,29 @@ impl Apply<'_> {
         &mut self,
         account: &AccountRecord,
     ) -> Result<Vec<KeptApart>, SyncError> {
+        Ok(self.sides(account).await?.0)
+    }
+
+    /// The answers of `account` that stand without the records about to vanish, and those
+    /// that don't.
+    async fn sides(
+        &mut self,
+        account: &AccountRecord,
+    ) -> Result<(Vec<KeptApart>, Vec<KeptApart>), SyncError> {
         let gone = [&self.vanished, self.vanishing];
-        let mut sides = self.tx.kept_apart(account.id, &gone).await?;
-        sides.retain(|side| side.stands);
-        Ok(sides)
+        let sides = self.tx.kept_apart(account.id, &gone).await?;
+        Ok(sides.into_iter().partition(|side| side.stands))
     }
 
     pub(super) async fn answers(&mut self, account: &AccountRecord) -> Result<Answers, SyncError> {
-        let sides = self.standing(account).await?;
+        let (sides, lapsed) = self.sides(account).await?;
         let standing: HashSet<_> = sides.iter().map(|side| side.answer).collect();
         let stood = self.told.iter().filter(|side| side.stands);
         let ended = stood.filter(|side| !standing.contains(&side.answer));
         Ok(Answers {
             ended: ended.map(|side| side.transaction).collect(),
             pairs: Pairs::new(&sides),
+            lapsed: Pairs::new(&lapsed),
             latest: if sides.is_empty() {
                 HashMap::new()
             } else {
