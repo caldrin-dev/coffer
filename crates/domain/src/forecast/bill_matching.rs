@@ -169,12 +169,13 @@ fn undoes(refunded: i128, charge: i128) -> bool {
 /// What each outflow can still pay, and the refunds that left all of them standing. A refund undoes
 /// the newest charge it is the right size for, in its category and currency and on or before its
 /// own day, and that charge then pays nothing, the safe direction. Any other refund only lowers what
-/// its category spent, which a budget's pool reads. `reaches` says whether a refund, given first, may
-/// undo a charge at all. `order` is the positions of `rows` by date.
+/// its category spent, which a budget's pool reads. `reaches_from` is the first day whose charges a
+/// refund may undo: none before it is looked at, so that refunds over many years stay cheap where
+/// each only reaches its own month. `order` is the positions of `rows` by date.
 pub(super) fn after_refunds(
     rows: &[SpentTransaction],
     order: &[usize],
-    reaches: impl Fn(&SpentTransaction, &SpentTransaction) -> bool,
+    reaches_from: impl Fn(&SpentTransaction) -> Date,
 ) -> (Vec<i128>, Vec<usize>) {
     let mut left: Vec<i128> = rows
         .iter()
@@ -186,15 +187,17 @@ pub(super) fn after_refunds(
             continue;
         };
         let refunded = -i128::from(refund.spent_minor);
-        let undone = order.iter().rev().copied().find(|&at| {
+        let count_while = |holds: &dyn Fn(Date) -> bool| {
+            order.partition_point(|&at| rows.get(at).is_some_and(|row| holds(row.posted_on)))
+        };
+        let first = reaches_from(refund);
+        let days = count_while(&|on| on < first)..count_while(&|on| on <= refund.posted_on);
+        let reached = order.get(days).unwrap_or_default();
+        let undone = reached.iter().rev().copied().find(|&at| {
             rows.get(at)
                 .zip(left.get(at))
                 .is_some_and(|(row, &amount)| {
-                    amount > 0
-                        && key_of(row) == key_of(refund)
-                        && row.posted_on <= refund.posted_on
-                        && undoes(refunded, amount)
-                        && reaches(refund, row)
+                    amount > 0 && key_of(row) == key_of(refund) && undoes(refunded, amount)
                 })
         });
         match undone.and_then(|at| left.get_mut(at)) {
@@ -254,7 +257,7 @@ pub(super) fn match_bills(bills: &[Bill], input: &ForecastInput) -> Matching {
     let rows = &input.spent_transactions;
     let mut order: Vec<usize> = (0..rows.len()).collect();
     order.sort_by_key(|&at| rows.get(at).map(|row| (row.posted_on, row.transaction)));
-    let (left, uncounted_refunds) = after_refunds(rows, &order, |_, _| true);
+    let (left, uncounted_refunds) = after_refunds(rows, &order, |_| Date::MIN);
     let payments: Vec<Payment<'_>> = order
         .into_iter()
         .filter_map(|at| {

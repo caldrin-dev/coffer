@@ -161,9 +161,9 @@ pub fn record_months(input: MonthsInput) -> Result<MonthsRecord, ForecastError> 
 
     rows.sort_by_key(|row| (row.posted_on, row.transaction, row.category));
     let order: Vec<usize> = (0..rows.len()).collect();
-    let (left, refunds_alone) = after_refunds(&rows, &order, |refund, charge| match refunds {
-        RefundsUndo::AnyMonthThrough(day) if refund.posted_on <= day => true,
-        _ => refund.posted_on.first_of_month() == charge.posted_on.first_of_month(),
+    let (left, refunds_alone) = after_refunds(&rows, &order, |refund| match refunds {
+        RefundsUndo::AnyMonthThrough(day) if refund.posted_on <= day => Date::MIN,
+        _ => refund.posted_on.first_of_month(),
     });
 
     let first = CalendarMonth::of(first_matched(from)).map_err(|_| ForecastError::OutOfRange)?;
