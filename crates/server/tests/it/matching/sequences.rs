@@ -10,8 +10,11 @@ use coffer_domain::ids::TransactionId;
 use coffer_server::sync::apply::{Coverage, NormalizedTransaction};
 use coffer_store::TransactionRecord;
 
-/// How many sequences are tried. All of them take a few seconds.
-const SEQUENCES: u64 = 120;
+/// The sequences tried are spread evenly over the 4,000 that all held when the rules last
+/// changed: each part takes every 148th, about ten seconds on a busy machine.
+const TRIED: u64 = 4_000;
+const APART: u64 = 37;
+const PARTS: u64 = 4;
 
 const SHOPS: [(&str, i64, i64); 5] = [
     ("METRO TRANSIT FARE", -290, -290),
@@ -237,13 +240,33 @@ async fn all_hold(seeds: impl Iterator<Item = u64>) {
     assert!(wrong.is_empty(), "{} go wrong, {smallest:?}", wrong.len());
 }
 
-#[tokio::test]
-async fn every_purchase_is_held_once_or_flagged() {
-    all_hold(0..SEQUENCES / 2).await;
+async fn a_part_holds(part: u64) {
+    let step = usize::try_from(APART * PARTS).unwrap_or(usize::MAX);
+    all_hold((part * APART..TRIED).step_by(step)).await;
 }
 
 #[tokio::test]
-async fn every_purchase_is_held_once_or_flagged_in_more_sequences() {
-    // Two that once went wrong, found by trying thousands.
-    all_hold((SEQUENCES / 2..SEQUENCES).chain([805, 2676])).await;
+async fn every_purchase_is_held_once_or_flagged_part_1() {
+    a_part_holds(0).await;
+}
+
+#[tokio::test]
+async fn every_purchase_is_held_once_or_flagged_part_2() {
+    a_part_holds(1).await;
+}
+
+#[tokio::test]
+async fn every_purchase_is_held_once_or_flagged_part_3() {
+    a_part_holds(2).await;
+}
+
+#[tokio::test]
+async fn every_purchase_is_held_once_or_flagged_part_4() {
+    a_part_holds(3).await;
+}
+
+/// Those that once went wrong, found by trying all 4,000. `regrouping` tells their stories.
+#[tokio::test]
+async fn sequences_that_went_wrong_hold() {
+    all_hold([662, 685, 805, 853, 1644, 2397, 2676, 3125, 3146].into_iter()).await;
 }
