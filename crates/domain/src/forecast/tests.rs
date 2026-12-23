@@ -8,16 +8,16 @@ use jiff::civil::{Date, date};
 
 use super::{
     AccountInput, BalanceInput, CategorySpent, Caution, CurrencyTotals, Forecast, ForecastInput,
-    ForecastStatus, ItemInput, ItemLine, LineSource, NotCountedReason, SpentTransaction,
-    bills_looked_at_from, compute_forecast,
+    ForecastStatus, ItemInput, ItemLine, LineSource, MonthsInput, NotCountedReason, RefundsUndo,
+    SpentTransaction, bills_looked_at_from, compute_forecast, covers_read_from, record_months,
 };
 use crate::accounts::{BelongsTo, LiquidityClass};
 use crate::fx::RateBook;
 use crate::ids::{AccountId, CategoryId, PlannedItemId, TransactionId};
 use crate::money::{Currency, Money};
 use crate::plan::{
-    EmergencyFundTarget, EmergencyFunds, IntervalUnit, MonthSpan, PlanDirection, PlanSchedule,
-    PlanSpending, PlanTier, default_tier, spending_applies,
+    CalendarMonth, EmergencyFundTarget, EmergencyFunds, IntervalUnit, MonthSpan, PlanDirection,
+    PlanSchedule, PlanSpending, PlanTier, default_tier, spending_applies,
 };
 
 mod account_cautions;
@@ -115,6 +115,32 @@ fn household() -> ForecastInput {
         rates: RateBook::default(),
         unbound: Vec::new(),
         feeds: Vec::new(),
+        covers: Vec::new(),
+        cover_months: None,
+    }
+}
+
+/// `input` with the record its covers need, as the ledger gives it.
+fn with_cover_months(input: ForecastInput) -> ForecastInput {
+    let from = covers_read_from(&input.items, &input.covers, input.as_of, input.today).unwrap();
+    let record = from.map(|from| {
+        record_months(MonthsInput {
+            today: input.today,
+            from,
+            through: CalendarMonth::of(input.today).unwrap(),
+            items: input.items.clone(),
+            spent_transactions: input.spent_transactions.clone(),
+            refunds: RefundsUndo::ItsMonth,
+            this_month: Some(ForecastInput {
+                as_of: input.today,
+                ..input.clone()
+            }),
+        })
+        .unwrap()
+    });
+    ForecastInput {
+        cover_months: record,
+        ..input
     }
 }
 

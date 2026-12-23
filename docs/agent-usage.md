@@ -62,7 +62,7 @@ A `write` or `admin` token names what it may change: one or more areas, or
 |---|---|---|
 | `review` | Review transactions | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee and notes), `POST /api/v1/transactions/batch` |
 | `categories` | Change categories | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}`, `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` |
-| `plan` | Change the plan | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}`, `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}`, and `PATCH /api/v1/future/settings`. Not deleting a planned item. |
+| `plan` | Change the plan | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}`, `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}`, `POST /api/v1/covers`, `DELETE /api/v1/covers/{cover_id}`, and `PATCH /api/v1/future/settings`. Not deleting a planned item. |
 | `balances` | Record balances | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` |
 | `sync` | Ask for a sync | `POST /api/v1/connections/{connection_id}/sync` |
 
@@ -74,8 +74,8 @@ area above names needs `everything`**, even from a token holding all five areas.
 
 Over MCP, `review` shows `review_transactions`, `categories` shows `create_category`,
 `update_category`, `create_category_group` and `update_category_group`, `plan` shows
-`create_plan_item`, `update_plan_item`, `settle_plan_item`, `unsettle_plan_item` and
-`set_future_settings`, `balances` shows `set_account_balance` and `remove_account_balance`, and
+`create_plan_item`, `update_plan_item`, `settle_plan_item`, `unsettle_plan_item`,
+`create_cover`, `remove_cover` and `set_future_settings`, `balances` shows `set_account_balance` and `remove_account_balance`, and
 `sync` shows `request_sync`
 (see [Connecting over MCP](#connecting-over-mcp)).
 
@@ -715,6 +715,39 @@ number: `surplus` is `null` and `blockers` say why). **Never report a
 `provisional` number without its cautions**, and never report a number for an
 `unavailable` one: say what blocks it and what to do.
 
+### Covers
+
+A bucket that is over takes its overspend from free money. A cover takes it from another bucket, a
+goal or the emergency fund instead, for this month only. It changes the plan and moves no money
+between accounts. Make one only when the member asked for it.
+
+- `POST /api/v1/covers` (`write`, the `plan` area, `all` at `write` for a token with grants) takes
+  `from` (`{"kind": "bucket", "item": "<planned item>"}`, a goal included, or
+  `{"kind": "emergency_fund"}`), `to`, the planned item of the bucket that is over, and `amount`.
+  Send an `Idempotency-Key`.
+- **What may cover what** goes by the source's `tier`: `must_pay` covers nothing, `essentials` only
+  `essentials`, `flexible` those two, and a goal or the emergency fund any bucket.
+- **A goal or the emergency fund** needs `confirmed: true`. Tell the member first what it does: a
+  goal has that much less set aside and catches up evenly by its due date, and the emergency fund
+  frees no money, it only marks the overspend as covered. One must be set in that currency. The
+  cover is a record of where the money came from, so removing the fund later leaves it as it was.
+- **How much:** at most the bucket's `uncovered`, and at most the source's `left` (a goal's
+  `set_aside`), all in one currency. Anything else is a 422 that says why.
+- `GET /api/v1/covers?month=YYYY-MM` (`read`, `all` at `transactions` for a token with grants)
+  lists a month's covers, by default this month's. `on` is the household's day each was made.
+- `DELETE /api/v1/covers/{cover_id}` takes back one of this month, and every number returns to what
+  it was. A finished month's cover stays: 409. So take back one that is no longer needed before the
+  month ends: after it, what it drew from a goal stays drawn, counts as free money until the goal
+  has caught up, and only the goal's `short` says so.
+- **Deleting a planned item** takes this month's covers naming it along, and its audit entry keeps
+  them. An item a finished month's cover names can't be deleted (409): make it inactive, which
+  leaves the other side of that month as it was.
+- **When a cover stops fitting**, the numbers that read it are `provisional` with
+  `cover_falls_short` or `cover_not_needed`: see the
+  [cautions](agent-forecast.md).
+- Each cover made or taken back is audited, as `cover.create` or `cover.delete`.
+- Over MCP these are `create_cover`, `list_covers` and `remove_cover`.
+
 ### Where net worth is heading
 
 `GET /api/v1/future` (`read`) projects net worth 25 years ahead in today's money, as a range,
@@ -935,6 +968,7 @@ blockers applies word for word.
 | `get_free_money` | `GET /api/v1/free-money` | `read`, and `all` at `transactions` |
 | `get_cash_projection` | `GET /api/v1/cash-projection` | `read`, and `all` at `transactions` |
 | `get_buckets` | `GET /api/v1/buckets` | `read`, and `all` at `transactions` |
+| `list_covers` | `GET /api/v1/covers` | `read`, and `all` at `transactions` |
 | `get_future` | `GET /api/v1/future` | `read`, and `all` at `transactions` |
 | `get_plan_vs_actual` | `GET /api/v1/reports/plan-vs-actual` | `read`, and `all` at `transactions` |
 | `get_spending` | `GET /api/v1/reports/spending` | `read`, and `all` at `transactions` |
@@ -946,6 +980,7 @@ blockers applies word for word.
 | `create_category_group`, `update_category_group` | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
 | `create_plan_item`, `update_plan_item` | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `settle_plan_item`, `unsettle_plan_item` | `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
+| `create_cover`, `remove_cover` | `POST /api/v1/covers`, `DELETE /api/v1/covers/{cover_id}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `set_future_settings` | `PATCH /api/v1/future/settings` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `set_account_balance`, `remove_account_balance` | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` | `write` on the account, and the `balances` area |
 | `request_sync` | `POST /api/v1/connections/{connection_id}/sync` | `write`, `all` at `write` for a token with grants, and the `sync` area |
@@ -974,8 +1009,8 @@ it already has, and `archived: false` restores it. A tool can't delete one.
 the web page or through the API, because it rewrites past reports: money in a `transfer`
 category leaves spending, past months included.
 
-A tool call has no request headers, so `create_category`, `create_category_group` and
-`create_plan_item` take the
+A tool call has no request headers, so `create_category`, `create_category_group`,
+`create_plan_item` and `create_cover` take the
 [`Idempotency-Key`](#retrying-creates) as an optional `idempotency_key` argument, with the
 same rules and answers. Keys are shared with the API, with one limit: a key replays between the
 API and MCP only when the API's body is byte for byte what the tool sends (compact JSON,

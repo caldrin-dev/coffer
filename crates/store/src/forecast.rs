@@ -21,6 +21,7 @@ use sqlx::sqlite::SqliteRow;
 use crate::accounts::account_from_row;
 use crate::balances::snapshot_from_row;
 use crate::convert::{int, parsed, parsed_opt, text};
+use crate::covers::{self, CoverRecord};
 use crate::emergency_funds::fetch_emergency_funds;
 use crate::household::fetch_forecast_settings;
 use crate::planned_items::read_all as read_planned_items;
@@ -57,6 +58,8 @@ pub struct ForecastData {
     pub items: Vec<PlannedItemRecord>,
     /// Every settlement, ordered by item and month.
     pub settlements: Vec<SettlementRecord>,
+    /// Every cover made for `as_of`'s month or an earlier one, ordered by month and id.
+    pub covers: Vec<CoverRecord>,
     /// Spending linked to each goal, positive for money spent.
     pub goal_spent: Vec<(PlannedItemId, i64)>,
     /// The goals with spending linked on both the household's accounts and an account that
@@ -594,7 +597,7 @@ async fn goal_spending(
         .collect()
 }
 
-/// What [`Store::forecast_data`] answers, inside the read transaction `conn` is in.
+/// Everything a forecast from `as_of` reads, inside the read transaction `conn` is in.
 async fn read_forecast(
     conn: &mut SqliteConnection,
     as_of: Date,
@@ -644,6 +647,7 @@ async fn read_forecast(
         accounts,
         items,
         settlements,
+        covers: covers::through(conn, month).await?,
         goal_spent,
         goals_linked_both_sides,
         goal_spending_accounts,
@@ -664,42 +668,47 @@ async fn read_forecast(
 }
 
 impl Store {
-    /// Everything a forecast from `as_of` reads, seen at one moment.
+    /// What was taken from the goals, on every account, as a forecast from `as_of` reads it, seen
+    /// at one moment.
     ///
     /// # Errors
     ///
-    /// [`StoreError::SumTooLarge`] for a sum too large for the database; backend
-    /// failures, including a row that no longer parses.
-    pub async fn forecast_data(&self, as_of: Date) -> Result<ForecastData, StoreError> {
-        // One read transaction: a sync committing midway can't split a forecast.
+    /// As [`Self::forecast_data_with_months`].
+    pub async fn goals_used(&self, as_of: Date) -> Result<GoalsUsed, StoreError> {
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let data = read_forecast(&mut tx, as_of).await?;
+        let used = read_goals_used(&mut tx, as_of).await?;
         tx.commit().await.map_err(StoreError::from_sqlx)?;
-        Ok(data)
-    }
-
-    /// The spending linked to each goal that has any, on every account, as a forecast from
-    /// `as_of` reads it: positive for money spent, ordered by goal.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::forecast_data`].
-    pub async fn goal_spent(&self, as_of: Date) -> Result<Vec<(PlannedItemId, i64)>, StoreError> {
-        let mut conn = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
-        goal_spending(&mut conn, &as_of.to_string()).await
+        Ok(used)
     }
 }
 
 impl StoreTx {
-    /// [`Store::goal_spent`], as seen by this transaction.
+    /// [`Store::goals_used`], as seen by this transaction.
     ///
     /// # Errors
     ///
-    /// As [`Store::forecast_data`].
-    pub async fn goal_spent(
-        &mut self,
-        as_of: Date,
-    ) -> Result<Vec<(PlannedItemId, i64)>, StoreError> {
-        goal_spending(&mut self.tx, &as_of.to_string()).await
+    /// As [`Store::forecast_data_with_months`].
+    pub async fn goals_used(&mut self, as_of: Date) -> Result<GoalsUsed, StoreError> {
+        read_goals_used(&mut self.tx, as_of).await
     }
+}
+
+/// What lowers what goals have set aside.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GoalsUsed {
+    /// The spending linked to each goal that has any, positive for money spent, ordered by goal.
+    pub spent: Vec<(PlannedItemId, i64)>,
+    /// Every cover made for the day's month or an earlier one, a goal its source or not.
+    pub covers: Vec<CoverRecord>,
+}
+
+async fn read_goals_used(
+    conn: &mut SqliteConnection,
+    as_of: Date,
+) -> Result<GoalsUsed, StoreError> {
+    let month = CalendarMonth::of(as_of).map_err(StoreError::backend)?;
+    Ok(GoalsUsed {
+        spent: goal_spending(&mut *conn, &as_of.to_string()).await?,
+        covers: covers::through(conn, month).await?,
+    })
 }

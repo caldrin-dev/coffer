@@ -212,7 +212,7 @@ Issue numbers are `07a` = #140 up to `07v` = #161, in letter order.
 
 ### Phase 5 — Covers and overspend
 
-**07n — Covers** · #153 · migration `0033`
+**07n — Covers** · #153 · migration `0035`
 - Scope: `covers (id, month, from_item, to_item, amount, currency, member, agent, created_at)`; domain
   rules by tier (§4.1, §4.6.3; never from must pay, from saving toward and the emergency fund only when
   chosen, never investments); a goal cover draws on the goal (§10.2), an emergency fund cover is a

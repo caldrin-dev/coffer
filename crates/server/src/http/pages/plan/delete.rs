@@ -37,9 +37,9 @@ fn confirm_content(item: &PlannedItemView, csrf: &str) -> Markup {
         h1 { "Delete " (item.name) "?" }
         section.card id="confirm-delete" {
             p {
-                "This deletes " (item.name) " for good, with the months settled for it. The "
-                "forecast stops counting it, and the audit log keeps what it was. Transactions "
-                "stay as they are."
+                "This deletes " (item.name) " for good, with the months settled for it and this "
+                "month's covers that name it. The forecast stops counting it, and the audit log "
+                "keeps what it was. Transactions stay as they are."
             }
             @if matches!(item.schedule, PlanSchedule::Goal { .. }) {
                 p {

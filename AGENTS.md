@@ -26,7 +26,10 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   behind the cash forecast and plan versus actual (`forecast.rs` computes it; its
   `book.rs`, `lines.rs` and `cautions.rs` hold the running amounts, the line each
   account, item and goal gets, and what makes the answer provisional; `free_money.rs`
-  computes free money per currency from the same pieces, and `projection.rs` the cash
+  computes free money per currency from the same pieces, `covers.rs` moves what one bucket or
+  goal covered of another's overspend (the rule is `plan/cover.rs`, its refusals `plan/error.rs`; `covers/needed.rs` says which part
+  of this month's covers nothing needs any more),
+  `settled_pools.rs` says what a settled bill leaves its category's budgets, and `projection.rs` the cash
   projection, day by day over 3 months with its low point and, in `projection/causes.rs`, what caused it, so the three can't disagree;
   `bills_paid.rs` says what paid each occurrence of a bill, `income_arrived.rs` which planned
   income already arrived and which may have (spec R9d),
@@ -46,7 +49,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   type, so a different database backend changes only this crate. It holds
   transactions, counted without reading them in `transactions/count.rs` with the
   listing's own filter, planned items and their settlements, the household settings (with the
-  display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency),
+  display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), covers (`covers.rs`),
   exchange rates and their coverage, the daily net worth
   table (`net_worth.rs`, **the only file that writes `account_daily_values`**:
   a snapshot, a rate, the display currency or a time zone that puts today before its
@@ -94,7 +97,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
   `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items`,
-  `settlements` (one month of a planned item marked paid or skipped), the
+  `settlements` (one month of a planned item marked paid or skipped), `covers` (an overspend of
+  this month taken from another bucket, a goal or the emergency fund, checked against the month's
+  buckets under the write lock, and taken back), the
   household forecast `settings`, `emergency_funds` (one currency's target set or removed by an
   admin, audited, and read only with the forecast's access), the `forecast` and its what-if,
   the `spending` report (the forecast's access),

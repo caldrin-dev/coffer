@@ -12,7 +12,7 @@ use coffer_store::{
 use jiff::civil::{Date, date};
 
 use super::super::plan::{at, one_off, world};
-use super::{AS_OF, Flag, cash_account};
+use super::{AS_OF, Flag, cash_account, read_forecast};
 
 #[tokio::test]
 async fn balance_is_latest_on_or_before_as_of() {
@@ -23,7 +23,7 @@ async fn balance_is_latest_on_or_before_as_of() {
     world.balance(world.account, date(2026, 11, 16), 300).await;
     world.balance(without, date(2026, 11, 16), 400).await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = read_forecast(&world.store, AS_OF).await;
 
     let balance_of = |account: AccountId| {
         data.accounts
@@ -59,7 +59,7 @@ async fn forecast_data_lists_closed_accounts() {
     .unwrap();
     tx.commit().await.unwrap();
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = read_forecast(&world.store, AS_OF).await;
 
     assert!(data.accounts.len() == 1, "closed ones are listed too");
 }
@@ -95,7 +95,7 @@ async fn spent_transactions_reach_back_a_month_one_by_one() {
         .spend(world.account, date(2026, 11, 11), -500_000)
         .await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = read_forecast(&world.store, AS_OF).await;
 
     let rows: Vec<(Date, i64, bool)> = data
         .spent_transactions
@@ -150,7 +150,7 @@ async fn received_transactions_are_the_income_the_balance_shows() {
     world.flag(Flag::SourceRemoved, 400).await;
     world.flag(Flag::SourceRemoved, -500).await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = read_forecast(&world.store, AS_OF).await;
 
     let mut rows: Vec<(Date, i64, bool)> = data
         .received_transactions
@@ -241,7 +241,7 @@ async fn forecast_items_load_in_a_deterministic_order() {
     }
     tx.commit().await.unwrap();
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = read_forecast(&world.store, AS_OF).await;
 
     let ids: Vec<String> = data.items.iter().map(|item| item.id.to_string()).collect();
     assert_eq!(
@@ -262,7 +262,7 @@ async fn forecast_items_are_only_the_active_ones() {
         })
         .await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = read_forecast(&world.store, AS_OF).await;
 
     let ids: Vec<PlannedItemId> = data.items.iter().map(|item| item.id).collect();
     assert_eq!(ids, [active]);
@@ -304,7 +304,7 @@ async fn category_spent_leaves_out_what_does_not_count() {
     world.spend(excluded, on, -8).await;
     world.spend(invested, on, -16).await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = read_forecast(&world.store, AS_OF).await;
 
     assert_eq!(data.category_spent, []);
 }
@@ -346,7 +346,7 @@ async fn loose_ends_count_uncategorized_outflows_and_duplicates() {
     .await
     .unwrap();
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = read_forecast(&world.store, AS_OF).await;
 
     assert_eq!(
         data.loose_ends,
@@ -385,7 +385,7 @@ async fn forecast_data_reads_connections_with_their_status() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = read_forecast(&world.store, AS_OF).await;
 
     assert_eq!(
         data.connections,
@@ -456,7 +456,7 @@ async fn category_spent_applies_a_flag_split_by_split() {
         .await;
     world.flag(Flag::SplitMismatch, -300).await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = read_forecast(&world.store, AS_OF).await;
 
     let spent_in = |category: CategoryId| {
         data.category_spent
@@ -509,7 +509,7 @@ async fn a_split_across_categories_counts_in_each() {
         )
         .await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = read_forecast(&world.store, AS_OF).await;
 
     let spent_in = |category: CategoryId| {
         data.category_spent
@@ -545,7 +545,7 @@ async fn category_spent_groups_by_currency() {
         .split_transaction(euros, on, "EUR", &[split(-20)])
         .await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = read_forecast(&world.store, AS_OF).await;
 
     let rows: Vec<(&str, i64)> = data
         .category_spent

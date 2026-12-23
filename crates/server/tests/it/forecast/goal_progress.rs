@@ -43,6 +43,8 @@ fn progress(accrued: i64, set_aside: i64, spent: i64, remaining: i64) -> Value {
         "set_aside": usd(set_aside),
         "spent": usd(spent),
         "remaining": usd(remaining),
+        "drawn": usd(0),
+        "short": usd(0),
     })
 }
 

@@ -1,0 +1,450 @@
+//! What covers do to a month (money redesign §4.6, §10.2): each moves planned money from the bucket
+//! that gave it to the one that was over. Spending never moves, so which payment paid a bill and
+//! which budget a purchase counts on are the same with covers as without.
+//!
+//! - **No cover of this month makes money.** What a bucket is given is what its source gave, never
+//!   more than the source planned, in the order the covers were made. So what the buckets plan adds
+//!   up to the same, but for what came from a goal, and no need goes below 0.
+//! - **The plan as it is now decides.** A cover made this month whose source or target is no longer
+//!   in the month's plan, is in another currency, or whose tiers no longer allow it moves nothing,
+//!   and one whose source now plans less moves only that. What is missing is a caution.
+//! - **A finished month's cover is history.** It moved its money then, so pausing an item or
+//!   changing its tier, currency or schedule since changes nothing of the other side. A source
+//!   that plans less now gives only that, so it never plans less than nothing.
+//! - **What a bucket no longer needs** of this month's covers and doesn't hold is free, with a
+//!   caution to take the cover back before the month ends (`needed.rs`).
+//! - **A goal stays drawn on**, in the month and after it, and catches up evenly by its due date
+//!   ([`goal_set_aside`](crate::plan::goal_set_aside)), since it still needs its whole target.
+//! - **The emergency fund** gives nothing here, since it is worked out and not kept (§4.4): the
+//!   cover only marks the overspend as covered.
+//! - **A month keeps the covers made for it**, and no other month's change it. A budget that
+//!   repeats less often than monthly plans its whole period, so it keeps them until that ends.
+//!   Free money and the forecast hold money for one only in the month of its occurrence, so in
+//!   any other month what it gives or gets changes the bucket and not what is held for it.
+
+use std::collections::BTreeMap;
+
+use jiff::civil::Date;
+
+use super::bills_paid::occurrences_paid;
+use super::buckets::{carries_excess, long_budgets, skips_a_month};
+use super::reduction::{ItemAdjustment, PoolKey, is_stored_budget, pool_key};
+use super::{
+    Caution, ForecastError, ForecastInput, ItemInput, LineSource, LongBudget, count, money,
+};
+use crate::ids::{CoverId, PlannedItemId};
+use crate::money::{Currency, Money};
+use crate::plan::{
+    CalendarMonth, CoverSource, GoalDraw, PlanDirection, PlanSchedule, PlanTier, SettlementKind,
+    may_lend,
+};
+
+mod needed;
+
+pub use needed::covers_read_from;
+pub(super) use needed::not_needed;
+
+/// A cover: an overspend of one month taken from somewhere other than free money. Whether it may
+/// be made is [`check_cover`](crate::plan::check_cover)'s to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CoverInput {
+    pub id: CoverId,
+    /// The month whose overspend it covers.
+    pub month: CalendarMonth,
+    /// The day of `month` it was made, from which a goal it drew on catches up.
+    pub on: Date,
+    pub from: CoverSource,
+    pub to: PlannedItemId,
+    pub amount: Money,
+}
+
+impl CoverInput {
+    /// What it takes from its source, if that is a goal.
+    fn draw(&self) -> GoalDraw {
+        GoalDraw {
+            on: self.on,
+            amount_minor: self.amount.minor_units.max(0),
+        }
+    }
+}
+
+/// What `covers` drew from `goal`, in `currency`, for the months up to and including `through`:
+/// what [`goal_set_aside`](crate::plan::goal_set_aside) reads.
+#[must_use]
+pub fn goal_draws(
+    covers: &[CoverInput],
+    goal: PlannedItemId,
+    currency: Currency,
+    through: CalendarMonth,
+) -> Vec<GoalDraw> {
+    covers
+        .iter()
+        .filter(|cover| {
+            cover.from == CoverSource::Bucket(goal)
+                && cover.month <= through
+                && cover.amount.currency == currency
+        })
+        .map(CoverInput::draw)
+        .collect()
+}
+
+/// What covers did to one item in one month, or in the period of a budget that repeats less often
+/// than monthly.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Moves {
+    /// Given to it by a bucket or a goal.
+    pub(super) into: i128,
+    pub(super) out_of: i128,
+    /// What the emergency fund covers of its overspend, which moves nothing.
+    pub(super) from_fund: i128,
+    /// All that was ever drawn from it, for a goal.
+    pub(super) draws: Vec<GoalDraw>,
+    /// Those it is on either side of, in the order they were made.
+    pub(super) covers: Vec<CoverId>,
+}
+
+impl Moves {
+    /// What its draws add up to, whatever a goal has caught up since.
+    pub(super) fn drawn(&self) -> i128 {
+        let amounts = self.draws.iter().map(|draw| i128::from(draw.amount_minor));
+        amounts.sum()
+    }
+}
+
+/// A bucket's running amounts, in minor units.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Figures {
+    pub(super) planned: i128,
+    pub(super) spent: i128,
+    pub(super) left: i128,
+    pub(super) over: i128,
+    /// What was planned and will not be spent: a bill paid for less, or skipped.
+    saved: i128,
+    is_budget: bool,
+}
+
+impl Figures {
+    /// A budget's: its category's spending uses it up.
+    pub(super) fn of_budget(planned: i128, spent: i128) -> Self {
+        Self {
+            planned,
+            spent,
+            left: (planned - spent).max(0),
+            over: (spent - planned).max(0),
+            saved: 0,
+            is_budget: true,
+        }
+    }
+
+    /// Those of a bill or a one-off in `month`: each occurrence is paid, settled or still needed
+    /// on its own.
+    pub(super) fn of_payments(
+        item: &ItemInput,
+        adjustment: &ItemAdjustment,
+        month: CalendarMonth,
+    ) -> Self {
+        let planned = i128::from(item.amount.minor_units);
+        let mut figures = Self::default();
+        for occurrence in occurrences_paid(item, adjustment, month) {
+            figures.planned += planned;
+            let paid = occurrence
+                .paid
+                .map(|paid| i128::from(paid.amount.minor_units));
+            match (occurrence.settled, paid) {
+                (Some(SettlementKind::Paid), _) => figures.spent += planned,
+                (Some(SettlementKind::Skipped), _) => figures.saved += planned,
+                (None, Some(paid)) => {
+                    figures.spent += paid;
+                    figures.over += (paid - planned).max(0);
+                    figures.saved += (planned - paid).max(0);
+                }
+                (None, None) => figures.left += planned,
+            }
+        }
+        figures
+    }
+
+    /// The same after `moves`. What it gave comes first out of what it was given. What it still
+    /// has of that absorbs its excess, and a budget has the rest left to spend, while a bill, which
+    /// needs its unpaid occurrences and no more, has it saved. What it gave past that comes out of
+    /// what was left, then of what it saved, and past both it is over: it spent money that it no
+    /// longer has.
+    pub(super) fn after(self, moves: &Moves) -> Self {
+        let kept = (moves.into - moves.out_of).max(0);
+        let gave = (moves.out_of - moves.into).max(0);
+        let absorbed = kept.min(self.over);
+        let extra = kept - absorbed;
+        let (more_left, more_saved) = if self.is_budget {
+            (extra, 0)
+        } else {
+            (0, extra)
+        };
+        let from_left = gave.min(self.left);
+        let from_saved = (gave - from_left).min(self.saved);
+        Self {
+            planned: self.planned + kept - gave,
+            left: self.left + more_left - from_left,
+            over: self.over - absorbed + gave - from_left - from_saved,
+            saved: self.saved + more_saved - from_saved,
+            ..self
+        }
+    }
+}
+
+/// An item of the month's plan that a cover may name.
+struct Party {
+    index: usize,
+    is_goal: bool,
+    currency: Currency,
+    tier: PlanTier,
+    /// What it plans and hasn't given, for a bucket.
+    room: i128,
+    /// The first month whose covers it keeps.
+    since: CalendarMonth,
+}
+
+/// The stored outflows with a bucket or a goal in `month`. A budget of `long` plans its period.
+fn parties(
+    items: &[ItemInput],
+    month: CalendarMonth,
+    long: &[LongBudget],
+) -> Result<BTreeMap<PlannedItemId, Party>, ForecastError> {
+    let mut parties = BTreeMap::new();
+    for (index, item) in items.iter().enumerate() {
+        let LineSource::PlannedItem { id } = item.source else {
+            continue;
+        };
+        if item.direction != PlanDirection::Outflow || !item.in_force.contains_month(month) {
+            continue;
+        }
+        let is_goal = matches!(item.schedule, PlanSchedule::Goal { .. });
+        let each = i128::from(item.amount.minor_units);
+        let (room, since) = if let Some(one) = long.iter().find(|one| one.item == id) {
+            let first = CalendarMonth::of(one.period.from);
+            (each, first.map_err(|_| ForecastError::OutOfRange)?)
+        } else {
+            let occurrences = count(&item.occurrences_in(month))?;
+            if !is_goal && occurrences == 0 && !skips_a_month(item, month) {
+                continue;
+            }
+            (each * i128::from(occurrences), month)
+        };
+        let party = Party {
+            index,
+            is_goal,
+            currency: item.amount.currency,
+            tier: item.tier.unwrap_or(PlanTier::MustPay),
+            room,
+            since,
+        };
+        parties.insert(id, party);
+    }
+    Ok(parties)
+}
+
+/// What an input's covers move in one month. It is read from the plan alone, so it is the same
+/// whatever was spent, paid or settled.
+pub(super) struct CoverMoves {
+    month: CalendarMonth,
+    /// One per item, in input order.
+    pub(super) moves: Vec<Moves>,
+    /// What to say of the covers that fall short.
+    pub(super) cautions: Vec<Caution>,
+    /// The covers of a month that isn't over and what each gave its bucket, in the order they were
+    /// made.
+    given: Vec<(CoverInput, i128)>,
+    long: Vec<LongBudget>,
+    /// Which budget of each category has what is spent past them all.
+    carriers: BTreeMap<PoolKey, usize>,
+}
+
+impl CoverMoves {
+    pub(super) fn read(input: &ForecastInput, month: CalendarMonth) -> Result<Self, ForecastError> {
+        let mut moves = vec![Moves::default(); input.items.len()];
+        let mut cautions = Vec::new();
+        if input.covers.is_empty() {
+            return Ok(Self {
+                month,
+                moves,
+                cautions,
+                given: Vec::new(),
+                long: Vec::new(),
+                carriers: BTreeMap::new(),
+            });
+        }
+        let long = long_budgets(&input.items, month)?;
+        let mut parties = parties(&input.items, month, &long)?;
+        let mut covers: Vec<&CoverInput> = input
+            .covers
+            .iter()
+            .filter(|cover| cover.month <= month)
+            .collect();
+        // An id is made of the moment it was made at.
+        covers.sort_by_key(|cover| (cover.month, cover.id));
+        let this_month = CalendarMonth::of(input.today).map_err(|_| ForecastError::OutOfRange)?;
+        let mut given = Vec::new();
+        for cover in covers {
+            let finished = cover.month < this_month;
+            let missing = apply(cover, finished, &mut parties, &mut moves);
+            // Nobody can undo a finished month's cover, so there is nothing to say of it.
+            let CoverSource::Bucket(from) = cover.from else {
+                continue;
+            };
+            if finished || cover.month != month {
+                continue;
+            }
+            if missing > 0 {
+                cautions.push(Caution::CoverFallsShort {
+                    cover: cover.id,
+                    from,
+                    to: cover.to,
+                    missing: money(missing, cover.amount.currency)?,
+                });
+            }
+            let reached = i128::from(cover.amount.minor_units).max(0) - missing;
+            if reached > 0 {
+                given.push((*cover, reached));
+            }
+        }
+        Ok(Self {
+            month,
+            moves,
+            cautions,
+            given,
+            carriers: carries_excess(&input.items, month, &long),
+            long,
+        })
+    }
+
+    /// The figures of the item at `index` once covers moved what they do.
+    pub(super) fn after(&self, index: usize, figures: Figures) -> Figures {
+        self.moves
+            .get(index)
+            .map_or(figures, |moves| figures.after(moves))
+    }
+
+    /// What the stored budget `item`, at `index`, has in the month before covers: `reduced_by` of
+    /// its occurrences is spent, and what `past_budgets` says its category spent past all its
+    /// budgets, if that is on it. `None` for one that repeats less often than monthly and has no
+    /// occurrence in the month, since no money is held for it.
+    fn budget_figures(
+        &self,
+        index: usize,
+        item: &ItemInput,
+        reduced_by: i128,
+        past_budgets: &BTreeMap<PoolKey, i128>,
+    ) -> Result<Option<Figures>, ForecastError> {
+        let occurrences = count(&item.occurrences_in(self.month))?;
+        let mut long = self.long.iter();
+        let is_long = long.any(|one| item.source == LineSource::PlannedItem { id: one.item });
+        if is_long && occurrences == 0 {
+            return Ok(None);
+        }
+        let excess = pool_key(item)
+            .filter(|key| self.carriers.get(key) == Some(&index))
+            .and_then(|key| past_budgets.get(&key).copied())
+            .unwrap_or_default();
+        Ok(Some(Figures::of_budget(
+            i128::from(item.amount.minor_units) * i128::from(occurrences),
+            reduced_by + excess.max(0),
+        )))
+    }
+
+    /// Enters in `by_item` what the covers moved, and what that adds to or takes off what each
+    /// item still needs. The answer is what to say of the covers that fall short.
+    pub(super) fn enter(
+        self,
+        input: &ForecastInput,
+        past_budgets: &BTreeMap<PoolKey, i128>,
+        by_item: &mut [ItemAdjustment],
+    ) -> Result<Vec<Caution>, ForecastError> {
+        for (index, (item, adjustment)) in input.items.iter().zip(&mut *by_item).enumerate() {
+            let still = self
+                .moves
+                .get(index)
+                .is_none_or(|moves| moves.into == 0 && moves.out_of == 0);
+            if still {
+                continue;
+            }
+            if is_stored_budget(item) {
+                let reduced_by = adjustment.reduced_by;
+                let spent = self.budget_figures(index, item, reduced_by, past_budgets)?;
+                let unspent = self.budget_figures(index, item, 0, &BTreeMap::new())?;
+                if let (Some(spent), Some(unspent)) = (spent, unspent) {
+                    let left = self.after(index, spent).left;
+                    adjustment.covered = left - spent.left;
+                    adjustment.lowered_by = self.after(index, unspent).left - left;
+                }
+            } else {
+                let figures = Figures::of_payments(item, adjustment, self.month);
+                adjustment.covered = self.after(index, figures).left - figures.left;
+            }
+        }
+        for (adjustment, moves) in by_item.iter_mut().zip(self.moves) {
+            adjustment.moves = moves;
+        }
+        Ok(self.cautions)
+    }
+}
+
+/// Enters `cover` on its two sides as `month` sees them, and says how much of it reached no
+/// bucket. A side that doesn't keep the covers of the cover's month is left alone: for an earlier
+/// one that is only a goal or a budget repeating less often than monthly, and what the other side
+/// did then is over and taken as done.
+///
+/// With `finished` the cover's month is over. It moved what it did then, so a side that is no longer
+/// in the plan, or whose tier, currency or schedule changed, takes nothing from the other: the
+/// target has all of it, and the source gives no more than it plans now.
+fn apply(
+    cover: &CoverInput,
+    finished: bool,
+    parties: &mut BTreeMap<PlannedItemId, Party>,
+    by_item: &mut [Moves],
+) -> i128 {
+    let amount = i128::from(cover.amount.minor_units).max(0);
+    let keeps = |party: &Party| {
+        party.currency == cover.amount.currency && (party.is_goal || party.since <= cover.month)
+    };
+    let to = parties
+        .get(&cover.to)
+        .filter(|party| !party.is_goal && keeps(party))
+        .map(|party| (party.index, party.tier));
+    let given = match cover.from {
+        CoverSource::EmergencyFund => 0,
+        CoverSource::Bucket(from) => match parties.get_mut(&from).filter(|party| keeps(party)) {
+            Some(goal) if goal.is_goal => {
+                if let Some(moves) = by_item.get_mut(goal.index) {
+                    moves.draws.push(cover.draw());
+                    moves.covers.push(cover.id);
+                }
+                amount
+            }
+            Some(source) => {
+                let allowed = finished || to.is_some_and(|(_, tier)| may_lend(source.tier, tier));
+                let taken = if allowed { amount.min(source.room) } else { 0 };
+                source.room -= taken;
+                if let Some(moves) = by_item.get_mut(source.index) {
+                    moves.out_of += taken;
+                    moves.covers.push(cover.id);
+                }
+                if finished { amount } else { taken }
+            }
+            None if finished => amount,
+            None => 0,
+        },
+    };
+    let Some((index, _)) = to else {
+        return amount;
+    };
+    if let Some(moves) = by_item.get_mut(index) {
+        moves.into += given;
+        moves.covers.push(cover.id);
+        if cover.from == CoverSource::EmergencyFund {
+            moves.from_fund += amount;
+        }
+    }
+    if let Some(target) = parties.get_mut(&cover.to) {
+        target.room += given;
+    }
+    amount - given
+}

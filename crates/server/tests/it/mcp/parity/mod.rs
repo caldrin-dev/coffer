@@ -1,6 +1,7 @@
 //! That each tool answers what its API operation answers; what the tools look like is in
 //! `schemas.rs`, and what reviewing through them does in `review.rs`.
 
+mod covers;
 mod review;
 mod schemas;
 
@@ -523,7 +524,8 @@ fn names(tools: &[Value]) -> BTreeSet<String> {
 #[tokio::test]
 async fn every_tool_answers_as_its_operation_does() {
     let household = household().await;
-    let cases = cases(&household);
+    let mut cases = cases(&household);
+    cases.extend(covers::cover_cases(&household).await);
     let covered: BTreeSet<String> = cases.iter().map(|case| case.tool.to_owned()).collect();
     assert_eq!(
         covered,

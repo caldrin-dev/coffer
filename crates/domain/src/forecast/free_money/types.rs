@@ -36,7 +36,7 @@ pub struct FreeMoneyCurrency {
     /// Investments never count.
     pub cash_available: Money,
     pub still_need: StillNeed,
-    /// What goals have set aside by today, less what was spent from them.
+    /// What goals have set aside by today, less what was spent from them or drawn by covers.
     pub set_aside: Money,
     /// The target as set; null when none is set for this currency.
     #[cfg_attr(feature = "openapi", schema(required))]
@@ -57,8 +57,9 @@ pub struct FreeMoneyCurrency {
     pub shortfall: Option<Money>,
 }
 
-/// What the plan's outflows still need, by tier: what each item plans less what was spent on
-/// it, never below 0, so one overspent item takes nothing from another.
+/// What the plan's outflows still need, by tier: what each item plans, after this month's covers,
+/// less what was spent on it, never below 0, so one overspent item takes nothing from another
+/// unless a cover says so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct StillNeed {

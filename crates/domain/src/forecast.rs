@@ -19,6 +19,7 @@ mod bills_paid;
 mod book;
 mod buckets;
 mod cautions;
+mod covers;
 mod free_money;
 mod income_arrived;
 mod item_input;
@@ -28,6 +29,7 @@ mod projection;
 mod reduction;
 mod settled;
 mod settled_budgets;
+mod settled_pools;
 mod types;
 
 pub use bill_matching::{
@@ -38,6 +40,7 @@ pub use buckets::{
     Bucket, BucketKind, BucketPeriod, BucketTotals, Buckets, BucketsInput, EmergencyFundBucket,
     GoalBucket, LongBudget, Pace, compute_buckets, long_budgets,
 };
+pub use covers::{CoverInput, covers_read_from, goal_draws};
 pub use free_money::{FreeMoney, FreeMoneyCurrency, MUST_PAY_DAYS, StillNeed, compute_free_money};
 pub use lines::{CountingFacts, left_out_of_forecast};
 pub use months::{
@@ -102,9 +105,9 @@ fn forecast_with(
             PlanSchedule::Goal {
                 completed: true, ..
             } => None,
-            PlanSchedule::Goal {
-                start_on, due_on, ..
-            } => goal_line(item, start_on, due_on, &window, &mut book)?,
+            PlanSchedule::Goal { due_on, .. } => {
+                goal_line(item, &adjustment.moves, due_on, &window, &mut book)?
+            }
             PlanSchedule::Recurring { .. } | PlanSchedule::OneOff { .. } => dated_line(
                 item,
                 adjustment,
