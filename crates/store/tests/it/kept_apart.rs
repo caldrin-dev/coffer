@@ -1,6 +1,11 @@
 //! Pairs of transactions someone said are two purchases, and the transactions that began as
 //! a hold: what migration 0039 stores for matching.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test: helpers outside #[test] functions panic to fail the test"
+)]
+
 use coffer_domain::ids::{AccountId, TransactionId};
 use coffer_domain::transactions::Description;
 use coffer_store::{ImportedFields, Store, StoreError, StoreTx};

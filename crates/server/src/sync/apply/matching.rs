@@ -299,11 +299,12 @@ impl Apply<'_> {
             .map_err(|_| SyncError::Invalid(DATE_OUT_OF_RANGE))?;
         let rows = self.tx.match_candidates(account.id, from, to).await?;
         let pairs = self.pairs_kept_apart(account).await?;
-        let lost = rows.iter().filter(|row| self.lost_its_record(row));
-        let lost: HashSet<TransactionId> = lost.map(|row| row.transaction).collect();
+        let without = rows.iter().filter(|row| self.lost_its_record(row));
+        let without: HashSet<TransactionId> = without.map(|row| row.transaction).collect();
         let candidates = rows.iter().map(|row| {
-            let apart = pairs.of(row.transaction).filter(|one| lost.contains(one));
-            let apart = apart.filter(|_| !lost.contains(&row.transaction));
+            let apart = pairs.of(row.transaction);
+            let apart = apart.filter(|one| without.contains(one));
+            let apart = apart.filter(|_| !without.contains(&row.transaction));
             self.candidate(row, apart.collect())
         });
         let candidates = candidates.collect();

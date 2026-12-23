@@ -62,15 +62,15 @@ async fn a_merged_transactions_answers_move_to_the_target() {
 /// either side: merging doesn't ask again.
 #[tokio::test]
 async fn a_merge_does_not_bring_back_an_answered_question() {
-    let (world, [target, duplicate, listed, lister]) = four().await;
+    let (world, [target, duplicate, listed, asking]) = four().await;
     keep_apart(&world, target, listed).await;
-    keep_apart(&world, target, lister).await;
+    keep_apart(&world, target, asking).await;
     flag_with(&world, duplicate, &[listed]).await;
-    flag_with(&world, lister, &[duplicate]).await;
+    flag_with(&world, asking, &[duplicate]).await;
 
     let (status, _) = merge(&world, target, json!({ "duplicate": duplicate })).await;
     assert_eq!(status, StatusCode::OK);
-    for (id, case) in [(target, "the target"), (lister, "the one listing it")] {
+    for (id, case) in [(target, "the target"), (asking, "the one listing it")] {
         let after = get(&world, id).await;
         assert_eq!(after.duplicate_candidates, [], "{case} asks nothing");
         let flagged = after.flags.contains(&TransactionFlag::PossibleDuplicate);

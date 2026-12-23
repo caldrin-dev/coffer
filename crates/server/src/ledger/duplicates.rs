@@ -315,16 +315,10 @@ impl Ledger {
                 drop_candidate(&mut tx, now, &actor.into(), lister, duplicate.id).await?;
                 continue;
             }
-            audit(
-                &mut tx,
-                now,
-                actor,
-                "transaction.candidate_replaced",
-                "transaction",
-                lister,
-                AuditChanges::new().change("duplicate_candidate", duplicate.id, target.id),
-            )
-            .await?;
+            let replaced =
+                AuditChanges::new().change("duplicate_candidate", duplicate.id, target.id);
+            let action = "transaction.candidate_replaced";
+            audit(&mut tx, now, actor, action, "transaction", lister, replaced).await?;
         }
         drop_stale_candidates(&mut tx, now, &actor.into(), target.id, &[]).await?;
         let record = tx.get_transaction(target.id).await?;
