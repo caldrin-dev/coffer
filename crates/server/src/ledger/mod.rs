@@ -31,7 +31,8 @@ use coffer_domain::fx::{FxRate, RateObservation, UnusualEntry};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::AccountId;
 use coffer_domain::policy::{
-    AccountLevel, Action, Denied, authorize, authorize_account, authorize_every_account,
+    AccountLevel, Action, Denied, WriteArea, authorize, authorize_account, authorize_change,
+    authorize_every_account, authorize_every_account_change,
 };
 use coffer_domain::time::Clock;
 use coffer_store::{Store, StoreError, StoreTx};

@@ -11,7 +11,7 @@ use axum::{Json, Router};
 use coffer_domain::identity::{Actor, ColorScheme, Scope, ThemeName, TokenName, role_ceiling};
 use coffer_domain::ids::{AgentTokenId, PasskeyId};
 use coffer_domain::policy::{
-    AccountLevel, Action, TokenGrant, authorize, grant_ceiling, validate_grants,
+    AccountLevel, Action, TokenAreas, TokenGrant, authorize, grant_ceiling, validate_grants,
 };
 use coffer_store::{AgentTokenRecord, PasskeyRecord};
 use jiff::{SignedDuration, Timestamp};
@@ -422,7 +422,7 @@ async fn create_token(
     let grants = new_token_grants(scope, &form.levels)?;
     let (record, secret) = state
         .agent_tokens
-        .create(&actor, name, scope, expires_at, grants)
+        .create(&actor, name, scope, expires_at, grants, TokenAreas::NONE)
         .await?;
     let created = Created {
         name: record.name.to_string(),

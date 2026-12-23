@@ -31,6 +31,11 @@ pub struct AgentView {
     pub name: String,
     /// The rights it carries, never more than its member's role.
     pub scope: Scope,
+    /// What it may change, as far as its scope and access allow: `["everything"]`, or some
+    /// of `review`, `categories`, `plan`, `balances` and `sync`, in that order. `null` for a
+    /// `read` token, which changes nothing.
+    #[schema(required, value_type = Option<Vec<String>>)]
+    pub areas: Option<Vec<&'static str>>,
 }
 
 /// The accounts a token may use. A token without grants shows `all` equal
@@ -82,6 +87,7 @@ pub(super) async fn me(
             id: token.id,
             name: token.name.as_str().to_owned(),
             scope: token.scope,
+            areas: (token.scope > Scope::Read).then(|| token.areas.names()),
         },
         access: AccessView {
             ceiling: access.ceiling,

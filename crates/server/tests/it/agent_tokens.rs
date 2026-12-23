@@ -342,7 +342,8 @@ async fn agent_cannot_create_tokens() {
         agent.via,
         Via::Agent {
             token: record.id,
-            scope: Scope::Admin
+            scope: Scope::Admin,
+            areas: coffer_domain::policy::TokenAreas::Everything
         }
     );
 
@@ -593,6 +594,7 @@ async fn token_lifecycle_is_audited_without_secrets() {
         .set("member", record.member)
         .set("name", "claude")
         .set("scope", "write")
+        .set("areas", "everything")
         .set("expires_at", record.expires_at);
     assert_eq!(create.changes, recorded);
     let revoke = events.iter().find(|e| e.action == "token.revoke").unwrap();

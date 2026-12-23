@@ -10,6 +10,7 @@
 )]
 
 mod access;
+mod areas;
 mod bucket_channels;
 mod endpoints;
 mod fx_channels;

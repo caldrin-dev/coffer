@@ -17,7 +17,7 @@ use coffer_domain::plan::{
     PlanError, PlanSchedule, PlanSpending, PlanTier, PlannedItemName, resolved_tier,
     spending_applies, validate_amount,
 };
-use coffer_domain::policy::{Action, authorize, plan_item_visible};
+use coffer_domain::policy::{Action, WriteArea, authorize, plan_item_visible};
 use coffer_domain::transactions::{CategoryKind, Notes};
 use coffer_store::{
     AccountRecord, CategoryRecord, NewPlannedItem, PlannedItemRecord, SettlementRecord, StoreError,
@@ -352,7 +352,7 @@ impl Ledger {
     /// [`LedgerError::Denied`] without [`Action::WriteHousehold`] or write
     /// access to every account; a failure to resolve access.
     pub async fn authorize_plan_write(&self, actor: &Actor) -> Result<(), LedgerError> {
-        self.authorize_shared_write(actor).await
+        self.authorize_shared_change(actor, WriteArea::Plan).await
     }
 
     /// Creates a planned item. With `slot`, the idempotency key is completed
@@ -525,7 +525,7 @@ impl Ledger {
         actor: &Actor,
         id: PlannedItemId,
     ) -> Result<(), LedgerError> {
-        self.authorize_plan_write(actor).await?;
+        self.authorize_shared_write(actor).await?;
         let now = self.clock.now();
         let mut tx = self.store.begin().await?;
         let this_month =

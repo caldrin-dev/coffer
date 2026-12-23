@@ -7,7 +7,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use coffer_domain::audit::{AuditActor, AuditChanges};
 use coffer_domain::identity::{Actor, Role, Scope, Via};
 use coffer_domain::ids::AgentTokenId;
-use coffer_domain::policy::{Action, DenyReason};
+use coffer_domain::policy::{Action, DenyReason, TokenAreas};
 use coffer_domain::time::Clock;
 use coffer_server::auth::AuthError;
 use coffer_store::{Invite, NewAgentToken, NewSession, StoreError};
