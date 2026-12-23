@@ -11,11 +11,11 @@ use super::super::{
 };
 use super::{ANSWERS, Plan, confirmed, cover, figures, from, named};
 
-const NOVEMBER: &str = "/api/v1/buckets?month=2026-11";
-const UNUSED: &str = "cover_not_needed";
+pub(super) const NOVEMBER: &str = "/api/v1/buckets?month=2026-11";
+pub(super) const UNUSED: &str = "cover_not_needed";
 
 impl World {
-    async fn change(&self, item: &Value, fields: &Value) -> Value {
+    pub(super) async fn change(&self, item: &Value, fields: &Value) -> Value {
         let path = format!("{ITEMS}/{}", item.as_str().unwrap());
         self.admin_send(Method::PATCH, &path, fields).await
     }
@@ -27,7 +27,7 @@ impl World {
     }
 
     /// Files all of `transaction` under a category no plan is in.
-    async fn file_elsewhere(&self, transaction: &Value, minor_units: i64) {
+    pub(super) async fn file_elsewhere(&self, transaction: &Value, minor_units: i64) {
         let gifts = self.expense("Gifts").await;
         let path = format!("{TRANSACTIONS}/{}", transaction.as_str().unwrap());
         let splits = json!([{"category": gifts, "minor_units": -minor_units}]);
@@ -35,13 +35,13 @@ impl World {
             .await;
     }
 
-    async fn category_of(&self, name: &str) -> CategoryId {
+    pub(super) async fn category_of(&self, name: &str) -> CategoryId {
         let items = self.read(ITEMS).await;
         serde_json::from_value(named(&items, "items", name)["category"].clone()).unwrap()
     }
 
     /// That each answer about this month says `unused` of `made` pays for nothing.
-    async fn says_unused(&self, made: &Value, unused: i64) {
+    pub(super) async fn says_unused(&self, made: &Value, unused: i64) {
         for path in &ANSWERS[..4] {
             let answer = self.read(path).await;
             assert_eq!(answer["status"], "provisional", "{path}");

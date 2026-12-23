@@ -2,15 +2,15 @@
 //! that gave it to the one that was over. Spending never moves, so which payment paid a bill and
 //! which budget a purchase counts on are the same with covers as without.
 //!
-//! - **No cover makes money.** What a bucket is given is what its source gave, never more than the
-//!   source planned, in the order the covers were made. So what the buckets plan adds up to the
-//!   same, but for what came from a goal, and no need goes below 0.
+//! - **No cover of this month makes money.** What a bucket is given is what its source gave, never
+//!   more than the source planned, in the order the covers were made. So what the buckets plan adds
+//!   up to the same, but for what came from a goal, and no need goes below 0.
 //! - **The plan as it is now decides.** A cover made this month whose source or target is no longer
 //!   in the month's plan, is in another currency, or whose tiers no longer allow it moves nothing,
 //!   and one whose source now plans less moves only that. What is missing is a caution.
 //! - **A finished month's cover is history.** It moved its money then, so pausing an item or
-//!   changing its tier or currency since changes nothing of the other side, and no caution is
-//!   raised about it.
+//!   changing its tier, currency or schedule since changes nothing of the other side. A source
+//!   that plans less now gives only that, so it never plans less than nothing.
 //! - **A bill given more than it is over by** needs none of it, so that much is free, with a
 //!   caution to take the cover back.
 //! - **A goal stays drawn on**, in the month and after it, and catches up evenly by its due date
@@ -415,7 +415,8 @@ impl CoverMoves {
 /// did then is over and taken as done.
 ///
 /// With `finished` the cover's month is over. It moved what it did then, so a side that is no longer
-/// in the plan, or whose tier or currency changed, takes nothing from the other.
+/// in the plan, or whose tier, currency or schedule changed, takes nothing from the other: the
+/// target has all of it, and the source gives no more than it plans now.
 fn apply(
     cover: &CoverInput,
     finished: bool,
@@ -442,13 +443,13 @@ fn apply(
             }
             Some(source) => {
                 let allowed = finished || to.is_some_and(|(_, tier)| may_lend(source.tier, tier));
-                let given = if allowed { amount.min(source.room) } else { 0 };
-                source.room -= given;
+                let taken = if allowed { amount.min(source.room) } else { 0 };
+                source.room -= taken;
                 if let Some(moves) = by_item.get_mut(source.index) {
-                    moves.out_of += given;
+                    moves.out_of += taken;
                     moves.covers.push(cover.id);
                 }
-                given
+                if finished { amount } else { taken }
             }
             None if finished => amount,
             None => 0,

@@ -17,6 +17,7 @@ use super::{
 };
 
 mod between_budgets;
+mod finished_months;
 mod later_changes;
 
 const COVERS: &str = "/api/v1/covers";
