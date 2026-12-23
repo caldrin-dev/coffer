@@ -20,6 +20,8 @@
 //! A settled occurrence (R9a) is out of all of this: it owes no gap and pays no transaction away
 //! from another bill. One settled as paid does keep what it was paid with off a budget, but never
 //! so far that settling raises the need.
+//!
+//! [Covers](super::covers) come last. They move what the plan sets aside and none of the above.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -30,6 +32,7 @@ use jiff::civil::Date;
 use super::bill_matching::{
     BILL_EARLY_PAYMENT_DAYS, Bill, Matching, Seen, bills_looked_at_from, match_bills,
 };
+use super::covers::{Moves, apply_covers};
 use super::money;
 use super::months::MonthsRecord;
 use super::settled::settlement_of;
@@ -63,6 +66,10 @@ pub(super) struct ItemAdjustment {
     /// The occurrences dated `as_of` or later that a payment already paid, in date order: they
     /// need nothing.
     pub(super) paid_ahead: Vec<Date>,
+    /// What covers add to what it still needs this month, never taking off more than that.
+    pub(super) covered: i128,
+    /// What covers gave it and took from it.
+    pub(super) moves: Moves,
 }
 
 #[derive(Default)]
@@ -78,6 +85,8 @@ pub(super) struct Reduction {
     pub(super) not_seen: BTreeMap<PoolKey, NotSeen>,
     /// What to say of a single occurrence: unpaid from last month, or unclear.
     pub(super) bill_cautions: Vec<Caution>,
+    /// What to say of the covers that move less than they were made for.
+    pub(super) cover_cautions: Vec<Caution>,
     /// The currencies with a bill from last month unpaid.
     pub(super) last_month_unpaid_currencies: BTreeSet<Currency>,
     /// The currencies where more spending found this month could change the number:
@@ -229,16 +238,19 @@ pub(super) fn reduce_with(
         });
     }
     spending_sensitive_currencies.extend(month_budgets.iter().map(|one| one.key.1));
-    for (index, taken) in spend_on_budgets(month_budgets, &mut left_to_budgets.clone()) {
+    let mut past_budgets = left_to_budgets.clone();
+    for (index, taken) in spend_on_budgets(month_budgets, &mut past_budgets) {
         if let Some(adjustment) = by_item.get_mut(index) {
             adjustment.reduced_by = taken;
         }
     }
+    let cover_cautions = apply_covers(input, in_month, &past_budgets, &mut by_item)?;
 
     Ok(Reduction {
         by_item,
         not_seen,
         bill_cautions,
+        cover_cautions,
         last_month_unpaid_currencies,
         spending_sensitive_currencies,
         assumed,

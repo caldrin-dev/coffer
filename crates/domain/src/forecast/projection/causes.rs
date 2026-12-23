@@ -41,8 +41,8 @@ pub(super) fn causes(
         .filter(|claim| claim.at <= low && since_peak(claim.at))
         .map(|claim| (claim.amount, claim.on, claim.item))
         .collect();
-    found.extend(line.goals.iter().map(|&goal| {
-        let by = |on| i128::from(set_aside(goal, on));
+    found.extend(line.goals.iter().map(|&(goal, ref draws)| {
+        let by = |on| i128::from(set_aside(goal, draws, on));
         let before = peak.map_or(0, |(_, on)| by(on));
         (by(lowest.on) - before, lowest.on, goal)
     }));

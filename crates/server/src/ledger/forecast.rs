@@ -387,6 +387,7 @@ pub(super) fn input(
         rates,
         unbound,
         feeds,
+        covers: Vec::new(),
     }
 }
 

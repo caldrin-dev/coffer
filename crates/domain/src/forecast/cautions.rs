@@ -107,6 +107,7 @@ pub(super) fn cautions(
         });
     }
     cautions.extend(reduction.bill_cautions.iter().cloned());
+    cautions.extend(reduction.cover_cautions.iter().cloned());
     cautions.extend(fund_cautions);
     loose_end_cautions(input, reduction, &mut cautions);
     cautions.extend(

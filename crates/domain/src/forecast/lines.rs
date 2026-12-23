@@ -4,6 +4,8 @@
 use jiff::civil::Date;
 
 use super::book::{Book, Window};
+use super::covers::Moves;
+use super::free_money::set_aside;
 use super::reduction::{self, ItemAdjustment};
 use super::settled;
 use super::{
@@ -12,7 +14,7 @@ use super::{
 };
 use crate::accounts::{BelongsTo, LiquidityClass};
 use crate::money::Money;
-use crate::plan::{PlanDirection, goal_need};
+use crate::plan::PlanDirection;
 
 /// What the forecast reads of an account to decide whether its balance counts as cash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,9 +105,10 @@ pub(super) struct Need {
     /// What those dates come to, before this month's spending.
     pub(super) gross: i128,
     /// What an outflow still needs: `gross`, less what this month's spending took off a budget,
-    /// plus what bills and one-offs dated before `as_of` still owe. A budget's reduction never
-    /// exceeds its month's occurrences, so this is never below 0 once `until_exclusive` reaches
-    /// the next month's first day.
+    /// plus what bills and one-offs dated before `as_of` still owe, and with what this month's
+    /// covers add or take. A budget's reduction never exceeds its month's occurrences, nor a cover
+    /// what the month still needs, so this is never below 0 once `until_exclusive` reaches the
+    /// next month's first day.
     pub(super) needed: i128,
 }
 
@@ -127,7 +130,7 @@ pub(super) fn still_needed(
         dates,
         occurrences,
         gross,
-        needed: gross - adjustment.reduced_by + adjustment.unpaid,
+        needed: gross - adjustment.reduced_by + adjustment.unpaid + adjustment.covered,
     })
 }
 
@@ -160,9 +163,11 @@ pub(super) fn dated_line(
         unpaid,
         ref payments,
         paid_ahead: _,
+        covered,
+        moves: _,
     } = *adjustment;
     // Paid and past, so listed for what paid it, and nowhere else: not even its currency is in use.
-    let only_shown = gross == 0 && unpaid == 0;
+    let only_shown = gross == 0 && unpaid == 0 && covered == 0;
     if only_shown && payments.is_empty() {
         return Ok(None);
     }
@@ -196,8 +201,12 @@ pub(super) fn dated_line(
         }
         for (index, (count, month)) in month_counts.iter().zip(&mut tally.months).enumerate() {
             // The reduction only touches occurrences in the first bucket, where a budget's
-            // whole month lands, and a gap is still to be paid from there.
-            let adjusted = if index == 0 { unpaid - reduced_by } else { 0 };
+            // whole month lands, and a gap is still to be paid from there. Covers are this month's.
+            let adjusted = if index == 0 {
+                unpaid - reduced_by + covered
+            } else {
+                0
+            };
             let minor_units = count * amount + adjusted;
             if outflow {
                 month.outflows += minor_units;
@@ -229,6 +238,7 @@ pub(super) fn dated_line(
         gross: money(gross, currency)?,
         reduced_by: money(reduced_by, currency)?,
         unpaid: money(unpaid, currency)?,
+        covered: money(covered, currency)?,
         counted: money(counted, currency)?,
         goal: None,
         payments: payments.clone(),
@@ -238,25 +248,17 @@ pub(super) fn dated_line(
 /// A goal's line, adding its need to its currency's tally. The need at a date
 /// past `due_on` is all that remains of the target, so one formula covers goals
 /// due in the window, overdue ones and those due later, and the months telescope
-/// to the total: each adds the need at its end less the need at the last one's.
+/// to the total: each adds the need at its end less the need at the last one's. `moves` holds
+/// what covers drew from it.
 pub(super) fn goal_line(
     item: &ItemInput,
-    start_on: Date,
+    moves: &Moves,
     due_on: Date,
     window: &Window<'_>,
     book: &mut Book,
 ) -> Result<Option<ItemLine>, ForecastError> {
-    let target = item.amount.minor_units;
     let currency = item.amount.currency;
-    let need = |at| {
-        i128::from(goal_need(
-            target,
-            item.goal_spent_minor,
-            start_on,
-            due_on,
-            at,
-        ))
-    };
+    let need = |at| i128::from(set_aside(item, &moves.draws, at));
     let gross = need(window.end_exclusive);
     if gross == 0 {
         return Ok(None);
@@ -288,6 +290,7 @@ pub(super) fn goal_line(
         gross: counted,
         reduced_by: money(0, currency)?,
         unpaid: money(0, currency)?,
+        covered: money(0, currency)?,
         counted,
         goal: Some(GoalLine {
             target: item.amount,
@@ -295,6 +298,7 @@ pub(super) fn goal_line(
                 minor_units: item.goal_spent_minor.max(0),
                 currency,
             },
+            drawn: money(moves.drawn(), currency)?,
             due_on,
             due_in_horizon: (window.as_of..window.end_exclusive).contains(&due_on),
         }),

@@ -37,7 +37,7 @@ use super::{
 use crate::accounts::LiquidityClass;
 use crate::ids::AccountId;
 use crate::money::Currency;
-use crate::plan::{PlanDirection, PlanSchedule};
+use crate::plan::{GoalDraw, PlanDirection, PlanSchedule};
 use causes::{Claim, causes};
 
 mod causes;
@@ -83,8 +83,8 @@ struct Line<'a> {
     flows: Vec<Flows>,
     /// What the outflows are made of.
     claims: Vec<Claim<'a>>,
-    /// The goals still setting money aside.
-    goals: Vec<&'a ItemInput>,
+    /// The goals still setting money aside, and what covers drew from each.
+    goals: Vec<(&'a ItemInput, Vec<GoalDraw>)>,
     /// A caution for each income due soon.
     income_soon: Vec<Caution>,
 }
@@ -224,7 +224,7 @@ fn lines<'a>(
             continue;
         };
         match (item.schedule, item.direction) {
-            (PlanSchedule::Goal { .. }, _) => add_goal(item, days, line),
+            (PlanSchedule::Goal { .. }, _) => add_goal(item, &adjustment.moves.draws, days, line),
             (_, PlanDirection::Outflow) => add_outflow(item, adjustment, days, line)?,
             (_, PlanDirection::Inflow) => add_income(item, adjustment, days, line)?,
         }
@@ -233,14 +233,14 @@ fn lines<'a>(
 }
 
 /// Adds what a goal sets aside each day, the first day holding all it has so far.
-fn add_goal<'a>(item: &'a ItemInput, days: &Days, line: &mut Line<'a>) {
+fn add_goal<'a>(item: &'a ItemInput, draws: &[GoalDraw], days: &Days, line: &mut Line<'a>) {
     let mut so_far = 0;
     for (&on, flows) in days.dates.iter().zip(&mut line.flows) {
-        let by_then = i128::from(set_aside(item, on));
+        let by_then = i128::from(set_aside(item, draws, on));
         flows.set_aside += by_then - so_far;
         so_far = by_then;
     }
-    line.goals.push(item);
+    line.goals.push((item, draws.to_vec()));
 }
 
 /// Adds a recurring or one-off outflow. Each date comes off on its own day, and what earlier ones
@@ -260,9 +260,13 @@ fn add_outflow<'a>(
         for on in need.dates {
             *months.entry(on.first_of_month()).or_default() += amount;
         }
+        if adjustment.covered != 0 {
+            months.entry(days.as_of.first_of_month()).or_default();
+        }
         for (first, planned) in months {
             let (at, on, amount) = if first < days.next_month {
-                (0, days.as_of, planned - adjustment.reduced_by)
+                let needed = planned - adjustment.reduced_by + adjustment.covered;
+                (0, days.as_of, needed)
             } else {
                 (position(first), first, planned)
             };
@@ -278,23 +282,47 @@ fn add_outflow<'a>(
     let late = adjustment.payments.iter().filter(|payment| {
         payment.on < days.as_of && payment.paid_by.is_none() && !payment.before_history
     });
-    for payment in late {
-        line.take_off(Claim {
-            at: 0,
-            on: payment.on,
-            amount: i128::from(payment.amount.minor_units),
-            item,
-        });
-    }
-    for on in still_needed(item, adjustment, days.as_of, days.end_exclusive)?.dates {
-        line.take_off(Claim {
-            at: position(on),
-            on,
-            amount,
-            item,
-        });
+    let late = late.map(|payment| Claim {
+        at: 0,
+        on: payment.on,
+        amount: i128::from(payment.amount.minor_units),
+        item,
+    });
+    let due = still_needed(item, adjustment, days.as_of, days.end_exclusive)?.dates;
+    let due = due.into_iter().map(|on| Claim {
+        at: position(on),
+        on,
+        amount,
+        item,
+    });
+    let mut claims: Vec<Claim<'a>> = late.chain(due).collect();
+    cover_claims(&mut claims, adjustment.covered, days);
+    for claim in claims {
+        line.take_off(claim);
     }
     Ok(())
+}
+
+/// Puts what covers add to or take off this month's need, `covered`, on its `claims`, by date.
+/// Which occurrence gave the money isn't known, so the last ones give first and the first one gets
+/// what is added: the line is never higher on a day than it may be.
+fn cover_claims(claims: &mut [Claim<'_>], covered: i128, days: &Days) {
+    let this_month = days.as_of.first_of_month()..days.next_month;
+    let mut of_month = claims
+        .iter_mut()
+        .filter(|claim| this_month.contains(&claim.on));
+    if covered > 0 {
+        if let Some(first) = of_month.next() {
+            first.amount += covered;
+        }
+        return;
+    }
+    let mut taken = -covered;
+    for claim in of_month.rev() {
+        let given = taken.min(claim.amount);
+        claim.amount -= given;
+        taken -= given;
+    }
 }
 
 /// Adds planned income on its days, but for one expected in an account that doesn't count or in a

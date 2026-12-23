@@ -10,10 +10,11 @@ use std::collections::BTreeMap;
 use jiff::civil::Date;
 use serde::Serialize;
 
+use super::CoverInput;
 use crate::accounts::{BelongsTo, LiquidityClass};
 use crate::fx::RateBook;
 use crate::ids::{
-    AccountId, CategoryId, ConnectionId, PlannedItemId, ProviderAccountId, TransactionId,
+    AccountId, CategoryId, ConnectionId, CoverId, PlannedItemId, ProviderAccountId, TransactionId,
     TransferLinkId,
 };
 use crate::money::{Currency, Money};
@@ -72,6 +73,10 @@ pub struct ForecastInput {
     pub unbound: Vec<UnboundAccount>,
     /// Connections that are not syncing.
     pub feeds: Vec<FeedAlert>,
+    /// Every cover made for `as_of`'s month or an earlier one. A goal stays drawn on, and a budget
+    /// that repeats less often than monthly keeps its covers for its whole period. One for a later
+    /// month changes nothing.
+    pub covers: Vec<CoverInput>,
 }
 
 /// One account, whether or not it counts.
@@ -427,7 +432,10 @@ pub struct ItemLine {
     /// What a recurring bill or one-off dated before the window still needs, back through last
     /// month: the occurrences no transaction paid.
     pub unpaid: Money,
-    /// What goes into the totals, `gross - reduced_by + unpaid`: 0 for an inflow unless
+    /// What this month's covers add to what it still needs: negative for one that gave money it
+    /// hadn't spent, and 0 for one whose overspend they only absorb.
+    pub covered: Money,
+    /// What goes into the totals, `gross - reduced_by + unpaid + covered`: 0 for an inflow unless
     /// `include_income`, and always for one hinted at an account that isn't the household's.
     pub counted: Money,
     /// The sinking fund's own figures, for a goal.
@@ -512,6 +520,8 @@ pub struct SettledBudget {
 pub struct GoalLine {
     pub target: Money,
     pub spent: Money,
+    /// What covers took from it for other buckets, which lowers its need as `spent` does.
+    pub drawn: Money,
     pub due_on: Date,
     /// Whether `due_on` falls in the window: false when it has already passed.
     pub due_in_horizon: bool,
@@ -746,6 +756,17 @@ pub enum Caution {
         month: CalendarMonth,
         currency: Currency,
         projected_cash: Money,
+    },
+    /// `missing` of a cover made this month moves nothing, since the plan changed after it: its
+    /// source or the bucket it covers isn't in the month's plan any more or is in another
+    /// currency, the source's tier no longer lends to that bucket, or the source plans less than
+    /// it gave. That much of the overspend is on free money again, unless the source is a goal
+    /// still in the plan, which stays drawn on. Undo the cover or make another.
+    CoverFallsShort {
+        cover: CoverId,
+        from: PlannedItemId,
+        to: PlannedItemId,
+        missing: Money,
     },
     /// Planned income due within a week after today, which the cash projection adds on `on`. If
     /// it has already arrived, the balance shows it and the line counts it twice, `amount` too

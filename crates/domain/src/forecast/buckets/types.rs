@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::pace::Pace;
 use super::period::BucketPeriod;
 use crate::forecast::{Blocker, Caution, ForecastInput, ForecastStatus, FreeMoney, MonthsRecord};
-use crate::ids::{AccountId, CategoryId, PlannedItemId};
+use crate::ids::{AccountId, CategoryId, CoverId, PlannedItemId};
 use crate::money::{Currency, Money};
 use crate::plan::{CalendarMonth, PlanTier};
 
@@ -102,6 +102,18 @@ pub struct Bucket {
     /// How far spending went past the plan, never below 0. A bill's occurrences don't make up for
     /// each other, so one may have both `left` and `over`.
     pub over: Money,
+    /// What covers gave it from another bucket or a goal, already in `planned`.
+    pub covered_in: Money,
+    /// What covers took from it for another bucket, already out of `planned`.
+    pub covered_out: Money,
+    /// How much of `over` a cover takes from the emergency fund. It changes no other number.
+    pub covered_by_emergency_fund: Money,
+    /// `over` less `covered_by_emergency_fund`: what is still taken from free money, and the most
+    /// a new cover may be for.
+    pub uncovered: Money,
+    /// The covers it gave to or got from, in the order they were made: `month`'s, or all of
+    /// `period`'s so far.
+    pub covers: Vec<CoverId>,
     /// The whole months `planned` and `spent` cover, for a budget that repeats less often than
     /// monthly; null for any other bucket, which covers `month`.
     #[cfg_attr(feature = "openapi", schema(required))]
@@ -121,13 +133,20 @@ pub struct GoalBucket {
     pub start_on: Date,
     pub due_on: Date,
     pub completed: bool,
-    /// What should be set aside by `as_of`, less what was spent, as free money counts it: 0 once
-    /// the goal is completed.
+    /// What should be set aside by `as_of`, less what was spent and drawn, as free money counts it:
+    /// 0 once the goal is completed.
     pub set_aside: Money,
     /// The spending linked to it, never below 0.
     pub spent: Money,
-    /// The target less `spent`, never below 0.
+    /// What covers took from it for overspent buckets, in `month` or before.
+    pub drawn: Money,
+    /// How much less it has set aside than without those covers: 0 once it is completed.
+    pub short: Money,
+    /// The target less `spent`, never below 0. What was drawn bought nothing of it, so it is
+    /// still in here.
     pub remaining: Money,
+    /// The covers that drew on it, in the order they were made.
+    pub covers: Vec<CoverId>,
 }
 
 /// One currency's buckets added up, goals left out. A budget that repeats less often than monthly

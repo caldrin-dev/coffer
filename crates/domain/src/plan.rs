@@ -27,7 +27,7 @@ pub use cover::{CoverRequest, CoverSide, CoverSource, check_cover, may_lend};
 pub use emergency_fund::{EmergencyFund, EmergencyFundTarget, EmergencyFunds};
 pub use error::PlanError;
 pub(crate) use goal::div_half_even;
-pub use goal::{goal_accrued, goal_need, goal_remaining, goal_short, goal_used};
+pub use goal::{GoalDraw, goal_accrued, goal_need, goal_remaining, goal_set_aside};
 pub use month::{CalendarMonth, InvalidMonth};
 pub use settings::ForecastSettings;
 pub use settlement::{

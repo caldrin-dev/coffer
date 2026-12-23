@@ -59,26 +59,49 @@ pub fn goal_need(
     goal_remaining(target_minor, spent_minor).min(unspent.max(0))
 }
 
-/// What has left a goal's money: what was spent on it and what covers drew from it, each never
-/// below 0, so that a refund doesn't hide a draw. [`goal_need`] takes it as what was spent.
-#[must_use]
-pub fn goal_used(spent_minor: i64, drawn_minor: i64) -> i64 {
-    spent_minor.max(0).saturating_add(drawn_minor.max(0))
+/// Money a cover took from a goal (money redesign §10.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GoalDraw {
+    /// The day it was taken.
+    pub on: Date,
+    /// Positive; anything below 0 counts as nothing.
+    pub amount_minor: i64,
 }
 
-/// How far short covers leave a goal at `at`: what it would hold back without `drawn_minor`, less
-/// what it does. Never more than was drawn, and 0 where nothing it had accrued is missing.
+/// What a goal should have set aside at `at`: [`goal_need`], less what `draws` still leave it
+/// short of, never below 0. What was drawn was used elsewhere, so the goal still needs its whole
+/// target by its due date: each draw lowers it by its amount on its day, and by evenly less
+/// each day until the due date, when nothing is missing. It never falls as time passes, but on the
+/// day of a draw.
 #[must_use]
-pub fn goal_short(
+pub fn goal_set_aside(
     target_minor: i64,
     spent_minor: i64,
-    drawn_minor: i64,
+    draws: &[GoalDraw],
     start_on: Date,
     due_on: Date,
     at: Date,
 ) -> i64 {
-    let need = |used| goal_need(target_minor, used, start_on, due_on, at);
-    need(spent_minor) - need(goal_used(spent_minor, drawn_minor))
+    let need = goal_need(target_minor, spent_minor, start_on, due_on, at);
+    let short = draws.iter().fold(0, |short: i64, draw| {
+        short.saturating_add(still_short(draw, due_on, at))
+    });
+    need.saturating_sub(short).max(0)
+}
+
+/// How much of `draw` a goal due on `due_on` has yet to catch up at `at`: amount × days from `at` to
+/// the due date / days from the draw to it, rounded down so that what the goal needs is never
+/// understated. 0 before the draw, and from the due date on.
+fn still_short(draw: &GoalDraw, due_on: Date, at: Date) -> i64 {
+    if at < draw.on || at >= due_on {
+        return 0;
+    }
+    let amount = draw.amount_minor.max(0);
+    let catching_up = i128::from(days_between(draw.on, due_on));
+    let left = i128::from(days_between(at, due_on));
+    // The draw is no later than `at`, itself before the due date, so `left` is at most
+    // `catching_up` and the share at most the amount: the fallback never runs.
+    i64::try_from(i128::from(amount) * left / catching_up).unwrap_or(amount)
 }
 
 #[cfg(test)]
@@ -87,7 +110,7 @@ mod tests {
     use jiff::civil::{Date, date};
     use proptest::prelude::Strategy;
 
-    use super::{goal_accrued, goal_need, goal_remaining};
+    use super::{GoalDraw, goal_accrued, goal_need, goal_remaining, goal_set_aside};
     use crate::plan::MAX_PLAN_AMOUNT_MINOR;
 
     const START: Date = date(2027, 1, 1);
@@ -261,6 +284,42 @@ mod tests {
         );
     }
 
+    fn draw(on: i32, amount_minor: i64) -> GoalDraw {
+        GoalDraw {
+            on: day(on),
+            amount_minor,
+        }
+    }
+
+    /// 1,000 over 100 days, of which 90 were drawn on day 40: 60 days to catch up, 1.5 a day.
+    #[test]
+    fn a_goal_drawn_on_catches_up_by_its_due_date() {
+        let at = |due, on| goal_set_aside(1_000, 0, &[draw(40, 90)], START, day(due), day(on));
+        for (on, wanted, name) in [
+            (39, 390, "the day before the draw"),
+            (40, 310, "on the day it was drawn on"),
+            (41, 322, "88.5 short rounds down to 88"),
+            (70, 655, "halfway to the due date, half of it"),
+            (99, 989, "the last 1.5 rounds down to 1"),
+            (100, 1_000, "on the due date, the whole target"),
+            (120, 1_000, "after it"),
+        ] {
+            assert_eq!(at(100, on), wanted, "{name}");
+        }
+        assert_eq!(at(160, 40), 160, "a later due date: 250 accrued, less 90");
+        assert_eq!(at(160, 100), 580, "and 45 of the 90 still to catch up");
+        assert_eq!(at(30, 40), 1_000, "due before the draw: nothing is missing");
+    }
+
+    #[test]
+    fn draws_add_up_and_never_take_more_than_is_set_aside() {
+        let draws = [draw(20, 80), draw(60, 100)];
+        let at = |spent, on| goal_set_aside(1_000, spent, &draws, START, day(100), day(on));
+        assert_eq!(at(0, 60), 460, "40 left of the first, 100 of the second");
+        assert_eq!(at(200, 60), 260, "beside what was spent");
+        assert_eq!(at(550, 60), 0, "spent too close to the draws");
+    }
+
     fn target() -> impl Strategy<Value = i64> {
         1..=MAX_PLAN_AMOUNT_MINOR
     }
@@ -301,6 +360,35 @@ mod tests {
             let earlier = goal_need(target, spent, START, due, day(first));
             let later = goal_need(target, spent, START, due, day(first + step));
             proptest::prop_assert!(earlier <= later, "need fell as time passed");
+        }
+
+        /// Draws only lower it, by at most what was drawn, and from the last one on it climbs back
+        /// to what it would be without them.
+        #[test]
+        fn draws_are_caught_up(
+            target in target(),
+            spent in spent(),
+            total in 1..10_000_i32,
+            drawn in proptest::collection::vec((-100..10_100_i32, target()), 0..4),
+            after in 0..10_000_i32,
+            step in 0..1_000_i32,
+        ) {
+            let due = day(total);
+            let draws: Vec<GoalDraw> = drawn.iter().map(|&(on, minor)| draw(on, minor)).collect();
+            let set_aside = |at| goal_set_aside(target, spent, &draws, START, due, at);
+            let last = drawn.iter().map(|&(on, _)| on).max().unwrap_or_default();
+            let at = day(last + after);
+            let need = goal_need(target, spent, START, due, at);
+            let most: i128 = drawn.iter().map(|&(_, minor)| i128::from(minor)).sum();
+            proptest::prop_assert!((0..=need).contains(&set_aside(at)), "out of bounds");
+            let missing = i128::from(need - set_aside(at));
+            proptest::prop_assert!(missing <= most, "more missing than was drawn");
+            proptest::prop_assert!(set_aside(at) <= set_aside(day(last + after + step)), "it fell");
+            proptest::prop_assert_eq!(
+                set_aside(due),
+                goal_need(target, spent, START, due, due),
+                "still short on its due date"
+            );
         }
 
         #[test]

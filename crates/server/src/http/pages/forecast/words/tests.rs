@@ -74,6 +74,12 @@ fn cautions() -> Vec<Caution> {
         on: ON,
         amount: usd(400_000),
     });
+    all.push(Caution::CoverFallsShort {
+        cover: CoverId::new(),
+        from: PlannedItemId::new(),
+        to: PlannedItemId::new(),
+        missing: usd(6_400),
+    });
     all
 }
 

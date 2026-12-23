@@ -113,6 +113,7 @@ fn household() -> ForecastInput {
         rates: RateBook::default(),
         unbound: Vec::new(),
         feeds: Vec::new(),
+        covers: Vec::new(),
     }
 }
 

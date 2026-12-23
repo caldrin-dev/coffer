@@ -1,12 +1,13 @@
 //! A month's buckets (money redesign §4.2, §10): for every bill, budget and goal, what was
 //! planned, what was spent, what is left and what is over.
 //!
-//! It reads the forecast's pieces rather than copying them: what paid a bill and what spending
-//! takes off a budget come from the shared reduction, what a goal has set aside from free money,
-//! and what makes the numbers doubtful from the forecast at the same day. So what is left this
-//! month is what free money says the plan still needs, but for two things. A bill still unpaid
-//! from last month is in last month's buckets, with a caution in this month's. And a budget that
-//! repeats less often than monthly has its whole period, of which free money only sees this month.
+//! It reads the forecast's pieces rather than copying them: what paid a bill, what spending takes
+//! off a budget and what covers move come from the shared reduction, what a goal has set aside
+//! from free money, and what makes the numbers doubtful from the forecast at the same day. So what
+//! is left this month is what free money says the plan still needs, but for two things. A bill
+//! still unpaid from last month is in last month's buckets, with a caution in this month's. And a
+//! budget that repeats less often than monthly has its whole period, of which free money only sees
+//! this month.
 //!
 //! No purchase counts on two budgets: `shares.rs` says which one each counts on.
 //!
@@ -17,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
 
-use super::bills_paid::occurrences_paid;
+use super::covers::{Figures, Moves};
 use super::free_money::{self, set_aside};
 use super::lines::not_counted;
 use super::reduction::{ItemAdjustment, is_stored_budget, reduce_with};
@@ -28,9 +29,9 @@ use super::{
 use crate::ids::PlannedItemId;
 use crate::money::{Currency, Money};
 use crate::plan::{
-    CalendarMonth, PlanDirection, PlanSchedule, PlanTier, SettlementKind, goal_remaining,
+    CalendarMonth, CoverRequest, CoverSide, CoverSource, PlanDirection, PlanError, PlanSchedule,
+    PlanTier, check_cover, goal_remaining,
 };
-use period::skips_a_month;
 
 mod pace;
 mod period;
@@ -38,25 +39,18 @@ mod shares;
 mod types;
 
 pub use pace::Pace;
+pub(super) use period::skips_a_month;
 pub use period::{BucketPeriod, LongBudget, long_budgets};
+pub(super) use shares::carries_excess;
 pub use types::{
     Bucket, BucketKind, BucketTotals, Buckets, BucketsInput, EmergencyFundBucket, GoalBucket,
 };
 
-/// Running amounts, in minor units.
-#[derive(Clone, Copy, Default)]
-struct Amounts {
-    planned: i128,
-    spent: i128,
-    left: i128,
-    over: i128,
-}
-
 /// What uses an item up.
 #[derive(Clone, Copy)]
-enum Used<'a> {
+enum Used {
     /// A bill or a one-off: what paid each occurrence.
-    ByPayments(&'a ItemAdjustment),
+    ByPayments,
     /// A budget: its share of the month's spending.
     ThisMonth(i128),
     /// A budget that repeats less often than monthly: its share of its period's spending.
@@ -108,7 +102,15 @@ pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
             completed,
         } = item.schedule
         {
-            goals.push(goal_bucket(id, item, start_on, due_on, completed, as_of));
+            let dates = (start_on, due_on);
+            goals.push(goal_bucket(
+                id,
+                item,
+                &adjustment.moves,
+                dates,
+                completed,
+                as_of,
+            )?);
         } else {
             let used = if let Some(one) = long.iter().find(|one| one.item == id) {
                 let spent = long_spent.get(&id).copied();
@@ -116,9 +118,9 @@ pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
             } else if is_stored_budget(item) {
                 Used::ThisMonth(shares.get(&index).copied().unwrap_or_default())
             } else {
-                Used::ByPayments(adjustment)
+                Used::ByPayments
             };
-            buckets.extend(bucket(id, item, used, input, current)?);
+            buckets.extend(bucket(id, item, adjustment, used, input, current)?);
         }
     }
     buckets.sort_by(|one, other| {
@@ -145,6 +147,43 @@ pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
     })
 }
 
+impl Buckets {
+    /// Checks a new cover against these buckets, which should be this month's with every cover
+    /// already made: what its source has left or set aside, and what its target is still over.
+    ///
+    /// # Errors
+    /// What [`check_cover`] refuses. A target that is no bucket here is
+    /// [`PlanError::CoverTargetNotBucket`]. A source that is none, nor a goal still to come, is
+    /// [`PlanError::CoverNotAllowed`]: one completed or due by `as_of` has nothing to lend.
+    pub fn check_cover(&self, request: &CoverRequest) -> Result<(), PlanError> {
+        let side = |tier, has: Money| CoverSide {
+            tier: Some(tier),
+            currency: has.currency,
+            has_minor: has.minor_units,
+        };
+        let bucket = |id| self.buckets.iter().find(|bucket| bucket.item == id);
+        let to = bucket(request.to)
+            .map(|bucket| side(bucket.tier, bucket.uncovered))
+            .ok_or(PlanError::CoverTargetNotBucket)?;
+        let from = match request.from {
+            CoverSource::EmergencyFund => None,
+            CoverSource::Bucket(id) => bucket(id)
+                .map(|bucket| side(bucket.tier, bucket.left))
+                .or_else(|| {
+                    // One that is due has no day left to catch up on: it needs all it has.
+                    let lends = |goal: &&GoalBucket| {
+                        goal.item == id && !goal.completed && goal.due_on > self.as_of
+                    };
+                    self.goals
+                        .iter()
+                        .find(lends)
+                        .map(|goal| side(PlanTier::SavingToward, goal.set_aside))
+                }),
+        };
+        check_cover(request, from.as_ref(), &to)
+    }
+}
+
 fn order_of(tier: PlanTier) -> u8 {
     match tier {
         PlanTier::MustPay => 0,
@@ -159,7 +198,8 @@ fn order_of(tier: PlanTier) -> u8 {
 fn bucket(
     id: PlannedItemId,
     item: &ItemInput,
-    used: Used<'_>,
+    adjustment: &ItemAdjustment,
+    used: Used,
     input: &BucketsInput,
     current: bool,
 ) -> Result<Option<Bucket>, ForecastError> {
@@ -170,13 +210,19 @@ fn bucket(
     if occurrences == 0 && !shown {
         return Ok(None);
     }
-    let (amounts, period) = match used {
-        Used::ByPayments(adjustment) => (paid(item, adjustment, input.month), None),
-        Used::ThisMonth(spent) => (used_up(each * i128::from(occurrences), spent), None),
-        Used::OverPeriod(period, spent) => (used_up(each, spent), Some(period)),
+    let (plain, period) = match used {
+        Used::ByPayments => (Figures::of_payments(item, adjustment, input.month), None),
+        Used::ThisMonth(spent) => (
+            Figures::of_budget(each * i128::from(occurrences), spent),
+            None,
+        ),
+        Used::OverPeriod(period, spent) => (Figures::of_budget(each, spent), Some(period)),
     };
+    let moves = &adjustment.moves;
+    let figures = plain.after(moves);
+    let from_fund = moves.from_fund.min(figures.over);
     let pace = if current && matches!(used, Used::ThisMonth(_)) {
-        pace::pace(input.forecast.as_of, amounts.planned, amounts.spent)
+        pace::pace(input.forecast.as_of, figures.planned, figures.spent)
     } else {
         None
     };
@@ -186,79 +232,57 @@ fn bucket(
         // One without a tier counts as must pay in free money too.
         tier: item.tier.unwrap_or(PlanTier::MustPay),
         kind: match item.schedule {
-            PlanSchedule::Recurring { .. } if matches!(used, Used::ByPayments(_)) => {
-                BucketKind::Bill
-            }
+            PlanSchedule::Recurring { .. } if matches!(used, Used::ByPayments) => BucketKind::Bill,
             PlanSchedule::Recurring { .. } => BucketKind::Budget,
             PlanSchedule::OneOff { .. } | PlanSchedule::Goal { .. } => BucketKind::OneOff,
         },
         category: item.category.ok_or(ForecastError::IncompleteInput)?,
         effective_from: item.in_force.from,
-        planned: money(amounts.planned, currency)?,
-        spent: money(amounts.spent, currency)?,
-        left: money(amounts.left, currency)?,
-        over: money(amounts.over, currency)?,
+        planned: money(figures.planned, currency)?,
+        spent: money(figures.spent, currency)?,
+        left: money(figures.left, currency)?,
+        over: money(figures.over, currency)?,
+        covered_in: money(moves.into, currency)?,
+        covered_out: money(moves.out_of, currency)?,
+        covered_by_emergency_fund: money(from_fund, currency)?,
+        uncovered: money(figures.over - from_fund, currency)?,
+        covers: moves.covers.clone(),
         period,
         pace,
     }))
 }
 
-/// A budget's amounts: its category's spending uses it up.
-fn used_up(planned: i128, spent: i128) -> Amounts {
-    Amounts {
-        planned,
-        spent,
-        left: (planned - spent).max(0),
-        over: (spent - planned).max(0),
-    }
-}
-
-/// The amounts of a bill or a one-off in `month`: each occurrence is paid, settled or still needed
-/// on its own.
-fn paid(item: &ItemInput, adjustment: &ItemAdjustment, month: CalendarMonth) -> Amounts {
-    let mut amounts = Amounts::default();
-    let planned = i128::from(item.amount.minor_units);
-    for occurrence in occurrences_paid(item, adjustment, month) {
-        amounts.planned += planned;
-        match (occurrence.settled, occurrence.paid) {
-            (Some(SettlementKind::Paid), _) => amounts.spent += planned,
-            (Some(SettlementKind::Skipped), _) => {}
-            (None, Some(paid)) => {
-                amounts.spent += i128::from(paid.amount.minor_units);
-                amounts.over += i128::from(paid.difference.minor_units).max(0);
-            }
-            (None, None) => amounts.left += planned,
-        }
-    }
-    amounts
-}
-
 fn goal_bucket(
     id: PlannedItemId,
     item: &ItemInput,
-    start_on: Date,
-    due_on: Date,
+    moves: &Moves,
+    (start_on, due_on): (Date, Date),
     completed: bool,
     as_of: Date,
-) -> GoalBucket {
+) -> Result<GoalBucket, ForecastError> {
     let minor = |minor_units: i64| Money {
         minor_units,
         currency: item.amount.currency,
     };
-    GoalBucket {
+    let has = set_aside(item, &moves.draws, as_of);
+    let short = set_aside(item, &[], as_of) - has;
+    Ok(GoalBucket {
         item: id,
         name: item.name.clone(),
         target: item.amount,
         start_on,
         due_on,
         completed,
-        set_aside: minor(set_aside(item, as_of)),
+        set_aside: minor(has),
         spent: minor(item.goal_spent_minor.max(0)),
+        drawn: money(moves.drawn(), item.amount.currency)?,
+        short: minor(short),
         remaining: minor(goal_remaining(
             item.amount.minor_units,
             item.goal_spent_minor,
         )),
-    }
+        covers: moves.covers.clone(),
+    })
 }
 
 /// `buckets` added up per currency, with every currency free money answers for.
@@ -266,7 +290,7 @@ fn totals(
     buckets: &[Bucket],
     free_money: Option<&FreeMoney>,
 ) -> Result<Vec<BucketTotals>, ForecastError> {
-    let mut rows: BTreeMap<Currency, (Amounts, Option<Money>)> = BTreeMap::new();
+    let mut rows: BTreeMap<Currency, (Figures, Option<Money>)> = BTreeMap::new();
     for free in free_money.iter().flat_map(|free| &free.currencies) {
         rows.entry(free.currency).or_default().1 = free.free_money;
     }

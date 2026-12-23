@@ -656,6 +656,21 @@ pub(super) fn caution_sentence(caution: &Caution, as_of: Date, names: &Names<'_>
         Caution::IncomeDueSoon {
             name, on, amount, ..
         } => income_soon_sentence(name, *on, *amount),
+        Caution::CoverFallsShort {
+            from, to, missing, ..
+        } => {
+            let named = |id: PlannedItemId, other: &str| {
+                let name = names.item(LineSource::PlannedItem { id });
+                name.unwrap_or(other).to_owned()
+            };
+            format!(
+                "{} of what {} was to give {} this month no longer reaches it, because the plan \
+                 changed since.",
+                money(*missing),
+                named(*from, "a planned item"),
+                named(*to, "another"),
+            )
+        }
     }
 }
 
