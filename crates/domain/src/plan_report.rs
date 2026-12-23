@@ -21,7 +21,7 @@
 //! An occurrence a person settled (R9a) stays in `planned`, since it is what was planned, and
 //! the row's `settled` says how much of it is. A rollover's spending is what the bills in its
 //! category leave to the budget, and they take what the forecast says they take
-//! ([`taken_by_bills`](crate::forecast::taken_by_bills)), settled or not.
+//! ([`taken_by_bills`](crate::forecast::MonthsRecord::taken_by_bills)), settled or not.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -118,7 +118,7 @@ pub struct MonthActual {
 }
 
 /// What bills and one-offs take from one month's spending in a category and currency, as
-/// [`taken_by_bills`](crate::forecast::taken_by_bills) says. A month may have several.
+/// [`taken_by_bills`](crate::forecast::MonthsRecord::taken_by_bills) says. A month may have several.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MonthPaid {
     /// The month it was spent in, whichever month the bill is dated in.
