@@ -343,7 +343,7 @@ async fn check_category(
 }
 
 impl Ledger {
-    /// Whether `actor` may create, change or delete planned items: the plan
+    /// Whether `actor` may create, change or settle planned items: the plan
     /// is shared by every account, so an `all` grant at write is needed.
     /// Decided before a create reserves its idempotency key.
     ///
@@ -516,8 +516,9 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// [`LedgerError::Denied`] unless [`Self::authorize_plan_write`] allows
-    /// it, whether or not the item exists; [`LedgerError::NotFound`] for an
+    /// [`LedgerError::Denied`] as [`Self::authorize_plan_write`], and for a
+    /// token limited to areas, the plan's included, whether or not the item
+    /// exists; [`LedgerError::NotFound`] for an
     /// unknown item; [`LedgerError::Conflict`] for a goal with linked splits;
     /// storage failures.
     pub async fn delete_planned_item(

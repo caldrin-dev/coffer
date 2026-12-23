@@ -107,7 +107,7 @@ async fn the_token_form_refuses_areas_that_do_not_fit() {
     let (server, mut admin, ..) = with_accounts().await;
     let marker = "zqmarker";
     let unknown = format!("area_{marker}");
-    let cases: [(&str, Vec<(&str, &str)>, &str); 5] = [
+    let cases = [
         ("write", vec![], "choose what this token may change"),
         (
             "write",
@@ -115,7 +115,7 @@ async fn the_token_form_refuses_areas_that_do_not_fit() {
             "everything already includes the other areas",
         ),
         ("read", vec![("area_plan", "yes")], "a read token changes"),
-        ("write", vec![(&unknown, "yes")], "an area must be"),
+        ("write", vec![(unknown.as_str(), "yes")], "an area must be"),
         (
             "write",
             vec![("area_plan", marker)],

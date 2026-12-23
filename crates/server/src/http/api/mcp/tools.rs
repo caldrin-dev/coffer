@@ -4,7 +4,7 @@
 //! of its own and answers what the API answers.
 //!
 //! Nothing here manages tokens, members or secrets, moves money or deletes anything. A
-//! tool that changes data is marked `Needs::Write`, and the handler decides.
+//! tool that changes data is marked `Needs::Area` or `Needs::Household`, and the handler decides.
 
 use std::pin::Pin;
 use std::sync::LazyLock;
@@ -589,7 +589,7 @@ fn mentions_amount(schema: &Value) -> bool {
     schema.to_string().contains("\"minor_units\"")
 }
 
-/// The tools shown to `actor`: a token whose scope can't write isn't shown a tool that
+/// The tools shown to `actor`: a token whose scope or areas can't write isn't shown a tool that
 /// does (spec §6.12). Calling one anyway is the handler's to refuse.
 pub(super) fn listed_for(actor: &Actor) -> Result<Vec<Tool>, MissingFromDocument> {
     let catalogue = CATALOGUE.as_ref().map_err(Clone::clone)?;
