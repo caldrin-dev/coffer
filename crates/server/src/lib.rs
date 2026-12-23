@@ -1,5 +1,10 @@
 //! coffer server: configuration, secrets, passkey identity and token handling.
 
+// `testkit` lets a passkey check be assumed passed (`auth::Check::AssumedForTests`), so a
+// build without debug assertions, as every release is, must not have it.
+#[cfg(all(feature = "testkit", not(debug_assertions)))]
+compile_error!("the testkit feature is for tests and must never be part of a release build");
+
 pub mod appearance;
 pub mod assets;
 pub mod auth;
