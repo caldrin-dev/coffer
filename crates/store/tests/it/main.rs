@@ -6,6 +6,7 @@ mod duplicates;
 mod emergency_funds;
 mod forecast;
 mod foundation;
+mod future;
 mod fx;
 mod identity;
 mod ledger;

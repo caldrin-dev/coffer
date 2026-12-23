@@ -12,6 +12,7 @@ mod convert;
 mod emergency_funds;
 mod error;
 mod forecast;
+mod future;
 mod fx;
 mod household;
 mod idempotency;
@@ -60,6 +61,7 @@ pub use forecast::{
     CategorySpentRow, ConnectionHealth, ForecastData, LooseEndsRow, NewerSpendingRow,
     SpentTransactionRow,
 };
+pub use future::FutureData;
 pub use household::HouseholdSettingsRecord;
 pub use idempotency::{IdempotencyOwner, Reservation};
 pub use invites::{Invite, InviteKind, NewInvite};

@@ -10,6 +10,7 @@ use coffer_domain::plan_report::{
 };
 use coffer_domain::transfer_rate::CrossCurrencyLink;
 use jiff::civil::Date;
+use sqlx::SqliteConnection;
 use sqlx::sqlite::SqliteRow;
 
 use crate::convert::{parsed, text};
@@ -205,6 +206,40 @@ fn month_moved_from_row(row: &SqliteRow) -> Result<MonthMoved, StoreError> {
     })
 }
 
+/// What each category came to in `[from, to_exclusive)`: see [`REPORT_ACTUALS`].
+pub(crate) async fn month_actuals(
+    conn: &mut SqliteConnection,
+    from: Date,
+    to_exclusive: Date,
+) -> Result<Vec<MonthActual>, StoreError> {
+    sqlx::query(REPORT_ACTUALS)
+        .bind(from.to_string())
+        .bind(to_exclusive.to_string())
+        .fetch_all(conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(month_actual_from_row)
+        .collect()
+}
+
+/// The outflows filed nowhere in `[from, to_exclusive)`: see [`REPORT_UNCATEGORIZED`].
+pub(crate) async fn month_uncategorized(
+    conn: &mut SqliteConnection,
+    from: Date,
+    to_exclusive: Date,
+) -> Result<Vec<MonthUncategorized>, StoreError> {
+    sqlx::query(REPORT_UNCATEGORIZED)
+        .bind(from.to_string())
+        .bind(to_exclusive.to_string())
+        .fetch_all(conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(month_uncategorized_from_row)
+        .collect()
+}
+
 impl Store {
     /// Everything a plan versus actual report over `[from, to_exclusive)` reads, seen at
     /// one moment.
@@ -225,15 +260,7 @@ impl Store {
         let month = CalendarMonth::of(from_date).map_err(StoreError::backend)?;
         let items = read_planned_items(&mut tx, true, month).await?;
         let settlements = settlements::all(&mut tx).await?;
-        let actuals = sqlx::query(REPORT_ACTUALS)
-            .bind(&from)
-            .bind(&to_exclusive)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(StoreError::from_sqlx)?
-            .iter()
-            .map(month_actual_from_row)
-            .collect::<Result<_, _>>()?;
+        let actuals = month_actuals(&mut tx, from_date, to_date).await?;
         let goal_spent = sqlx::query(REPORT_GOAL_SPENT)
             .bind(&from)
             .bind(&to_exclusive)
@@ -243,15 +270,7 @@ impl Store {
             .iter()
             .map(goal_month_from_row)
             .collect::<Result<_, _>>()?;
-        let uncategorized = sqlx::query(REPORT_UNCATEGORIZED)
-            .bind(&from)
-            .bind(&to_exclusive)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(StoreError::from_sqlx)?
-            .iter()
-            .map(month_uncategorized_from_row)
-            .collect::<Result<_, _>>()?;
+        let uncategorized = month_uncategorized(&mut tx, from_date, to_date).await?;
         let not_household = sqlx::query(REPORT_NOT_HOUSEHOLD)
             .bind(&from)
             .bind(&to_exclusive)

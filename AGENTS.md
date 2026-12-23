@@ -46,7 +46,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
   with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
-  (`spending.rs`) uses too.
+  (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its read,
+  which runs the plan versus actual report's own two queries.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies, identity, sessions, agent tokens); `http` (router, request

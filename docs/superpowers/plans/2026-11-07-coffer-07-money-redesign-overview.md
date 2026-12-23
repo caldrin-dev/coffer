@@ -45,11 +45,11 @@ next free number above `0038` and adds it to this table in its PR.
 | `0030` | 07b | `emergency_funds` (one target per currency); `household_settings` rebuilt without the floor columns |
 | `0031` | 07e | `planned_items.tier` |
 | `0032` | 07j | `planned_item_versions` |
-| `0033` | plan 8 | `agent_token_areas`. It took 07n's number on 2026-12-22, so 07n to 07u each moved up one: this table wins over the numbers in the unit plans |
-| `0034` | 07n | `covers` |
-| `0035` | 07o | `currency_thresholds` (auto-cover threshold) |
-| `0036` | 07r | `currency_thresholds.invest_minimum_minor`, `invest_dismissals` |
-| `0037` | 07t | `future_settings` (target, growth, monthly saving override, house) |
+| `0033` | plan 8 | `agent_token_areas`. It took 07n's number on 2026-12-22, so the units after it moved up: this table wins over the numbers in the unit plans |
+| `0034` | 07t | `future_settings` (target, growth, monthly saving override, house). Built before 07n, 07o and 07r, so it took 07n's number on 2026-12-23 and those three each moved up one more |
+| `0035` | 07n | `covers` |
+| `0036` | 07o | `currency_thresholds` (auto-cover threshold) |
+| `0037` | 07r | `currency_thresholds.invest_minimum_minor`, `invest_dismissals` |
 | `0038` | 07u | `future_what_ifs` |
 
 Since the dependency graph below orders every pair of units that own migrations, they also merge in

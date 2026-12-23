@@ -104,7 +104,7 @@ pub struct HistoryPoint {
 }
 
 /// What came in and what was spent in one month and currency, as plan versus actual counts
-/// it, transfers left out.
+/// it, transfers and what is linked to a goal left out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SavingMonth {
     pub month: CalendarMonth,
@@ -189,7 +189,9 @@ pub struct FutureInputs {
     /// own, as `monthly_spending` and `monthly_saving` are, so they can differ by one minor
     /// unit.
     pub monthly_income: Money,
-    /// The average month's spending in the data, positive, even when the saving was set.
+    /// The average month's spending in the data, positive, even when the saving was set. As in
+    /// plan versus actual's categories, money spent on a goal isn't in it, so a saving from
+    /// the data is higher than what was left by that much.
     pub monthly_spending: Money,
     /// How many complete months the averages are over: 0 to 12.
     pub saving_months: u8,
