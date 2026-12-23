@@ -324,17 +324,7 @@ proptest! {
             // A currency held in no account has no row once a goal in it needs nothing.
             let (need_with, set_aside_with) = held_with.get(&currency).copied().unwrap_or_default();
             let freed = need + set_aside - need_with - set_aside_with;
-            // Nothing is held this month for a longer budget dated before it, so what one gave past
-            // what it had left took no money back.
-            let not_held: i128 = without
-                .buckets
-                .iter()
-                .zip(&with.buckets)
-                .filter(|(one, _)| one.over.currency == currency)
-                .filter(|(one, _)| one.period.is_some_and(|period| period.from < in_month.first_day()))
-                .map(|(one, after)| i128::from(after.over.minor_units - one.over.minor_units).max(0))
-                .sum();
-            let absorbed = over(&without) - over(&with) + not_held;
+            let absorbed = over(&without) - over(&with);
             prop_assert!(freed <= absorbed + said, "freed in silence");
         }
     }
