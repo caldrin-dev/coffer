@@ -111,6 +111,9 @@ impl Writers {
     }
 }
 
+/// What [`connection`] stores as its credentials, for a test to look for in an answer.
+pub(super) const PLANTED_CREDENTIAL: &str = "planted-credential-5mt";
+
 /// The id of a new connection of `owner`'s, as if a bank had been connected.
 pub(super) async fn connection(server: &TestServer, owner: MemberId) -> Value {
     let mut tx = server.store.begin().await.unwrap();
@@ -119,7 +122,7 @@ pub(super) async fn connection(server: &TestServer, owner: MemberId) -> Value {
             provider: ProviderKind::SimpleFin.as_str(),
             label: ConnectionLabel::parse("Family bank").unwrap(),
             owner,
-            credentials: vec![1, 2, 3],
+            credentials: PLANTED_CREDENTIAL.as_bytes().to_vec(),
             created_at: server.clock.now(),
         })
         .await

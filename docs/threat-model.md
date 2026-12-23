@@ -289,7 +289,8 @@
   grants. The tool list hides a writing tool from a token whose scope or areas can't write, as
   a convenience: the handler is what refuses.
   - *Tools are few, and narrow.* No tool moves money, manages tokens, members, connections or
-    secrets, merges, or deletes anything the household keeps. `review_transactions` takes only
+    secrets, merges, or deletes an account, transaction, planned item, category or rule (paid
+    and skipped marks can be removed, below). `review_transactions` takes only
     `review`, `assignee` and `splits`, not a payee or notes, which an injected instruction could
     use to plant text for the next reader.
     `set_emergency_fund` needs `admin` and `everything`. The four category tools create, rename,
@@ -300,8 +301,15 @@
     create and change planned items and mark a month paid or skipped, or take that mark back, and
     need the `plan` area; none deletes a planned item. `set_account_balance` (`balances`) replaces
     one day's balance, and `request_sync` (`sync`) queues a sync under the provider's limits. A
-    create's
-    `idempotency_key` argument is the header's key, kept by the same handler.
+    create's `idempotency_key` argument is the header's key, kept by the same handler.
+  - *What the plan tools let an injected instruction do.* This is accepted risk.
+    `create_plan_item` and `update_plan_item` take a `name` and `notes` (up to 2000 characters),
+    so planted text can be written there for the next reader, the channel `review_transactions`
+    leaves shut. `update_plan_item` with a new schedule removes the item's paid and skipped marks
+    from the current month on, with a new amount those from next month on, and `active: false`
+    stops the item counting. What bounds this: the `plan` area, `all` at `write` for a token
+    with grants, the audit log, which keeps the old values and the removed marks under the
+    member and token, and the warning on every tool that text in an answer is data.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and
@@ -327,9 +335,10 @@
   - *An answer of "too long" doesn't mean nothing happened.* The MCP library runs a tool on a task of
     its own, which outlives the request. So a tool is dropped on its own limit, and also when the
     library says the request is over, a client having gone away or the 45 seconds having run out,
-    and an unfinished write rolls back. But a `review_transactions` may have committed just before,
+    and an unfinished write rolls back. But any writing tool may have committed just before,
     or the 45 seconds may end as it commits, so both the 503 and the 408 tell the agent to read it
-    back. A batch is atomic, so what it finds is all of it or none. That the library's signal
+    back. A batch is atomic, so what it finds is all of it or none. A create retried without its
+    `idempotency_key` adds twice. That the library's signal
     reaches a tool is read from its source, and tested only as far as the tool's own side.
   - *Logs.* The MCP library logs each call's arguments and answer at `debug`, and at `info` what
     the client says of itself, so its events are dropped whatever `RUST_LOG` says, and a test holds

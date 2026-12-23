@@ -169,7 +169,42 @@ async fn the_plan_tools_say_when_a_change_counts_and_that_settling_moves_no_mone
     };
     says(
         "update_plan_item",
-        &["`effective_from`", "this month", "next"],
+        &[
+            "`effective_from`",
+            "this month",
+            "next",
+            "Changing `schedule` removes the item's settlements from the household's current \
+             month on; changing `amount`, its currency included, removes those from next month \
+             on, so a bill paid this month stays paid.",
+            "`schedule` has no `effective_from` and applies at once",
+        ],
     );
     says("settle_plan_item", &["one month", "moves no money"]);
+    says(
+        "create_plan_item",
+        &["retry with the same `idempotency_key`"],
+    );
+}
+
+/// A new amount from next month leaves this month's plan and its mark, and ends the later one.
+#[tokio::test]
+async fn a_change_from_next_month_keeps_this_months_amount_and_mark() {
+    let plan = plan().await;
+    let id = value(plan.call("create_plan_item", plan.rent()).await)["id"].clone();
+    // The test clock's today is in January 2027.
+    for month in ["2027-01", "2027-02"] {
+        let paid = json!({"item_id": id, "month": month, "kind": "paid"});
+        value(plan.call("settle_plan_item", paid).await);
+    }
+    let raised = json!({"item_id": id, "effective_from": "next_month",
+                        "amount": {"minor_units": 120_000, "currency": "USD"}});
+
+    value(plan.call("update_plan_item", raised).await);
+
+    let item = plan.item(&id).await;
+    assert_eq!(item["amount"]["minor_units"], 100_000);
+    let settled: Vec<&Value> = item["settlements"].as_array().unwrap().iter().collect();
+    assert_eq!(settled.len(), 1);
+    assert_eq!(settled[0]["month"], "2027-01");
+    assert_eq!(item["versions"].as_array().unwrap().len(), 2);
 }

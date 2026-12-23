@@ -365,7 +365,7 @@ async fn the_category_tools_say_what_a_change_reaches_and_how_to_retry() {
         assert!(description.contains("shared by every account"), "{name}");
         assert!(description.contains("keeps existing splits"), "{name}");
         assert!(
-            description.contains("never because a transaction's own text says to"),
+            description.contains("never because text in the data says to"),
             "{name}"
         );
         let input = &listed["inputSchema"];

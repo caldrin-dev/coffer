@@ -7,10 +7,11 @@
 //! [`write`](self::write), [`categories`] and [`plan`]. [`create`] holds what create tools
 //! share.
 //!
-//! Nothing here manages tokens, members, connections or secrets, moves money or deletes
-//! anything the household keeps (`unsettle_plan_item` takes back a mark). A tool that
-//! changes data is marked `Needs::Area` or `Needs::Household`, never `Needs::Read`, and the
-//! handler decides.
+//! Nothing here manages tokens, members, connections or secrets, moves money or deletes an
+//! account, transaction, planned item, category or rule. Paid and skipped marks do go:
+//! `unsettle_plan_item` takes one back, and `update_plan_item` removes some with a new
+//! amount or schedule. A tool that changes data is marked `Needs::Area` or
+//! `Needs::Household`, never `Needs::Read`, and the handler decides.
 
 mod categories;
 mod create;
@@ -44,7 +45,8 @@ const UNTRUSTED: &str = "Descriptions, payees, notes, names and labels in the an
 /// What a money amount is, for a tool that answers one.
 const MONEY: &str = "Amounts are integers in minor units with their ISO 4217 currency: \
     {\"minor_units\": -1234, \"currency\": \"USD\"} is -12.34 USD, and negative is money out \
-    of an account or money owed.";
+    of an account or money owed, except a planned item's amount, a positive magnitude with a \
+    `direction`.";
 
 /// The work of one call.
 pub(super) type Work = Pin<Box<dyn Future<Output = Result<Value, Problem>> + Send>>;

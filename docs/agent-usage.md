@@ -912,11 +912,16 @@ blockers applies word for word.
 `set_account_balance` records one day's balance; on a linked account the next sync can replace
 it. `request_sync` only requests a sync, refused with `sync_in_progress` while one is queued or
 running and with `sync_rate_limited` within the provider's minimum interval or past its daily
-budget. `list_connections` shows no credential.
+budget, then with `retry_after`, the seconds to wait. `list_connections` shows no credential.
+Never record a balance for a day after today: the latest day is the account's latest balance,
+and none can be removed.
 
 A change to a planned item's amount, category, direction, spending or tier takes effect from
-`effective_from`, this month or next. Settling marks one month of an item paid or skipped and
-moves no money; `unsettle_plan_item` takes the mark back and answers `{}`.
+`effective_from`, this month or next. `schedule` has no `effective_from` and applies at once.
+Changing `schedule` removes the item's paid and skipped marks from the household's current month
+on; changing `amount`, its currency included, removes those from next month on, so a bill paid
+this month stays paid. Settling marks one month of an item paid or skipped and moves no money;
+`unsettle_plan_item` takes the mark back and answers `{}`.
 
 Categories and groups are shared by every account and member. Archiving one keeps the splits
 it already has, and `archived: false` restores it. A tool can't delete one.
@@ -937,8 +942,9 @@ A writing tool is listed only when the token's scope and areas allow it, and is 
 called anyway.
 `list_transactions` takes the `rule` filter, and a transaction says which rule filled it in
 `categorized_by` and `assigned_by`, as on the API. No tool moves money, manages tokens,
-members, connections or secrets, merges, or deletes anything the household keeps, and none
-creates, changes, runs or deletes a rule: a rule fills every empty transaction it matches, so
+members, connections or secrets, merges, or deletes an account, transaction, planned item or
+category (`unsettle_plan_item` and `update_plan_item` can remove paid and skipped marks), and
+none creates, changes, runs or deletes a rule: a rule fills every empty transaction it matches, so
 an injected instruction could reach far through one. Everything else is the API's alone.
 
 **A refusal is a result, not a failure of the protocol.** It comes back with `isError` set
@@ -1016,5 +1022,6 @@ current state), `invalid_cursor` (400), `idempotency_key_reuse`
 `Retry-After`), `provider_error` (502: the provider failed or could not be
 reached), `internal` (500). `detail`, when
 present, names at most the documented parameter at fault and never echoes
-what you sent. A problem may carry a `Retry-After` header (seconds): wait
+what you sent. A problem may carry a `Retry-After` header (seconds) and the
+same number as `retry_after` in its body, absent when there is no wait: wait
 that long before retrying. Request bodies are limited to 256 KiB.
