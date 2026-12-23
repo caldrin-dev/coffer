@@ -8,7 +8,9 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use coffer_domain::identity::{Actor, ColorScheme, Scope, ThemeName, TokenName, role_ceiling};
+use coffer_domain::identity::{
+    Actor, ColorScheme, Role, Scope, ThemeName, TokenName, role_ceiling,
+};
 use coffer_domain::ids::{AgentTokenId, PasskeyId};
 use coffer_domain::policy::{
     AccountLevel, Action, EVERYTHING, TokenAreas, TokenGrant, authorize, grant_ceiling,
@@ -138,7 +140,7 @@ async fn render(
         }
         p #result role="status" {}
 
-        (passkeys_card(&passkeys, csrf))
+        (passkeys_card(&passkeys, actor.role == Role::Admin, csrf))
         (appearance_card(session, household, csrf))
 
         section.card {
@@ -209,12 +211,16 @@ fn new_token_form(ceiling: Scope, accounts: &[AccountView], csrf: &str) -> Marku
     }
 }
 
-fn passkeys_card(passkeys: &[PasskeyRecord], csrf: &str) -> Markup {
+fn passkeys_card(passkeys: &[PasskeyRecord], admin: bool, csrf: &str) -> Markup {
     html! {
         section.card {
             h2 { "Passkeys" }
             p.item-meta {
                 "Removing a passkey signs you out everywhere but here. Agent tokens keep working: revoke them below."
+                @if admin {
+                    " So do the invites and re-enroll links you made: revoke them on the "
+                    a href="/admin/invites" { "Invites page" } "."
+                }
             }
             ul.items {
                 @for passkey in passkeys {

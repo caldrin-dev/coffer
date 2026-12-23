@@ -138,7 +138,8 @@
 - Passkey ceremonies are single use, expire after 120 seconds, and live only
   in memory.
 - Sessions have idle and absolute limits; sign-in ends any previous session
-  of the browser.
+  of the browser. Failing to is logged and doesn't refuse the sign-in: the old
+  session's cookie is replaced, and it ends by its own limits.
 - **A lost device can be cut off** (spec §6.3). Removing a passkey ends every session of that
   member but the one that removed it, and re-enrolling through a recovery link ends every
   session they had, in the transaction of the change, audited as `session.end` with how many
@@ -150,12 +151,19 @@
   writes nothing after: `Store::begin_for` reads the session or agent token again inside the
   write transaction, holding the write lock, and refuses one that ended, expired or belongs to a
   disabled member, or a member who asked as an admin and isn't one any more. A write can't skip
-  it unnoticed: `append_audit` refuses an entry by an actor its transaction didn't check. A
-  token's narrowed grants or areas apply from its next request. *Open:* a stolen
+  it unnoticed: `append_audit` refuses an entry by an actor its transaction didn't check, and a
+  test lists every transaction opened without the check, which covers a write with no entry.
+  What asks a provider first (adding, reconnecting or removing a connection, a Plaid link token)
+  reads the credential again before that call too; one ended during the call writes nothing, but
+  what the provider did stands. A long rule run stops at its next batch and keeps what is done; a
+  sync already queued is the server's own work and goes on. What a request only reads isn't
+  checked again. A token's narrowed grants or areas apply from its next request. *Open:* a stolen
   session can add a passkey of its own and then remove the owner's, which also signs the owner
-  out, since neither asks for a fresh passkey check (cof-gj9). Agent tokens aren't revoked, and re-enrolling leaves the member's earlier
-  passkeys: the pages say so, since a lost device that still holds a passkey can sign in
-  again until that passkey is removed, and one that had a session could have made either.
+  out, since neither asks for a fresh passkey check (cof-gj9). Agent tokens aren't revoked, nor
+  are the pending invites and re-enroll links an admin made, and re-enrolling leaves the member's
+  earlier passkeys: the pages say so and where to revoke them, since a lost device that still
+  holds a passkey can sign in again until that passkey is removed, and one that had a session
+  could have made any of them.
 - Authorization is centralized (`policy::authorize`) and applied by every
   handler. An agent token is capped by its scope and by its member's role,
   and the member is re-read on every request, so disabling a member or

@@ -39,6 +39,7 @@ impl SyncService {
         input: ConnectInput,
         slot: Option<IdempotencySlot>,
     ) -> Result<ConnectionView, SyncError> {
+        let actor = &self.asking_now(actor).await?;
         self.authorize_connect(actor).await?;
         let provider = self
             .registry
@@ -154,6 +155,7 @@ impl SyncService {
     /// Plaid too often; [`SyncError::Provider`] when Plaid refuses; storage
     /// failures.
     pub async fn new_link_token(&self, actor: &Actor) -> Result<SecretString, SyncError> {
+        let actor = &self.asking_now(actor).await?;
         authorize(actor, Action::ManageConnections)?;
         self.authorize_every_account(actor, AccountLevel::Write)
             .await?;

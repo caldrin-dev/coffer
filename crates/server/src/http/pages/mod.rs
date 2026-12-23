@@ -41,7 +41,6 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json, Router};
 use coffer_domain::identity::Actor;
-
 use coffer_store::Member;
 use serde::de::DeserializeOwned;
 
@@ -380,15 +379,18 @@ impl FromRequestParts<AppState> for PageSession {
 
 /// Hands the browser the session a successful ceremony started: sets the
 /// cookie and tells the script where to go.
-/// A session already held by the browser is ended first, so signing in
-/// again never leaves the old one alive.
+/// A session already held by the browser is ended first. Failing to is
+/// logged and doesn't cost the browser the new one, which is stored by now;
+/// the old one's cookie is replaced and it then ends by its own limits.
 async fn hand_over_session(
     state: &AppState,
     headers: &HeaderMap,
     signed_in: &SignedIn,
 ) -> Result<Response, AuthError> {
-    if let Some(old) = session_cookie_value(headers) {
-        state.sessions.logout(old).await?;
+    if let Some(old) = session_cookie_value(headers)
+        && let Err(err) = state.sessions.logout(old).await
+    {
+        tracing::warn!(error = ?err, "could not end the session a sign-in replaces");
     }
     let cookie = session_cookie(&signed_in.cookie, state.config.session_absolute);
     Ok((

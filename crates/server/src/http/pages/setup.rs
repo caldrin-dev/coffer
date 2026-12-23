@@ -52,7 +52,8 @@ async fn link_page(
             InvitePreview::Reenroll => {
                 p {
                     "Add a new passkey to your existing account. This signs you out everywhere else. "
-                    "Your other passkeys and your agent tokens keep working: remove or revoke them on the Account page."
+                    "Your other passkeys and your agent tokens keep working: remove or revoke them on the Account page. "
+                    "If you are an admin, so do the invites and re-enroll links you made: revoke them on the Invites page."
                 }
             }
         }

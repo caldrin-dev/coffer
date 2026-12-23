@@ -103,6 +103,7 @@ impl SyncService {
         id: ConnectionId,
         input: ConnectInput,
     ) -> Result<ConnectionView, SyncError> {
+        let actor = &self.asking_now(actor).await?;
         let current = self.reconnectable(actor, id).await?;
         if current.status == ConnectionStatus::Removed {
             return Err(SyncError::Conflict(CONNECTION_REMOVED));
@@ -212,6 +213,7 @@ impl SyncService {
         actor: &Actor,
         id: ConnectionId,
     ) -> Result<SecretString, SyncError> {
+        let actor = &self.asking_now(actor).await?;
         let current = self.plaid_reconnectable(actor, id).await?;
         let provider = self
             .provider_of(&current)

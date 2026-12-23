@@ -13,7 +13,7 @@ use coffer_server::ledger::LedgerError;
 use coffer_server::sync::SyncError;
 use coffer_server::sync::provider::{ConnectInput, ProviderKind};
 use coffer_server::testkit::browser::{Browser, Reply, held_body};
-use coffer_server::testkit::{TEST_PUBLIC_URL, TestServer, link_token};
+use coffer_server::testkit::{SoftAuthenticator, TEST_PUBLIC_URL, TestServer, link_token};
 use secrecy::ExposeSecret as _;
 
 /// Ends every session of `member`, as what cuts a lost device off does.
@@ -23,6 +23,16 @@ async fn end_sessions(server: &TestServer, member: MemberId) {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+}
+
+/// `username` signed in with `auth`, as the actor their own cookie opens.
+async fn signed_in(server: &TestServer, auth: &mut SoftAuthenticator, username: &str) -> Actor {
+    let (_, cookie) = auth.login_with_session(username).await;
+    server
+        .sessions
+        .resolve(cookie.expose_secret())
+        .await
+        .unwrap()
 }
 
 fn gone<T>(answer: &Result<T, AuthError>) -> bool {
@@ -84,9 +94,9 @@ async fn a_form_held_until_the_session_ended_changes_nothing() {
 /// What a lost device could still do for itself: each asked with a session that has ended.
 #[tokio::test]
 async fn every_change_to_members_and_credentials_needs_a_live_session() {
-    let (server, _, alice) = with_admin().await;
+    let (server, mut phone, alice) = with_admin().await;
     let (_, bob) = with_bob(&server, alice).await;
-    let actor = session(alice, Role::Admin);
+    let actor = signed_in(&server, &mut phone, "alice").await;
     let (ceremony, options) = server.identity.begin_add_passkey(&actor).await.unwrap();
     let credential = server.authenticator().register(options).unwrap();
     let passkey = server.store.list_passkeys(alice).await.unwrap()[0].id;
@@ -186,8 +196,8 @@ async fn every_change_to_members_and_credentials_needs_a_live_session() {
 
 #[tokio::test]
 async fn a_held_revocation_of_a_token_leaves_it_working() {
-    let (server, _, alice) = with_admin().await;
-    let actor = session(alice, Role::Admin);
+    let (server, mut phone, alice) = with_admin().await;
+    let actor = signed_in(&server, &mut phone, "alice").await;
     let (record, token) = server
         .agent_tokens
         .create(
@@ -251,10 +261,11 @@ async fn a_held_removal_leaves_the_owners_session() {
 
 #[tokio::test]
 async fn connections_and_the_ledger_need_a_live_session_too() {
-    let (server, _) = TestServer::with_fake_provider().await;
+    let (server, fake) = TestServer::with_fake_provider().await;
     let link = server.identity.bootstrap_link().await.unwrap().unwrap();
-    let alice = server.authenticator().enroll(&link, "alice", "Alice").await;
-    let actor = session(alice, Role::Admin);
+    let mut phone = server.authenticator();
+    let alice = phone.enroll(&link, "alice", "Alice").await;
+    let actor = signed_in(&server, &mut phone, "alice").await;
     let connection = server
         .seed_connection(ProviderKind::SimpleFin, "Bank", alice, "secret")
         .await;
@@ -266,6 +277,14 @@ async fn connections_and_the_ledger_need_a_live_session_too() {
         .request_sync(Some(&actor), connection, SyncTrigger::Manual)
         .await;
     let removal = server.sync.remove_connection(&actor, connection).await;
+    let reconnected = server
+        .sync
+        .reconnect(
+            &actor,
+            connection,
+            ConnectInput::SimpleFinSetupToken(secrecy::SecretString::from("token")),
+        )
+        .await;
     let created = server
         .sync
         .create_connection(
@@ -295,7 +314,13 @@ async fn connections_and_the_ledger_need_a_live_session_too() {
     };
     assert!(refused(sync.err()), "ask for a sync");
     assert!(refused(removal.err()), "remove a connection");
+    assert!(refused(reconnected.err()), "reconnect");
     assert!(refused(created.err()), "add a connection");
+    assert_eq!(
+        fake.disconnects().len(),
+        0,
+        "no provider was asked to give anything up"
+    );
     assert!(
         matches!(group, Err(LedgerError::Auth(AuthError::Unauthenticated))),
         "add a category group"
@@ -326,6 +351,95 @@ async fn an_admin_demoted_meanwhile_does_not_act_as_one() {
     assert!(matches!(answer, Err(AuthError::Denied(_))));
     let stored = server.store.get_member(bob).await.unwrap();
     assert_eq!(stored.role, Role::Member);
+}
+
+#[tokio::test]
+async fn a_member_disabled_meanwhile_changes_nothing() {
+    let (server, _, alice) = with_admin().await;
+    let (mut phone, bob) = with_bob(&server, alice).await;
+    let owner = session(alice, Role::Admin);
+    let held = signed_in(&server, &mut phone, "bob").await;
+    server.identity.disable_member(&owner, bob).await.unwrap();
+    let before = audit(&server).await.len();
+
+    let answer = server
+        .appearance
+        .set_member(&held, None, ColorScheme::Dark)
+        .await;
+
+    assert!(gone(&answer));
+    assert_eq!(audit(&server).await.len(), before);
+}
+
+/// A request sent again answers what the first did, and must not once its token is revoked.
+#[tokio::test]
+async fn a_replay_held_until_its_token_is_revoked_answers_nothing() {
+    let (server, _, alice) = with_admin().await;
+    let owner = session(alice, Role::Admin);
+    let (record, token) = server
+        .agent_tokens
+        .create(
+            &owner,
+            label("agent"),
+            Scope::Write,
+            None,
+            Vec::new(),
+            TokenAreas::Everything,
+        )
+        .await
+        .unwrap();
+    let request = |body: axum::body::Body| {
+        axum::http::Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/category-groups")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", token.expose_secret()),
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("idempotency-key", "same")
+            .body(body)
+            .unwrap()
+    };
+    let sent = r#"{"name":"Kept"}"#;
+    let mut agent = Browser::new(&server);
+    let first = agent.send(request(sent.into())).await;
+    assert_eq!(first.status, StatusCode::CREATED);
+    let again = agent.send(request(sent.into())).await;
+    assert_eq!(again.status, StatusCode::CREATED, "replayed");
+
+    let tokens = server.agent_tokens.clone();
+    let held = held_body(sent.to_owned(), async move {
+        tokens.revoke(&owner, record.id).await.unwrap();
+    });
+    let answer = agent.send(request(held)).await;
+
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+    assert!(
+        !answer.body.contains("Kept"),
+        "the first answer stays unsaid"
+    );
+}
+
+/// A sign-in is done once its session is stored: the browser's old one failing to end must
+/// not cost it the cookie of the new one.
+#[tokio::test]
+async fn a_sign_in_keeps_its_cookie_when_the_old_session_cannot_be_ended() {
+    let (server, mut browser, mut auth) = coffer_server::testkit::browser::with_admin().await;
+    let alice = server.store.list_members().await.unwrap()[0].id;
+    server
+        .store
+        .execute_unchecked_for_tests(
+            "UPDATE sessions SET created_at = 9223372036854775807 WHERE member_id = ?",
+            &alice.to_string(),
+        )
+        .await
+        .unwrap();
+
+    let answer = browser.login(&mut auth, "alice").await;
+
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(browser.get("/account").await.status, StatusCode::OK);
 }
 
 /// The two orders a sign-in and a removal can come in, each on its own.

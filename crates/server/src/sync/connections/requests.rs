@@ -69,6 +69,14 @@ pub(super) async fn check_limits(
 }
 
 impl SyncService {
+    /// Opens a write for `actor`, or for the scheduler without one.
+    async fn begin_by(&self, actor: Option<&Actor>, now: Timestamp) -> Result<StoreTx, SyncError> {
+        Ok(match actor {
+            Some(actor) => self.store.begin_for(actor, now).await?,
+            None => self.store.begin().await?,
+        })
+    }
+
     /// Brings the start of each of the connection's runs that is later than
     /// `now` to `now`, in a transaction of its own, once: the next call finds
     /// none. A start later than now came from a clock that ran ahead, and when
@@ -78,10 +86,11 @@ impl SyncService {
     /// the clock reached them. What is lost is those runs' stored start times.
     pub(super) async fn bring_starts_to_now(
         &self,
+        actor: Option<&Actor>,
         id: ConnectionId,
         now: Timestamp,
     ) -> Result<(), SyncError> {
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.begin_by(actor, now).await?;
         let moved = tx.bring_sync_run_starts_to(id, now).await?;
         if moved > 0 {
             tx.commit().await?;
@@ -151,11 +160,8 @@ impl SyncService {
             _ => return Err(SyncError::Invalid(TRIGGER_INVALID)),
         }
         let now = self.clock.now();
-        self.bring_starts_to_now(id, now).await?;
-        let mut tx = match actor {
-            Some(actor) => self.store.begin_for(actor, now).await?,
-            None => self.store.begin().await?,
-        };
+        self.bring_starts_to_now(actor, id, now).await?;
+        let mut tx = self.begin_by(actor, now).await?;
         let connection = ensure_not_removed(&mut tx, id).await?;
         // The schedule's snapshot was read outside this transaction: a
         // connection that needs reconnecting since is refused here. A

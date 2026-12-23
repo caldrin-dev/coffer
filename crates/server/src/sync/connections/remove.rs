@@ -43,6 +43,7 @@ impl SyncService {
         actor: &Actor,
         id: ConnectionId,
     ) -> Result<(), SyncError> {
+        let actor = &self.asking_now(actor).await?;
         authorize(actor, Action::ManageConnections)?;
         self.authorize_every_account(actor, AccountLevel::Write)
             .await?;

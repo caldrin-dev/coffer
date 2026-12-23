@@ -291,13 +291,19 @@ coffer uses:
 - **Passkey management:** members can add and remove passkeys; removing the
   last passkey is refused. Removing one ends every other session of the
   member, in the same transaction and audited with the count; the session that
-  removed it stays, and so do agent tokens, which the page says. Admins can
+  removed it stays, and so do agent tokens and the links an admin made, which
+  the page says. Admins can
   disable a member (kills sessions and revokes their tokens).
 - **Recovery:** an admin can issue a "re-enroll" link for a member who lost all
   passkeys (same properties as an invite). If the only admin loses all
   passkeys, a CLI command on the host mints an admin re-enroll link (host
   access is the root of trust). Re-enrolling ends every session the member had
-  and starts a new one; earlier passkeys and agent tokens stay until removed.
+  and starts a new one; earlier passkeys, agent tokens and the links an admin
+  made stay until removed.
+- **A write needs a credential that still holds:** the session or agent token is
+  read again inside the write transaction, so a request let in before it ended,
+  or before its member was disabled or stopped being an admin, writes nothing
+  after. It is answered as signed out, or as not allowed for a lost role.
 - **Sessions:** cookie-based, `HttpOnly`, `Secure`, `SameSite=Strict`, CSRF
   protection on forms, idle and absolute expiry. Sessions are only for the
   web pages; the JSON API and MCP accept agent tokens. (A future UI will call

@@ -88,6 +88,44 @@ async fn the_browser_that_removes_a_passkey_stays_signed_in() {
     );
 }
 
+/// What cutting a device off leaves working, and where to end it: an admin's links too,
+/// which only an admin can have made.
+#[tokio::test]
+async fn the_pages_say_what_a_lost_device_may_have_left() {
+    let (server, mut admin, _) = coffer_server::testkit::browser::with_admin().await;
+    let alice = server.store.list_members().await.unwrap()[0].id;
+    let (mut phone, bob) = with_bob(&server, alice).await;
+    let mut member = Browser::new(&server);
+    member.login(&mut phone, "bob").await;
+    let link = server
+        .identity
+        .create_reenroll(&session(alice, Role::Admin), bob)
+        .await
+        .unwrap();
+
+    let account = admin.get("/account").await.body;
+    let members_account = member.get("/account").await.body;
+    let reenroll = Browser::new(&server).get(link.path()).await.body;
+
+    let links = "invites and re-enroll links you made";
+    assert!(account.contains(links), "an admin's account page");
+    assert!(
+        account.contains(r#"href="/admin/invites""#),
+        "says where to revoke them"
+    );
+    assert!(!members_account.contains(links), "a member has none");
+    for (what, said) in [
+        ("signs out", "signs you out everywhere else"),
+        (
+            "passkeys and tokens",
+            "other passkeys and your agent tokens",
+        ),
+        ("links", links),
+    ] {
+        assert!(reenroll.contains(said), "the re-enroll page: {what}");
+    }
+}
+
 #[tokio::test]
 async fn a_refused_removal_ends_nothing() {
     let (server, mut phone, alice) = with_admin().await;
