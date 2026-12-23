@@ -22,5 +22,6 @@ mod review_count;
 mod rules;
 mod spending;
 mod sync;
+mod thresholds;
 mod token_areas;
 mod unbinding;

@@ -29,6 +29,8 @@ pub enum PlanError {
     GoalMustBeOutflow,
     #[error("a fixed emergency fund must be between 0 and {MAX_PLAN_AMOUNT_MINOR} minor units")]
     InvalidEmergencyFund,
+    #[error("a threshold must be between 0 and {MAX_PLAN_AMOUNT_MINOR} minor units")]
+    InvalidThreshold,
     #[error("the horizon must be {MIN_HORIZON_MONTHS} to {MAX_HORIZON_MONTHS} months")]
     InvalidHorizon,
     #[error("stale after must be 1 to {MAX_STALE_AFTER_DAYS} days")]

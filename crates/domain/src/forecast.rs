@@ -25,6 +25,7 @@ mod income_arrived;
 mod item_input;
 mod lines;
 mod months;
+mod needs_a_look;
 mod projection;
 mod reduction;
 mod settled;
@@ -46,6 +47,7 @@ pub use lines::{CountingFacts, left_out_of_forecast};
 pub use months::{
     MonthsInput, MonthsRecord, RefundsUndo, TakenByBills, months_read, record_months,
 };
+pub use needs_a_look::{CoverOption, LookEntry, NeedsALook, NeedsALookInput, needs_a_look};
 pub use projection::{
     CashProjection, CurrencyProjection, LowPoint, LowPointCause, PROJECTION_MONTHS, ProjectedDay,
     compute_cash_projection,

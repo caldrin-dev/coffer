@@ -19,7 +19,7 @@ use crate::plan::{
     PlanTier, SettlementKind,
 };
 
-fn id(item: &ItemInput) -> PlannedItemId {
+pub(super) fn id(item: &ItemInput) -> PlannedItemId {
     match item.source {
         LineSource::PlannedItem { id } => id,
         LineSource::Hypothetical { .. } => panic!("a stored item"),
