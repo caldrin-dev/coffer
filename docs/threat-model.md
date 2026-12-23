@@ -300,8 +300,9 @@
     months included, so a kind is changed on the web page or through the API. The four plan tools
     create and change planned items and mark a month paid or skipped, or take that mark back, and
     need the `plan` area; none deletes a planned item. `set_account_balance` (`balances`) replaces
-    one day's balance, and `request_sync` (`sync`) queues a sync under the provider's limits. A
-    create's `idempotency_key` argument is the header's key, kept by the same handler.
+    one day's balance: one dated in the future becomes the account's latest, a sync doesn't
+    replace it and no operation removes it, which is accepted for now, as on the API.
+    `request_sync` (`sync`) queues a sync under the provider's limits. A create's `idempotency_key` argument is the header's key, kept by the same handler.
   - *What the plan tools let an injected instruction do.* This is accepted risk.
     `create_plan_item` and `update_plan_item` take a `name` and `notes` (up to 2000 characters),
     so planted text can be written there for the next reader, the channel `review_transactions`
@@ -443,12 +444,15 @@
   anyone who can send a payment chooses some of those words. coffer can't tell an instruction
   from a description. What it does: every tool's description and the server's instructions say this
   text is data; a `read` token can change nothing, so what an injection can reach is what the
-  client does with what it read; and a writing token's tools can only categorize, assign and mark
-  reviewed, with the `review` area, create, rename, move and archive categories and groups, with
-  `categories`, and set an emergency fund, with `admin` and `everything`,
-  each audited with the token, within its grants. Such a token could still mark everything
-  reviewed, rename or archive every category, or reach another tool the client holds, such as email, with what it read. That is
-  for the client's permissions and for whoever chooses to give an agent `write` and its areas.
+  client does with what it read; and a writing token's tools reach only its areas, within its
+  grants, each change audited with the token. They can categorize, assign and mark reviewed
+  (`review`); create, rename, move and archive categories and groups (`categories`); create and
+  change planned items and mark their months paid or skipped (`plan`); record a day's balance
+  (`balances`); ask for a sync (`sync`); and set an emergency fund (`admin` and `everything`).
+  Such a token could still mark everything reviewed, rename or archive every category, change or
+  stop every planned item, mark unpaid bills paid, record wrong balances, or reach another tool
+  the client holds, such as email, with what it read. That is for the client's permissions and
+  for whoever chooses to give an agent `write` and its areas.
 - **A category's name can carry text to the next reader.** A token with `categories` writes
   category and group names of up to 100 characters, and every token reads them through
   `list_categories`, so an injected instruction could plant words there for another agent. What
