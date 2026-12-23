@@ -27,7 +27,7 @@ mod saving;
 mod types;
 
 pub use ledger::{LinkedLeg, SavingAccount, SavingLedger, SavingLine};
-pub use projection::{compute_future, grow, history_start};
+pub use projection::{HistoryRange, compute_future, grow, history_range, history_start};
 pub use saving::saving_window;
 pub use types::{
     Future, FutureBlocker, FutureCaution, FutureError, FutureInput, FutureInputs, FuturePoint,

@@ -1,10 +1,9 @@
 //! Future's settings, and what its projection reads of a year of transactions (money redesign
 //! §4.7); [`crate::saving_ledger`] reads the transactions.
 
-use coffer_domain::future::{FutureSettings, SavingLedger, history_start, saving_window};
+use coffer_domain::future::{FutureSettings, SavingLedger, history_range, saving_window};
 use coffer_domain::fx::RateBook;
 use coffer_domain::money::{Currency, Money};
-use coffer_domain::net_worth::NetWorthInterval;
 use coffer_domain::policy::AccountScope;
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
@@ -20,7 +19,7 @@ use crate::{NetWorthData, Store, StoreError, StoreTx};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FutureData {
     pub settings: FutureSettings,
-    /// What a report of every account reads, month by month from [`history_start`] to today.
+    /// What a report of every account reads, over [`history_range`].
     pub net_worth: NetWorthData,
     /// What moved in the 12 complete months before today's.
     pub saving: SavingLedger,
@@ -88,12 +87,13 @@ impl Store {
         // projection.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
         let settings = fetch_future_settings(&mut *tx).await?;
+        let range = history_range(today);
         let net_worth = fetch_net_worth(
             &mut tx,
             &AccountScope::All,
-            history_start(today),
-            today,
-            NetWorthInterval::Month,
+            range.from,
+            range.to,
+            range.interval,
         )
         .await?;
         let saving = saving_ledger(&mut tx, window, today).await?;

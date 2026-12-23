@@ -10,7 +10,7 @@ use super::{
     MIN_GROWTH_BP, SavingSource, TargetReach, div_half_away, money,
 };
 use crate::money::{Currency, Money};
-use crate::net_worth::MIN_VALUE_DATE;
+use crate::net_worth::{MIN_VALUE_DATE, NetWorthInterval};
 
 /// What a monthly factor is in units of: 10^12 is no growth.
 pub(super) const SCALE: i128 = 1_000_000_000_000;
@@ -22,7 +22,26 @@ const HORIZON_MONTHS: u16 = HORIZON_YEARS as u16 * 12;
 /// net worth report may answer.
 const HISTORY_MONTHS: i64 = 999;
 
-/// The first day of the net worth the history is made from, month by month up to `today`.
+/// The range of net worth a projection's history is made from: what is read and what is
+/// reported must be the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryRange {
+    pub from: Date,
+    pub to: Date,
+    pub interval: NetWorthInterval,
+}
+
+/// Month by month up to `today`.
+#[must_use]
+pub fn history_range(today: Date) -> HistoryRange {
+    HistoryRange {
+        from: history_start(today),
+        to: today,
+        interval: NetWorthInterval::Month,
+    }
+}
+
+/// The first day of the history's range.
 #[must_use]
 pub fn history_start(today: Date) -> Date {
     today

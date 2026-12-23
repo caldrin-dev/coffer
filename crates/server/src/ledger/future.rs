@@ -12,12 +12,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::future::{
     Future, FutureInput, FutureSettings, FutureSettingsError, HistoryPoint, compute_future,
-    history_start, is_house,
+    history_range, is_house,
 };
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::AccountId;
 use coffer_domain::money::{Currency, Money};
-use coffer_domain::net_worth::{NetWorthInterval, NetWorthReport, NetWorthStatus};
+use coffer_domain::net_worth::{NetWorthReport, NetWorthStatus};
 use coffer_domain::policy::WriteArea;
 use coffer_store::{AccountRecord, StoreError};
 use jiff::civil::Date;
@@ -265,10 +265,11 @@ impl Ledger {
                 other => other.into(),
             })?;
         let house = house_accounts(&data.net_worth.accounts);
+        let range = history_range(today);
         let asked = ReportRange {
-            from: history_start(today),
-            to: today,
-            interval: NetWorthInterval::Month,
+            from: range.from,
+            to: range.to,
+            interval: range.interval,
             account_points: true,
         };
         let report = self.report_from(data.net_worth, asked, today, &zone)?;
