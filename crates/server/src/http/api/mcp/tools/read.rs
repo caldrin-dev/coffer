@@ -6,7 +6,7 @@ use utoipa::openapi::path::ParameterIn::{Path, Query};
 use super::{Needs, Row, as_operation, reply};
 use crate::http::api::extract::{TypedJson, TypedPath, TypedQuery};
 use crate::http::api::{accounts, categories, forecast, free_money, fx, household, me, members};
-use crate::http::api::{plan_items, reports, spending, transactions};
+use crate::http::api::{plan_items, projection, reports, spending, transactions};
 use crate::http::problem::Problem;
 
 const REVIEW_QUEUE_FILTER: &str = "review";
@@ -284,6 +284,23 @@ pub(super) const ROWS: &[Row] = &[
             Box::pin(async move {
                 call.arguments.finish()?;
                 reply(free_money::get(State(call.state), call.actor).await)
+            })
+        },
+    },
+    Row {
+        name: "get_cash_projection",
+        title: "Cash projection",
+        operation: "getCashProjection",
+        needs: Needs::Read,
+        lead: "Where each currency's cash is heading over the next 3 months, day by day, and its \
+               low point with what causes it. Never report a `provisional` answer without its \
+               cautions, nor a line for a currency whose `low_point` is `null`: its `blockers` \
+               say why. Go by each blocker's and caution's `kind`, as for `get_forecast`.",
+        input: as_operation,
+        call: |call| {
+            Box::pin(async move {
+                call.arguments.finish()?;
+                reply(projection::get(State(call.state), call.actor).await)
             })
         },
     },

@@ -15,6 +15,7 @@ pub mod members;
 pub mod net_worth;
 pub mod plan_items;
 pub mod plan_report;
+pub mod projection;
 pub mod review_count;
 pub mod rules;
 pub mod settings;

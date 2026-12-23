@@ -86,8 +86,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   household forecast `settings`, `emergency_funds` (one currency's target set or removed by an
   admin, audited, and read only with the forecast's access), the `forecast` and its what-if,
   the `spending` report (the forecast's access),
-  `free_money` (the same read and input as the forecast, with its access), the
-  `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
+  `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
+  input and access, the `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
   what the actor sees at `balances`, and hands it to the domain's report),
   `manual_rates` (exchange rates an admin enters: validated, audited and marked),
   transactions and their splits, `review_count` (how many wait for a review, in the accounts

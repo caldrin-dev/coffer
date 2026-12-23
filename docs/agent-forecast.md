@@ -1033,6 +1033,57 @@ shortfall  = −before, never below 0
 - Report it as "free money" and its parts as "still need", "set aside" and "emergency
   fund", in that order; never report a `provisional` answer without its cautions.
 
+## Cash projection
+
+`GET /api/v1/cash-projection` (MCP `get_cash_projection`) answers "where is my cash heading over
+the next three months, and what is the worst day?", one row per currency, never added together or
+converted. It needs the forecast's access (`read`, and `all` at `transactions` for a token with
+grants) and writes nothing. The window runs from `as_of`, the household's today, to `through`, the
+day before the same day three months on. For each currency:
+
+```
+today's projected = cash available
+                  − what this month's budgets still need
+                  − what bills and one-offs dated before today still owe
+                  − planned outflows due today
+                  − what goals have set aside so far
+each day after    = the day before
+                  − planned outflows due that day
+                  + planned income due that day
+                  − what goals set aside that day
+low point         = the earliest day of the lowest projected cash
+```
+
+- `days` has one entry per day, with its `projected` cash and that day's `outflows`, `inflows` and
+  `set_aside`. The first day's hold everything claimed up to today, so the cash available is its
+  `projected`, `outflows` and `set_aside` added up.
+- **A budget's remaining month comes off today**, since when it is spent is unknown; a line that
+  spread it out would show more cash than is safe to count on. Later months' budgets come off on
+  their own dates.
+- **Planned income always counts**, whatever `include_income` says, from tomorrow on: a balance may
+  already show today's. Income expected in an account that doesn't count as cash is left out, with
+  the caution `item_hint_not_counted`.
+- A bill paid (matched by a transaction, up to 7 days early), or settled for its month, needs
+  nothing. An item changed from next month takes each month's own amount.
+- `low_point` has the day (`on`), its `projected` cash and its `causes`: the planned outflows due
+  that day, largest first, at most 3. There are none when the low point is today, or when nothing
+  is due that day and only what goals set aside grew: then look at the days before it.
+- The emergency fund is beside the line, never taken off it. `dips_into_emergency_fund` says
+  whether the low point is below `emergency_fund_target`; without a target it is false, with the
+  caution `emergency_fund_not_set`, even for a line that falls below 0.
+- It agrees with the two answers above. Today's `projected` differs from free money, before its
+  emergency fund, only by outflows dated after today, which free money already holds back and the
+  line takes off on their dates. With no goals, and from the 1st to the 28th, each month's last day
+  is the `projected_cash` of a three-month forecast with `include_income=true`; the forecast's
+  leaves goals out.
+- `status` is `unavailable` when no currency has a line, `provisional` with any blocker or caution,
+  `firm` otherwise. The blockers and cautions are that forecast's, but `mixed_currencies` and
+  `cash_dips_below_emergency_fund` never appear. `balance_missing` leaves only its own account's
+  currency without a line (`days` is empty, `low_point` is `null`); `no_counted_accounts` leaves
+  every currency without one.
+- Report the low point with its day and causes, and say when it dips into the emergency fund or
+  falls below 0. Never report a `provisional` answer without its cautions.
+
 ## Plan versus actual
 
 `GET /api/v1/reports/plan-vs-actual` (`read`, and `all` at `transactions` for a
