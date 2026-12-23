@@ -6,7 +6,7 @@ use axum::http::{Method, StatusCode};
 use coffer_domain::ids::{AccountId, CategoryId};
 use serde_json::{Value, json};
 
-use super::super::{World, monthly, noon, one_off_on, outflow, usd, world};
+use super::super::{World, monthly, noon, one_off_on, outflow, usd, with, world};
 use super::{bucket, budget};
 
 fn quarterly(anchor_on: &str) -> Value {
@@ -297,6 +297,39 @@ async fn closing_an_account_changes_nothing_in_a_finished_month() {
     assert!(home.month("2026-10").await == before, "October changed");
     let spent = home.rollover_spent("from=2026-10&months=1").await;
     assert_eq!(spent, usd(25_000));
+}
+
+/// The only euro account closed on 20 November, and the plan still has a budget in euros: October
+/// and November keep what was spent on it, and from December on no account could have spent it.
+#[tokio::test]
+async fn a_currency_is_blocked_from_the_month_after_its_last_account_closed() {
+    let balances = ["2026-10-31", "2026-11-30", "2026-12-31", "2027-01-14"];
+    let home = Household::on("2027-01-15", &balances).await;
+    let world = &home.world;
+    let euros = world
+        .account_with("Euros", "checking", "EUR", json!({}))
+        .await;
+    world.balance(euros, "2026-11-19", 0).await;
+    let away = json!({"minor_units": 40_000, "currency": "EUR"});
+    let item = budget("Away", 40_000, home.home, &monthly("2026-10-01"));
+    home.plan(&with(item, "amount", away)).await;
+    world.spend(euros, "2026-10-10", 25_000, home.home).await;
+    world.spend(euros, "2026-11-10", 10_000, home.home).await;
+    world.server.clock.set(noon("2026-11-20"));
+    world.close(euros).await;
+    world.server.clock.set(noon(home.today));
+
+    let blocked = json!([{"kind": "no_counted_account_in_currency", "currency": "EUR"}]);
+    for (month, spent, blockers) in [
+        ("2026-10", 25_000, json!([])),
+        ("2026-11", 10_000, json!([])),
+        ("2026-12", 0, blocked.clone()),
+        ("2027-01", 0, blocked),
+    ] {
+        let answer = home.month(month).await;
+        assert_eq!(figures(&answer, "Away")[1], spent, "{month}");
+        assert_eq!(answer["blockers"], blockers, "{month}");
+    }
 }
 
 /// An account that turns out to be someone else's was never the household's to count: its spending

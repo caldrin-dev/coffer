@@ -695,7 +695,7 @@ first entry):
 |---|---|---|
 | `no_counted_accounts` | No open `cash` or card account is in the forecast. | Look at `accounts[].not_counted`. Create or bind the household's accounts, or set `include_in_forecast` on the right ones (`PATCH /accounts/{id}`). A flag doesn't fix this on an account with `not_household`: `true` is a 422, because that money isn't the household's cash. |
 | `balance_missing` (`account`, `name`) | A counted account has no balance on or before `as_of`, so it could hold anything. | Record one (`PUT /accounts/{id}/balances/{on}`), wait for or request a sync of a linked account, or take the account out of the forecast. An account with `not_household` never raises this, and no flag makes a held account's balance count: if this one isn't the household's money, a member says so with `belongs_to`. |
-| `no_counted_account_in_currency` (`currency`) | Only from free money and the cash projection, never the forecast: the plan or a closed card uses a currency no open account that counts as cash is in. That currency has no number, and the others keep theirs. | Create or bind the account that holds it, or set `include_in_forecast` on the right one. If the money really moves through an account in another currency, plan the item in that currency. |
+| `no_counted_account_in_currency` (`currency`) | Only from free money, the cash projection and the buckets, never the forecast: the plan or a closed card uses a currency no open account that counts as cash is in. That currency has no number, and the others keep theirs. A past month's buckets have it only when no such account was open during the month. | Create or bind the account that holds it, or set `include_in_forecast` on the right one. If the money really moves through an account in another currency, plan the item in that currency. |
 | `mixed_currencies` (`currencies`) | More than one currency is in use. A forecast doesn't convert between currencies (what a household can invest is held per currency, and one converted figure would hide that), so there is no `surplus`. Conversion lives in [net worth](agent-net-worth.md), which does not lift this. | Report each row of `totals` on its own, with its own `surplus`, and never add them. Each currency has its own emergency fund, applied to its row only: a months target is worked out from that currency's recurring `must_pay` and `essentials` outflows. |
 
 **Cautions** keep the number but make it `provisional`. Each has a `kind`
@@ -1148,6 +1148,11 @@ of today and a past one as of its last day, with the plan in force that month.
   today's balances do. `status` is `unavailable` when no
   currency has a balance: the buckets are still listed, but don't report their `spent` or
   `left`. Never report a `provisional` answer without its cautions, which are the forecast's.
+- `no_counted_account_in_currency` names a currency of the plan with no open account that counts as
+  cash, as in [Free money](#free-money): don't report the `spent` or `left` of its buckets either. A
+  past month asks whether one was open during it, so an account closed since is enough: with the only
+  euro account closed on 20 November, October and November have what was spent on it and no blocker,
+  and December has the blocker.
 
 ## Finished months
 

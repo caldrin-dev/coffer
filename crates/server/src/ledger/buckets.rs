@@ -4,15 +4,19 @@
 //! It sums every account, so it needs the forecast's access, decided before anything is read. It
 //! writes nothing.
 
+use std::collections::BTreeSet;
+
 use coffer_domain::forecast::{
     Buckets, BucketsInput, ForecastError, ForecastInput, MonthsInput, RefundsUndo, compute_buckets,
     compute_free_money, long_budgets, months_read, record_months,
 };
 use coffer_domain::identity::Actor;
+use coffer_domain::ids::AccountId;
 use coffer_domain::plan::{CalendarMonth, ForecastSettings, validate_as_of};
 use coffer_store::{BucketsData, ForecastData, MonthsToRead, StoreError};
-use jiff::Span;
 use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Span, Timestamp};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
@@ -62,7 +66,8 @@ impl Ledger {
         month: Option<CalendarMonth>,
     ) -> Result<Buckets, LedgerError> {
         self.authorize_forecast(actor).await?;
-        let today = self.today().await?;
+        let zone = self.timezone().await?;
+        let today = self.time.today_in(&zone);
         validate_as_of(today).map_err(plan_items::invalid)?;
         let this_month = CalendarMonth::of(today).map_err(|_| LedgerError::Internal(NO_MONTH))?;
         let month = month.unwrap_or(this_month);
@@ -96,7 +101,7 @@ impl Ledger {
                 StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
                 other => other.into(),
             })?;
-        answer(asked, data).map_err(|err| match err {
+        answer(asked, &zone, data).map_err(|err| match err {
             ForecastError::OutOfRange => LedgerError::Invalid(TOO_LARGE),
             // `IncompleteInput`, a mistake in what is gathered here and never the caller's, and
             // whatever else `ForecastError`, which is non-exhaustive, comes to hold.
@@ -132,13 +137,28 @@ fn read_at(today: Date, as_of: Date, mut data: ForecastData) -> ForecastInput {
     input(today, as_of, settings, funds, data, Vec::new())
 }
 
-fn answer(asked: Asked, data: BucketsData) -> Result<Buckets, ForecastError> {
+/// The closed accounts of `data` still open on `month`'s first day, their closing in the
+/// household's day.
+fn closed_since(data: &ForecastData, month: CalendarMonth, zone: &TimeZone) -> BTreeSet<AccountId> {
+    let closed_in = |at: Timestamp| at.to_zoned_datetime(zone.clone()).date();
+    data.accounts
+        .iter()
+        .filter(|(account, _)| {
+            let closed_at = account.closed_at;
+            closed_at.is_some_and(|at| closed_in(at) >= month.first_day())
+        })
+        .map(|(account, _)| account.id)
+        .collect()
+}
+
+fn answer(asked: Asked, zone: &TimeZone, data: BucketsData) -> Result<Buckets, ForecastError> {
     let Asked {
         today,
         month,
         as_of,
         ..
     } = asked;
+    let closed_since = closed_since(&data.forecast, month, zone);
     let from = first_month(&data.forecast, asked);
     let items = data.forecast.items.clone();
     let settled = settled_months(&data.forecast.settlements);
@@ -172,5 +192,6 @@ fn answer(asked: Asked, data: BucketsData) -> Result<Buckets, ForecastError> {
         month,
         months,
         free_money,
+        closed_since,
     })
 }

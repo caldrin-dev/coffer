@@ -138,6 +138,7 @@ proptest! {
             months: None,
             free_money: None,
             forecast: input.clone(),
+            closed_since: BTreeSet::new(),
         })
         .unwrap();
 

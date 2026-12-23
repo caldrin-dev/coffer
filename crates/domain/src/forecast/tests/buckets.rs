@@ -1,6 +1,6 @@
 //! A month's buckets, worked by hand from the dates and amounts here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::{Date, date};
 
@@ -22,6 +22,7 @@ use crate::plan::{
 
 mod agreement;
 mod bills;
+mod blockers;
 mod closed_months;
 mod shared_category;
 
@@ -103,6 +104,7 @@ fn gathered(as_of: Date, items: Vec<ItemInput>, rows: &[SpentTransaction]) -> Bu
         months: first.map(|first| recorded(first, asked, &forecast, rows)),
         free_money: (as_of == TODAY).then(|| compute_free_money(&forecast).unwrap()),
         forecast,
+        closed_since: BTreeSet::new(),
     }
 }
 

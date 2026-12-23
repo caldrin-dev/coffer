@@ -9462,7 +9462,7 @@
           },
           {
             "type": "object",
-            "description": "The plan uses a currency no open account that counts as cash is in. Free money and the\ncash projection have no number for it; the forecast never raises it.",
+            "description": "The plan uses a currency no open account that counts as cash is in. Free money and the\ncash projection have no number for it, and a month's buckets don't know what was spent in\nit; for a past month, an account open during it is enough. The forecast never raises it.",
             "required": [
               "currency",
               "kind"
@@ -9660,7 +9660,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Blocker"
-            }
+            },
+            "description": "`no_counted_account_in_currency` names a currency of the plan in which no account that\ncounts as cash was open in `month`, so nothing spent in it is known."
           },
           "buckets": {
             "type": "array",

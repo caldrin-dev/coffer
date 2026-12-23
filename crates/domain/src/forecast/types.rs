@@ -569,7 +569,8 @@ pub enum Blocker {
     /// A counted account has no balance, so it could hold anything.
     BalanceMissing { account: AccountId, name: String },
     /// The plan uses a currency no open account that counts as cash is in. Free money and the
-    /// cash projection have no number for it; the forecast never raises it.
+    /// cash projection have no number for it, and a month's buckets don't know what was spent in
+    /// it; for a past month, an account open during it is enough. The forecast never raises it.
     NoCountedAccountInCurrency { currency: Currency },
 }
 

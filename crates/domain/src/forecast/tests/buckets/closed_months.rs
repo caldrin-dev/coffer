@@ -1,7 +1,7 @@
 //! The record of closed months (spec §8.9 R9c) over random households: what holds whatever a
 //! household planned, paid, settled and got back.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::ToSpan;
 use jiff::civil::{Date, date};
@@ -250,6 +250,7 @@ impl World {
             months: Some(self.record(today, from, through)),
             free_money: (as_of == today).then(|| compute_free_money(&forecast).unwrap()),
             forecast,
+            closed_since: BTreeSet::new(),
         })
         .unwrap()
     }

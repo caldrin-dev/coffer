@@ -1,12 +1,14 @@
 //! What a month's buckets are worked out from, and what they answer (money redesign §4.2, §10).
 
+use std::collections::BTreeSet;
+
 use jiff::civil::Date;
 use serde::Serialize;
 
 use super::pace::Pace;
 use super::period::BucketPeriod;
 use crate::forecast::{Blocker, Caution, ForecastInput, ForecastStatus, FreeMoney, MonthsRecord};
-use crate::ids::{CategoryId, PlannedItemId};
+use crate::ids::{AccountId, CategoryId, PlannedItemId};
 use crate::money::{Currency, Money};
 use crate::plan::{CalendarMonth, PlanTier};
 
@@ -24,6 +26,9 @@ pub struct BucketsInput {
     pub months: Option<MonthsRecord>,
     /// Free money at the same day, from the same input. Only read for this month.
     pub free_money: Option<FreeMoney>,
+    /// The accounts closed now that were still open on the first day of `month`: what was spent on
+    /// them counts in a past one. Only read for a past month.
+    pub closed_since: BTreeSet<AccountId>,
 }
 
 /// For one month, what every bill, budget and goal planned, spent and has left.
@@ -49,6 +54,8 @@ pub struct Buckets {
     /// `unavailable` when no currency has a balance to read spending by, so what was spent isn't
     /// known; `provisional` with any blocker or caution; `firm` otherwise.
     pub status: ForecastStatus,
+    /// `no_counted_account_in_currency` names a currency of the plan in which no account that
+    /// counts as cash was open in `month`, so nothing spent in it is known.
     pub blockers: Vec<Blocker>,
     pub cautions: Vec<Caution>,
 }
