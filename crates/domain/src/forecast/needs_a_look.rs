@@ -20,6 +20,9 @@ use crate::money::{Currency, Money};
 use crate::plan::{
     CalendarMonth, CoverRequest, CoverSource, MAX_PLAN_AMOUNT_MINOR, PlanError, Thresholds,
 };
+use overspent::Overspent;
+
+mod overspent;
 
 /// How much of the month must have gone by before a budget gets a heads-up, in thousandths.
 const HEADS_UP_FROM_PERMILLE: u16 = 250;
@@ -123,13 +126,16 @@ pub enum LookEntry {
 /// Where the rest of an overspend could come from. A cover of `takes` from it is one
 /// [`Buckets::check_cover`] accepts, once confirmed if it must be.
 ///
-/// Three sources it accepts aren't offered, since their money isn't there to take:
+/// Four sources it accepts aren't offered, since their money isn't there to take:
 ///
 /// - a budget for which free money holds nothing this month, as for one that repeats less often than
 ///   monthly outside the month of its occurrence;
 /// - a bucket with a `cover_not_needed` entry, which would give that part first, and it is free
 ///   already: undo that cover and read the list again;
-/// - an emergency fund that paid for none of the overspends, or that nobody can say did.
+/// - a bill or a one-off that was covered this month, which would give that part first and be over
+///   again;
+/// - an emergency fund that paid for none of the overspends, or that nobody can say did, or whose
+///   part is covered from it already.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CoverOption {
@@ -174,7 +180,7 @@ pub fn needs_a_look(input: &NeedsALookInput<'_>) -> Result<NeedsALook, ForecastE
 
     let reduction = reduce(forecast, months_after(today, 1), today)?;
     let held = held_for_budgets(forecast, &reduction, buckets.month)?;
-    let overspends = overspends(input, &held)?;
+    let overspends = overspends(input, &reduction, &held)?;
     let mut entries = overspends.need_a_source;
     entries.extend(overspends.covered);
     entries.extend(covers_not_needed(buckets)?);
@@ -213,63 +219,68 @@ struct Paid {
 
 impl Paid {
     /// What `row` says of overspends that add up to `over`, or `None` when it has no number: free
-    /// money and the emergency fund each paid what they would have more of without them.
-    fn of(row: &FreeMoneyCurrency, over: i128) -> Option<Self> {
+    /// money and the emergency fund each paid what they would have more of without them. `by_fund`
+    /// of `over` is covered from the emergency fund, which moved nothing: it answers for that much
+    /// of what the fund paid, and nobody is asked for it again.
+    fn of(row: &FreeMoneyCurrency, over: i128, by_fund: i128) -> Option<Self> {
         let wide = |money: Money| i128::from(money.minor_units);
         let (free, held) = (wide(row.free_money?), wide(row.emergency_fund_held?));
         let target = wide(row.emergency_fund_target);
         // What there is before the emergency fund: below 0 only when the other two are 0.
         let before = free + held - wide(row.shortfall?);
         let without = before + over;
+        let from_fund = without.clamp(0, target.max(0)) - held;
         Some(Self {
             free_money: (without - target).max(0) - free,
-            emergency_fund: without.clamp(0, target.max(0)) - held,
+            emergency_fund: (from_fund - by_fund).max(0),
         })
     }
 }
 
 /// Every bucket still over once covers are counted, each in its currency alone.
-fn overspends(input: &NeedsALookInput<'_>, held: &Held) -> Result<Overspends, ForecastError> {
-    let buckets = &input.buckets.buckets;
-    let mut over: Vec<&Bucket> = buckets
-        .iter()
-        .filter(|bucket| bucket.uncovered.minor_units > 0)
-        .collect();
-    let mut sums: BTreeMap<Currency, i128> = BTreeMap::new();
-    for bucket in &over {
-        let sum = sums.entry(bucket.uncovered.currency).or_default();
-        *sum += i128::from(bucket.uncovered.minor_units);
+fn overspends(
+    input: &NeedsALookInput<'_>,
+    reduction: &Reduction,
+    held: &Held,
+) -> Result<Overspends, ForecastError> {
+    let overspent = overspent::overspent(input.forecast, reduction, input.buckets);
+    let mut sums: BTreeMap<Currency, (i128, i128)> = BTreeMap::new();
+    for one in &overspent {
+        let (over, by_fund) = sums.entry(one.bucket.over.currency).or_default();
+        *over += one.uncovered + one.by_fund;
+        *by_fund += one.by_fund;
     }
     let mut paid: BTreeMap<Currency, Paid> = input
         .free_money
         .currencies
         .iter()
         .filter_map(|row| {
-            let sum = sums.get(&row.currency)?;
-            Some((row.currency, Paid::of(row, *sum)?))
+            let &(over, by_fund) = sums.get(&row.currency)?;
+            Some((row.currency, Paid::of(row, over, by_fund)?))
         })
         .collect();
 
-    // Smallest first absorbs the most of them whole, so the fewest ask for a choice. Equal ones stay
-    // by tier, name and item, as the buckets are.
-    over.sort_by_key(|bucket| bucket.uncovered.minor_units);
+    // Smallest first absorbs the most of them whole, so the fewest ask for a choice. The size is
+    // the one before covers: a cover of one overspend never takes free money from another. Equal
+    // ones stay by tier, name and item, as the buckets are.
+    let mut by_size: Vec<&Overspent> = overspent.iter().collect();
+    by_size.sort_by_key(|one| one.before_covers);
     let mut from_free: BTreeMap<PlannedItemId, i128> = BTreeMap::new();
-    for bucket in over {
-        if let Some(paid) = paid.get_mut(&bucket.uncovered.currency) {
-            let share = paid
-                .free_money
-                .min(i128::from(bucket.uncovered.minor_units));
+    for one in by_size {
+        if let Some(paid) = paid.get_mut(&one.bucket.over.currency) {
+            let share = paid.free_money.min(one.uncovered);
             paid.free_money -= share;
-            from_free.insert(bucket.item, share);
+            from_free.insert(one.bucket.item, share);
         }
     }
 
     let mut found = Overspends::default();
-    for bucket in buckets.iter().filter(|one| one.uncovered.minor_units > 0) {
-        let (item, name, over) = (bucket.item, bucket.name.clone(), bucket.uncovered);
-        let currency = over.currency;
+    for one in overspent.iter().filter(|one| one.uncovered > 0) {
+        let (item, name) = (one.bucket.item, one.bucket.name.clone());
+        let currency = one.bucket.over.currency;
+        let over = money(one.uncovered, currency)?;
         let share = from_free.get(&item).copied();
-        let rest = i128::from(over.minor_units) - share.unwrap_or_default();
+        let rest = one.uncovered - share.unwrap_or_default();
         if rest > 0 {
             let rest = money(rest, currency)?;
             let from_fund = paid.get(&currency).map_or(0, |paid| paid.emergency_fund);
@@ -312,10 +323,13 @@ fn sources(
             |caution| matches!(caution, Caution::CoverNotNeeded { to, .. } if *to == bucket.item),
         )
     };
+    // What a bill gives comes first out of what covered it, so it would be over again.
+    let is_covered_bill =
+        |bucket: &&Bucket| bucket.kind != BucketKind::Budget && bucket.covered_in.minor_units > 0;
     let lending = buckets
         .buckets
         .iter()
-        .filter(|bucket| !has_unneeded_cover(bucket));
+        .filter(|bucket| !has_unneeded_cover(bucket) && !is_covered_bill(bucket));
     let lenders = lending.map(|bucket| {
         let left = bucket.left;
         let frees = held

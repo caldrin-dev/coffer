@@ -24,16 +24,16 @@ use crate::money::Money;
 use crate::plan::{CoverRequest, CoverSource, EmergencyFunds, PlanTier};
 
 /// One overspend as the list gives it.
-struct Overspend {
-    item: PlannedItemId,
+pub(super) struct Overspend {
+    pub(super) item: PlannedItemId,
     over: Money,
     /// What free money covers of it, if that is known.
     from_free: Option<i64>,
-    rest: Money,
-    sources: Vec<CoverOption>,
+    pub(super) rest: Money,
+    pub(super) sources: Vec<CoverOption>,
 }
 
-fn overspends(entries: Vec<LookEntry>) -> Vec<Overspend> {
+pub(super) fn overspends(entries: Vec<LookEntry>) -> Vec<Overspend> {
     let of = |entry| match entry {
         LookEntry::NeedsASource {
             item,
@@ -77,7 +77,7 @@ fn could_lend(answer: &Buckets) -> Vec<(CoverSource, Money)> {
 
 /// A plan of this month's budgets and paid bills, each in its own category.
 #[derive(Debug, Clone)]
-struct Month {
+pub(super) struct Month {
     items: Vec<ItemInput>,
     spent: Vec<i64>,
     cash: i64,
@@ -103,9 +103,18 @@ impl Month {
             .map_or_else(EmergencyFunds::new, |minor| fixed_fund(usd(minor)));
         input
     }
+
+    /// With all that was spent, and a goal of 200 halfway to its date.
+    pub(super) fn input_with_a_goal(&self) -> ForecastInput {
+        let (start_on, due_on) = (date(2026, 10, 31), date(2026, 11, 20));
+        let mut input = self.input(false);
+        let trip = goal("Trip", usd(20_000), start_on, due_on, 0);
+        input.items.push(trip);
+        input
+    }
 }
 
-fn months() -> impl Strategy<Value = Month> {
+pub(super) fn months() -> impl Strategy<Value = Month> {
     // A bill is paid within a tenth of its amount, a budget spent up to three times over.
     let item = (100..10_000_i64, 0..300_i64, -9..10_i64, any::<bool>());
     (
@@ -137,7 +146,7 @@ fn months() -> impl Strategy<Value = Month> {
 }
 
 /// Many budgets, and a goal halfway to its due date: random ones seldom meet an overspend.
-fn with_a_goal() -> impl Strategy<Value = ForecastInput> {
+pub(super) fn with_a_goal() -> impl Strategy<Value = ForecastInput> {
     budgets_from(0..3).prop_map(|mut input| {
         let start_on = input.as_of.checked_sub(100.days()).unwrap();
         let due_on = input.as_of.checked_add(100.days()).unwrap();
@@ -258,6 +267,14 @@ proptest! {
                 );
                 if has_unneeded {
                     prop_assert!(listed.is_none(), "money that is free already is offered");
+                    continue;
+                }
+                // It gives what covered it first, and is over again.
+                let is_covered_bill = answer.buckets.iter().any(|one| {
+                    is_from(one.item) && one.kind != BucketKind::Budget && one.covered_in.minor_units > 0
+                });
+                if is_covered_bill {
+                    prop_assert!(listed.is_none(), "money that covers a bill is offered");
                     continue;
                 }
                 let offered = listed.map_or(0, |source| i128::from(source.takes.minor_units));

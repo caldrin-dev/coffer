@@ -21,6 +21,7 @@ use crate::plan::{
     SettlementKind, Thresholds,
 };
 
+mod following;
 mod properties;
 
 const FIRST: Date = date(2026, 1, 1);
