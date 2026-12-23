@@ -64,7 +64,7 @@ pub struct ForecastData {
     pub goal_spending_accounts: Vec<AccountId>,
     pub category_spent: Vec<CategorySpentRow>,
     /// The same spending per transaction and category, from [`payments_read_from`] up to
-    /// `payments_through`, ordered by date and id: what can pay a bill.
+    /// `as_of`, ordered by date and id: what can pay a bill.
     pub spent_transactions: Vec<SpentTransactionRow>,
     pub loose_ends: Vec<LooseEndsRow>,
     /// The same for the month before `as_of`'s.
@@ -592,7 +592,6 @@ async fn goal_spending(
 async fn read_forecast(
     conn: &mut SqliteConnection,
     as_of: Date,
-    payments_through: Date,
 ) -> Result<ForecastData, StoreError> {
     let day = as_of.to_string();
     let month_start = as_of.first_of_month().to_string();
@@ -622,8 +621,7 @@ async fn read_forecast(
         .map(|row| parsed(row, "account"))
         .collect::<Result<_, _>>()?;
     let category_spent = category_spending(conn, &month_start, &day).await?;
-    let spent_transactions =
-        transaction_spending(conn, &read_from, &payments_through.to_string()).await?;
+    let spent_transactions = transaction_spending(conn, &read_from, &day).await?;
     let (loose_ends, last_month_loose_ends) =
         loose_ends(conn, &day, &month_start, &looked_at_from).await?;
     let earliest_transaction = earliest_transaction(conn, &day).await?;
@@ -658,23 +656,16 @@ async fn read_forecast(
 }
 
 impl Store {
-    /// Everything a forecast from `as_of` reads, seen at one moment. `payments_through` is the
-    /// last day [`ForecastData::spent_transactions`] are read for, each as far as the latest
-    /// balance by that day shows it: `as_of` for a forecast, later to find what paid a past
-    /// month's bill. Everything else is read as of `as_of`.
+    /// Everything a forecast from `as_of` reads, seen at one moment.
     ///
     /// # Errors
     ///
     /// [`StoreError::SumTooLarge`] for a sum too large for the database; backend
     /// failures, including a row that no longer parses.
-    pub async fn forecast_data(
-        &self,
-        as_of: Date,
-        payments_through: Date,
-    ) -> Result<ForecastData, StoreError> {
+    pub async fn forecast_data(&self, as_of: Date) -> Result<ForecastData, StoreError> {
         // One read transaction: a sync committing midway can't split a forecast.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let data = read_forecast(&mut tx, as_of, payments_through).await?;
+        let data = read_forecast(&mut tx, as_of).await?;
         tx.commit().await.map_err(StoreError::from_sqlx)?;
         Ok(data)
     }

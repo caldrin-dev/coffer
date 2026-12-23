@@ -1,7 +1,7 @@
 //! What a month's buckets read besides the forecast of its day: every transaction the record of
 //! closed months needs and today's forecast, at the same moment as everything else.
 
-use coffer_store::{BucketsData, MonthsToRead};
+use coffer_store::{BucketsData, MonthsToRead, SpentTransactionRow};
 use jiff::civil::{Date, date};
 
 use super::super::plan::{World, world};
@@ -67,6 +67,50 @@ async fn the_days_asked_are_read_as_todays_balance_shows_them() {
         .map(|row| row.posted_on)
         .collect();
     assert_eq!(of_october, [date(2026, 10, 2)], "the forecast's own");
+}
+
+/// October's buckets, read with payments through 30 November: a November payment is there to pay
+/// an October bill, as far as the balance of that later day shows it. What October's forecast reads
+/// of its payments, its spending and its balances stays as of 31 October.
+#[tokio::test]
+async fn a_later_payment_is_read_and_leaves_the_months_forecast_alone() {
+    let world = world().await;
+    let next_month_end = date(2026, 11, 30);
+    world.balance(world.account, LAST_OF_OCTOBER, 100).await;
+    world.balance(world.account, date(2026, 11, 10), 200).await;
+    world.spend(world.account, date(2026, 10, 30), -10).await;
+    world.spend(world.account, date(2026, 11, 3), -20).await;
+    world.spend(world.account, date(2026, 11, 12), -30).await;
+
+    let october = world.store.forecast_data(LAST_OF_OCTOBER).await.unwrap();
+    let data = world
+        .store
+        .buckets_data(LAST_OF_OCTOBER, next_month_end, |_| {
+            Some(MonthsToRead {
+                days: (date(2026, 10, 1), next_month_end),
+                with_today: false,
+            })
+        })
+        .await
+        .unwrap();
+
+    let posted = |rows: &[SpentTransactionRow]| -> Vec<(Date, i64)> {
+        rows.iter()
+            .map(|row| (row.posted_on, row.spent_minor))
+            .collect()
+    };
+    let shown = [(date(2026, 10, 30), 10), (date(2026, 11, 3), 20)];
+    assert_eq!(posted(&october.spent_transactions), shown[..1]);
+    assert_eq!(posted(&data.forecast.spent_transactions), shown[..1]);
+    assert_eq!(posted(&data.spent_transactions), shown);
+    assert!(
+        data.forecast.category_spent == october.category_spent,
+        "the month's spending"
+    );
+    assert!(
+        data.forecast.accounts == october.accounts,
+        "the month's balances"
+    );
 }
 
 /// Today's forecast is read beside a past month's only when it is asked for, and never twice.
