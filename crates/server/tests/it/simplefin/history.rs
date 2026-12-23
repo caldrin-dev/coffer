@@ -529,7 +529,7 @@ async fn the_upgrade_asks_for_everything_and_changes_nothing() {
             // By then the bank has dropped the settled hold, which a new connection would
             // otherwise import as its own.
             home.change(CHECKING, |account| {
-                account.purchases.retain(|one| !one.pending)
+                account.purchases.retain(|one| !one.pending);
             });
             home.reconnects_as_new(checking).await;
         }
@@ -607,7 +607,7 @@ async fn the_upgrade_keeps_a_merge_whose_hold_is_no_longer_listed() {
     home.merges(checking, "INN", "INN DEPOSIT").await;
     let merged = home.bought_at(checking, "INN").await;
     home.change(CHECKING, |account| {
-        account.purchases.retain(|one| !one.pending)
+        account.purchases.retain(|one| !one.pending);
     });
     home.live_with(CHECKING, 3).await;
 

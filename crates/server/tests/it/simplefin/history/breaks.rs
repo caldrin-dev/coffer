@@ -198,7 +198,8 @@ async fn a_short_answer_leaves_an_older_open_hold_alone() {
     home.sync().await;
 
     assert!(home.asked().0 < 20);
-    assert!(home.bought_at(card, "HOTEL").await.id == hold);
+    let still = home.bought_at(card, "HOTEL").await.id;
+    assert!(still == hold, "the hold is another one");
 }
 
 /// A hold the bridge drops while its bank is silent stays until the bank is heard of again.

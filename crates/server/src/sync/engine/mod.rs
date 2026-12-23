@@ -288,8 +288,8 @@ impl SyncService {
         let now = self.clock.now();
         match self.fetch(&connection, &first_seen, &zone, now).await {
             Ok((result, asked)) => {
-                self.apply(run, &connection, result, asked, started_at)
-                    .await
+                // On the heap: it is by far the largest part of a run.
+                Box::pin(self.apply(run, &connection, result, asked, started_at)).await
             }
             Err(failure) => {
                 self.record_failure(run, &connection, failure, started_at)

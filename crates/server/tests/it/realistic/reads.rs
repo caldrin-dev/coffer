@@ -28,7 +28,7 @@ enum Over {
 #[tokio::test]
 async fn the_whole_household_adds_up_over_the_api_and_mcp() {
     let home = household();
-    let world = Box::pin(lived(&home)).await;
+    let world = lived(&home).await;
     for over in [Over::Api, Over::Mcp] {
         let listed = every_transaction(&world, over).await;
         nothing_is_lost_or_doubled(&world, &listed);
