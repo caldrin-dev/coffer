@@ -21,7 +21,8 @@ const ENTERED_NEAR: &str = "SELECT id, posted_on, amount_minor, raw_description,
 
 const REPORTED_NEAR: &str = "SELECT id, posted_on, amount_minor, raw_description, payee \
     FROM transactions WHERE origin = 'imported' AND account_id = ? AND posted_on >= ? \
-    AND posted_on <= ? AND amount_minor IN (SELECT value FROM json_each(?))";
+    AND posted_on <= ? AND amount_minor IN (SELECT value FROM json_each(?)) \
+    AND id NOT IN (SELECT transaction_id FROM entered_by_hand)";
 
 const QUESTIONS: &str = "SELECT t.id AS entered, d.candidate_id AS other FROM transactions t \
     CROSS JOIN duplicate_candidates d ON d.transaction_id = t.id \
@@ -73,7 +74,7 @@ impl StoreTx {
         let rows = sqlx::query(
             "SELECT t.id AS id, origin, posted_on, amount_minor, raw_description, payee \
              FROM json_each(?) changed CROSS JOIN transactions t ON t.id = changed.value \
-             WHERE account_id = ?",
+             WHERE account_id = ? AND t.id NOT IN (SELECT transaction_id FROM entered_by_hand)",
         )
         .bind(format!("[{}]", ids.join(",")))
         .bind(account.to_string())

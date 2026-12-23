@@ -10,6 +10,7 @@
 )]
 
 mod dismissing;
+mod entered_by_hand;
 mod kept_apart;
 mod merging;
 mod transfer_links;

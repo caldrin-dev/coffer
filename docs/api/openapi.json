@@ -10410,7 +10410,8 @@
               "rejoined",
               "moved",
               "left_behind",
-              "records_other_currency"
+              "records_other_currency",
+              "possible_duplicates"
             ],
             "properties": {
               "left_behind": {
@@ -10423,6 +10424,12 @@
                 "type": "integer",
                 "format": "int32",
                 "description": "Transactions moved here from the account it was bound to before, with everything\nentered on them.",
+                "minimum": 0
+              },
+              "possible_duplicates": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Transactions flagged `possible_duplicate` by this, such as a purchase that a person\nentered by hand and the bank reports too. Both count until someone answers.",
                 "minimum": 0
               },
               "records_other_currency": {
@@ -18189,6 +18196,7 @@
           "splits",
           "flags",
           "origin",
+          "entered_by_hand",
           "sources",
           "duplicate_candidates",
           "transfer_link",
@@ -18253,6 +18261,10 @@
             },
             "description": "The transactions it may duplicate while flagged\n`possible_duplicate`."
           },
+          "entered_by_hand": {
+            "type": "boolean",
+            "description": "A person entered it, even if a bank's record was merged into it since and it is\n`imported` now: it goes back to `manual` when that record leaves it."
+          },
           "flags": {
             "type": "array",
             "items": {
@@ -18275,7 +18287,8 @@
             ]
           },
           "origin": {
-            "$ref": "#/components/schemas/TransactionOrigin"
+            "$ref": "#/components/schemas/TransactionOrigin",
+            "description": "`manual` while it holds no bank's record, `imported` once it does."
           },
           "payee": {
             "type": [

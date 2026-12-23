@@ -35,6 +35,7 @@ pub(super) fn transaction(account: AccountId, minor_units: i64) -> TransactionVi
         splits: Vec::new(),
         flags: Vec::new(),
         origin: TransactionOrigin::Manual,
+        entered_by_hand: true,
         sources: Vec::new(),
         duplicate_candidates: Vec::new(),
         transfer_link: None,

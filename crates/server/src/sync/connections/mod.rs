@@ -239,6 +239,9 @@ pub struct BoundView {
     /// Records the provider reported in another currency than this account's, before it
     /// changed its own. An amount is never converted: they stay held, in no transaction.
     pub records_other_currency: u32,
+    /// Transactions flagged `possible_duplicate` by this, such as a purchase that a person
+    /// entered by hand and the bank reports too. Both count until someone answers.
+    pub possible_duplicates: u32,
 }
 
 /// Whether an actor holding `access` may see `provider_account`: a bound

@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{AccountId, SourceRecordId, TransactionId};
 use coffer_domain::matching::ByLooks;
-use coffer_domain::transactions::TransactionFlag;
+use coffer_domain::transactions::{TransactionFlag, TransactionOrigin};
 use coffer_store::{
     AccountRecord, KeptApart, ProviderAccountRecord, SourceRecord, StoreError, StoreTx,
     TransactionRecord,
@@ -36,6 +36,7 @@ use jiff::Timestamp;
 use super::kept_apart::look_again_without;
 use super::matching::{Repriced, Unplaced};
 use super::{Apply, ApplyReport, BINDING_MISMATCH, Record, latest_of_owner, sync_actor};
+use crate::canonical::by_hand::hold_records;
 use crate::canonical::{drop_candidate, posted_connections};
 use crate::ledger::duplicates::absorb;
 use crate::sync::SyncError;
@@ -272,7 +273,13 @@ impl Apply<'_> {
         let mut changes = AuditChanges::new()
             .set("source", ids.join(","))
             .set("provider_account", self.provider_account);
-        let of_shown = records.iter().filter(|one| shown.contains(&one.id));
+        // One entered by hand went back to what the person entered when these left it.
+        let entered = current.origin == TransactionOrigin::Manual;
+        if entered {
+            changes = hold_records(self.tx, current.id, changes).await?;
+        }
+        let of_shown = records.iter();
+        let of_shown = of_shown.filter(|one| entered || shown.contains(&one.id));
         let of_shown: Vec<SourceRecord> = of_shown.cloned().collect();
         let mut repriced = None;
         if let Some(says) = latest(&of_shown) {
@@ -387,9 +394,9 @@ impl Apply<'_> {
     ) -> Result<(TransactionId, Option<TransactionId>), SyncError> {
         let moved = self.tx.get_transaction(moved).await?;
         let found = self.tx.get_transaction(found).await?;
-        let (kept, gone) = if found.user_state().is_empty() {
+        let (kept, gone) = if !found.is_someones() {
             (moved, found)
-        } else if moved.user_state().is_empty() {
+        } else if !moved.is_someones() {
             (found, moved)
         } else {
             self.flag_apart(moved.id, [found.id].into_iter()).await?;

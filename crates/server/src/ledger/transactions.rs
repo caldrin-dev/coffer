@@ -33,6 +33,7 @@ use utoipa::ToSchema;
 use super::transfer_links::{check_splits_on_leg, refuse_deleting_leg};
 use super::unseen::{hide_unseen_in_tx, keep_unseen_links, splits_as_shown};
 use super::{Ledger, LedgerError, audit, complete_created};
+use crate::canonical::by_hand::ask_about_entered;
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 
@@ -218,7 +219,11 @@ pub struct TransactionView {
     /// In order; empty when uncategorized.
     pub splits: Vec<SplitView>,
     pub flags: Vec<TransactionFlag>,
+    /// `manual` while it holds no bank's record, `imported` once it does.
     pub origin: TransactionOrigin,
+    /// A person entered it, even if a bank's record was merged into it since and it is
+    /// `imported` now: it goes back to `manual` when that record leaves it.
+    pub entered_by_hand: bool,
     /// The provider records it was imported from, oldest posting day
     /// first; empty for a manual transaction.
     pub sources: Vec<SourceView>,
@@ -273,6 +278,7 @@ impl TransactionView {
                 .collect(),
             flags: record.flags.clone(),
             origin: record.origin,
+            entered_by_hand: record.entered_by_hand,
             sources: record.sources.iter().map(SourceView::new).collect(),
             duplicate_candidates: record.duplicate_candidates.clone(),
             transfer_link: record.transfer_link.map(|side| TransferLinkRef {
@@ -712,6 +718,12 @@ impl Ledger {
             changes,
         )
         .await?;
+        // A bank may have reported it already, before the account was unlinked.
+        let by = crate::sync::apply::sync_actor();
+        let new = [record.id];
+        if ask_about_entered(&mut tx, now, &by, record.account, &new, &[]).await? > 0 {
+            record = tx.get_transaction(record.id).await?;
+        }
         let view = TransactionView::new(&record);
         complete_created(&mut tx, slot, &view).await?;
         tx.commit().await?;

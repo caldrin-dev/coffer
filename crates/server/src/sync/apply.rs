@@ -24,7 +24,7 @@ use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId, SourceRecordId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::rules::Rule;
-use coffer_domain::transactions::TransactionFlag;
+use coffer_domain::transactions::{TransactionFlag, TransactionOrigin};
 use coffer_store::{
     AccountRecord, Attribution, ConnectionStatus, ImportedFields, KeptApart, NewSource,
     ProviderAccountRecord, SourceRecord, StoreTx, TransactionRecord,
@@ -39,7 +39,7 @@ use self::regrouping::Changed;
 pub use self::rejoining::apply_held;
 use super::SyncError;
 use super::dating::{RecordDating, may_precede_window};
-use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
+use crate::canonical::{apply_imported_fields, by_hand, drop_candidate, drop_stale_candidates};
 
 mod holding;
 mod kept_apart;
@@ -599,7 +599,9 @@ impl Apply<'_> {
         fields: &ImportedFields,
         changes: AuditChanges,
     ) -> Result<AuditChanges, SyncError> {
-        if !current.pending && fields.pending {
+        // One entered by hand has shown no bank's record yet: its first one says it all.
+        let entered = current.origin == TransactionOrigin::Manual;
+        if !current.pending && fields.pending && !entered {
             return Ok(changes);
         }
         Ok(apply_imported_fields(
@@ -625,6 +627,21 @@ impl Apply<'_> {
         for one in &remaining {
             if one.provider_account == source.provider_account {
                 self.tx.parted_like(source.id, one.id).await?;
+            }
+        }
+        if remaining.is_empty() {
+            let current = self.tx.get_transaction(transaction).await?;
+            if current.entered_by_hand {
+                let apart = self.tx.kept_apart_from(transaction).await?;
+                self.tx.delete_source(source.id).await?;
+                let by = sync_attribution(self.now);
+                let changes = AuditChanges::new().unset("source", source.id);
+                let changes =
+                    by_hand::return_to_person(self.tx, &current, &apart, changes, &by).await?;
+                self.report.updated += 1;
+                self.touched.insert(transaction);
+                let action = "transaction.returned_to_person";
+                return self.audit(action, transaction, changes).await;
             }
         }
         self.tx.delete_source(source.id).await?;

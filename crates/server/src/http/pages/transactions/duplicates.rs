@@ -68,7 +68,8 @@ pub(super) fn card(
     let flagged = transaction
         .flags
         .contains(&TransactionFlag::PossibleDuplicate);
-    let merged = transaction.sources.len() > 1;
+    // One entered by hand can lose its last record: it goes back to what the person entered.
+    let merged = transaction.sources.len() > usize::from(!transaction.entered_by_hand);
     if !flagged && !merged {
         return html! {};
     }
@@ -205,7 +206,8 @@ pub(super) async fn merge(
         _ => return Err(PageError::invalid("not an answer the form offers")),
     };
     match state.ledger.merge(&actor, target, duplicate, discard).await {
-        Ok(_) => Ok(Redirect::to(&detail_path(target))),
+        // One entered by hand is kept, whichever way it was asked.
+        Ok(kept) => Ok(Redirect::to(&detail_path(kept.id))),
         Err(LedgerError::Conflict(ProblemCode::MergeConflict, _)) if !discard => Err(PageError(
             Problem::new(StatusCode::CONFLICT, ProblemCode::MergeConflict, "Conflict")
                 .with_detail(MERGE_HOLDS.to_owned()),

@@ -178,7 +178,8 @@ async fn manual_transactions_never_matched() {
     assert_eq!(all.len(), 2);
     let imported = all.iter().find(|t| t.id != manual.id).unwrap();
     assert_eq!(imported.origin, TransactionOrigin::Imported);
-    assert_eq!(imported.flags, Vec::new());
+    assert_eq!(imported.flags, [TransactionFlag::PossibleDuplicate]);
+    assert_eq!(imported.duplicate_candidates, [manual.id]);
     assert_eq!(
         world.server.store.get_transaction(manual.id).await.unwrap(),
         before,

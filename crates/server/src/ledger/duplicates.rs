@@ -40,6 +40,7 @@ use super::transactions::{TransactionView, attribution, current_splits, splits_v
 use super::transfer_links::discard_in_merge;
 use super::unseen::hide_unseen_in_tx;
 use super::{Ledger, LedgerError, audit, complete_created};
+use crate::canonical::by_hand::{hold_records, return_to_person};
 use crate::canonical::{
     apply_imported_fields, drop_candidate, drop_stale_candidates, posted_connections,
 };
@@ -49,7 +50,12 @@ use crate::sync::{SyncError, apply};
 
 const MERGE_SELF: &str = "a transaction cannot be merged with itself";
 const MERGE_ACROSS_ACCOUNTS: &str = "only transactions of the same account can be merged";
-const MERGE_NOT_IMPORTED: &str = "only imported transactions can be merged";
+const MERGE_NOT_IMPORTED: &str =
+    "neither transaction holds a bank's record: delete the one entered twice by hand";
+const MERGE_INTO_ENTERED: &str = "the transaction entered by hand is the one kept, and the other \
+                                  has work of its own that would be lost: merge into the one \
+                                  entered by hand, with discard_duplicate_state to discard the \
+                                  other's";
 const MERGE_REPORTED_APART: &str =
     "both transactions hold a posted record of the same connection: they are distinct purchases";
 const MERGE_CONFLICT: &str = "the duplicate has notes, splits, a review, an assignee, an edited \
@@ -164,26 +170,36 @@ async fn delete_into(
     duplicate: &TransactionRecord,
     mut changes: AuditChanges,
 ) -> Result<(AuditChanges, Vec<(TransactionId, bool)>), StoreError> {
-    let answered = tx.kept_apart_from(target.id).await?;
+    let mut answered = tx.kept_apart_from(target.id).await?;
     let asking = tx.listed_as_candidate(target.id).await?;
-    let listers: Vec<(TransactionId, bool)> = tx
-        .listed_as_candidate(duplicate.id)
-        .await?
+    let listing = tx.listed_as_candidate(duplicate.id).await?;
+    let mut never = answered.clone();
+    if target.entered_by_hand {
+        // It is asked about with what a bank reports, never with another one entered by hand.
+        let others = duplicate.duplicate_candidates.iter().chain(&listing);
+        let others: Vec<TransactionId> = others.copied().collect();
+        let others = tx.shown_now(target.account, &others).await?.into_iter();
+        let entered = others.filter(|(origin, _)| *origin == TransactionOrigin::Manual);
+        never.extend(entered.map(|(_, one)| one.transaction));
+    }
+    let listers: Vec<(TransactionId, bool)> = listing
         .into_iter()
         .filter(|lister| *lister != target.id)
-        .map(|lister| {
-            let only_loses = asking.contains(&lister) || answered.contains(&lister);
-            (lister, only_loses)
-        })
+        .map(|lister| (lister, asking.contains(&lister) || never.contains(&lister)))
         .collect();
     let inherited: Vec<TransactionId> = duplicate
         .duplicate_candidates
         .iter()
         .copied()
-        .filter(|candidate| *candidate != target.id && !answered.contains(candidate))
+        .filter(|candidate| *candidate != target.id && !never.contains(candidate))
         .collect();
     for source in &duplicate.sources {
         tx.attach_source(source.id, target.id).await?;
+    }
+    if target.origin == TransactionOrigin::Manual && !duplicate.sources.is_empty() {
+        // What it was told apart from isn't the purchase of its first record either.
+        tx.answers_are_about_records(target.id).await?;
+        answered.push(duplicate.id);
     }
     // So do the records held since their provider account was unbound from it.
     tx.follow_merge(duplicate.id, target.id).await?;
@@ -297,9 +313,8 @@ impl Ledger {
         if target.account != duplicate.account {
             return Err(LedgerError::Invalid(MERGE_ACROSS_ACCOUNTS));
         }
-        if target.origin != TransactionOrigin::Imported
-            || duplicate.origin != TransactionOrigin::Imported
-        {
+        let manual = TransactionOrigin::Manual;
+        if target.origin == manual && duplicate.origin == manual {
             return Err(LedgerError::Invalid(MERGE_NOT_IMPORTED));
         }
         if !posted_connections(&target.sources, &[])
@@ -307,21 +322,44 @@ impl Ledger {
         {
             return Err(LedgerError::Invalid(MERGE_REPORTED_APART));
         }
-        if !duplicate.user_state().is_empty() && !discard_duplicate_state {
-            return Err(LedgerError::Conflict(
-                ProblemCode::MergeConflict,
-                MERGE_CONFLICT,
-            ));
+        // What a person entered survives, whichever way it is asked.
+        let turned = duplicate.entered_by_hand && !target.entered_by_hand;
+        let (target, duplicate) = if turned {
+            (duplicate, target)
+        } else {
+            (target, duplicate)
+        };
+        // Turned, what the caller agreed to discard is what stays: that is no word about the
+        // other one's.
+        if duplicate.is_someones() && (turned || !discard_duplicate_state) {
+            let conflict = if turned {
+                MERGE_INTO_ENTERED
+            } else {
+                MERGE_CONFLICT
+            };
+            return Err(LedgerError::Conflict(ProblemCode::MergeConflict, conflict));
         }
         if let Some(side) = &duplicate.transfer_link {
             discard_in_merge(&mut tx, now, actor, &access, side, target.id).await?;
         }
 
+        // What was asked about with either may be left to another once they are one.
+        let mut looked_at = vec![target.id];
+        if target.origin == manual {
+            for side in [&target, &duplicate] {
+                looked_at.extend(&side.duplicate_candidates);
+                looked_at.extend(tx.listed_as_candidate(side.id).await?);
+            }
+        }
         let moved: Vec<String> = duplicate.sources.iter().map(|s| s.id.to_string()).collect();
         let mut changes = AuditChanges::new()
             .set("merged", duplicate.id)
             .set("sources", moved.join(","));
-        if target.pending && !duplicate.pending {
+        let first_record = target.origin == manual && !duplicate.sources.is_empty();
+        if first_record {
+            changes = hold_records(&mut tx, target.id, changes).await?;
+        }
+        if first_record || (target.pending && !duplicate.pending) {
             changes = apply_imported_fields(
                 &mut tx,
                 &target,
@@ -344,7 +382,7 @@ impl Ledger {
         // Either side's record names the account; a side someone wrote on may have none left.
         let held = duplicate.sources.first().or(target.sources.first());
         if let Some(source) = held {
-            look_again(&mut tx, now, source, told, &[target.id]).await?;
+            look_again(&mut tx, now, source, told, &looked_at).await?;
         }
         let record = tx.get_transaction(target.id).await?;
         let mut views = [TransactionView::new(&record)];
@@ -389,9 +427,12 @@ impl Ledger {
         };
         let remaining: Vec<&SourceRecord> =
             current.sources.iter().filter(|s| s.id != source).collect();
-        let Some(kept_fields) = representative(&remaining) else {
+        let kept_fields = representative(&remaining);
+        // One entered by hand is the person's again without any record.
+        if kept_fields.is_none() && !current.entered_by_hand {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, LAST_SOURCE));
-        };
+        }
+        let apart = tx.kept_apart_from(current.id).await?;
 
         let fields = &moving.fields;
         let created = tx
@@ -416,14 +457,11 @@ impl Ledger {
         let changes = AuditChanges::new()
             .unset("source", source)
             .set("unmerged_into", created.id);
-        let changes = apply_imported_fields(
-            &mut tx,
-            &current,
-            &kept_fields,
-            changes,
-            &attribution(actor, now),
-        )
-        .await?;
+        let by = attribution(actor, now);
+        let changes = match kept_fields {
+            Some(fields) => apply_imported_fields(&mut tx, &current, &fields, changes, &by).await?,
+            None => return_to_person(&mut tx, &current, &apart, changes, &by).await?,
+        };
         tx.forget_hold(current.id).await?;
 
         let created_changes = AuditChanges::new()

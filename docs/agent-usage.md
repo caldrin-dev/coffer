@@ -349,7 +349,8 @@ uncategorized; `goal` is the id of the goal the split counts towards, or
 `null`, as it also is for a goal the token can't see). `reviewed_by`, `categorized_by` and `assigned_by` say who reviewed, who
 last changed the splits and who last set or cleared the assignee (`{member, agent, system, rule, at}`,
 with `rule` the [rule](#rules) that chose the value, if one did); `origin` is
-`manual` or `imported`.
+`manual` or `imported`. `entered_by_hand` is `true` for a manual one, and stays so once a bank's
+record is merged into it, when its `origin` becomes `imported`.
 
 An imported transaction lists the provider records it came from in
 `sources` (`[{id, connection, provider_account, pending, posted_on,
@@ -415,7 +416,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   transaction in an open account from `account`, `posted_on`, `minor_units`,
   `description` and optionally `payee`, `memo` and `notes`; it takes the
   account's currency. Answers 201; a closed account, or a linked one, is a
-  409 `conflict`.
+  409 `conflict`. It comes back flagged `possible_duplicate` when a bank had reported the
+  same amount within 4 days: ask the member.
   Accepts an `Idempotency-Key`.
 - `GET /api/v1/transactions/{transaction_id}` reads one transaction.
 - `PATCH /api/v1/transactions/{transaction_id}` (`write`) changes any of
@@ -450,6 +452,11 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   transaction holding the notes, splits and review as the target; a
   duplicate with user state of its own, a transfer link included, is a 409
   `merge_conflict` unless `discard_duplicate_state` is `true`.
+  A purchase **entered by hand** that a bank reports too is flagged, one question for each, and both
+  count until it is answered: merge the two if they are one purchase, dismiss it if not. The one
+  entered by hand is kept whichever you name as the target, so read the `id` in the answer. It keeps the
+  member's work and follows the bank from then on. If the bank's one holds work too, only a merge into the
+  one entered by hand can discard it. When the bank's record leaves it, it is as it was entered.
 - `POST /api/v1/transactions/{transaction_id}/dismiss-duplicate`
   (`write`) clears `possible_duplicate` when the candidates are distinct
   purchases. The answer is remembered: no sync asks about the pair again, unless a
@@ -951,7 +958,9 @@ decides, since it rewrites the history of both accounts. It needs `write` and `e
    transactions that got their records back; `moved`, those that came over from the wrong account
    with their notes, splits, review and links; `left_behind`, those that got no record back and are
    still in the account they were in, where a purchase may now show twice; and
-   `records_other_currency`, records that stay held because they are in another currency. Tell the
+   `records_other_currency`, records that stay held because they are in another currency.
+   `possible_duplicates` counts the transactions it flagged, such as purchases a member entered by hand
+   while the account wasn't linked: go through them with the member. Tell the
    member about the last two when they aren't 0. A transaction whose transfer is linked with one in
    the right account can't move there: the bind is a 409 until a member unlinks them.
 

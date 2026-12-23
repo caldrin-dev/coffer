@@ -330,6 +330,7 @@ async fn bind_in(
         moved: report.moved,
         left_behind,
         records_other_currency: report.other_currency,
+        possible_duplicates: report.possible_duplicates,
     };
     Ok((bound, balance))
 }

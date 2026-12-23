@@ -483,7 +483,7 @@ March?").
 - Resource areas: household & settings, members, invites, tokens, connections
   & sync, accounts & balances (incl. manual balance entry; manual accounts
   may also hold manually created transactions, which have no external id and
-  are never touched by sync — *designer's call*), transactions &
+  which no sync joins or changes; one a bank reports too is asked about, §8.4 M9), transactions &
   splits & transfers, categories, rules (incl. "dry-run against existing
   transactions"), plan items, forecast & what-if, reports, FX rates, audit.
 
@@ -656,7 +656,7 @@ other character being a separator, reduced to the first two tokens of three or
 more letters. The fingerprint is `fp1:<amount minor units>:<description key>`.
 
 A candidate is a canonical transaction of the same Account that is imported
-(manual transactions are never candidates), dated within 4 days, and has no
+(manual transactions are never candidates: M9 asks about them), dated within 4 days, and has no
 live source from the record's connection. A source is live unless it vanished
 from the current fetch. Besides the key of the description it shows, a candidate
 has that of its vanished source of the record's connection; either may match. An
@@ -733,6 +733,26 @@ within 4 days, unless one connection posted both. A record that brings a new hol
 A flag set on a transaction that was already there, by a new amount or by M7, is audited as
 `transaction.possible_duplicate` with the candidates added; one set on a new transaction
 is part of its `transaction.import`.
+
+**M9. A purchase entered by hand that a bank reports too is asked about, never joined.** After a sync
+or a bind has placed its records, after a merge or an un-merge, and when a person enters a transaction,
+the account's manual transactions are paired with the imported ones of the same amount within 4 days,
+where one of the two is new or changed. As many pairs as there can be, then the fewest days apart; words
+(description and payee) only choose between pairs as many days apart. The later of the two is flagged with
+the earlier. Each is in one such question at most: three coffees entered and three reported are three
+questions. Both count until someone answers, as with any possible duplicate, and a bind's answer counts
+what it flagged (`possible_duplicates`). A pair told apart isn't asked about again; either may be
+asked about with another transaction that comes or changes later.
+- **Merging keeps the one entered by hand, whichever way it is asked,** with its category, splits, notes,
+  review, assignee, goal, transfer link and payee. If the bank's side holds work of a person too, that is a 409
+  `merge_conflict`, and it is discarded only by a merge into the one entered by hand that says so.
+- It then holds the bank's records, shows what they say, and is an imported transaction to every rule
+  here. What was entered is kept (`entered_by_hand`, migration 0043) and no record that goes deletes it: once
+  its last one is gone, withdrawn, unbound or un-merged, it is a manual transaction again, with the day,
+  amount, description and memo that were entered, and what it was told apart from.
+- Its only record can be un-merged. It can't be deleted by hand while it holds one.
+- Unbound, it stays in its account; bound to another account, its record takes it along, as any
+  transaction a person worked on.
 
 **What someone answered is remembered.** That two transactions are two purchases, said by dismissing
 the question or by un-merging them, is an answer about the provider records each of the two held then

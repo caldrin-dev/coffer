@@ -51,6 +51,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   transactions, counted without reading them in `transactions/count.rs` with the
   listing's own filter, planned items and their settlements, the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), covers (`covers.rs`),
+  what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),
   what undoing a binding takes out and puts back (`unbinding.rs`, `rebinding.rs`, and `parted.rs`,
   the records of two provider accounts a bind took apart),
   exchange rates and their coverage, the daily net worth
@@ -145,7 +146,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   the scheduler, whose worker performs queued runs and whose ticker queues
   scheduled ones, started by `serve`); `canonical` (changes to
   canonical transactions shared by `sync` and `ledger`: imported fields and
-  duplicate candidates); `cli` and
+  duplicate candidates; `canonical/by_hand.rs` asks about purchases entered by hand that a bank
+  reports too, paired by `coffer_domain::matching::pair_by_hand`, and gives one back to the person
+  when its last record is gone); `cli` and
   the `coffer` binary (`src/main.rs`). It never imports `sqlx`.
 
 ## Commands
