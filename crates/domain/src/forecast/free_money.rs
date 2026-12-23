@@ -3,7 +3,7 @@
 //! ```text
 //! still need = what must pay items still need from today through today + 30 days
 //!            + what essentials and flexible items still need this calendar month
-//! set aside  = what active goals have set aside by today, less what was spent from them
+//! set aside  = what active goals have set aside by today, less what was spent or drawn from them
 //! before     = cash available − still need − set aside
 //! held       = before, between 0 and the emergency fund target
 //! free money = before − target, never below 0
@@ -28,7 +28,7 @@ use super::{
     emergency_fund, money,
 };
 use crate::money::Currency;
-use crate::plan::{PlanDirection, PlanSchedule, PlanTier, goal_need};
+use crate::plan::{GoalDraw, PlanDirection, PlanSchedule, PlanTier, goal_set_aside};
 
 mod types;
 
@@ -142,16 +142,18 @@ pub(super) fn status(
 }
 
 /// What `item` has set aside by `at`, in minor units: what a goal accrued less what was spent from
-/// it, and nothing for a finished goal or anything else.
-pub(super) fn set_aside(item: &ItemInput, at: Date) -> i64 {
+/// it and what it has yet to catch up of its `draws`, and nothing for a finished goal or anything
+/// else.
+pub(super) fn set_aside(item: &ItemInput, draws: &[GoalDraw], at: Date) -> i64 {
     match item.schedule {
         PlanSchedule::Goal {
             start_on,
             due_on,
             completed: false,
-        } => goal_need(
+        } => goal_set_aside(
             item.amount.minor_units,
             item.goal_spent_minor,
+            draws,
             start_on,
             due_on,
             at,
@@ -224,7 +226,9 @@ fn claim(
 ) -> Result<Row, ForecastError> {
     let mut claim = Row::default();
     match item.schedule {
-        PlanSchedule::Goal { .. } => claim.set_aside = i128::from(set_aside(item, today)),
+        PlanSchedule::Goal { .. } => {
+            claim.set_aside = i128::from(set_aside(item, &adjustment.moves.draws, today));
+        }
         PlanSchedule::Recurring { .. } | PlanSchedule::OneOff { .. }
             if item.direction == PlanDirection::Inflow => {}
         PlanSchedule::Recurring { .. } | PlanSchedule::OneOff { .. } => {

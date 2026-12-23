@@ -176,11 +176,17 @@ proptest! {
             if let Some(bucket) = bucket {
                 bills += 1;
                 prop_assert!(bucket.kind != BucketKind::Budget);
-                prop_assert_eq!(
-                    [bucket.planned, bucket.spent, bucket.left, bucket.over]
-                        .map(|money| money.minor_units),
-                    [planned, spent, left, over]
-                );
+                // Covers move what is planned, and through it what is left or over.
+                let into = bucket.covered_in.minor_units;
+                let out_of = bucket.covered_out.minor_units;
+                prop_assert_eq!(bucket.planned.minor_units, planned + into - out_of);
+                prop_assert_eq!(bucket.spent.minor_units, spent);
+                if (into, out_of) == (0, 0) {
+                    prop_assert_eq!(
+                        [bucket.left, bucket.over].map(|money| money.minor_units),
+                        [left, over]
+                    );
+                }
             }
         }
         let listed = answer.buckets.iter().filter(|bucket| bucket.kind != BucketKind::Budget);

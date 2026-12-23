@@ -23,8 +23,8 @@ use coffer_domain::policy::{
 };
 use coffer_domain::transactions::{CategoryKind, Notes};
 use coffer_store::{
-    AccountRecord, CategoryRecord, NewPlannedItem, PlannedItemRecord, SettlementRecord, StoreError,
-    StoreTx,
+    AccountRecord, CategoryRecord, GoalsUsed, NewPlannedItem, PlannedItemRecord, SettlementRecord,
+    StoreError, StoreTx,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -251,14 +251,6 @@ fn views_of(settlements: &[SettlementRecord]) -> Vec<SettlementView> {
     settlements.iter().map(SettlementView::new).collect()
 }
 
-/// What was spent on `id`, of what each goal spent.
-fn spent_on(id: PlannedItemId, goal_spent: &[(PlannedItemId, i64)]) -> i64 {
-    goal_spent
-        .iter()
-        .find(|(goal, _)| *goal == id)
-        .map_or(0, |(_, spent_minor)| *spent_minor)
-}
-
 /// A day with no month: before year 0, which the household's day never is.
 fn invalid_month(_: InvalidMonth) -> LedgerError {
     LedgerError::Internal(NO_MONTH)
@@ -285,6 +277,24 @@ pub(super) fn invalid(error: PlanError) -> LedgerError {
         PlanError::NextMonthNeedsRecurring => "only a recurring item can change from next month",
         PlanError::PastOneOffKeepsValues => {
             "a one-off in a past month keeps its amount, category and tier"
+        }
+        PlanError::CoverFromMustPay => "must pay money never covers anything else",
+        PlanError::CoverNotAllowed => "this source can't cover this bucket",
+        PlanError::CoverNeedsConfirmation => {
+            "a cover from a goal or the emergency fund needs a person's confirmation"
+        }
+        PlanError::CoverTooLarge => {
+            "a cover can't be more than the source has or the bucket is over"
+        }
+        PlanError::CoverCurrencyDiffers => {
+            "a cover's source, bucket and amount must be in one currency"
+        }
+        PlanError::CoverToItself => "a bucket can't cover itself",
+        PlanError::CoverTargetNotBucket => {
+            "only a bill, a budget or a one-off of this month can be covered"
+        }
+        PlanError::CoverFundNotSet => {
+            "no emergency fund is set in this currency, so it can't cover anything"
         }
         // `PlanError` is non-exhaustive, and no other variant arises here.
         _ => "the planned item is not valid",
@@ -457,7 +467,7 @@ impl Ledger {
         )
         .await?;
         // Nothing can be linked to an item that didn't exist.
-        let goal = GoalProgress::of(&record, 0, today);
+        let goal = GoalProgress::of(&record, &GoalsUsed::default(), today);
         let view = PlannedItemView::new(&record, Vec::new(), goal);
         complete_created(&mut tx, slot, &view).await?;
         tx.commit().await?;
@@ -501,9 +511,9 @@ impl Ledger {
         } = patch.changes(&mut tx, &current, today).await?;
         let mut settlements = tx.settlements_of_item(id).await?;
         // Whoever may change the plan reads every account, so the progress is theirs to see.
-        let spent_minor = spent_on(id, &tx.goal_spent(today).await?);
+        let used = tx.goals_used(today).await?;
         if audited.is_empty() {
-            let goal = GoalProgress::of(&current, spent_minor, today);
+            let goal = GoalProgress::of(&current, &used, today);
             return Ok(PlannedItemView::new(&current, views_of(&settlements), goal));
         }
         // A settlement was made on what the item then owed and when, so a change to either
@@ -537,25 +547,27 @@ impl Ledger {
         )
         .await?;
         tx.commit().await?;
-        let goal = GoalProgress::of(&record, spent_minor, today);
+        let goal = GoalProgress::of(&record, &used, today);
         Ok(PlannedItemView::new(&record, views_of(&settlements), goal))
     }
 
-    /// What each goal spent, for an actor holding `access` that reads every account's
+    /// What was taken from the goals, for an actor holding `access` that reads every account's
     /// transactions; `None` for any other, since the sums may hold what it can't see.
-    async fn goal_spent_seen_by(
+    async fn goals_used_seen_by(
         &self,
         actor: &Actor,
         access: &AccountAccess,
         today: Date,
-    ) -> Result<Option<Vec<(PlannedItemId, i64)>>, LedgerError> {
+    ) -> Result<Option<GoalsUsed>, LedgerError> {
         if authorize_every_account(actor, access, AccountLevel::Transactions).is_err() {
             return Ok(None);
         }
-        Ok(Some(self.store.goal_spent(today).await?))
+        Ok(Some(self.store.goals_used(today).await?))
     }
 
-    /// Deletes a planned item. Its audit entry keeps every field as it was.
+    /// Deletes a planned item, with the covers of this month that name it. Its audit entry keeps
+    /// every field and those covers as they were. An item that a finished month's cover names
+    /// stays, since the other side of the cover would change with it.
     ///
     /// # Errors
     ///
@@ -579,6 +591,7 @@ impl Ledger {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, GOAL_LINKED));
         }
         let settlements = tx.settlements_of_item(id).await?;
+        let covers = super::covers::release_item(&mut tx, id, this_month).await?;
         tx.delete_planned_item(id).await?;
         let mut changes = AuditChanges::new()
             .unset("name", current.name.as_str())
@@ -594,6 +607,9 @@ impl Ledger {
             .unset("tier", current.tier.map(PlanTier::as_str));
         if !settlements.is_empty() {
             changes = changes.unset("settlements", settlements_value(&settlements)?);
+        }
+        if let Some(covers) = covers {
+            changes = changes.unset("covers", covers);
         }
         audit(
             &mut tx,
@@ -631,9 +647,9 @@ impl Ledger {
         }
         let settlements = self.store.settlements_of_item(id).await?;
         let goal = self
-            .goal_spent_seen_by(actor, &access, today)
+            .goals_used_seen_by(actor, &access, today)
             .await?
-            .and_then(|spent| GoalProgress::of(&record, spent_on(id, &spent), today));
+            .and_then(|used| GoalProgress::of(&record, &used, today));
         Ok(PlannedItemView::new(&record, views_of(&settlements), goal))
     }
 
@@ -654,7 +670,7 @@ impl Ledger {
         let access = self.access.resolve(actor).await?;
         let today = self.today().await?;
         let this_month = CalendarMonth::of(today).map_err(invalid_month)?;
-        let goal_spent = self.goal_spent_seen_by(actor, &access, today).await?;
+        let goals_used = self.goals_used_seen_by(actor, &access, today).await?;
         let records = self
             .store
             .list_planned_items(include_inactive, this_month)
@@ -671,9 +687,9 @@ impl Ledger {
             .filter(|record| plan_item_visible(&access, record.account_hint))
             .map(|record| {
                 let settled = settlements.remove(&record.id).unwrap_or_default();
-                let goal = goal_spent
+                let goal = goals_used
                     .as_ref()
-                    .and_then(|spent| GoalProgress::of(record, spent_on(record.id, spent), today));
+                    .and_then(|used| GoalProgress::of(record, used, today));
                 PlannedItemView::new(record, settled, goal)
             })
             .collect())

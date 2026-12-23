@@ -149,9 +149,7 @@ async fn a_purchase_told_apart_from_one_never_vanishes_into_the_next() {
             continue;
         }
         assert!(!asked(&all, "a", "b"), "{way:?}: asked again");
-        // Alone, `a` went straight back to its own: nothing was matched.
-        let matched = way != Way::FirstReturns;
-        assert_eq!(asked(&all, "a", "next"), matched, "{way:?}: the question");
+        assert!(asked(&all, "a", "next"), "{way:?}: nobody is asked");
     }
     assert!(wrong.is_empty(), "a purchase is lost: {wrong:#?}");
 }

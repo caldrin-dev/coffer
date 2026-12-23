@@ -471,6 +471,71 @@ async fn what_an_ended_answer_kept_from_being_asked_is_asked() {
     );
 }
 
+/// The first provider's fares of days 1 and 3 and the second's of days 4 and 6 may be two
+/// purchases, but someone told the first fare apart from another, so the question waits for
+/// the first provider to go on. Unbound, it never will, and the fare it leaves has no record.
+#[tokio::test]
+async fn what_waited_for_the_unbound_provider_is_asked() {
+    let fed = fed(2).await;
+    let fare = |id: &str, day| record(id, day, -290, "METRO TRANSIT FARE", false);
+    fed.tell(0, vec![fare("a1", 1), fare("a3", 3)]).await;
+    fed.tell(1, vec![fare("b4", 4)]).await;
+    let (first, shared) = (fed.id_of("a1").await, fed.id_of("a3").await);
+    assert!(fed.id_of("b4").await == shared, "the nearest day");
+    fed.keep_apart(first, shared).await;
+    fed.tell(1, vec![fare("b6", 6)]).await;
+    let last = fed.id_of("b6").await;
+    assert!(!fed.all().await.iter().any(flagged), "it waits");
+
+    let done = fed.unbind().await;
+
+    assert_eq!(done.transactions_kept, 1);
+    let all = fed.all().await;
+    let asked: Vec<_> = all
+        .iter()
+        .flat_map(|one| {
+            one.duplicate_candidates
+                .iter()
+                .map(|other| (one.id, *other))
+        })
+        .collect();
+    assert_eq!(asked.len(), 1, "one question");
+    assert!(
+        asked == [(first, last)] || asked == [(last, first)],
+        "a silent second transaction"
+    );
+    fed.bind_again().await;
+    assert!(
+        fed.told_apart(first).await == [shared],
+        "the answer is lost"
+    );
+}
+
+/// The answer about a transaction whose records are all held waits for them. The pair isn't
+/// asked about meanwhile, by the unbind or by the other provider's next sync.
+#[tokio::test]
+async fn a_pair_told_apart_is_not_asked_about_while_unbound() {
+    let fed = fed(2).await;
+    let fare = |id: &str| record(id, 5, -290, "METRO TRANSIT FARE", false);
+    fed.tell(0, vec![fare("a")]).await;
+    fed.tell(1, vec![fare("b")]).await;
+    let all = fed.all().await;
+    let mut sources = all[0].sources.iter();
+    let b = sources.find(|one| one.provider_txn_id == "b").unwrap().id;
+    let alice = &fed.world.alice;
+    let apart = fed.world.ledger.unmerge(alice, all[0].id, b, None).await;
+    let (own, other) = (all[0].id, apart.unwrap().id);
+
+    fed.unbind().await;
+    assert!(!fed.all().await.iter().any(flagged), "by the unbind");
+    let reworded = record("b", 5, -290, "METRO FARE", false);
+    fed.tell(1, vec![reworded]).await;
+    assert!(!fed.all().await.iter().any(flagged), "by the next sync");
+
+    fed.bind_again().await;
+    assert!(fed.told_apart(own).await == [other], "the answer is lost");
+}
+
 /// A held record follows the transaction it left when a person merges that into another.
 #[tokio::test]
 async fn a_merge_takes_the_records_that_left_with_it() {

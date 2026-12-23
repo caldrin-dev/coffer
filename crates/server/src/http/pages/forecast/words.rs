@@ -45,6 +45,25 @@ impl<'a> Names<'a> {
         self.accounts.get(&id).copied().unwrap_or("An account")
     }
 
+    /// A closed card or loan that still owes.
+    fn owing(&self, id: AccountId, balance: Money) -> String {
+        format!(
+            "{} is closed but still owes {}, which counts against the cash available.",
+            self.account_first(id),
+            magnitude(balance),
+        )
+    }
+
+    /// A card or loan showing money in hand.
+    fn in_hand(&self, id: AccountId, balance: Money) -> String {
+        format!(
+            "{} is a card or loan, but shows {} in hand rather than owed. It may have been \
+             entered with the wrong sign, and it counts as it stands.",
+            self.account_first(id),
+            magnitude(balance),
+        )
+    }
+
     fn category(&self, id: CategoryId) -> Option<&str> {
         self.categories.get(&id).map(String::as_str)
     }
@@ -492,22 +511,6 @@ fn not_today_sentence(today: Date, as_of: Date) -> String {
 }
 
 /// A closed card still owing. `account` starts the sentence.
-fn closed_owing_sentence(account: &str, balance: Money) -> String {
-    format!(
-        "{account} is closed but still owes {}, which counts against the cash available.",
-        magnitude(balance),
-    )
-}
-
-/// A card or loan showing money in hand. `account` starts the sentence.
-fn positive_liability_sentence(account: &str, balance: Money) -> String {
-    format!(
-        "{account} is a card or loan, but shows {} in hand rather than owed. It may have been \
-         entered with the wrong sign, and it counts as it stands.",
-        magnitude(balance),
-    )
-}
-
 fn stale_sentence(account: &str, age_days: u32, on: Date) -> String {
     format!(
         "The balance of {account} is {} old, from {}, so the cash available may be out of date.",
@@ -613,16 +616,12 @@ pub(super) fn caution_sentence(caution: &Caution, as_of: Date, names: &Names<'_>
             transaction_amount,
             ..
         } => unclear_payment_sentence(names, *item, *on, *amount, *transaction_amount),
-        Caution::ClosedLiabilityOwing { account, balance } => {
-            closed_owing_sentence(names.account_first(*account), *balance)
-        }
+        Caution::ClosedLiabilityOwing { account, balance } => names.owing(*account, *balance),
         Caution::EmergencyFundNotSet { currency } => no_emergency_fund_sentence(*currency),
         Caution::EmergencyFundMonthsIsZero { currency, months } => {
             zero_emergency_fund_sentence(*months, *currency)
         }
-        Caution::LiabilityBalancePositive { account, balance } => {
-            positive_liability_sentence(names.account_first(*account), *balance)
-        }
+        Caution::LiabilityBalancePositive { account, balance } => names.in_hand(*account, *balance),
         Caution::GoalOneOffOverlap {
             goal,
             one_off,
@@ -657,7 +656,42 @@ pub(super) fn caution_sentence(caution: &Caution, as_of: Date, names: &Names<'_>
         Caution::IncomeDueSoon {
             name, on, amount, ..
         } => income_soon_sentence(name, *on, *amount),
+        Caution::CoverFallsShort {
+            from, to, missing, ..
+        } => cover_short_sentence(names, *from, *to, *missing),
+        Caution::CoverNotNeeded { to, unused, .. } => cover_unused_sentence(names, *to, *unused),
     }
+}
+
+/// A cover of a bill, or of a budget longer than a month, no longer over by all it was given.
+fn cover_unused_sentence(names: &Names<'_>, target: PlannedItemId, unused: Money) -> String {
+    let name = names.item(LineSource::PlannedItem { id: target });
+    format!(
+        "{} given to {} this month isn't needed any more, because it is no longer over its plan \
+         by that much. It may count as free. The cover can be taken back until the month ends.",
+        money(unused),
+        name.unwrap_or("a planned item"),
+    )
+}
+
+/// A cover whose source can no longer give all of it.
+fn cover_short_sentence(
+    names: &Names<'_>,
+    source: PlannedItemId,
+    target: PlannedItemId,
+    missing: Money,
+) -> String {
+    let label = |id: PlannedItemId, other: &str| {
+        let name = names.item(LineSource::PlannedItem { id });
+        name.unwrap_or(other).to_owned()
+    };
+    format!(
+        "{} of what {} was to give {} this month no longer reaches it, because the plan \
+         changed since.",
+        money(missing),
+        label(source, "a planned item"),
+        label(target, "another"),
+    )
 }
 
 #[cfg(test)]

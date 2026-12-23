@@ -86,8 +86,8 @@ fn a_quarterly_budget_has_what_is_past_the_monthly_one() {
     }
 }
 
-/// The month its period starts in, the quarterly budget is dated first, and the forecast uses it
-/// up first. The buckets fill the monthly one first, and have the same left in all.
+/// The month its period starts in, the quarterly budget is dated first. The buckets and the
+/// forecast both fill the monthly one first, so each budget has the same left in both.
 #[test]
 fn the_monthly_budget_fills_first_whatever_the_dates() {
     let shared = CategoryId::new();

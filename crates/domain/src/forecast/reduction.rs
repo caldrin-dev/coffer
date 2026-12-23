@@ -14,15 +14,18 @@
 //! `as_of`'s month, before `as_of` too, go into its line and the first bucket, so what it
 //! has not spent is still needed. Later months count only inside the window. Each
 //! category and currency has one pool: the month's spending less what paid a bill, floored at
-//! 0. The pool then pays for the month's budget occurrences in date order, so one purchase never
-//! reduces two items, and a paid bill never eats a budget.
+//! 0. The pool then pays for the month's budget occurrences, those of budgets repeating monthly or
+//! more often first and the rest after, each in date order ([`spend_on_budgets`], the one place
+//! that says so). So one purchase never reduces two items, and a paid bill never eats a budget.
 //!
 //! A settled occurrence (R9a) is out of all of this: it owes no gap and pays no transaction away
 //! from another bill. One settled as paid does keep what it was paid with off a budget, but never
-//! so far that settling raises the need.
+//! so far that settling raises the need before covers.
 //!
 //! Spending does nothing to stored income, but a deposit does (R9d): an occurrence that
 //! [`income_arrived`] says has already arrived is in the balance, so it needs no counting.
+//!
+//! [Covers](super::covers) come last. They move what the plan sets aside and none of the above.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -33,8 +36,11 @@ use jiff::civil::Date;
 use super::bill_matching::{
     BILL_EARLY_PAYMENT_DAYS, Bill, Matching, Seen, bills_looked_at_from, match_bills,
 };
+use super::buckets::is_long_budget;
+use super::covers::{CoverMoves, Moves};
 use super::months::MonthsRecord;
 use super::settled::settlement_of;
+use super::settled_pools::pools_settled;
 use super::types::{
     Caution, ForecastError, ForecastInput, ItemInput, LineSource, OccurrencePayment, PaidBy,
     SpentTransaction,
@@ -52,12 +58,17 @@ pub(super) struct Occurrence {
     pub(super) index: usize,
     pub(super) key: PoolKey,
     pub(super) amount: i128,
+    /// Of a budget that repeats less often than monthly, which only gets what is past the others.
+    is_long: bool,
 }
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct ItemAdjustment {
     /// What comes off a budget's occurrences this month.
     pub(super) reduced_by: i128,
+    /// What spending took off a budget's need. With covers that isn't `reduced_by`: what it was
+    /// given may be spent too, and what it gave was no longer there to spend.
+    pub(super) lowered_by: i128,
     /// What a recurring bill or one-off dated before `as_of` still needs.
     pub(super) unpaid: i128,
     /// What the transactions say of each occurrence the look-back reaches, and of each later one
@@ -69,6 +80,10 @@ pub(super) struct ItemAdjustment {
     /// For income, the first date past the week ahead that a deposit no date took may be: it
     /// counts, and may have arrived.
     pub(super) came_early: Option<Date>,
+    /// What covers add to what it still needs this month, never taking off more than that.
+    pub(super) covered: i128,
+    /// What covers gave it and took from it.
+    pub(super) moves: Moves,
 }
 
 #[derive(Default)]
@@ -84,6 +99,8 @@ pub(super) struct Reduction {
     pub(super) not_seen: BTreeMap<PoolKey, NotSeen>,
     /// What to say of a single occurrence: unpaid from last month, or unclear.
     pub(super) bill_cautions: Vec<Caution>,
+    /// What to say of the covers that move less than they were made for.
+    pub(super) cover_cautions: Vec<Caution>,
     /// The currencies with a bill from last month unpaid.
     pub(super) last_month_unpaid_currencies: BTreeSet<Currency>,
     /// The currencies where more spending found this month could change the number:
@@ -134,17 +151,21 @@ pub(super) fn counts_from(item: &ItemInput, as_of: Date) -> Date {
     }
 }
 
+/// The occurrences on `dates` of `item`, at `index`, whose spending is in the pool `key`.
 pub(super) fn occurrences(
     dates: Vec<Date>,
     index: usize,
+    item: &ItemInput,
     key: PoolKey,
-    amount: i128,
-) -> impl Iterator<Item = Occurrence> {
+) -> impl Iterator<Item = Occurrence> + use<> {
+    let amount = i128::from(item.amount.minor_units);
+    let is_long = is_long_budget(item);
     dates.into_iter().map(move |on| Occurrence {
         on,
         index,
         key,
         amount,
+        is_long,
     })
 }
 
@@ -207,18 +228,7 @@ pub(super) fn reduce_with(
         }
     }
 
-    let arrivals = income_arrived::arrived(input)?;
-    for (index, payment) in arrivals.payments {
-        if let Some(adjustment) = by_item.get_mut(index) {
-            adjustment.paid_ahead.push(payment.on);
-            adjustment.payments.push(payment);
-        }
-    }
-    for (index, on) in arrivals.in_doubt {
-        if let Some(adjustment) = by_item.get_mut(index) {
-            adjustment.came_early = Some(on);
-        }
-    }
+    record_income(input, &mut by_item)?;
 
     let month = MonthSpent {
         spent: &spent,
@@ -226,10 +236,14 @@ pub(super) fn reduce_with(
         input,
     };
     let unclaimed = month.after_payments(&matching);
-    let (left_to_budgets, assumed) = closed.map_or_else(
-        || pools_settled(&month, &bills, &matching, &month_budgets),
-        |record| record.left_in(in_month),
-    );
+    let covers = CoverMoves::read(input, in_month)?;
+    let (left_to_budgets, assumed) = match closed {
+        None => {
+            let until = (reducible_until, end_exclusive);
+            pools_settled(&month, &bills, &matching, &month_budgets, in_month, until)
+        }
+        Some(record) => record.left_in(in_month),
+    };
 
     let Outcome {
         not_seen,
@@ -248,16 +262,20 @@ pub(super) fn reduce_with(
         });
     }
     spending_sensitive_currencies.extend(month_budgets.iter().map(|one| one.key.1));
-    for (index, taken) in spend_on_budgets(month_budgets, &mut left_to_budgets.clone()) {
+    let mut past_budgets = left_to_budgets.clone();
+    for (index, taken) in spend_on_budgets(month_budgets, &mut past_budgets) {
         if let Some(adjustment) = by_item.get_mut(index) {
             adjustment.reduced_by = taken;
+            adjustment.lowered_by = taken;
         }
     }
+    let cover_cautions = covers.enter(input, &past_budgets, &mut by_item)?;
 
     Ok(Reduction {
         by_item,
         not_seen,
         bill_cautions,
+        cover_cautions,
         last_month_unpaid_currencies,
         spending_sensitive_currencies,
         assumed,
@@ -271,7 +289,7 @@ pub(super) fn reduce_with(
 
 /// The occurrences that could take a payment, by date and then input order, and those of the
 /// budgets from the start of `input.as_of`'s month up to `reducible_until`.
-fn bills_and_budgets(
+pub(super) fn bills_and_budgets(
     input: &ForecastInput,
     reducible_until: Date,
     end_exclusive: Date,
@@ -293,7 +311,7 @@ fn bills_and_budgets(
         let amount = i128::from(item.amount.minor_units);
         if is_stored_budget(item) {
             let dates = item.occurrences(month_start, reducible_until);
-            month_budgets.extend(occurrences(dates, index, key, amount));
+            month_budgets.extend(occurrences(dates, index, item, key));
         } else {
             // A goal has no occurrences, so this is recurring bills and one-offs. One dated
             // `as_of`, or within the week after, may be what a payment already made paid, so it
@@ -328,10 +346,10 @@ fn bills_and_budgets(
 }
 
 /// The month's spending per category and currency, and the days it was posted on.
-struct MonthSpent<'a> {
+pub(super) struct MonthSpent<'a> {
     spent: &'a BTreeMap<PoolKey, i128>,
     days: RangeInclusive<Date>,
-    input: &'a ForecastInput,
+    pub(super) input: &'a ForecastInput,
 }
 
 impl MonthSpent<'_> {
@@ -353,7 +371,7 @@ impl MonthSpent<'_> {
     }
 
     /// The same, less what the bills settled as paid are charged.
-    fn after(&self, bills: &[Bill], matching: &Matching) -> BTreeMap<PoolKey, i128> {
+    pub(super) fn after(&self, bills: &[Bill], matching: &Matching) -> BTreeMap<PoolKey, i128> {
         let mut pools = self.after_payments(matching);
         for (&position, &charged) in &matching.settled_charges {
             if let Some(pool) = bills
@@ -365,76 +383,6 @@ impl MonthSpent<'_> {
         }
         pools
     }
-}
-
-/// What `seen` leaves `bills` counting, per category and currency: an occurrence counts in full
-/// unless it was paid, whatever its date. Nothing that is settled or dated before the history
-/// counts.
-fn bills_counted(bills: &[Bill], seen: &[Seen]) -> BTreeMap<PoolKey, i128> {
-    let mut counted: BTreeMap<PoolKey, i128> = BTreeMap::new();
-    for (bill, seen) in bills.iter().zip(seen) {
-        let counts =
-            bill.settled.is_none() && !bill.before_history && !matches!(seen, Seen::Paid(..));
-        if counts {
-            *counted.entry(bill.key).or_default() += bill.amount;
-        }
-    }
-    counted
-}
-
-/// The pools `matching` leaves, none lower than what its budgets would use with nothing settled,
-/// less what settling saved in its category. A budget's need rises by no more than that use falls,
-/// so settling can't raise the need, however a settled bill sends a payment on: to one not yet due,
-/// which then needs nothing, or to a smaller one in tolerance.
-///
-/// Also the pools where that assumption moved the pool: a charge no transaction fits, or the
-/// floor, so a budget's reduction there may be money that was the bill's.
-fn pools_settled(
-    month: &MonthSpent<'_>,
-    bills: &[Bill],
-    matching: &Matching,
-    month_budgets: &[Occurrence],
-) -> (BTreeMap<PoolKey, i128>, BTreeSet<PoolKey>) {
-    let mut pools = month.after(bills, matching);
-    if bills.iter().all(|bill| bill.settled.is_none()) {
-        return (pools, BTreeSet::new());
-    }
-    let mut assumed: BTreeSet<PoolKey> = matching
-        .settled_charges
-        .iter()
-        .filter(|&(_, &charged)| charged > 0)
-        .filter_map(|(&position, _)| Some(bills.get(position)?.key))
-        .collect();
-    let plain: Vec<Bill> = bills
-        .iter()
-        .map(|bill| Bill {
-            settled: None,
-            ..*bill
-        })
-        .collect();
-    let unsettled = match_bills(&plain, month.input);
-    let pools_unsettled = month.after(&plain, &unsettled);
-    let counted_unsettled = bills_counted(&plain, &unsettled.seen);
-    let counted = bills_counted(bills, &matching.seen);
-    let mut planned: BTreeMap<PoolKey, i128> = BTreeMap::new();
-    for budget in month_budgets {
-        *planned.entry(budget.key).or_default() += budget.amount;
-    }
-    for (key, pool) in &mut pools {
-        let before = pools_unsettled
-            .get(key)
-            .copied()
-            .unwrap_or_default()
-            .min(planned.get(key).copied().unwrap_or_default());
-        let saved = counted_unsettled.get(key).copied().unwrap_or_default()
-            - counted.get(key).copied().unwrap_or_default();
-        let floored = (*pool).max(before - saved);
-        if floored > *pool {
-            assumed.insert(*key);
-        }
-        *pool = floored;
-    }
-    (pools, assumed)
 }
 
 /// What to say of refunds that undid no charge, beside a bill paid in their category.
@@ -482,6 +430,26 @@ struct Outcome {
     /// How many occurrences before the first transaction, and how much, per currency.
     missing_history: BTreeMap<Currency, (u32, i128)>,
     spending_sensitive_currencies: BTreeSet<Currency>,
+}
+
+/// Enters what the deposits say of stored income: what already arrived, and what may have.
+fn record_income(
+    input: &ForecastInput,
+    by_item: &mut [ItemAdjustment],
+) -> Result<(), ForecastError> {
+    let arrivals = income_arrived::arrived(input)?;
+    for (index, payment) in arrivals.payments {
+        if let Some(adjustment) = by_item.get_mut(index) {
+            adjustment.paid_ahead.push(payment.on);
+            adjustment.payments.push(payment);
+        }
+    }
+    for (index, on) in arrivals.in_doubt {
+        if let Some(adjustment) = by_item.get_mut(index) {
+            adjustment.came_early = Some(on);
+        }
+    }
+    Ok(())
 }
 
 /// Enters what the transactions say of one unsettled occurrence. One dated `as_of` or later owes
@@ -566,13 +534,15 @@ fn record(
     Ok(())
 }
 
-/// Spends each pool on its budgets, earliest first and in input order on the same day, and says
-/// what each item took. A pool below 0 is empty. `pools` keeps what is past its budgets.
+/// Spends each pool on its budgets and says what each item took: those repeating monthly or more
+/// often first (money redesign §10.10), the earliest first and in input order on the same day. A
+/// pool below 0 is empty. `pools` keeps what is past its budgets. The order decides whose the
+/// spending is, and never how much of it the budgets take together.
 pub(super) fn spend_on_budgets(
     mut budgets: Vec<Occurrence>,
     pools: &mut BTreeMap<PoolKey, i128>,
 ) -> BTreeMap<usize, i128> {
-    budgets.sort_by_key(|budget| budget.on);
+    budgets.sort_by_key(|budget| (budget.is_long, budget.on));
     let mut taken_by: BTreeMap<usize, i128> = BTreeMap::new();
     for budget in budgets {
         if let Some(pool) = pools.get_mut(&budget.key) {

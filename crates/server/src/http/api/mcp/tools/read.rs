@@ -6,7 +6,7 @@ use utoipa::openapi::path::ParameterIn::{Path, Query};
 use super::{Needs, Row, as_operation, reply};
 use crate::http::api::extract::{TypedJson, TypedPath, TypedQuery};
 use crate::http::api::transactions;
-use crate::http::api::{accounts, buckets, categories, forecast, free_money, future, fx};
+use crate::http::api::{accounts, buckets, categories, covers, forecast, free_money, future, fx};
 use crate::http::api::{
     connections, household, me, members, plan_items, projection, reports, rules, spending,
 };
@@ -314,6 +314,23 @@ pub(super) const ROWS: &[Row] = &[
                 let query = call.arguments.take(&Query)?;
                 call.arguments.finish()?;
                 reply(buckets::get(State(call.state), call.actor, TypedQuery(query)).await)
+            })
+        },
+    },
+    Row {
+        name: "list_covers",
+        title: "A month's covers",
+        operation: "listCovers",
+        needs: Needs::Read,
+        lead: "The overspends of one month that were taken from somewhere other than free money, \
+               and from where; by default this month's. Each planned item is named by its id, \
+               which `list_plan_items` resolves.",
+        input: as_operation,
+        call: |mut call| {
+            Box::pin(async move {
+                let query = call.arguments.take(&Query)?;
+                call.arguments.finish()?;
+                reply(covers::list(State(call.state), call.actor, TypedQuery(query)).await)
             })
         },
     },

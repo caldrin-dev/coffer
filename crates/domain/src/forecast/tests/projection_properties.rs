@@ -24,7 +24,9 @@ use crate::forecast::{
 };
 use crate::ids::{CategoryId, TransactionId};
 use crate::money::{Currency, Money};
-use crate::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending, PlanTier, goal_need};
+use crate::plan::{
+    CalendarMonth, PlanDirection, PlanSchedule, PlanSpending, PlanTier, goal_set_aside,
+};
 
 fn wide(money: Money) -> i128 {
     i128::from(money.minor_units)
@@ -197,10 +199,10 @@ fn taken_off(
             start_on, due_on, ..
         } => {
             let need = |on| {
-                let target = item.amount.minor_units;
-                i128::from(goal_need(
-                    target,
+                i128::from(goal_set_aside(
+                    item.amount.minor_units,
                     item.goal_spent_minor,
+                    &adjustment.moves.draws,
                     start_on,
                     due_on,
                     on,
@@ -217,7 +219,8 @@ fn taken_off(
                 if first > as_of {
                     found.push((first, planned));
                 } else {
-                    found.push((as_of, planned - adjustment.reduced_by));
+                    let left = planned - adjustment.reduced_by + adjustment.covered;
+                    found.push((as_of, left));
                 }
                 month = month.next();
             }
@@ -225,19 +228,31 @@ fn taken_off(
             found
         }
         _ => {
+            let next_month = end_of(CalendarMonth::of(as_of).unwrap());
             let late = adjustment
                 .payments
                 .iter()
                 .filter(|row| row.on < as_of && row.paid_by.is_none() && !row.before_history)
-                .filter(|_| since(as_of))
                 .map(|row| (row.on, wide(row.amount)));
             let due = item
-                .occurrences(as_of, low.tomorrow().unwrap())
+                .occurrences(as_of, low.tomorrow().unwrap().max(next_month))
                 .into_iter()
-                .filter(|&on| since(on))
                 .filter(|on| !is_settled(item, *on) && !adjustment.paid_ahead.contains(on))
                 .map(|on| (on, amount));
-            late.chain(due).collect()
+            let mut found: Vec<(Date, i128)> = late.chain(due).collect();
+            // This month's covers: the first date needs what was added, the last ones gave.
+            let of_month = |on: Date| on >= as_of.first_of_month() && on < next_month;
+            let mut given = (-adjustment.covered).max(0);
+            for (_, needed) in found.iter_mut().rev().filter(|(on, _)| of_month(*on)) {
+                let taken = given.min(*needed);
+                *needed -= taken;
+                given -= taken;
+            }
+            if let Some((_, needed)) = found.iter_mut().find(|(on, _)| of_month(*on)) {
+                *needed += adjustment.covered.max(0);
+            }
+            found.retain(|&(on, _)| since(on.max(as_of)));
+            found
         }
     }
 }

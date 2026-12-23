@@ -7,6 +7,7 @@ mod audit;
 mod buckets;
 mod categories;
 pub(crate) mod connections;
+mod covers;
 pub mod extract;
 mod forecast;
 mod free_money;
@@ -90,6 +91,8 @@ fn routes() -> ApiRouter {
             plan_items::delete
         ))
         .op(routes!(plan_items::settle, plan_items::unsettle))
+        .op(routes!(covers::list, covers::create))
+        .op(routes!(covers::delete))
         .op(routes!(forecast::get))
         .op(routes!(forecast::what_if))
         .op(routes!(free_money::get))

@@ -11,7 +11,9 @@ use crate::identity::label_type;
 use crate::money::Money;
 use crate::transactions::string_enum;
 
+mod cover;
 mod emergency_fund;
+mod error;
 mod goal;
 mod month;
 mod schedule;
@@ -21,9 +23,11 @@ pub mod strict_date;
 mod tier;
 mod version;
 
+pub use cover::{CoverRequest, CoverSide, CoverSource, check_cover, may_lend};
 pub use emergency_fund::{EmergencyFund, EmergencyFundTarget, EmergencyFunds};
+pub use error::PlanError;
 pub(crate) use goal::div_half_even;
-pub use goal::{goal_accrued, goal_need, goal_remaining};
+pub use goal::{GoalDraw, goal_accrued, goal_need, goal_remaining, goal_set_aside};
 pub use month::{CalendarMonth, InvalidMonth};
 pub use settings::ForecastSettings;
 pub use settlement::{
@@ -57,69 +61,6 @@ pub const MAX_EMERGENCY_FUND_MONTHS: u8 = 60;
 pub const MAX_STALE_AFTER_DAYS: u16 = 365;
 
 const SECONDS_PER_DAY: i64 = 86_400;
-
-/// Why a plan value was rejected. Messages never echo the input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum PlanError {
-    #[error(
-        "name must be 1 to {max} characters without control characters",
-        max = PlannedItemName::MAX_CHARS
-    )]
-    InvalidName,
-    #[error("amount must be between 1 and {MAX_PLAN_AMOUNT_MINOR} minor units")]
-    InvalidAmount,
-    #[error("every must be 1 to {MAX_EVERY}")]
-    InvalidEvery,
-    #[error("dates must fall in the years {MIN_PLAN_YEAR} to {MAX_PLAN_YEAR}")]
-    DateOutOfRange,
-    #[error("the end date cannot be before the anchor date")]
-    EndBeforeAnchor,
-    #[error("a goal's due date must be after its start date")]
-    GoalDatesInverted,
-    #[error("a goal must be an outflow")]
-    GoalMustBeOutflow,
-    #[error("a fixed emergency fund must be between 0 and {MAX_PLAN_AMOUNT_MINOR} minor units")]
-    InvalidEmergencyFund,
-    #[error("the horizon must be {MIN_HORIZON_MONTHS} to {MAX_HORIZON_MONTHS} months")]
-    InvalidHorizon,
-    #[error("stale after must be 1 to {MAX_STALE_AFTER_DAYS} days")]
-    InvalidStaleDays,
-    #[error("emergency fund months must be 1 to {MAX_EMERGENCY_FUND_MONTHS}")]
-    InvalidEmergencyFundMonths,
-    #[error("unknown plan direction")]
-    UnknownDirection,
-    #[error("unknown interval unit")]
-    UnknownIntervalUnit,
-    #[error("unknown plan item type")]
-    UnknownItemType,
-    #[error("unknown plan spending kind")]
-    UnknownSpending,
-    #[error("a settlement must fall within {SETTLEMENT_WINDOW_MONTHS} months of today")]
-    SettlementOutOfWindow,
-    #[error("unknown settlement kind")]
-    UnknownSettlementKind,
-    #[error("unknown plan tier")]
-    UnknownTier,
-    #[error("income has no tier")]
-    IncomeHasNoTier,
-    #[error("a goal is always saving toward")]
-    GoalIsSavingToward,
-    #[error("only a goal is saving toward")]
-    OnlyGoalSavesToward,
-    #[error("only this month's or next month's plan can change")]
-    PastVersion,
-    #[error("effective_from must be this_month, next_month or YYYY-MM")]
-    InvalidEffectiveFrom,
-    #[error("only a recurring item can change from next month")]
-    NextMonthNeedsRecurring,
-    #[error("a one-off in a past month keeps its amount, category and tier")]
-    PastOneOffKeepsValues,
-    #[error("a planned item needs at least one version")]
-    EmptyVersions,
-    #[error("the versions of a planned item must be numbered in order")]
-    UnorderedVersions,
-}
 
 string_enum!(
     /// Whether a planned item takes money out or brings it in.

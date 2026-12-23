@@ -4,7 +4,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use coffer_domain::ids::{ProviderAccountId, SourceRecordId, TransactionId};
+use coffer_domain::ids::{
+    AccountId, ConnectionId, ProviderAccountId, SourceRecordId, TransactionId,
+};
+use jiff::civil::Date;
 use sqlx::{QueryBuilder, Sqlite};
 
 use crate::convert::parsed;
@@ -15,6 +18,15 @@ use crate::{ProviderAccountRecord, Store, StoreError, StoreTx, TransactionRecord
 /// How many transactions one statement names: a provider account may have fed years of them,
 /// and `SQLite` bounds the values a statement takes.
 const AT_ONCE: usize = 1_000;
+
+/// A record held since its provider account was unbound, and the transaction it left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeftRecord {
+    pub transaction: TransactionId,
+    pub provider_account: ProviderAccountId,
+    pub connection: ConnectionId,
+    pub posted_on: Date,
+}
 
 /// Pushes `ids` and a closing parenthesis onto `query`, which ends in an opening one.
 fn push_ids(query: &mut QueryBuilder<Sqlite>, ids: &[TransactionId]) {
@@ -196,6 +208,42 @@ impl StoreTx {
         .map_err(StoreError::from_sqlx)?;
         rows.iter()
             .map(|row| Ok((parsed(row, "id")?, parsed(row, "left_transaction_id")?)))
+            .collect()
+    }
+
+    /// The held records that left an imported transaction of `account` posted from `from` to
+    /// `to` (both included).
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn records_that_left(
+        &mut self,
+        account: AccountId,
+        from: Date,
+        to: Date,
+    ) -> Result<Vec<LeftRecord>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT s.left_transaction_id, s.provider_account_ref, s.connection_id, s.posted_on \
+             FROM transactions t JOIN transaction_sources s ON s.left_transaction_id = t.id \
+             WHERE t.origin = 'imported' AND t.account_id = ? AND t.posted_on >= ? \
+             AND t.posted_on <= ? ORDER BY s.id",
+        )
+        .bind(account.to_string())
+        .bind(from.to_string())
+        .bind(to.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter()
+            .map(|row| {
+                Ok(LeftRecord {
+                    transaction: parsed(row, "left_transaction_id")?,
+                    provider_account: parsed(row, "provider_account_ref")?,
+                    connection: parsed(row, "connection_id")?,
+                    posted_on: parsed(row, "posted_on")?,
+                })
+            })
             .collect()
     }
 

@@ -10,7 +10,8 @@
 //! Nothing here manages tokens, members, connections or secrets, moves money or deletes an
 //! account, transaction, planned item, category or rule. Paid and skipped marks do go:
 //! `unsettle_plan_item` takes one back, and `update_plan_item` removes some with a new
-//! amount or schedule. So does a balance entered by hand, with `remove_account_balance`. A tool that changes data is marked `Needs::Area` or
+//! amount or schedule. So does a balance entered by hand, with `remove_account_balance`, and a
+//! cover of this month, with `remove_cover`. A tool that changes data is marked `Needs::Area` or
 //! `Needs::Household`, never `Needs::Read`, and the handler decides.
 
 mod categories;

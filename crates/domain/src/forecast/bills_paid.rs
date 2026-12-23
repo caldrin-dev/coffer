@@ -4,7 +4,7 @@ use jiff::civil::Date;
 
 use super::reduction::ItemAdjustment;
 use super::settled::settlement_of;
-use super::{CategorySpent, ForecastInput, ItemInput, PaidBy, SpentTransaction};
+use super::{CategorySpent, CoverInput, ForecastInput, ItemInput, PaidBy, SpentTransaction};
 use crate::fx::RateBook;
 use crate::plan::{CalendarMonth, EmergencyFunds, SettlementKind};
 
@@ -19,6 +19,8 @@ pub(super) struct PaidOccurrence {
 impl ForecastInput {
     /// Only what matching payments to bills reads, at `as_of`. It has no account, so it is for
     /// [`MonthsInput::this_month`](super::MonthsInput::this_month), and never for a forecast.
+    /// `covers` are read because what a settled bill takes of the spending depends on what its
+    /// money was lent to.
     #[must_use]
     pub fn to_match_bills(
         as_of: Date,
@@ -26,6 +28,7 @@ impl ForecastInput {
         category_spent: Vec<CategorySpent>,
         spent_transactions: Vec<SpentTransaction>,
         earliest_transaction: Option<Date>,
+        covers: Vec<CoverInput>,
     ) -> Self {
         Self {
             today: as_of,
@@ -50,6 +53,8 @@ impl ForecastInput {
             rates: RateBook::default(),
             unbound: Vec::new(),
             feeds: Vec::new(),
+            covers,
+            cover_months: None,
         }
     }
 }

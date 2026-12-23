@@ -67,7 +67,11 @@ pub struct ForecastQuery {
                    A bill or one-off a person settled for a month (`settlePlanItem`) counts as \
                    nothing in that month: no gross, no gap, no caution. Settled as `paid`, it keeps \
                    what it was paid with off its category's budgets, never so far that settling \
-                   raises the need. `settled` lists it with its amount, so no number silently differs, \
+                   raises the need before covers. A bill that lent its money keeps off as much as \
+                   if it had not, so settling it may raise the need by up to what it lent, which \
+                   its bucket shows as `over`. A budget a cover gave money, in a settled bill's \
+                   category, may need more too, by up to what it was given: this errs towards \
+                   holding more. `settled` lists it with its amount, so no number silently differs, \
                    and it doesn't make the status `provisional` of itself, since a person \
                    decided.\n\n\
                    Planned income that already arrived, matched to a deposit up to 7 days early, \

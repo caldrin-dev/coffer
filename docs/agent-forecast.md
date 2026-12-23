@@ -174,7 +174,10 @@ bill. `spending` is refused (422).
 later. `amount` is the target; the money accrues evenly from `start_on` to
 `due_on` (which must be after it). A goal must be an `outflow`. What a goal
 holds back at a date is what has accrued by then, less what was spent against
-it, never below 0 and never more than the target not yet spent.
+it, never below 0 and never more than the target not yet spent. A cover that draws on a goal
+lowers that by what it drew, shrinking evenly to nothing by `due_on`: `goal` on
+`GET /plan-items` says how much was `drawn` and how much it is still `short`. One made before
+`start_on` no longer lowers it, since a goal started again sets money aside from 0.
 
 ```json
 {
@@ -510,6 +513,10 @@ or `paid_by: null` for one nothing paid, and `before_history`. See [what pays a
 bill](#what-pays-a-bill). A paid item with nothing else to count still has a line, with
 `counted` 0, so you can see that.
 
+`covered` on a line is what [covers](agent-usage.md#covers) add to what the item still needs this
+month, or take off it when negative, already in `counted`. What only absorbs an overspend adds
+nothing. A goal's line has `drawn`, what covers took from it.
+
 `settled` lists what a person [settled](#settling-a-month), and so what is in none of
 the numbers above: an entry per item and month, with `source`, `name`, `item_type`,
 `category`, `month`, `kind`, how many `occurrences` and their whole `amount`. A month
@@ -527,7 +534,8 @@ spending lowers the category's budgets. When no transaction pays the bill that i
 guess, and it can read low: rent of 2,000 charged 2,300 fits no transaction, so 300
 lowers a budget of 500 to a need of 200, where the truth may be 500. `settled_budgets`
 has an entry per such budget, with `source`, `name`, `category`, `month` (always `as_of`'s,
-the only one spending reduces) and `amount`, the budget's `reduced_by` there, which
+the only one spending reduces) and `amount`, what spending took off the budget's need
+there, covers counted (its `reduced_by` when no cover moved it), which
 the budget may need more of, up to that much. It is empty when nothing was lowered that way,
 and a settled bill that a transaction fits leaves it empty. Say it when you report a
 surplus, since reading low overstates what can be invested.
@@ -756,6 +764,8 @@ and the fields shown:
 | `emergency_fund_not_set` (`currency`) | A currency in use has no emergency fund, so nothing is held back in it: everything left counts in the surplus and in free money. | Say so beside the number, and ask the owner what to hold back in that currency, then `PUT /household/emergency-funds/{currency}` (needs `admin`, or the Household page). To explore without setting one, a what-if may carry its own `emergency_funds`; say that they are not the household's. Until one is set, don't suggest investing that currency's money. |
 | `emergency_fund_months_is_zero` (`currency`, `months`) | That currency's emergency fund of some months comes to 0, since no recurring `must_pay` or `essentials` outflow in it falls in those months. | The emergency fund is not protecting anything. Ask for a fixed one, or whether some `flexible` item is essential. |
 | `liability_balance_positive` (`account`, `balance`) | A card or other short-term liability shows money in hand, often a balance entered with the wrong sign. It was added as it stands and inflates the cash. | Ask the owner and record the balance with the right sign (negative is owed). |
+| `cover_falls_short` (`cover`, `from`, `to`, `missing`) | The plan changed after this month's [cover](agent-usage.md#covers) was made: a side is paused or in another currency, the source's tier no longer lends to that bucket, or it plans less than it gave. `missing` of it moves nothing, so that much of the overspend is on free money again, unless the source is a goal still in the plan, which stays drawn on. | Tell the owner. Take the cover back (`DELETE /covers/{cover_id}`), or make another. |
+| `cover_not_needed` (`cover`, `to`, `unused`) | The bucket `to` is no longer over by all this month's cover gave it, since a payment was changed, filed elsewhere or settled. It is a bill or a one-off, which needs its unpaid occurrences and no more, or a budget that repeats less often than monthly, over its period so far, in a month it has no occurrence in. Neither holds the rest, so `unused` isn't needed any more and may count as free money: it does if it was held for the cover's source, and not if that is such a longer budget itself. | Tell the owner before the month ends: until then `DELETE /covers/{cover_id}` gives the source its money back. After it the cover stays, this caution goes, and only a goal's `short` says what it is missing. |
 | `goal_one_off_overlap` (`goal`, `one_off`, `category`) | A goal and a one-off in the same category within a month of its due date may be the same expense, counted twice. A one-off settled for its month raises nothing. | Ask which it is; remove one or set it `active: false`. |
 | `goal_overdue` (`goal`, `due_on`) | A goal's due date has passed with money still to find. | Ask whether it is done (`completed: true`), moved (a new `due_on`), or still owed. |
 | `goal_linked_both_sides` (`goal`) | One goal has spending linked to it on both the household's accounts, counted or not, and an account that isn't the household's, such as a contribution from checking and the tuition it paid from a 529. If so, the same money lowers its need twice and the surplus is too high; the data can't tell, so the number stays. A finished goal raises nothing. | Link the payment or the contribution, never both. Ask which one, and remove the other's link. |
@@ -827,7 +837,8 @@ one pool of spending:
    `as_of` that nothing paid still counts, all of it, shows as `unpaid` on its item and
    raises `bill_not_seen` or, from last month, `bill_unpaid_last_month`. What is
    left of the pool, floored at 0, reduces the budgets' occurrences in the current
-   month in date order (`reduced_by`). A budget counts its whole month, whatever day
+   month (`reduced_by`): budgets repeating monthly or more often first, then the
+   others, each in date order, as the buckets do. A budget counts its whole month, whatever day
    it is anchored on, so for a stored budget `first_on`, `occurrences` and `gross`
    can include days before `as_of`, in `as_of`'s month only; later months count
    only inside the window, and never before the budget's start or after its
@@ -842,7 +853,10 @@ one pool of spending:
    `unpaid`, no caution and no payment of its own, so a transaction goes to the next bill
    or a budget. Settled as `paid` it also keeps what it was paid with off the budgets: all of a
    transaction that fits, or else up to its amount of the pool, never so far that settling
-   raises the need. A budget can then read low with no caution, and only its `reduced_by`
+   raises the need before covers. A bill that lent its money keeps off as much as if it had
+   not, so settling it may raise the need by up to what it lent, which its bucket shows as
+   `over`. A budget a cover gave money, in a settled bill's category, may need more too, by up
+   to what it was given: this errs towards holding more. A budget can then read low with no caution, and only its `reduced_by`
    shows it: rent of 2,000 charged 2,300 doesn't fit, so 300 reduces a budget of 500. Its
    other months are as ever.
 5. A bill or one-off dated `as_of` or within the next 7 days that a payment already
@@ -1042,7 +1056,8 @@ currency, at the household's today:
 ```
 still need = what must pay items still need from today through must_pay_through (today + 30 days)
            + what essentials and flexible items still need this calendar month
-set aside  = what active goals have set aside so far, less what was spent from them
+set aside  = what active goals have set aside so far, less what was spent from them and what
+             covers drew from them that they haven't caught up yet
 before     = cash_available − still need − set aside
 emergency_fund_held = before, between 0 and emergency_fund_target
 free_money = before − emergency_fund_target, never below 0
@@ -1176,6 +1191,17 @@ of today and a past one as of its last day, with the plan in force that month.
   means it is being spent faster than the month goes by.
 - `goals` says what each goal has set aside, `spent` and `remaining`, as `goal` does on
   `GET /plan-items`. Goals are not in `totals`.
+- **A [cover](agent-usage.md#covers)** moves planned money from one bucket to another for a
+  month. `planned`, `left` and `over` already hold it. `covered_in` is what a bucket was given,
+  `covered_out` what it gave, `covered_by_emergency_fund` how much of `over` the emergency fund
+  covers, `uncovered` the rest of `over`, which comes from free money, and `covers` the ids. A
+  goal has `drawn`, all that covers ever took from it, `short`, what it has yet to catch up, and
+  `covers`. A budget that repeats
+  less often than monthly, used as the source in a month it has no occurrence in, holds no
+  money then, so covering from it frees none. A finished month keeps its covers, whatever
+  becomes of their items, and raises no caution about them: a goal that lent for nothing says so
+  only in `short`, until it has caught up. Plan versus
+  actual stays the plan against what happened: covers move nothing there.
 - `emergency_funds` and `free_money` in `totals` are this month's only, and `null` for a past
   month.
 - `left` in `totals` isn't free money's `still_need.total`. It is this month's plan alone, with

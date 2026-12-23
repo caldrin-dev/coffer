@@ -184,6 +184,10 @@ id_type!(
     PlannedItemId
 );
 id_type!(
+    /// Identifies a cover: an overspend of one bucket taken from somewhere other than free money.
+    CoverId
+);
+id_type!(
     /// Identifies a rule that files or assigns transactions.
     RuleId
 );

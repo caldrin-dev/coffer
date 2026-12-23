@@ -20,13 +20,23 @@ use coffer_domain::transactions::{
     CategoryGroupName, CategoryKind, CategoryName, Description, SplitInput, TransactionOrigin,
 };
 use coffer_store::{
-    Attribution, BalanceSnapshot, NewAccount, NewCategory, NewCategoryGroup, NewTransaction,
+    Attribution, BalanceSnapshot, ForecastData, NewAccount, NewCategory, NewCategoryGroup,
+    NewTransaction, Store,
 };
 use jiff::civil::{Date, date};
 
 use super::plan::{World, at};
 
 const AS_OF: Date = date(2026, 11, 15);
+
+/// What a forecast reads on `as_of`, with no other month, by the read the server makes.
+pub(crate) async fn read_forecast(store: &Store, as_of: Date) -> ForecastData {
+    store
+        .forecast_data_with_months(as_of, as_of, |_| None)
+        .await
+        .unwrap()
+        .forecast
+}
 
 /// A transaction flag a sync sets, planted here to pin what a read does with it.
 #[derive(Clone, Copy)]
@@ -238,7 +248,7 @@ impl World {
 
     /// `AS_OF`'s spending newer than balances, as (currency, total, pending).
     async fn newer_spending(&self) -> Vec<(String, i64, i64)> {
-        let data = self.store.forecast_data(AS_OF).await.unwrap();
+        let data = read_forecast(&self.store, AS_OF).await;
         data.newer_spending
             .iter()
             .map(|row| {
@@ -274,7 +284,7 @@ impl World {
 
     /// What `AS_OF`'s forecast reads as spent in the world's category.
     async fn category_spent(&self) -> Vec<i64> {
-        let data = self.store.forecast_data(AS_OF).await.unwrap();
+        let data = read_forecast(&self.store, AS_OF).await;
         data.category_spent
             .iter()
             .map(|row| row.spent_minor)
@@ -282,7 +292,7 @@ impl World {
     }
 
     async fn goal_spent(&self, goal: PlannedItemId) -> i64 {
-        let data = self.store.forecast_data(AS_OF).await.unwrap();
+        let data = read_forecast(&self.store, AS_OF).await;
         data.goal_spent
             .iter()
             .find(|(found, _)| *found == goal)

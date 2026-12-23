@@ -248,7 +248,8 @@ impl<'h> World<'h> {
 
     pub(super) async fn perform(&self, run: &Value) {
         let run = serde_json::from_value(run["id"].clone()).unwrap();
-        let done = self.server.sync.run(run).await.unwrap();
+        // On the heap, as the worker's task is: every caller would hold a whole sync's state.
+        let done = Box::pin(self.server.sync.run(run)).await.unwrap();
         assert_eq!(done.status, SyncRunStatus::Succeeded, "{:?}", done.detail);
     }
 

@@ -14,7 +14,7 @@ use crate::forecast::months::MonthsRecord;
 use crate::forecast::reduction::{
     Occurrence, PoolKey, is_stored_budget, occurrences, pool_key, spend_on_budgets,
 };
-use crate::forecast::{ForecastError, ItemInput};
+use crate::forecast::{ForecastError, ItemInput, LineSource};
 use crate::ids::PlannedItemId;
 use crate::plan::CalendarMonth;
 
@@ -30,16 +30,7 @@ pub(super) fn monthly_shares(
     long: &[LongBudget],
 ) -> BTreeMap<usize, i128> {
     let budgets = monthly_budgets(items, month);
-    let mut last_of: BTreeMap<PoolKey, usize> = BTreeMap::new();
-    // One that skips the month plans nothing in it, so it has what no other budget does.
-    for (index, item) in items.iter().enumerate() {
-        if let Some(key) = pool_key(item).filter(|_| skips_a_month(item, month)) {
-            last_of.insert(key, index);
-        }
-    }
-    let mut by_date: Vec<&Occurrence> = budgets.iter().collect();
-    by_date.sort_by_key(|budget| budget.on);
-    last_of.extend(by_date.into_iter().map(|budget| (budget.key, budget.index)));
+    let mut last_of = last_monthly(items, month, &budgets);
     last_of.retain(|&key, _| long.iter().all(|one| key_of(one) != key));
 
     let mut spent = spend_on_budgets(budgets, &mut pools);
@@ -50,6 +41,45 @@ pub(super) fn monthly_shares(
     spent
 }
 
+/// The last in `month` of each category's `budgets`, those repeating monthly or more often, by
+/// position. One that skips the month plans nothing in it, so it is last only where no other is.
+fn last_monthly(
+    items: &[ItemInput],
+    month: CalendarMonth,
+    budgets: &[Occurrence],
+) -> BTreeMap<PoolKey, usize> {
+    let mut last_of: BTreeMap<PoolKey, usize> = BTreeMap::new();
+    for (index, item) in items.iter().enumerate() {
+        if let Some(key) = pool_key(item).filter(|_| skips_a_month(item, month)) {
+            last_of.insert(key, index);
+        }
+    }
+    let mut by_date: Vec<&Occurrence> = budgets.iter().collect();
+    by_date.sort_by_key(|budget| budget.on);
+    last_of.extend(by_date.into_iter().map(|budget| (budget.key, budget.index)));
+    last_of
+}
+
+/// Which budget of each category has what `month` spends past them all, by position: the last of
+/// `long`, those [`long_budgets`] lists for `month`, or without one the last of the month.
+pub(in crate::forecast) fn carries_excess(
+    items: &[ItemInput],
+    month: CalendarMonth,
+    long: &[LongBudget],
+) -> BTreeMap<PoolKey, usize> {
+    let mut last_of = last_monthly(items, month, &monthly_budgets(items, month));
+    let mut by_date: Vec<&LongBudget> = long.iter().collect();
+    by_date.sort_by_key(|one| one.dated);
+    for one in by_date {
+        let source = LineSource::PlannedItem { id: one.item };
+        let found = items
+            .iter()
+            .position(|item| item.source == source && item.in_force.contains_month(month));
+        last_of.extend(found.map(|index| (key_of(one), index)));
+    }
+    last_of
+}
+
 /// What each budget in `asked`, those [`long_budgets`] lists for `month`, spent over its period
 /// through `month`, never below 0: its share of what its category spent each month past the bills
 /// and the budgets repeating monthly or more often. Each month fills the budgets it had then.
@@ -57,7 +87,7 @@ pub(super) fn monthly_shares(
 /// # Errors
 /// [`ForecastError::IncompleteInput`] when `record` misses a month since the first of the periods
 /// starts; [`ForecastError::OutOfRange`] when a period is past the calendar's end.
-pub(super) fn long_budgets_spent(
+pub(in crate::forecast) fn long_budgets_spent(
     asked: &[LongBudget],
     month: CalendarMonth,
     record: Option<&MonthsRecord>,
@@ -122,10 +152,7 @@ fn monthly_budgets(items: &[ItemInput], month: CalendarMonth) -> Vec<Occurrence>
         .enumerate()
         .filter(|(_, item)| is_stored_budget(item) && !is_long_budget(item))
         .filter_map(|(index, item)| Some((index, item, pool_key(item)?)))
-        .flat_map(|(index, item, key)| {
-            let amount = i128::from(item.amount.minor_units);
-            occurrences(item.occurrences_in(month), index, key, amount)
-        })
+        .flat_map(|(index, item, key)| occurrences(item.occurrences_in(month), index, item, key))
         .collect()
 }
 
