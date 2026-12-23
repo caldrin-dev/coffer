@@ -37,7 +37,7 @@ fn an_account_that_never_had_a_balance_is_named() {
     );
     let point = point_on(&report, NOV_1);
     assert_eq!(point.total, Some(money(100, "USD")));
-    assert!(point.unconverted.is_empty());
+    assert_eq!(point.unconverted, []);
 }
 
 /// A balance after the range is one all the same: its account only started late.
