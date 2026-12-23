@@ -2,11 +2,12 @@
 //! against the item it would leave, giving what changes and its audit record.
 
 use coffer_domain::audit::AuditChanges;
+use coffer_domain::forecast::goal_draws;
 use coffer_domain::ids::{AccountId, CategoryId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
-    CalendarMonth, EffectiveFrom, PlanDirection, PlanError, PlanSchedule, PlanSpending, PlanTier,
-    PlanValues, PlannedItemName, resolved_tier, validate_amount,
+    CalendarMonth, EffectiveFrom, GoalSpending, PlanDirection, PlanError, PlanSchedule,
+    PlanSpending, PlanTier, PlanValues, PlannedItemName, resolved_tier, validate_amount,
 };
 use coffer_domain::transactions::Notes;
 use coffer_store::{PlannedItemChanges, PlannedItemRecord, StoreTx};
@@ -18,7 +19,11 @@ use super::{
 };
 use crate::http::problem::ProblemCode;
 use crate::ledger::LedgerError;
+use crate::ledger::covers::cover_inputs;
 use crate::ledger::transactions::{Patch, notes};
+
+const GOAL_SPENT: &str = "This goal was already spent. Make a new goal for the next round, and \
+     leave this one as it is.";
 
 /// `audited` with what differs between the amounts `from` and `to`.
 fn amount_audited(mut audited: AuditChanges, from: Money, to: Money, prefix: &str) -> AuditChanges {
@@ -153,6 +158,12 @@ impl CheckedPatch {
             ));
         }
 
+        if moves_goal_later(&current.schedule, &schedule)
+            && already_spent(tx, current, amount, today).await?
+        {
+            return Err(LedgerError::Conflict(ProblemCode::Conflict, GOAL_SPENT));
+        }
+
         let (changes, mut audited) = self.own_changes(tx, current, &schedule).await?;
 
         let values = PlanValues {
@@ -284,6 +295,54 @@ impl CheckedPatch {
         }
         Ok((changes, audited))
     }
+}
+
+/// Whether `to` gives a goal a later start or a later due date than `from`.
+fn moves_goal_later(from: &PlanSchedule, to: &PlanSchedule) -> bool {
+    match (from, to) {
+        (
+            PlanSchedule::Goal {
+                start_on: old_start,
+                due_on: old_due,
+                ..
+            },
+            PlanSchedule::Goal {
+                start_on, due_on, ..
+            },
+        ) => start_on > old_start || due_on > old_due,
+        _ => false,
+    }
+}
+
+/// Whether the goal `current`, which a patch leaves with `amount`, was already used (spec §8.9
+/// R8a): what is spent on it reaches its amount, the lower of the old and the new, or it is
+/// completed and anything counts on it, a cover's draw included. Only its own currency counts.
+async fn already_spent(
+    tx: &mut StoreTx,
+    current: &PlannedItemRecord,
+    amount: Money,
+    today: Date,
+) -> Result<bool, LedgerError> {
+    let month = CalendarMonth::of(today).map_err(|_| LedgerError::Internal(NO_MONTH))?;
+    let completed = matches!(
+        current.schedule,
+        PlanSchedule::Goal {
+            completed: true,
+            ..
+        }
+    );
+    let used = tx.goals_used(today).await?;
+    let covers = cover_inputs(&used.covers);
+    Ok([current.amount, amount].into_iter().any(|target| {
+        let linked = used
+            .spent
+            .iter()
+            .filter(|one| one.goal == current.id)
+            .map(|one| one.spent);
+        let spent = GoalSpending::sorted(target.currency, linked).counted_minor;
+        let drawn = !goal_draws(&covers, current.id, target.currency, month).is_empty();
+        spent >= target.minor_units || (completed && (spent > 0 || drawn))
+    }))
 }
 
 /// `audited` with what differs between the values `from` and `to`, each field's name led

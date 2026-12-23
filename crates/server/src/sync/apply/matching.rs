@@ -497,7 +497,8 @@ impl Apply<'_> {
     ) -> Result<bool, SyncError> {
         let row = rows.get(&transaction);
         let kept = row.is_some_and(|row| {
-            row.sources.is_empty() || !row.sources.iter().all(|one| self.is_vanished(&one.id))
+            let gone = |id| self.is_vanished(id) && !self.unsure.contains(id);
+            row.sources.is_empty() || !row.sources.iter().all(|one| gone(&one.id))
         });
         if kept {
             return Ok(true);

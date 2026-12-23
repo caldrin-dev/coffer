@@ -249,3 +249,28 @@ async fn goal_spent_counts_only_expense_splits() {
 
     assert_eq!(world.goal_spent(goal).await, 1);
 }
+
+/// The world's goal starts on 1 January 2026: that day counts as by its start, netted as the
+/// whole is, and the day after doesn't.
+#[tokio::test]
+async fn goal_spent_by_its_start_is_read_beside_the_whole() {
+    let world = world().await;
+    let (goal, later) = (world.goal().await, world.goal().await);
+    world.balance(world.account, AS_OF, 0).await;
+    for (on, minor) in [
+        (date(2025, 12, 31), -500),
+        (date(2025, 12, 31), 100),
+        (date(2026, 1, 1), -20),
+        (date(2026, 1, 2), -3),
+    ] {
+        world.spend_on_goal(world.account, on, goal, minor).await;
+    }
+    world
+        .spend_on_goal(world.account, date(2026, 1, 2), later, -7)
+        .await;
+
+    assert_eq!(world.goal_spent(goal).await, 423);
+    assert_eq!(world.goal_spent_by_start(goal).await, 420);
+    assert_eq!(world.goal_spent(later).await, 7);
+    assert_eq!(world.goal_spent_by_start(later).await, 0, "nothing early");
+}

@@ -15,9 +15,11 @@ use crate::{Store, StoreError, StoreTx};
 macro_rules! columns {
     () => {
         "id, connection_id, provider_account_id, name, institution, currency_raw, kind_hint, \
-         account_id, last_balance_raw, last_balance_on, error, first_seen_at, last_seen_at, \
-         last_applied_at, held_syncs, hold_released, released_records, release_withdrawn, \
-         held_records, old_balance_refused, dismissed_at"
+         account_id, last_balance_raw, last_balance_on, last_balance_at, error, first_seen_at, \
+         last_seen_at, last_applied_at, held_syncs, hold_released, released_records, release_withdrawn, \
+         held_records, old_balance_refused, dismissed_at, heard_to, last_balance_told_at, \
+         (SELECT group_concat(first_day || ' ' || last_day, ',' ORDER BY first_day) \
+          FROM missing_days WHERE provider_account_id = provider_accounts.id) AS missing"
     };
 }
 
@@ -28,7 +30,9 @@ macro_rules! insert_provider_account {
         concat!(
             "INSERT INTO provider_accounts (id, connection_id, provider_account_id, name, \
              institution, currency_raw, kind_hint, last_balance_raw, last_balance_on, \
-             first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             first_seen_at, last_seen_at, last_balance_at, last_balance_told_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, \
+             CASE WHEN ?9 IS NOT NULL THEN ?10 END) \
              ON CONFLICT (connection_id, provider_account_id) DO UPDATE SET ",
             $on_conflict,
             " RETURNING id"
@@ -41,10 +45,19 @@ macro_rules! insert_provider_account {
 pub struct RawBalance {
     /// The day it describes.
     pub on: Date,
+    /// The instant that day was read from, for a provider that reports one.
+    pub at: Option<Timestamp>,
     /// The amount as a decimal text with all its decimals, in coffer's sign:
     /// a liability's amount owed is negative here even when the provider
     /// reports it as positive.
     pub amount_raw: String,
+}
+
+/// Days whose transactions may be missing, both included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingDays {
+    pub from: Date,
+    pub until: Date,
 }
 
 /// A stored provider account.
@@ -89,6 +102,15 @@ pub struct ProviderAccountRecord {
     /// When a member dismissed it, leaving it unbound on purpose; `None` while it is not
     /// dismissed, and always for a bound one.
     pub dismissed_at: Option<Timestamp>,
+    /// When the provider first gave the instant of the last balance it reported, or its day if it
+    /// gives no instant: an answer that repeats it says nothing new, whatever day the instant
+    /// is read as.
+    pub last_balance_told_at: Option<Timestamp>,
+    /// The latest day its bank is known to have spoken of, from the first day of the first
+    /// window that listed it on; `None` for a cursor provider.
+    pub heard_to: Option<Date>,
+    /// The days its provider could no longer give when its bank spoke again, oldest first.
+    pub missing: Vec<MissingDays>,
 }
 
 /// A provider account as a fetch reports it: created the first time it is
@@ -107,17 +129,32 @@ pub struct ProviderAccountUpsert {
     pub seen_at: Timestamp,
 }
 
-pub(crate) fn provider_account_from_row(
-    row: &SqliteRow,
-) -> Result<ProviderAccountRecord, StoreError> {
+fn provider_account_from_row(row: &SqliteRow) -> Result<ProviderAccountRecord, StoreError> {
     let last_balance = match (
         parsed_opt::<Date>(row, "last_balance_on")?,
         text_opt(row, "last_balance_raw")?,
     ) {
-        (Some(on), Some(amount_raw)) => Some(RawBalance { on, amount_raw }),
+        (Some(on), Some(amount_raw)) => Some(RawBalance {
+            on,
+            at: time_opt(row, "last_balance_at")?,
+            amount_raw,
+        }),
         (None, None) => None,
         _ => return Err(corrupt("half a balance")),
     };
+    let missing = text_opt(row, "missing")?
+        .iter()
+        .flat_map(|stretches| stretches.split(','))
+        .map(|stretch| {
+            let (from, until) = stretch
+                .split_once(' ')
+                .ok_or_else(|| corrupt("half a stretch of missing days"))?;
+            Ok(MissingDays {
+                from: from.parse().map_err(StoreError::backend)?,
+                until: until.parse().map_err(StoreError::backend)?,
+            })
+        })
+        .collect::<Result<_, StoreError>>()?;
     Ok(ProviderAccountRecord {
         id: parsed(row, "id")?,
         connection: parsed(row, "connection_id")?,
@@ -142,7 +179,25 @@ pub(crate) fn provider_account_from_row(
             .map_err(|_| corrupt("a negative record count"))?,
         old_balance_refused: int(row, "old_balance_refused")? != 0,
         dismissed_at: time_opt(row, "dismissed_at")?,
+        last_balance_told_at: time_opt(row, "last_balance_told_at")?,
+        heard_to: parsed_opt(row, "heard_to")?,
+        missing,
     })
+}
+
+/// Every provider account, ordered by id.
+pub(crate) async fn read_all<'e>(
+    executor: impl SqliteExecutor<'e>,
+) -> Result<Vec<ProviderAccountRecord>, StoreError> {
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM provider_accounts ORDER BY id"
+    ))
+    .fetch_all(executor)
+    .await
+    .map_err(StoreError::from_sqlx)?;
+    rows.iter().map(provider_account_from_row).collect()
 }
 
 async fn fetch_provider_account<'e>(
@@ -210,6 +265,15 @@ impl StoreTx {
                  WHEN excluded.last_balance_raw IS NOT NULL THEN excluded.last_balance_on \
                  WHEN excluded.currency_raw != currency_raw THEN NULL \
                  ELSE last_balance_on END, \
+             last_balance_at = CASE \
+                 WHEN excluded.last_balance_raw IS NOT NULL THEN excluded.last_balance_at \
+                 WHEN excluded.currency_raw != currency_raw THEN NULL \
+                 ELSE last_balance_at END, \
+             last_balance_told_at = CASE \
+                 WHEN excluded.last_balance_raw IS NULL \
+                     OR coalesce(excluded.last_balance_at = last_balance_at, \
+                         excluded.last_balance_on = last_balance_on) THEN last_balance_told_at \
+                 ELSE excluded.last_balance_told_at END, \
              last_seen_at = excluded.last_seen_at"
         );
         self.write_provider_account(SQL, upsert).await
@@ -236,9 +300,13 @@ impl StoreTx {
         upsert: ProviderAccountUpsert,
     ) -> Result<ProviderAccountRecord, StoreError> {
         let seen = upsert.seen_at.as_millisecond();
-        let (balance_on, balance_raw) = match upsert.balance {
-            Some(balance) => (Some(balance.on.to_string()), Some(balance.amount_raw)),
-            None => (None, None),
+        let (balance_on, balance_at, balance_raw) = match upsert.balance {
+            Some(balance) => (
+                Some(balance.on.to_string()),
+                balance.at.map(Timestamp::as_millisecond),
+                Some(balance.amount_raw),
+            ),
+            None => (None, None, None),
         };
         let (id,): (String,) = sqlx::query_as(sql)
             .bind(ProviderAccountId::new().to_string())
@@ -251,7 +319,7 @@ impl StoreTx {
             .bind(balance_raw)
             .bind(balance_on)
             .bind(seen)
-            .bind(seen)
+            .bind(balance_at)
             .fetch_one(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;
@@ -338,6 +406,55 @@ impl StoreTx {
         .await
         .map_err(StoreError::from_sqlx)?;
         expect_one(result.rows_affected())
+    }
+
+    /// Record that the bank behind the account spoke of the day `to`, and that transactions of
+    /// the days `missing` before it may never come.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the provider account does not exist.
+    pub async fn set_provider_account_heard(
+        &mut self,
+        id: ProviderAccountId,
+        to: Date,
+        missing: Option<MissingDays>,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query("UPDATE provider_accounts SET heard_to = ? WHERE id = ?")
+            .bind(to.to_string())
+            .bind(id.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())?;
+        let Some(MissingDays { from, until }) = missing else {
+            return Ok(());
+        };
+        // One that goes on where the last one ended, on its last day or the day after, makes it
+        // longer, so a bank always as far behind as the provider goes adds no row a day.
+        let longer = sqlx::query(
+            "UPDATE missing_days SET last_day = ?1 \
+             WHERE provider_account_id = ?2 AND last_day IN (?3, date(?3, '-1 day'))",
+        )
+        .bind(until.to_string())
+        .bind(id.to_string())
+        .bind(from.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        if longer.rows_affected() == 0 {
+            sqlx::query(
+                "INSERT INTO missing_days (provider_account_id, first_day, last_day) \
+                 VALUES (?, ?, ?)",
+            )
+            .bind(id.to_string())
+            .bind(from.to_string())
+            .bind(until.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        }
+        Ok(())
     }
 
     /// Record that a sync left the sync cursor in place because this

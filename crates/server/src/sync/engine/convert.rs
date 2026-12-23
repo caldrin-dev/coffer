@@ -9,7 +9,9 @@ use crate::household_time::HouseholdTime;
 use crate::sync::SyncError;
 use crate::sync::apply::NormalizedTransaction;
 use crate::sync::dating::RecordDating;
-use crate::sync::provider::{ProviderAccountData, ProviderTransaction, sanitize_provider_message};
+use crate::sync::provider::{
+    LeftOut, ProviderAccountData, ProviderTransaction, sanitize_provider_message,
+};
 
 const ACCOUNT_ERROR: &str = "the provider reported an error for this account";
 const UNSUPPORTED_CURRENCY: &str =
@@ -25,7 +27,7 @@ pub(super) struct AccountRefusal {
 }
 
 impl AccountRefusal {
-    pub(super) fn passing(text: String) -> Self {
+    fn passing(text: String) -> Self {
         Self {
             text,
             lasting: false,
@@ -48,17 +50,23 @@ pub(super) async fn check_account(
             error
         })));
     }
-    let Ok(currency) = Currency::parse(&data.currency) else {
-        return Ok(Err(AccountRefusal {
-            text: UNSUPPORTED_CURRENCY.to_owned(),
-            // No currency at all may come with the next answer; one coffer
-            // does not support never becomes storable.
-            lasting: !data.currency.is_empty(),
-        }));
-    };
     let account = match record.account {
         Some(id) => Some(tx.get_account(id).await?),
         None => None,
+    };
+    let Ok(currency) = Currency::parse(&data.currency) else {
+        // No currency at all may come with the next answer; one coffer does
+        // not support never becomes storable. Unless records are in the bound
+        // account's own: then the answer is wrong about the account.
+        let contradicted = account.as_ref().is_some_and(|account| {
+            data.unusable
+                .iter()
+                .any(|record| record.currency() == Some(account.currency))
+        });
+        return Ok(Err(AccountRefusal {
+            text: UNSUPPORTED_CURRENCY.to_owned(),
+            lasting: !data.currency.is_empty() && !contradicted,
+        }));
     };
     if account
         .as_ref()
@@ -83,13 +91,17 @@ pub(super) struct Converted {
 /// balance, which is a valuation, a ledger amount is never rounded.
 pub(super) fn convert(
     records: Vec<ProviderTransaction>,
-    mut unusable: Vec<Option<String>>,
+    left_out: Vec<LeftOut>,
     currency: Currency,
     today: Date,
     time: &HouseholdTime,
     chosen: Option<&IanaZone>,
 ) -> Converted {
     let zone = time.applying(chosen);
+    let mut unusable: Vec<Option<String>> = left_out
+        .into_iter()
+        .map(LeftOut::into_provider_id)
+        .collect();
     let mut transactions = Vec::with_capacity(records.len());
     for mut record in records {
         // In the zone as this transaction sees it, which is the one saved with the record.

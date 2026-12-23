@@ -2,7 +2,7 @@
 //! bound (spec §8.4). One that is a later form of a held one takes its place, so that the
 //! binding puts it back in the transaction that one left.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use coffer_domain::ids::{SourceRecordId, TransactionId};
 use coffer_domain::matching::{
@@ -18,6 +18,30 @@ use crate::sync::SyncError;
 struct New {
     source: SourceRecordId,
     record: Record,
+}
+
+/// `holds` by purchase, the latest listing of each last. Those of one amount that left one
+/// transaction are one: a bank that lists a hold under a new id leaves both there.
+fn purchases<'s>(
+    holds: &[&'s SourceRecord],
+    left: &HashMap<SourceRecordId, TransactionId>,
+) -> Vec<Vec<&'s SourceRecord>> {
+    let mut alone = Vec::new();
+    let mut together: BTreeMap<(TransactionId, i64), Vec<&SourceRecord>> = BTreeMap::new();
+    for &hold in holds {
+        match left.get(&hold.id) {
+            Some(&transaction) => together
+                .entry((transaction, hold.fields.amount_minor))
+                .or_default()
+                .push(hold),
+            None => alone.push(vec![hold]),
+        }
+    }
+    for listings in together.values_mut() {
+        listings.sort_by_key(|hold| (hold.first_seen_at, hold.id));
+    }
+    alone.extend(together.into_values());
+    alone
 }
 
 impl Apply<'_> {
@@ -74,9 +98,23 @@ impl Apply<'_> {
             && earlier.provider_account == self.provider_account
             && earlier.id != source
         {
+            self.succeeded.insert(earlier.id);
             self.leave_as(earlier.id, source).await?;
         }
         Ok(())
+    }
+
+    /// Whether another record is known to stand for the purchase of the held `source`: one of
+    /// this fetch, a hold or not, took its place, or a posted one of this connection is in the
+    /// transaction it left, or left it too.
+    pub(super) async fn is_succeeded_while_held(
+        &mut self,
+        source: SourceRecordId,
+    ) -> Result<bool, SyncError> {
+        if self.succeeded.contains(&source) {
+            return Ok(true);
+        }
+        Ok(self.tx.is_posted_where_left(source).await?)
     }
 
     /// `source` left the transaction `earlier` left, unless another record that is still
@@ -112,8 +150,10 @@ impl Apply<'_> {
         // Each hold stands for the transaction it was, which may be gone: those nobody wrote
         // on count too, or a record that fits two would seem to fit one.
         let stands_for = |hold: &SourceRecord| TransactionId::from_uuid(hold.id.as_uuid());
-        let of_currency = holds.iter().filter(|hold| hold.currency == currency);
-        let candidates: Vec<Candidate> = of_currency
+        let purchases = purchases(&holds, &left);
+        let latest = purchases.iter().filter_map(|listings| listings.last());
+        let candidates: Vec<Candidate> = latest
+            .filter(|hold| hold.currency == currency)
             .map(|hold| Candidate {
                 transaction: stands_for(hold),
                 posted_on: hold.fields.posted_on,
@@ -146,10 +186,18 @@ impl Apply<'_> {
             let Placement::Join(found) = placed else {
                 continue;
             };
-            let hold = holds.iter().find(|hold| stands_for(hold) == found);
-            let Some(hold) = hold.filter(|_| record.replaces.is_none()) else {
+            let listings = purchases.iter().find(|listings| {
+                let latest = listings.last();
+                latest.is_some_and(|hold| stands_for(hold) == found)
+            });
+            let Some([earlier @ .., hold]) = listings.map(Vec::as_slice) else {
                 continue;
             };
+            if record.replaces.is_some() {
+                continue;
+            }
+            self.succeeded.extend(earlier.iter().map(|one| one.id));
+            self.succeeded.insert(hold.id);
             if left.contains_key(&hold.id) {
                 self.leave_as(hold.id, one.source).await?;
             } else {

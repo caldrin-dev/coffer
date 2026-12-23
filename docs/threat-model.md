@@ -573,6 +573,16 @@
   holds for every URL, redirects are never followed) and it never receives
   more than the connection's own credentials. Members review imported
   transactions, and removing the connection stops further imports.
+  Whether a bank has spoken rests on its word too, and no error text is read for it. A
+  balance date or a new transaction it invents, dated no later than tomorrow (a later date
+  is ignored, and tomorrow counts as today), lets it drop pending records it leaves out,
+  and hide lost days: the account looks
+  heard from, so days it never sent are not named. An answer over the size or count limits is
+  refused, and the whole window, asked about once a day and after every failure to get one,
+  is the largest: an account that outgrows the limits stops syncing with an error. This is
+  accepted, since a connection that works has already passed one whole answer. The days said
+  to be missing are coffer's own dates, never provider text, and grow by at most one stored
+  row per separate stretch.
 - **A provider chooses the day of a balance it reports.**
   coffer keeps one row per provider account per day, about 135 bytes, so an
   honest provider costs about 50 KB per unbound account per year, kept until the

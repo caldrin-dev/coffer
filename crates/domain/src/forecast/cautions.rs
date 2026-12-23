@@ -85,6 +85,7 @@ pub(super) fn cautions(
         }
     }
     cautions.extend(goals_linked_both_sides(input));
+    cautions.extend(goals_spent_by_start(input));
     for (&(category, currency), gap) in &reduction.not_seen {
         cautions.push(Caution::BillNotSeen {
             category,
@@ -141,6 +142,31 @@ fn goals_linked_both_sides(input: &ForecastInput) -> impl Iterator<Item = Cautio
                 )
         })
         .map(|item| Caution::GoalLinkedBothSides { goal: item.source })
+}
+
+/// A caution for each unfinished goal whose need is lowered by what was spent by its start. From
+/// the items and not their lines, as a goal wholly spent has none.
+fn goals_spent_by_start(input: &ForecastInput) -> impl Iterator<Item = Caution> + '_ {
+    input
+        .items
+        .iter()
+        .filter(|item| {
+            item.goal_spent_by_start_minor > 0
+                && matches!(
+                    item.schedule,
+                    PlanSchedule::Goal {
+                        completed: false,
+                        ..
+                    }
+                )
+        })
+        .map(|item| Caution::GoalSpentByStart {
+            goal: item.source,
+            amount: Money {
+                minor_units: item.goal_spent_by_start_minor,
+                currency: item.amount.currency,
+            },
+        })
 }
 
 /// A caution for each planned income that counts and may have arrived all the same ([`due_soon`]),

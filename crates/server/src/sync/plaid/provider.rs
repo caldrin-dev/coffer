@@ -26,9 +26,9 @@ use super::client::{
 use super::kinds::kind_hint;
 use crate::sync::apply::Coverage;
 use crate::sync::provider::{
-    Capabilities, ConnectInput, FetchMode, FetchRequest, FetchResult, Provider,
-    ProviderAccountData, ProviderError, ProviderFuture, ProviderKind, ProviderTransaction,
-    sanitize_provider_message,
+    Capabilities, ConnectInput, FetchMode, FetchRequest, FetchResult, LeftOut, Provider,
+    ProviderAccountData, ProviderBalance, ProviderError, ProviderFuture, ProviderKind,
+    ProviderTransaction, sanitize_provider_message,
 };
 
 /// How many times one fetch pages from the saved cursor before giving up on
@@ -412,7 +412,9 @@ fn account_data(
 }
 
 /// A readable account and its records. A record in a currency other than its
-/// account's cannot be stored as an amount of the account: it is unusable.
+/// account's cannot be stored as an amount of the account: it is left out, with
+/// its currency, by which the engine tells whether the answer is wrong about the
+/// account.
 fn readable_account(
     account: PlaidAccount,
     bucket: Bucket,
@@ -426,24 +428,28 @@ fn readable_account(
         } else {
             current
         };
-        (today, signed)
+        ProviderBalance::of_day(today, signed)
     });
     let currency = account
         .iso_currency_code
         .or(account.unofficial_currency_code)
         .unwrap_or_default();
-    let mut unusable = bucket.unusable;
+    let mut unusable: Vec<LeftOut> = bucket.unusable.into_iter().map(LeftOut::Unusable).collect();
     let mut transactions = Vec::new();
     for record in bucket.transactions {
         let record_currency = record
             .iso_currency_code
-            .as_deref()
-            .or(record.unofficial_currency_code.as_deref());
-        // With no currency of its own the engine refuses the account whole.
-        if !currency.is_empty() && record_currency.is_some_and(|code| code != currency) {
-            unusable.push(Some(record.transaction_id));
-        } else {
-            transactions.push(transaction(record));
+            .as_ref()
+            .or(record.unofficial_currency_code.as_ref());
+        match record_currency {
+            // With no currency of its own the engine refuses the account whole.
+            Some(code) if !currency.is_empty() && *code != currency => {
+                unusable.push(LeftOut::OtherCurrency {
+                    currency: code.clone(),
+                    provider_id: record.transaction_id,
+                });
+            }
+            _ => transactions.push(transaction(record)),
         }
     }
     ProviderAccountData {
@@ -481,7 +487,7 @@ fn failed_account(
         removed: bucket.removed,
         coverage: Coverage::Delta,
         error: Some(error.to_owned()),
-        unusable: bucket.unusable,
+        unusable: bucket.unusable.into_iter().map(LeftOut::Unusable).collect(),
     }
 }
 
@@ -618,7 +624,7 @@ mod tests {
         PlaidAccount, PlaidAccounts, PlaidError, PlaidTransaction, RemovedTransaction, SyncPage,
         UnreadableAccount, UnusableRecord,
     };
-    use crate::sync::provider::ProviderError;
+    use crate::sync::provider::{LeftOut, ProviderBalance, ProviderError};
 
     fn api(status: u16, error_type: &str, error_code: &str) -> PlaidError {
         PlaidError::Api {
@@ -805,7 +811,7 @@ mod tests {
     }
 
     /// Liabilities turn negative; other balances keep their sign; a record
-    /// in another currency is unusable, and one that names none belongs to
+    /// in another currency is left out as one, and one that names none belongs to
     /// its account's.
     #[test]
     fn readable_accounts_are_mapped() {
@@ -834,7 +840,7 @@ mod tests {
         let (accounts, errors) = account_data(answer, buckets, date(2027, 1, 15));
         assert_eq!(errors, Vec::<String>::new());
         let balance = |index: usize| {
-            let (on, amount) = accounts[index].balance.as_ref().unwrap();
+            let ProviderBalance { on, amount, .. } = accounts[index].balance.as_ref().unwrap();
             assert_eq!(*on, date(2027, 1, 15));
             amount.as_str().to_owned()
         };
@@ -847,7 +853,13 @@ mod tests {
             .map(|record| record.provider_id.as_str())
             .collect();
         assert_eq!(ids, ["same", "unnamed"]);
-        assert_eq!(accounts[2].unusable, [Some("foreign".to_owned())]);
+        assert_eq!(
+            accounts[2].unusable,
+            [LeftOut::OtherCurrency {
+                provider_id: "foreign".to_owned(),
+                currency: "EUR".to_owned(),
+            }]
+        );
     }
 
     /// An unreadable account keeps its name; one without an id is reported

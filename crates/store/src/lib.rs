@@ -69,8 +69,8 @@ pub use connections::{
 pub use covers::CoverRecord;
 pub use error::StoreError;
 pub use forecast::{
-    BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, GoalsUsed, LooseEndsRow,
-    MonthsToRead, NewerSpendingRow, SpentTransactionRow,
+    BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, GoalSpent, GoalsUsed,
+    LooseEndsRow, MonthsToRead, NewerSpendingRow, SpentTransactionRow,
 };
 pub use future::FutureData;
 pub use household::HouseholdSettingsRecord;
@@ -84,7 +84,9 @@ pub use net_worth::{NetWorthData, NetWorthState, RebuildBatch, RunsThrough};
 pub use passkeys::{NewPasskey, PasskeyRecord};
 pub use plan_report::PlanReportData;
 pub use planned_items::{NewPlannedItem, PlannedItemChanges, PlannedItemRecord};
-pub use provider_accounts::{ProviderAccountRecord, ProviderAccountUpsert, RawBalance};
+pub use provider_accounts::{
+    MissingDays, ProviderAccountRecord, ProviderAccountUpsert, RawBalance,
+};
 pub use rules::{RuleFields, RuleRecord};
 pub use sessions::{NewSession, SessionRecord};
 pub use settlements::SettlementRecord;

@@ -2,7 +2,7 @@
 
 use coffer_domain::audit::{AuditChanges, AuditEntry};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId};
-use coffer_domain::money::{Currency, DecimalAmount};
+use coffer_domain::money::Currency;
 use coffer_store::{
     ConnectionRecord, ConnectionStatus, ConnectionStatusChange, ProviderAccountRecord,
     ProviderAccountUpsert, RawBalance, StoreError, StoreTx, SyncRunRecord,
@@ -10,9 +10,10 @@ use coffer_store::{
 use std::collections::HashMap;
 
 use jiff::Timestamp;
-use jiff::civil::Date;
 
-use super::convert::{Converted, check_account, convert};
+use super::convert::{AccountRefusal, Converted, check_account, convert};
+use super::coverage::{Answer, start_history};
+use super::fetch::Asked;
 use super::results::{AccountOutcome, Totals, joined_errors, outcome};
 use super::{ReportedBalance, SyncService, record_balance, same_credentials, still_current};
 use crate::sync::SyncError;
@@ -20,7 +21,7 @@ use crate::sync::apply::{
     AccountBatch, ApplyReport, Coverage, apply_account_batch, sync_actor, valid_provider_id,
 };
 use crate::sync::provider::{
-    FetchMode, FetchResult, ProviderAccountData, sanitize_provider_message,
+    FetchResult, LeftOut, ProviderAccountData, ProviderBalance, sanitize_provider_message,
 };
 
 const BALANCE_UNREPRESENTABLE: &str =
@@ -34,44 +35,68 @@ const RELEASE_OUTGROWN_REASON: &str =
 const RECORDS_GIVEN_UP: &str =
     "records of this account that could not be stored were given up, as a member asked";
 
-/// What an account's fetched data means for the cursor.
-#[derive(Clone, Copy)]
-pub(super) struct Records {
-    /// Whether records of it could still be stored by a later fetch, and the
-    /// cursor must not pass them. Never for a provider without a cursor.
-    pub(super) holds: bool,
+/// What an account's fetched data means for the cursor; nothing for a
+/// provider without one.
+#[derive(Default)]
+struct Records {
+    /// Whether some could be stored by a later fetch if the account is refused
+    /// by this one.
+    storable: bool,
+    /// The currencies of those left out for theirs.
+    other_currencies: Vec<Currency>,
     /// How many records the cursor passes if it moves on without applying
     /// them.
-    pub(super) count: u32,
+    count: u32,
 }
 
 impl Records {
     fn of(data: &ProviderAccountData, cursor: bool) -> Self {
         if !cursor {
-            return Self {
-                holds: false,
-                count: 0,
-            };
+            return Self::default();
         }
-        let stored = data.transactions.len() + data.removed.len();
+        let storable = data.transactions.len() + data.removed.len();
         Self {
-            holds: stored > 0,
-            count: u32::try_from(stored + data.unusable.len()).unwrap_or(u32::MAX),
+            storable: storable > 0,
+            other_currencies: data.unusable.iter().filter_map(LeftOut::currency).collect(),
+            count: u32::try_from(storable + data.unusable.len()).unwrap_or(u32::MAX),
         }
+    }
+
+    /// Whether they may hold the cursor, before the account is known.
+    fn may_hold(&self) -> bool {
+        self.storable || !self.other_currencies.is_empty()
+    }
+
+    /// Whether they hold the cursor while the data of `account` is refused for
+    /// now: a later fetch could store one, a record in the currency of the
+    /// account it is bound to included.
+    async fn hold(
+        &self,
+        tx: &mut StoreTx,
+        account: &ProviderAccountRecord,
+    ) -> Result<bool, StoreError> {
+        if self.storable || self.other_currencies.is_empty() {
+            return Ok(self.storable);
+        }
+        let Some(bound) = account.account else {
+            return Ok(false);
+        };
+        let currency = tx.get_account(bound).await?.currency;
+        Ok(self.other_currencies.contains(&currency))
     }
 }
 
 /// The outcome of an account that was not applied. A cursor is held by it
-/// when `fixable` records of it wait for a later fetch; counted, so that a
+/// when records of it wait for a later fetch (`hold`); counted, so that a
 /// hold lasting for good shows. Otherwise nothing waits for it: any hold or
 /// release it had ends, and the cursor passes its records.
 async fn settle_failure(
     tx: &mut StoreTx,
     account: &ProviderAccountRecord,
-    records: Records,
-    fixable: bool,
+    records: &Records,
+    hold: bool,
 ) -> Result<AccountOutcome, StoreError> {
-    if !(records.holds && fixable) {
+    if !hold {
         tx.clear_cursor_hold(account.id).await?;
         return Ok(AccountOutcome::Failed {
             refetch: false,
@@ -109,6 +134,37 @@ async fn withdraw_release(
     )
     .await?;
     Ok(())
+}
+
+/// Records why the data of `account` was refused, and what that means for the
+/// cursor and for a member's `release` of its records.
+async fn refuse(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    account: &ProviderAccountRecord,
+    refusal: AccountRefusal,
+    (records, release): (&Records, bool),
+) -> Result<AccountOutcome, StoreError> {
+    let known = account.error.as_deref() == Some(refusal.text.as_str());
+    let hold = !refusal.lasting && records.hold(tx, account).await?;
+    tx.set_provider_account_error(account.id, Some(refusal.text))
+        .await?;
+    if release && known && hold {
+        // What the member released is still what is wrong, and none of its
+        // records can be stored.
+        return Ok(AccountOutcome::Released {
+            account: account.id,
+            report: ApplyReport::default(),
+            failing: records.count,
+        });
+    }
+    // Any other refusal is not what the member agreed to give the records up
+    // for, however long it lasts. Read from this transaction, so a release
+    // made during the run counts.
+    if account.hold_released && !known && hold {
+        withdraw_release(tx, now, account, RELEASE_WITHDRAWN_REASON).await?;
+    }
+    settle_failure(tx, account, records, hold).await
 }
 
 /// Gives up, for good, the records of the released accounts `passed`, in the
@@ -153,14 +209,14 @@ async fn record_pass(
 /// provider account. A balance is a valuation: rounded to fit, and if it still
 /// cannot be stored the account's records apply without it.
 fn readable_balance(
-    balance: Option<(Date, DecimalAmount)>,
+    balance: Option<ProviderBalance>,
     currency: Currency,
 ) -> (Option<ReportedBalance>, Option<String>) {
     match balance {
-        Some((on, amount)) => match amount.to_minor_units_rounded(currency) {
+        Some(balance) => match balance.amount.to_minor_units_rounded(currency) {
             Ok(balance_minor) => (
                 Some(ReportedBalance {
-                    on,
+                    on: balance.on,
                     balance_minor,
                     currency,
                 }),
@@ -178,16 +234,17 @@ impl SyncService {
         run: &SyncRunRecord,
         connection: &ConnectionRecord,
         result: FetchResult,
-        mode: FetchMode,
+        asked: Asked,
         started_at: Timestamp,
     ) -> Result<SyncRunRecord, SyncError> {
         let mut totals = Totals::default();
-        let cursor = matches!(mode, FetchMode::Cursor);
         let present: Vec<String> = result
             .accounts
             .iter()
             .map(|data| data.provider_account_id.clone())
             .collect();
+        // The accounts a member released, by their provider's id, each with how many records
+        // the member agreed to give up.
         let released: HashMap<String, (ProviderAccountId, u32)> = self
             .store
             .list_provider_accounts(Some(connection.id))
@@ -202,7 +259,7 @@ impl SyncService {
         for data in result.accounts {
             let release = released.get(&data.provider_account_id).copied();
             let outcome = self
-                .apply_account(connection.id, data, (cursor, release))
+                .apply_account(connection.id, data, release, asked)
                 .await;
             totals.add(&outcome);
             if totals.connection_removed {
@@ -242,7 +299,7 @@ impl SyncService {
             && same_credentials(&stored, connection)
             && (current || !reported_errors)
             && !totals.refetch
-            && matches!(mode, FetchMode::Cursor)
+            && asked == Asked::Changes
         {
             result.cursor
         } else {
@@ -270,6 +327,9 @@ impl SyncService {
                 },
             )
             .await?;
+            if asked == Asked::Whole {
+                tx.set_whole_window(connection.id, now).await?;
+            }
         }
         if let Some(cursor) = new_cursor {
             tx.set_provider_state(connection.id, Some(cursor)).await?;
@@ -294,14 +354,15 @@ impl SyncService {
         &self,
         connection: ConnectionId,
         data: ProviderAccountData,
-        (cursor, released): (bool, Option<(ProviderAccountId, u32)>),
+        released: Option<(ProviderAccountId, u32)>,
+        asked: Asked,
     ) -> AccountOutcome {
-        let records = Records::of(&data, cursor);
+        let records = Records::of(&data, asked == Asked::Changes);
         // A member asked for the cursor to move past its failing records:
         // applied one by one, so only the ones that fail are given up.
         // Only for a delta, whose records stand alone.
         let mut release =
-            released.is_some() && records.holds && matches!(data.coverage, Coverage::Delta);
+            released.is_some() && records.may_hold() && matches!(data.coverage, Coverage::Delta);
         if !valid_provider_id(&data.provider_account_id) {
             // Nothing can be recorded on an account without a usable id, and
             // no later fetch could store its records: the run counts it among
@@ -342,14 +403,18 @@ impl SyncService {
             balance: None,
             seen_at: now,
         };
+        let coverage = data.coverage;
         match self
-            .try_apply_account(upsert.clone(), data, (records, release))
+            .try_apply_account(upsert.clone(), data, (&records, release), asked)
             .await
         {
             Ok(outcome) => outcome,
             Err(err) => {
                 tracing::warn!(connection = %connection, error = ?err, "provider account not applied");
-                match self.record_account_failure(upsert, records).await {
+                match self
+                    .record_account_failure(upsert, &records, coverage)
+                    .await
+                {
                     Ok(outcome) => outcome,
                     Err(err) => {
                         tracing::error!(
@@ -358,7 +423,7 @@ impl SyncService {
                             "could not record a provider account's failure"
                         );
                         AccountOutcome::Failed {
-                            refetch: records.holds,
+                            refetch: records.may_hold(),
                             passed: 0,
                         }
                     }
@@ -388,14 +453,16 @@ impl SyncService {
         &self,
         mut upsert: ProviderAccountUpsert,
         data: ProviderAccountData,
-        (records, release): (Records, bool),
+        (records, release): (&Records, bool),
+        asked: Asked,
     ) -> Result<AccountOutcome, SyncError> {
         let now = upsert.seen_at;
         let connection = upsert.connection;
         // The exact text, whatever becomes of the value.
-        upsert.balance = data.balance.as_ref().map(|(on, amount)| RawBalance {
-            on: *on,
-            amount_raw: amount.as_str().to_owned(),
+        upsert.balance = data.balance.as_ref().map(|balance| RawBalance {
+            on: balance.on,
+            at: balance.at,
+            amount_raw: balance.amount.as_str().to_owned(),
         });
         let mut tx = self.store.begin().await?;
         // Checked in the transaction that writes, so a removal that commits
@@ -405,36 +472,17 @@ impl SyncService {
         }
         // A report with an error or no currency says nothing about what the
         // account is, and the account is refused below.
-        let record = if data.error.is_some() || data.currency.is_empty() {
+        let mut record = if data.error.is_some() || data.currency.is_empty() {
             tx.upsert_failed_provider_account(upsert).await?
         } else {
             tx.upsert_provider_account(upsert).await?
         };
+        start_history(&mut tx, &mut record, data.coverage).await?;
 
-        let checked = check_account(&mut tx, &record, &data).await?;
-        let (account, currency) = match checked {
+        let (account, currency) = match check_account(&mut tx, &record, &data).await? {
             Ok(checked) => checked,
             Err(refusal) => {
-                let known = record.error.as_deref() == Some(refusal.text.as_str());
-                tx.set_provider_account_error(record.id, Some(refusal.text))
-                    .await?;
-                if release && known && !refusal.lasting {
-                    // What the member released is still what is wrong, and
-                    // none of its records can be stored.
-                    tx.commit().await?;
-                    return Ok(AccountOutcome::Released {
-                        account: record.id,
-                        report: ApplyReport::default(),
-                        failing: records.count,
-                    });
-                }
-                // Any other refusal is not what the member agreed to give
-                // the records up for, however long it lasts. Read from this
-                // transaction, so a release made during the run counts.
-                if record.hold_released && !known && records.holds && !refusal.lasting {
-                    withdraw_release(&mut tx, now, &record, RELEASE_WITHDRAWN_REASON).await?;
-                }
-                let outcome = settle_failure(&mut tx, &record, records, !refusal.lasting).await?;
+                let outcome = refuse(&mut tx, now, &record, refusal, (records, release)).await?;
                 tx.commit().await?;
                 return Ok(outcome);
             }
@@ -442,7 +490,8 @@ impl SyncService {
         // Everything this transaction writes is dated in the zone it sees. A balance's day
         // comes from the fetch, but `record_balance` never dates one after this today.
         let chosen = tx.household_zone().await?;
-        let today = self.time.today_in(&self.time.applying(chosen.as_ref()));
+        let zone = self.time.applying(chosen.as_ref());
+        let today = self.time.today_in(&zone);
         let Converted {
             transactions,
             unusable,
@@ -454,6 +503,7 @@ impl SyncService {
             &self.time,
             chosen.as_ref(),
         );
+        let balance_on = data.balance.as_ref().map(|balance| balance.day_in(&zone));
         let (balance, note) = readable_balance(data.balance, currency);
         if record.error != note {
             tx.set_provider_account_error(record.id, note).await?;
@@ -471,6 +521,20 @@ impl SyncService {
             };
             return self.apply_one_by_one(job).await;
         }
+        let (coverage, missing) = if let Coverage::Window { start } = data.coverage {
+            let answer = Answer {
+                asked,
+                start,
+                balance_on,
+                transactions: &transactions,
+                now,
+                today,
+                zone: &zone,
+            };
+            answer.hear(&mut tx, &record).await?
+        } else {
+            (data.coverage, None)
+        };
         let provider_account = record.id;
         let bound = account.as_ref().map(|account| account.id);
         let report = apply_account_batch(
@@ -482,7 +546,7 @@ impl SyncService {
                 account,
                 transactions,
                 removed: data.removed,
-                coverage: data.coverage,
+                coverage,
                 unusable,
             },
         )
@@ -494,7 +558,10 @@ impl SyncService {
             .await?;
         tx.commit().await?;
         tracing::debug!(provider_account = %provider_account, "provider account applied");
-        Ok(AccountOutcome::Applied(report))
+        Ok(match missing {
+            Some(missing) => AccountOutcome::AppliedPastGap(report, missing),
+            None => AccountOutcome::Applied(report),
+        })
     }
 
     /// Records on a provider account that its data could not be stored,
@@ -502,16 +569,19 @@ impl SyncService {
     async fn record_account_failure(
         &self,
         upsert: ProviderAccountUpsert,
-        records: Records,
-    ) -> Result<AccountOutcome, StoreError> {
+        records: &Records,
+        coverage: Coverage,
+    ) -> Result<AccountOutcome, SyncError> {
         let mut tx = self.store.begin().await?;
         if tx.get_connection(upsert.connection).await?.status == ConnectionStatus::Removed {
             return Ok(AccountOutcome::ConnectionRemoved);
         }
-        let record = tx.upsert_failed_provider_account(upsert).await?;
+        let mut record = tx.upsert_failed_provider_account(upsert).await?;
+        start_history(&mut tx, &mut record, coverage).await?;
         tx.set_provider_account_error(record.id, Some(ACCOUNT_NOT_STORED.to_owned()))
             .await?;
-        let outcome = settle_failure(&mut tx, &record, records, true).await?;
+        let hold = records.hold(&mut tx, &record).await?;
+        let outcome = settle_failure(&mut tx, &record, records, hold).await?;
         tx.commit().await?;
         Ok(outcome)
     }

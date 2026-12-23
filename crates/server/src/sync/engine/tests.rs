@@ -4,7 +4,7 @@ use jiff::tz::TimeZone;
 use coffer_domain::sync::SyncRunStatus;
 
 use super::CONNECTION_REMOVED;
-use super::fetch::{days_before, window_start};
+use super::fetch::{Asked, days_before, window};
 use super::results::{AccountOutcome, Totals, joined_errors, outcome};
 use crate::sync::apply::ApplyReport;
 
@@ -282,8 +282,8 @@ fn simplefin_first_window_is_within_the_bridge_limit_in_every_time_zone() {
                 .timestamp()
                 .checked_sub(jiff::Span::new().seconds(1))
                 .unwrap();
-            let today = now.to_zoned_datetime(timezone.clone()).date();
-            let start = window_start(&[], None, today, &timezone, max_days, 14)
+            let start = window(None, &[], now, &timezone, (max_days, 14))
+                .0
                 .to_zoned_datetime(timezone.clone())
                 .unwrap()
                 .timestamp();
@@ -301,107 +301,46 @@ fn simplefin_first_window_is_within_the_bridge_limit_in_every_time_zone() {
 /// refuses, nor only today, which skips records posted late.
 #[test]
 fn a_time_in_the_future_gives_the_maximum_window() {
-    let utc = TimeZone::UTC;
-    let today = date(2026, 10, 31);
-    let earliest = date(2026, 8, 2);
-    let ahead: jiff::Timestamp = "2027-03-01T00:00:00Z".parse().unwrap();
-    assert_eq!(
-        window_start(&[], Some(ahead), today, &utc, 90, 14),
-        earliest
-    );
-    assert_eq!(
-        window_start(&[(ahead, Some(ahead))], None, today, &utc, 90, 14),
-        earliest
-    );
-    let tomorrow: jiff::Timestamp = "2026-11-01T12:00:00Z".parse().unwrap();
-    assert_eq!(
-        window_start(&[], Some(tomorrow), today, &utc, 90, 14),
-        earliest
-    );
+    let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+    let now = at("2026-10-31T12:00:00Z");
+    for ahead in ["2027-03-01T00:00:00Z", "2026-10-31T12:00:01Z"].map(at) {
+        assert_eq!(
+            window(Some(ahead), &[], now, &TimeZone::UTC, (90, 14)),
+            (date(2026, 8, 2), Asked::Whole)
+        );
+    }
 }
 
+/// The whole window when none succeeded in the last 20 hours or an account was first seen
+/// since, else the overlap before the last one.
 #[test]
 fn window_rules() {
     let utc = TimeZone::UTC;
-    let today = date(2026, 10, 31);
-    assert_eq!(
-        window_start(&[], None, today, &utc, 90, 14),
-        date(2026, 8, 2)
-    );
-    let yesterday: jiff::Timestamp = "2026-10-30T23:00:00Z".parse().unwrap();
-    assert_eq!(
-        window_start(&[], Some(yesterday), today, &utc, 90, 14),
-        date(2026, 10, 16)
-    );
-    // The day of the last success is the household's day.
+    let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+    let now = at("2026-10-31T12:00:00Z");
+    let asked = |whole, seen: &[_], zone| window(whole, seen, now, zone, (90, 14));
+    let whole = (date(2026, 8, 2), Asked::Whole);
+    assert_eq!(asked(None, &[], &utc), whole);
+    let evening = at("2026-10-30T16:00:01Z");
+    let recent = (date(2026, 10, 16), Asked::Recent);
+    assert_eq!(asked(Some(evening), &[], &utc), recent);
+    let just_due = at("2026-10-30T16:00:00Z");
+    assert_eq!(asked(Some(just_due), &[], &utc), whole);
+    // The day of the last whole window is the household's day.
     let auckland = TimeZone::get("Pacific/Auckland").unwrap();
     assert_eq!(
-        window_start(&[], Some(yesterday), today, &auckland, 90, 14),
-        date(2026, 10, 17)
+        asked(Some(evening), &[], &auckland),
+        (date(2026, 10, 17), Asked::Recent)
     );
-    let long_ago: jiff::Timestamp = "2025-01-01T00:00:00Z".parse().unwrap();
-    assert_eq!(
-        window_start(&[], Some(long_ago), today, &utc, 90, 14),
-        date(2026, 8, 2),
-        "clamped after a long gap"
-    );
-    // With accounts seen within the window, the one applied longest ago
-    // decides, and one never applied gets the maximum window.
-    let week_ago: jiff::Timestamp = "2026-10-24T12:00:00Z".parse().unwrap();
-    assert_eq!(
-        window_start(
-            &[(yesterday, Some(yesterday)), (yesterday, Some(week_ago))],
-            Some(yesterday),
-            today,
-            &utc,
-            90,
-            14
-        ),
-        date(2026, 10, 10)
-    );
-    assert_eq!(
-        window_start(
-            &[(yesterday, Some(yesterday)), (yesterday, None)],
-            Some(yesterday),
-            today,
-            &utc,
-            90,
-            14
-        ),
-        date(2026, 8, 2)
-    );
-    assert_eq!(
-        window_start(
-            &[(yesterday, Some(long_ago))],
-            Some(yesterday),
-            today,
-            &utc,
-            90,
-            14
-        ),
-        date(2026, 8, 2),
-        "clamped for an account applied long ago"
-    );
-    // An account left out of recent answers still counts, so its missing
-    // days are fetched when it returns; one not seen within the window
-    // (a closed bank account) does not hold every fetch at the maximum.
-    let month_ago: jiff::Timestamp = "2026-10-01T12:00:00Z".parse().unwrap();
-    assert_eq!(
-        window_start(
-            &[(yesterday, Some(yesterday)), (month_ago, Some(month_ago))],
-            Some(yesterday),
-            today,
-            &utc,
-            90,
-            14
-        ),
-        date(2026, 9, 17)
-    );
-    assert_eq!(
-        window_start(&[(long_ago, None)], Some(yesterday), today, &utc, 90, 14),
-        date(2026, 10, 16),
-        "an account not seen within the window is left out"
-    );
+    let long_ago = at("2025-01-01T00:00:00Z");
+    assert_eq!(asked(Some(long_ago), &[], &utc), whole);
+    // Accounts that whole window held don't ask for another; one first seen since does.
+    assert_eq!(asked(Some(evening), &[long_ago, evening], &utc), recent);
+    let since = at("2026-10-31T06:00:00Z");
+    assert_eq!(asked(Some(evening), &[long_ago, since], &utc), whole);
+    let ahead = at("2027-03-01T00:00:00Z");
+    assert_eq!(asked(Some(evening), &[ahead], &utc), recent);
+    let today = date(2026, 10, 31);
     assert_eq!(days_before(today, -3), today);
     assert_eq!(days_before(today, i64::MAX), jiff::civil::Date::MIN);
 }

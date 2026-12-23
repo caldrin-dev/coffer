@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 use coffer_domain::accounts::AccountKind;
 use coffer_domain::money::DecimalAmount;
 use coffer_server::sync::apply::Coverage;
-use coffer_server::sync::provider::{FetchResult, ProviderAccountData, ProviderTransaction};
+use coffer_server::sync::provider::{
+    FetchResult, ProviderAccountData, ProviderBalance, ProviderTransaction,
+};
 use jiff::ToSpan as _;
 use jiff::civil::{Date, date};
 
@@ -92,7 +94,7 @@ fn account_data(
         institution: Some("Example Community Bank".into()),
         currency: account.currency().into(),
         kind_hint: None::<AccountKind>,
-        balance: Some((day, balance)),
+        balance: Some(ProviderBalance::of_day(day, balance)),
         transactions,
         removed: Vec::new(),
         coverage: Coverage::Delta,

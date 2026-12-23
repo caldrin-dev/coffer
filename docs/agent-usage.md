@@ -705,7 +705,9 @@ short:
   transactions wait for a review. Reading it changes nothing. See
   [Needs a look](agent-forecast.md#needs-a-look).
 - A goal in `GET /api/v1/plan-items` carries its progress in `goal`: what it `accrued`,
-  should have `set_aside`, `spent` and has `remaining`. It is `null` on anything else, and on
+  should have `set_aside`, `spent` and has `remaining`, with `spent_by_start`, up to how much of
+  `spent` is dated on or before its start, never more than its amount (see `goal_spent_by_start` in
+  [the cautions](agent-forecast.md)). It is `null` on anything else, and on
   every goal for a token without `all` at `transactions`, since the spending may be on an
   account it can't read.
 - `GET /api/v1/reports/plan-vs-actual` compares the plan with what happened per
@@ -850,6 +852,16 @@ account's transactions still come in, and the provider account's `old_balance_no
 says so until a newer balance arrives, from a sync or set with `PUT`. It isn't an
 `error`, and it raises nothing in the forecast, where `balance_stale` is the only
 sign of an old balance. A balance you set with `PUT` may be dated any day up to today.
+
+A provider account's `missing_transactions` is a list of `{"from", "until"}`, usually empty:
+days, both included, for which its bank sent nothing and which are now further back than the
+provider goes. If the account was used then, transactions may be missing for good. This
+happens after a long broken bank link or a long time without a sync, and an idle account can
+be named too when its bank gave no new balance date. A bank that gives a new one every day, of
+today or tomorrow, is never named. The sync that finds a stretch is `partial` and its
+`detail` says so. Tell the member: only the bank's statement still shows those days, and a linked account takes no
+transaction entered by hand. An account's history begins at the first day of the
+window of the first answer that lists it: older days were never promised and are not listed.
 
 - `GET /api/v1/connections` returns `{"items": [...]}`, the connections the
   token may see: each one's

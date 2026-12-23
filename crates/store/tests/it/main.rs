@@ -18,6 +18,7 @@ mod plan;
 mod plan_tiers;
 mod plan_version_triggers;
 mod plan_versions;
+mod provider_coverage;
 mod provider_dismissal;
 mod review_count;
 mod rules;

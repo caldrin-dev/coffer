@@ -114,7 +114,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   household forecast `settings`, `emergency_funds` (one currency's target set or removed by an
   admin, audited, and read only with the forecast's access), `thresholds` (each currency's, listed
   for those in use and changed by an admin, both with the forecast's access), the `forecast` and
-  its what-if,
+  its what-if (`forecast/items.rs` turns stored items, with what goals spent, into its input),
   the `spending` report (the forecast's access),
   `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
   input and access, `buckets` (a month's, from that input and access and, for budgets that repeat
@@ -145,7 +145,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   Plaid says an account is); connections, sync requests and their rate limits,
   and provider account binding (`connections/binding.rs`) and its undoing (`connections/unbinding.rs`,
   whose `Plan` alone decides what leaves the account, for the preview and the unbind both; an API
-  call, no MCP tool); the engine that performs sync runs; the
+  call, no MCP tool); the engine that performs sync runs
+  (`engine/coverage.rs` says up to which day an account's bank was heard from, which days are
+  lost and which pending records an answer may remove); the
   provider-agnostic apply step (`apply.rs`; `apply/record.rs` checks and sanitizes an incoming
   record; `apply/holding.rs` keeps the records of an unbound provider account, a later form of a
   held one in its place; `apply/rejoining.rs` puts held records back at a bind;

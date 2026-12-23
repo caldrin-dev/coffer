@@ -24,6 +24,11 @@ pub struct GoalProgress {
     pub set_aside: Money,
     /// The spending linked to it in its target's currency, never below 0.
     pub spent: Money,
+    /// Up to this much of `spent`, and never more than the goal's amount, is dated on or before
+    /// the day the goal starts (a refund since can make part of it later spending's). It may be
+    /// the goal's own, paid early, or an earlier round's: the forecast's `goal_spent_by_start`
+    /// caution says it. 0 once the goal is completed.
+    pub spent_by_start: Money,
     /// What is linked to it in another currency than its target's, one amount per currency: it is
     /// not in `spent` and changes no other number.
     pub other_currencies: Vec<Money>,
@@ -48,15 +53,14 @@ impl GoalProgress {
             return None;
         };
         let month = CalendarMonth::of(today).ok()?;
-        let linked = used
-            .spent
-            .iter()
-            .filter(|(goal, _)| *goal == item.id)
-            .map(|(_, spent)| *spent);
+        let linked = used.spent.iter().filter(|one| one.goal == item.id);
+        let spending =
+            GoalSpending::sorted(item.amount.currency, linked.clone().map(|one| one.spent));
+        let by_start = spending.spent_by_start(item.amount, linked.map(|one| one.by_start));
         let GoalSpending {
             counted_minor: spent_minor,
             other_currencies,
-        } = GoalSpending::sorted(item.amount.currency, linked);
+        } = spending;
         let covers = cover_inputs(&used.covers);
         let draws = goal_draws(&covers, item.id, item.amount.currency, month);
         let target = item.amount.minor_units;
@@ -79,6 +83,7 @@ impl GoalProgress {
             accrued: money(goal_accrued(target, start_on, due_on, today)),
             set_aside: money(has),
             spent: money(spent_minor.max(0)),
+            spent_by_start: money(if completed { 0 } else { by_start }),
             other_currencies,
             drawn: money(taken),
             short: money(set_aside(&[]) - has),
