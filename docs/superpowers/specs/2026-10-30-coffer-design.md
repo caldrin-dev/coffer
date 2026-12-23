@@ -637,7 +637,7 @@ it was sealed with. Losing the server key
 means reconnecting every provider. A connection's credentials can be replaced
 (reconnect) without losing its bindings.
 
-### 8.4 Matching v1
+### 8.4 Matching v2
 
 The description key is the uppercase ASCII letters of the description, every
 other character being a separator, reduced to the first two tokens of three or
@@ -645,16 +645,51 @@ more letters. The fingerprint is `fp1:<amount minor units>:<description key>`.
 
 A candidate is a canonical transaction of the same Account that is imported
 (manual transactions are never candidates), dated within 4 days, and has no
-live source from the same connection. It must have the same amount; or, when
-all its live sources are pending records that vanished from the current fetch,
-an amount within 20 % and the same non-empty description key (a pending charge
-posting with a tip). One candidate attaches. Several candidates are narrowed to
-those with an equal description key and amount; if still ambiguous the record
-becomes a new transaction flagged as a possible duplicate.
+live source from the record's connection. A source is live unless it vanished
+from the current fetch. Besides the key of the description it shows, a candidate
+has that of its vanished source of the record's connection; either may match. An
+*own hold* is a candidate that is still pending, whose sources are all pending,
+one of them a vanished source of the record's connection. A pending candidate
+without any source left (it stayed for what a person did to it) is an *orphan*.
 
-Removal of vanished sources happens after matching. A pending record still
-present beside its posted form produces a flagged possible duplicate, never a
-silent second transaction. When an imported amount changes and the transaction
+A fetch's records for one account are placed together, and their order never
+changes the result: a record id reported twice counts as it was last reported. A
+transaction takes at most one new record of a fetch, apart from one and the record
+it replaces, and a record joins at most one transaction.
+
+- **M1 Known records** (same connection and provider id) update their source.
+- **M2 Named replacements.** A record naming the one it replaces joins that one's
+  transaction, whatever its day and amount, before anything is guessed. If that
+  transaction has another live source of the connection than the one named, or
+  another record of the fetch took it, the record goes on to M3. When the one named is
+  new in the same fetch, it joins the transaction the naming record goes to.
+- **M3 Same amount, same non-empty key.** Records and candidates of one amount and
+  key pair one for one: as many pairs as the 4 days allow, then the fewest days
+  apart in total, then the earliest. What is left over goes on, unflagged.
+- **M4 A hold that posted with another amount.** A posted record matches an own hold
+  with the same non-empty key and an amount within 20 % of the hold's.
+- **M5 Same amount, another description.** A record matches a candidate of its
+  amount, since providers word one purchase differently. Not an own hold or an orphan
+  when both keys are non-empty and differ: a hold at one shop isn't a purchase at
+  another.
+- A record and a candidate pair when each is the other's only match under M4 and M5
+  together. Otherwise the record becomes new, flagged with all it matches.
+- **M6 The rest** is new, and offered to the rules. A record beside its other form
+  (pending beside posted, same amount, or same key within 20 % of the pending amount)
+  is flagged, whichever connection reports the other form.
+
+A new record is also flagged with a hold it was kept from, if that hold stays: one
+at another shop (M5), an orphan it could be the tipped form of, or one it could
+only be another hold of (same key, within 20 %). A transaction that takes another
+amount from a record (M1, M2) is flagged with another provider's of that amount
+within 4 days, unless one connection posted both.
+
+Known limits. Two purchases of one amount and key, one reported only by each
+provider, within 4 days, join; when a provider later reports its missing one, it
+becomes a transaction of its own. Two tipped bills at one place whose holds fit both
+are flagged for a person.
+
+Removal of vanished sources happens after matching. When an imported amount changes and the transaction
 has one split, that split follows the amount (a `system:sync` change); with
 several splits they stay and the transaction is flagged.
 

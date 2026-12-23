@@ -45,6 +45,21 @@ Then vanished sources are removed, as in v1.
 
 **The order of the records in a fetch never changes the result.**
 
+Changed while building, each for a case the rules above got wrong (spec §8.4 has the result):
+
+- **M2:** the live source that stops a record is one *other than* the record it names, which may
+  still be reported beside it. A record naming one that is new in the same fetch brings it along.
+- **M3 to M5** also read the key of the connection's own vanished record, since the transaction may
+  show another provider's words.
+- **M4 and M5** are weighed together: a bill that fits its hold and, exactly, another provider's
+  transaction would otherwise double silently.
+- **M5** also keeps another shop's purchase from a pending transaction with no source left. A bill
+  that could be its tipped form is flagged with it.
+- **M4** pairs posted records only, as written; v1 also let another hold join. That hold is flagged
+  with the one it may replace, if that one stays.
+- A hold that takes a new amount under its own id, or as named, is flagged with another provider's
+  transaction of that amount.
+
 ## Work
 
 1. **Domain** (`crates/domain/src/matching.rs`, split if it nears 800 lines): a pure function placing

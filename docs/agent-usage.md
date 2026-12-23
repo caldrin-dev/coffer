@@ -295,7 +295,10 @@ amount_raw, first_seen_at}]`). A sync matches each record to one
 transaction: the same record updates it; a posted record replacing a
 pending one (even with a tip of up to 20 %) joins the pending one's
 transaction, which keeps its id and everything members set; and two
-identical purchases stay two transactions. A sync never changes `payee`
+identical purchases stay two transactions, each joined by one record of
+every provider that reports it. When a record could be more than one
+transaction, or the pending form of a posted one, it becomes a transaction of its own,
+flagged. A sync never changes `payee`
 once set by hand, `notes`, `review`, `assignee` or `splits`, with one
 exception: when the amount changes and there is a single split, the split
 follows (attributed to `system:sync`). Flags ask for a look:
