@@ -168,11 +168,10 @@ fn allowed(
     bill: &Bill,
     row: &SpentTransaction,
 ) -> bool {
-    if this_month.paid_with(row) {
-        return false;
-    }
     match (this_month.holds(bill.on), this_month.holds(row.posted_on)) {
-        (true, _) => !this_month.paid_early(items, bill),
+        (true, true) => true,
+        _ if this_month.paid_with(row) => false,
+        (true, false) => !this_month.paid_early(items, bill),
         (false, true) => this_month.took(row),
         (false, false) => true,
     }

@@ -103,6 +103,33 @@ fn a_missed_bill_shows_while_the_next_month_runs() {
     }
 }
 
+/// Rent of the 3rd: October's was paid late, on the 29th, and November's on 5 November. The 29th is
+/// nearer 3 November, so until November's own payment posts October's can't be told from missed.
+/// From that day it is paid, and stays so in December.
+#[test]
+fn a_late_payment_is_its_months_once_the_next_bill_is_paid() {
+    let home = CategoryId::new();
+    let rent = bill(home, "Rent", 1_000, monthly_from(date(2026, 10, 3)));
+    let world = planned(
+        vec![rent],
+        vec![
+            paid_on(home, usd(1_000), date(2026, 10, 29)),
+            paid_on(home, usd(1_000), date(2026, 11, 5)),
+        ],
+    );
+
+    for today in november().chain([FIRST_OF_DECEMBER]) {
+        let october = world.buckets(today, numbered(10));
+        let expected = if today < date(2026, 11, 5) {
+            [1_000, 0, 1_000, 0]
+        } else {
+            [1_000, 1_000, 0, 0]
+        };
+        assert_eq!(figures(&october, "Rent"), expected, "on {today}");
+        assert_eq!(not_seen(&october), expected[1] == 0, "on {today}");
+    }
+}
+
 /// Rent of 2 November paid on 28 October, and 300 back on 20 November for something else: October's
 /// budget has its groceries and never the rent.
 #[test]

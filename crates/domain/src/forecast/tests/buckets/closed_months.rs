@@ -19,6 +19,7 @@ use crate::forecast::{
 use crate::ids::{CategoryId, TransactionId};
 use crate::plan::{CalendarMonth, IntervalUnit, PlanSchedule, SettlementKind};
 
+mod boundary;
 mod worked;
 
 /// The day the households below are read on, unless a property says another.
@@ -114,7 +115,70 @@ fn rows(category: CategoryId) -> impl Strategy<Value = Vec<SpentTransaction>> {
     })
 }
 
+/// A household as [`scattered`] or [`steady`] has it.
 fn world() -> impl Strategy<Value = World> {
+    prop_oneof![2 => scattered(), 1 => steady()]
+}
+
+/// A bill every one or two weeks, ten days or month, and its payments, each as many days from its
+/// date as the others but for the missed ones: often half way to the next.
+fn steadily_paid(
+    category: CategoryId,
+) -> impl Strategy<Value = (ItemInput, Vec<SpentTransaction>)> {
+    let schedule = prop_oneof![
+        3 => Just((2, IntervalUnit::Weeks)),
+        1 => Just((1, IntervalUnit::Weeks)),
+        1 => Just((10, IntervalUnit::Days)),
+        1 => Just((1, IntervalUnit::Months)),
+    ];
+    let days_late = prop_oneof![2 => Just(7), 2 => -7..=14];
+    let amount = prop_oneof![3 => Just(100), 1 => Just(105)];
+    let missed = collection::vec(0..8, 60);
+    (schedule, 0..45, days_late, amount, missed, settlements()).prop_map(
+        move |((count, unit), from, days_late, amount, missed, settled)| {
+            let bill = ItemInput {
+                category: Some(category),
+                settled,
+                ..stored("Bill", usd(amount), every(count, unit, day(from)))
+            };
+            let occurrences = bill.occurrences(FIRST_DAY, date(2027, 1, 15));
+            let rows = occurrences
+                .into_iter()
+                .zip(missed)
+                .filter(|&(_, missed)| missed != 0)
+                .map(|(on, _)| on.checked_add(days_late.days()).unwrap())
+                .filter(|&on| on <= NOW)
+                .map(|on| paid_on(category, usd(amount), on))
+                .collect();
+            (bill, rows)
+        },
+    )
+}
+
+/// Bills paid at a steady pace, and a few other transactions.
+fn steady() -> impl Strategy<Value = World> {
+    Just(()).prop_flat_map(|()| {
+        let category = CategoryId::new();
+        (
+            collection::vec(steadily_paid(category), 1..4),
+            budgets(category),
+            rows(category),
+            0_usize..6,
+        )
+            .prop_map(|(bills, budgets, mut others, kept)| {
+                let (mut items, paid): (Vec<_>, Vec<_>) = bills.into_iter().unzip();
+                items.extend(budgets);
+                others.truncate(kept);
+                World {
+                    accounts: household().accounts,
+                    items,
+                    rows: paid.into_iter().flatten().chain(others).collect(),
+                }
+            })
+    })
+}
+
+fn scattered() -> impl Strategy<Value = World> {
     Just(()).prop_flat_map(|()| {
         let category = CategoryId::new();
         (
@@ -389,10 +453,8 @@ proptest! {
             .filter_map(|one| Some((one.on, one.paid_by?)))
             .collect();
         let record = world.record(today, last, current);
-        let by_record: Vec<_> = payments(&record)
-            .into_iter()
-            .filter(|&(_, on, _, _)| on < current.first_day())
-            .collect();
+        // Last month's bills, and this month's where last month's payment was early for one.
+        let by_record = payments(&record);
 
         let twice = by_record
             .iter()
@@ -409,7 +471,7 @@ proptest! {
             prop_assert!(
                 posted_on < current.first_day()
                     || by_forecast.iter().any(|(_, paid)| paid.transaction == transaction),
-                "a payment of this month paid last month's bill and is on this month's budgets"
+                "a payment of this month paid a bill and is on this month's budgets"
             );
         }
 
