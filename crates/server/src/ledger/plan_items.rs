@@ -457,7 +457,7 @@ impl Ledger {
         )
         .await?;
         // Nothing can be linked to an item that didn't exist.
-        let goal = GoalProgress::of(&record, 0, today);
+        let goal = GoalProgress::of(&record, 0, &[], today);
         let view = PlannedItemView::new(&record, Vec::new(), goal);
         complete_created(&mut tx, slot, &view).await?;
         tx.commit().await?;
@@ -503,7 +503,7 @@ impl Ledger {
         // Whoever may change the plan reads every account, so the progress is theirs to see.
         let spent_minor = spent_on(id, &tx.goal_spent(today).await?);
         if audited.is_empty() {
-            let goal = GoalProgress::of(&current, spent_minor, today);
+            let goal = GoalProgress::of(&current, spent_minor, &[], today);
             return Ok(PlannedItemView::new(&current, views_of(&settlements), goal));
         }
         // A settlement was made on what the item then owed and when, so a change to either
@@ -537,7 +537,7 @@ impl Ledger {
         )
         .await?;
         tx.commit().await?;
-        let goal = GoalProgress::of(&record, spent_minor, today);
+        let goal = GoalProgress::of(&record, spent_minor, &[], today);
         Ok(PlannedItemView::new(&record, views_of(&settlements), goal))
     }
 
@@ -633,7 +633,7 @@ impl Ledger {
         let goal = self
             .goal_spent_seen_by(actor, &access, today)
             .await?
-            .and_then(|spent| GoalProgress::of(&record, spent_on(id, &spent), today));
+            .and_then(|spent| GoalProgress::of(&record, spent_on(id, &spent), &[], today));
         Ok(PlannedItemView::new(&record, views_of(&settlements), goal))
     }
 
@@ -671,9 +671,9 @@ impl Ledger {
             .filter(|record| plan_item_visible(&access, record.account_hint))
             .map(|record| {
                 let settled = settlements.remove(&record.id).unwrap_or_default();
-                let goal = goal_spent
-                    .as_ref()
-                    .and_then(|spent| GoalProgress::of(record, spent_on(record.id, spent), today));
+                let goal = goal_spent.as_ref().and_then(|spent| {
+                    GoalProgress::of(record, spent_on(record.id, spent), &[], today)
+                });
                 PlannedItemView::new(record, settled, goal)
             })
             .collect())

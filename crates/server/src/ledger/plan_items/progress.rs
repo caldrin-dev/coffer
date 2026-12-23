@@ -1,7 +1,10 @@
 //! A goal's progress, as a month's buckets and free money count it.
 
+use coffer_domain::forecast::{CoverInput, goal_draws};
 use coffer_domain::money::Money;
-use coffer_domain::plan::{PlanSchedule, goal_accrued, goal_need, goal_remaining};
+use coffer_domain::plan::{
+    CalendarMonth, GoalDraw, PlanSchedule, goal_accrued, goal_remaining, goal_set_aside,
+};
 use coffer_store::PlannedItemRecord;
 use jiff::civil::Date;
 use serde::Serialize;
@@ -13,19 +16,29 @@ pub struct GoalProgress {
     /// The share of the target its schedule says should have been put aside by today, whatever
     /// was spent.
     pub accrued: Money,
-    /// What should be set aside today: `accrued` less `spent`, never below 0. 0 once the goal is
-    /// completed.
+    /// What should be set aside today: `accrued` less `spent` and `short`, never below 0. 0 once
+    /// the goal is completed.
     pub set_aside: Money,
     /// The spending linked to it, never below 0.
     pub spent: Money,
-    /// The target less `spent`, never below 0.
+    /// What covers took from it for overspent buckets, up to this month.
+    pub drawn: Money,
+    /// How much less it has set aside than without those covers: 0 once it is completed.
+    pub short: Money,
+    /// The target less `spent`, never below 0. What was drawn bought nothing of it, so it is
+    /// still in here.
     pub remaining: Money,
 }
 
 impl GoalProgress {
-    /// The progress on `today` of `item`, of which `spent_minor` was spent; `None` unless it is a
-    /// goal.
-    pub(super) fn of(item: &PlannedItemRecord, spent_minor: i64, today: Date) -> Option<Self> {
+    /// The progress on `today` of `item`, of which `spent_minor` was spent and which `covers`
+    /// drew on; `None` unless it is a goal.
+    pub(super) fn of(
+        item: &PlannedItemRecord,
+        spent_minor: i64,
+        covers: &[CoverInput],
+        today: Date,
+    ) -> Option<Self> {
         let PlanSchedule::Goal {
             start_on,
             due_on,
@@ -34,20 +47,30 @@ impl GoalProgress {
         else {
             return None;
         };
+        let month = CalendarMonth::of(today).ok()?;
+        let draws = goal_draws(covers, item.id, item.amount.currency, month);
         let target = item.amount.minor_units;
-        let set_aside = if completed {
-            0
-        } else {
-            goal_need(target, spent_minor, start_on, due_on, today)
+        let set_aside = |draws: &[GoalDraw]| {
+            if completed {
+                0
+            } else {
+                goal_set_aside(target, spent_minor, draws, start_on, due_on, today)
+            }
         };
+        let has = set_aside(&draws);
+        let drawn = draws
+            .iter()
+            .fold(0_i64, |sum, draw| sum.saturating_add(draw.amount_minor));
         let money = |minor_units| Money {
             minor_units,
             currency: item.amount.currency,
         };
         Some(Self {
             accrued: money(goal_accrued(target, start_on, due_on, today)),
-            set_aside: money(set_aside),
+            set_aside: money(has),
             spent: money(spent_minor.max(0)),
+            drawn: money(drawn),
+            short: money(set_aside(&[]) - has),
             remaining: money(goal_remaining(target, spent_minor)),
         })
     }
