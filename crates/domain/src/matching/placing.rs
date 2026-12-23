@@ -400,8 +400,8 @@ impl<'a> Fetch<'a> {
             for (apart, place) in
                 form.candidates
                     .nearest(bought, looked_for, MOST_CANDIDATES, |place| {
-                        let own = self.candidates[place].own_form != Reported::Nothing;
-                        !self.told_apart(record, place) && !(took_hold && own)
+                        let elsewhere = self.candidates[place].own_form == Reported::Nothing;
+                        !self.told_apart(record, place) && (elsewhere || !took_hold)
                     })
             {
                 let transaction = self.candidates[place].transaction;
