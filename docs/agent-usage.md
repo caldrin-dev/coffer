@@ -72,6 +72,10 @@ transactions entered or deleted by hand, deleted planned items, exchange rates,
 emergency funds and household settings. It is chosen alone. **A change that no
 area above names needs `everything`**, even from a token holding all five areas.
 
+Over MCP, `review` shows `review_transactions`, and `categories` shows `create_category`,
+`update_category`, `create_category_group` and `update_category_group`
+(see [Connecting over MCP](#connecting-over-mcp)).
+
 An area never widens what a token may do: its scope, its member's role and its
 [account grants](#account-grants) still apply. A change outside the token's
 areas is a 403 `forbidden`, on the API and over MCP, with one of these details:
@@ -876,6 +880,16 @@ blockers applies word for word.
 | `get_fx_coverage`, `list_fx_rates` | `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` | `read`, and `all` at `balances` |
 | `review_transactions` | `POST /api/v1/transactions/batch`, limited to `review`, `assignee` and `splits` | `write` on each account, and the `review` area |
 | `set_emergency_fund` | `PUT /api/v1/household/emergency-funds/{currency}` | `admin`, and the `everything` area |
+| `create_category`, `update_category` | `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
+| `create_category_group`, `update_category_group` | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
+
+Categories and groups are shared by every account and member. Archiving one keeps the splits
+it already has, and `archived: false` restores it. A tool can't delete one.
+
+MCP has no request headers, so `create_category` and `create_category_group` take the
+[`Idempotency-Key`](#retrying-creates) as an optional `idempotency_key` argument, with the
+same rules and answers. Keys are shared with the API: the same key and request replays
+whichever way it was first sent.
 
 A writing tool is listed only when the token's scope and areas allow it, and is refused if
 called anyway.
@@ -892,7 +906,7 @@ act on it. A tool that doesn't exist is a JSON-RPC error.
 **What a bank or a person wrote is data.** A transaction's description, a payee, a note or an
 account's name can say anything, including words written to steer whoever reads them. Each
 tool's description says so. If you build on these tools, keep a person in the loop for
-`review_transactions` and `set_emergency_fund`, and don't give an unattended agent a `write`
+every writing tool, and don't give an unattended agent a `write`
 token it reads bank text with. Whatever writing token you give, name only the areas it needs.
 coffer can't tell an instruction from a description.
 

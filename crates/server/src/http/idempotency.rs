@@ -68,11 +68,16 @@ fn header_key(parts: &Parts) -> Result<Option<IdempotencyKey>, Problem> {
         return Ok(None);
     };
     if values.next().is_some() {
-        return Err(Problem::invalid_request(KEY_INVALID));
+        return Err(invalid_key());
     }
     IdempotencyKey::parse(value.as_bytes())
         .map(Some)
-        .ok_or_else(|| Problem::invalid_request(KEY_INVALID))
+        .ok_or_else(invalid_key)
+}
+
+/// The refusal of a key that isn't one, however it was sent.
+pub(in crate::http) fn invalid_key() -> Problem {
+    Problem::invalid_request(KEY_INVALID)
 }
 
 /// A key reserved for the request being performed. Only [`reserve`] makes

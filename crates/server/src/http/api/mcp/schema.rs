@@ -13,6 +13,8 @@ use crate::http::api::openapi;
 
 const COMPONENT_PREFIX: &str = "#/components/schemas/";
 const DEFS_PREFIX: &str = "#/$defs/";
+/// The argument of a create tool that stands for the API's `Idempotency-Key` header.
+pub(super) const IDEMPOTENCY_KEY: &str = "idempotency_key";
 
 /// A schema the document doesn't hold: a bug in the tool table, which a test catches.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -46,14 +48,15 @@ impl Operation {
         self.body["description"].as_str().unwrap_or_default()
     }
 
-    /// The tool's arguments: every path and query parameter as a property, or, for an
-    /// operation taking a body, the body's own schema. `omit` names parameters the tool
-    /// fills in itself.
+    /// Whether the operation creates something, answering `201`.
+    pub(super) fn creates(&self) -> bool {
+        !self.body["responses"]["201"].is_null()
+    }
+
+    /// The tool's arguments: every path and query parameter as a property, beside the
+    /// body's own for an operation taking one. `omit` names parameters the tool fills in
+    /// itself.
     pub(super) fn input(&self, omit: Option<&str>) -> Result<JsonObject, MissingFromDocument> {
-        let body = &self.body["requestBody"]["content"]["application/json"]["schema"];
-        if !body.is_null() {
-            return standalone(body.clone());
-        }
         let mut properties = Map::new();
         let mut required = Vec::new();
         for parameter in self.body["parameters"].as_array().into_iter().flatten() {
@@ -74,17 +77,60 @@ impl Operation {
                 required.push(name);
             }
         }
-        standalone(json!({
-            "type": "object",
-            "properties": properties,
-            "required": required,
-            "additionalProperties": false,
-        }))
+        let body = &self.body["requestBody"]["content"]["application/json"]["schema"];
+        if body.is_null() {
+            return standalone(json!({
+                "type": "object",
+                "properties": properties,
+                "required": required,
+                "additionalProperties": false,
+            }));
+        }
+        if properties.is_empty() {
+            return standalone(body.clone());
+        }
+        let mut input = match component_named(body) {
+            Some(name) => DOCUMENT["components"]["schemas"]
+                .get(name)
+                .ok_or_else(|| MissingFromDocument(format!("schema {name}")))?
+                .clone(),
+            None => body.clone(),
+        };
+        for (name, schema) in properties {
+            input["properties"][name] = schema;
+        }
+        let mut all_required: Vec<Value> = required.into_iter().map(Value::from).collect();
+        all_required.extend(input["required"].as_array().into_iter().flatten().cloned());
+        input["required"] = Value::Array(all_required);
+        standalone(input)
     }
 
-    /// The schema of what the tool answers, the operation's `200`.
+    /// [`Self::input`] of a create, with the [`IDEMPOTENCY_KEY`] a tool takes where the
+    /// API takes a header.
+    pub(super) fn input_with_key(&self) -> Result<JsonObject, MissingFromDocument> {
+        let mut input = self.input(None)?;
+        let key = json!({
+            "type": ["string", "null"],
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[!-~]+$",
+            "description": "The `Idempotency-Key` of this create: 1 to 128 visible ASCII \
+                            characters. Give each new thing its own key and repeat it when \
+                            retrying: a retry within 24 hours gets the first answer and \
+                            creates nothing more.",
+        });
+        input
+            .get_mut("properties")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| MissingFromDocument(format!("arguments of {}", self.id)))?
+            .insert(IDEMPOTENCY_KEY.to_owned(), key);
+        Ok(input)
+    }
+
+    /// The schema of what the tool answers, the operation's `200` or `201`.
     pub(super) fn output(&self) -> Result<JsonObject, MissingFromDocument> {
-        let schema = &self.body["responses"]["200"]["content"]["application/json"]["schema"];
+        let status = if self.creates() { "201" } else { "200" };
+        let schema = &self.body["responses"][status]["content"]["application/json"]["schema"];
         if schema.is_null() {
             return Err(MissingFromDocument(format!("answer of {}", self.id)));
         }

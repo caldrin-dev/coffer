@@ -361,13 +361,87 @@ async fn undoing_an_unknown_rule_names_the_area_only_to_a_token_with_every_accou
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 }
 
+/// The tools an admin token holding `areas` is shown that don't say they are read-only.
+async fn writing_tools(world: &World, areas: TokenAreas) -> Vec<Value> {
+    let token = world.token_with(areas).await;
+    let listed = crate::mcp::rpc(&world.server, &token, "tools/list", json!({})).await;
+    listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| tool["annotations"]["readOnlyHint"] != true)
+        .cloned()
+        .collect()
+}
+
+/// A tool's description holds its operation's, word for word, which ties it to that
+/// operation's row without a second table to keep.
+#[tokio::test]
+async fn a_writing_tool_is_listed_by_what_its_operation_needs() {
+    let world = world().await;
+    let writes = writes(&world).await;
+    let document = serde_json::to_value(document()).unwrap();
+    let operations: Vec<(&str, &str)> = document["paths"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|item| item.as_object().unwrap().values())
+        .filter_map(|operation| {
+            Some((
+                operation["operationId"].as_str()?,
+                operation["description"].as_str()?,
+            ))
+        })
+        .collect();
+    let tools = writing_tools(&world, TokenAreas::Everything).await;
+    assert!(!tools.is_empty());
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let description = tool["description"].as_str().unwrap();
+        let rows: Vec<_> = writes
+            .iter()
+            .filter(|row| {
+                operations
+                    .iter()
+                    .any(|(id, text)| *id == row.operation && description.contains(text))
+            })
+            .collect();
+        assert_eq!(rows.len(), 1, "{name} stands for one write");
+        let (enough, not_enough) = match rows[0].needs {
+            Needs::Area(area) => (TokenAreas::only([area]), all_but(Some(area))),
+            Needs::Everything => (TokenAreas::Everything, all_but(None)),
+            Needs::PersistsNothing => panic!("{name} writes nothing: mark it read-only"),
+        };
+        let lists = |tools: Vec<Value>| tools.iter().any(|tool| tool["name"] == name);
+        assert!(lists(writing_tools(&world, enough).await), "{name} hidden");
+        assert!(
+            !lists(writing_tools(&world, not_enough).await),
+            "{name} listed"
+        );
+    }
+}
+
 /// A tool the list leaves out can still be named by a client that knows it.
 #[tokio::test]
 async fn a_tool_called_without_its_area_is_refused_like_its_operation() {
     let world = world().await;
     let account = world.account("One").await;
     let transaction = world.transaction(account, 1, "x").await;
+    let category = world.expense_category().await;
+    let no_categories = || all_but(Some(WriteArea::Categories));
     let calls = [
+        (
+            no_categories(),
+            "create_category_group",
+            json!({"name": "Fun"}),
+            refusal(Some(WriteArea::Categories)),
+        ),
+        (
+            no_categories(),
+            "update_category",
+            json!({"category_id": category, "archived": true}),
+            refusal(Some(WriteArea::Categories)),
+        ),
         (
             all_but(Some(WriteArea::Review)),
             "review_transactions",

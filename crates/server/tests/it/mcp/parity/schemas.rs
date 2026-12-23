@@ -122,8 +122,16 @@ async fn a_read_token_is_shown_no_tool_that_writes_and_each_tool_says_which_it_i
         .filter(|tool| tool["annotations"]["readOnlyHint"] != true)
         .map(|tool| tool["name"].as_str().unwrap().to_owned())
         .collect();
-    let both = ["review_transactions", "set_emergency_fund"].map(str::to_owned);
-    assert_eq!(writing, BTreeSet::from(both));
+    let all = [
+        "create_category",
+        "create_category_group",
+        "review_transactions",
+        "set_emergency_fund",
+        "update_category",
+        "update_category_group",
+    ]
+    .map(str::to_owned);
+    assert_eq!(writing, BTreeSet::from(all));
     assert_eq!(
         names(&read),
         names(&admin).difference(&writing).cloned().collect()
@@ -139,7 +147,9 @@ async fn a_read_token_is_shown_no_tool_that_writes_and_each_tool_says_which_it_i
     }
     for name in &writing {
         let tool = admin.iter().find(|tool| tool["name"] == *name).unwrap();
-        assert_eq!(tool["annotations"]["destructiveHint"], true, "{name}");
+        // A create only adds.
+        let replaces = !name.starts_with("create_");
+        assert_eq!(tool["annotations"]["destructiveHint"], replaces, "{name}");
     }
 }
 

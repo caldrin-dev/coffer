@@ -3,11 +3,14 @@
 //! handler with the arguments read into the handler's own types, so a tool holds no rule
 //! of its own and answers what the API answers.
 //!
-//! The rows are in [`read`], which changes nothing, and [`write`](self::write), which does.
+//! The rows are in [`read`], which changes nothing, and by what they change in
+//! [`write`](self::write) and [`categories`]. [`create`] holds what create tools share.
 //!
 //! Nothing here manages tokens, members or secrets, moves money or deletes anything. A
 //! tool that changes data is marked `Needs::Area` or `Needs::Household`, and the handler decides.
 
+mod categories;
+mod create;
 mod read;
 mod write;
 
@@ -97,7 +100,9 @@ fn reply<T: Serialize>(answer: Result<Json<T>, Problem>) -> Result<Value, Proble
 
 /// Every row, in the order the tools are listed.
 fn rows() -> impl Iterator<Item = &'static Row> {
-    [read::ROWS, write::ROWS].into_iter().flatten()
+    [read::ROWS, write::ROWS, categories::ROWS]
+        .into_iter()
+        .flatten()
 }
 
 /// Every tool's definition, built once: they hold nothing that changes while serving.
@@ -114,11 +119,13 @@ fn tool_of(row: &Row) -> Result<Tool, MissingFromDocument> {
         row.lead,
         operation.description()
     );
+    // A create only adds, and repeated without its key adds again.
+    let creates = operation.creates();
     let annotations = ToolAnnotations::new()
         .read_only(row.needs == Needs::Read)
         // Replacing a value a person set isn't additive, which is what `false` promises.
-        .destructive(row.needs != Needs::Read)
-        .idempotent(true)
+        .destructive(row.needs != Needs::Read && !creates)
+        .idempotent(!creates)
         .open_world(false);
     Ok(Tool::new(row.name, description, (row.input)(&operation)?)
         .with_title(row.title)

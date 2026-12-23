@@ -291,7 +291,10 @@
   - *Tools are few, and narrow.* No tool manages tokens, members or secrets, or merges, deletes
     or moves anything. `review_transactions` takes only `review`, `assignee` and `splits`, not
     a payee or notes, which an injected instruction could use to plant text for the next reader.
-    The other writing tool, `set_emergency_fund`, needs `admin` and `everything`.
+    `set_emergency_fund` needs `admin` and `everything`. The four category tools create, rename,
+    move and archive categories and groups, which every account shares, and need the
+    `categories` area; archiving keeps existing splits and can be undone. A create's
+    `idempotency_key` argument is the header's key, kept by the same handler.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and
@@ -425,9 +428,10 @@
   from a description. What it does: every tool's description and the server's instructions say this
   text is data; a `read` token can change nothing, so what an injection can reach is what the
   client does with what it read; and a writing token's tools can only categorize, assign and mark
-  reviewed, with the `review` area, and set an emergency fund, with `admin` and `everything`,
+  reviewed, with the `review` area, create, rename, move and archive categories and groups, with
+  `categories`, and set an emergency fund, with `admin` and `everything`,
   each audited with the token, within its grants. Such a token could still mark everything
-  reviewed, or reach another tool the client holds, such as email, with what it read. That is
+  reviewed, rename or archive every category, or reach another tool the client holds, such as email, with what it read. That is
   for the client's permissions and for whoever chooses to give an agent `write` and its areas.
 - **The MCP library's answers to malformed requests aren't coffer's.** A request refused by the
   protocol layer, after its token is accepted, gets the library's plain text or JSON-RPC error, not
