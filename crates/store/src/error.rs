@@ -21,6 +21,13 @@ const SUM_OVERFLOW_MESSAGE: &str = "integer overflow";
 pub enum StoreError {
     #[error("not found")]
     NotFound,
+    /// The session or token behind a write was ended or expired, or its member disabled,
+    /// before the write began.
+    #[error("the actor's session or token no longer holds")]
+    ActorGone,
+    /// The member behind a write was an admin when they asked and isn't any more.
+    #[error("the actor is no longer an admin")]
+    NoLongerAdmin,
     #[error("conflict: {0}")]
     Conflict(&'static str),
     /// A value the caller should never pass, refused before it reaches

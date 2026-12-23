@@ -24,7 +24,7 @@ pub enum AuditActor {
 impl From<&Actor> for AuditActor {
     fn from(actor: &Actor) -> Self {
         let agent = match actor.via {
-            Via::Session => None,
+            Via::Session(_) => None,
             Via::Agent { token, .. } => Some(token),
         };
         Self::Member {

@@ -81,7 +81,7 @@ async fn removal_refused_when_plaid_is_not_offered() {
     let alice = Actor {
         member,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_server::testkit::session_of(member)),
     };
     let connection = server
         .seed_connection(ProviderKind::Plaid, "Plaid bank", member, CREDENTIALS)

@@ -134,7 +134,7 @@ impl Ledger {
         let access = self.access.resolve(&actor).await?;
         self.undo_scope(&actor, &access, id).await?;
         let auditor = AuditActor::from(&actor);
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(&actor, now).await?;
         let mut done = RuleUndone::default();
         for transaction in batch {
             let current = match tx.get_transaction(*transaction).await {

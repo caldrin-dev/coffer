@@ -36,7 +36,7 @@ async fn world() -> World {
     let alice = Actor {
         member: alice_id,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_server::testkit::session_of(alice_id)),
     };
     let invite = server
         .identity
@@ -385,7 +385,7 @@ async fn disabled_members_token_is_401() {
     let bob = Actor {
         member: world.bob,
         role: Role::Member,
-        via: Via::Session,
+        via: Via::Session(coffer_server::testkit::session_of(world.bob)),
     };
     let (_, bob_token) = world
         .server

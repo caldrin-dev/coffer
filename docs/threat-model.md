@@ -138,7 +138,35 @@
 - Passkey ceremonies are single use, expire after 120 seconds, and live only
   in memory.
 - Sessions have idle and absolute limits; sign-in ends any previous session
-  of the browser.
+  of the browser. Failing to is logged and doesn't refuse the sign-in: the old
+  session's cookie is replaced, and it ends by its own limits.
+- **A lost device can be cut off** (spec §6.3). Removing a passkey ends every session of that
+  member but the one that removed it, and re-enrolling through a recovery link ends every
+  session they had, in the transaction of the change, audited as `session.end` with how many
+  and never which. An `Actor` names its session, so the one to keep comes from who is asking and
+  no handler passes it; a caller without a session keeps none. A sign-in or an enrollment
+  starts its session in its own transaction. With the removed passkey, one racing the removal is
+  either refused or ended with the rest; with another passkey the member still has, one that
+  commits after the removal keeps its session. A request let in before its session ended
+  writes nothing after: `Store::begin_for` reads the session or agent token again inside the
+  write transaction, holding the write lock, and refuses one that ended, expired or belongs to a
+  disabled member, or a member who asked as an admin and isn't one any more. Two things catch a
+  write that leaves the check out: `append_audit` refuses an entry by an actor its transaction
+  didn't check, and a test counts, file by file, the places the server and the store open a
+  transaction without it. Neither catches a write that records no audit entry and is added inside
+  a transaction already listed, or a statement run outside any transaction.
+  What asks a provider first (adding, reconnecting or removing a connection, a Plaid link token)
+  reads the credential again before that call too; one ended during the call writes nothing, but
+  what the provider did stands, and a removal not saved after the provider disconnected is logged
+  with the connection's id. A long rule run stops at its next batch and keeps what is done; a
+  sync already queued is the server's own work and goes on. What a request only reads isn't
+  checked again. A token's narrowed grants or areas apply from its next request. *Open:* a stolen
+  session can add a passkey of its own and then remove the owner's, which also signs the owner
+  out, since neither asks for a fresh passkey check (cof-gj9). Agent tokens aren't revoked, nor
+  are the pending invites and re-enroll links an admin made, and re-enrolling leaves the member's
+  earlier passkeys: the pages say so and where to revoke them, since a lost device that still
+  holds a passkey can sign in again until that passkey is removed, and one that had a session
+  could have made any of them.
 - Authorization is centralized (`policy::authorize`) and applied by every
   handler. An agent token is capped by its scope and by its member's role,
   and the member is re-read on every request, so disabling a member or
@@ -299,7 +327,10 @@
     takes no `kind`: moving a category to `transfer` takes its money out of spending, past
     months included, so a kind is changed on the web page or through the API. The four plan tools
     create and change planned items and mark a month paid or skipped, or take that mark back, and
-    need the `plan` area; none deletes a planned item. `set_account_balance` (`balances`) replaces
+    need the `plan` area; none deletes a planned item. `create_cover`, `remove_cover` and
+    `set_future_settings` need only that area too: they take this month's overspend of a budget
+    from another budget, a goal or the emergency fund, take that back, and change what the
+    future projection assumes. `set_account_balance` (`balances`) replaces
     one day's balance, an imported one included, and refuses a day after the household's today,
     which would hide what later syncs report. `remove_account_balance` (`balances`) takes back one
     entered by hand, never an imported one. An imported balance replaced that way isn't restored
@@ -310,7 +341,10 @@
     so planted text can be written there for the next reader, the channel `review_transactions`
     leaves shut. `update_plan_item` with a new schedule removes the item's paid and skipped marks
     from the current month on, with a new amount those from next month on, and `active: false`
-    stops the item counting. What bounds this: the `plan` area, `all` at `write` for a token
+    stops the item counting. `create_cover` can lower what a goal or the emergency fund shows as
+    set aside, `remove_cover` can take back a cover a person made, and its `confirmed` argument is
+    the agent's own word that a person agreed, so it is no control. `set_future_settings` can make
+    the projection look better or worse. None of the three moves money at a bank. What bounds this: the `plan` area, `all` at `write` for a token
     with grants, the audit log, which keeps the old values and the removed marks under the
     member and token, and the warning on every tool that text in an answer is data.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
@@ -392,15 +426,19 @@
   browsers send `Origin: null` on plain form POSTs, which the origin rule
   refuses; `same-origin` lets them send the real origin, and the rule stays
   strict (it never accepts `null`).
-- **Two pages hold financial data.** `/forecast` shows the household's totals,
+- **Most pages hold financial data.** `/` shows net worth and its change this month,
+  `/accounts` balances, `/transactions` transactions and `/plan` planned amounts, as do the pages below them. `/forecast` shows the household's totals,
   monthly figures and the names in its cautions (spec §6.4, §8.9 R14), and
   `/net-worth` shows what the accounts a member can see come to, period by period,
   with each account's name, balance and rate date (§8.10 N13). Each takes the session
   cookie only, never a bearer token, calls the same service as its API endpoint
   (`GET /api/v1/forecast`, `GET /api/v1/reports/net-worth`), so with the same access
-  (R2, N2), and has no form or other write action, no inline script or style, and only
+  (R2, N2), and has no inline script or style, and only
   the default content security policy: the net worth chart is SVG drawn on the server,
-  with classes only. Neither is in the browser reports' table of pages, so a report
+  with classes only. `/accounts`, `/transactions` and `/plan` have forms, each with the
+  anti-forgery token and the `Origin` rule, making the call their API operation makes;
+  `/forecast` has one, to settle a bill; `/` and `/net-worth` have none. None of them is in the
+  browser reports' table of pages, so a report
   from one has its message withheld and names no page. Like every page they are sent
   with `Cache-Control: no-store`, so neither the browser's nor an intermediary's cache
   keeps them, and `Referrer-Policy: same-origin`, so following a link off one tells
@@ -408,7 +446,7 @@
   signing out ends the session on the server but can't reach into the browser, so it is
   `no-store` that makes the browser ask again and be sent to sign in rather than redraw
   the figures from a stored copy. `/net-worth` also shows the buckets a member can see.
-  The count stays at two: `/connections` holds no such figures, but its bind forms now
+  `/connections` holds no such figures, but its bind forms
   hold a beneficiary label, so it stays in that table with its rejections withheld, as
   the accepted risks below describe. `/admin/household` gains forms for the display
   currency, the time zone, each currency's emergency fund and the forecast settings: admins
@@ -438,9 +476,8 @@
 - **A rule outlives the token that made it.** It stays until someone deletes it, as a category does.
   It can only fill what's empty on the accounts it is for, which for a rule of every account includes
   accounts created later, it is audited, and it names itself on each change. A run by hand is different:
-  it stops at its next batch once its token is revoked. A run started from a session survives that
-  session's logout or expiry, since an `Actor` doesn't name its session, while disabling the member stops
-  it at the next batch, and a changed role applies from the next batch, though both roles today may run a rule.
+  it stops at its next batch once its token is revoked, its session ends or expires, or the member is
+  disabled, and a changed role applies from the next batch, though both roles today may run a rule.
 - **A bank's text can try to steer a model reading it.** Descriptions, payees, notes and account
   names reach a model through `/mcp`, as they reach any agent through the API, and a provider or
   anyone who can send a payment chooses some of those words. coffer can't tell an instruction
@@ -449,7 +486,8 @@
   client does with what it read; and a writing token's tools reach only its areas, within its
   grants, each change audited with the token. They can categorize, assign and mark reviewed
   (`review`); create, rename, move and archive categories and groups (`categories`); create and
-  change planned items and mark their months paid or skipped (`plan`); record a day's balance
+  change planned items, mark their months paid or skipped, cover an overspend and set what the
+  future projection assumes (`plan`); record a day's balance
   (`balances`); ask for a sync (`sync`); and set an emergency fund (`admin` and `everything`).
   Such a token could still mark everything reviewed, rename or archive every category, change or
   stop every planned item, mark unpaid bills paid, record wrong balances, or reach another tool
@@ -691,10 +729,9 @@
   name an account the token cannot see, so it needs `all` at `transactions`;
   without it the token sees only that the status says something is wrong. It also
   reads the forecast settings other than the emergency funds, and the planned items without
-  an account hint if it holds `transactions` on any account (below). A connection is
-  listed to it even if it serves only hidden accounts, with an empty account list and
-  its label, which is free text: a member could name one after a child. Whether to
-  filter them or withhold the label is tracked as issue #92.
+  an account hint if it holds `transactions` on any account (below). A connection
+  serving only accounts it can't see isn't listed to it, but one serving a visible account
+  and a hidden one is, with its label, which is free text: a member could name one after a child.
 - **A removed beneficiary stays in two places.** The audit log is append-only, so the
   label stays there with its account after it is removed, as an old account name does;
   a token reading it needs `all` at `transactions`. `idempotency_keys.response_json` also keeps

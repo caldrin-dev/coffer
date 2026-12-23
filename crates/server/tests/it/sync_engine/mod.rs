@@ -66,7 +66,7 @@ async fn world_on(server: TestServer, fake: Arc<FakeProvider>) -> World {
         alice: Actor {
             member,
             role: Role::Admin,
-            via: Via::Session,
+            via: Via::Session(coffer_server::testkit::session_of(member)),
         },
         connection,
     }

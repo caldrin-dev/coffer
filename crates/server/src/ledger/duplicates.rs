@@ -243,7 +243,7 @@ impl Ledger {
     ) -> Result<TransactionView, LedgerError> {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let target = tx.get_transaction(target).await?;
         authorize_account(actor, &access, target.account, AccountLevel::Write)?;
         if target.id == duplicate {
@@ -371,7 +371,7 @@ impl Ledger {
     ) -> Result<TransactionView, LedgerError> {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_transaction(transaction).await?;
         authorize_account(actor, &access, current.account, AccountLevel::Write)?;
         let Some(moving) = current.sources.iter().find(|s| s.id == source) else {
@@ -475,7 +475,7 @@ impl Ledger {
     ) -> Result<TransactionView, LedgerError> {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_transaction(transaction).await?;
         authorize_account(actor, &access, current.account, AccountLevel::Write)?;
         let flagged = current.flags.contains(&TransactionFlag::PossibleDuplicate);

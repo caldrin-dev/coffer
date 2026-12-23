@@ -4,7 +4,7 @@
 use axum::http::{Method, StatusCode};
 use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
 use coffer_domain::ids::AccountId;
-use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
+use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant, WriteArea};
 use coffer_server::auth::AuthError;
 use coffer_server::ledger::LedgerError;
 use serde_json::json;
@@ -177,6 +177,40 @@ async fn a_grant_taken_away_midway_writes_nothing_more() {
     assert_eq!(world.stored(id).await.splits.len(), 0);
 }
 
+/// Taking back asks again too, about what the token may do now and not when it started.
+#[tokio::test]
+async fn a_token_narrowed_midway_takes_nothing_more_back() {
+    let world = world().await;
+    let account = world.account("Everyday").await;
+    let feed = world.feed(&account).await;
+    let id = world.arrive(&feed, "a", -100, "SHOP").await;
+    let groceries = world.category("Groceries").await;
+    let rule = world.filing("SHOP", groceries).await;
+    let parsed = rule.parse().unwrap();
+    let filled = world
+        .ledger
+        .fill_rule_batch(&world.alice, parsed, &[id])
+        .await
+        .unwrap();
+    assert_eq!(filled.changed, 1);
+    let actor = agent(&world, Vec::new()).await;
+    world
+        .server
+        .agent_tokens
+        .replace_areas(
+            &world.alice,
+            token_of(&actor),
+            coffer_domain::policy::TokenAreas::only([WriteArea::Plan]),
+        )
+        .await
+        .unwrap();
+
+    let answer = world.ledger.undo_rule_batch(&actor, parsed, &[id]).await;
+
+    assert!(matches!(answer, Err(LedgerError::Denied(_))));
+    assert_eq!(world.stored(id).await.splits.len(), 1, "still filed");
+}
+
 #[tokio::test]
 async fn a_member_disabled_midway_writes_nothing_more_and_a_new_role_applies() {
     let world = world().await;
@@ -192,7 +226,7 @@ async fn a_member_disabled_midway_writes_nothing_more_and_a_new_role_applies() {
     let running = Actor {
         member: bob,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_server::testkit::session_of(bob)),
     };
     world
         .server
@@ -202,6 +236,32 @@ async fn a_member_disabled_midway_writes_nothing_more_and_a_new_role_applies() {
         .unwrap();
 
     let answer = world.ledger.fill_rule_batch(&running, parsed, &[id]).await;
+
+    assert!(matches!(
+        answer,
+        Err(LedgerError::Auth(AuthError::Unauthenticated))
+    ));
+    assert_eq!(world.stored(id).await.splits.len(), 0);
+}
+
+#[tokio::test]
+async fn a_session_ended_midway_writes_nothing_more() {
+    let world = world().await;
+    let account = world.account("Everyday").await;
+    let feed = world.feed(&account).await;
+    let id = world.arrive(&feed, "a", -100, "SHOP").await;
+    let groceries = world.category("Groceries").await;
+    let rule = world.filing("SHOP", groceries).await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.delete_session(world.alice.session().unwrap())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let answer = world
+        .ledger
+        .fill_rule_batch(&world.alice, rule.parse().unwrap(), &[id])
+        .await;
 
     assert!(matches!(
         answer,

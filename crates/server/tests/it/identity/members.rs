@@ -6,7 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use coffer_domain::audit::{AuditActor, AuditChanges};
 use coffer_domain::identity::{Actor, Role, Scope, Via};
-use coffer_domain::ids::AgentTokenId;
+
 use coffer_domain::policy::{Action, DenyReason, TokenAreas};
 use coffer_domain::time::Clock;
 use coffer_server::auth::AuthError;
@@ -117,7 +117,20 @@ async fn cannot_remove_last_passkey() {
         member: alice,
         role: Role::Admin,
         via: Via::Agent {
-            token: AgentTokenId::new(),
+            token: server
+                .agent_tokens
+                .create(
+                    &session(alice, Role::Admin),
+                    label("agent"),
+                    Scope::Admin,
+                    None,
+                    Vec::new(),
+                    coffer_domain::policy::TokenAreas::Everything,
+                )
+                .await
+                .unwrap()
+                .0
+                .id,
             scope: Scope::Admin,
             areas: coffer_domain::policy::TokenAreas::Everything,
         },
@@ -337,7 +350,20 @@ async fn agents_cannot_issue_enrollment_links() {
         member: alice,
         role: Role::Admin,
         via: Via::Agent {
-            token: AgentTokenId::new(),
+            token: server
+                .agent_tokens
+                .create(
+                    &session(alice, Role::Admin),
+                    label("agent"),
+                    Scope::Admin,
+                    None,
+                    Vec::new(),
+                    coffer_domain::policy::TokenAreas::Everything,
+                )
+                .await
+                .unwrap()
+                .0
+                .id,
             scope: Scope::Admin,
             areas: coffer_domain::policy::TokenAreas::Everything,
         },

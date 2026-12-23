@@ -6,9 +6,9 @@
 )]
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use http_body_util::BodyExt as _;
+use http_body_util::{BodyExt as _, Full};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use url::Url;
@@ -69,6 +69,15 @@ impl Reply {
         let len = self.body[from..].find(end).expect("terminator");
         self.body[from..from + len].to_owned()
     }
+}
+
+/// A request body that arrives slowly: its text, then `meanwhile` runs, then it ends. What
+/// `meanwhile` does comes after the request's credential was read and before its handler runs.
+pub fn held_body(text: String, meanwhile: impl Future<Output = ()> + Send + 'static) -> Body {
+    Body::new(Full::new(Bytes::from(text)).with_trailers(async move {
+        meanwhile.await;
+        None
+    }))
 }
 
 /// A browser: the router and one cookie jar.

@@ -176,7 +176,7 @@ impl World {
         Actor {
             member,
             role: Role::Member,
-            via: Via::Session,
+            via: Via::Session(coffer_server::testkit::session_of(member)),
         }
     }
 
