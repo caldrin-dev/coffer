@@ -57,8 +57,8 @@ use crate::ledger::future::FutureSettingsPatch;
                    `provisional` with any caution; `firm` otherwise. Go by each `kind`. \
                    Blockers: `no_display_currency`, and `no_net_worth_today` when an account \
                    has no amount today, none counts or the day isn't filled yet. Cautions: \
-                   `net_worth_provisional` (`getNetWorth` says why, except for an account \
-                   that never had a balance, whose `first_on` is `null` there); \
+                   `net_worth_provisional` (`getNetWorth` says why, naming with \
+                   `balance_missing` an account that never had a balance); \
                    `house_owes_more_than_its_worth`, a debt the lines don't show; and, only \
                    when the saving comes from the data, what may make it too high, with a \
                    `monthly` amount: `loan_payments_counted_as_saved`, whole payments, whose \
@@ -105,8 +105,9 @@ pub(super) async fn get(
     operation_id = "updateFutureSettings",
     tag = tags::FUTURE,
     description = "Changes the settings given and answers the projection they make, as \
-                   `getFuture` does. A field left out stays; `null` clears the target, or \
-                   returns the growth or the monthly saving to its default. The defaults are \
+                   `getFuture` does. A field left out stays, so leave one out to keep it; \
+                   `null` clears the target, or returns the growth, the monthly saving or \
+                   `include_house` (to `false`) to its default. The defaults are \
                    no target, a growth of 500 basis points (5% a year over inflation), the \
                    monthly saving of the last 12 months' transactions, and the house left \
                    out. Set the monthly saving when that year was unusual, such as one with a \

@@ -17,6 +17,7 @@ use crate::money::{Currency, Money};
 use crate::plan::CalendarMonth;
 use crate::transactions::CategoryKind;
 
+mod history;
 mod ledger;
 mod projection;
 mod properties;
