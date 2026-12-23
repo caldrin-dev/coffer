@@ -304,6 +304,7 @@ async fn inactive_tokens_offer_no_form_on_the_members_page() {
             Scope::Read,
             Some(server.clock.now() + SignedDuration::from_hours(1)),
             only(checking, AccountLevel::Balances),
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();
@@ -368,6 +369,7 @@ async fn account_and_token_names_on_the_members_page_are_escaped() {
             Scope::Write,
             None,
             only(checking, AccountLevel::Balances),
+            coffer_server::testkit::unlimited_areas(Scope::Write),
         )
         .await
         .unwrap();

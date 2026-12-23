@@ -72,6 +72,7 @@ async fn an_empty_bind_of_a_plaid_529_answers_where_it_stands() {
             Scope::Write,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Write),
         )
         .await
         .unwrap();

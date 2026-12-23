@@ -36,6 +36,7 @@ async fn token_grants_are_validated() {
                 scope,
                 None,
                 grants,
+                coffer_server::testkit::unlimited_areas(scope),
             )
             .await
     };
@@ -438,6 +439,7 @@ async fn another_members_token_is_hidden_unless_managing_members() {
             Scope::Read,
             None,
             vec![on(a, AccountLevel::Balances)],
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .map(|(record, secret)| (record.id, secret))
@@ -517,6 +519,7 @@ async fn revoked_and_expired_tokens_keep_their_grants() {
             Scope::Read,
             Some(past),
             vec![on(a, AccountLevel::Balances)],
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();

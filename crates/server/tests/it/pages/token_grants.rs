@@ -69,6 +69,7 @@ pub(super) async fn grants_token(
             scope,
             None,
             grants,
+            coffer_server::testkit::unlimited_areas(scope),
         )
         .await
         .unwrap()
@@ -432,6 +433,7 @@ async fn grants_edit_form_changes_access() {
                 target: GrantTarget::Account(checking),
                 level: AccountLevel::Transactions,
             }],
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();

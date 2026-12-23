@@ -26,6 +26,7 @@ async fn granted(
             scope,
             None,
             vec![TokenGrant { target, level }],
+            coffer_server::testkit::unlimited_areas(scope),
         )
         .await
         .unwrap();

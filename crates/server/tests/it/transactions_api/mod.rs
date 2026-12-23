@@ -62,6 +62,7 @@ async fn token_for(
             scope,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(scope),
         )
         .await
         .unwrap();

@@ -76,7 +76,14 @@ async fn mint(
     world
         .server
         .agent_tokens
-        .create(actor, name("claude"), scope, expires_at, Vec::new())
+        .create(
+            actor,
+            name("claude"),
+            scope,
+            expires_at,
+            Vec::new(),
+            coffer_server::testkit::unlimited_areas(scope),
+        )
         .await
         .unwrap()
 }
@@ -351,7 +358,14 @@ async fn agent_cannot_create_tokens() {
     let err = world
         .server
         .agent_tokens
-        .create(&agent, name("child"), Scope::Read, None, Vec::new())
+        .create(
+            &agent,
+            name("child"),
+            Scope::Read,
+            None,
+            Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Read),
+        )
         .await
         .unwrap_err();
 
@@ -375,6 +389,7 @@ async fn member_cannot_mint_admin_token() {
             Scope::Admin,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Admin),
         )
         .await
         .unwrap_err();

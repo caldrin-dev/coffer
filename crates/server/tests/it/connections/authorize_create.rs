@@ -19,6 +19,7 @@ async fn a_read_token_is_refused() {
         via: Via::Agent {
             token: AgentTokenId::new(),
             scope: Scope::Read,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
     };
     let answer = world

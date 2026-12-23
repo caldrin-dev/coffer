@@ -241,7 +241,8 @@ impl From<Denied> for Problem {
             | DenyReason::InsufficientScope { .. }
             | DenyReason::ScopeAboveRole
             | DenyReason::AccountLevel { .. }
-            | DenyReason::EveryAccount { .. } => {
+            | DenyReason::EveryAccount { .. }
+            | DenyReason::Area { .. } => {
                 Self::new(StatusCode::FORBIDDEN, ProblemCode::Forbidden, "Forbidden")
                     .with_detail(denied_message(denied))
             }

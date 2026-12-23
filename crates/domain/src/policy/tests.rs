@@ -1,11 +1,12 @@
 use crate::identity::{Actor, Role, Scope, Via};
 use crate::ids::{AccountId, AgentTokenId, MemberId};
 use crate::policy::{
-    AccountAccess, AccountLevel, AccountScope, Action, Denied, DenyReason, GrantTarget, TokenGrant,
-    account_access_with_grants, authorize_account,
+    AccountAccess, AccountLevel, AccountScope, Action, Denied, DenyReason, GrantTarget, TokenAreas,
+    TokenGrant, account_access_with_grants, authorize_account,
 };
 
 mod account_access;
+mod areas;
 mod connections;
 mod grants;
 mod household;
@@ -19,12 +20,17 @@ fn session(role: Role) -> Actor {
 }
 
 fn agent(role: Role, scope: Scope) -> Actor {
+    agent_with(role, scope, TokenAreas::Everything)
+}
+
+fn agent_with(role: Role, scope: Scope, areas: TokenAreas) -> Actor {
     Actor {
         member: MemberId::new(),
         role,
         via: Via::Agent {
             token: AgentTokenId::new(),
             scope,
+            areas,
         },
     }
 }

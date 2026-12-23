@@ -444,6 +444,11 @@ pub enum DenyReason {
     EveryAccount {
         needed: AccountLevel,
     },
+    /// The token's areas leave this change out. `None` when it belongs to no
+    /// area, so only a token holding everything may make it.
+    Area {
+        needed: Option<WriteArea>,
+    },
 }
 
 /// An authorization failure.
@@ -461,11 +466,28 @@ enum Requirement {
     Never(DenyReason),
 }
 
-/// Decides whether `actor` may perform `action`.
+/// Decides whether `actor` may perform `action`. An action needing more than
+/// the `read` scope is a change, and this names no area for it, so a token
+/// limited to areas is refused: [`authorize_change`] names one.
 ///
 /// # Errors
 /// Returns [`Denied`] with the reason when the actor lacks the requirement.
 pub fn authorize(actor: &Actor, action: Action) -> Result<(), Denied> {
+    decide(actor, action, None)
+}
+
+/// [`authorize`] for a change belonging to `area`. An area opens only
+/// [`Action::WriteHousehold`] and [`Action::ManageConnections`]: any other
+/// action still needs a token holding everything.
+///
+/// # Errors
+/// As [`authorize`].
+pub fn authorize_change(actor: &Actor, action: Action, area: WriteArea) -> Result<(), Denied> {
+    let opens = matches!(action, Action::WriteHousehold | Action::ManageConnections);
+    decide(actor, action, opens.then_some(area))
+}
+
+fn decide(actor: &Actor, action: Action, area: Option<WriteArea>) -> Result<(), Denied> {
     let requirement = match action {
         Action::ReadHousehold => Requirement::Scope(Scope::Read),
         Action::ManageOwnPreferences | Action::WriteHousehold | Action::ManageConnections => {
@@ -498,10 +520,13 @@ pub fn authorize(actor: &Actor, action: Action) -> Result<(), Denied> {
         }
         Requirement::Session => return Ok(()),
         Requirement::Scope(needed) | Requirement::SessionWithScope(needed) => {
-            if actor.effective_scope() >= needed {
+            if actor.effective_scope() < needed {
+                DenyReason::InsufficientScope { needed }
+            } else if needed > Scope::Read && !actor.areas().allow(area) {
+                DenyReason::Area { needed: area }
+            } else {
                 return Ok(());
             }
-            DenyReason::InsufficientScope { needed }
         }
     };
     Err(Denied { action, reason })
@@ -509,24 +534,54 @@ pub fn authorize(actor: &Actor, action: Action) -> Result<(), Denied> {
 
 /// Decides whether `actor`, holding `access`, may use `account` at
 /// `needed`. The level granted is capped by the actor's effective scope, so
-/// a read-scoped actor never writes whatever `access` says.
+/// a read-scoped actor never writes whatever `access` says. At
+/// [`AccountLevel::Write`] it names no area, so a token limited to areas is
+/// refused: [`authorize_account_change`] names one.
 ///
 /// # Errors
-/// Returns [`Denied`] with action [`Action::AccessAccount`] and reason
-/// [`DenyReason::AccountHidden`] when the account is not visible, or
-/// [`DenyReason::AccountLevel`] when its level is below `needed`.
+/// Returns [`Denied`] with action [`Action::AccessAccount`] and the first
+/// reason that holds: [`DenyReason::AccountHidden`] when the account is not
+/// visible, [`DenyReason::AccountLevel`] when the scope is below `needed`,
+/// [`DenyReason::Area`], then [`DenyReason::AccountLevel`] when the level
+/// held is below `needed`.
 pub fn authorize_account(
     actor: &Actor,
     access: &AccountAccess,
     account: AccountId,
     needed: AccountLevel,
 ) -> Result<(), Denied> {
+    decide_account(actor, access, account, needed, None)
+}
+
+/// [`authorize_account`] at [`AccountLevel::Write`] for a change belonging to
+/// `area`.
+///
+/// # Errors
+/// As [`authorize_account`].
+pub fn authorize_account_change(
+    actor: &Actor,
+    access: &AccountAccess,
+    account: AccountId,
+    area: WriteArea,
+) -> Result<(), Denied> {
+    decide_account(actor, access, account, AccountLevel::Write, Some(area))
+}
+
+fn decide_account(
+    actor: &Actor,
+    access: &AccountAccess,
+    account: AccountId,
+    needed: AccountLevel,
+    area: Option<WriteArea>,
+) -> Result<(), Denied> {
     let reason = match access.level_for(account) {
         None => DenyReason::AccountHidden,
-        Some(level) if level.min(grant_ceiling(actor.effective_scope())) >= needed => {
-            return Ok(());
+        Some(_) if grant_ceiling(actor.effective_scope()) < needed => {
+            DenyReason::AccountLevel { needed }
         }
-        Some(_) => DenyReason::AccountLevel { needed },
+        Some(_) if lacks_area(actor, needed, area) => DenyReason::Area { needed: area },
+        Some(level) if level < needed => DenyReason::AccountLevel { needed },
+        Some(_) => return Ok(()),
     };
     Err(Denied {
         action: Action::AccessAccount { needed },
@@ -534,27 +589,61 @@ pub fn authorize_account(
     })
 }
 
+/// Whether using an account at `needed` is a change `actor`'s areas leave out.
+fn lacks_area(actor: &Actor, needed: AccountLevel, area: Option<WriteArea>) -> bool {
+    needed == AccountLevel::Write && !actor.areas().allow(area)
+}
+
 /// Decides whether `actor`, holding `access`, may perform an action that
 /// needs `needed` on every account (the module's rule table). Capped by the
-/// actor's effective scope like [`authorize_account`].
+/// actor's effective scope like [`authorize_account`], and like it naming no
+/// area: [`authorize_every_account_change`] names one.
 ///
 /// # Errors
 /// Returns [`Denied`] with action [`Action::AccessAccount`] and reason
 /// [`DenyReason::EveryAccount`] unless every account is granted at least
-/// `needed`.
+/// `needed`, or [`DenyReason::Area`] when only the area is missing or both
+/// the area and the grant are.
 pub fn authorize_every_account(
     actor: &Actor,
     access: &AccountAccess,
     needed: AccountLevel,
 ) -> Result<(), Denied> {
-    if access.sees_every_account(needed) && grant_ceiling(actor.effective_scope()) >= needed {
-        Ok(())
+    decide_every_account(actor, access, needed, None)
+}
+
+/// [`authorize_every_account`] at [`AccountLevel::Write`] for a change
+/// belonging to `area`.
+///
+/// # Errors
+/// As [`authorize_every_account`].
+pub fn authorize_every_account_change(
+    actor: &Actor,
+    access: &AccountAccess,
+    area: WriteArea,
+) -> Result<(), Denied> {
+    decide_every_account(actor, access, AccountLevel::Write, Some(area))
+}
+
+fn decide_every_account(
+    actor: &Actor,
+    access: &AccountAccess,
+    needed: AccountLevel,
+    area: Option<WriteArea>,
+) -> Result<(), Denied> {
+    let reason = if grant_ceiling(actor.effective_scope()) < needed {
+        DenyReason::EveryAccount { needed }
+    } else if lacks_area(actor, needed, area) {
+        DenyReason::Area { needed: area }
+    } else if access.sees_every_account(needed) {
+        return Ok(());
     } else {
-        Err(Denied {
-            action: Action::AccessAccount { needed },
-            reason: DenyReason::EveryAccount { needed },
-        })
-    }
+        DenyReason::EveryAccount { needed }
+    };
+    Err(Denied {
+        action: Action::AccessAccount { needed },
+        reason,
+    })
 }
 
 /// Whether an actor holding `access` may know a planned item hinting at
@@ -601,6 +690,9 @@ pub fn authorize_rule_change(
     access: &AccountAccess,
     account: Option<AccountId>,
 ) -> Result<(), Denied> {
+    if let Some(account) = account {
+        authorize_account(actor, access, account, AccountLevel::Balances)?;
+    }
     authorize(actor, Action::WriteHousehold)?;
     match account {
         Some(account) => authorize_account(actor, access, account, AccountLevel::Write),

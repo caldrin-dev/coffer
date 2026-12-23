@@ -107,6 +107,7 @@ impl World {
                 scope,
                 None,
                 grants,
+                coffer_server::testkit::unlimited_areas(scope),
             )
             .await
             .unwrap();

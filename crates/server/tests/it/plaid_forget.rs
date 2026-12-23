@@ -319,6 +319,7 @@ async fn an_agent_token_cannot_forget_and_the_api_delete_stays_refused() {
         via: Via::Agent {
             token: AgentTokenId::new(),
             scope: Scope::Admin,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
     };
 
@@ -368,6 +369,7 @@ async fn an_agent_token_cannot_forget_and_the_api_delete_stays_refused() {
             Scope::Admin,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Admin),
         )
         .await
         .unwrap();

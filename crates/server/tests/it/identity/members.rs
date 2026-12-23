@@ -119,6 +119,7 @@ async fn cannot_remove_last_passkey() {
         via: Via::Agent {
             token: AgentTokenId::new(),
             scope: Scope::Admin,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
     };
     let err = server.identity.begin_add_passkey(&agent).await.unwrap_err();
@@ -338,6 +339,7 @@ async fn agents_cannot_issue_enrollment_links() {
         via: Via::Agent {
             token: AgentTokenId::new(),
             scope: Scope::Admin,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
     };
     let session_required = |err: &AuthError| {

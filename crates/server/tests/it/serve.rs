@@ -173,6 +173,7 @@ async fn production_wiring_refuses_unlisted_setup_token() {
             Scope::Write,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Write),
         )
         .await
         .unwrap();
@@ -262,6 +263,7 @@ async fn serve_creates_account_and_transaction_end_to_end() {
             Scope::Write,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Write),
         )
         .await
         .unwrap();

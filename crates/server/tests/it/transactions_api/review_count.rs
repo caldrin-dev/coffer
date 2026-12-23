@@ -37,6 +37,7 @@ async fn token_with(world: &World, grants: Vec<TokenGrant>) -> SecretToken {
             Scope::Read,
             None,
             grants,
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();
