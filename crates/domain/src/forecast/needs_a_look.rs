@@ -137,14 +137,18 @@ pub enum LookEntry {
 /// Where the rest of an overspend could come from. A cover of `takes` from it is one
 /// [`Buckets::check_cover`] accepts, once confirmed if it must be.
 ///
+/// An overspent bill or one-off that lent more than it was given gets back first what it had left
+/// to pay or had saved, which lowers no overspend. So a bucket or a goal is offered to it only for
+/// the part of `rest` past that, if any.
+///
 /// Four sources it accepts aren't offered, since their money isn't there to take:
 ///
 /// - a budget for which free money holds nothing this month, as for one that repeats less often than
 ///   monthly outside the month of its occurrence;
 /// - a bucket with a `cover_not_needed` entry, which would give that part first, and it is free
 ///   already: undo that cover and read the list again;
-/// - a bill or a one-off that was covered this month, which would give that part first and be over
-///   again;
+/// - a bill or a one-off that is over, or that was covered this month for more than it lent, which
+///   would give that part first and be over again;
 /// - an emergency fund that paid for none of the overspends, or that nobody can say did, or whose
 ///   part is covered from it already.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -159,8 +163,8 @@ pub struct CoverOption {
     /// month's uncovered overspends already came out of it: covering from it says so and moves
     /// nothing.
     pub available: Money,
-    /// What to take from it: the rest of the overspend, or all it has. An overspent bill that lent
-    /// money it has yet to pay gets that back first, so some of its overspend stays listed.
+    /// What to take from it: the rest of the overspend, or all it has. The overspend is listed for
+    /// exactly that much less once it is taken.
     pub takes: Money,
     /// Whether a person must say yes first: a goal or the emergency fund.
     pub needs_confirmation: bool,
@@ -302,8 +306,9 @@ fn overspends(
         let share = from_free.get(&item).copied();
         let rest = one.uncovered - share.unwrap_or_default();
         if rest > 0 {
-            let rest = money(rest, currency)?;
             let from_fund = paid.get(&currency).map_or(0, |paid| paid.emergency_fund);
+            let coverable = money(one.coverable.min(rest), currency)?;
+            let rest = money(rest, currency)?;
             found.need_a_source.push(LookEntry::NeedsASource {
                 item,
                 name,
@@ -315,7 +320,7 @@ fn overspends(
                     input.buckets,
                     held,
                     item,
-                    rest,
+                    Asked { rest, coverable },
                     money(from_fund, currency)?,
                 ),
             });
@@ -335,15 +340,24 @@ fn overspends(
     Ok(found)
 }
 
-/// Who may cover `rest` of what `to` is over by, as [`Buckets::check_cover`] decides: buckets, then
-/// goals, then the emergency fund, which already paid `from_fund`. Nobody when the month `is_full`
-/// of covers.
+/// What an overspend asks its sources for.
+#[derive(Clone, Copy)]
+struct Asked {
+    rest: Money,
+    /// The part of `rest` a cover from a bucket or a goal takes off. One from the emergency fund
+    /// moves nothing, so it always answers for what it says.
+    coverable: Money,
+}
+
+/// Who may cover what is `asked` for `to`, as [`Buckets::check_cover`] decides: buckets, then goals,
+/// then the emergency fund, which already paid `from_fund`. Nobody when the month `is_full` of
+/// covers.
 fn sources(
     is_full: bool,
     buckets: &Buckets,
     held: &Held,
     to: PlannedItemId,
-    rest: Money,
+    asked: Asked,
     from_fund: Money,
 ) -> Vec<CoverOption> {
     if is_full {
@@ -355,13 +369,18 @@ fn sources(
             |caution| matches!(caution, Caution::CoverNotNeeded { to, .. } if *to == bucket.item),
         )
     };
-    // What a bill gives comes first out of what covered it, so it would be over again.
-    let is_covered_bill =
-        |bucket: &&Bucket| bucket.kind != BucketKind::Budget && bucket.covered_in.minor_units > 0;
+    // What a bill gives comes first out of what covered it, so it would be over again. One that is
+    // over needs its money back before anything covers it, so the same money would be asked for
+    // again.
+    let is_bill_in_need = |bucket: &&Bucket| {
+        bucket.kind != BucketKind::Budget
+            && (bucket.over.minor_units > 0
+                || bucket.covered_in.minor_units > bucket.covered_out.minor_units)
+    };
     let lending = buckets
         .buckets
         .iter()
-        .filter(|bucket| !has_unneeded_cover(bucket) && !is_covered_bill(bucket));
+        .filter(|bucket| !has_unneeded_cover(bucket) && !is_bill_in_need(bucket));
     let lenders = lending.map(|bucket| {
         let left = bucket.left;
         let frees = held
@@ -383,10 +402,14 @@ fn sources(
         .chain(goals)
         .chain([fund])
         .filter_map(|(from, name, available, goal_catches_up_by)| {
+            let most = match from {
+                CoverSource::EmergencyFund => asked.rest,
+                CoverSource::Bucket(_) => asked.coverable,
+            };
             let takes = Money {
                 minor_units: available
                     .minor_units
-                    .min(rest.minor_units)
+                    .min(most.minor_units)
                     .min(MAX_PLAN_AMOUNT_MINOR),
                 currency: available.currency,
             };

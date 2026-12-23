@@ -189,6 +189,19 @@ impl Figures {
             ..self
         }
     }
+
+    /// How much of what it is over by after `moves` one more cover would take off. What it is given
+    /// undoes what it gave, last taken first: what it spent and no longer had, which it is over
+    /// by, then what it saved and what it had left, which lower no overspend.
+    pub(super) fn coverable(self, moves: &Moves) -> i128 {
+        let gave = (moves.out_of - moves.into).max(0);
+        let from_own = gave.min(self.left + self.saved);
+        if from_own > 0 {
+            gave - from_own
+        } else {
+            self.after(moves).over
+        }
+    }
 }
 
 /// An item of the month's plan that a cover may name.

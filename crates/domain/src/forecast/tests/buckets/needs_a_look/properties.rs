@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use jiff::ToSpan;
 use jiff::civil::date;
-use proptest::prelude::{Strategy, any, prop_assert, prop_assert_eq};
+use proptest::prelude::{Strategy, any, prop_assert, prop_assert_eq, prop_oneof};
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 use proptest::{collection, option, proptest};
@@ -14,6 +14,7 @@ use super::super::super::properties::held;
 use super::super::super::{cash, fixed_fund, goal, monthly, usd, with_cover_months};
 use super::super::shares_agree::{buckets_of, budgets_from};
 use super::super::{TODAY, month};
+use super::bills_that_lent::terms;
 use super::{FIRST, at, flexible, id, look, spend};
 use crate::forecast::{
     BucketKind, Buckets, Caution, CoverInput, CoverOption, ForecastInput, ItemInput, LookEntry,
@@ -228,7 +229,7 @@ proptest! {
     /// Each source offered is one a cover may take its `takes` from, which frees exactly that. Each
     /// one a cover may take from frees no more than it is offered for, and so nothing if it isn't.
     #[test]
-    fn sources_are_what_a_cover_accepts(input in with_a_goal()) {
+    fn sources_are_what_a_cover_accepts(input in prop_oneof![with_a_goal(), terms()]) {
         let answer = buckets_of(&input);
         let before = held(&input);
         for one in overspends(look(&input)) {
@@ -258,12 +259,6 @@ proptest! {
                 };
                 of(&before) - of(&after)
             };
-            // A bill that lent money it has yet to pay needs that back, so it isn't freed.
-            let gets_back = answer.buckets.iter().find(|bucket| bucket.item == one.item);
-            let gets_back = gets_back
-                .filter(|bucket| bucket.kind != BucketKind::Budget && bucket.left.minor_units > 0)
-                .map_or(0, |bucket| bucket.covered_out.minor_units - bucket.covered_in.minor_units);
-            let gets_back = i128::from(gets_back.max(0));
             for source in &one.sources {
                 let asked = request(source.from, source.takes, !source.needs_confirmation);
                 let is_accepted = answer.check_cover(&asked).is_ok();
@@ -274,8 +269,17 @@ proptest! {
                 let is_fund = source.from == CoverSource::EmergencyFund;
                 let wanted = if is_fund { 0 } else { i128::from(source.takes.minor_units) };
                 let freed = freed(source.from, source.takes);
-                prop_assert!(freed <= wanted, "a source frees more than it gives");
-                prop_assert!(freed >= wanted - gets_back, "a source frees less than it gives");
+                prop_assert_eq!(freed, wanted, "a source frees another amount than it gives");
+            }
+            // A bill that lent more than it was given gets that back first, so it may be offered
+            // less than a cover may take: `follow` says that what it is offered comes off.
+            let lent = answer.buckets.iter().any(|bucket| {
+                bucket.item == one.item
+                    && bucket.kind != BucketKind::Budget
+                    && bucket.covered_out.minor_units > bucket.covered_in.minor_units
+            });
+            if lent {
+                continue;
             }
             for (from, has) in could_lend(&answer) {
                 let takes = Money {
@@ -295,12 +299,15 @@ proptest! {
                     prop_assert!(listed.is_none(), "money that is free already is offered");
                     continue;
                 }
-                // It gives what covered it first, and is over again.
-                let is_covered_bill = answer.buckets.iter().any(|one| {
-                    is_from(one.item) && one.kind != BucketKind::Budget && one.covered_in.minor_units > 0
+                // It gives what covered it first, and is over again; or it is over already.
+                let is_bill_in_need = answer.buckets.iter().any(|one| {
+                    is_from(one.item)
+                        && one.kind != BucketKind::Budget
+                        && (one.over.minor_units > 0
+                            || one.covered_in.minor_units > one.covered_out.minor_units)
                 });
-                if is_covered_bill {
-                    prop_assert!(listed.is_none(), "money that covers a bill is offered");
+                if is_bill_in_need {
+                    prop_assert!(listed.is_none(), "money that a bill needs is offered");
                     continue;
                 }
                 let offered = listed.map_or(0, |source| i128::from(source.takes.minor_units));

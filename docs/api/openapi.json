@@ -11960,7 +11960,7 @@
       },
       "CoverOption": {
         "type": "object",
-        "description": "Where the rest of an overspend could come from. A cover of `takes` from it is one\n[`Buckets::check_cover`] accepts, once confirmed if it must be.\n\nFour sources it accepts aren't offered, since their money isn't there to take:\n\n- a budget for which free money holds nothing this month, as for one that repeats less often than\n  monthly outside the month of its occurrence;\n- a bucket with a `cover_not_needed` entry, which would give that part first, and it is free\n  already: undo that cover and read the list again;\n- a bill or a one-off that was covered this month, which would give that part first and be over\n  again;\n- an emergency fund that paid for none of the overspends, or that nobody can say did, or whose\n  part is covered from it already.",
+        "description": "Where the rest of an overspend could come from. A cover of `takes` from it is one\n[`Buckets::check_cover`] accepts, once confirmed if it must be.\n\nAn overspent bill or one-off that lent more than it was given gets back first what it had left\nto pay or had saved, which lowers no overspend. So a bucket or a goal is offered to it only for\nthe part of `rest` past that, if any.\n\nFour sources it accepts aren't offered, since their money isn't there to take:\n\n- a budget for which free money holds nothing this month, as for one that repeats less often than\n  monthly outside the month of its occurrence;\n- a bucket with a `cover_not_needed` entry, which would give that part first, and it is free\n  already: undo that cover and read the list again;\n- a bill or a one-off that is over, or that was covered this month for more than it lent, which\n  would give that part first and be over again;\n- an emergency fund that paid for none of the overspends, or that nobody can say did, or whose\n  part is covered from it already.",
         "required": [
           "from",
           "name",
@@ -11998,7 +11998,7 @@
           },
           "takes": {
             "$ref": "#/components/schemas/Money",
-            "description": "What to take from it: the rest of the overspend, or all it has. An overspent bill that lent\nmoney it has yet to pay gets that back first, so some of its overspend stays listed."
+            "description": "What to take from it: the rest of the overspend, or all it has. The overspend is listed for\nexactly that much less once it is taken."
           }
         }
       },

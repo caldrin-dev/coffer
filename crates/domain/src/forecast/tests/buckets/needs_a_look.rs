@@ -21,6 +21,7 @@ use crate::plan::{
     SettlementKind, Thresholds,
 };
 
+mod bills_that_lent;
 mod following;
 mod longer_budgets;
 mod properties;

@@ -1241,7 +1241,8 @@ come in the order below, and each has a `kind`.
 | `transactions_to_check` | `count` transactions wait for a review. | Offer to go through them |
 | `auto_covered` | Free money absorbed an overspend at or below the threshold. | Nothing |
 
-- **What counts as `over`** is the bucket's `uncovered`: what covers took is no longer in it.
+- **What counts as `over`** is the bucket's `uncovered`: what covers took is no longer in it. For a
+  budget that repeats less often than monthly it is only the part this month added (below).
 - **Free money goes to the smallest overspends first**, in each currency apart, so that it takes as
   many as it can whole. When free money has no number in a currency, `free_money_covers` is `null`,
   `rest` is the whole overspend, the emergency fund isn't offered and nothing in that currency is
@@ -1256,11 +1257,16 @@ come in the order below, and each has a `kind`.
   offer the same money.
 - **Not offered**, though a cover would be accepted: a budget for which free money holds nothing
   this month (one that repeats less often than monthly, outside the month of its occurrence), a
-  bucket holding a cover it doesn't need (undo that cover first), and an emergency fund that paid
-  for none of the overspends. The emergency fund's `available` is what already came out of it:
+  bucket holding a cover it doesn't need (undo that cover first), a bill or a one-off that is over
+  or was given more by this month's covers than it lent, and an emergency fund that paid for none of
+  the overspends. The emergency fund's `available` is what already came out of it:
   covering from it records that and moves nothing.
-- **An overspent bill that lent money it has yet to pay** gets that back first, so covering it by
-  `takes` can leave some of its overspend listed.
+- **A source once taken is never asked for again.** The overspend is listed for exactly `takes`
+  less, and no other entry asks for more, so following the offers in any order ends.
+- **An overspent bill or one-off that lent more than it was given** gets back first what it still
+  had to pay or had saved, which lowers no overspend. Buckets and goals are offered to it only for
+  what is past that. Lessons of 100 a week that lent 50 and paid 108 for one week are over by 8 with
+  no bucket or goal offered: undo the cover they gave, or give them the 50 back.
 - **The heads-up** (`ahead_of_pace`) comes only once a quarter of the month has gone by, and never
   for a budget that repeats less often than monthly or one with nothing left.
 - **A bill a person settled** as paid or skipped is never listed as differing.
@@ -1273,7 +1279,7 @@ come in the order below, and each has a `kind`.
   what the fund paid: free money still covers what it did, and nobody is asked for the same money
   again. "Smallest" is by what each
   bucket was over by before this month's covers, so covering one never sends another back to
-  `needs_a_source`. A bill or a one-off that was itself covered this month isn't offered as a source.
+  `needs_a_source`.
 - **A month holds at most 200 covers.** With `cover_limit_reached`, every `sources` is empty: say so,
   and offer to take back a cover the member no longer wants.
 - `status`, `blockers` and `cautions` are free money's: `firm`, `provisional` or `unavailable`, and

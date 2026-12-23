@@ -28,6 +28,9 @@ pub(super) struct Overspent<'a> {
     /// What it would be over by with no cover of this month, given or lent. None changes it, so
     /// neither does one change the order free money goes in.
     pub(super) before_covers: i128,
+    /// How much of it a bucket or a goal can take off: less than all for a bill that lent money it
+    /// has yet to pay or saved, which gets that back first.
+    pub(super) coverable: i128,
 }
 
 /// A budget that repeats less often than monthly as last month left it.
@@ -54,12 +57,13 @@ pub(super) fn overspent<'a>(
 ) -> Result<Vec<Overspent<'a>>, ForecastError> {
     let (forecast, month) = (input.forecast, input.buckets.month);
     let last_month = as_last_month_left(forecast, month, input.months)?;
-    let mut payments: BTreeMap<PlannedItemId, i128> = BTreeMap::new();
+    let mut payments: BTreeMap<PlannedItemId, (i128, i128)> = BTreeMap::new();
     for (item, adjustment) in forecast.items.iter().zip(&reduction.by_item) {
         if let LineSource::PlannedItem { id } = item.source
             && item.in_force.contains_month(month)
         {
-            payments.insert(id, Figures::of_payments(item, adjustment, month).over);
+            let figures = Figures::of_payments(item, adjustment, month);
+            payments.insert(id, (figures.over, figures.coverable(&adjustment.moves)));
         }
     }
     let buckets = input.buckets.buckets.iter();
@@ -76,11 +80,14 @@ pub(super) fn overspent<'a>(
                     uncovered,
                     by_fund: (added - uncovered).max(0),
                     before_covers: figures.after(&last.moves).over - last.over,
+                    coverable: uncovered,
                 };
             }
-            let before_covers = if bucket.kind == BucketKind::Budget {
+            // A budget that is over has nothing left, so all it is given comes off that.
+            let (before_covers, coverable) = if bucket.kind == BucketKind::Budget {
                 let moved = wide(bucket.covered_in) - wide(bucket.covered_out);
-                (wide(bucket.spent) - (wide(bucket.planned) - moved)).max(0)
+                let before = (wide(bucket.spent) - (wide(bucket.planned) - moved)).max(0);
+                (before, uncovered)
             } else {
                 payments.get(&bucket.item).copied().unwrap_or_default()
             };
@@ -89,6 +96,7 @@ pub(super) fn overspent<'a>(
                 uncovered,
                 by_fund: over - uncovered,
                 before_covers,
+                coverable,
             }
         })
         .collect())

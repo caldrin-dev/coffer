@@ -10,6 +10,7 @@ use proptest::{collection, proptest};
 
 use super::super::super::{every, fixed_fund, monthly, paid_on, with_cover_months};
 use super::super::month;
+use super::bills_that_lent::terms;
 use super::from_item;
 use super::properties::{Overspend, months, overspends, with_a_goal};
 use super::{Evening, TODAY, at, d, flexible, id, look, spend, usd};
@@ -154,21 +155,23 @@ fn a_bill_that_was_covered_is_no_source() {
         ..monthly("Lessons", d(100), date(2026, 11, 2), CategoryId::new())
     };
     lessons.schedule = every(1, IntervalUnit::Weeks, date(2026, 11, 2));
-    let rows = [
-        spend(&restaurants, d(940)),
-        paid_on(lessons.category.unwrap(), d(108), date(2026, 11, 2)),
-    ];
     let items = [restaurants.clone(), hobbies.clone(), lessons.clone()];
-    let input = at(TODAY, d(-640), &items, &rows);
+    let paid = |amount| {
+        let rows = [
+            spend(&restaurants, d(940)),
+            paid_on(lessons.category.unwrap(), amount, date(2026, 11, 2)),
+        ];
+        at(TODAY, d(-640), &items, &rows)
+    };
     let lends = |input: &ForecastInput| {
         let found = overspends(look(input));
         let one = found.iter().find(|one| one.item == id(&restaurants));
         let mut sources = one.unwrap().sources.iter();
         sources.any(|source| source.from == CoverSource::Bucket(id(&lessons)))
     };
-    assert!(lends(&input), "before the cover");
+    assert!(lends(&paid(d(100))), "paid as planned");
     let from_hobbies = CoverSource::Bucket(id(&hobbies));
-    let input = covered(&input, from_hobbies, id(&lessons), d(8));
+    let input = covered(&paid(d(108)), from_hobbies, id(&lessons), d(8));
     assert!(!lends(&input), "it would be asked about again");
 }
 
@@ -205,14 +208,16 @@ fn total(asked: &BTreeMap<PlannedItemId, Money>, currency: Currency) -> i64 {
     of_currency.map(|money| money.minor_units).sum()
 }
 
-/// Takes one offered source after another, as `picks` says, and answers the kinds it took, or what
-/// went wrong.
+/// Takes one offered source after another, in the order `picks` says over and over, until none is
+/// offered. Each must take what it gives off what its entry asks for, and raise no other. No
+/// overspend asks a source twice, so the list ends. Answers the kinds it took, or what went wrong.
 fn follow(mut input: ForecastInput, picks: &[(u8, u8)]) -> Result<Vec<&'static str>, String> {
     let mut found = overspends(look(&input));
     let first = asked(&found);
     let mut from_fund: BTreeMap<Currency, i64> = BTreeMap::new();
     let mut took = Vec::new();
-    for &(entry, source) in picks {
+    let mut pairs = Vec::new();
+    for &(entry, source) in picks.iter().cycle() {
         let before = asked(&found);
         let offers: Vec<&Overspend> = found.iter().filter(|one| !one.sources.is_empty()).collect();
         if offers.is_empty() {
@@ -230,9 +235,26 @@ fn follow(mut input: ForecastInput, picks: &[(u8, u8)]) -> Result<Vec<&'static s
             let sum = from_fund.entry(source.takes.currency).or_default();
             *sum += source.takes.minor_units;
         }
+        if pairs.contains(&(one.item, source.from)) {
+            return Err(format!("the same {kind} is asked twice for one overspend"));
+        }
+        pairs.push((one.item, source.from));
         input = covered(&input, source.from, one.item, source.takes);
-        found = overspends(look(&input));
-        for (item, rest) in asked(&found) {
+        let (to, wanted) = (one.item, one.rest.minor_units - source.takes.minor_units);
+        let entries = look(&input);
+        let is_new = |entry: &LookEntry| {
+            let made = input.covers.last().map(|cover| cover.id);
+            matches!(entry, LookEntry::CoverNotNeeded { cover, .. } if Some(*cover) == made)
+        };
+        if entries.iter().any(is_new) {
+            return Err(format!("what a {kind} just gave isn't needed"));
+        }
+        found = overspends(entries);
+        let after = asked(&found);
+        if after.get(&to).map_or(0, |rest| rest.minor_units) != wanted {
+            return Err(format!("a {kind} doesn't lower its entry by what it gives"));
+        }
+        for (item, rest) in after {
             let Some(asked) = before.get(&item) else {
                 return Err(format!("after a {kind}, another entry needs a source"));
             };
@@ -264,6 +286,13 @@ proptest! {
     /// The same of households with longer budgets, shared categories and covers already made.
     #[test]
     fn no_source_taken_asks_for_more_of_any_household(input in with_a_goal(), picks in picks()) {
+        let answer = follow(input, &picks);
+        prop_assert!(answer.is_ok(), "{:?}", answer);
+    }
+
+    /// The same of weekly bills that lend to budgets and to each other, with weeks left to pay.
+    #[test]
+    fn no_source_taken_asks_for_more_of_a_bill_that_lent(input in terms(), picks in picks()) {
         let answer = follow(input, &picks);
         prop_assert!(answer.is_ok(), "{:?}", answer);
     }
