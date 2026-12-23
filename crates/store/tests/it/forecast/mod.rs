@@ -8,6 +8,7 @@
 
 mod goals;
 mod reads;
+mod report_rows;
 mod rule_filed;
 
 use coffer_domain::accounts::{AccountKind, AccountName, BalanceSource, BelongsTo, LiquidityClass};

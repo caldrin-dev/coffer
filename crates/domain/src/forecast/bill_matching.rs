@@ -89,9 +89,9 @@ pub(super) struct Matching {
     pub(super) seen: Vec<Seen>,
     /// The transactions that come out of a budget's pool, and how much of each.
     pub(super) taken: BTreeMap<usize, i128>,
-    /// What occurrences settled as paid in `as_of`'s month take from their pool, where no
-    /// transaction fits them: the money was spent somehow, and may be in the pool.
-    pub(super) settled_charges: BTreeMap<PoolKey, i128>,
+    /// What each occurrence settled as paid takes from its pool, by its position in the bills,
+    /// where no transaction fits it: the money was spent somehow, and may be in the pool.
+    pub(super) settled_charges: BTreeMap<usize, i128>,
     /// The refunds that undid no charge.
     pub(super) uncounted_refunds: Vec<usize>,
 }
@@ -334,7 +334,7 @@ fn point_at_the_rest(
                     *free -= covered;
                     charge -= covered;
                 }
-                *matching.settled_charges.entry(bill.key).or_default() += charge;
+                matching.settled_charges.insert(position, charge);
             }
             // It stays with the budget, but no more than the bill: were it the payment, what is
             // over isn't the budget's either, and the need would read below the truth.

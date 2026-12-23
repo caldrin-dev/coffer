@@ -1099,8 +1099,8 @@ average covers, ending at its row's month).
 per list.)
 
 - `planned` is the occurrences of today's active items that fall in the month,
-  bucketed where they fall, not spread across months. The plan has no history:
-  editing an item rewrites past months. `difference` is `planned` minus `actual`.
+  bucketed where they fall, not spread across months. Each month reads
+  the amount, category and spending kind the item had then, on today's schedule. `difference` is `planned` minus `actual`.
 - `actual` is posted splits on any of the household's accounts, counted or not
   (balance dates decide what a forecast may trust, not what happened): spending
   in an `expense` category, income in an `income` one, net of refunds, so a month
@@ -1147,17 +1147,34 @@ per list.)
   moving or widening `from` changes it. Today's month counts all its budget
   occurrences, including those still to come. A bill has no rollover, and the
   forecast carries nothing over.
-- A rollover's `spent` is the category's `actual` less the payments that paid a bill or
-  a one-off in it, matched as the forecast matches them: a bill planned at 1,000 and
-  paid 1,080 takes 1,080. A payment comes out of the month it was posted in, even when
-  it was early or late for its bill, and pays one bill only. A bill nothing matched takes
-  nothing, so if one was paid at an amount too far off, its payment shows as spent on
-  the budget. Unlike the forecast, the matching reads every payment `actual` counts,
-  on any of the household's accounts and whatever its last balance shows. A payment
-  refunded within the reported months paid nothing, and any other refund lowers `spent`.
-- A settled bill or one-off takes nothing from the month's spending in `rollovers`: it
-  was paid some other way, so spending in its category wasn't for it, and all of that
-  goes on the budget.
+- A rollover's `spent` is the category's `actual` less what its bills and one-offs take,
+  which is what they take in the forecast on the month's last day, or
+  today: rent planned at 1,000 and paid 1,080 takes 1,080, when 1,080 is more than the
+  category's budgets plan for the month. A payment comes out of the month it was posted
+  in, even when it was early or late for its bill, and pays one bill only. Unlike the
+  forecast, the matching reads every payment `actual` counts, on any of the household's
+  accounts and whatever its last balance shows.
+- A payment that isn't told apart from the budget's spending stays on the budget, up to
+  the bill's amount, even when it is close to the bill. In a category with a budget of 400, a
+  bill of 100 paid at 105 leaves 100 on the budget: 105 fits the bill, but it isn't the
+  exact amount and the budget could have spent it. A category of its own for the bill, or
+  settling its month as `paid`, ends that.
+- A bill's payment also stays on the budget, all of it, when it:
+  - is more than 10% off the bill, more than 7 days before it, or for a bill dated before
+    last month;
+  - is flagged as a possible duplicate;
+  - was undone by a refund of 25% to 110% of it within the reported months, even one for
+    something else: the newest charge the refund fits is the one undone. Rent of 1,000 with 300
+    back leaves 700. Any other refund only lowers `spent`;
+  - came after others that caught up on late bills, since each pays the oldest unpaid bill
+    of its month and the one before, and none may be left for the last.
+- A bill settled as [`paid`](#settling-a-month) takes the payment that fits it, or, when none
+  does, up to its own amount from what the category spent. One settled as `skipped` takes
+  nothing.
+- A bill settled as `paid` that no payment fits takes its amount once over the reported
+  months, the earliest first. One forecast sees one month, so it can take that amount in
+  the month before the bill's, in its own and in the next. That is why reports of single
+  months may not add up to one report of them all.
 - `cautions` lists what to look at, changing no amount above. For now only
   `transfer_link_rate_mismatch` (`link`, `outflow`, `inflow`, `expected_inflow`, `rate_on`,
   `manual_rate`): a [transfer link](agent-usage.md#across-currencies) between counted accounts in

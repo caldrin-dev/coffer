@@ -881,10 +881,12 @@ balance dates decide what a forecast may trust, not what happened.
 
 Unlike the forecast, which carries no leftovers over, the report shows a rollover per
 category and currency with a budget (R9): what was budgeted over the reported months up
-to today's, less what they spent on it: each month's `actual` less the payments posted in it
-that paid a bill or a one-off, matched as the forecast on the month's last day, or today, matches
-them (R9b), but among every payment `actual` counts. A settled occurrence (R9a) takes none, and a
-net refund adds to what is left. Items share a category's pool, so it isn't per item. A bill has none.
+to today's, less what they spent on it: each month's `actual` less what the bills and one-offs
+take of it, exactly what the forecast on the month's last day, or today, takes off the category's pool
+(R9, R9a, R9b), but among every payment `actual` counts. A payment comes out of the month it was posted
+in, once. A bill settled as `paid` that nothing fits can come off the pool in three forecasts, a month
+apart; over several reported months it takes its amount once, earliest first. A net refund adds to what
+is left. Items share a category's pool, so it isn't per item. A bill has none.
 A month's spending counts only while a budget in that category and currency is running,
 from the month of its first occurrence through the month of its end date, so a
 bi-monthly budget's off-month counts and what came before or after doesn't.
@@ -1060,9 +1062,8 @@ what-if reads settlements as they stand and can't add one, and a hypothetical it
 
 Plan versus actual keeps a settled occurrence in `planned`, since it is what was planned; a
 row's `settled` says how much of `planned` is, and the report's `settled` which item, month
-and kind, so the difference is no surprise. A settled occurrence takes nothing from a rollover's
-spending: a settlement says that bill was paid some other
-way, so spending in its category wasn't for it. The forecast page says what is settled in plain
+and kind, so the difference is no surprise. A settled occurrence takes from a rollover's
+spending what it takes off the forecast's pool, so `skipped` takes nothing (R6). The forecast page says what is settled in plain
 words, says each `settled_budgets` note in a sentence, can settle what a caution asks about and can undo what it lists (R14).
 
 **R10. Actuals** count only posted, non-goal-linked `expense` splits on counted
@@ -1172,8 +1173,9 @@ as_of + M months)`, budgets' earlier days this month not among them, per currenc
 clamps to a shorter month. Totals past `i64` answer 422, never a wrapped
 number.
 
-**R21. The plan has no history.** Plan versus actual applies today's active items
-to past months, so a plan edit rewrites past months' "planned". "Normalized into
+**R21. What a past month planned.** Plan versus actual reads each item's amount, category and
+spending kind in force that month (money redesign §10.3), on today's schedule and for today's active
+items, so changing a schedule still rewrites past months' "planned". "Normalized into
 months" means occurrences bucketed where they fall, not amortized.
 
 **R22. Not in this plan:** MCP (§6.12, since built), rules, transfer links, a starter category

@@ -5,9 +5,11 @@
 //! is no partial answer. It writes nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 
 use coffer_domain::forecast::{
-    ForecastError, ForecastInput, SpentTransaction, bill_payments_posted_in, payments_read_from,
+    CategorySpent, ForecastError, ForecastInput, SpentTransaction, payments_read_from,
+    taken_by_bills,
 };
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{CategoryId, PlannedItemId};
@@ -15,6 +17,7 @@ use coffer_domain::plan::{CalendarMonth, PlanSpending, validate_as_of};
 use coffer_domain::plan_report::{
     GoalMonth, MonthPaid, PlanReport, PlanReportInput, ReportItem, plan_vs_actual, report_window,
 };
+use coffer_domain::transactions::CategoryKind;
 use coffer_store::{PlanReportData, PlannedItemRecord, StoreError};
 use jiff::civil::Date;
 use serde::Deserialize;
@@ -101,8 +104,8 @@ impl Ledger {
     }
 }
 
-/// What paid a bill in each of the `months` from `from` up to today's, by the month it was
-/// posted in: matched once a month, as the forecast on the month's last day, or today, does.
+/// What bills take from the spending of each of the `months` from `from` up to today's: matched
+/// once a month, as the forecast on the month's last day, or today, does.
 ///
 /// Each matching also reads the payments posted later in the report, for the refunds among
 /// them: a payment refunded in a reported month paid nothing, as `actual` nets the two. They
@@ -131,12 +134,10 @@ fn bills_paid(
     let settled = settled_months(&data.settlements);
     let not_settled = BTreeMap::new();
 
-    let mut found = Vec::new();
-    let mut month = from;
-    for _ in 0..months {
-        if month.first_day() > today {
-            break;
-        }
+    let up_to_today = iter::successors(Some(from), |month| Some(month.next()))
+        .take(usize::from(months))
+        .take_while(|month| month.first_day() <= today);
+    let taken = taken_by_bills(up_to_today.map(|month| {
         let as_of = month.first_day().last_of_month().min(today);
         let read_from = payments_read_from(as_of);
         let items = active
@@ -151,18 +152,28 @@ fn bills_paid(
             .filter(|row| row.posted_on >= read_from)
             .copied()
             .collect();
-        let matched =
-            ForecastInput::to_match_bills(as_of, items, readable, data.earliest_transaction);
-        let paid = bill_payments_posted_in(&matched, month)?;
-        found.extend(paid.into_iter().map(|payment| MonthPaid {
-            month,
-            category: payment.category,
-            currency: payment.paid.amount.currency,
-            paid_minor: payment.paid.amount.minor_units,
-        }));
-        month = month.next();
-    }
-    Ok(found)
+        let spent = data
+            .actuals
+            .iter()
+            .filter(|row| row.month == month && row.kind == CategoryKind::Expense)
+            .filter(|row| bill_categories.contains(&row.category))
+            .map(|row| CategorySpent {
+                category: row.category,
+                currency: row.currency,
+                spent_minor: row.net_minor.saturating_neg(),
+            })
+            .collect();
+        ForecastInput::to_match_bills(as_of, items, spent, readable, data.earliest_transaction)
+    }))?;
+    Ok(taken
+        .into_iter()
+        .map(|taken| MonthPaid {
+            month: taken.month,
+            category: taken.category,
+            currency: taken.amount.currency,
+            paid_minor: taken.amount.minor_units,
+        })
+        .collect())
 }
 
 /// The calculation's input. An inactive item is in it too: it plans nothing, but a goal's

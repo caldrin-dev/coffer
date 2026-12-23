@@ -10,11 +10,13 @@ use super::properties::input;
 use super::{
     AS_OF, budget, goal, household, hypothetical, inflow, monthly, one_off, paid_on, stored, usd,
 };
+use crate::forecast::reduction::{is_stored_budget, pool_key};
 use crate::forecast::{
-    ForecastInput, ItemInput, LineSource, PaidBy, PaidOccurrence, SpentTransaction,
-    bill_payments_posted_in, bills_paid_in, compute_forecast,
+    ForecastInput, ItemInput, LineSource, PaidBy, PaidOccurrence, SpentTransaction, bills_paid_in,
+    compute_forecast, taken_by_bills,
 };
 use crate::ids::CategoryId;
+use crate::money::Currency;
 use crate::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending, SettlementKind};
 
 fn month(of: Date) -> CalendarMonth {
@@ -90,30 +92,220 @@ fn a_payment_in_the_next_month_pays_last_months_bill() {
     assert_eq!(paid, [(date(2026, 10, 28), Some(paid_by(&row, 1_000, 0)))]);
 }
 
-/// The payments posted in November for a rent of the 28th: late for October's on the 3rd, and
-/// November's own. The one posted in October isn't November's, whichever bill it paid, and food
-/// bought from a budget pays none.
+/// What bills take in the month of each of `days`, one input per day, from `items` and all of
+/// `rows`, with history since before the first look-back.
+fn taken_in(days: &[Date], items: &[ItemInput], rows: &[SpentTransaction]) -> Vec<i64> {
+    let inputs = days.iter().map(|&as_of| {
+        let spent: i64 = rows
+            .iter()
+            .filter(|row| month(row.posted_on) == month(as_of))
+            .map(|row| row.spent_minor)
+            .sum();
+        let spent = rows
+            .first()
+            .map(|row| super::spent(row.category, spent))
+            .into_iter()
+            .collect();
+        let seen_since = Some(date(2020, 1, 1));
+        ForecastInput::to_match_bills(as_of, items.to_vec(), spent, rows.to_vec(), seen_since)
+    });
+    let taken = taken_by_bills(inputs).unwrap();
+    days.iter()
+        .map(|&day| {
+            taken
+                .iter()
+                .filter(|taken| taken.month == month(day))
+                .map(|taken| taken.amount.minor_units)
+                .sum()
+        })
+        .collect()
+}
+
+/// November holds 1,080 late for October's rent of the 28th, November's own 1,000 and 40 of food:
+/// the bills take 2,080. The 1,000 posted in October is October's, whichever bill it paid.
 #[test]
-fn a_months_payments_are_those_posted_in_it() {
+fn a_month_gives_the_payments_posted_in_it() {
     let home = CategoryId::new();
-    let rent = monthly("Rent", usd(1_000), date(2026, 9, 28), home);
-    let food = budget(monthly("Food", usd(300), date(2026, 9, 1), home));
-    let rows = vec![
+    let items = [
+        monthly("Rent", usd(1_000), date(2026, 9, 28), home),
+        budget(monthly("Food", usd(300), date(2026, 9, 1), home)),
+    ];
+    let rows = [
         paid_on(home, usd(1_000), date(2026, 10, 2)),
         paid_on(home, usd(1_080), date(2026, 11, 3)),
         paid_on(home, usd(40), date(2026, 11, 4)),
         paid_on(home, usd(1_000), date(2026, 11, 28)),
     ];
-    let expected = [paid_by(&rows[1], 1_080, 80), paid_by(&rows[3], 1_000, 0)];
-    let as_of = date(2026, 11, 30);
-    let seen_since = Some(date(2026, 9, 1));
-    let input = ForecastInput::to_match_bills(as_of, vec![rent, food], rows, seen_since);
+    let days = [date(2026, 10, 31), date(2026, 11, 30)];
+    assert_eq!(taken_in(&days, &items, &rows), [1_000, 2_080]);
+}
 
-    let payments = bill_payments_posted_in(&input, month(as_of)).unwrap();
+/// What spending took off a budget of 500, on the 20th, in the forecast as of the 15th, and what
+/// the bills of the 5th leave it of the month's spending: the rollover's figure.
+fn both_answers(
+    bills: &[i64],
+    settled: Option<SettlementKind>,
+    posted: &[(i64, Date)],
+) -> (i64, i64) {
+    let home = CategoryId::new();
+    let mut items: Vec<ItemInput> = bills
+        .iter()
+        .map(|&minor| ItemInput {
+            settled: settled
+                .map(|kind| (month(AS_OF), kind))
+                .into_iter()
+                .collect(),
+            ..monthly("Bill", usd(minor), date(2026, 11, 5), home)
+        })
+        .collect();
+    items.push(budget(monthly(
+        "Upkeep",
+        usd(500),
+        date(2026, 11, 20),
+        home,
+    )));
+    let rows: Vec<SpentTransaction> = posted
+        .iter()
+        .map(|&(minor, on)| paid_on(home, usd(minor), on))
+        .collect();
+    let spent: i64 = posted.iter().map(|&(minor, _)| minor).sum();
+    let forecast = compute_forecast(&ForecastInput {
+        items: items.clone(),
+        category_spent: vec![super::spent(home, spent)],
+        spent_transactions: rows.clone(),
+        ..household()
+    })
+    .unwrap();
+    let taken: i64 = taken_in(&[AS_OF], &items, &rows).iter().sum();
+    let reduced_by = super::line(&forecast, "Upkeep").reduced_by.minor_units;
+    (reduced_by, spent - taken)
+}
 
-    let paid: Vec<PaidBy> = payments.iter().map(|payment| payment.paid).collect();
-    assert_eq!(paid, expected);
-    assert!(payments.iter().all(|payment| payment.category == home));
+#[test]
+fn a_budget_is_left_the_same_as_in_the_forecast() {
+    let paid = Some(SettlementKind::Paid);
+    let skipped = Some(SettlementKind::Skipped);
+    let on = |day| date(2026, 11, day);
+    for (name, bills, settled, posted, expected) in [
+        (
+            "paid",
+            &[1_000][..],
+            None,
+            &[(1_050, on(5)), (40, on(6))][..],
+            40,
+        ),
+        ("unclear, over the bill", &[450], None, &[(480, on(5))], 450),
+        ("unclear, a bill of 100", &[100], None, &[(105, on(5))], 100),
+        (
+            "unclear, under the bill",
+            &[450],
+            None,
+            &[(430, on(5))],
+            430,
+        ),
+        (
+            "settled, fits",
+            &[450],
+            paid,
+            &[(480, on(5)), (40, on(6))],
+            40,
+        ),
+        (
+            "settled, in parts",
+            &[100],
+            paid,
+            &[(50, on(5)), (50, on(6))],
+            0,
+        ),
+        ("settled, past 10%", &[200], paid, &[(230, on(5))], 30),
+        ("settled, too little", &[100], paid, &[(60, on(5))], 0),
+        (
+            "skipped",
+            &[100],
+            skipped,
+            &[(100, on(5)), (40, on(6))],
+            140,
+        ),
+        (
+            "two bills, both paid",
+            &[100, 200],
+            None,
+            &[(200, on(5)), (100, on(5)), (40, on(6))],
+            40,
+        ),
+        (
+            "two bills, one paid",
+            &[100, 200],
+            None,
+            &[(200, on(5)), (40, on(6))],
+            40,
+        ),
+        (
+            "two settled, one payment",
+            &[100, 200],
+            paid,
+            &[(200, on(5)), (140, on(6))],
+            40,
+        ),
+        // Settling the first sends its payment to the second, which then needs nothing.
+        (
+            "two settled, too little",
+            &[100, 105],
+            paid,
+            &[(105, on(5))],
+            0,
+        ),
+    ] {
+        assert_eq!(
+            both_answers(bills, settled, posted),
+            (expected, expected),
+            "{name}"
+        );
+    }
+}
+
+/// A bill settled as paid, that nothing fits, claims its amount once: what the months before it
+/// left of it, or what they took early. Seen alone, each month claims all it can, as the forecast
+/// on its last day does.
+#[test]
+fn a_settled_bill_claims_its_amount_once() {
+    let home = CategoryId::new();
+    let days = [date(2026, 10, 31), date(2026, 11, 30)];
+    for (name, bill_on, posted, together, alone) in [
+        (
+            "October's, where October had 60",
+            date(2026, 10, 5),
+            [(60, date(2026, 10, 12)), (70, date(2026, 11, 3))],
+            [60, 40],
+            [60, 40],
+        ),
+        (
+            "November's, claimed in October's last week",
+            date(2026, 11, 3),
+            [(70, date(2026, 10, 12)), (80, date(2026, 11, 9))],
+            [70, 30],
+            [70, 80],
+        ),
+    ] {
+        let mut bill = one_off("Bill", usd(100), bill_on, home);
+        bill.settled.insert(month(bill_on), SettlementKind::Paid);
+        let items = [bill];
+        let rows = posted.map(|(minor, on)| paid_on(home, usd(minor), on));
+        assert_eq!(taken_in(&days, &items, &rows), together, "{name}");
+        let each = days.map(|day| taken_in(&[day], &items, &rows)[0]);
+        assert_eq!(each, alone, "{name}, a month at a time");
+    }
+}
+
+/// A refund beyond the month's spending gives the budget money back, and a settled bill, with
+/// nothing there to claim, takes none of it.
+#[test]
+fn a_settled_bill_claims_nothing_from_a_month_of_refunds() {
+    let home = CategoryId::new();
+    let mut bill = one_off("Bill", usd(100), date(2026, 11, 5), home);
+    bill.settled.insert(month(AS_OF), SettlementKind::Paid);
+    let rows = [paid_on(home, usd(-30), date(2026, 11, 6))];
+    assert_eq!(taken_in(&[AS_OF], &[bill], &rows), [0]);
 }
 
 /// Every bill and one-off of the month is listed, by date, paid or not, one not yet due and one
@@ -187,5 +379,40 @@ proptest! {
             }
         }
         prop_assert_eq!(bills.len(), expected);
+    }
+
+    /// What spending takes off a category's budgets is what the bills leave of it, up to what
+    /// those budgets plan.
+    #[test]
+    fn it_leaves_budgets_what_the_forecast_does(generated in input()) {
+        let input = ForecastInput { today: generated.as_of, ..generated };
+        let forecast = compute_forecast(&input).unwrap();
+        let taken = taken_by_bills([input.clone()]).unwrap();
+        let mut spent: BTreeMap<(CategoryId, Currency), i64> = BTreeMap::new();
+        for row in &input.category_spent {
+            *spent.entry((row.category, row.currency)).or_default() += row.spent_minor;
+        }
+
+        for (&(category, currency), &spent) in &spent {
+            let in_pool = |item: &&ItemInput| {
+                pool_key(item) == Some((category, currency)) && is_stored_budget(item)
+            };
+            let taken: i64 = taken
+                .iter()
+                .filter(|row| (row.category, row.amount.currency) == (category, currency))
+                .map(|row| row.amount.minor_units)
+                .sum();
+            let (mut planned, mut reduced_by) = (0, 0);
+            for item in input.items.iter().filter(in_pool) {
+                let held = item.occurrences_in(month(input.as_of)).len();
+                planned += item.amount.minor_units * i64::try_from(held).unwrap();
+                reduced_by += forecast
+                    .items
+                    .iter()
+                    .find(|line| line.source == item.source)
+                    .map_or(0, |line| line.reduced_by.minor_units);
+            }
+            prop_assert_eq!(reduced_by, (spent - taken).clamp(0, planned));
+        }
     }
 }

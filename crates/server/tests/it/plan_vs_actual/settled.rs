@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::{ITEMS, World, budget, monthly, row, usd, world};
 
 impl World {
-    async fn settle(&self, item: &Value, month: &str, kind: &str) {
+    pub(super) async fn settle(&self, item: &Value, month: &str, kind: &str) {
         let uri = format!("{ITEMS}/{}/settlements/{month}", item.as_str().unwrap());
         self.admin_send(Method::PUT, &uri, &json!({"kind": kind}))
             .await;
@@ -77,10 +77,10 @@ async fn an_inactive_item_shows_nothing_settled() {
 }
 
 /// 100.00 and 50.00 spent in Food, with a 100.00 bill and a 300.00 budget. The 100.00 paid the
-/// bill, so 50.00 went on the budget. Settled, the spending wasn't for it: all 150.00 did, and
-/// the row still plans both.
+/// bill, so 50.00 went on the budget. Settled as paid, it is still the bill's; as skipped, all
+/// 150.00 went on the budget. The row plans both either way.
 #[tokio::test]
-async fn a_settled_bill_takes_no_share_of_the_rollover() {
+async fn only_a_skipped_bill_takes_no_share_of_the_rollover() {
     let world = world().await;
     let checking = world.checking().await;
     let food = world.expense("Food").await;
@@ -93,14 +93,16 @@ async fn a_settled_bill_takes_no_share_of_the_rollover() {
     let before = world.report("from=2026-11&months=1").await;
     assert_eq!(before["rollovers"][0]["spent"], usd(5_000));
 
-    world.settle(&kit, "2026-11", "paid").await;
+    for (kind, spent, rollover) in [("paid", 5_000, 25_000), ("skipped", 15_000, 15_000)] {
+        world.settle(&kit, "2026-11", kind).await;
 
-    let report = world.report("from=2026-11&months=1").await;
-    let rollover = &report["rollovers"][0];
-    assert_eq!(rollover["budgeted"], usd(30_000));
-    assert_eq!(rollover["spent"], usd(15_000));
-    assert_eq!(rollover["rollover"], usd(15_000));
-    let row = row(&report, "2026-11", food);
-    assert_eq!(row["planned"], usd(40_000));
-    assert_eq!(row["settled"], usd(10_000));
+        let report = world.report("from=2026-11&months=1").await;
+        let line = &report["rollovers"][0];
+        assert_eq!(line["budgeted"], usd(30_000), "{kind}");
+        assert_eq!(line["spent"], usd(spent), "{kind}");
+        assert_eq!(line["rollover"], usd(rollover), "{kind}");
+        let row = row(&report, "2026-11", food);
+        assert_eq!(row["planned"], usd(40_000), "{kind}");
+        assert_eq!(row["settled"], usd(10_000), "{kind}");
+    }
 }

@@ -144,6 +144,86 @@ async fn a_payment_refunded_in_a_reported_month_paid_nothing() {
     assert_eq!(spent(&world, "from=2026-10&months=2").await, usd(5_000));
 }
 
+/// October's rent was skipped, so of two payments in November one paid November's and the other
+/// is the budget's.
+#[tokio::test]
+async fn a_bill_skipped_in_october_takes_nothing_in_november() {
+    let world = world().await;
+    let checking = world.checking().await;
+    let home = world.expense("Home").await;
+    let rent = world
+        .item(&monthly("Rent", "outflow", 100_000, home, "2026-10-05"))
+        .await;
+    world.item(&budget("Upkeep", 40_000, home)).await;
+    world.posted(checking, "2026-09-20", -1_000, home).await;
+    world.posted(checking, "2026-10-12", -5_000, home).await;
+    world.posted(checking, "2026-11-04", -100_000, home).await;
+    world.posted(checking, "2026-11-05", -100_000, home).await;
+    let query = "from=2026-10&months=2";
+    assert_eq!(spent(&world, query).await, usd(5_000), "both paid a rent");
+
+    world.settle(&rent, "2026-10", "skipped").await;
+
+    assert_eq!(spent(&world, query).await, usd(105_000));
+}
+
+/// October's rent was settled as paid, and nothing fits it: October has 600.00 that may be it and
+/// November 700.00. It takes 1,000.00 over the two months, not from each.
+#[tokio::test]
+async fn a_settled_bill_is_taken_once_over_the_months() {
+    let world = world().await;
+    let checking = world.checking().await;
+    let home = world.expense("Home").await;
+    let mut rent = monthly("Rent", "outflow", 100_000, home, "2026-10-05");
+    rent["schedule"]["end_on"] = json!("2026-10-31");
+    let rent = world.item(&rent).await;
+    world.item(&budget("Upkeep", 40_000, home)).await;
+    world.posted(checking, "2026-09-20", -1_000, home).await;
+    world.posted(checking, "2026-10-12", -60_000, home).await;
+    world.posted(checking, "2026-11-03", -70_000, home).await;
+
+    world.settle(&rent, "2026-10", "paid").await;
+
+    assert_eq!(spent(&world, "from=2026-10&months=2").await, usd(30_000));
+}
+
+/// A bill and a budget in dollars and in euros, in one category. The 1,000.00 euros are as much
+/// as the dollar rent and too far off the euro one, so they are the euro budget's.
+#[tokio::test]
+async fn bills_in_two_currencies_are_paid_apart() {
+    let world = world().await;
+    let home = world.expense("Home").await;
+    for (currency, bill, posted) in [
+        ("USD", 100_000, &[100_000_i64, 5_000][..]),
+        ("EUR", 80_000, &[80_000, 7_000, 100_000]),
+    ] {
+        let account = world.holding_in(currency, "checking", currency).await;
+        for mut item in [
+            monthly("Rent", "outflow", bill, home, "2026-01-05"),
+            budget("Upkeep", 40_000, home),
+        ] {
+            item["amount"]["currency"] = json!(currency);
+            world.item(&item).await;
+        }
+        for minor_units in posted {
+            world
+                .posted(account, "2026-10-05", -minor_units, home)
+                .await;
+        }
+    }
+
+    let report = world.report("from=2026-10&months=1").await;
+
+    let spent: Vec<&Value> = report["rollovers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| &line["spent"])
+        .collect();
+    let euros = json!({"minor_units": 107_000, "currency": "EUR"});
+    assert_eq!(spent, [&euros, &usd(5_000)]);
+}
+
 /// The rent is 1,500.00 from November: October's payment is matched to what October planned.
 #[tokio::test]
 async fn a_past_months_payment_is_matched_to_that_months_amount() {

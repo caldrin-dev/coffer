@@ -6,7 +6,7 @@ use super::{Happened, Key, MonthPaid, Pair, PlanReportInput, Planned, ReportItem
 use crate::forecast::{ForecastError, money};
 use crate::plan::{CalendarMonth, PlanSchedule, PlanSpending};
 
-/// What paid bills, added up by month, category and currency.
+/// What bills take, added up by month, category and currency.
 pub(super) fn paid_by_month(bills_paid: &[MonthPaid]) -> BTreeMap<Key, i128> {
     let mut paid: BTreeMap<Key, i128> = BTreeMap::new();
     for row in bills_paid {

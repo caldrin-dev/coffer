@@ -19,10 +19,9 @@
 //!   between the legs stays what it is filed as.
 //!
 //! An occurrence a person settled (R9a) stays in `planned`, since it is what was planned, and
-//! the row's `settled` says how much of it is. It takes no share of a rollover's spending:
-//! a settlement says that bill was paid some other way, so spending in its category wasn't
-//! for it. Any other bill takes what the forecast's matching says paid it, never what it
-//! planned.
+//! the row's `settled` says how much of it is. A rollover's spending is what the bills in its
+//! category leave to the budget, and they take what the forecast says they take
+//! ([`taken_by_bills`](crate::forecast::taken_by_bills)), settled or not.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -59,7 +58,7 @@ pub struct PlanReportInput {
     pub items: Vec<ReportItem>,
     /// Per month, category and currency, as far back as [`report_window`] says.
     pub actuals: Vec<MonthActual>,
-    /// What paid a bill or a one-off in the reported months up to today's, which no budget
+    /// What bills and one-offs take from the reported months up to today's, which no budget
     /// spent. Each is part of its month's `actuals`.
     pub bills_paid: Vec<MonthPaid>,
     pub uncategorized: Vec<MonthUncategorized>,
@@ -118,11 +117,11 @@ pub struct MonthActual {
     pub possible_duplicate_minor: i64,
 }
 
-/// What was posted in one month and paid a bill or a one-off, in its category and currency. A
-/// month may have several.
+/// What bills and one-offs take from one month's spending in a category and currency, as
+/// [`taken_by_bills`](crate::forecast::taken_by_bills) says. A month may have several.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MonthPaid {
-    /// The month it was posted in, whichever month the bill is dated in.
+    /// The month it was spent in, whichever month the bill is dated in.
     pub month: CalendarMonth,
     pub category: CategoryId,
     pub currency: Currency,

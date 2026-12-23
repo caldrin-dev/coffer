@@ -22,6 +22,7 @@
 //! so far that settling raises the need.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 
 use jiff::Span;
 use jiff::civil::Date;
@@ -83,6 +84,14 @@ pub(super) struct Reduction {
     /// The pools where a bill settled as paid decided how much of the spending is the budget's,
     /// because no transaction says what paid it.
     pub(super) assumed: BTreeSet<PoolKey>,
+    /// The occurrences that could take a payment, by date and then input order.
+    pub(super) bills: Vec<Bill>,
+    /// What the transactions say of `bills`.
+    pub(super) matching: Matching,
+    /// What each category and currency spent this month.
+    pub(super) spent: BTreeMap<PoolKey, i128>,
+    /// What `bills` left of `spent` to the budgets. Below 0 there is nothing left.
+    pub(super) left_to_budgets: BTreeMap<PoolKey, i128>,
 }
 
 /// A stored outflow's category, the only kind of item that shares a pool.
@@ -128,18 +137,22 @@ fn occurrences(
     })
 }
 
+/// What spending through the day `spent_through` does to the plan over a window up to
+/// `end_exclusive`. `category_spent` holds the spending of `as_of`'s month through that day, so
+/// a payment posted after it, which may still pay a bill, takes nothing from it.
 pub(super) fn reduce(
     input: &ForecastInput,
     end_exclusive: Date,
+    spent_through: Date,
 ) -> Result<Reduction, ForecastError> {
     let month_start = input.as_of.first_of_month();
     let reducible_until = month_start
         .checked_add(Span::new().months(1))
         .map_or(end_exclusive, |next_month| next_month.min(end_exclusive));
 
-    let mut pools: BTreeMap<PoolKey, i128> = BTreeMap::new();
+    let mut spent: BTreeMap<PoolKey, i128> = BTreeMap::new();
     for row in &input.category_spent {
-        *pools.entry((row.category, row.currency)).or_default() += i128::from(row.spent_minor);
+        *spent.entry((row.category, row.currency)).or_default() += i128::from(row.spent_minor);
     }
 
     let looked_at_from = bills_looked_at_from(input.as_of);
@@ -202,7 +215,12 @@ pub(super) fn reduce(
         }
     }
 
-    let (pools, assumed) = pools_settled(&pools, &bills, &matching, &month_budgets, input);
+    let month = MonthSpent {
+        spent: &spent,
+        days: month_start..=spent_through,
+        input,
+    };
+    let (left_to_budgets, assumed) = pools_settled(&month, &bills, &matching, &month_budgets);
 
     let Outcome {
         not_seen,
@@ -221,7 +239,7 @@ pub(super) fn reduce(
         });
     }
     spending_sensitive_currencies.extend(month_budgets.iter().map(|one| one.key.1));
-    reduce_budgets(month_budgets, pools, &mut by_item);
+    reduce_budgets(month_budgets, left_to_budgets.clone(), &mut by_item);
 
     Ok(Reduction {
         by_item,
@@ -230,33 +248,45 @@ pub(super) fn reduce(
         last_month_unpaid_currencies,
         spending_sensitive_currencies,
         assumed,
+        bills,
+        matching,
+        spent,
+        left_to_budgets,
     })
 }
 
-/// What each of `spent`'s pools holds once `matching` has taken what paid a bill.
-fn pools_after(
-    spent: &BTreeMap<PoolKey, i128>,
-    matching: &Matching,
-    input: &ForecastInput,
-) -> BTreeMap<PoolKey, i128> {
-    let month_start = input.as_of.first_of_month();
-    let mut pools = spent.clone();
-    for (&at, &amount) in &matching.taken {
-        if let Some(row) = input
-            .spent_transactions
-            .get(at)
-            .filter(|row| row.posted_on >= month_start)
-            && let Some(pool) = pools.get_mut(&(row.category, row.currency))
-        {
-            *pool -= amount;
+/// The month's spending per category and currency, and the days it was posted on.
+struct MonthSpent<'a> {
+    spent: &'a BTreeMap<PoolKey, i128>,
+    days: RangeInclusive<Date>,
+    input: &'a ForecastInput,
+}
+
+impl MonthSpent<'_> {
+    /// What each pool holds once `matching`, of `bills`, has taken what paid a bill.
+    fn after(&self, bills: &[Bill], matching: &Matching) -> BTreeMap<PoolKey, i128> {
+        let mut pools = self.spent.clone();
+        for (&at, &amount) in &matching.taken {
+            if let Some(row) = self
+                .input
+                .spent_transactions
+                .get(at)
+                .filter(|row| self.days.contains(&row.posted_on))
+                && let Some(pool) = pools.get_mut(&(row.category, row.currency))
+            {
+                *pool -= amount;
+            }
         }
-    }
-    for (key, &charged) in &matching.settled_charges {
-        if let Some(pool) = pools.get_mut(key) {
-            *pool -= charged;
+        for (&position, &charged) in &matching.settled_charges {
+            if let Some(pool) = bills
+                .get(position)
+                .and_then(|bill| pools.get_mut(&bill.key))
+            {
+                *pool -= charged;
+            }
         }
+        pools
     }
-    pools
 }
 
 /// What `seen` leaves `bills` counting, per category and currency: an occurrence counts in full
@@ -282,13 +312,12 @@ fn bills_counted(bills: &[Bill], seen: &[Seen]) -> BTreeMap<PoolKey, i128> {
 /// Also the pools where that assumption moved the pool: a charge no transaction fits, or the
 /// floor, so a budget's reduction there may be money that was the bill's.
 fn pools_settled(
-    spent: &BTreeMap<PoolKey, i128>,
+    month: &MonthSpent<'_>,
     bills: &[Bill],
     matching: &Matching,
     month_budgets: &[Occurrence],
-    input: &ForecastInput,
 ) -> (BTreeMap<PoolKey, i128>, BTreeSet<PoolKey>) {
-    let mut pools = pools_after(spent, matching, input);
+    let mut pools = month.after(bills, matching);
     if bills.iter().all(|bill| bill.settled.is_none()) {
         return (pools, BTreeSet::new());
     }
@@ -296,7 +325,7 @@ fn pools_settled(
         .settled_charges
         .iter()
         .filter(|&(_, &charged)| charged > 0)
-        .map(|(&key, _)| key)
+        .filter_map(|(&position, _)| Some(bills.get(position)?.key))
         .collect();
     let plain: Vec<Bill> = bills
         .iter()
@@ -305,8 +334,8 @@ fn pools_settled(
             ..*bill
         })
         .collect();
-    let unsettled = match_bills(&plain, input);
-    let pools_unsettled = pools_after(spent, &unsettled, input);
+    let unsettled = match_bills(&plain, month.input);
+    let pools_unsettled = month.after(&plain, &unsettled);
     let counted_unsettled = bills_counted(&plain, &unsettled.seen);
     let counted = bills_counted(bills, &matching.seen);
     let mut planned: BTreeMap<PoolKey, i128> = BTreeMap::new();
