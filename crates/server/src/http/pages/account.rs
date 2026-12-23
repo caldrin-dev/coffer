@@ -236,16 +236,30 @@ fn passkeys_card(passkeys: &[PasskeyRecord], admin: bool, csrf: &str) -> Markup 
                                 (passkey.last_used_at.map_or_else(|| "never".to_owned(), |at| at.to_string()))
                             }
                         }
-                        div.item-actions {
-                            form method="post" action={ "/account/passkeys/" (passkey.id) "/remove" }
-                                data-passkey-check {
-                                (csrf_field(csrf))
-                                button.btn type="submit" { "Remove" }
+                        @if passkeys.len() > 1 {
+                            div.item-actions {
+                                form method="post" action={ "/account/passkeys/" (passkey.id) "/remove" }
+                                    data-passkey-check {
+                                    (csrf_field(csrf))
+                                    button.btn type="submit" { "Remove" }
+                                }
                             }
                         }
                     }
                 }
             }
+            @if passkeys.len() == 1 {
+                p.item-meta {
+                    "This is your only passkey. Add a second one: if you lose this one, only a "
+                    @if admin {
+                        "re-enroll link from another admin or a command on the machine coffer runs on"
+                    } @else {
+                        "re-enroll link from an admin"
+                    }
+                    " lets you back in."
+                }
+            }
+            noscript { p.fine { "Adding a passkey needs JavaScript: turn it on and reload the page." } }
             label.field {
                 "Name for the new passkey"
                 input #passkey-label .input type="text" maxlength="64" value="passkey";

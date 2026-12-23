@@ -185,14 +185,34 @@
     report('passkey', `${name}: ${what}`);
   };
 
-  // Runs `ceremony` behind a button: disables it meanwhile and reports errors.
+  // What a failed ceremony says: the server's own words, never the browser's.
+  const said = (error) => {
+    if (error.status) return error.message;
+    if (error.name === 'NotAllowedError' || error.name === 'AbortError') {
+      return 'Not confirmed, nothing was changed.';
+    }
+    if (error.name === 'InvalidStateError') return 'This device already holds a passkey of yours.';
+    return 'That did not work. Reload the page and try again.';
+  };
+
+  // A page the browser brings back can come as it was left, or loaded anew with its buttons
+  // still disabled (Firefox): either way they work again.
+  const usableWhenBack = (button) => {
+    window.addEventListener('pageshow', () => {
+      button.disabled = false;
+    });
+  };
+
+  // Runs `ceremony` behind a button: disables it from then on, but for an error, which it
+  // shows and reports.
   const guarded = (button, name, ceremony) => {
+    usableWhenBack(button);
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
         await ceremony();
       } catch (error) {
-        show(error.message, false);
+        show(said(error), false);
         button.disabled = false;
         reportCeremony(name, error);
       }
@@ -271,10 +291,11 @@
       try {
         await create();
         window.clearTimeout(timer);
+        button.remove();
       } catch (error) {
         reportCeremony('add passkey', error);
         if (error.name !== 'NotAllowedError') {
-          withdraw(error.message);
+          withdraw(said(error));
           return;
         }
         button.disabled = false;
@@ -325,8 +346,8 @@
 
   // Forms whose action needs the passkey again. The form is first sent as it stands with
   // `passkey_check` set to `ask`, which changes nothing and answers a challenge for exactly
-  // that, or null when it needs none; then it is submitted with the answer. A form the
-  // server can't read is submitted as it is, for the page that says why.
+  // that, or null when it needs none; then it is submitted with the answer. What the server
+  // would refuse is refused then, and shown here with the form as it was filled in.
   const setupPasskeyChecks = () => {
     for (const form of document.querySelectorAll('form[data-passkey-check]')) {
       form.addEventListener('submit', async (event) => {
@@ -340,6 +361,8 @@
           const response = await fetch(form.getAttribute('action'), {
             method: 'POST',
             credentials: 'same-origin',
+            // A refusal comes back to be shown here, and the form stays as it is.
+            headers: { Accept: 'application/json' },
             body: fields,
           });
           const type = response.headers.get('Content-Type') || '';
@@ -366,13 +389,13 @@
           field.value = sent;
           form.submit();
         } catch (error) {
-          show(error.message, false);
+          show(said(error), false);
           document.getElementById('result')?.scrollIntoView({ block: 'center' });
           reportCeremony('passkey check', error);
-        } finally {
           button.disabled = false;
         }
       });
+      usableWhenBack(form.querySelector('button[type="submit"]'));
     }
   };
 

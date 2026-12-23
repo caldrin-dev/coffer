@@ -315,9 +315,10 @@ async fn error_page_with_a_stale_cookie_still_renders() {
 
 #[tokio::test]
 async fn conflict_pages_are_themed() {
-    let (_server, mut admin, _) = with_admin().await;
+    let (server, mut admin, _) = with_admin().await;
     let account = admin.get("/account").await;
-    let id = account.between("action=\"/account/passkeys/", "/remove\"");
+    let member = server.store.list_members().await.unwrap()[0].id;
+    let id = server.store.list_passkeys(member).await.unwrap()[0].id;
 
     let reply = admin
         .post_form(

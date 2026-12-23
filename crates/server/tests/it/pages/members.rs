@@ -39,10 +39,50 @@ async fn passkeys_can_be_added_and_removed() {
 }
 
 #[tokio::test]
-async fn last_passkey_cannot_be_removed() {
+async fn the_last_passkey_has_no_remove_button_and_the_page_suggests_a_second() {
+    let (server, mut admin, _) = with_admin().await;
+    let alone = admin.get("/account").await;
+    assert!(!alone.body.contains("action=\"/account/passkeys/"));
+    assert!(alone.body.contains("This is your only passkey."));
+    assert!(alone.body.contains("re-enroll link from another admin"));
+    assert!(alone.body.contains("the machine coffer runs on"));
+
+    let mut second = server.authenticator();
+    admin.add_passkey(&mut second, "second key").await;
+    let both = admin.get("/account").await;
+    let buttons = both.body.matches("action=\"/account/passkeys/").count();
+    assert_eq!(buttons, 2, "each can go while the other stays");
+    assert!(!both.body.contains("This is your only passkey."));
+}
+
+/// The commands on the host recover admins alone, so a member isn't told of them.
+#[tokio::test]
+async fn a_member_with_one_passkey_is_pointed_to_an_admin() {
+    let (server, admin, _) = with_admin().await;
+    let alice = admin.cookie.as_deref().unwrap();
+    let alice = server.sessions.resolve(alice).await.unwrap();
+    let (mut bob, _) = super::admin_grants::enrolled_member(&server, &alice).await;
+
+    let page = bob.get("/account").await;
+
+    assert!(page.body.contains("re-enroll link from an admin"));
+    assert!(!page.body.contains("the machine coffer runs on"));
+}
+
+#[tokio::test]
+async fn adding_a_passkey_says_it_needs_javascript() {
     let (_server, mut admin, _) = with_admin().await;
+    let page = admin.get("/account").await;
+    let said = page.between("<noscript>", "</noscript>");
+    assert!(said.contains("Adding a passkey needs JavaScript"));
+}
+
+#[tokio::test]
+async fn last_passkey_cannot_be_removed() {
+    let (server, mut admin, _) = with_admin().await;
     let account = admin.get("/account").await;
-    let id = account.between("action=\"/account/passkeys/", "/remove\"");
+    let member = server.store.list_members().await.unwrap()[0].id;
+    let id = server.store.list_passkeys(member).await.unwrap()[0].id;
 
     let reply = admin
         .submit(
