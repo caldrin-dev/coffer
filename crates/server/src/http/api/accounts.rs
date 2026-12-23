@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::{Method, Uri};
+use axum::http::{Method, StatusCode, Uri};
 use axum::response::Response;
 use coffer_domain::accounts::{AccountKind, BelongsTo, LiquidityClass};
 use coffer_domain::ids::AccountId;
@@ -99,7 +99,8 @@ pub struct NewAccountRequest {
     /// something visible and no control, format or separator characters. `""` (or only plain spaces) is
     /// the same as absent.
     pub beneficiary: Option<String>,
-    /// A manual balance snapshot to record with the account.
+    /// A manual balance snapshot to record with the account, on a day no later than the
+    /// household's today.
     pub opening_balance: Option<OpeningBalance>,
 }
 
@@ -306,7 +307,8 @@ pub(super) async fn list_balances(
     tag = tags::ACCOUNTS,
     description = "Records the account's balance at the end of `on`, replacing that day's \
                    balance whatever its source. A linked account's next sync replaces it in \
-                   turn. Needs `write` on the account.",
+                   turn. A day after the household's today is refused with 422 `invalid`. \
+                   Needs `write` on the account.",
     security(("bearer" = [])),
     params(BalancePath),
     request_body = BalanceRequest,
@@ -327,4 +329,38 @@ pub(super) async fn set_balance(
             .set_manual_balance(&actor, path.account_id, path.on, body.minor_units)
             .await?,
     ))
+}
+
+/// Takes back a manual balance.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/accounts/{account_id}/balances/{on}",
+    operation_id = "removeBalance",
+    tag = tags::ACCOUNTS,
+    description = "Takes back the balance entered by hand for `on`, one stored for a day to \
+                   come included. An imported balance is refused. The day is left without a \
+                   balance, and the one before it carries on. If the entry had replaced an \
+                   imported balance, that one was overwritten and is not restored: the day has \
+                   none until a sync reports that day again, and only the audit log keeps the \
+                   amount. A day with no balance is a 404, so a mistyped day doesn't read as \
+                   done. Needs `write` on the account.",
+    security(("bearer" = [])),
+    params(BalancePath),
+    responses(
+        (status = 204, description = "The balance is taken back."),
+        (status = 409, description = "The balance is imported.",
+         body = ProblemBody, content_type = "application/problem+json"),
+        CommonProblems,
+    ),
+)]
+pub(super) async fn remove_balance(
+    State(state): State<AppState>,
+    ApiActor(actor): ApiActor,
+    TypedPath(path): TypedPath<BalancePath>,
+) -> Result<StatusCode, Problem> {
+    state
+        .ledger
+        .remove_manual_balance(&actor, path.account_id, path.on)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }

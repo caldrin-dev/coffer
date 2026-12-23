@@ -518,8 +518,38 @@ fn every_snapshot_writer_is_known() {
             known("net_worth/tests.rs", 1),
         ]
     );
-    for changing in ["update balance_snapshots", "delete from balance_snapshots"] {
-        assert_eq!(counts_of(changing), []);
+    assert_eq!(
+        counts_of("delete from balance_snapshots"),
+        [known("balances.rs", 1)],
+        "a remover of snapshots must refresh the daily rows"
+    );
+    assert_eq!(counts_of("update balance_snapshots"), []);
+}
+
+/// Removing a snapshot leaves exactly the rows there would be had it never been written:
+/// the first one's days have none, any other's carry the one before, and one past the last
+/// day filled moves nothing.
+#[tokio::test]
+async fn a_removed_snapshot_leaves_the_rows_of_the_others() {
+    for removed in [1, 10, 20, 28] {
+        let (_dir, store) = open().await;
+        let (one, other) = (holding(&store, "USD").await, holding(&store, "USD").await);
+        snap(&store, other, oct(10), 7).await;
+        for day in [1, 10, 20, 28] {
+            if day != removed {
+                snap(&store, one, oct(day), 100 * i64::from(day)).await;
+            }
+        }
+        rebuild(&store, oct(25)).await;
+        let without = dump(&store).await;
+        snap(&store, one, oct(removed), 5).await;
+
+        let mut tx = store.begin().await.unwrap();
+        tx.remove_balance(one, oct(removed)).await.unwrap();
+        tx.commit().await.unwrap();
+
+        assert!(dump(&store).await == without, "removing day {removed}");
+        assert_eq!(state(&store).await.filled_through, Some(oct(25)));
     }
 }
 

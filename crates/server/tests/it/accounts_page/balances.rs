@@ -86,6 +86,11 @@ async fn a_refusal_records_nothing_and_echoes_nothing() {
     for (on, amount, words) in [
         ("2026-02-30", "1", "Choose a real day"),
         ("3 March", "1", "Choose a real day"),
+        (
+            "2062-03-04",
+            "1",
+            "A balance can't be recorded for a day after today.",
+        ),
         ("2026-03-04", "1,000", "A balance is digits"),
         ("2026-03-04", "12MarkerZq", "A balance is digits"),
         ("2026-03-04", "", "A balance is digits"),

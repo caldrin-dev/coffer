@@ -57,7 +57,7 @@ fn routes() -> ApiRouter {
         .op(routes!(accounts::list, accounts::create))
         .op(routes!(accounts::get, accounts::update))
         .op(routes!(accounts::list_balances))
-        .op(routes!(accounts::set_balance))
+        .op(routes!(accounts::set_balance, accounts::remove_balance))
         .op(routes!(categories::list, categories::create))
         .op(routes!(categories::update))
         .op(routes!(categories::create_group))

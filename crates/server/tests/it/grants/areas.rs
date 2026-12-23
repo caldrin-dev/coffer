@@ -183,6 +183,12 @@ async fn a_hidden_account_is_missing_whatever_the_scope_and_areas() {
                 Some(json!({"minor_units": 1})),
             ),
             (
+                "take back a balance",
+                Method::DELETE,
+                format!("accounts/{hidden}/balances/2026-10-01"),
+                None,
+            ),
+            (
                 "edit an account",
                 Method::PATCH,
                 format!("accounts/{hidden}"),

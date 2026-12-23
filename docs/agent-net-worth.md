@@ -48,8 +48,8 @@ grants) for step 3. `$BASE` is the server's address; ids in answers are UUIDs.
 2. A balance on each, dated the day it was true:
    `PUT $BASE/api/v1/accounts/<savings>/balances/2026-10-29` with
    `{"minor_units": 100000}`. A balance carries forward until a newer one. An
-   account has no value before its first balance, and a balance dated in the
-   future has none until that day. A linked account gets its balances from
+   account has no value before its first balance, and a day after today is
+   refused. A linked account gets its balances from
    syncs. The call answers 200 with the recorded `{on, balance, source}`. Date a
    balance today or yesterday when you want a current number: only the latest
    point's balance can raise `balance_stale` (older than the household's
