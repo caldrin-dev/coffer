@@ -17,7 +17,9 @@ pub const REGROUPED_DAYS: i64 = 90;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shared {
     pub transaction: TransactionId,
-    pub posted_on: Date,
+    /// The day it shows and those of the others' records in it: it may show the
+    /// day of the connection's own record, which is not where another would fit.
+    pub days: Vec<Date>,
     /// The days of the connection's own records in it.
     pub own: Vec<Date>,
 }
@@ -25,20 +27,23 @@ pub struct Shared {
 /// The alike transactions of one amount and key, as one connection sees them.
 #[derive(Debug, Default)]
 pub struct Regrouping {
-    by_day: BTreeMap<i64, Vec<Shared>>,
+    alike: Vec<Shared>,
+    /// Their places in `alike`, by each of their days.
+    by_day: BTreeMap<i64, Vec<usize>>,
 }
 
 impl Regrouping {
     #[must_use]
     pub fn new(alike: impl IntoIterator<Item = Shared>) -> Self {
-        let mut by_day: BTreeMap<i64, Vec<Shared>> = BTreeMap::new();
-        for one in alike {
-            by_day
-                .entry(day_number(one.posted_on))
-                .or_default()
-                .push(one);
+        let alike: Vec<Shared> = alike.into_iter().collect();
+        let mut by_day: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+        for (place, one) in alike.iter().enumerate() {
+            let days: BTreeSet<Date> = one.days.iter().copied().collect();
+            for day in days {
+                by_day.entry(day_number(day)).or_default().push(place);
+            }
         }
-        Self { by_day }
+        Self { alike, by_day }
     }
 
     /// The transactions the connection doesn't report that would have a record of
@@ -56,13 +61,14 @@ impl Regrouping {
         let mut next = vec![start];
         while let Some(from) = next.pop() {
             let near = (from - DATE_TOLERANCE_DAYS)..=(from + DATE_TOLERANCE_DAYS);
-            for (&on, alike) in self.by_day.range(near) {
+            for (&on, places) in self.by_day.range(near) {
                 if !reached.insert(on) {
                     continue;
                 }
-                for one in alike {
+                for one in places.iter().map(|&place| &self.alike[place]) {
                     if one.own.is_empty() {
-                        found.insert(((on - start).abs(), one.transaction));
+                        let apart = one.days.iter().map(|day| (day_number(*day) - start).abs());
+                        found.insert((apart.min().unwrap_or(0), one.transaction));
                         if found.len() > MOST_CANDIDATES {
                             found.pop_last();
                         }
@@ -87,7 +93,7 @@ mod tests {
     fn shared(day: i8, own: &[i8]) -> Shared {
         Shared {
             transaction: TransactionId::new(),
-            posted_on: date(2026, 10, day),
+            days: vec![date(2026, 10, day)],
             own: own.iter().map(|day| date(2026, 10, *day)).collect(),
         }
     }
@@ -108,6 +114,15 @@ mod tests {
             "13 to 9, 9 to 5, 6 to 2, 2 to 1"
         );
         assert!(group.reached_from(date(2026, 10, 14)).is_empty());
+    }
+
+    #[test]
+    fn a_record_fits_the_day_of_anothers_that_isnt_shown() {
+        let first = shared(8, &[]);
+        let mut between = shared(9, &[9]);
+        between.days.push(date(2026, 10, 13));
+        let group = Regrouping::new([first.clone(), between]);
+        assert_eq!(group.reached_from(date(2026, 10, 14)), [first.transaction]);
     }
 
     #[test]

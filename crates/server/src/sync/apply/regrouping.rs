@@ -186,9 +186,11 @@ impl Known {
         let elsewhere = |record: &Reported| record.connection != connection;
         (self.keys.contains(key) && self.records.iter().any(elsewhere)).then(|| {
             let own = self.records.iter().filter(|record| !elsewhere(record));
+            let others = self.records.iter().filter(|record| elsewhere(record));
+            let days = others.map(|record| record.posted_on);
             Shared {
                 transaction: self.row.transaction,
-                posted_on: self.row.posted_on,
+                days: days.chain([self.row.posted_on]).collect(),
                 own: own.map(|record| record.posted_on).collect(),
             }
         })

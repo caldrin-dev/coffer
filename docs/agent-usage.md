@@ -303,7 +303,9 @@ once set by hand, `notes`, `review`, `assignee` or `splits`, with one
 exception: when the amount changes and there is a single split, the split
 follows (attributed to `system:sync`). Flags ask for a look:
 `possible_duplicate` (the record may be the same purchase as the
-transactions in `duplicate_candidates`; a sync never merges them),
+transactions in `duplicate_candidates`, the 20 nearest at most; a sync never
+merges them; a flag set after the transaction was imported is in the audit log as
+`transaction.possible_duplicate`),
 `source_removed` (the provider no longer reports it, and it was kept
 because it holds changes members made) and `split_mismatch` (its amount
 changed and its several splits no longer sum to it; saving valid splits
@@ -387,7 +389,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   `merge_conflict` unless `discard_duplicate_state` is `true`.
 - `POST /api/v1/transactions/{transaction_id}/dismiss-duplicate`
   (`write`) clears `possible_duplicate` when the candidates are distinct
-  purchases.
+  purchases. The answer isn't remembered: a later sync that changes the amount
+  or the records of one of them can flag the pair again.
 - `POST /api/v1/transactions/{transaction_id}/unmerge` (`write`) moves one
   source record back into a transaction of its own.
 

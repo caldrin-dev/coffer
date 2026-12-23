@@ -244,5 +244,6 @@ async fn every_purchase_is_held_once_or_flagged() {
 
 #[tokio::test]
 async fn every_purchase_is_held_once_or_flagged_in_more_sequences() {
-    all_hold(SEQUENCES / 2..SEQUENCES).await;
+    // Two that once went wrong, found by trying thousands.
+    all_hold((SEQUENCES / 2..SEQUENCES).chain([805, 2676])).await;
 }

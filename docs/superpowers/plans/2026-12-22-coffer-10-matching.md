@@ -63,6 +63,17 @@ Changed while building, each for a case the rules above got wrong (spec §8.4 ha
 - A hold that takes a new amount under its own id, or as named, is flagged with another provider's
   transaction of that amount.
 
+Changed after the review of the code (spec §8.4 has the result):
+
+- **M5** keeps another shop's purchase from anything the connection itself reported and
+  dropped, pending or posted, and from anything nobody reports any more, not only from holds.
+- **M6** reads the form the record's own connection lists first. A posted record that took its
+  connection's hold is not flagged with another pending record of that connection.
+- **M7** is new: alike purchases that could have been paired with one transaction fewer are
+  flagged, whether a removal, a later date or a later fetch left them so.
+- A transaction is flagged with the 20 nearest others at most.
+- A record that brings a new hold along is flagged with what that hold may be.
+
 ## Work
 
 1. **Domain** (`crates/domain/src/matching.rs`, split if it nears 800 lines): a pure function placing

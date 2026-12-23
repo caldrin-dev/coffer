@@ -667,30 +667,64 @@ it replaces, and a record joins at most one transaction.
   key pair one for one: as many pairs as the 4 days allow, then the fewest days
   apart in total, then the earliest. A posted record goes to a hold of its connection
   that has just gone first, then posted ones pair with posted and pending with pending,
-  then the rest: crossed, two alike purchases would each show the other's day. What is
-  left over goes on, unflagged.
+  then the rest: crossed, two alike purchases would each show the other's day. Of
+  candidates of one day, a hold that has just gone comes before an orphan. What is left
+  over goes on, unflagged by this step.
 - **M4 A hold that posted with another amount.** A posted record matches an own hold
   with the same non-empty key and an amount within 20 % of the hold's.
 - **M5 Same amount, another description.** A record matches a candidate of its
-  amount, since providers word one purchase differently. Not an own hold or an orphan
-  when both keys are non-empty and differ: a hold at one shop isn't a purchase at
-  another.
+  amount, since providers word one purchase differently. Not a candidate with a vanished
+  source of the record's connection, pending or posted, nor one without any source left,
+  when both keys are non-empty and differ: what one provider called by one shop's name
+  isn't its purchase at another. So a posted record that comes back under a new id and in
+  other words is flagged, not joined.
 - A record and a candidate pair when each is the other's only match under M4 and M5
   together. Otherwise the record becomes new, flagged with all it matches.
 - **M6 The rest** is new, and offered to the rules. A record beside its other form
   (pending beside posted, same amount, or same key within 20 % of the pending amount)
-  is flagged, whichever connection reports the other form.
+  is flagged, whichever connection reports the other form. A transaction's form is the
+  one the record's own connection still lists there, and only without any that of the
+  others. A posted record that took a hold of its connection is not flagged with another
+  pending record of that connection: it lists both, so they are two purchases.
+- **M7 Alike purchases paired another way.** Once a fetch is placed and its vanished
+  sources are removed, each transaction it created or changed that only this connection
+  reports, or that lost its last source of this connection, is checked. If moving its
+  record to another transaction of the same amount and key within 4 days, that one's
+  record of the same connection to a next one, and so on, ends at one that connection
+  doesn't report, the purchases could have been kept in one transaction fewer. Nobody can
+  tell which pairing is right, so the two ends are flagged together. Alike transactions
+  are followed for 90 days either way. The flag goes when both have a posted record of one
+  connection.
+
+A transaction is flagged with 20 others at most: the nearest by day, then by amount,
+then by id. A provider can report thousands of one amount and day.
 
 A new record is also flagged with a hold it was kept from, if that hold stays: one
 at another shop (M5), an orphan it could be the tipped form of, or one it could
 only be another hold of (same key, within 20 %). A transaction that takes another
 amount from a record (M1, M2) is flagged with another provider's of that amount
-within 4 days, unless one connection posted both.
+within 4 days, unless one connection posted both. A record that brings a new hold along
+(M2) is also flagged with the open transactions of that hold's amount.
+
+A flag set on a transaction that was already there, by a new amount or by M7, is audited as
+`transaction.possible_duplicate` with the candidates added; one set on a new transaction
+is part of its `transaction.import`.
+
+When a member lets the cursor pass failing records, the records of a delta are applied one
+by one, so M3 to M5 don't see the rest of the fetch. A record and the one it names are
+applied together, and one by one only if that fails.
 
 Known limits. Two purchases of one amount and key, one reported only by each
 provider, within 4 days, join; when a provider later reports its missing one, it
-becomes a transaction of its own. Two tipped bills at one place whose holds fit both
-are flagged for a person.
+becomes a transaction of its own. The same goes for two shops' purchases of one amount,
+under M5, when each provider has reported only one of them: the count comes right later,
+but each transaction may show one shop's text and hold a record of the other's, and a note
+stays where it was written. Two tipped bills at one place whose holds fit both are flagged
+for a person. A provider that dates purchases later than another, over more than 90 days of
+alike purchases never more than 4 days apart, may leave a second transaction unflagged.
+While one provider is ahead of another, a repeated purchase may be flagged under M7 until
+the other reports it too. A dismissed pair isn't remembered: a later change of amount or
+of records can flag it again.
 
 Removal of vanished sources happens after matching. When an imported amount changes and the transaction
 has one split, that split follows the amount (a `system:sync` change); with
