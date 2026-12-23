@@ -19,7 +19,7 @@ async fn a_word_older_than_the_window_names_the_days_before_it() {
     home.hours_pass(24 * 96);
     home.sync().await;
 
-    assert!(home.shops(card).await.is_empty());
+    assert_eq!(home.shops(card).await, Vec::<String>::new());
     let until_then = MissingDays {
         from: last,
         until: spoke,
