@@ -306,10 +306,13 @@ async fn live(seed: u64, remembers: bool) -> Outcome {
     let mut left: BTreeSet<usize> = made.map(|(number, _)| number).collect();
     let (mut lost, mut doubled) = (0, 0);
     while let Some(first) = left.pop_first() {
-        let (places, purchases) = together(&held, &BTreeSet::from([first]));
-        left.retain(|one| !purchases.contains(one));
-        lost += purchases.len().saturating_sub(places.len());
-        doubled += places.len().saturating_sub(purchases.len());
+        let (places, there) = together(&held, &BTreeSet::from([first]));
+        left.retain(|one| !there.contains(one));
+        // One given up is no purchase, though the hold a removed provider left of it stays and may
+        // be taken for the next purchase.
+        let real = there.iter().filter(|number| !purchases[**number].void);
+        lost += real.count().saturating_sub(places.len());
+        doubled += places.len().saturating_sub(there.len());
     }
     Outcome {
         lost,
@@ -333,14 +336,7 @@ async fn all_hold(seeds: impl Iterator<Item = u64>) {
     for seed in seeds {
         let remembered = live(seed, true).await;
         let forgotten = live(seed, false).await;
-        // Where a provider replaces another, a purchase only the first reported may join one
-        // only the second did, whatever is answered (a known limit of spec §8.4).
-        let known = if happens(seed) == Happens::Replaced {
-            forgotten.lost
-        } else {
-            0
-        };
-        if remembered.lost > known {
+        if remembered.lost > 0 {
             wrong.push((seed, "a purchase is lost", forgotten.lost > 0));
         }
         if remembered.doubled > forgotten.doubled {
