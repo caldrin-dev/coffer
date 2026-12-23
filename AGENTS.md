@@ -27,7 +27,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `book.rs`, `lines.rs` and `cautions.rs` hold the running amounts, the line each
   account, item and goal gets, and what makes the answer provisional; `free_money.rs`
   computes free money per currency from the same pieces, and `projection.rs` the cash
-  projection, day by day over 3 months with its low point, so the three can't disagree); `spending`,
+  projection, day by day over 3 months with its low point and, in `projection/causes.rs`, what caused it, so the three can't disagree); `spending`,
   the report of where money went over a period; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the

@@ -655,7 +655,8 @@ short:
   items and settings; it writes nothing, so `read` may call it.
 - `GET /api/v1/free-money` answers how much cash is free today, and
   `GET /api/v1/cash-projection` where the cash is heading over the next 3 months, day by day,
-  with its low point.
+  with its low point and what caused it. `days=false` leaves out the daily list. Income that
+  arrived before its date counts twice there: `income_due_soon` names what to check.
 - `GET /api/v1/reports/plan-vs-actual` compares the plan with what happened per
   category and month, with rollovers.
 - `GET /api/v1/reports/spending?from=&to=` answers where the money went over any

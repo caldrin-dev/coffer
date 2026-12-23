@@ -167,6 +167,11 @@ pub(super) fn blocker_sentence(blocker: &Blocker) -> String {
         Blocker::BalanceMissing { name, .. } => {
             format!("{name} has no balance yet, so it could hold anything.")
         }
+        Blocker::NoCountedAccountInCurrency { currency } => format!(
+            "The plan uses {0}, but no open account in {0} counts as cash, so there is nothing to \
+             measure that part of the plan against.",
+            currency.as_str()
+        ),
     }
 }
 
@@ -639,6 +644,14 @@ pub(super) fn caution_sentence(caution: &Caution, as_of: Date, names: &Names<'_>
             projected_cash,
             ..
         } => emergency_fund_dip_sentence(*month, *projected_cash),
+        Caution::IncomeDueSoon {
+            name, on, amount, ..
+        } => format!(
+            "{name}, {}, is due on {}. If it has already arrived, the balance shows it and it \
+             counts twice.",
+            magnitude(*amount),
+            day(*on),
+        ),
     }
 }
 

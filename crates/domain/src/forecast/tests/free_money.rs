@@ -435,9 +435,10 @@ fn spending_from_a_goal_lowers_what_it_set_aside() {
 }
 
 /// A must pay item due only after the forecast's one-month window, but inside the 30 days,
-/// still puts its currency in use, with the caution for its missing target.
+/// still puts its currency in use, with the caution for its missing target. No euro account
+/// counts, so there is no number for euros: what is still needed shows, and the blocker says why.
 #[test]
-fn a_currency_only_due_soon_is_answered() {
+fn a_currency_only_due_soon_is_in_use() {
     let today = date(2027, 1, 31);
     let answer = free(&ForecastInput {
         items: vec![one_off(
@@ -454,7 +455,13 @@ fn a_currency_only_due_soon_is_answered() {
         .find(|row| row.currency == currency("EUR"))
         .unwrap();
     assert_eq!(euros.still_need.must_pay_coming, eur(5_000));
-    assert_eq!(euros.shortfall, Some(eur(5_000)), "no euros to pay it");
+    assert_eq!(euros.shortfall, None, "no euro account to be short");
+    assert_eq!(
+        answer.blockers,
+        [Blocker::NoCountedAccountInCurrency {
+            currency: currency("EUR"),
+        }]
+    );
     assert!(answer.cautions.contains(&Caution::EmergencyFundNotSet {
         currency: currency("EUR"),
     }));

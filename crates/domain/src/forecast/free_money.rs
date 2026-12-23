@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::Span;
 use jiff::civil::Date;
 
-use super::lines::still_needed;
+use super::lines::{not_counted, still_needed};
 use super::reduction::{self, ItemAdjustment};
 use super::{
     Blocker, Caution, ForecastError, ForecastInput, ForecastStatus, ItemInput, compute_forecast,
@@ -94,9 +94,9 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
         }
     }
 
+    let blockers = currency_blockers(forecast.blockers, input, rows.keys().copied());
     let unblocked = |currency: Currency| {
-        !forecast
-            .blockers
+        !blockers
             .iter()
             .any(|blocker| blocks_currency(blocker, input, currency))
     };
@@ -120,11 +120,6 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
         )?);
     }
 
-    let blockers: Vec<Blocker> = forecast
-        .blockers
-        .into_iter()
-        .filter(|blocker| !matches!(blocker, Blocker::MixedCurrencies { .. }))
-        .collect();
     let status = if currencies.iter().all(|row| row.free_money.is_none()) {
         ForecastStatus::Unavailable
     } else if blockers.is_empty() && cautions.is_empty() {
@@ -142,8 +137,37 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
     })
 }
 
+/// The blockers of answers given per currency, free money's and the cash projection's, from the
+/// `forecast`'s: several currencies block nothing, and each one `in_use` with no open account that
+/// counts is blocked by itself, unless no currency has one, which the forecast already said.
+pub(super) fn currency_blockers(
+    forecast: Vec<Blocker>,
+    input: &ForecastInput,
+    in_use: impl Iterator<Item = Currency>,
+) -> Vec<Blocker> {
+    let mut blockers = forecast;
+    blockers.retain(|blocker| !matches!(blocker, Blocker::MixedCurrencies { .. }));
+    if blockers.contains(&Blocker::NoCountedAccounts) {
+        return blockers;
+    }
+    // A closed card's debt counts, but it is nowhere cash could be or arrive.
+    let held: BTreeSet<Currency> = input
+        .accounts
+        .iter()
+        .filter(|account| !account.closed && not_counted(account).is_none())
+        .map(|account| account.currency)
+        .collect();
+    blockers.extend(
+        in_use
+            .filter(|currency| !held.contains(currency))
+            .map(|currency| Blocker::NoCountedAccountInCurrency { currency }),
+    );
+    blockers
+}
+
 /// Whether `blocker` leaves `currency` without a number, here and in the cash projection: no
-/// counted account leaves every one, a missing balance only its account's.
+/// counted account leaves every one, none in one currency only that one, and a missing balance
+/// only its account's.
 pub(super) fn blocks_currency(
     blocker: &Blocker,
     input: &ForecastInput,
@@ -155,6 +179,7 @@ pub(super) fn blocks_currency(
             .accounts
             .iter()
             .any(|found| found.id == *account && found.currency == currency),
+        Blocker::NoCountedAccountInCurrency { currency: found } => *found == currency,
         Blocker::MixedCurrencies { .. } => false,
     }
 }

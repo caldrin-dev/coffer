@@ -120,10 +120,84 @@ async fn the_projection_answers_the_line() {
     );
     // 24 January: nine days of the goal and the rent, the day before the salary. February ends
     // higher, with a salary more than its rent and groceries.
+    let cause = |name: &str, on: &str, minor: i64| json!([name, on, usd(minor)]);
+    let low = &row["low_point"];
+    assert_eq!(low["on"], "2027-01-24");
+    assert_eq!(low["projected"], usd(928_200 - 1_800 - 200_000));
+    let causes: Vec<Value> = low["causes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|found| json!([found["name"], found["on"], found["amount"]]))
+        .collect();
     assert_eq!(
-        row["low_point"],
-        json!({"on": "2027-01-24", "projected": usd(928_200 - 1_800 - 200_000), "causes": []})
+        causes,
+        [
+            cause("Rent", "2027-01-20", 200_000),
+            cause("Trip", "2027-01-24", 38_600),
+            cause("Groceries", "2027-01-15", 35_000),
+        ]
     );
+
+    let without = |query: &'static str| {
+        let uri = format!("{PROJECTION}{query}");
+        let world = &world;
+        async move { world.send(Method::GET, &uri, &world.admin, None).await }
+    };
+    let (status, text) = without("?days=false").await;
+    assert_eq!(status, StatusCode::OK);
+    let mut expected = answer.clone();
+    expected["currencies"][0]["days"] = json!([]);
+    let short: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(short, expected, "the same answer without its days");
+    let (status, text) = without("?days=true").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), answer);
+    let (status, _) = without("?days=weekly").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// Euros planned with no euro account have no line, and income due within a week says so: what
+/// the plan alone can't settle reaches the answer by its `kind`.
+#[tokio::test]
+async fn a_currency_with_no_account_and_income_due_soon_are_said() {
+    let world = world().await;
+    world.on_january_15(1_000_000).await;
+    world.emergency_fund(0).await;
+    let home = world.expense("Home").await;
+    let pay = world.category("Salary", "income").await;
+    let euros = json!({"minor_units": 100_000, "currency": "EUR"});
+    world
+        .item(&with(
+            outflow("Loyer", 100_000, home, &monthly("2027-01-28")),
+            "amount",
+            euros,
+        ))
+        .await;
+    let salary = world
+        .item(&with(
+            outflow("Salary", 400_000, pay, &one_off_on("2027-01-22")),
+            "direction",
+            json!("inflow"),
+        ))
+        .await;
+
+    let answer = world.projection().await;
+
+    assert_eq!(answer["status"], "provisional");
+    assert_eq!(
+        answer["blockers"],
+        json!([{"kind": "no_counted_account_in_currency", "currency": "EUR"}])
+    );
+    assert_eq!(answer["currencies"][0]["low_point"], Value::Null);
+    let soon = json!({
+        "kind": "income_due_soon",
+        "item": {"kind": "planned_item", "id": salary},
+        "name": "Salary",
+        "on": "2027-01-22",
+        "amount": usd(400_000),
+    });
+    assert!(answer["cautions"].as_array().unwrap().contains(&soon));
 }
 
 #[tokio::test]
@@ -152,6 +226,7 @@ async fn the_projection_sees_three_months() {
             "causes": [{
                 "source": {"kind": "planned_item", "id": last},
                 "name": "Boiler",
+                "on": "2027-04-14",
                 "amount": usd(10_000),
             }],
         })
@@ -184,14 +259,22 @@ async fn a_version_from_next_month_lowers_the_line_by_its_amount() {
     assert_eq!(at(&answer, "2027-02-19"), 900_000);
     assert_eq!(at(&answer, "2027-02-20"), 820_000);
     assert_eq!(at(&answer, "2027-03-20"), 740_000);
-    assert_eq!(
-        answer["currencies"][0]["low_point"]["causes"],
-        json!([{
+    let cause = |on: &str, minor: i64| {
+        json!({
             "source": {"kind": "planned_item", "id": rent},
             "name": "Rent",
-            "amount": usd(80_000),
-        }]),
-        "rent once, as it is then"
+            "on": on,
+            "amount": usd(minor),
+        })
+    };
+    assert_eq!(
+        answer["currencies"][0]["low_point"]["causes"],
+        json!([
+            cause("2027-01-20", 100_000),
+            cause("2027-02-20", 80_000),
+            cause("2027-03-20", 80_000),
+        ]),
+        "each month's rent, as it is then"
     );
 }
 

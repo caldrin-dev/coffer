@@ -33,7 +33,7 @@ pub struct CurrencyProjection {
     /// The emergency fund target in money: 0 when none is set. The line doesn't take it off.
     pub emergency_fund_target: Money,
     /// One per day from `as_of` to `through`, in order. Empty when a blocker leaves this
-    /// currency without a line.
+    /// currency without a line, and when the request asked for no days.
     pub days: Vec<ProjectedDay>,
     /// The earliest day of the lowest projected cash. Null when a blocker leaves this currency
     /// without a line.
@@ -52,7 +52,8 @@ pub struct ProjectedDay {
     /// The cash nothing has claimed by the end of the day; negative when it falls short.
     pub projected: Money,
     /// Planned outflows due that day. The first day also has all that this month's budgets still
-    /// need, and what bills and one-offs dated before it still owe.
+    /// need, and what bills and one-offs dated before it still owe. A later month's first day has
+    /// all of that month's budgets, those dated after `through` too.
     pub outflows: Money,
     /// Planned income due that day. None on the first day, since a balance may already show it.
     pub inflows: Money,
@@ -66,17 +67,25 @@ pub struct ProjectedDay {
 pub struct LowPoint {
     pub on: Date,
     pub projected: Money,
-    /// The planned outflows due that day, largest first, at most 3. Empty when the low point is
-    /// the first day, or when nothing is due that day and only goals' set-aside grew.
+    /// What took the line down to it since its last peak, largest first, at most 3: the planned
+    /// outflows due after that peak and what each goal set aside since. The peak is the latest day
+    /// of the highest `projected` before the low point; when no day is above the cash available,
+    /// it is that cash, and what the first day takes off counts too: late bills, and what this
+    /// month's budgets still need. Empty only when nothing lowered the line.
     pub causes: Vec<LowPointCause>,
 }
 
-/// A planned outflow due on the low point's day.
+/// One thing that lowered the line to its low point. A bill due several times is one for each.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct LowPointCause {
     pub source: LineSource,
     pub name: String,
-    /// A positive amount.
+    /// The day it is due, before `as_of` for a late bill. A budget has the day it comes off:
+    /// `as_of` for what this month still needs, the month's first day for a later month. A goal
+    /// has the low point's day.
+    pub on: Date,
+    /// What it took off, a positive amount: for a budget what the month still needs, for a goal
+    /// what it set aside since the peak.
     pub amount: Money,
 }

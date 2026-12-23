@@ -695,6 +695,7 @@ first entry):
 |---|---|---|
 | `no_counted_accounts` | No open `cash` or card account is in the forecast. | Look at `accounts[].not_counted`. Create or bind the household's accounts, or set `include_in_forecast` on the right ones (`PATCH /accounts/{id}`). A flag doesn't fix this on an account with `not_household`: `true` is a 422, because that money isn't the household's cash. |
 | `balance_missing` (`account`, `name`) | A counted account has no balance on or before `as_of`, so it could hold anything. | Record one (`PUT /accounts/{id}/balances/{on}`), wait for or request a sync of a linked account, or take the account out of the forecast. An account with `not_household` never raises this, and no flag makes a held account's balance count: if this one isn't the household's money, a member says so with `belongs_to`. |
+| `no_counted_account_in_currency` (`currency`) | Only from free money and the cash projection, never the forecast: the plan or a closed card uses a currency no open account that counts as cash is in. That currency has no number, and the others keep theirs. | Create or bind the account that holds it, or set `include_in_forecast` on the right one. If the money really moves through an account in another currency, plan the item in that currency. |
 | `mixed_currencies` (`currencies`) | More than one currency is in use. A forecast doesn't convert between currencies (what a household can invest is held per currency, and one converted figure would hide that), so there is no `surplus`. Conversion lives in [net worth](agent-net-worth.md), which does not lift this. | Report each row of `totals` on its own, with its own `surplus`, and never add them. Each currency has its own emergency fund, applied to its row only: a months target is worked out from that currency's recurring `must_pay` and `essentials` outflows. |
 
 **Cautions** keep the number but make it `provisional`. Each has a `kind`
@@ -726,6 +727,7 @@ and the fields shown:
 | `uncategorized_spending` (`currency`, `count`, `total`) | Uncategorized spending this month might have reduced a budget or paid a bill. What a [transfer link](agent-usage.md#transfer-links) between counted accounts says moved isn't in it. A leg linked anywhere else is, until it is filed. | Categorize it with the [review workflow](agent-usage.md#review-workflow), or link it if the money only moved between counted accounts. |
 | `possible_duplicates` (`count`) | Possible duplicates this month may inflate a category's spending, which could shrink a budget. One pays no bill until it is cleared. | Merge or dismiss them. |
 | `spending_newer_than_balance` (`currency`, `total`, `pending`) | Money went out that a balance may not show yet. | See below. |
+| `income_due_soon` (`item`, `name`, `on`, `amount`) | Only from the cash projection: planned income due within 7 days after today, which the line adds on `on`. Income isn't matched to what arrived, so if it came early it counts twice. | Look for it in `GET /transactions`. If it has arrived, say that the line is too high by `amount` from `on`, and that the low point may be too. |
 | `cash_dips_below_emergency_fund` (`month`, `currency`, `projected_cash`) | With `include_income` on, the first month whose cash at its end is below that currency's emergency fund. A later inflow cannot pay an earlier bill. | Report the month. The surplus nets all the income against all the outflows, and is optimistic. |
 
 For example, the two cautions the household below ends up with once a fuel
@@ -1029,7 +1031,9 @@ shortfall  = −before, never below 0
   caution, `firm` otherwise. The blockers and cautions are a one-month forecast's, read as
   above, but `mixed_currencies` never applies. `balance_missing` leaves only its own
   account's currency without a number (`free_money`, `emergency_fund_held` and `shortfall`
-  are `null`); `no_counted_accounts` leaves every currency without one.
+  are `null`), and so does `no_counted_account_in_currency` for a currency with no open account
+  that counts as cash, whose `still_need` is still there to report; `no_counted_accounts` leaves
+  every currency without one.
 - Report it as "free money" and its parts as "still need", "set aside" and "emergency
   fund", in that order; never report a `provisional` answer without its cautions.
 
@@ -1048,7 +1052,7 @@ today's projected = cash available
                   − planned outflows due today
                   − what goals have set aside so far
 each day after    = the day before
-                  − planned outflows due that day
+                  − planned outflows due that day (a later month's budgets all on its first)
                   + planned income due that day
                   − what goals set aside that day
 low point         = the earliest day of the lowest projected cash
@@ -1056,31 +1060,53 @@ low point         = the earliest day of the lowest projected cash
 
 - `days` has one entry per day, with its `projected` cash and that day's `outflows`, `inflows` and
   `set_aside`. The first day's hold everything claimed up to today, so the cash available is its
-  `projected`, `outflows` and `set_aside` added up.
+  `projected`, `outflows` and `set_aside` added up. `days=false` leaves the list empty and changes
+  nothing else: use it unless you need the line itself.
 - **A budget's remaining month comes off today**, since when it is spent is unknown; a line that
-  spread it out would show more cash than is safe to count on. Later months' budgets come off on
-  their own dates.
+  spread it out would show more cash than is safe to count on. For the same reason **a later
+  month's budgets all come off on that month's first day**, whatever day they are dated. The last
+  month usually ends after `through`, and its budgets still come off whole, those dated after
+  `through` too: the line may read low in that month, never high.
 - **Planned income always counts**, whatever `include_income` says, from tomorrow on: a balance may
   already show today's. Income expected in an account that doesn't count as cash is left out, with
   the caution `item_hint_not_counted`.
+- **Income that arrived early counts twice.** Bills are matched to what paid them; income isn't. A
+  salary dated Monday and paid the Friday before is in the balance and still added on Monday, so
+  the line is too high by it from then on. The caution `income_due_soon` names each planned income
+  due within 7 days after today, and makes the answer `provisional`: check whether it has arrived
+  before you report the line.
 - A bill paid (matched by a transaction, up to 7 days early), or settled for its month, needs
   nothing. An item changed from next month takes each month's own amount.
-- `low_point` has the day (`on`), its `projected` cash and its `causes`: the planned outflows due
-  that day, largest first, at most 3. There are none when the low point is today, or when nothing
-  is due that day and only what goals set aside grew: then look at the days before it.
+- `low_point` has the day (`on`), its `projected` cash and its `causes`: what took the line down
+  since its last peak, largest first, at most 3, ties by date and then name. The peak is the latest
+  day of the highest `projected` before the low point, and what comes off after that day counts.
+  When no day is above the cash available, the stretch starts from that cash, and all the first day
+  takes off counts too. A cause is:
+  - a planned outflow, with its date (`on`) and amount, once for each date; a late bill keeps its
+    own date, before `as_of`;
+  - a budget, with what the month still needs: `on` is `as_of` for this month, the first day for a
+    later one;
+  - a goal, with all it set aside in the stretch: `on` is the low point's day.
+
+  There are none only when nothing lowered the line.
 - The emergency fund is beside the line, never taken off it. `dips_into_emergency_fund` says
   whether the low point is below `emergency_fund_target`; without a target it is false, with the
   caution `emergency_fund_not_set`, even for a line that falls below 0.
 - It agrees with the two answers above. Today's `projected` differs from free money, before its
   emergency fund, only by outflows dated after today, which free money already holds back and the
-  line takes off on their dates. With no goals, and from the 1st to the 28th, each month's last day
-  is the `projected_cash` of a three-month forecast with `include_income=true`; the forecast's
-  leaves goals out.
+  line takes off on their dates. With no goals, the last day of each month that ends by
+  `through` is the `projected_cash` of a three-month forecast with `include_income=true`; the
+  forecast's leaves goals out.
+- When the month three months on is too short for today's date (from the 29th on), the forecast
+  looks one day further than `through`, so its `projected_cash` for the last month, and a caution
+  here, may include an item due on a day `days` doesn't have.
 - `status` is `unavailable` when no currency has a line, `provisional` with any blocker or caution,
-  `firm` otherwise. The blockers and cautions are that forecast's, but `mixed_currencies` and
+  `firm` otherwise. The blockers and cautions are that forecast's, with
+  `no_counted_account_in_currency` and `income_due_soon` added, but `mixed_currencies` and
   `cash_dips_below_emergency_fund` never appear. `balance_missing` leaves only its own account's
-  currency without a line (`days` is empty, `low_point` is `null`); `no_counted_accounts` leaves
-  every currency without one.
+  currency without a line (`days` is empty, `low_point` is `null`), and so does
+  `no_counted_account_in_currency` for a currency with no open account that counts as cash: income
+  in it would have nowhere to land. `no_counted_accounts` leaves every currency without one.
 - Report the low point with its day and causes, and say when it dips into the emergency fund or
   falls below 0. Never report a `provisional` answer without its cautions.
 

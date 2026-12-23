@@ -293,14 +293,20 @@ pub(super) const ROWS: &[Row] = &[
         operation: "getCashProjection",
         needs: Needs::Read,
         lead: "Where each currency's cash is heading over the next 3 months, day by day, and its \
-               low point with what causes it. Never report a `provisional` answer without its \
-               cautions, nor a line for a currency whose `low_point` is `null`: its `blockers` \
-               say why. Go by each blocker's and caution's `kind`, as for `get_forecast`.",
+               low point with what causes it. Pass `days: false` unless you need the line itself, \
+               to chart it or to say what a given day holds: the low point and its causes come \
+               either way, and three months of days are long. Never report a `provisional` \
+               answer without its cautions, nor a line for a currency whose `low_point` is \
+               `null`: its `blockers` say why. For `income_due_soon`, look in \
+               `list_transactions` for that income: if it has already arrived, the line counts \
+               it twice and is too high by its amount from its date on. Go by each blocker's and \
+               caution's `kind`, as for `get_forecast`.",
         input: as_operation,
-        call: |call| {
+        call: |mut call| {
             Box::pin(async move {
+                let query = call.arguments.take(&Query)?;
                 call.arguments.finish()?;
-                reply(projection::get(State(call.state), call.actor).await)
+                reply(projection::get(State(call.state), call.actor, TypedQuery(query)).await)
             })
         },
     },

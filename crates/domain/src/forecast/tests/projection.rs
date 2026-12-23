@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use jiff::civil::{Date, date};
 
 use super::{
-    budget, cash, currency, eur, fixed_fund, goal, household, inflow, monthly, one_off, paid_on,
-    spent, stored, usd, with_spending,
+    budget, cash, currency, eur, every, fixed_fund, goal, household, inflow, monthly, one_off,
+    paid_on, spent, stored, usd, with_spending,
 };
 use crate::accounts::LiquidityClass;
 use crate::forecast::{
@@ -19,6 +19,9 @@ use crate::forecast::{
 use crate::ids::CategoryId;
 use crate::money::Money;
 use crate::plan::{CalendarMonth, EmergencyFunds, MonthSpan, PlanTier, SettlementKind};
+
+mod cases;
+mod causes;
 
 const JAN_15: Date = date(2027, 1, 15);
 const CHECKING: i64 = 1_000_000;
@@ -90,11 +93,17 @@ fn low(answer: &CashProjection) -> &LowPoint {
     row(answer, "USD").low_point.as_ref().unwrap()
 }
 
-fn cause(item: &ItemInput) -> LowPointCause {
+/// `item` due on `on`, for its whole amount.
+fn cause(item: &ItemInput, on: Date) -> LowPointCause {
+    cause_of(item, on, item.amount)
+}
+
+fn cause_of(item: &ItemInput, on: Date, amount: Money) -> LowPointCause {
     LowPointCause {
         source: item.source,
         name: item.name.clone(),
-        amount: item.amount,
+        on,
+        amount,
     }
 }
 
@@ -194,7 +203,7 @@ fn the_low_point_is_the_earliest_lowest_day_with_its_causes() {
         LowPoint {
             on: march_14,
             projected: usd(680_000),
-            causes: vec![cause(&tax), cause(&insurance)],
+            causes: vec![cause(&tax, march_14), cause(&insurance, march_14)],
         }
     );
 }
@@ -202,30 +211,15 @@ fn the_low_point_is_the_earliest_lowest_day_with_its_causes() {
 /// Four things due the same day name the three largest.
 #[test]
 fn a_low_point_names_at_most_three_causes() {
+    let february_10 = date(2027, 2, 10);
     let due: Vec<ItemInput> = [("A", 1_000), ("B", 4_000), ("C", 2_000), ("D", 3_000)]
         .into_iter()
-        .map(|(name, minor)| one_off(name, usd(minor), date(2027, 2, 10), CategoryId::new()))
+        .map(|(name, minor)| one_off(name, usd(minor), february_10, CategoryId::new()))
         .collect();
     let answer = project(&planning(due.clone()));
     assert_eq!(
         low(&answer).causes,
-        [cause(&due[1]), cause(&due[3]), cause(&due[2])]
-    );
-}
-
-#[test]
-fn a_low_point_today_has_no_cause() {
-    let answer = project(&planning(vec![
-        salary(),
-        one_off("Tyres", usd(50_000), JAN_15, CategoryId::new()),
-    ]));
-    assert_eq!(
-        *low(&answer),
-        LowPoint {
-            on: JAN_15,
-            projected: usd(950_000),
-            causes: Vec::new(),
-        }
+        [&due[1], &due[3], &due[2]].map(|item| cause(item, february_10))
     );
 }
 
@@ -321,7 +315,7 @@ fn each_occurrence_takes_its_months_version() {
         },
         ..old
     };
-    let answer = project(&planning(vec![old, new.clone()]));
+    let answer = project(&planning(vec![old.clone(), new.clone()]));
 
     assert_eq!(step(&answer, date(2027, 1, 20)), -100_000);
     assert_eq!(step(&answer, date(2027, 2, 20)), -80_000);
@@ -330,7 +324,10 @@ fn each_occurrence_takes_its_months_version() {
         LowPoint {
             on: date(2027, 2, 20),
             projected: usd(820_000),
-            causes: vec![cause(&new)],
+            causes: vec![
+                cause(&old, date(2027, 1, 20)),
+                cause(&new, date(2027, 2, 20))
+            ],
         }
     );
 }

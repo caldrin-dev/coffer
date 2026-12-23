@@ -353,6 +353,11 @@ fn forecast_cases() -> Vec<Case> {
         ),
         get("get_free_money", json!({}), "/api/v1/free-money"),
         get("get_cash_projection", json!({}), "/api/v1/cash-projection"),
+        get(
+            "get_cash_projection",
+            json!({"days": false}),
+            "/api/v1/cash-projection?days=false",
+        ),
         Case {
             tool: "what_if_forecast",
             arguments: what_if.clone(),
