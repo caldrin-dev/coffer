@@ -411,8 +411,13 @@ impl Dice {
 
 #[tokio::test]
 async fn whatever_a_bank_listed_is_stored_or_its_day_is_named() {
-    // 442: a balance dated days ahead, a silent bank, and a move to another zone and back.
-    live_through([1, 3, 442], EXAMPLE_BANK_DOWN).await;
+    live_through([1, 3], EXAMPLE_BANK_DOWN).await;
+}
+
+/// A balance dated days ahead, a silent bank, and a move to another zone and back.
+#[tokio::test]
+async fn whatever_a_bank_listed_is_stored_or_named_over_a_move_and_back() {
+    live_through([442], EXAMPLE_BANK_DOWN).await;
 }
 
 #[tokio::test]
