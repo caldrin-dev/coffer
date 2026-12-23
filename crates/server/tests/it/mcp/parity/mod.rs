@@ -511,6 +511,7 @@ fn forecast_cases() -> Vec<Case> {
             json!({"month": "2026-01"}),
             "/api/v1/buckets?month=2026-01",
         ),
+        get("get_needs_a_look", json!({}), "/api/v1/needs-a-look"),
         get("get_cash_projection", json!({}), "/api/v1/cash-projection"),
         get(
             "get_cash_projection",

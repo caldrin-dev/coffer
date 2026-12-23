@@ -36,6 +36,7 @@ async fn every_tool_says_how_to_read_it() {
         "what_if_forecast",
         "get_free_money",
         "get_buckets",
+        "get_needs_a_look",
         "get_cash_projection",
         "get_future",
         "get_net_worth",
@@ -50,6 +51,11 @@ async fn every_tool_says_how_to_read_it() {
     for (name, words) in [
         ("get_future", "Give the range with the likely date"),
         ("get_future", "never report it as a promise or advice"),
+        ("get_needs_a_look", "never choose for them"),
+        (
+            "get_needs_a_look",
+            "read the list again before the next cover",
+        ),
         (
             "set_future_settings",
             "Only values the member asked for, never one you worked out",
