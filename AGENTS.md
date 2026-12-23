@@ -26,7 +26,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   behind the cash forecast and plan versus actual (`forecast.rs` computes it; its
   `book.rs`, `lines.rs` and `cautions.rs` hold the running amounts, the line each
   account, item and goal gets, and what makes the answer provisional; `free_money.rs`
-  computes free money per currency from the same pieces, so the two can't disagree); `fx`, exchange rates held
+  computes free money per currency from the same pieces, so the two can't disagree); `spending`,
+  the report of where money went over a period; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
   periods and the report). No I/O.
@@ -43,7 +44,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   or, past 25,000 rows, asks for a rebuild that runs in short transactions,
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
-  with the SQL fragments both share in `spending_sql.rs`.
+  with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
+  (`spending.rs`) uses too.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies, identity, sessions, agent tokens); `http` (router, request
@@ -80,6 +82,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `settlements` (one month of a planned item marked paid or skipped), the
   household forecast `settings`, `emergency_funds` (one currency's target set or removed by an
   admin, audited, and read only with the forecast's access), the `forecast` and its what-if,
+  the `spending` report (the forecast's access),
   `free_money` (the same read and input as the forecast, with its access), the
   `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
   what the actor sees at `balances`, and hands it to the domain's report),
