@@ -1266,7 +1266,7 @@ come in the order below, and each has a `kind`.
 - **An overspent bill or one-off that lent more than it was given** gets back first what it still
   had to pay or had saved, which lowers no overspend. Buckets and goals are offered to it only for
   what is past that. Lessons of 100 a week that lent 50 and paid 108 for one week are over by 8 with
-  no bucket or goal offered: undo the cover they gave, or give them the 50 back.
+  no bucket or goal offered: undo the cover they gave.
 - **The heads-up** (`ahead_of_pace`) comes only once a quarter of the month has gone by, and never
   for a budget that repeats less often than monthly or one with nothing left.
 - **A bill a person settled** as paid or skipped is never listed as differing.
