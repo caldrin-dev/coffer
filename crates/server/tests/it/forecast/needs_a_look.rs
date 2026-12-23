@@ -203,7 +203,7 @@ async fn whoever_sees_every_transaction_gets_the_whole_list() {
     let whole = world.listed_for(&world.alice).await;
     let member = world.actor_of(&world.member_token().await).await;
     let signed_in = Actor {
-        via: Via::Session,
+        via: Via::Session(coffer_server::testkit::session_of(member.member)),
         ..member
     };
     assert_eq!(member.role, Role::Member);

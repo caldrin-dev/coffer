@@ -110,7 +110,7 @@ impl Ledger {
             validate_threshold(minor_units).map_err(invalid)?;
         }
         let now = self.clock.now();
-        let mut tx = self.store.begin().await?;
+        let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx
             .thresholds()
             .await?
