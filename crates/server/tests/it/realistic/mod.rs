@@ -18,6 +18,7 @@ mod feed;
 mod habits;
 mod ledger;
 mod model;
+mod overspends;
 mod plan;
 mod reads;
 mod simulate;
