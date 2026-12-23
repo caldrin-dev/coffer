@@ -15,6 +15,7 @@ mod cover;
 mod emergency_fund;
 mod error;
 mod goal;
+mod goal_spending;
 mod month;
 mod schedule;
 mod settings;
@@ -28,6 +29,7 @@ pub use emergency_fund::{EmergencyFund, EmergencyFundTarget, EmergencyFunds};
 pub use error::PlanError;
 pub(crate) use goal::div_half_even;
 pub use goal::{GoalDraw, goal_accrued, goal_need, goal_remaining, goal_set_aside};
+pub use goal_spending::GoalSpending;
 pub use month::{CalendarMonth, InvalidMonth};
 pub use settings::ForecastSettings;
 pub use settlement::{

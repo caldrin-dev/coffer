@@ -239,9 +239,13 @@ that records it names the goal, with `goal` on the split:
 
 sent to `PATCH /api/v1/transactions/{transaction_id}`. Linked spending lowers
 what the goal still needs, and the category's own spending no longer counts it.
-The goal must exist and be in the transaction's currency (a purchase in another
+The goal must exist, and its target must have been in the transaction's currency in
+the month the transaction posted (a purchase in another
 currency cannot be linked, which leaves that goal's need too high: the safe
-direction). The split must be in an `expense` category (422 otherwise):
+direction). So a goal planned in dollars until October and in yen since takes an October
+purchase in dollars, not one in yen. Where the goal is read in yen, those dollars are in
+`other_currencies`, one amount per currency: they are never in `spent`, never converted, and
+lower nothing. The split must be in an `expense` category (422 otherwise):
 moving money into savings for a goal is not spending it, since the money is
 still cash. A split sent without a `goal` loses its link. A completed or
 inactive goal may still be named.
@@ -522,7 +526,8 @@ bill](#what-pays-a-bill). A paid item with nothing else to count still has a lin
 
 `covered` on a line is what [covers](agent-usage.md#covers) add to what the item still needs this
 month, or take off it when negative, already in `counted`. What only absorbs an overspend adds
-nothing. A goal's line has `drawn`, what covers took from it.
+nothing. A goal's line has `drawn`, what covers took from it, and `other_currencies`, what is
+linked to it in another currency than its target's, which is not in `spent` and lowers nothing.
 
 `settled` lists what a person [settled](#settling-a-month), and so what is in none of
 the numbers above: an entry per item and month, with `source`, `name`, `item_type`,
@@ -1197,7 +1202,8 @@ of today and a past one as of its last day, with the plan in force that month.
   gone by, beside `spent_permille`, the share of the budget spent, both in thousandths. `ahead`
   means it is being spent faster than the month goes by.
 - `goals` says what each goal has set aside, `spent` and `remaining`, as `goal` does on
-  `GET /plan-items`. Goals are not in `totals`.
+  `GET /plan-items`, in the currency its target had in the month asked for. What is linked to it
+  in any other is in `other_currencies`. Goals are not in `totals`.
 - **A [cover](agent-usage.md#covers)** moves planned money from one bucket to another for a
   month. `planned`, `left` and `over` already hold it. `covered_in` is what a bucket was given,
   `covered_out` what it gave, `covered_by_emergency_fund` how much of `over` the emergency fund
@@ -1343,7 +1349,8 @@ average covers, ending at its row's month).
       "currency": "USD",
       "accrued": {"minor_units": 39779, "currency": "USD"},
       "spent_against": {"minor_units": 50000, "currency": "USD"},
-      "left_out": {"minor_units": 0, "currency": "USD"}
+      "left_out": {"minor_units": 0, "currency": "USD"},
+      "other_currencies": []
     }
   ],
   "uncategorized": [
@@ -1398,7 +1405,8 @@ per list.)
 - `goals` has a line per goal and month: `accrued` is what its schedule sets
   aside, `spent_against` what was spent on it. A split linked to a goal counts
   only here, not in `rows`. A goal that is inactive but has linked money keeps its
-  line. `left_out` is as above.
+  line. `left_out` is as above. `other_currencies` is what was linked in another currency than
+  the month's target's, flagged charges included: it is in neither of the two.
 - `uncategorized` counts outflows with no splits. They are never spending, and
   money in invested and illiquid accounts is left out of it, so a trade or a
   sweep is neither spending nor drowns the list. A transfer, such as a move to

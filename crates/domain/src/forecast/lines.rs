@@ -300,6 +300,7 @@ pub(super) fn goal_line(
                 minor_units: item.goal_spent_minor.max(0),
                 currency,
             },
+            other_currencies: item.goal_other_currencies.clone(),
             drawn: money(moves.drawn(), currency)?,
             due_on,
             due_in_horizon: (window.as_of..window.end_exclusive).contains(&due_on),

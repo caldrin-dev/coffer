@@ -11,7 +11,7 @@ use coffer_domain::fx::RateBook;
 use coffer_domain::ids::{
     AccountId, CategoryId, ConnectionId, PlannedItemId, TransactionId, TransferLinkId,
 };
-use coffer_domain::money::Currency;
+use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::{CalendarMonth, EmergencyFunds, ForecastSettings};
 use coffer_domain::transfer_rate::CrossCurrencyLink;
 use jiff::civil::Date;
@@ -61,11 +61,12 @@ pub struct ForecastData {
     /// Every cover made for `as_of`'s month or an earlier one, ordered by month and id.
     pub covers: Vec<CoverRecord>,
     /// Spending linked to each goal since its start, positive for money spent. A past `as_of` before
-    /// that start has all that was linked by then: what the round before it spent.
-    pub goal_spent: Vec<(PlannedItemId, i64)>,
-    /// The goals with spending linked on both the household's accounts and an account that
-    /// isn't the household's, ordered by id.
-    pub goals_linked_both_sides: Vec<PlannedItemId>,
+    /// that start has all that was linked by then: what the round before it spent. One amount per
+    /// currency, whatever currency the goal is in, ordered by goal and currency.
+    pub goal_spent: Vec<(PlannedItemId, Money)>,
+    /// The goals with spending linked, in the currency beside them, on both the household's
+    /// accounts and an account that isn't the household's, ordered by both.
+    pub goals_linked_both_sides: Vec<(PlannedItemId, Currency)>,
     /// The accounts with spending linked to a goal that `goal_spent` counts, ordered by id.
     pub goal_spending_accounts: Vec<AccountId>,
     pub category_spent: Vec<CategorySpentRow>,
@@ -310,17 +311,19 @@ macro_rules! goal_spending {
     };
 }
 
-/// Spending linked to each goal, positive for money spent: see [`goal_spending`].
+/// Spending linked to each goal, positive for money spent: see [`goal_spending`]. By currency, as a
+/// goal may have been in another when some of it was bought, and nothing adds the two up.
 const GOAL_SPENT: &str = concat!(
-    "SELECT s.goal_id AS goal, MAX(0, -SUM(",
+    "SELECT s.goal_id AS goal, t.currency AS currency, MAX(0, -SUM(",
     after_moved!("s.minor_units", both_counted),
     ")) AS spent_minor ",
     goal_spending!(),
-    " GROUP BY s.goal_id ORDER BY s.goal_id"
+    " GROUP BY s.goal_id, t.currency ORDER BY s.goal_id, t.currency"
 );
 
 /// The accounts [`GOAL_SPENT`] reads, whoever's money they hold: the spending that lowers a
-/// goal's need is not limited to the accounts the cash is summed from.
+/// goal's need is not limited to the accounts the cash is summed from. Those in another currency
+/// than the goal's too, since what they spent on it is said.
 const GOAL_SPENDING_ACCOUNTS: &str = concat!(
     "SELECT DISTINCT t.account_id AS account ",
     goal_spending!(),
@@ -331,9 +334,10 @@ const GOAL_SPENDING_ACCOUNTS: &str = concat!(
 /// on an account that isn't the household's: a contribution and the payment it funded may both
 /// be linked. The need falling twice is what overstates the surplus, wherever the household's
 /// side came from. What [`GOAL_SPENT`] would count, but for the balance date: a charge newer
-/// than a balance lowers the need as soon as a balance shows it, so it is one side already.
+/// than a balance lowers the need as soon as a balance shows it, so it is one side already. By
+/// currency, as only what is in the goal's lowers its need.
 const GOALS_LINKED_BOTH_SIDES: &str = concat!(
-    "SELECT s.goal_id AS goal \
+    "SELECT s.goal_id AS goal, t.currency AS currency \
      FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
      JOIN planned_items g ON g.id = s.goal_id \
      JOIN transactions t ON t.id = s.transaction_id \
@@ -344,11 +348,11 @@ const GOALS_LINKED_BOTH_SIDES: &str = concat!(
     after_moved!("s.minor_units", both_counted),
     " < 0 AND ",
     counts_against_goal!(),
-    " AND t.posted_on <= ?1 GROUP BY s.goal_id HAVING MAX(",
+    " AND t.posted_on <= ?1 GROUP BY s.goal_id, t.currency HAVING MAX(",
     the_households!(),
     ") = 1 AND MAX(NOT ",
     the_households!(),
-    ") = 1 ORDER BY s.goal_id"
+    ") = 1 ORDER BY s.goal_id, t.currency"
 );
 
 /// What of the outflow `t` a link says moved to a counted account in the same currency whose own
@@ -601,7 +605,7 @@ async fn goal_spending(
     conn: &mut SqliteConnection,
     through: &str,
     today: &str,
-) -> Result<Vec<(PlannedItemId, i64)>, StoreError> {
+) -> Result<Vec<(PlannedItemId, Money)>, StoreError> {
     sqlx::query(GOAL_SPENT)
         .bind(through)
         .bind(today)
@@ -609,8 +613,19 @@ async fn goal_spending(
         .await
         .map_err(StoreError::from_sqlx)?
         .iter()
-        .map(|row| Ok((parsed(row, "goal")?, summed(row, "spent_minor")?)))
+        .map(|row| {
+            let spent = Money {
+                minor_units: summed(row, "spent_minor")?,
+                currency: currency_of(row)?,
+            };
+            Ok((parsed(row, "goal")?, spent))
+        })
         .collect()
+}
+
+/// The `currency` column of `row`.
+fn currency_of(row: &SqliteRow) -> Result<Currency, StoreError> {
+    Currency::parse(&text(row, "currency")?).map_err(StoreError::backend)
 }
 
 /// Everything a forecast from `as_of` reads on `today`, inside the read transaction `conn` is in.
@@ -638,8 +653,8 @@ async fn read_forecast(
         .await
         .map_err(StoreError::from_sqlx)?
         .iter()
-        .map(|row| parsed(row, "goal"))
-        .collect::<Result<_, _>>()?;
+        .map(|row| Ok((parsed(row, "goal")?, currency_of(row)?)))
+        .collect::<Result<_, StoreError>>()?;
     let goal_spending_accounts = sqlx::query(GOAL_SPENDING_ACCOUNTS)
         .bind(&day)
         .bind(&today)
@@ -717,8 +732,8 @@ impl StoreTx {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GoalsUsed {
     /// The spending linked to each goal that has any, since the goal's start, positive for money
-    /// spent, ordered by goal.
-    pub spent: Vec<(PlannedItemId, i64)>,
+    /// spent: one amount per currency, ordered by goal and currency.
+    pub spent: Vec<(PlannedItemId, Money)>,
     /// Every cover made for the day's month or an earlier one, a goal its source or not.
     pub covers: Vec<CoverRecord>,
 }

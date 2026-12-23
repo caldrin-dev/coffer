@@ -1053,7 +1053,11 @@ it into the household settings, with the variable as the default: §8.7 governs.
 **R8. Goal links on splits.** `SplitInput` gains an optional `goal`, whose
 currency must equal the transaction's, so goal arithmetic stays exact without
 FX. A purchase in another currency cannot be linked until FX exists, which
-overstates that goal's need: the safe direction. Only a split in an `expense`
+overstates that goal's need: the safe direction. The goal's currency is that of the version
+in force in the month the transaction posted. A goal with nothing linked may change currency,
+so a purchase of an earlier month can be linked later in the currency that month planned. Every
+answer sums what is linked by currency, counts only its own month's target's, and says the rest
+in `other_currencies`: it is never relabelled, converted or added, and lowers no need. Only a split in an `expense`
 category may be linked, and only those lower the need: moving money to savings for
 a goal is not spending it, since the money is still cash. Every split names a
 category, so uncategorized money has no split to link. A split linked to a goal the

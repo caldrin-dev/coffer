@@ -283,6 +283,7 @@ fn goal_bucket(
         completed,
         set_aside: minor(has),
         spent: minor(item.goal_spent_minor.max(0)),
+        other_currencies: item.goal_other_currencies.clone(),
         drawn: money(moves.drawn(), item.amount.currency)?,
         short: minor(short),
         remaining: minor(goal_remaining(

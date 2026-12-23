@@ -140,7 +140,7 @@ async fn goal_spent(state: &AppState, actor: &Actor) -> HashMap<PlannedItemId, M
         Ok(forecast) => forecast
             .items
             .iter()
-            .filter_map(|line| match (line.source, line.goal) {
+            .filter_map(|line| match (line.source, &line.goal) {
                 (LineSource::PlannedItem { id }, Some(goal)) => Some((id, goal.spent)),
                 _ => None,
             })

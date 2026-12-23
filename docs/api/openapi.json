@@ -13214,6 +13214,7 @@
           "completed",
           "set_aside",
           "spent",
+          "other_currencies",
           "drawn",
           "short",
           "remaining",
@@ -13244,6 +13245,13 @@
           "name": {
             "type": "string"
           },
+          "other_currencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Money"
+            },
+            "description": "What is linked to it in another currency than `target`'s, which is `month`'s, one amount\nper currency: it is not in `spent` and changes no other number."
+          },
           "remaining": {
             "$ref": "#/components/schemas/Money",
             "description": "The target less `spent`, never below 0. What was drawn bought nothing of it, so it is\nstill in here."
@@ -13258,7 +13266,7 @@
           },
           "spent": {
             "$ref": "#/components/schemas/Money",
-            "description": "The spending linked to it, never below 0."
+            "description": "The spending linked to it in `target`'s currency, never below 0."
           },
           "start_on": {
             "type": "string",
@@ -13275,6 +13283,7 @@
         "required": [
           "target",
           "spent",
+          "other_currencies",
           "drawn",
           "due_on",
           "due_in_horizon"
@@ -13292,6 +13301,13 @@
             "type": "string",
             "format": "date"
           },
+          "other_currencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Money"
+            },
+            "description": "What is linked to it in another currency than `target`'s, one amount per currency: it is\nnot in `spent` and lowers no need."
+          },
           "spent": {
             "$ref": "#/components/schemas/Money"
           },
@@ -13307,6 +13323,7 @@
           "accrued",
           "set_aside",
           "spent",
+          "other_currencies",
           "drawn",
           "short",
           "remaining"
@@ -13319,6 +13336,13 @@
           "drawn": {
             "$ref": "#/components/schemas/Money",
             "description": "What covers took from it for overspent buckets, up to this month."
+          },
+          "other_currencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Money"
+            },
+            "description": "What is linked to it in another currency than its target's, one amount per currency: it is\nnot in `spent` and changes no other number."
           },
           "remaining": {
             "$ref": "#/components/schemas/Money",
@@ -13334,7 +13358,7 @@
           },
           "spent": {
             "$ref": "#/components/schemas/Money",
-            "description": "The spending linked to it, never below 0."
+            "description": "The spending linked to it in its target's currency, never below 0."
           }
         }
       },
@@ -13348,7 +13372,8 @@
           "currency",
           "accrued",
           "spent_against",
-          "left_out"
+          "left_out",
+          "other_currencies"
         ],
         "properties": {
           "accrued": {
@@ -13370,6 +13395,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "other_currencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Money"
+            },
+            "description": "What was linked to it in another currency than `currency`, the month's target's, one amount\nper currency, net: it is in neither `spent_against` nor `left_out`. What `left_out` would\nhold of it, were it in `currency`, is in here too."
           },
           "spent_against": {
             "$ref": "#/components/schemas/Money",
@@ -17480,7 +17512,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PlannedItemId",
-                "description": "The goal this part counts towards, which must exist and be in the\ntransaction's currency, on a split in an `expense` category: moving money to\nsavings for a goal isn't spending it. A completed or inactive goal may be named. One\nthe token can't see answers as missing. Left out, the part counts towards none,\nbut for a link the token can't see, which stays on a part of its amount."
+                "description": "The goal this part counts towards, which must exist, with its target in the\ntransaction's currency in the month it posted, on a split in an `expense` category: moving money to\nsavings for a goal isn't spending it. A completed or inactive goal may be named. One\nthe token can't see answers as missing. Left out, the part counts towards none,\nbut for a link the token can't see, which stays on a part of its amount."
               },
               {
                 "type": "null"

@@ -42,10 +42,78 @@ fn progress(accrued: i64, set_aside: i64, spent: i64, remaining: i64) -> Value {
         "accrued": usd(accrued),
         "set_aside": usd(set_aside),
         "spent": usd(spent),
+        "other_currencies": [],
         "remaining": usd(remaining),
         "drawn": usd(0),
         "short": usd(0),
     })
+}
+
+/// Planned in dollars in October and in yen from November. An October purchase is held to October's
+/// dollars: one in yen is refused, and one in dollars counts in October and is said apart, never
+/// counted, wherever the goal is read in yen.
+#[tokio::test]
+async fn a_purchase_is_held_to_the_currency_its_own_month_planned() {
+    let world = world().await;
+    let mut accounts = Vec::new();
+    for currency in ["USD", "JPY"] {
+        let account = world
+            .account_with(currency, "checking", currency, json!({}))
+            .await;
+        world.balance(account, "2026-10-31", 1_000_000).await;
+        accounts.push(account);
+    }
+    let travel = world.expense("Travel").await;
+    world.server.clock.set(noon("2026-10-01"));
+    let schedule = goal_schedule("2026-07-15", "2027-07-15");
+    let trip = world
+        .item(&outflow("Trip", 73_000, travel, &schedule))
+        .await;
+    world.server.clock.set(noon("2026-11-10"));
+    let yen = |minor_units: i64| json!({"minor_units": minor_units, "currency": "JPY"});
+    let uri = format!("{ITEMS}/{}", trip.as_str().unwrap());
+    world
+        .admin_send(Method::PATCH, &uri, &json!({"amount": yen(100_000)}))
+        .await;
+
+    let expected = [StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY];
+    for (account, expected) in accounts.into_iter().zip(expected) {
+        let bought = world.manual(account, "2026-10-20", -3_600).await;
+        let splits = json!([{"category": travel, "minor_units": -3_600, "goal": trip}]);
+        let uri = format!("/api/v1/transactions/{}", bought.as_str().unwrap());
+        let (status, _) = world
+            .send(
+                Method::PATCH,
+                &uri,
+                &world.admin,
+                Some(&json!({"splits": splits})),
+            )
+            .await;
+        assert_eq!(status, expected);
+    }
+
+    let answer = async |uri: &str| -> Value {
+        let (status, text) = world.send(Method::GET, uri, &world.admin, None).await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_str(&text).unwrap()
+    };
+    let item = answer(&uri).await;
+    let forecast = answer("/api/v1/forecast").await;
+    let november = answer("/api/v1/buckets").await;
+    for (case, goal) in [
+        ("the plan item", &item["goal"]),
+        ("the forecast's line", &forecast["items"][0]["goal"]),
+        ("November's bucket", &november["goals"][0]),
+    ] {
+        assert!(goal["spent"] == yen(0), "{case}: no yen were spent");
+        assert!(
+            goal["other_currencies"] == json!([usd(3_600)]),
+            "{case}: the dollars are said"
+        );
+    }
+    let october = answer("/api/v1/buckets?month=2026-10").await;
+    assert_eq!(october["goals"][0]["spent"], usd(3_600));
+    assert_eq!(october["goals"][0]["other_currencies"], json!([]));
 }
 
 #[tokio::test]
