@@ -37,8 +37,8 @@ use crate::fx::RateBook;
 use crate::ids::{CategoryId, PlannedItemId, TransferLinkId};
 use crate::money::{Currency, Money};
 use crate::plan::{
-    CalendarMonth, PlanSchedule, PlanSpending, PlanVersions, SettlementKind, div_half_even,
-    goal_accrued, occurrences_in,
+    CalendarMonth, GoalSpending, PlanSchedule, PlanSpending, PlanVersions, SettlementKind,
+    div_half_even, goal_accrued, occurrences_in,
 };
 use crate::transactions::CategoryKind;
 use crate::transfer_rate::{CrossCurrencyLink, mismatches};
@@ -88,16 +88,17 @@ pub struct ReportItem {
     /// An inactive item plans and accrues nothing, but money linked to an inactive goal
     /// keeps its line, since it counts nowhere else.
     pub active: bool,
-    /// What is linked to this goal, per month.
+    /// What is linked to this goal, per month and currency.
     pub goal_spent: Vec<GoalMonth>,
     /// The months a person settled it for.
     pub settled: BTreeMap<CalendarMonth, SettlementKind>,
 }
 
-/// The money linked to one goal in one month, positive for money spent.
+/// The money linked to one goal in one month and currency, positive for money spent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GoalMonth {
     pub month: CalendarMonth,
+    pub currency: Currency,
     /// Net of refunds, so a month of refunds is negative.
     pub spent_minor: i64,
     /// Charges that don't count against the goal: removed, revised or possibly
@@ -257,6 +258,10 @@ pub struct GoalRow {
     pub spent_against: Money,
     /// Charges left out of `spent_against`: removed, revised or possibly duplicates.
     pub left_out: Money,
+    /// What was linked to it in another currency than `currency`, the month's target's, one amount
+    /// per currency, net: it is in neither `spent_against` nor `left_out`. What `left_out` would
+    /// hold of it, were it in `currency`, is in here too.
+    pub other_currencies: Vec<Money>,
 }
 
 /// Outflows no one has categorized, in one month and currency.
@@ -652,15 +657,27 @@ fn goal_rows(
             } else {
                 0
             };
-            let (spent, left_out) = item
-                .goal_spent
-                .iter()
-                .find(|linked| linked.month == month)
-                .map_or((0, 0), |linked| (linked.spent_minor, linked.left_out_minor));
-            if accrued == 0 && spent == 0 && left_out == 0 {
+            let currency = values.amount.currency;
+            let of_the_month = || item.goal_spent.iter().filter(|one| one.month == month);
+            let left_out = of_the_month()
+                .filter(|one| one.currency == currency)
+                .fold(0, |sum, one| sum + i128::from(one.left_out_minor));
+            // In another currency nothing says apart what wouldn't have counted anyway.
+            let linked = GoalSpending::sorted(
+                currency,
+                of_the_month().map(|one| Money {
+                    minor_units: if one.currency == currency {
+                        one.spent_minor
+                    } else {
+                        one.spent_minor.saturating_add(one.left_out_minor)
+                    },
+                    currency: one.currency,
+                }),
+            );
+            let spent = linked.counted_minor;
+            if accrued == 0 && spent == 0 && left_out == 0 && linked.other_currencies.is_empty() {
                 continue;
             }
-            let currency = values.amount.currency;
             rows.push(GoalRow {
                 month,
                 goal: item.id,
@@ -668,7 +685,8 @@ fn goal_rows(
                 currency,
                 accrued: money(accrued, currency)?,
                 spent_against: money(i128::from(spent), currency)?,
-                left_out: money(i128::from(left_out), currency)?,
+                left_out: money(left_out, currency)?,
+                other_currencies: linked.other_currencies,
             });
         }
     }

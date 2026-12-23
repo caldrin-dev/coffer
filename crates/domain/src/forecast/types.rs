@@ -152,8 +152,12 @@ pub struct ItemInput {
     pub spending: Option<PlanSpending>,
     /// Which tier an outflow's money is set in; `None` for income.
     pub tier: Option<PlanTier>,
-    /// Spending linked to a goal, positive for money spent. 0 for anything else.
+    /// Spending linked to a goal in `amount`'s currency, positive for money spent. 0 for anything
+    /// else.
     pub goal_spent_minor: i64,
+    /// Spending linked to a goal in any other currency, which lowers nothing: see
+    /// [`GoalSpending`](crate::plan::GoalSpending). Empty for anything else.
+    pub goal_other_currencies: Vec<Money>,
     /// Whether what is linked to this goal is on both the household's accounts and an account
     /// that isn't the household's. False for anything else.
     pub goal_linked_both_sides: bool,
@@ -548,11 +552,14 @@ pub struct SettledBudget {
 }
 
 /// A sinking fund's figures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct GoalLine {
     pub target: Money,
     pub spent: Money,
+    /// What is linked to it in another currency than `target`'s, one amount per currency: it is
+    /// not in `spent` and lowers no need.
+    pub other_currencies: Vec<Money>,
     /// What covers took from it for other buckets, which lowers its need as `spent` does.
     pub drawn: Money,
     pub due_on: Date,

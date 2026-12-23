@@ -243,7 +243,7 @@ fn item_cautions(
             },
         });
     }
-    let Some(goal) = line.goal else {
+    let Some(goal) = &line.goal else {
         return;
     };
     if goal.due_on < input.as_of {

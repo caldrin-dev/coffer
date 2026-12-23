@@ -149,7 +149,10 @@ fn overdue_goal_counts_full_remaining_and_warns() {
     assert_provisional(&forecast);
     let line = line(&forecast, "Late fund");
     assert_eq!(line.counted, usd(30_000), "all that remains");
-    assert!(!line.goal.unwrap().due_in_horizon, "it is already past");
+    assert!(
+        !line.goal.as_ref().unwrap().due_in_horizon,
+        "it is already past"
+    );
     let accruals: Vec<_> = forecast
         .months
         .iter()

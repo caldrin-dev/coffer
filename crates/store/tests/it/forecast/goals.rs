@@ -192,7 +192,7 @@ async fn goal_spent_nets_refunds_ignores_pending_and_the_future() {
     assert_eq!(world.goal_spent(goal).await, 300, "posted after as_of");
 
     world.spend_on_goal(world.account, on, goal, 5_000).await;
-    assert_eq!(world.goal_spent(goal).await, 0, "floored at zero");
+    assert_eq!(world.goal_spent(goal).await, -4_700, "a net refund's sign");
 }
 
 #[tokio::test]

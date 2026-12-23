@@ -22,7 +22,7 @@ use axum::routing::{get, post};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, CategoryId, MemberId, PlannedItemId, TransactionId};
 use coffer_domain::money::Currency;
-use coffer_domain::plan::PlanItemType;
+use coffer_domain::plan::{CalendarMonth, PlanItemType};
 use coffer_domain::policy::AccountLevel;
 use coffer_domain::transactions::{ReviewStatus, TransactionFlag};
 use maud::{Markup, html};
@@ -33,6 +33,7 @@ use crate::http::AppState;
 use crate::http::problem::Problem;
 use crate::ledger::LedgerError;
 use crate::ledger::accounts::AccountView;
+use crate::ledger::plan_items::PlanVersionView;
 use crate::ledger::review_count::ReviewCount;
 use crate::ledger::transactions::{AttributionView, TransactionView};
 
@@ -111,7 +112,21 @@ impl CategoryName {
 struct GoalName {
     id: PlannedItemId,
     name: String,
-    currency: Currency,
+    /// Its history, whose target may have changed currency.
+    versions: Vec<PlanVersionView>,
+}
+
+impl GoalName {
+    /// The currency of its target in `month`.
+    fn currency_in(&self, month: CalendarMonth) -> Option<Currency> {
+        self.versions
+            .iter()
+            .find(|version| {
+                version.from.is_none_or(|from| from <= month)
+                    && version.until.is_none_or(|until| month < until)
+            })
+            .map(|version| version.amount.currency)
+    }
 }
 
 /// A member a transaction may be assigned to.
@@ -177,7 +192,7 @@ impl Names {
             .map(|item| GoalName {
                 id: item.id,
                 name: item.name,
-                currency: item.amount.currency,
+                versions: item.versions,
             })
             .collect();
         let members = state
@@ -248,6 +263,25 @@ impl Names {
         self.categories
             .iter()
             .filter(move |category| !category.archived || Some(category.id) == kept)
+    }
+
+    /// The goals a part of `transaction` may count towards, as the service takes them: those whose
+    /// target was in its currency in the month it posted. With `kept` whatever its currency: a
+    /// part linked to it already is sent back unchanged, so saving the form drops no link.
+    fn offered_goals(
+        &self,
+        transaction: &TransactionView,
+        kept: Option<PlannedItemId>,
+    ) -> Vec<&GoalName> {
+        let month = CalendarMonth::of(transaction.posted_on).ok();
+        self.goals
+            .iter()
+            .filter(|goal| {
+                Some(goal.id) == kept
+                    || month.and_then(|month| goal.currency_in(month))
+                        == Some(transaction.amount.currency)
+            })
+            .collect()
     }
 
     /// Who made a change, in words: `Alice`, `Alice, through an agent`, `a rule`, `coffer`.
