@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 
 use coffer_domain::accounts::ConnectionLabel;
-use coffer_domain::forecast::{RuleFiledTransfers, bills_looked_at_from, payments_read_from};
+use coffer_domain::forecast::{
+    ReceivedTransaction, RuleFiledTransfers, bills_looked_at_from, payments_read_from,
+};
 use coffer_domain::fx::RateBook;
 use coffer_domain::ids::{
     AccountId, CategoryId, ConnectionId, PlannedItemId, TransactionId, TransferLinkId,
@@ -66,6 +68,9 @@ pub struct ForecastData {
     /// The same spending per transaction and category, from [`payments_read_from`] up to
     /// `as_of`, ordered by date and id: what can pay a bill.
     pub spent_transactions: Vec<SpentTransactionRow>,
+    /// What came in under `income` categories over the same days, per transaction and category,
+    /// ordered by date and id: what planned income may have arrived as.
+    pub received_transactions: Vec<ReceivedTransaction>,
     pub loose_ends: Vec<LooseEndsRow>,
     /// The same for the month before `as_of`'s.
     pub last_month_loose_ends: Vec<LooseEndsRow>,
@@ -242,8 +247,9 @@ macro_rules! loose_ends {
     };
 }
 
-// After the macros above, which it reads with.
+// After the macros above, which they read with.
 mod months;
+mod received;
 
 const LOOSE_ENDS: &str = loose_ends!("");
 
@@ -622,6 +628,7 @@ async fn read_forecast(
         .collect::<Result<_, _>>()?;
     let category_spent = category_spending(conn, &month_start, &day).await?;
     let spent_transactions = transaction_spending(conn, &read_from, &day).await?;
+    let received_transactions = received::read(conn, &read_from, &day).await?;
     let (loose_ends, last_month_loose_ends) =
         loose_ends(conn, &day, &month_start, &looked_at_from).await?;
     let earliest_transaction = earliest_transaction(conn, &day).await?;
@@ -642,6 +649,7 @@ async fn read_forecast(
         goal_spending_accounts,
         category_spent,
         spent_transactions,
+        received_transactions,
         loose_ends,
         last_month_loose_ends,
         earliest_transaction,

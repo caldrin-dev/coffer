@@ -20,6 +20,9 @@
 //! A settled occurrence (R9a) is out of all of this: it owes no gap and pays no transaction away
 //! from another bill. One settled as paid does keep what it was paid with off a budget, but never
 //! so far that settling raises the need.
+//!
+//! Spending does nothing to stored income, but a deposit does (R9d): an occurrence that
+//! [`income_arrived`] says has already arrived is in the balance, so it needs no counting.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -30,13 +33,13 @@ use jiff::civil::Date;
 use super::bill_matching::{
     BILL_EARLY_PAYMENT_DAYS, Bill, Matching, Seen, bills_looked_at_from, match_bills,
 };
-use super::money;
 use super::months::MonthsRecord;
 use super::settled::settlement_of;
 use super::types::{
     Caution, ForecastError, ForecastInput, ItemInput, LineSource, OccurrencePayment, PaidBy,
     SpentTransaction,
 };
+use super::{income_arrived, money};
 use crate::ids::CategoryId;
 use crate::money::Currency;
 use crate::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending, SettlementKind};
@@ -58,11 +61,14 @@ pub(super) struct ItemAdjustment {
     /// What a recurring bill or one-off dated before `as_of` still needs.
     pub(super) unpaid: i128,
     /// What the transactions say of each occurrence the look-back reaches, and of each later one
-    /// a payment already paid, by date.
+    /// a payment already paid, by date. For income, each from `as_of` on that already arrived.
     pub(super) payments: Vec<OccurrencePayment>,
-    /// The occurrences dated `as_of` or later that a payment already paid, in date order: they
-    /// need nothing.
+    /// The occurrences dated `as_of` or later that a payment already paid, or that already
+    /// arrived, in date order: they count nowhere.
     pub(super) paid_ahead: Vec<Date>,
+    /// For income, the first date past the week ahead that a deposit no date took may be: it
+    /// counts, and may have arrived.
+    pub(super) came_early: Option<Date>,
 }
 
 #[derive(Default)]
@@ -198,6 +204,19 @@ pub(super) fn reduce_with(
                 (input.items.get(bill.index), by_item.get_mut(bill.index))
         {
             record(&read, bill, *seen, item, adjustment, &mut outcome)?;
+        }
+    }
+
+    let arrivals = income_arrived::arrived(input)?;
+    for (index, payment) in arrivals.payments {
+        if let Some(adjustment) = by_item.get_mut(index) {
+            adjustment.paid_ahead.push(payment.on);
+            adjustment.payments.push(payment);
+        }
+    }
+    for (index, on) in arrivals.in_doubt {
+        if let Some(adjustment) = by_item.get_mut(index) {
+            adjustment.came_early = Some(on);
         }
     }
 

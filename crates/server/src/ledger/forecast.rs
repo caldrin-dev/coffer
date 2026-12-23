@@ -301,6 +301,7 @@ pub(super) fn input(
         goal_spending_accounts,
         category_spent,
         spent_transactions,
+        received_transactions,
         loose_ends,
         last_month_loose_ends,
         earliest_transaction,
@@ -370,6 +371,7 @@ pub(super) fn input(
             })
             .collect(),
         spent_transactions: spent_transactions.iter().map(spent_transaction).collect(),
+        received_transactions,
         loose_ends: loose_ends.iter().map(loose).collect(),
         last_month_loose_ends: last_month_loose_ends.iter().map(loose).collect(),
         earliest_transaction,
