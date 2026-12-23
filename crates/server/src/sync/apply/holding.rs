@@ -105,7 +105,8 @@ impl Apply<'_> {
     }
 
     /// Whether another record is known to stand for the purchase of the held `source`: one of
-    /// this fetch, a hold or not, took its place, or a posted one left the transaction it left.
+    /// this fetch, a hold or not, took its place, or a posted one of this connection is in the
+    /// transaction it left, or left it too.
     pub(super) async fn is_succeeded_while_held(
         &mut self,
         source: SourceRecordId,
@@ -113,8 +114,7 @@ impl Apply<'_> {
         if self.succeeded.contains(&source) {
             return Ok(true);
         }
-        let others = self.tx.left_with(source).await?;
-        Ok(others.iter().any(|(_, pending)| !pending))
+        Ok(self.tx.is_posted_where_left(source).await?)
     }
 
     /// `source` left the transaction `earlier` left, unless another record that is still
@@ -125,7 +125,7 @@ impl Apply<'_> {
         source: SourceRecordId,
     ) -> Result<(), SyncError> {
         let others = self.tx.left_with(earlier).await?;
-        if others.iter().all(|(other, _)| self.is_vanished(other)) {
+        if others.iter().all(|other| self.is_vanished(other)) {
             self.tx.leave_as(earlier, source).await?;
         }
         Ok(())

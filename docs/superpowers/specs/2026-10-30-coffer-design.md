@@ -853,8 +853,10 @@ the question or by un-merging them, is an answer about the provider records each
   hold left. The hold then goes even if the bank said nothing more (§6.2), and so it does when what
   took its place is the same hold listed under a new id: kept beside it, the two would each look like
   the hold a later charge posts, which would then post neither. Two listings of one amount that were
-  in one transaction when it was unbound count as one hold for the same reason. A hold whose
-  transaction was told apart from another is not guessed at.
+  in one transaction when the account was unbound count as one hold for the same reason. A hold also
+  goes once the transaction it left has, or had, a posted record of its connection, another provider
+  account's included, as after a person merged the two. A hold whose transaction was told apart from
+  another is not guessed at.
 - A dismissed pair can still be merged by hand. While a transaction has an open question about another,
   no answer about the two stands: one a merge brought waits until the question is gone.
 

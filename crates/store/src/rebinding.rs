@@ -7,7 +7,7 @@ use coffer_domain::ids::{AccountId, AnswerId, ProviderAccountId, SourceRecordId,
 use jiff::Timestamp;
 use sqlx::{QueryBuilder, Sqlite};
 
-use crate::convert::{int, parsed};
+use crate::convert::parsed;
 use crate::members::expect_one;
 use crate::transactions::{attach_children, columns, transaction_from_row};
 use crate::unbinding::AT_ONCE;
@@ -33,6 +33,19 @@ const WAITING_FOR_OTHERS: &str = "SELECT DISTINCT t.id AS id FROM transaction_so
              AND run.started_at <= own.first_seen_at), own.first_seen_at)) \
     AND NOT EXISTS (SELECT 1 FROM transaction_sources there WHERE there.transaction_id = t.id)";
 
+const LEFT_WITH: &str = "SELECT s.id AS id FROM transaction_sources own \
+    JOIN transaction_sources s ON s.left_transaction_id = own.left_transaction_id \
+    AND s.provider_account_ref = own.provider_account_ref AND s.id <> own.id \
+    WHERE own.id = ?";
+
+/// Two reads, each through the index of its column.
+const POSTED_WHERE_LEFT: &str = "SELECT EXISTS (SELECT 1 FROM transaction_sources own \
+        JOIN transaction_sources s ON s.transaction_id = own.left_transaction_id \
+        WHERE own.id = ?1 AND s.connection_id = own.connection_id AND s.pending = 0) \
+    OR EXISTS (SELECT 1 FROM transaction_sources own \
+        JOIN transaction_sources s ON s.left_transaction_id = own.left_transaction_id \
+        WHERE own.id = ?1 AND s.connection_id = own.connection_id AND s.pending = 0)";
+
 #[cfg(any(test, feature = "testkit"))]
 impl crate::Store {
     /// How `SQLite` runs what every sync with a new record asks about the transactions that
@@ -42,8 +55,21 @@ impl crate::Store {
     ///
     /// Backend failures.
     pub async fn explain_waiting_for_tests(&self) -> Result<Vec<String>, StoreError> {
+        self.explain(&[AWAITED_BY_OTHERS, WAITING_FOR_OTHERS]).await
+    }
+
+    /// How `SQLite` finds the records of the transaction a held one left, step by step.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn explain_left_with_for_tests(&self) -> Result<Vec<String>, StoreError> {
+        self.explain(&[LEFT_WITH, POSTED_WHERE_LEFT]).await
+    }
+
+    async fn explain(&self, queries: &[&str]) -> Result<Vec<String>, StoreError> {
         let mut steps = Vec::new();
-        for query in [AWAITED_BY_OTHERS, WAITING_FOR_OTHERS] {
+        for query in queries {
             let explained = format!("EXPLAIN QUERY PLAN {query}");
             let rows = sqlx::query(sqlx::AssertSqlSafe(explained))
                 .bind("")
@@ -172,7 +198,7 @@ impl StoreTx {
     }
 
     /// The other held records of `source`'s provider account that left the transaction it
-    /// left, each with whether it is pending. None if it left none.
+    /// left. None if it left none.
     ///
     /// # Errors
     ///
@@ -180,21 +206,30 @@ impl StoreTx {
     pub async fn left_with(
         &mut self,
         source: SourceRecordId,
-    ) -> Result<Vec<(SourceRecordId, bool)>, StoreError> {
-        let rows = sqlx::query(
-            "SELECT other.id AS id, other.pending AS pending \
-             FROM transaction_sources own JOIN transaction_sources other \
-             ON other.left_transaction_id = own.left_transaction_id \
-             AND other.provider_account_ref = own.provider_account_ref AND other.id <> own.id \
-             WHERE own.id = ?",
-        )
-        .bind(source.to_string())
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        rows.iter()
-            .map(|row| Ok((parsed(row, "id")?, int(row, "pending")? != 0)))
-            .collect()
+    ) -> Result<Vec<SourceRecordId>, StoreError> {
+        let rows = sqlx::query(LEFT_WITH)
+            .bind(source.to_string())
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| parsed(row, "id")).collect()
+    }
+
+    /// Whether the transaction the held record `source` left has a posted record of its
+    /// connection, or had one that is held too.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn is_posted_where_left(
+        &mut self,
+        source: SourceRecordId,
+    ) -> Result<bool, StoreError> {
+        sqlx::query_scalar(POSTED_WHERE_LEFT)
+            .bind(source.to_string())
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)
     }
 
     /// The held record `replacement` left the transaction `source` left, if any, and is what

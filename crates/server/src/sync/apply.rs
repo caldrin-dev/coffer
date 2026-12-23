@@ -126,8 +126,8 @@ pub enum Coverage {
     Window { start: Date },
     /// The same, from a bank known to have spoken only since what was last reported before
     /// `silent_from`, while today starts at `today_from`: an absent pending record last
-    /// reported between the two has vanished only if a record of the fetch posts it, since
-    /// the bank said nothing of it since.
+    /// reported between the two has vanished only if a record of the fetch posts it or, while
+    /// its provider account is unbound, takes its place: the bank said nothing of it since.
     HeardWindow {
         start: Date,
         silent_from: Timestamp,
@@ -208,7 +208,7 @@ struct Apply<'a> {
     provider_account: ProviderAccountId,
     /// Sources that vanished from this fetch; removed after matching.
     vanished: HashSet<SourceRecordId>,
-    /// Those of `vanished` that stay if nothing posts them (see
+    /// Those of `vanished` that stay if nothing stands for them (see
     /// [`Coverage::HeardWindow`]).
     unsure: HashSet<SourceRecordId>,
     /// The held sources whose place a record of this fetch took.

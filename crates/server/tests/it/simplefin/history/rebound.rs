@@ -1,6 +1,7 @@
 //! A bank account unbound and bound again while its bank is silent (spec §6.2, §8.4). What the
 //! bank said is the bank's: a household ends up with what it has when it never unbinds.
 
+use coffer_domain::accounts::AccountKind;
 use coffer_domain::ids::AccountId;
 use coffer_domain::sync::SyncRunStatus;
 use coffer_domain::transactions::ReviewStatus;
@@ -246,6 +247,47 @@ async fn two_alike_holds_stay_two_while_unbound() {
 
     home.binds_again(card).await;
     assert_eq!(home.shops(card).await, ["HOTEL (hold)", "HOTEL (hold)"]);
+}
+
+/// The charge a hold was merged into can be another bank account's of the same connection, bound
+/// to the account in the card's stead. It posted the hold too, still bound itself or not.
+#[tokio::test]
+async fn a_hold_merged_into_another_bank_accounts_charge_goes_while_unbound() {
+    for both_unbound in [false, true] {
+        let home = Household::new().await;
+        home.opens(CARD);
+        home.opens_at(super::OAK_BANK, CHECKING);
+        home.sync().await;
+        let card = home.world.bind(CARD, AccountKind::CreditCard).await;
+        let checking = home.world.provider_account(CHECKING).await.id;
+        let sync = &home.world.server.sync;
+        let alice = &home.world.alice;
+        let deposit = Purchase {
+            pending: true,
+            ..home.purchase(0, "INN DEPOSIT", "-35.00")
+        };
+        home.learns(CARD, vec![deposit]);
+        home.learns(CHECKING, vec![home.purchase(0, "INN", "-20.00")]);
+        home.sync().await;
+        home.files(&home.bought_at(card, "INN DEPOSIT").await).await;
+        home.unbinds(card).await;
+        sync.bind(alice, checking, card).await.unwrap();
+        home.merges(card, "INN", "INN DEPOSIT").await;
+        if both_unbound {
+            sync.unbind(alice, checking, card).await.unwrap();
+        }
+
+        home.change(CARD, |account| account.purchases.clear());
+        home.live_with(CHECKING, 1).await;
+
+        let waiting = home.waiting().await;
+        assert_eq!(waiting, [""; 0], "both unbound: {both_unbound}");
+        if both_unbound {
+            sync.bind(alice, checking, card).await.unwrap();
+        }
+        let shops = home.shops(card).await;
+        assert_eq!(shops, ["INN"], "both unbound: {both_unbound}");
+    }
 }
 
 /// A hold merged into its charge goes as soon as an answer leaves it out, bound or not: the
