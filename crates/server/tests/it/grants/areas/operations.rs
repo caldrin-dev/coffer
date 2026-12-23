@@ -132,6 +132,38 @@ async fn area_writes(
     rows
 }
 
+/// A budget of 1.00 a month with 3.00 spent on it `today`; its id.
+async fn overspent_budget(world: &World, full: &SecretToken, today: &str) -> String {
+    let group = created(world, full, "category-groups", json!({"name": "Out"})).await;
+    let cafes = json!({"group": group, "name": "Cafes", "kind": "expense"});
+    let cafes = created(world, full, "categories", cafes).await;
+    let cash = json!({"name": "Cash", "kind": "checking", "currency": "USD"});
+    let cash = created(world, full, "accounts", cash).await;
+    let spent = json!({"account": cash, "posted_on": today, "minor_units": -300,
+                       "description": "Coffee"});
+    let spent = created(world, full, "transactions", spent).await;
+    for (method, uri, body) in [
+        (
+            Method::PATCH,
+            format!("/api/v1/transactions/{spent}"),
+            json!({"splits": [{"category": cafes, "minor_units": -300}]}),
+        ),
+        (
+            Method::PUT,
+            format!("/api/v1/accounts/{cash}/balances/{today}"),
+            json!({"minor_units": 1_000}),
+        ),
+    ] {
+        let (status, _) = world.call(method, &uri, full, Some(body)).await;
+        assert!(status.is_success(), "{uri}");
+    }
+    let budget = json!({"name": "Cafes", "category": cafes, "direction": "outflow",
+                        "amount": {"minor_units": 100, "currency": "USD"}, "spending": "budget",
+                        "schedule": {"type": "recurring", "every": 1, "unit": "months",
+                                     "anchor_on": today}});
+    created(world, full, "plan-items", budget).await
+}
+
 async fn plan_writes(world: &World, full: &SecretToken, category: CategoryId) -> Vec<Write> {
     use Needs::Area;
     use WriteArea::Plan;
@@ -145,7 +177,18 @@ async fn plan_writes(world: &World, full: &SecretToken, category: CategoryId) ->
     };
     let item = created(world, full, "plan-items", bill("Water")).await;
     let settlement = format!("plan-items/{item}/settlements/{month}");
+    let cafes = overspent_budget(world, full, &due).await;
+    let cover = json!({"from": {"kind": "emergency_fund"}, "to": cafes, "confirmed": true,
+                       "amount": {"minor_units": 50, "currency": "USD"}});
+    let made = created(world, full, "covers", cover.clone()).await;
     vec![
+        row("createCover", Area(Plan), "POST covers", cover),
+        row(
+            "deleteCover",
+            Area(Plan),
+            &format!("DELETE covers/{made}"),
+            None,
+        ),
         row(
             "createPlanItem",
             Area(Plan),

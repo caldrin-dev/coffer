@@ -1,14 +1,16 @@
 //! A goal's progress, as a month's buckets and free money count it.
 
-use coffer_domain::forecast::{CoverInput, goal_draws};
+use coffer_domain::forecast::goal_draws;
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
     CalendarMonth, GoalDraw, PlanSchedule, goal_accrued, goal_remaining, goal_set_aside,
 };
-use coffer_store::PlannedItemRecord;
+use coffer_store::{GoalsUsed, PlannedItemRecord};
 use jiff::civil::Date;
 use serde::Serialize;
 use utoipa::ToSchema;
+
+use crate::ledger::covers::cover_inputs;
 
 /// How far a goal has come, at the household's today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
@@ -31,14 +33,8 @@ pub struct GoalProgress {
 }
 
 impl GoalProgress {
-    /// The progress on `today` of `item`, of which `spent_minor` was spent and which `covers`
-    /// drew on; `None` unless it is a goal.
-    pub(super) fn of(
-        item: &PlannedItemRecord,
-        spent_minor: i64,
-        covers: &[CoverInput],
-        today: Date,
-    ) -> Option<Self> {
+    /// The progress on `today` of `item`, from which `used` was taken; `None` unless it is a goal.
+    pub(super) fn of(item: &PlannedItemRecord, used: &GoalsUsed, today: Date) -> Option<Self> {
         let PlanSchedule::Goal {
             start_on,
             due_on,
@@ -48,7 +44,13 @@ impl GoalProgress {
             return None;
         };
         let month = CalendarMonth::of(today).ok()?;
-        let draws = goal_draws(covers, item.id, item.amount.currency, month);
+        let spent_minor = used
+            .spent
+            .iter()
+            .find(|(goal, _)| *goal == item.id)
+            .map_or(0, |(_, spent_minor)| *spent_minor);
+        let covers = cover_inputs(&used.covers);
+        let draws = goal_draws(&covers, item.id, item.amount.currency, month);
         let target = item.amount.minor_units;
         let set_aside = |draws: &[GoalDraw]| {
             if completed {

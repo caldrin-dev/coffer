@@ -10,7 +10,7 @@ use coffer_domain::forecast::{
 };
 use coffer_domain::identity::Actor;
 use coffer_domain::plan::{CalendarMonth, ForecastSettings, validate_as_of};
-use coffer_store::{BucketsData, ForecastData, MonthsToRead, StoreError};
+use coffer_store::{BucketsData, ForecastData, MonthsToRead, StoreError, StoreTx};
 use jiff::Span;
 use jiff::civil::Date;
 use serde::Deserialize;
@@ -84,26 +84,58 @@ impl Ledger {
         };
         let data = self
             .store
-            .buckets_data(asked.as_of, today, |data| {
-                let from = first_month(data, asked)?;
-                Some(MonthsToRead {
-                    days: months_read(from, month, today),
-                    counted_from: from.first_day(),
-                    with_today: month.next() >= this_month,
-                })
-            })
-            .await
-            .map_err(|err| match err {
-                StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
-                other => other.into(),
-            })?;
-        answer(asked, data).map_err(|err| match err {
-            ForecastError::OutOfRange => LedgerError::Invalid(TOO_LARGE),
-            // `IncompleteInput`, a mistake in what is gathered here and never the caller's, and
-            // whatever else `ForecastError`, which is non-exhaustive, comes to hold.
-            _ => LedgerError::Internal(INCOMPLETE),
-        })
+            .buckets_data(asked.as_of, today, |data| months_to_read(data, asked))
+            .await;
+        answered(asked, data)
     }
+}
+
+/// This month's buckets as `tx` sees them, which holds the write lock: what a new cover is checked
+/// against.
+///
+/// # Errors
+///
+/// [`LedgerError::Invalid`] for a day out of the plan's years or totals too large to represent;
+/// storage failures.
+pub(super) async fn this_months_buckets(
+    tx: &mut StoreTx,
+    today: Date,
+) -> Result<Buckets, LedgerError> {
+    validate_as_of(today).map_err(plan_items::invalid)?;
+    let month = CalendarMonth::of(today).map_err(|_| LedgerError::Internal(NO_MONTH))?;
+    let asked = Asked {
+        today,
+        this_month: month,
+        month,
+        as_of: today,
+    };
+    let data = tx
+        .buckets_data(today, today, |data| months_to_read(data, asked))
+        .await;
+    answered(asked, data)
+}
+
+/// What the record of closed months needs beside the forecast's data, if anything.
+fn months_to_read(data: &ForecastData, asked: Asked) -> Option<MonthsToRead> {
+    let from = first_month(data, asked)?;
+    Some(MonthsToRead {
+        days: months_read(from, asked.month, asked.today),
+        counted_from: from.first_day(),
+        with_today: asked.month.next() >= asked.this_month,
+    })
+}
+
+fn answered(asked: Asked, data: Result<BucketsData, StoreError>) -> Result<Buckets, LedgerError> {
+    let data = data.map_err(|err| match err {
+        StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
+        other => other.into(),
+    })?;
+    answer(asked, data).map_err(|err| match err {
+        ForecastError::OutOfRange => LedgerError::Invalid(TOO_LARGE),
+        // `IncompleteInput`, a mistake in what is gathered here and never the caller's, and
+        // whatever else `ForecastError`, which is non-exhaustive, comes to hold.
+        _ => LedgerError::Internal(INCOMPLETE),
+    })
 }
 
 /// The first month the record needs: where the first period of a budget that repeats less often

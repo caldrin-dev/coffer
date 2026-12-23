@@ -8,6 +8,7 @@ pub mod accounts;
 mod balances;
 pub mod buckets;
 pub mod categories;
+pub mod covers;
 pub mod duplicates;
 pub mod emergency_funds;
 pub mod forecast;

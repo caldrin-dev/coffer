@@ -30,6 +30,9 @@ use crate::{PlannedItemRecord, SettlementRecord, Store, StoreError};
 /// Everything a plan versus actual report reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanReportData {
+    /// Every cover made for the month of the last day of `payments` or an earlier one, ordered by
+    /// month and id.
+    pub covers: Vec<crate::CoverRecord>,
     /// Every planned item, inactive ones too, ordered by id.
     pub items: Vec<PlannedItemRecord>,
     /// Every settlement, ordered by item and month.
@@ -313,8 +316,11 @@ impl Store {
             .collect::<Result<_, _>>()?;
         let (cross_currency_links, rates) =
             transfer_rates::for_report(&mut tx, from_date, to_date).await?;
+        let last_paid = CalendarMonth::of(payments_through).map_err(StoreError::backend)?;
+        let covers = crate::covers::through(&mut tx, last_paid).await?;
         tx.commit().await.map_err(StoreError::from_sqlx)?;
         Ok(PlanReportData {
+            covers,
             items,
             settlements,
             actuals,

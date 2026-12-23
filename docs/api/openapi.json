@@ -2630,6 +2630,354 @@
         ]
       }
     },
+    "/api/v1/covers": {
+      "get": {
+        "tags": [
+          "plan"
+        ],
+        "summary": "A month's covers.",
+        "description": "The covers made for one month, in the order they were made. A cover takes a bucket's overspend from another bucket, a goal or the emergency fund instead of from free money; `getBuckets` says what each moved. Needs `read`; a token with account grants also needs `all` at `transactions`, as `getForecast` does.",
+        "operationId": "listCovers",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "description": "The month, written `YYYY-MM`: by default this month.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarMonth"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The month's covers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "plan"
+        ],
+        "summary": "Covers an overspend of this month.",
+        "description": "Takes all or part of a bucket's overspend of this month from `from` instead of from free money. It moves what is planned, never money between accounts.\n\nAnother bucket plans that much less this month and the one that was over that much more, so free money rises by it. A goal has that much less set aside, and catches up evenly by its due date. The emergency fund changes no number: the overspend only counts as covered, in `covered_by_emergency_fund`.\n\nThe source's `tier` says what it may cover: `must_pay` nothing, `essentials` only `essentials`, `flexible` those two, and a goal or the emergency fund any bucket, only with `confirmed: true`, for which a person must have said so. The amount is at most the bucket's `uncovered`, and at most the source's `left`, or a goal's `set_aside`. Both sides and the amount are in one currency. Anything else is 422, and an unknown planned item 404.\n\nNeeds `write`; a token with account grants also needs `all` at `write`, decided before anything is looked up. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response instead of covering again.",
+        "operationId": "createCover",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "1 to 128 visible ASCII characters naming this create, unique per token (or session) for 24 hours.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCover"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The cover, made now or by an earlier request with the same `Idempotency-Key`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The month already holds 200 covers, or a request with this `Idempotency-Key` is still in progress.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/covers/{cover_id}": {
+      "delete": {
+        "tags": [
+          "plan"
+        ],
+        "summary": "Takes a cover back.",
+        "description": "Takes back a cover of this month: its overspend comes out of free money again, and the source has its money back. A finished month's cover stays. Needs `write`; a token with account grants also needs `all` at `write`, decided before anything is looked up.",
+        "operationId": "deleteCover",
+        "parameters": [
+          {
+            "name": "cover_id",
+            "in": "path",
+            "description": "The cover's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CoverId"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The cover is gone."
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The cover is of a month that is over.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/forecast": {
       "get": {
         "tags": [
@@ -4736,7 +5084,7 @@
           "plan"
         ],
         "summary": "Deletes a planned item.",
-        "description": "Deletes a planned item; the audit log keeps what it held. A goal with linked splits can't be deleted: mark it complete instead. Needs `write`; a token with account grants also needs `all` at `write`.",
+        "description": "Deletes a planned item; the audit log keeps what it held. A goal with linked splits can't be deleted: mark it complete instead. This month's covers that name it go with it, and one that a finished month's cover names can't be deleted: make it inactive instead. Needs `write`; a token with account grants also needs `all` at `write`.",
         "operationId": "deletePlanItem",
         "parameters": [
           {
@@ -4804,7 +5152,7 @@
             }
           },
           "409": {
-            "description": "The goal has linked splits.",
+            "description": "The goal has linked splits, or a finished month's cover names the item.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11255,6 +11603,119 @@
         "format": "uuid",
         "description": "UUIDv7"
       },
+      "CoverList": {
+        "type": "object",
+        "description": "A month's covers. A month holds at most 200, so a list has no cursor.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoverView"
+            }
+          }
+        }
+      },
+      "CoverSource": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Another bucket or a goal, by its planned item.",
+            "required": [
+              "item",
+              "kind"
+            ],
+            "properties": {
+              "item": {
+                "$ref": "#/components/schemas/PlannedItemId",
+                "description": "Another bucket or a goal, by its planned item."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "bucket"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The emergency fund of the cover's currency.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "emergency_fund"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Where a cover takes its money from."
+      },
+      "CoverView": {
+        "type": "object",
+        "description": "An overspend taken from somewhere other than free money.",
+        "required": [
+          "id",
+          "month",
+          "on",
+          "from",
+          "to",
+          "amount",
+          "member",
+          "agent",
+          "created_at"
+        ],
+        "properties": {
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentTokenId",
+                "description": "The agent token the member acted through; `null` when signed in."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "$ref": "#/components/schemas/CoverSource"
+          },
+          "id": {
+            "$ref": "#/components/schemas/CoverId"
+          },
+          "member": {
+            "$ref": "#/components/schemas/MemberId",
+            "description": "Who made it."
+          },
+          "month": {
+            "$ref": "#/components/schemas/CalendarMonth",
+            "description": "The month whose overspend it covers."
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "description": "The household's day it was made, in `month`."
+          },
+          "to": {
+            "$ref": "#/components/schemas/PlannedItemId",
+            "description": "The planned item of the bucket that was over."
+          }
+        }
+      },
       "Currency": {
         "type": "string",
         "description": "An active ISO 4217 currency code; its exponent gives the minor unit (USD 2, JPY 0).",
@@ -14336,6 +14797,34 @@
                 "type": "null"
               }
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewCover": {
+        "type": "object",
+        "description": "A cover to make for this month.",
+        "required": [
+          "from",
+          "to",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "At most the bucket's `uncovered`, and at most what the source has: a bucket's `left` or a\ngoal's `set_aside`."
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "Whether a person said to take it from a goal or the emergency fund, which needs `true`.\nBy default `false`."
+          },
+          "from": {
+            "$ref": "#/components/schemas/CoverSource",
+            "description": "Where the money comes from: another bucket or a goal, by its planned item, or the\nemergency fund of the amount's currency."
+          },
+          "to": {
+            "$ref": "#/components/schemas/PlannedItemId",
+            "description": "The planned item of the bucket that is over."
           }
         },
         "additionalProperties": false

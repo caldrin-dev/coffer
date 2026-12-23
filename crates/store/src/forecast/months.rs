@@ -17,7 +17,7 @@ use crate::transfer_links::{
     after_moved, both_counted_when_posted, counted_when_posted, link_amount, link_legs,
     link_stands, moved_minor, open_on,
 };
-use crate::{Store, StoreError};
+use crate::{Store, StoreError, StoreTx};
 use coffer_domain::forecast::bills_looked_at_from;
 use coffer_domain::ids::AccountId;
 use jiff::civil::Date;
@@ -193,36 +193,62 @@ impl Store {
     ) -> Result<BucketsData, StoreError> {
         // One read transaction: a sync committing midway can't make the parts disagree.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let forecast = read_forecast(&mut tx, as_of).await?;
-        let months = months(&forecast);
-        let mut data = BucketsData {
-            forecast,
-            today: None,
-            spent_transactions: Vec::new(),
-            closed_since: BTreeSet::new(),
-        };
-        if as_of != today {
-            // A closed month counts what a later balance shows, so only the rest is missing, and
-            // what a later balance shows can be in doubt.
-            let start = as_of.first_of_month();
-            let counted = (months.map_or(start, |months| months.counted_from), as_of);
-            let month_before = (
-                bills_looked_at_from(as_of),
-                start.yesterday().unwrap_or(Date::MIN),
-            );
-            data.forecast.newer_spending = closed_month_not_shown(&mut tx, today, counted).await?;
-            data.forecast.loose_ends = closed_loose_ends(&mut tx, today, (start, as_of)).await?;
-            data.forecast.last_month_loose_ends =
-                closed_loose_ends(&mut tx, today, month_before).await?;
-            data.closed_since = closed_since(&mut tx, start).await?;
-        }
-        if let Some(months) = months {
-            data.spent_transactions = spent_transactions(&mut tx, months.days, today).await?;
-            if months.with_today && as_of != today {
-                data.today = Some(read_forecast(&mut tx, today).await?);
-            }
-        }
+        let data = read_buckets(&mut tx, as_of, today, months).await?;
         tx.commit().await.map_err(StoreError::from_sqlx)?;
         Ok(data)
     }
+}
+
+impl StoreTx {
+    /// [`Store::buckets_data`], as seen by this transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::buckets_data`].
+    pub async fn buckets_data(
+        &mut self,
+        as_of: Date,
+        today: Date,
+        months: impl FnOnce(&ForecastData) -> Option<MonthsToRead> + Send,
+    ) -> Result<BucketsData, StoreError> {
+        read_buckets(&mut self.tx, as_of, today, months).await
+    }
+}
+
+async fn read_buckets(
+    conn: &mut SqliteConnection,
+    as_of: Date,
+    today: Date,
+    months: impl FnOnce(&ForecastData) -> Option<MonthsToRead> + Send,
+) -> Result<BucketsData, StoreError> {
+    let forecast = read_forecast(&mut *conn, as_of).await?;
+    let months = months(&forecast);
+    let mut data = BucketsData {
+        forecast,
+        today: None,
+        spent_transactions: Vec::new(),
+        closed_since: BTreeSet::new(),
+    };
+    if as_of != today {
+        // A closed month counts what a later balance shows, so only the rest is missing, and
+        // what a later balance shows can be in doubt.
+        let start = as_of.first_of_month();
+        let counted = (months.map_or(start, |months| months.counted_from), as_of);
+        let month_before = (
+            bills_looked_at_from(as_of),
+            start.yesterday().unwrap_or(Date::MIN),
+        );
+        data.forecast.newer_spending = closed_month_not_shown(&mut *conn, today, counted).await?;
+        data.forecast.loose_ends = closed_loose_ends(&mut *conn, today, (start, as_of)).await?;
+        data.forecast.last_month_loose_ends =
+            closed_loose_ends(&mut *conn, today, month_before).await?;
+        data.closed_since = closed_since(&mut *conn, start).await?;
+    }
+    if let Some(months) = months {
+        data.spent_transactions = spent_transactions(&mut *conn, months.days, today).await?;
+        if months.with_today && as_of != today {
+            data.today = Some(read_forecast(conn, today).await?);
+        }
+    }
+    Ok(data)
 }

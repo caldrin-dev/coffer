@@ -203,11 +203,11 @@ async fn goal_spending_reads_the_same_alone_and_inside_a_change() {
         .spend_on_goal(world.account, date(2026, 11, 12), goal, -5)
         .await;
 
-    let alone = world.store.goal_spent(AS_OF).await.unwrap();
+    let alone = world.store.goals_used(AS_OF).await.unwrap();
     let mut tx = world.store.begin().await.unwrap();
-    let inside = tx.goal_spent(AS_OF).await.unwrap();
+    let inside = tx.goals_used(AS_OF).await.unwrap();
     drop(tx);
 
-    assert_eq!(alone, [(goal, 70)]);
+    assert_eq!(alone.spent, [(goal, 70)]);
     assert_eq!(inside, alone);
 }

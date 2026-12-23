@@ -1179,7 +1179,7 @@ of today and a past one as of its last day, with the plan in force that month.
   means it is being spent faster than the month goes by.
 - `goals` says what each goal has set aside, `spent` and `remaining`, as `goal` does on
   `GET /plan-items`. Goals are not in `totals`.
-- **A cover** moves planned money from one bucket to another for a month. A budget that repeats
+- **A [cover](agent-usage.md#covers)** moves planned money from one bucket to another for a month. A budget that repeats
   less often than monthly, used as the source in a month it has no occurrence in, holds no
   money then, so covering from it frees none. A finished month keeps its covers. Plan versus
   actual stays the plan against what happened: covers move nothing there.

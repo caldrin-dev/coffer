@@ -62,7 +62,7 @@ A `write` or `admin` token names what it may change: one or more areas, or
 |---|---|---|
 | `review` | Review transactions | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee and notes), `POST /api/v1/transactions/batch` |
 | `categories` | Change categories | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}`, `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` |
-| `plan` | Change the plan | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}`, `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}`, and `PATCH /api/v1/future/settings`. Not deleting a planned item. |
+| `plan` | Change the plan | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}`, `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}`, `POST /api/v1/covers`, `DELETE /api/v1/covers/{cover_id}`, and `PATCH /api/v1/future/settings`. Not deleting a planned item. |
 | `balances` | Record balances | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` |
 | `sync` | Ask for a sync | `POST /api/v1/connections/{connection_id}/sync` |
 
@@ -709,6 +709,31 @@ warn about), `provisional` (a number with `cautions`) or `unavailable` (no
 number: `surplus` is `null` and `blockers` say why). **Never report a
 `provisional` number without its cautions**, and never report a number for an
 `unavailable` one: say what blocks it and what to do.
+
+### Covers
+
+A bucket that is over takes its overspend from free money. A cover takes it from another bucket, a
+goal or the emergency fund instead, for this month only. It changes the plan and moves no money
+between accounts. Make one only when the member asked for it.
+
+- `POST /api/v1/covers` (`write`, the `plan` area, `all` at `write` for a token with grants) takes
+  `from` (`{"kind": "bucket", "item": "<planned item>"}`, a goal included, or
+  `{"kind": "emergency_fund"}`), `to`, the planned item of the bucket that is over, and `amount`.
+  Send an `Idempotency-Key`.
+- **What may cover what** goes by the source's `tier`: `must_pay` covers nothing, `essentials` only
+  `essentials`, `flexible` those two, and a goal or the emergency fund any bucket.
+- **A goal or the emergency fund** needs `confirmed: true`. Tell the member first what it does: a
+  goal has that much less set aside and catches up evenly by its due date, and the emergency fund
+  frees no money, it only marks the overspend as covered.
+- **How much:** at most the bucket's `uncovered`, and at most the source's `left` (a goal's
+  `set_aside`), all in one currency. Anything else is a 422 that says why.
+- `GET /api/v1/covers?month=YYYY-MM` (`read`, `all` at `transactions` for a token with grants)
+  lists a month's covers, by default this month's. `on` is the household's day each was made.
+- `DELETE /api/v1/covers/{cover_id}` takes back one of this month, and every number returns to what
+  it was. A finished month's cover stays: 409.
+- **Deleting a planned item** takes this month's covers naming it along, and its audit entry keeps
+  them. An item a finished month's cover names can't be deleted (409): make it inactive.
+- Each cover made or taken back is audited, as `cover.create` or `cover.delete`.
 
 ### Where net worth is heading
 

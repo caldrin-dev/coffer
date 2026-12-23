@@ -389,7 +389,7 @@ pub(super) fn input(
         rates,
         unbound,
         feeds,
-        covers: Vec::new(),
+        covers: super::covers::cover_inputs(&data.covers),
     }
 }
 
