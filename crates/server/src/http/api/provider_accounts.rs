@@ -80,7 +80,11 @@ const UNBIND_TEXT: &str = "Transactions only this bank account reported and nobo
     or a person, for the same day, isn't restored: that day stays empty until a balance is \
     reported or recorded for it again. If the bank only gave the \
     account a new id, older history leaves too: the new id brings back only the days its \
-    provider still reports, and the rest comes back only when this one is bound again.";
+    provider still reports, and the rest comes back only when this one is bound again. If two \
+    bank accounts are bound the wrong way round, unbind both before binding either: otherwise a \
+    purchase alike in both can take the other one's note. If this bank account is now under a \
+    new connection, remove the old connection, or bind the new one before unbinding this one: \
+    otherwise each purchase a person worked on comes twice, flagged.";
 const HISTORY_STAYS_TEXT: &str = "The connection is removed, so nothing could bring this \
     history back: every transaction and balance stays in the account. Only the link ends, and \
     this bank account can't be bound again.";
@@ -249,7 +253,12 @@ pub(super) async fn unbind_preview(
                    Its records are held, syncs go on holding what they bring, and binding it \
                    again brings them back, unless its connection is removed first. An account the bank gave a new \
                    id is not a wrong binding: unbinding the old id takes out its older history \
-                   too, which the new one doesn't report. When the connection is removed only \
+                   too, which the new one doesn't report. With two provider accounts bound the \
+                   wrong way round, unbind both before binding either, on one connection or \
+                   two: otherwise a purchase alike in both can take the other's note. With the \
+                   same bank account under a new connection, remove the old connection, or bind \
+                   the new one before unbinding the old: otherwise each purchase a person \
+                   worked on comes twice, flagged. When the connection is removed only \
                    the binding ends, and the history stays (`history_stays`). Ask \
                    `previewUnbindProviderAccount` first. Audited. Needs `write` and every area; \
                    a token with account grants also needs `all` at `write`.",

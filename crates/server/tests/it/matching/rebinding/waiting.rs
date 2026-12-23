@@ -45,6 +45,8 @@ async fn swapped_cards_with_alike_purchases_each_keep_their_own() {
                 fed.links[1] = listed_beside(&fed).await;
             }
             fed.bind(1, &right).await;
+            let shared = fed.links[0].connection == fed.links[1].connection;
+            assert_eq!(shared, one_connection, "{case}: the connections");
             fed.tell(0, vec![coffee("a")], &[]).await;
             fed.tell(1, vec![coffee("b")], &[]).await;
             let noted = fed.id_of("a").await;
@@ -96,6 +98,29 @@ async fn a_sync_asks_about_a_purchase_that_waits_for_another_bank_accounts_recor
     assert_eq!(records(&own[0]), ["a"]);
     assert_eq!(notes(&own[0]), Some("mine"));
     assert!(!fed.all().await.iter().any(flagged), "still asked");
+}
+
+/// The same bank account under a new connection: bound before the old one is unbound, its
+/// purchase joins the noted one, which then stays with its record.
+#[tokio::test]
+async fn a_new_connection_bound_before_the_old_is_unbound_takes_the_purchase_over() {
+    let mut fed = fed().await;
+    let wrong = fed.wrong.clone();
+    fed.unbind(1).await;
+    fed.tell(0, vec![coffee("old")], &[]).await;
+    let noted = fed.id_of("old").await;
+    note(&fed.world, noted, "mine").await;
+
+    fed.tell(1, vec![coffee("new")], &[]).await;
+    fed.bind(1, &wrong).await;
+    fed.unbind(0).await;
+
+    let all = fed.of(&wrong).await;
+    assert_eq!(all.len(), 1, "twice");
+    assert!(all[0].id == noted, "another transaction");
+    assert_eq!(records(&all[0]), ["new"]);
+    assert_eq!(notes(&all[0]), Some("mine"));
+    assert!(!flagged(&all[0]), "asked");
 }
 
 /// Nothing brings back what a removed connection reported: the same bank account under a new

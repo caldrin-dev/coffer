@@ -955,8 +955,15 @@ decides, since it rewrites the history of both accounts. It needs `write` and `e
    member about the last two when they aren't 0. A transaction whose transfer is linked with one in
    the right account can't move there: the bind is a 409 until a member unlinks them.
 
-Two accounts bound the wrong way round are both unbound first, then both bound: while one still feeds an
-account, binding the connection's other one there is a 409.
+Two accounts bound the wrong way round are **both unbound before either is bound**, whether or not
+they are on one connection. A transaction a person worked on waits for the record that left it only
+once that record's provider account is unbound: bind one of the two while the other is still in
+the wrong place, and a purchase alike in both accounts can take the other's note, with nothing
+flagged. (On one connection, the bind would also be a 409 while the other still feeds the account.)
+
+The same bank account under a new connection, the old one still there: **remove the old connection,
+or bind the new one before unbinding the old**. Unbound first and not removed, the old one is still
+waited for, so each purchase a person worked on comes twice, flagged as a possible duplicate.
 
 Until the bind, the account lacks what left it, and reports and forecasts change with it. Don't
 remove the connection in between: its records could then never be bound.
