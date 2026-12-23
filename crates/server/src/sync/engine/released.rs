@@ -225,6 +225,7 @@ impl SyncService {
                 unusable: Vec::new(),
             },
             vanishing,
+            None,
         )
         .await;
         match applied {

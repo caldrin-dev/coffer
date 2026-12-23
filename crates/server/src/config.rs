@@ -5,8 +5,9 @@ use std::io::Read as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
+use coffer_domain::time::IanaZone;
 use jiff::SignedDuration;
-use jiff::tz::{TimeZone, TimeZoneDatabase};
+use jiff::tz::TimeZone;
 use secrecy::SecretString;
 use thiserror::Error;
 use url::{Host, Url};
@@ -531,21 +532,12 @@ fn parse_timezone(vars: &impl Fn(&str) -> Option<String>) -> Result<TimeZone, Co
     let Some(name) = vars(VAR) else {
         return Ok(TimeZone::UTC);
     };
-    lookup_timezone(&name).ok_or(ConfigError::Invalid {
+    // The same names as in the household's settings: each record keeps the one it was dated in.
+    let zone = IanaZone::parse(&name).map_err(|_| ConfigError::Invalid {
         var: VAR,
         reason: "not a known IANA time zone name",
-    })
-}
-
-/// The zone called `name` in the system database, else in the bundled one.
-fn lookup_timezone(name: &str) -> Option<TimeZone> {
-    if name.is_empty() {
-        return None;
-    }
-    jiff::tz::db()
-        .get(name)
-        .or_else(|_| TimeZoneDatabase::bundled().get(name))
-        .ok()
+    })?;
+    Ok(zone.zone().clone())
 }
 
 fn bounded(

@@ -143,6 +143,7 @@ from_error!(
     AuthError,
     SecretError,
     EgressError,
+    crate::sync::SyncError,
     std::io::Error
 );
 
@@ -558,6 +559,9 @@ pub async fn serve_with(
 ) -> Result<(), CliError> {
     let listen = listener.local_addr()?;
     staging_seed::refuse_outside_localhost(&state.store, &state.config, listen).await?;
+    // Before the scheduler, whose syncs read it.
+    let (now, default_zone) = (state.clock.now(), &state.config.default_timezone);
+    crate::sync::dating::settle_earlier_zone(&state.store, now, default_zone).await?;
     if let Some(link) = state.identity.bootstrap_link().await? {
         tracing::info!(%link, "no admin exists yet; open this single-use link to create the first admin");
     }

@@ -290,10 +290,8 @@ coffer uses:
   balance says so for a later day, or it lists a transaction dated on or after that day that
   coffer first got after the pending one was last listed, in this answer or a shorter one
   before (one that can't be stored is new every time, so it says nothing). The days compared
-  are all read in the zone of that moment, so a change of zone removes none. Accepted: while
-  no zone is chosen in the settings, nothing keeps the one a record was dated in, so a restart
-  with another `COFFER_TIMEZONE` can read a repeated record as a new one and drop a silent
-  bank's pending record. A record last listed today goes when an answer leaves it out. A
+  are all read in the zone of that moment, so a change of zone removes none, whether chosen in
+  the settings or by a restart with another `COFFER_TIMEZONE` (§8.7). A record last listed today goes when an answer leaves it out. A
   record that posts it always takes its place. A shorter window says nothing about pending
   records dated before it; a whole one judges every open one, so one dated more than 88 days
   ago, which SimpleFin no longer lists, goes once the bank speaks again. All of this, and the
@@ -1095,9 +1093,11 @@ applies to the next request and the next job with no restart.
 **A change moves nothing already stored.** A transaction's day, a balance snapshot and
 a kept balance were right when they were recorded, and rewriting them could move money
 between months. Only new days use the new zone. So that a provider's next report can't
-undo this, a source record remembers the chosen zone each of its two days was worked out
-in (`dated_in`, `transacted_in`; none means `COFFER_TIMEZONE`, as for every record from
-before this setting). A record dated by an instant, reported again, keeps each day unless
+undo this, a source record remembers the zone each of its two days was worked out in
+(`dated_in`, `transacted_in`), chosen or not, so a new `COFFER_TIMEZONE` moves nothing
+either. A record stored before migration 0044 with no chosen zone names none: the first
+start after that upgrade records its `COFFER_TIMEZONE` for all of them, once and audited
+(`earlier_records_zone`), and no later start changes it. A record dated by an instant, reported again, keeps each day unless
 its instant falls on another day in that same zone, which means the provider moved it;
 only then does that day take the zone now in force. A pending record missing from a sync's
 window isn't taken as gone if another zone dated it and it is within a day of the window's

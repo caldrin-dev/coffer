@@ -248,7 +248,15 @@ fn timezone_defaults_to_utc_and_reads_iana_names() {
         Some("Pacific/Auckland")
     );
     assert!(format!("{config:?}").contains("Pacific/Auckland"));
-    for bad in ["", "Not/AZone", "../../etc/passwd", "UTC+25"] {
+    // The last two are files of many systems' own database, and no zone's name.
+    for bad in [
+        "",
+        "Not/AZone",
+        "../../etc/passwd",
+        "UTC+25",
+        "localtime",
+        "posixrules",
+    ] {
         let err = with_var("COFFER_TIMEZONE", bad).unwrap_err();
         assert!(
             matches!(
@@ -267,7 +275,7 @@ fn timezone_defaults_to_utc_and_reads_iana_names() {
 /// needs no `/usr/share/zoneinfo`.
 #[test]
 fn bundled_timezone_database_is_built_in() {
-    let bundled = TimeZoneDatabase::bundled();
+    let bundled = jiff::tz::TimeZoneDatabase::bundled();
     assert!(!bundled.is_definitively_empty());
     for name in ["Pacific/Auckland", "America/Los_Angeles", "Europe/Paris"] {
         assert!(bundled.get(name).is_ok(), "{name}");

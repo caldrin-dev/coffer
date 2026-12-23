@@ -54,11 +54,11 @@ impl Record {
             dated_in: normalized
                 .dating
                 .as_ref()
-                .and_then(|dating| dating.chosen.clone()),
+                .map(|dating| dating.zones.now.clone()),
             transacted_in: normalized
                 .dating
                 .as_ref()
-                .and_then(|dating| dating.chosen.clone()),
+                .map(|dating| dating.zones.now.clone()),
             dating: normalized.dating,
             date_reported: normalized.date_reported,
             amount_raw: normalized.amount_raw,
@@ -90,6 +90,7 @@ impl Record {
     pub(super) fn keep_known_date(&mut self, known: &SourceRecord) {
         if !self.date_reported && self.fields.pending && known.fields.pending {
             self.fields.posted_on = known.fields.posted_on;
+            self.dated_in.clone_from(&known.dated_in);
         }
         let Some(dating) = &self.dating else {
             return;

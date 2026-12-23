@@ -13,6 +13,7 @@ mod authorize_create;
 mod balance_age;
 mod binding;
 mod credentials;
+mod default_zone;
 mod dismissal;
 mod entered_by_hand;
 mod held_records;

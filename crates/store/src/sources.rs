@@ -63,8 +63,8 @@ pub struct SourceRecord {
     /// decimal text).
     pub amount_raw: String,
     pub fingerprint: String,
-    /// The chosen zone `posted_on` was worked out in; `None` means the server's default,
-    /// and also a provider that reports calendar days.
+    /// The household's zone when `posted_on` was worked out; `None` for a record stored before
+    /// each kept its own, whose zone is [`StoreTx::earlier_zone`].
     pub dated_in: Option<IanaZone>,
     /// The same for `transacted_on`, which can be older than `posted_on`.
     pub transacted_in: Option<IanaZone>,
