@@ -17,7 +17,7 @@ use crate::{ProviderAccountRecord, Store, StoreError, StoreTx, TransactionRecord
 
 /// How many transactions one statement names: a provider account may have fed years of them,
 /// and `SQLite` bounds the values a statement takes.
-const AT_ONCE: usize = 1_000;
+pub(crate) const AT_ONCE: usize = 1_000;
 
 /// A record held since its provider account was unbound, and the transaction it left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

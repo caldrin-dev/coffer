@@ -5,12 +5,86 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use coffer_domain::ids::{AccountId, AnswerId, ProviderAccountId, SourceRecordId, TransactionId};
 use jiff::Timestamp;
+use sqlx::{QueryBuilder, Sqlite};
 
 use crate::convert::parsed;
 use crate::members::expect_one;
-use crate::{StoreError, StoreTx};
+use crate::transactions::{attach_children, columns, transaction_from_row};
+use crate::unbinding::AT_ONCE;
+use crate::{StoreError, StoreTx, TransactionRecord};
 
 impl StoreTx {
+    /// Those of `ids` that exist, each with everything it holds. For a binding, which holds
+    /// the write lock for years of them: one at a time, each takes five statements.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn transactions_by_id(
+        &mut self,
+        ids: &[TransactionId],
+    ) -> Result<HashMap<TransactionId, TransactionRecord>, StoreError> {
+        let mut found = HashMap::with_capacity(ids.len());
+        for some in ids.chunks(AT_ONCE) {
+            let mut query = QueryBuilder::<Sqlite>::new(concat!(
+                "SELECT ",
+                columns!(),
+                " FROM transactions WHERE id IN ("
+            ));
+            let mut separated = query.separated(", ");
+            for id in some {
+                separated.push_bind(id.to_string());
+            }
+            separated.push_unseparated(")");
+            let rows = query
+                .build()
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+            let mut records = rows
+                .iter()
+                .map(transaction_from_row)
+                .collect::<Result<Vec<_>, _>>()?;
+            attach_children(&mut self.tx, &mut records).await?;
+            found.extend(records.into_iter().map(|record| (record.id, record)));
+        }
+        Ok(found)
+    }
+
+    /// For each of `candidates` that a transaction lists as one it may duplicate, those that
+    /// do, in id order: [`StoreTx::listed_as_candidate`] of many.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn listing_as_candidates(
+        &mut self,
+        candidates: &[TransactionId],
+    ) -> Result<HashMap<TransactionId, Vec<TransactionId>>, StoreError> {
+        let mut listing: HashMap<TransactionId, Vec<TransactionId>> = HashMap::new();
+        for some in candidates.chunks(AT_ONCE) {
+            let mut query = QueryBuilder::<Sqlite>::new(
+                "SELECT candidate_id, transaction_id FROM duplicate_candidates \
+                 WHERE candidate_id IN (",
+            );
+            let mut separated = query.separated(", ");
+            for id in some {
+                separated.push_bind(id.to_string());
+            }
+            separated.push_unseparated(") ORDER BY transaction_id");
+            let rows = query
+                .build()
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+            for row in &rows {
+                let its = listing.entry(parsed(row, "candidate_id")?).or_default();
+                its.push(parsed(row, "transaction_id")?);
+            }
+        }
+        Ok(listing)
+    }
+
     /// The held records of `provider_account` that say what the transaction they left shows,
     /// or that have changed since: put back, they are what it shows.
     ///

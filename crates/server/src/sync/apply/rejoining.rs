@@ -25,7 +25,8 @@ use coffer_domain::ids::{AccountId, SourceRecordId, TransactionId};
 use coffer_domain::matching::ByLooks;
 use coffer_domain::transactions::TransactionFlag;
 use coffer_store::{
-    AccountRecord, KeptApart, ProviderAccountRecord, SourceRecord, StoreTx, TransactionRecord,
+    AccountRecord, KeptApart, ProviderAccountRecord, SourceRecord, StoreError, StoreTx,
+    TransactionRecord,
 };
 use jiff::Timestamp;
 
@@ -171,13 +172,23 @@ impl Apply<'_> {
             }
         }
         let shown = self.tx.shown_when_left(self.provider_account).await?;
+        // Read once for all: putting records back in one changes no other, but for the
+        // questions about it that this may end.
+        let ids: Vec<TransactionId> = by_transaction.keys().copied().collect();
+        let mut transactions = self.tx.transactions_by_id(&ids).await?;
+        let asked_about = self.tx.listing_as_candidates(&ids).await?;
+        let links = transactions.values().filter_map(|one| one.transfer_link);
+        let other_legs: Vec<TransactionId> = links.map(|link| link.other).collect();
+        let accounts = self.tx.accounts_of_transactions(&other_legs).await?;
         let mut repriced = Vec::new();
         for (id, records) in by_transaction {
-            let transaction = self.tx.get_transaction(id).await?;
+            let transaction = transactions.remove(&id).ok_or(StoreError::NotFound)?;
             if transaction.account == account.id {
                 let posted = posted_connections(&transaction.sources, &[]);
                 if !posted.contains(&self.connection) {
-                    repriced.extend(self.rejoin(&transaction, &records, &shown).await?);
+                    let asked_about = asked_about.contains_key(&id);
+                    let back = self.rejoin(&transaction, &records, &shown, asked_about);
+                    repriced.extend(back.await?);
                     self.report.rejoined += 1;
                     continue;
                 }
@@ -191,8 +202,8 @@ impl Apply<'_> {
                 && let Some(says) = latest(&records)
             {
                 if let Some(link) = &transaction.transfer_link {
-                    let other = self.tx.get_transaction(link.other).await?;
-                    if other.account == account.id {
+                    let other = accounts.get(&link.other).ok_or(StoreError::NotFound)?;
+                    if *other == account.id {
                         return Err(SyncError::Conflict(OTHER_LEG_HERE));
                     }
                 }
@@ -241,12 +252,14 @@ impl Apply<'_> {
 
     /// Puts `records` back in `current`, which they left. It shows what those in `shown` say
     /// where their connection owns the imported fields, as if they had never left. Returns it
-    /// if that is another amount.
+    /// if that is another amount. `asked_about` says another transaction may list it as one it
+    /// duplicates.
     async fn rejoin(
         &mut self,
         current: &TransactionRecord,
         records: &[SourceRecord],
         shown: &HashSet<SourceRecordId>,
+        asked_about: bool,
     ) -> Result<Option<Repriced>, SyncError> {
         let own = self.provider_account;
         self.tx.take_back_hold(current.id, own).await?;
@@ -264,7 +277,8 @@ impl Apply<'_> {
         let of_shown: Vec<SourceRecord> = of_shown.cloned().collect();
         let mut repriced = None;
         if let Some(says) = latest(&of_shown) {
-            let sources = self.tx.sources_of(current.id).await?;
+            let sources: Vec<SourceRecord> =
+                current.sources.iter().chain(records).cloned().collect();
             if self.owns_imported_fields(&sources).await? {
                 changes = self
                     .imported_changes(current, &says.fields, changes)
@@ -286,8 +300,7 @@ impl Apply<'_> {
         self.report.attached += u32::try_from(records.len()).unwrap_or(u32::MAX);
         self.touched.insert(current.id);
         // A binding holds the write lock for all it puts back, and few are asked about.
-        let asks = !current.duplicate_candidates.is_empty();
-        if asks || !self.tx.listed_as_candidate(current.id).await?.is_empty() {
+        if asked_about || !current.duplicate_candidates.is_empty() {
             self.drop_stale_candidates(current.id).await?;
         }
         Ok(repriced)
@@ -327,14 +340,22 @@ impl Apply<'_> {
             self.report.moved += 1;
         }
         // Once all are here, so that a question between two of them stays.
+        let ids: Vec<TransactionId> = moving.iter().map(|one| one.transaction.id).collect();
+        let asked_by = self.tx.listing_as_candidates(&ids).await?;
+        let asked = moving
+            .iter()
+            .flat_map(|one| &one.transaction.duplicate_candidates);
+        let others: Vec<TransactionId> =
+            asked.chain(asked_by.values().flatten()).copied().collect();
+        let accounts = self.tx.accounts_of_transactions(&others).await?;
         for one in &moving {
             let id = one.transaction.id;
-            let asked_by = self.tx.listed_as_candidate(id).await?;
             let asks = one.transaction.duplicate_candidates.iter();
-            let pairs = asks.map(|other| (id, *other));
-            for (asking, other) in pairs.chain(asked_by.into_iter().map(|asking| (asking, id))) {
+            let asks = asks.map(|other| (id, *other));
+            let asked_by = asked_by.get(&id).into_iter().flatten();
+            for (asking, other) in asks.chain(asked_by.map(|asking| (*asking, id))) {
                 let away = if asking == id { other } else { asking };
-                if self.tx.get_transaction(away).await?.account == account.id {
+                if *accounts.get(&away).ok_or(StoreError::NotFound)? == account.id {
                     continue;
                 }
                 drop_candidate(self.tx, self.now, by, asking, other).await?;
@@ -343,10 +364,14 @@ impl Apply<'_> {
                 }
             }
         }
+        let here = self.tx.transactions_by_id(&ids).await?;
         for one in &moving {
-            let current = self.tx.get_transaction(one.transaction.id).await?;
+            let id = one.transaction.id;
+            let current = here.get(&id).ok_or(StoreError::NotFound)?;
+            let asked_about = asked_by.contains_key(&id);
             // Another amount needs no look of its own: its record is placed next.
-            self.rejoin(&current, &one.records, &shown).await?;
+            self.rejoin(current, &one.records, &shown, asked_about)
+                .await?;
         }
         let id = self.provider_account;
         self.tx.answers_follow(id, account.id).await?;

@@ -237,6 +237,7 @@ impl Apply<'_> {
         let mut outlives: HashMap<TransactionId, bool> =
             joined.iter().map(|one| (*one, true)).collect();
         joined.extend(merged.keys());
+        let told_apart = self.told_apart_of_moved(account, &new).await?;
         // The pending ones first: a posted one may be flagged with them.
         for pending in [true, false] {
             for (place, (one, placement)) in new.iter().zip(&placements).enumerate() {
@@ -264,8 +265,9 @@ impl Apply<'_> {
                     }
                     if let Some(moving) = &one.moving {
                         let moved = moving.transaction.id;
-                        let answered = self.tx.kept_apart_from(moved).await?;
-                        may_be.retain(|other| *other != moved && !answered.contains(other));
+                        may_be.retain(|other| {
+                            *other != moved && !told_apart.contains(&(moved, *other))
+                        });
                         self.flag_apart(moved, may_be.into_iter()).await?;
                         becomes.insert(place, moved);
                         continue;
@@ -289,6 +291,21 @@ impl Apply<'_> {
         }
         self.flag_all_repriced(account, &around, &joined, repriced)
             .await
+    }
+
+    /// The pairs of the account that an answer keeps apart, each from both sides, if any of
+    /// `new` moved here. Read once for them all: none of the pairs is asked about after.
+    async fn told_apart_of_moved(
+        &mut self,
+        account: &AccountRecord,
+        new: &[Unplaced],
+    ) -> Result<HashSet<(TransactionId, TransactionId)>, SyncError> {
+        if new.iter().all(|one| one.moving.is_none()) {
+            return Ok(HashSet::new());
+        }
+        let answers = self.tx.kept_apart(account.id, &[]).await?.into_iter();
+        let stand = answers.filter(|side| side.stands);
+        Ok(stand.map(|side| (side.transaction, side.from)).collect())
     }
 
     /// Flags each of `repriced` with what of `around` nothing joined, if it may be that.
