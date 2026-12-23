@@ -60,6 +60,31 @@ async fn a_pair_is_one_whichever_side_it_is_told_from() {
 }
 
 #[tokio::test]
+async fn an_answer_that_lapsed_stands_again_once_given_again() {
+    let (_dir, store) = open().await;
+    let mut tx = store.begin().await.unwrap();
+    let account = new_account(&mut tx, "Checking").await;
+    let [one, other, third] = [
+        new_transaction(&mut tx, account).await,
+        new_transaction(&mut tx, account).await,
+        new_transaction(&mut tx, account).await,
+    ];
+    tx.keep_apart(one, &[other]).await.unwrap();
+    tx.keep_apart(other, &[third]).await.unwrap();
+
+    assert_eq!(tx.lapse_answers(one).await.unwrap(), [other]);
+    assert_eq!(tx.lapse_answers(one).await.unwrap(), [], "it had lapsed");
+    assert_eq!(tx.kept_apart_from(one).await.unwrap(), []);
+    assert_eq!(tx.kept_apart_from(other).await.unwrap(), [third]);
+    let pairs = tx.kept_apart(account).await.unwrap();
+    let lapsed = pairs.iter().filter(|side| side.lapsed);
+    assert_eq!(lapsed.count(), 2, "it is still known, from each side");
+
+    tx.keep_apart(other, &[one]).await.unwrap();
+    assert_eq!(tx.kept_apart_from(one).await.unwrap(), [other]);
+}
+
+#[tokio::test]
 async fn a_hold_is_remembered_once_it_posted() {
     let (_dir, store) = open().await;
     let mut tx = store.begin().await.unwrap();

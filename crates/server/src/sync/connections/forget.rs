@@ -20,6 +20,7 @@ use coffer_store::{ConnectionStatus, ConnectionStatusChange};
 
 use super::{CONNECTION_CHANGED, audit};
 use crate::sync::SyncError;
+use crate::sync::apply::stop_waiting_for;
 use crate::sync::engine::{CONNECTION_REMOVED, SyncService, ensure_not_removed};
 
 const TOKEN_STILL_OPENS: &str = "this connection's sealed token still opens, so it is not forgotten: \
@@ -139,6 +140,7 @@ impl SyncService {
                 .set("reason", "sealed token cannot be opened"),
         )
         .await?;
+        stop_waiting_for(&mut tx, now, id).await?;
         tx.commit().await?;
         tracing::warn!(
             connection = %id,

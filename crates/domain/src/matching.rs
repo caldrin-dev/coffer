@@ -133,8 +133,8 @@ pub struct Candidate {
     pub orphaned: bool,
     pub reported: Reported,
     /// The transactions someone said are another purchase than this one, that have lost
-    /// what a new record may bring back while this one has not: a record alike may be
-    /// theirs, so it never joins this one while one of them has none.
+    /// what a new record may bring back while this one has not. A record that may be
+    /// theirs never joins this one while they have none.
     pub apart_from_lost: Vec<TransactionId>,
 }
 

@@ -203,7 +203,7 @@ impl Apply<'_> {
             });
         }
         let answers = self.answers(account).await?;
-        changed.extend(answers.waiting());
+        changed.extend(answers.waiting(self.latest_before));
         let known = self.known_alike(account, &changed).await?;
         let connections: BTreeSet<_> = known.values().flat_map(Known::connections).collect();
         if connections.len() < 2 {

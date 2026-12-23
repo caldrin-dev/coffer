@@ -6,7 +6,7 @@ use super::{
     Link, World, account, advance, apply, bound_link, only_transaction, record, transactions,
     window, world,
 };
-use coffer_domain::ids::AccountId;
+use coffer_domain::ids::{AccountId, TransactionId};
 use coffer_domain::time::Clock as _;
 use coffer_server::sync::apply::{Coverage, NormalizedTransaction};
 use coffer_store::{ConnectionStatus, ConnectionStatusChange};
@@ -53,6 +53,39 @@ impl Shared {
             answered.unwrap();
         }
         asked.len()
+    }
+
+    /// The provider says the record `id` is gone.
+    async fn take_back(&self, provider: usize, id: &str) {
+        advance(&self.world);
+        let link = &self.links[provider];
+        apply(&self.world, link, Vec::new(), &[id], Coverage::Delta).await;
+    }
+
+    /// Un-merges the record `id` from the only transaction; the one it is in now.
+    async fn unmerge(&self, id: &str) -> TransactionId {
+        let world = &self.world;
+        let both = only_transaction(world, self.account).await;
+        let own = |source: &&coffer_store::SourceRecord| source.provider_txn_id == id;
+        let source = both.sources.iter().find(own).unwrap().id;
+        let unmerged = world.ledger.unmerge(&world.alice, both.id, source, None);
+        unmerged.await.unwrap().id
+    }
+
+    /// Someone says the two are two purchases.
+    async fn keep_apart(&self, one: TransactionId, other: TransactionId) {
+        let mut tx = self.world.server.store.begin().await.unwrap();
+        tx.keep_apart(one, &[other]).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn remove_connection(&self, provider: usize) {
+        let syncs = self.world.server.app_state().sync;
+        let connection = self.links[provider].connection;
+        syncs
+            .remove_connection(&self.world.alice, connection)
+            .await
+            .unwrap();
     }
 
     async fn assert_together(&self, one: &str, other: &str, case: &str) {
@@ -170,6 +203,182 @@ async fn a_late_fare_is_still_asked_about_after_an_answer() {
     }
 }
 
+/// The first provider holds a purchase, posts another one, and gives the hold up: what made
+/// the two transactions two purchases is gone, so the same question is asked once more.
+#[tokio::test]
+async fn an_answer_lapses_with_the_record_it_rested_on() {
+    for bill in [false, true] {
+        let shared = shared().await;
+        let of = |id: &str, day, amount: [i64; 2], pending| {
+            let (amount, words) = if bill {
+                (amount[1], "HARBOR TABLE")
+            } else {
+                (amount[0], "METRO TRANSIT FARE")
+            };
+            record(id, day, amount, words, pending)
+        };
+        let case = if bill { "a tipped bill" } else { "a fare" };
+        let hold = [-290, -5_000];
+        let posted = [-290, -5_900];
+        shared.tell(0, vec![of("a-void", 12, hold, true)]).await;
+        shared.tell(1, vec![of("b-real", 13, hold, bill)]).await;
+        shared.tell(0, vec![of("a-real", 13, posted, false)]).await;
+        shared
+            .assert_together("a-real", "b-real", "while the hold is there")
+            .await;
+        assert_eq!(shared.dismiss_all().await, 1);
+
+        shared.take_back(0, "a-void").await;
+        shared.tell(1, vec![of("b-real", 13, posted, false)]).await;
+        let after = "after the hold went";
+        shared
+            .assert_together("a-real", "b-real", &format!("{case}, {after}"))
+            .await;
+
+        // The second answer rests on what is still there.
+        assert_eq!(shared.dismiss_all().await, 1);
+        for provider in [0, 1] {
+            let id = ["a-real", "b-real"][provider];
+            let other = record(&format!("{id}-other"), 30, -777, OTHER_SHOP, false);
+            shared
+                .tell(provider, vec![of(id, 13, posted, false), other])
+                .await;
+        }
+        assert_eq!(shared.dismiss_all().await, 0, "{case}, asked a third time");
+    }
+}
+
+/// A hold that posts, whether its new id is named or not, takes nothing back.
+#[tokio::test]
+async fn an_answer_stands_when_a_hold_posts() {
+    for named in [false, true] {
+        let shared = shared().await;
+        let fares = vec![fare("a-hold", 1, true), fare("a3", 3, false)];
+        shared.tell(0, fares).await;
+        shared.tell(1, vec![fare("b1", 4, false)]).await;
+        shared.tell(1, vec![fare("b3", 6, false)]).await;
+        shared
+            .assert_together("a-hold", "b3", "before the answer")
+            .await;
+        assert!(shared.dismiss_all().await > 0);
+
+        let posted = fare("a-posted", 1, false);
+        let posted = if named {
+            replacing(posted, "a-hold")
+        } else {
+            posted
+        };
+        advance(&shared.world);
+        let link = &shared.links[0];
+        apply(
+            &shared.world,
+            link,
+            vec![posted],
+            &["a-hold"],
+            Coverage::Delta,
+        )
+        .await;
+        assert_eq!(shared.dismiss_all().await, 0, "asked again");
+    }
+}
+
+/// The first provider goes silent while the second goes on, for longer than purchases are
+/// followed. What waited for the first is asked about when it is back, or removed.
+#[tokio::test]
+async fn what_waits_for_a_provider_is_asked_about_however_long_it_is_silent() {
+    for removed in [false, true] {
+        let shared = shared().await;
+        shared.tell(0, vec![fare_after("extra", 0)]).await;
+        assert_eq!(shared.daily_fares(0, 30).await, 1);
+        shared.tell(1, vec![fare_after("late", 30)]).await;
+        let other = |id: String, day| NormalizedTransaction {
+            amount_minor: -777,
+            amount_raw: "-777".into(),
+            description: OTHER_SHOP.into(),
+            ..fare_after(&id, day)
+        };
+        for day in (40..=160).step_by(10) {
+            shared
+                .tell(1, vec![other(format!("b-other-{day}"), day)])
+                .await;
+        }
+        let waits = "it may still report the fare";
+        assert_eq!(shared.dismiss_all().await, 0, "{waits}");
+        if removed {
+            shared.remove_connection(0).await;
+        } else {
+            shared.tell(0, vec![other("a-other".into(), 160)]).await;
+        }
+        let all = transactions(&shared.world, shared.account).await;
+        let late = holding(&all, "late");
+        assert!(
+            flagged(late) || all.iter().any(|one| one.duplicate_candidates == [late.id]),
+            "a silent second transaction"
+        );
+    }
+}
+
+/// A purchase someone wrote on was told apart from a later one, and its provider took it back.
+/// The next purchase is too late to be it, so it joins the other one, whatever else the
+/// same fetch brings.
+#[tokio::test]
+async fn a_record_too_late_to_be_a_lost_purchase_is_not_held_back() {
+    for with_an_early_one in [false, true] {
+        let shared = shared().await;
+        let (world, checking) = (&shared.world, shared.account);
+        shared.tell(0, vec![fare("a0", 1, false)]).await;
+        shared.tell(1, vec![fare("b23", 23, false)]).await;
+        let all = transactions(world, checking).await;
+        let (lost, other) = (holding(&all, "a0").id, holding(&all, "b23").id);
+        note(world, lost, "for work").await;
+        shared.keep_apart(lost, other).await;
+        shared.take_back(0, "a0").await;
+
+        let mut listed = vec![fare("a23", 23, false)];
+        if with_an_early_one {
+            listed.push(record("a-early", 2, -777, OTHER_SHOP, false));
+        }
+        shared.tell(0, listed).await;
+        let all = transactions(world, checking).await;
+        assert_eq!(records(holding(&all, "a23")), ["a23", "b23"]);
+    }
+}
+
+/// Two un-merged purchases, one of them written on and then taken back. A record in words the
+/// lost one never had is the other's; one in its words, even on the other's day, is its own,
+/// and asked about.
+#[tokio::test]
+async fn after_an_unmerged_purchase_is_taken_back_only_its_words_are_its_own() {
+    for own_words in [false, true] {
+        let shared = shared().await;
+        let (world, checking) = (&shared.world, shared.account);
+        shared.tell(0, vec![fare("a-kept", 5, false)]).await;
+        shared.tell(1, vec![fare("b-gone", 5, false)]).await;
+        let lost = shared.unmerge("b-gone").await;
+        note(world, lost, "for work").await;
+        shared.take_back(1, "b-gone").await;
+
+        let words = if own_words {
+            "METRO TRANSIT FARE"
+        } else {
+            "CITYLINK PAYGO"
+        };
+        shared
+            .tell(1, vec![record("b-new", 5, -290, words, false)])
+            .await;
+        let all = transactions(world, checking).await;
+        assert_eq!(all.len(), 2);
+        if own_words {
+            assert!(records(holding(&all, "b-new")) == ["b-new"], "merged again");
+            shared
+                .assert_together("a-kept", "b-new", "which of the two it is")
+                .await;
+        } else {
+            assert_eq!(records(holding(&all, "b-new")), ["a-kept", "b-new"]);
+        }
+    }
+}
+
 /// Neither listing everything again, nor another provider's report, nor a new amount asks
 /// again about a pair answered.
 #[tokio::test]
@@ -245,11 +454,7 @@ async fn an_unmerged_pair_stays_two_purchases() {
             let (world, checking) = (&shared.world, shared.account);
             shared.tell(0, vec![fare("a", 5, pending)]).await;
             shared.tell(1, vec![fare("b", 5, pending)]).await;
-            let both = only_transaction(world, checking).await;
-            let own = |source: &&coffer_store::SourceRecord| source.provider_txn_id == "b";
-            let source = both.sources.iter().find(own).unwrap().id;
-            let unmerged = world.ledger.unmerge(&world.alice, both.id, source, None);
-            let apart = unmerged.await.unwrap().id;
+            let apart = shared.unmerge("b").await;
 
             // Another provider's report of one of them asks nothing.
             let bound = shared.links[0].account.clone().unwrap();
