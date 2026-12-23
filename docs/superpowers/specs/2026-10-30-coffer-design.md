@@ -290,10 +290,8 @@ coffer uses:
   balance says so for a later day, or it lists a transaction dated on or after that day that
   coffer first got after the pending one was last listed, in this answer or a shorter one
   before (one that can't be stored is new every time, so it says nothing). The days compared
-  are all read in the zone of that moment, so a change of zone removes none. Accepted: while
-  no zone is chosen in the settings, nothing keeps the one a record was dated in, so a restart
-  with another `COFFER_TIMEZONE` can read a repeated record as a new one and drop a silent
-  bank's pending record. A record last listed today goes when an answer leaves it out. A
+  are all read in the zone of that moment, so a change of zone removes none, whether chosen in
+  the settings or by a restart with another `COFFER_TIMEZONE` (§8.7). A record last listed today goes when an answer leaves it out. A
   record that posts it always takes its place. A shorter window says nothing about pending
   records dated before it; a whole one judges every open one, so one dated more than 88 days
   ago, which SimpleFin no longer lists, goes once the bank speaks again. All of this, and the
@@ -730,7 +728,11 @@ it replaces, and a record joins at most one transaction.
   transaction, whatever its day and amount, before anything is guessed. If that
   transaction has another live source of the connection than the one named, or
   another record of the fetch took it, the record goes on to M3. When the one named is
-  new in the same fetch, it joins the transaction the naming record goes to.
+  new in the same fetch, it joins the transaction the naming record goes to. A name says
+  nothing where a person said the two are two purchases, nor when the bill they said it of
+  is gone from the same fetch and this one, a new id for it, names the same record. Accepted: the
+  answer isn't kept for that new id, so an unbind and a bind after it can join the two, and so can
+  such a new id listed while the account is unbound.
 - **M3 Same amount, same non-empty key.** Records and candidates of one amount and
   key pair one for one: as many pairs as the 4 days allow, then the fewest days
   apart in total, then the earliest. A posted record goes to a hold of its connection
@@ -903,6 +905,13 @@ the question or by un-merging them, is an answer about the provider records each
   any detour. A later form of either keeps this. Dismissing or un-merging the two ends it. Where
   the records it was parted from are in more than one transaction by then, none is picked for it:
   it is placed by the matching rules.
+- **A record keeps the name of the one it replaces** (`replaces_provider_txn_id`), whether its
+  provider account is bound or not, so a bind joins a held record and the hold it names by M2, as a
+  sync would. A record stored before migration 0044 has lost its name. Where the hold's transaction
+  moves with it to another account, that transaction and the bill's become one, as with a purchase the
+  account has already: the one a person touched is kept, and both stay, flagged, when they touched both.
+- **A bind leaves no transaction unexplained.** After it, each transaction without a record was entered by
+  hand or is flagged `source_removed`: nothing else would ever remove it.
 - **A hold that posts while unbound** is found as in a bound account's fetch. A record naming the
   hold takes its place. One naming nothing takes it if the usual rules place it on that hold alone,
   among the holds the same fetch takes back, so that the next bind puts it in the transaction the
@@ -1092,9 +1101,11 @@ applies to the next request and the next job with no restart.
 **A change moves nothing already stored.** A transaction's day, a balance snapshot and
 a kept balance were right when they were recorded, and rewriting them could move money
 between months. Only new days use the new zone. So that a provider's next report can't
-undo this, a source record remembers the chosen zone each of its two days was worked out
-in (`dated_in`, `transacted_in`; none means `COFFER_TIMEZONE`, as for every record from
-before this setting). A record dated by an instant, reported again, keeps each day unless
+undo this, a source record remembers the zone each of its two days was worked out in
+(`dated_in`, `transacted_in`), chosen or not, so a new `COFFER_TIMEZONE` moves nothing
+either. A record stored before migration 0044 with no chosen zone names none: the first
+start after that upgrade records its `COFFER_TIMEZONE` for all of them, once and audited
+(`earlier_records_zone`), and no later start changes it. A record dated by an instant, reported again, keeps each day unless
 its instant falls on another day in that same zone, which means the provider moved it;
 only then does that day take the zone now in force. A pending record missing from a sync's
 window isn't taken as gone if another zone dated it and it is within a day of the window's

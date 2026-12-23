@@ -1,14 +1,14 @@
 //! Checking a provider account's data and converting its records.
 
+use std::sync::Arc;
+
 use coffer_domain::money::Currency;
-use coffer_domain::time::IanaZone;
 use coffer_store::{AccountRecord, ProviderAccountRecord, StoreTx};
 use jiff::civil::Date;
 
-use crate::household_time::HouseholdTime;
 use crate::sync::SyncError;
 use crate::sync::apply::NormalizedTransaction;
-use crate::sync::dating::RecordDating;
+use crate::sync::dating::{RecordDating, Zones};
 use crate::sync::provider::{
     LeftOut, ProviderAccountData, ProviderTransaction, sanitize_provider_message,
 };
@@ -94,10 +94,8 @@ pub(super) fn convert(
     left_out: Vec<LeftOut>,
     currency: Currency,
     today: Date,
-    time: &HouseholdTime,
-    chosen: Option<&IanaZone>,
+    zones: &Arc<Zones>,
 ) -> Converted {
-    let zone = time.applying(chosen);
     let mut unusable: Vec<Option<String>> = left_out
         .into_iter()
         .map(LeftOut::into_provider_id)
@@ -106,7 +104,7 @@ pub(super) fn convert(
     for mut record in records {
         // In the zone as this transaction sees it, which is the one saved with the record.
         if let Some(instants) = record.instants {
-            (record.posted_on, record.transacted_on) = instants.days_in(&zone);
+            (record.posted_on, record.transacted_on) = instants.days_in(zones.now.zone());
         }
         if record.posted_on.is_none() && !record.pending {
             unusable.push(Some(record.provider_id));
@@ -128,10 +126,9 @@ pub(super) fn convert(
             memo: record.memo,
             pending: record.pending,
             replaces_provider_id: record.replaces_provider_id,
-            dating: record.instants.map(|instants| RecordDating {
-                instants,
-                chosen: chosen.cloned(),
-                default_zone: time.default_zone().clone(),
+            dating: Some(RecordDating {
+                instants: record.instants,
+                zones: Arc::clone(zones),
             }),
         });
     }

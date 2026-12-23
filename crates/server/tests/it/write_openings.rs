@@ -76,6 +76,8 @@ fn every_write_for_nobody_is_known() {
             ("http/idempotency.rs", 1),
             // The scheduler's, and the reads of a connection's limits.
             ("sync/connections/requests.rs", 2),
+            // The zone of the records of before an upgrade, written once at a start.
+            ("sync/dating.rs", 1),
             ("sync/engine/accounts.rs", 4),
             ("sync/engine/fetch.rs", 1),
             ("sync/engine/mod.rs", 2),

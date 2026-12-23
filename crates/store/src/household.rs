@@ -265,6 +265,42 @@ impl StoreTx {
         fetch_household_zone(&mut *self.tx).await
     }
 
+    /// The zone of the days whose source record names none, because it was stored before
+    /// each kept its own (migration 0044). `None` when there are no such records, or until
+    /// [`StoreTx::settle_earlier_zone`].
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including a stored name that is not a zone.
+    pub async fn earlier_zone(&mut self) -> Result<Option<IanaZone>, StoreError> {
+        let stored: Option<Option<String>> =
+            sqlx::query_scalar("SELECT timezone FROM earlier_records_zone WHERE id = 1")
+                .fetch_optional(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        stored
+            .flatten()
+            .map(|name| IanaZone::parse(&name).map_err(StoreError::backend))
+            .transpose()
+    }
+
+    /// Record `zone` as [`StoreTx::earlier_zone`], for good. Whether it did: not when one is
+    /// recorded already, nor when no record needs it.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn settle_earlier_zone(&mut self, zone: &IanaZone) -> Result<bool, StoreError> {
+        let settled = sqlx::query(
+            "UPDATE earlier_records_zone SET timezone = ? WHERE id = 1 AND timezone IS NULL",
+        )
+        .bind(zone.name())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        Ok(settled.rows_affected() > 0)
+    }
+
     /// Choose the household's zone, or with `None` return to the server's default.
     /// `today` is the household's day in the zone that now applies. Nothing already
     /// stored moves: a day stays the day it was given. Only a daily table that now

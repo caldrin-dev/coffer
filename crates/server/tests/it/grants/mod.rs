@@ -358,6 +358,7 @@ impl World {
                 transacted_in: None,
                 currency: Some(record.currency),
                 provider_txn_id: format!("txn-{}", record.id),
+                replaces: None,
                 transaction: Some(record.id),
                 fields: ImportedFields {
                     posted_on,

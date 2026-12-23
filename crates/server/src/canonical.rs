@@ -381,6 +381,7 @@ mod tests {
             connection,
             provider_account: ProviderAccountId::new(),
             provider_txn_id: "p".into(),
+            replaces: None,
             dated_in: None,
             transacted_in: None,
             currency: None,
