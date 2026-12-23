@@ -24,6 +24,9 @@ use super::{
     Link, World, account, actions_for, advance, apply, bound_link, categorize, category, record,
     transactions, world,
 };
+use control::{Step, Story, count, never_unbound};
+
+mod control;
 
 /// Two providers, first bound to `wrong`, and the account they belong to.
 struct Fed {
@@ -347,6 +350,56 @@ async fn a_record_never_takes_the_transaction_it_was_told_apart_from() {
     }
 }
 
+/// Three alike purchases, `a` that only one provider reports and two that only the other
+/// does. A person un-merged `a` from the one it had joined, so all three show. Bound again,
+/// `a` must not vanish into the third, which nobody said anything about.
+#[tokio::test]
+async fn a_purchase_told_apart_from_one_never_vanishes_into_the_next() {
+    let mut wrong = Vec::new();
+    for case in ["a moves first", "b moves first", "a returns", "both return"] {
+        let mut fed = fed().await;
+        let (back, right) = (fed.wrong.clone(), fed.right.clone());
+        let fare = |id: &str, day| record(id, day, -290, "METRO TRANSIT FARE", false);
+        fed.tell(0, vec![fare("a", 5)], &[]).await;
+        fed.tell(1, vec![fare("b", 5), fare("next", 6)], &[]).await;
+        let all = fed.all().await;
+        let shared = holding(&all, "a");
+        assert_eq!(records(shared), ["a", "b"], "{case}");
+        let b = shared.sources.iter().find(|one| one.provider_txn_id == "b");
+        let (ledger, alice) = (&fed.world.ledger, &fed.world.alice);
+        let apart = ledger.unmerge(alice, shared.id, b.unwrap().id, None).await;
+        apart.unwrap();
+        assert_eq!(fed.all().await.len(), 3, "{case}");
+
+        match case {
+            "a returns" => {
+                fed.unbind(0).await;
+                fed.bind(0, &back).await;
+            }
+            "both return" => {
+                fed.unbind(0).await;
+                fed.unbind(1).await;
+                fed.bind(0, &back).await;
+                fed.bind(1, &back).await;
+            }
+            _ => {
+                let first = usize::from(case == "b moves first");
+                for provider in [first, 1 - first] {
+                    fed.unbind(provider).await;
+                    fed.bind(provider, &right).await;
+                }
+            }
+        }
+
+        let all = fed.all().await;
+        if all.len() < 3 {
+            let shown = all.iter().map(|one| (records(one), flagged(one)));
+            wrong.push(format!("{case}: {:?}", shown.collect::<Vec<_>>()));
+        }
+    }
+    assert!(wrong.is_empty(), "a purchase is lost: {wrong:#?}");
+}
+
 /// A hold that posts while its provider account is unbound.
 #[tokio::test]
 async fn a_hold_that_posts_while_unbound_is_found_by_the_record_that_names_it() {
@@ -424,6 +477,7 @@ const SHOPS: [(&str, i64); 4] = [
     ("1234 56", -700),
 ];
 
+#[derive(Debug)]
 struct Purchase {
     shop: usize,
     day: i8,
@@ -460,61 +514,35 @@ fn purchases_in(one: &TransactionRecord) -> BTreeSet<usize> {
     ids.map(|id| digits(id).parse().unwrap()).collect()
 }
 
-/// Whether each purchase is in one transaction, or in several of which one is flagged or that
-/// a person told apart. Alike ones may have swapped records.
-fn wrong_with(
-    all: &[TransactionRecord],
-    reported: &BTreeSet<usize>,
-    apart: &BTreeSet<usize>,
-) -> Option<&'static str> {
-    let held: Vec<BTreeSet<usize>> = all.iter().map(purchases_in).collect();
-    let mut left = reported.clone();
-    while let Some(first) = left.pop_first() {
-        let mut together = BTreeSet::from([first]);
-        let mut places: BTreeSet<usize> = BTreeSet::new();
-        loop {
-            let found = held.iter().enumerate();
-            let found = found.filter(|(_, held)| !held.is_disjoint(&together));
-            let found: BTreeSet<usize> = found.map(|(place, _)| place).collect();
-            if found == places {
-                break;
-            }
-            together.extend(found.iter().flat_map(|place| &held[*place]));
-            places = found;
-        }
-        left.retain(|one| !together.contains(one));
-        if places.len() < together.len() {
-            return Some("a purchase is lost");
-        }
-        let told = together.intersection(apart).count();
-        if places.len() > together.len() + told && !places.iter().any(|place| flagged(&all[*place]))
-        {
-            return Some("a purchase is doubled without a flag");
-        }
-    }
-    None
-}
-
-/// What a person did in a sequence.
+/// What a person did in a sequence, and all that happened in it.
 #[derive(Default)]
 struct Entered {
     notes: BTreeSet<String>,
     split: BTreeMap<String, i64>,
     apart: BTreeSet<usize>,
+    story: Story,
 }
 
 /// Edits, un-merges and merges, at random.
 async fn touch(fed: &Fed, chance: &mut Chance, entered: &mut Entered) {
     let (ledger, alice) = (&fed.world.ledger, &fed.world.alice);
     let food = category(&fed.world, &format!("Food {}", entered.notes.len())).await;
-    for one in fed.all().await {
+    let all = fed.all().await;
+    entered.story.saw(&all);
+    for one in all {
         if one.notes.is_none() && chance.one_in(3) {
             let text = format!("note {}", entered.notes.len());
             note(&fed.world, one.id, &text).await;
-            if chance.one_in(2) {
+            let split = chance.one_in(2);
+            if split {
                 categorize(&fed.world, one.id, &[(food, one.amount_minor)]).await;
                 entered.split.insert(text.clone(), one.amount_minor);
             }
+            entered.story.steps.push(Step::Noted {
+                on: entered.story.held_by(one.id),
+                text: text.clone(),
+                split,
+            });
             let reviewed = TransactionPatch {
                 review: Some(ReviewStatus::Reviewed),
                 ..TransactionPatch::default()
@@ -530,9 +558,15 @@ async fn touch(fed: &Fed, chance: &mut Chance, entered: &mut Entered) {
             let done = ledger.unmerge(alice, one.id, split_off, None).await;
             done.unwrap();
             entered.apart.extend(purchases_in(&one));
+            entered.story.steps.push(Step::Unmerged {
+                from: entered.story.held_by(one.id),
+                record: one.sources[0].provider_txn_id.clone(),
+            });
         }
     }
-    for one in fed.all().await {
+    let all = fed.all().await;
+    entered.story.saw(&all);
+    for one in all {
         let Some(other) = one.duplicate_candidates.first() else {
             continue;
         };
@@ -542,135 +576,260 @@ async fn touch(fed: &Fed, chance: &mut Chance, entered: &mut Entered) {
         // Merging two purchases would lose one, and that is not the binding's doing.
         if chance.one_in(2) && one_purchase {
             // Refused where the other has notes of its own, or they are distinct.
-            let _refused = ledger.merge(alice, one.id, *other, false).await.is_err();
+            let done = ledger.merge(alice, one.id, *other, false).await;
+            if done.is_ok() {
+                entered.story.steps.push(Step::Merged {
+                    one: entered.story.held_by(one.id),
+                    other: entered.story.held_by(*other),
+                });
+            }
         }
     }
 }
 
-/// Lives one sequence; what is wrong in it, if anything.
-async fn live(seed: u64) -> Option<&'static str> {
-    let mut chance = Chance(seed);
-    let mut fed = fed().await;
-    let (wrong, right) = (fed.wrong.clone(), fed.right.clone());
-    let purchases: Vec<Purchase> = (0..2 + chance.below(5))
-        .map(|_| Purchase {
-            shop: chance.below(SHOPS.len()),
-            day: 1 + i8::try_from(chance.below(9)).unwrap(),
-            reported: [!chance.one_in(4), !chance.one_in(4)],
-            held: [chance.one_in(3), chance.one_in(3)],
-        })
-        .collect();
-    let mut settled = [false; 2];
-    let mut entered = Entered::default();
-    for provider in [0, 1] {
-        if chance.one_in(3) {
-            fed.unbind(provider).await;
-            fed.bind(provider, &right).await;
+/// Whether every transaction of `before` that is still there says what it said.
+fn as_if_never_unbound(before: &[TransactionRecord], after: &[TransactionRecord]) -> bool {
+    let now: BTreeMap<_, _> = after.iter().map(|one| (one.id, one)).collect();
+    // The record of a deleted transaction is matched as on a first binding, so it may join
+    // one that stayed, which then shows more than it did, and all a person entered.
+    let gone = before.iter().filter(|one| !now.contains_key(&one.id));
+    let placed_again: BTreeSet<&str> = gone.flat_map(records).collect();
+    let mut kept = before
+        .iter()
+        .filter_map(|one| Some((one, *now.get(&one.id)?)));
+    kept.all(|(was, is)| {
+        let had: BTreeSet<&str> = records(was).into_iter().collect();
+        let has: BTreeSet<&str> = records(is).into_iter().collect();
+        if had == has {
+            return details(was) == details(is);
         }
-        fed.tell(provider, listed(provider, &purchases, false), &[])
-            .await;
+        let entered = |one: &TransactionRecord| {
+            let splits = one.splits.iter();
+            let splits = splits.map(|split| (split.category, split.minor_units));
+            let splits: Vec<_> = splits.collect();
+            (one.account, one.notes.clone(), one.review, splits)
+        };
+        had.is_subset(&has)
+            && has.difference(&had).all(|one| placed_again.contains(one))
+            && entered(was) == entered(is)
+    })
+}
+
+/// One random sequence.
+struct Sequence {
+    chance: Chance,
+    fed: Fed,
+    purchases: Vec<Purchase>,
+    /// Whether each provider has posted its holds.
+    settled: [bool; 2],
+    entered: Entered,
+}
+
+impl Sequence {
+    async fn begin(seed: u64) -> Self {
+        let mut chance = Chance(seed);
+        let purchases = (0..2 + chance.below(5))
+            .map(|_| Purchase {
+                shop: chance.below(SHOPS.len()),
+                day: 1 + i8::try_from(chance.below(9)).unwrap(),
+                reported: [!chance.one_in(4), !chance.one_in(4)],
+                held: [chance.one_in(3), chance.one_in(3)],
+            })
+            .collect();
+        Self {
+            chance,
+            fed: fed().await,
+            purchases,
+            settled: [false; 2],
+            entered: Entered::default(),
+        }
     }
-    touch(&fed, &mut chance, &mut entered).await;
-    let steps = 3 + chance.below(5);
-    for step in 0..steps + 2 {
-        // At the end, both are bound to the right account.
-        let last = step >= steps;
-        let provider = if last { step - steps } else { chance.below(2) };
-        let bound = fed.links[provider].account.clone();
+
+    async fn unbind(&mut self, provider: usize) {
+        self.entered.story.saw(&self.fed.all().await);
+        self.fed.unbind(provider).await;
+        self.entered.story.steps.push(Step::Unbound(provider));
+    }
+
+    async fn bind(&mut self, provider: usize, to: &AccountRecord) {
+        self.fed.bind(provider, to).await;
+        self.entered
+            .story
+            .steps
+            .push(if to.id == self.fed.right.id {
+                Step::BoundToRight(provider)
+            } else {
+                Step::BoundToWrong(provider)
+            });
+    }
+
+    async fn tell(&mut self, provider: usize, settled: bool) {
+        let held = listed(provider, &self.purchases, false).into_iter();
+        let gone = held.filter(|one| one.pending && settled && !self.settled[provider]);
+        let gone: Vec<String> = gone.map(|one| one.provider_id).collect();
+        let ids: Vec<&str> = gone.iter().map(String::as_str).collect();
+        let listed = listed(provider, &self.purchases, settled);
+        self.fed.tell(provider, listed, &ids).await;
+        self.settled[provider] |= settled;
+        self.entered.story.steps.push(Step::Told {
+            provider,
+            settled,
+            gone,
+        });
+    }
+
+    async fn touch(&mut self) {
+        touch(&self.fed, &mut self.chance, &mut self.entered).await;
+    }
+
+    /// Unbinds `provider`, and may bind it again, there or elsewhere. At the end, it is
+    /// bound to the right account.
+    async fn rebind(&mut self, provider: usize, last: bool) -> Result<(), String> {
+        let (wrong, right) = (self.fed.wrong.clone(), self.fed.right.clone());
+        let bound = self.fed.links[provider].account.clone();
         if let Some(bound) = &bound
             && (!last || bound.id != right.id)
         {
-            let before = fed.all().await;
-            fed.unbind(provider).await;
-            if !last && chance.one_in(2) {
-                fed.bind(provider, bound).await;
-                let after = fed.all().await;
-                let now: BTreeMap<_, _> = after.iter().map(|one| (one.id, one)).collect();
-                // The record of a deleted transaction is matched as on a first binding, so it
-                // may join one that stayed, which then shows more than it did.
-                let gone = before.iter().filter(|one| !now.contains_key(&one.id));
-                let placed_again: BTreeSet<&str> = gone.flat_map(records).collect();
-                let mut kept = before
-                    .iter()
-                    .filter_map(|one| Some((one, *now.get(&one.id)?)));
-                if !kept.all(|(was, is)| {
-                    records(is).iter().any(|one| placed_again.contains(one))
-                        || details(was) == details(is)
-                }) {
-                    return Some("not as if it had never been unbound");
+            let before = self.fed.all().await;
+            self.unbind(provider).await;
+            if !last && self.chance.one_in(2) {
+                self.bind(provider, bound).await;
+                if !as_if_never_unbound(&before, &self.fed.all().await) {
+                    return Err(self.told("not as if it had never been unbound"));
                 }
             }
         }
-        if fed.links[provider].account.is_none() && (last || chance.one_in(2)) {
-            let to = if last || chance.one_in(2) {
+        if self.fed.links[provider].account.is_none() && (last || self.chance.one_in(2)) {
+            let to = if last || self.chance.one_in(2) {
                 &right
             } else {
                 &wrong
             };
-            fed.bind(provider, to).await;
+            self.bind(provider, to).await;
         }
-        if last || chance.one_in(3) {
-            let turn = if last { provider } else { chance.below(2) };
-            let (listed, held) = (
-                listed(turn, &purchases, true),
-                listed(turn, &purchases, false),
-            );
-            let gone = held.iter().filter(|one| one.pending && !settled[turn]);
-            let gone: Vec<&str> = gone.map(|one| one.provider_id.as_str()).collect();
-            fed.tell(turn, listed, &gone).await;
-            settled[turn] = true;
-        }
-        if !last && chance.one_in(3) {
-            touch(&fed, &mut chance, &mut entered).await;
-        }
+        Ok(())
     }
-    let all = fed.all().await;
-    let here = fed.of(&right).await;
-    for text in &entered.notes {
-        let Some(one) = all.iter().find(|one| notes(one) == Some(text)) else {
-            return Some("a note is lost");
+
+    /// `what` went wrong, and all that happened before.
+    fn told(&self, what: &str) -> String {
+        let purchases = &self.purchases;
+        let steps = &self.entered.story.steps;
+        format!("{what}\n{purchases:#?}\n{steps:#?}")
+    }
+
+    /// Whether everything entered is still there, and nothing is left where it was wrong.
+    async fn kept_everything(&self) -> Result<(), &'static str> {
+        let all = self.fed.all().await;
+        for text in &self.entered.notes {
+            let noted = all.iter().find(|one| notes(one) == Some(text));
+            let one = noted.ok_or("a note is lost")?;
+            if one.review != ReviewStatus::Reviewed {
+                return Err("a review is lost");
+            }
+            let split: i64 = one.splits.iter().map(|split| split.minor_units).sum();
+            let entered = self.entered.split.get(text);
+            if entered.is_some_and(|amount| *amount != split) {
+                return Err("a split is lost");
+            }
+        }
+        let wrong = self.fed.wrong.id;
+        let mut left = all.iter().filter(|one| one.account == wrong);
+        if left.any(|one| !one.sources.is_empty()) {
+            return Err("a record is left in the wrong account");
+        }
+        Ok(())
+    }
+
+    /// Whether it shows every purchase its control does, and doubles none its control
+    /// doesn't.
+    async fn compared(&self) -> Result<(), String> {
+        let reported = self.purchases.iter().enumerate();
+        let reported = reported.filter(|(_, one)| one.reported.contains(&true));
+        let reported = reported.map(|(number, _)| number).collect();
+        let here = self.fed.of(&self.fed.right).await;
+        let own = count(&here, &reported, &self.entered.apart);
+        let steps = &self.entered.story.steps;
+        let (there, apart) = never_unbound(&self.purchases, steps).await;
+        let control = count(&there, &reported, &apart);
+        if own.lost <= control.lost && own.doubled <= control.doubled {
+            return Ok(());
+        }
+        let shown = |all: &[TransactionRecord]| {
+            let all = all.iter().map(|one| (one.id, records(one), flagged(one)));
+            format!("{:?}", all.collect::<Vec<_>>())
         };
-        if one.review != ReviewStatus::Reviewed {
-            return Some("a review is lost");
-        }
-        if let Some(amount) = entered.split.get(text)
-            && one
-                .splits
-                .iter()
-                .map(|split| split.minor_units)
-                .sum::<i64>()
-                != *amount
-        {
-            return Some("a split is lost");
-        }
+        let what = format!(
+            "{own:?}, control {control:?}\nhere {}\ncontrol {}",
+            shown(&here),
+            shown(&there)
+        );
+        Err(self.told(&what))
     }
-    let reported = purchases.iter().enumerate();
-    let reported = reported.filter(|(_, one)| one.reported.contains(&true));
-    let reported = reported.map(|(number, _)| number).collect();
-    if all
-        .iter()
-        .any(|one| one.account == wrong.id && !one.sources.is_empty())
-    {
-        return Some("a record is left in the wrong account");
-    }
-    wrong_with(&here, &reported, &entered.apart)
 }
 
-/// All 300 with `COFFER_EVERY_SEQUENCE` set, for a change of the rules; else a few of them.
-const TRIED: u64 = 300;
-const PARTS: u64 = 5;
-
-async fn a_part_holds(part: u64) {
-    let every = std::env::var_os("COFFER_EVERY_SEQUENCE").is_some();
-    let apart = if every { 1 } else { 15 };
-    let mut wrong = Vec::new();
-    for number in (part..TRIED / apart).step_by(usize::try_from(PARTS).unwrap()) {
-        let seed = number * apart;
-        if let Some(what) = live(seed).await {
-            wrong.push((seed, what));
+/// Lives one sequence; what is wrong in it, if anything.
+async fn live(seed: u64) -> Result<(), String> {
+    let mut sequence = Sequence::begin(seed).await;
+    let right = sequence.fed.right.clone();
+    for provider in [0, 1] {
+        if sequence.chance.one_in(3) {
+            sequence.unbind(provider).await;
+            sequence.bind(provider, &right).await;
+        }
+        sequence.tell(provider, false).await;
+    }
+    sequence.touch().await;
+    let steps = 3 + sequence.chance.below(5);
+    for step in 0..steps + 2 {
+        let last = step >= steps;
+        let provider = if last {
+            step - steps
+        } else {
+            sequence.chance.below(2)
+        };
+        sequence.rebind(provider, last).await?;
+        if last || sequence.chance.one_in(3) {
+            let turn = if last {
+                provider
+            } else {
+                sequence.chance.below(2)
+            };
+            sequence.tell(turn, true).await;
+        }
+        if !last && sequence.chance.one_in(3) {
+            sequence.touch().await;
         }
     }
-    assert!(wrong.is_empty(), "{} go wrong: {wrong:?}", wrong.len());
+    let kept = sequence.kept_everything().await;
+    kept.map_err(|what| sequence.told(what))?;
+    sequence.compared().await
+}
+
+/// `COFFER_SEQUENCES` names the seeds to live, for a change of the rules: `all` of the 300, or
+/// some, separated by commas. Without it, one in 15 and those that once went wrong.
+const TRIED: u64 = 300;
+const PARTS: usize = 5;
+const WENT_WRONG: [u64; 14] = [
+    26, 34, 61, 65, 89, 124, 154, 168, 185, 194, 215, 222, 268, 273,
+];
+
+fn seeds() -> BTreeSet<u64> {
+    match std::env::var("COFFER_SEQUENCES").as_deref() {
+        Ok("all") => (0..TRIED).collect(),
+        Ok(some) => some.split(',').map(|seed| seed.parse().unwrap()).collect(),
+        Err(_) => (0..TRIED).step_by(15).chain(WENT_WRONG).collect(),
+    }
+}
+
+async fn a_part_holds(part: usize) {
+    let mut wrong = Vec::new();
+    for seed in seeds().into_iter().skip(part).step_by(PARTS) {
+        if let Err(what) = live(seed).await {
+            wrong.push(format!("seed {seed}: {what}"));
+        }
+    }
+    let all = wrong.join("\n\n");
+    assert!(wrong.is_empty(), "{} go wrong:\n{all}", wrong.len());
 }
 
 #[tokio::test]
