@@ -117,6 +117,21 @@ async fn entering_what_a_bank_reported_before_is_asked_about() {
     assert_eq!(get(&world, entered).await.duplicate_candidates, [imported]);
 }
 
+/// Another lunch of the same price, entered once the bank no longer reports the account: the
+/// first had its question, and a person entered both, so they are two.
+#[tokio::test]
+async fn one_entered_beside_one_already_merged_is_not_asked_about() {
+    let (world, link, entered, imported) = lunch(false).await;
+    merge(&world, entered, json!({"duplicate": imported})).await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.end_binding(link.provider_account.id).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let another = enter(&world, &link.account, 2, -1_250).await;
+
+    assert_eq!(questions(&world, &link, another).await, 0);
+}
+
 #[tokio::test]
 async fn what_is_no_duplicate_is_never_asked_again() {
     let (world, link, entered, imported) = lunch(false).await;
