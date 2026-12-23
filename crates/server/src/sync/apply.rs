@@ -6,7 +6,8 @@
 //! that vanished are only computed first; the incoming records are then
 //! matched together, in `matching` (so a posted record can still attach to
 //! the pending one it replaces); only then are the vanished records
-//! removed. Every change to a canonical transaction is audited as
+//! removed; last, in `regrouping`, what could have been paired to take one
+//! transaction fewer is flagged. Every change to a canonical transaction is audited as
 //! `system:sync`; a record that changes nothing writes no audit entry.
 //! A transaction created here is then offered to the rules (spec §8.13), which
 //! run only then: their changes are audited as `system:rules`.
@@ -32,7 +33,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 
 use self::matching::Unplaced;
-use self::regrouping::Apart;
+use self::regrouping::Changed;
 use super::SyncError;
 use super::dating::{RecordDating, may_precede_window};
 use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
@@ -289,8 +290,8 @@ struct Apply<'a> {
     report: ApplyReport,
     /// The rules, read when the first new transaction needs them.
     rules: Option<Vec<Rule>>,
-    /// The transactions created beside another connection's of their amount.
-    created_apart: Vec<Apart>,
+    /// The transactions created.
+    created: Vec<Changed>,
     /// The transactions already there that a record joined, changed or left.
     touched: BTreeSet<TransactionId>,
 }
@@ -311,7 +312,7 @@ impl<'a> Apply<'a> {
             vanishing,
             report: ApplyReport::default(),
             rules: None,
-            created_apart: Vec::new(),
+            created: Vec::new(),
             touched: BTreeSet::new(),
         }
     }
@@ -736,6 +737,7 @@ impl Apply<'_> {
         if current.user_state().is_empty() {
             let listing = self.tx.listed_as_candidate(transaction).await?;
             self.tx.delete_transaction(transaction).await?;
+            self.touched.remove(&transaction);
             let changes = AuditChanges::new()
                 .unset("account", current.account)
                 .unset("origin", current.origin.as_str())
