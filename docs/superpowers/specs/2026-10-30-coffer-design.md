@@ -246,25 +246,26 @@ coffer uses:
 - **Schedule:** periodic sync (default a few times per day, configurable, and
   bounded to respect SimpleFin limits), plus an on-demand trigger via API/MCP
   that is rate-limited the same way.
-- **Window:** each sync requests from (the day up to which every account's history is
-  complete − overlap, default 14 days) to now, so late-posting and pending→posted
-  changes are caught. An account never covered, such as one added to a connection that
-  already syncs, needs the maximum window SimpleFin allows, as a first sync does. A sync
-  is one request, whatever its window.
-- **Coverage:** an answer completes an account's history only if it went back far enough
-  for that account and can be trusted about it. It can't be when the account is left out or
-  refused, when an error may be about its bank (one naming a bank coffer knows is about that
-  bank, any other is about every account), or when its balance is dated more than 4 days ago
-  and no transaction is newer than that balance.
-  What such an answer brings is applied, but it covers no day, and a pending record it leaves
-  out stays, unless the answer brings the record it posted as (§8.4): that one takes its place
-  as ever. An account without a trusted answer for longer than the maximum window no longer
-  widens the syncs; its first one makes the next sync ask for everything again.
-- **Missing days:** when an account is covered again and the days since its bank was last
-  reached lie further back than the maximum window, those days are named in the run, which
-  is then partial, on the provider account and on the Connections page. An old balance date
-  alone never leads to this, since an idle account has one too: it needs an error, a refusal,
-  an omission or no sync at all behind it. Several stretches are named as one.
+- **Window:** a sync asks for the whole window SimpleFin allows (88 days) when no
+  whole-window sync of the connection succeeded in the last 20 hours, or when a listed
+  account was first seen since the last one, such as one added to a connection that already
+  syncs. The others start 14 days before the last whole one, so late-posting and
+  pending→posted changes are caught. A sync is one request, whatever its window. So about
+  once a day, whatever a bank left out while nobody could reach it is asked for again. No
+  error text decides anything; errors are only shown.
+- **History begins:** an account's history begins at the first day of the first whole
+  answer that lists it. Older days were never promised, so no note names them.
+- **Last heard:** for each account coffer keeps the latest day its bank is known to have
+  spoken of: the later of the balance's date and the newest listed transaction's day, never
+  after the household's today and never going back.
+- **Missing days:** when a whole-window answer moves that day forward, and the day kept
+  before lies before the window, the days from that one (heard only in part) to the one
+  before the window may be missing: "The bank sent nothing for <from> to <to>. If this
+  account was used then, transactions may be missing." That is true of a broken bank link
+  and of a server that was off, and harmless for an idle account. They are named once, in
+  the run, which is then partial, and stay on the provider account and the Connections
+  page. Each stretch is kept apart; one that goes on where the last ended makes it longer.
+  A shorter window can't tell, so it leaves them to the next whole one.
 - **Upsert via the matching pipeline above.** Imported fields (amounts,
   dates, pending, raw description) update; user fields (payee if
   user-edited, splits, notes, review status, assignee, transfer link) are
@@ -274,7 +275,16 @@ coffer uses:
   transaction. A pending record that disappears without a posted match is
   removed from its transaction; a transaction left with no source records
   and no user state is deleted, one with user state is kept and flagged for
-  review.
+  review. SimpleFin never says a pending record was withdrawn, so leaving one out counts
+  only if the bank has spoken since the day it was last listed: the account's last heard day
+  is later, or the answer lists a transaction coffer did not know, dated on or after that
+  day (one that can't be stored is new every time, so it says nothing). A record last listed
+  today goes when an answer leaves it out. A record that posts it always takes its place. A
+  shorter window says nothing about pending records dated before it; a whole one judges
+  every open one, so one dated more than 88 days ago, which SimpleFin no longer lists, goes
+  once the bank speaks again. Accepted: a charge that posts it with another amount and keeps
+  a date before the day it was last listed leaves it beside the charge until the bank next
+  speaks. That errs towards counting more.
 - **New accounts** from a provider appear unbound; the API reports them so an
   agent can ask the user whether to create a new Account (defaults from
   kind) or bind to an existing one. Source records for unbound accounts are

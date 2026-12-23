@@ -94,9 +94,9 @@ impl FromStr for ProviderKind {
 /// How a provider reports transactions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FetchMode {
-    /// Every record of a date window. The first sync asks for `max_days`;
-    /// later ones start `overlap_days` before the day up to which every
-    /// account's history is complete, never more than `max_days` ago.
+    /// Every record of a date window. A sync asks for `max_days` when none
+    /// that asked for as much succeeded lately, or an account is new since;
+    /// the others start `overlap_days` before the last such one.
     Window { max_days: i64, overlap_days: i64 },
     /// Changes since an opaque cursor the provider returned last time.
     Cursor,
