@@ -15,6 +15,8 @@ mod merged;
 mod rollover;
 mod rule_numbers;
 mod settled;
+mod spending;
+mod spending_agrees;
 mod transfer_links;
 mod versions;
 

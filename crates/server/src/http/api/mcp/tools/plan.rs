@@ -31,7 +31,7 @@ pub(super) const ROWS: &[Row] = &[
         input: |operation| operation.input_with_key(),
         call: |call| {
             Box::pin(async move {
-                let create = creation(call.arguments, "/api/v1/plan-items")?;
+                let create = creation(call.arguments, call.operation)?;
                 created(
                     plan_items::create(
                         State(call.state),

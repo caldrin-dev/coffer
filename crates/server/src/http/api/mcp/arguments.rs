@@ -10,9 +10,11 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::schema::IDEMPOTENCY_KEY;
 use crate::http::api::extract::{TypedJsonBytes, documented, loggable_path, named, parse_json};
-use crate::http::idempotency::{IdempotencyKey, invalid_key};
+use crate::http::idempotency::IdempotencyKey;
 use crate::http::problem::Problem;
 
+const KEY_INVALID: &str =
+    "the `idempotency_key` argument must be 1 to 128 visible ASCII characters";
 const NOT_RECOGNISED: &str = "an argument is not recognised";
 const NOT_VALID: &str = "the arguments are not valid for this tool";
 
@@ -77,12 +79,13 @@ impl Arguments {
 
     /// Takes the [`IDEMPOTENCY_KEY`] argument, under the header's rules; `null` is no key.
     pub(super) fn take_key(&mut self) -> Result<Option<IdempotencyKey>, Problem> {
+        let invalid = || Problem::invalid_request(KEY_INVALID);
         match self.0.remove(IDEMPOTENCY_KEY) {
             None | Some(Value::Null) => Ok(None),
             Some(Value::String(key)) => IdempotencyKey::parse(key.as_bytes())
                 .map(Some)
-                .ok_or_else(invalid_key),
-            Some(_) => Err(invalid_key()),
+                .ok_or_else(invalid),
+            Some(_) => Err(invalid()),
         }
     }
 

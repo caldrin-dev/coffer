@@ -51,6 +51,8 @@ pub(super) type Work = Pin<Box<dyn Future<Output = Result<Value, Problem>> + Sen
 
 /// What a call has to work with.
 struct Call {
+    /// The `operationId` of the tool's row.
+    operation: &'static str,
     state: AppState,
     actor: ApiActor,
     arguments: Arguments,
@@ -169,6 +171,7 @@ pub(super) fn prepare(
 ) -> Option<Work> {
     let row = rows().find(|row| row.name == name)?;
     Some((row.call)(Call {
+        operation: row.operation,
         state,
         actor,
         arguments: Arguments::new(arguments),

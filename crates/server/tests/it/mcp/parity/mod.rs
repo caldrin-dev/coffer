@@ -261,6 +261,11 @@ fn cases(household: &Household) -> Vec<Case> {
             json!({"from": "2026-09"}),
             "/api/v1/reports/plan-vs-actual?from=2026-09",
         ),
+        get(
+            "get_spending",
+            json!({"from": "2026-09-01", "to": "2026-10-31", "by": "payee", "monthly": true}),
+            "/api/v1/reports/spending?from=2026-09-01&to=2026-10-31&by=payee&monthly=true",
+        ),
         get("get_net_worth", json!({}), "/api/v1/reports/net-worth"),
         get("get_fx_coverage", json!({}), "/api/v1/fx/coverage"),
         get(

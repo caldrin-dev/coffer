@@ -49,7 +49,8 @@ What exists and what comes next:
   rebuilds in short steps; an MCP endpoint giving agents the forecast, what-if, plan, net
   worth and review queue as tools under their token's own access; and end-to-end tests
   on a staging stack with made-up data.
-- **Next:** a forecast across currencies and more MCP tools. Planned work is
+- **Next:** a spending report over any period, by category, group, payee or assignee, with
+  income beside it, over the API and MCP; a forecast across currencies and more MCP tools. Planned work is
   tracked in beads, not in the [issues](https://github.com/caldrin-dev/coffer/issues), which
   are open for reports.
 

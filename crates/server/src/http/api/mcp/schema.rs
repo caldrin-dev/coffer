@@ -16,7 +16,8 @@ const DEFS_PREFIX: &str = "#/$defs/";
 /// The argument of a create tool that stands for the API's `Idempotency-Key` header.
 pub(super) const IDEMPOTENCY_KEY: &str = "idempotency_key";
 
-/// A schema the document doesn't hold: a bug in the tool table, which a test catches.
+/// Something a tool needs that the document doesn't hold: a bug in the tool table or the
+/// document, which a test catches.
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("the OpenAPI document has no {0}")]
 pub(super) struct MissingFromDocument(pub String);
@@ -28,6 +29,7 @@ static DOCUMENT: LazyLock<Value> =
 pub(super) struct Operation {
     body: &'static Value,
     id: &'static str,
+    path: &'static str,
 }
 
 impl Operation {
@@ -35,12 +37,18 @@ impl Operation {
         DOCUMENT["paths"]
             .as_object()
             .into_iter()
-            .flat_map(Map::values)
-            .filter_map(Value::as_object)
-            .flat_map(Map::values)
-            .find(|operation| operation["operationId"] == id)
-            .map(|body| Self { body, id })
+            .flatten()
+            .filter_map(|(path, item)| Some((path, item.as_object()?)))
+            .flat_map(|(path, item)| item.values().map(move |body| (path, body)))
+            .find(|(_, body)| body["operationId"] == id)
+            .map(|(path, body)| Self { body, id, path })
             .ok_or_else(|| MissingFromDocument(format!("operation {id}")))
+    }
+
+    /// The path the document gives this operation, `{…}` standing for its path
+    /// parameters.
+    pub(super) fn path(&self) -> &'static str {
+        self.path
     }
 
     /// What the document says this operation does.
@@ -54,8 +62,8 @@ impl Operation {
     }
 
     /// The tool's arguments: every path and query parameter as a property, beside the
-    /// body's own for an operation taking one. `omit` names parameters the tool fills in
-    /// itself.
+    /// body's own for an operation taking one. `omit` names a parameter the tool fills in
+    /// itself, or an optional member of the body, beside a parameter, that it doesn't take.
     pub(super) fn input(&self, omit: Option<&str>) -> Result<JsonObject, MissingFromDocument> {
         let mut properties = Map::new();
         let mut required = Vec::new();
@@ -96,7 +104,16 @@ impl Operation {
                 .clone(),
             None => body.clone(),
         };
+        if let (Some(name), Some(members)) = (omit, input["properties"].as_object_mut()) {
+            members.remove(name);
+        }
         for (name, schema) in properties {
+            if input["properties"].get(&name).is_some() {
+                return Err(MissingFromDocument(format!(
+                    "separate names for the parameter and the body member `{name}` of {}",
+                    self.id
+                )));
+            }
             input["properties"][name] = schema;
         }
         let mut all_required: Vec<Value> = required.into_iter().map(Value::from).collect();
@@ -237,5 +254,37 @@ fn point_at_defs(value: &mut Value, wanted: &mut Vec<String>) {
             .iter_mut()
             .for_each(|item| point_at_defs(item, wanted)),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One argument can't be both: the parameter would silently replace the member.
+    #[test]
+    fn a_parameter_named_like_a_body_member_is_refused() {
+        static BODY: LazyLock<Value> = LazyLock::new(|| {
+            json!({
+                "parameters": [{"name": "name", "in": "path", "required": true,
+                                "schema": {"type": "string"}}],
+                "requestBody": {"content": {"application/json": {"schema": {
+                    "type": "object", "properties": {"name": {"type": "string"}},
+                }}}},
+            })
+        });
+        let operation = Operation {
+            body: &BODY,
+            id: "renameThing",
+            path: "/things/{name}",
+        };
+        let refused = operation.input(None).map(|_| ()).map_err(|error| error.0);
+        assert_eq!(
+            refused,
+            Err(
+                "separate names for the parameter and the body member `name` of renameThing"
+                    .to_owned()
+            )
+        );
     }
 }

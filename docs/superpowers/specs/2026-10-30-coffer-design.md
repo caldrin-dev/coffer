@@ -428,7 +428,9 @@ March?").
 ### 6.9 Reports
 
 - **Spending** by category / group / payee / member-assignee over a period,
-  excluding `transfer` categories; income separately.
+  excluding `transfer` categories; income separately. What it counts, and how it differs
+  from plan vs. actual, is in
+  [the plan 9 document](../plans/2026-12-22-coffer-09-spending-report.md).
 - **Plan vs. actual** per category per month: planned (occurrences normalized
   into months), actual, difference; and a rolling average of actuals per
   category over a window. This is the data the future self-correcting plan

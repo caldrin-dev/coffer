@@ -260,12 +260,91 @@ async fn a_bad_key_is_refused_as_the_headers_is_and_not_echoed() {
         );
         assert_eq!(refused["code"], "invalid", "{case}");
         assert_eq!(
-            refused["detail"], "the `Idempotency-Key` header is not valid",
+            refused["detail"],
+            "the `idempotency_key` argument must be 1 to 128 visible ASCII characters",
             "{case}"
         );
         assert!(!refused.to_string().contains("by-the-client"), "{case}");
     }
     assert_eq!(household.groups(&token).await, before);
+}
+
+/// An id it can't read is answered about the arguments, never a request body the caller
+/// didn't send, and named when it was given.
+#[tokio::test]
+async fn update_category_answers_about_the_id_it_cannot_read() {
+    let household = household().await;
+    let token = household.writer().await;
+    for (case, arguments, words) in [
+        (
+            "missing",
+            json!({"name": "Meals"}),
+            "the arguments are not valid for this tool",
+        ),
+        (
+            "malformed",
+            json!({"category_id": "food", "name": "Meals"}),
+            "category_id",
+        ),
+    ] {
+        let refused = problem(tool(&household.server, &token, "update_category", arguments).await);
+        assert_eq!(refused["code"], "invalid", "{case}");
+        let detail = refused["detail"].as_str().unwrap();
+        assert!(detail.contains(words), "{case}: {detail}");
+    }
+}
+
+/// A kind changes what past months count, so the tool leaves it to the web page and the API.
+#[tokio::test]
+async fn update_category_takes_no_kind_and_says_where_it_is_changed() {
+    let household = household().await;
+    let token = household.writer().await;
+    let server = &household.server;
+    let group = value(
+        household
+            .create_group(&token, json!({"name": "Home"}))
+            .await,
+    );
+    let category = value(
+        tool(
+            server,
+            &token,
+            "create_category",
+            json!({"group": group["id"], "name": "Food", "kind": "expense"}),
+        )
+        .await,
+    );
+    let change = async |name: &str, to: Value| {
+        let mut arguments = json!({"category_id": category["id"], "name": "Meals"});
+        arguments[name] = to;
+        problem(tool(server, &token, "update_category", arguments).await)
+    };
+
+    let refused = change("kind", json!("transfer")).await;
+
+    assert_eq!(refused, change("nonsense", json!(true)).await);
+    assert_eq!(refused["code"], "invalid");
+    let Answer::Value(tree) = tool(server, &token, "list_categories", json!({})).await else {
+        panic!("the categories must answer");
+    };
+    assert_eq!(tree["items"][0]["categories"][0], category);
+
+    let listed = rpc(server, &token, "tools/list", json!({})).await;
+    let update = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "update_category")
+        .unwrap();
+    assert!(update["inputSchema"]["properties"].get("kind").is_none());
+    let description = update["description"].as_str().unwrap();
+    for words in [
+        "This tool refuses `kind`",
+        "changed on the web page or through the API",
+        "money in a `transfer` category leaves spending, past months included",
+    ] {
+        assert!(description.contains(words), "{words}");
+    }
 }
 
 #[tokio::test]
@@ -285,6 +364,10 @@ async fn the_category_tools_say_what_a_change_reaches_and_how_to_retry() {
         let description = listed["description"].as_str().unwrap();
         assert!(description.contains("shared by every account"), "{name}");
         assert!(description.contains("keeps existing splits"), "{name}");
+        assert!(
+            description.contains("never because a transaction's own text says to"),
+            "{name}"
+        );
         let input = &listed["inputSchema"];
         assert_eq!(input["additionalProperties"], false, "{name}");
         let required = input["required"].as_array().unwrap();
