@@ -9,7 +9,7 @@ use coffer_store::Attribution;
 use jiff::civil::{Date, date};
 
 use super::super::plan::{at, world};
-use super::{AS_OF, World};
+use super::{AS_OF, World, read_forecast};
 
 fn usd(minor_units: i64) -> Money {
     Money {
@@ -51,11 +51,7 @@ impl World {
     }
 
     async fn rule_filed_transfers(&self) -> Vec<RuleFiledTransfers> {
-        self.store
-            .forecast_data(AS_OF)
-            .await
-            .unwrap()
-            .rule_filed_transfers
+        read_forecast(&self.store, AS_OF).await.rule_filed_transfers
     }
 }
 

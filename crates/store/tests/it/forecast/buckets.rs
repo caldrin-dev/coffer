@@ -5,7 +5,7 @@ use coffer_store::{BucketsData, MonthsToRead, SpentTransactionRow};
 use jiff::civil::{Date, date};
 
 use super::super::plan::{World, world};
-use super::AS_OF;
+use super::{AS_OF, read_forecast};
 
 const LAST_OF_OCTOBER: Date = date(2026, 10, 31);
 
@@ -83,7 +83,7 @@ async fn a_later_payment_is_read_and_leaves_the_months_forecast_alone() {
     world.spend(world.account, date(2026, 11, 3), -20).await;
     world.spend(world.account, date(2026, 11, 12), -30).await;
 
-    let october = world.store.forecast_data(LAST_OF_OCTOBER).await.unwrap();
+    let october = read_forecast(&world.store, LAST_OF_OCTOBER).await;
     let data = world
         .store
         .buckets_data(LAST_OF_OCTOBER, next_month_end, |_| {

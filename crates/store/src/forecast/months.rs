@@ -177,9 +177,9 @@ async fn closed_loose_ends(
 }
 
 impl Store {
-    /// Everything the buckets of `as_of`'s month read, seen at one moment: what
-    /// [`Store::forecast_data`] reads, then what `months` answers it needs of other months, which
-    /// it works out from that. `None` reads no more.
+    /// Everything the buckets of `as_of`'s month read, seen at one moment: what a forecast from
+    /// `as_of` reads, then what `months` answers it needs of other months, which it works out
+    /// from that. `None` reads no more.
     ///
     /// # Errors
     ///
@@ -266,9 +266,9 @@ async fn read_months(
 }
 
 impl Store {
-    /// What [`Store::forecast_data`] reads, then what `months` answers it needs of other months,
-    /// seen at one moment. `None` reads no more. Unlike [`Store::buckets_data`], another day than
-    /// today is read as a forecast from it, not as a closed month.
+    /// Everything a forecast from `as_of` reads, then what `months` answers it needs of other
+    /// months, seen at one moment. `None` reads no more. Unlike [`Store::buckets_data`], another
+    /// day than today is read as a forecast from it, not as a closed month.
     ///
     /// # Errors
     ///

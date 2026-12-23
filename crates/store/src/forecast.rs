@@ -597,7 +597,7 @@ async fn goal_spending(
         .collect()
 }
 
-/// What [`Store::forecast_data`] answers, inside the read transaction `conn` is in.
+/// Everything a forecast from `as_of` reads, inside the read transaction `conn` is in.
 async fn read_forecast(
     conn: &mut SqliteConnection,
     as_of: Date,
@@ -668,26 +668,12 @@ async fn read_forecast(
 }
 
 impl Store {
-    /// Everything a forecast from `as_of` reads, seen at one moment.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::SumTooLarge`] for a sum too large for the database; backend
-    /// failures, including a row that no longer parses.
-    pub async fn forecast_data(&self, as_of: Date) -> Result<ForecastData, StoreError> {
-        // One read transaction: a sync committing midway can't split a forecast.
-        let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let data = read_forecast(&mut tx, as_of).await?;
-        tx.commit().await.map_err(StoreError::from_sqlx)?;
-        Ok(data)
-    }
-
     /// What was taken from the goals, on every account, as a forecast from `as_of` reads it, seen
     /// at one moment.
     ///
     /// # Errors
     ///
-    /// As [`Self::forecast_data`].
+    /// As [`Self::forecast_data_with_months`].
     pub async fn goals_used(&self, as_of: Date) -> Result<GoalsUsed, StoreError> {
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
         let used = read_goals_used(&mut tx, as_of).await?;
@@ -701,7 +687,7 @@ impl StoreTx {
     ///
     /// # Errors
     ///
-    /// As [`Store::forecast_data`].
+    /// As [`Store::forecast_data_with_months`].
     pub async fn goals_used(&mut self, as_of: Date) -> Result<GoalsUsed, StoreError> {
         read_goals_used(&mut self.tx, as_of).await
     }

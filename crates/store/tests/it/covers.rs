@@ -15,6 +15,7 @@ use coffer_domain::plan::{
 use coffer_store::{CoverRecord, NewMember, NewPlannedItem, StoreError};
 use jiff::civil::{Date, date};
 
+use crate::forecast::read_forecast;
 use crate::plan::{World, at, world};
 
 fn usd(minor_units: i64) -> Money {
@@ -110,7 +111,7 @@ async fn covers_survive_a_round_trip_and_a_month_reads_its_own() {
 
     let november = world.store.covers_in(bucket.month).await.unwrap();
     assert!(november == [bucket.clone(), fund.clone()], "in order");
-    let read = async |as_of| world.store.forecast_data(as_of).await.unwrap().covers;
+    let read = async |as_of| read_forecast(&world.store, as_of).await.covers;
     let both = [bucket.clone(), fund.clone()];
     assert!(read(date(2026, 11, 1)).await == both, "the whole month's");
     let all = [bucket.clone(), fund.clone(), later.clone()];
