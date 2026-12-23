@@ -60,9 +60,11 @@ pub struct FutureSettingsPatch {
     #[serde(default)]
     #[schema(value_type = Option<Money>)]
     pub monthly_saving: Patch<Money>,
-    /// Whether hard-to-sell accounts and mortgages count; `null` leaves it.
+    /// Whether hard-to-sell accounts and mortgages count. `null` returns to the default,
+    /// `false`.
     #[serde(default)]
-    pub include_house: Option<bool>,
+    #[schema(value_type = Option<bool>)]
+    pub include_house: Patch<bool>,
 }
 
 impl FutureSettingsPatch {
@@ -72,7 +74,8 @@ impl FutureSettingsPatch {
             target: patched(self.target, current.target),
             growth_bp: patched(self.growth_bp, current.growth_bp),
             monthly_saving: patched(self.monthly_saving, current.monthly_saving),
-            include_house: self.include_house.unwrap_or(current.include_house),
+            include_house: patched(self.include_house, Some(current.include_house))
+                .unwrap_or(FutureSettings::default().include_house),
         }
     }
 

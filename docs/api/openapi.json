@@ -13040,7 +13040,7 @@
               "boolean",
               "null"
             ],
-            "description": "Whether hard-to-sell accounts and mortgages count; `null` leaves it."
+            "description": "Whether hard-to-sell accounts and mortgages count. `null` returns to the default,\n`false`."
           },
           "monthly_saving": {
             "oneOf": [

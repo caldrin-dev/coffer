@@ -82,7 +82,8 @@ over the last 12 complete months. Those are the household's accounts that net wo
 the house while it is left out.
 
 - **Moved between two of them: nothing.** A transfer link says the money is still there, whatever
-  either side is filed as.
+  either side is filed as. A link stops saying so once a provider takes a side back, or revises
+  the money out into money in or the reverse; what left then counts as it is filed.
 - **Moved out of them: gone.** What a link says went to the house, while it is left out, is
   `inputs.monthly_to_house`: mortgage payments, mostly. What went to another account net worth
   doesn't count, such as a child's college account, is `inputs.monthly_to_uncounted`.

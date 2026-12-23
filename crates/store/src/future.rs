@@ -80,11 +80,11 @@ impl Store {
     /// [`StoreError::SumTooLarge`] for a sum too large for the database; backend failures,
     /// including a row that no longer parses.
     pub async fn future_data(&self, today: Date) -> Result<FutureData, StoreError> {
-        let (from, to_exclusive) = saving_window(today).map_err(StoreError::backend)?;
+        let window = saving_window(today).map_err(StoreError::backend)?;
         // One read transaction: a sync committing midway can't split a projection.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
         let settings = fetch_future_settings(&mut *tx).await?;
-        let saving = saving_ledger(&mut tx, from, to_exclusive).await?;
+        let saving = saving_ledger(&mut tx, window, today).await?;
         let mut currencies: Vec<Currency> = saving.lines.iter().map(|line| line.currency).collect();
         currencies.extend(fetch_display_currency(&mut *tx).await?);
         currencies.sort_unstable();
