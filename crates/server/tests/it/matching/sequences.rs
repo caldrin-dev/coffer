@@ -53,6 +53,15 @@ struct Purchase {
     noted: Option<i8>,
 }
 
+/// Under which id a provider lists a hold's posted form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Posted {
+    SameId,
+    NewId,
+    /// A new id, and the hold it replaces is named.
+    NewIdNamingHold,
+}
+
 #[derive(Debug)]
 struct Provider {
     name: char,
@@ -60,21 +69,31 @@ struct Provider {
     lag: i8,
     skew: i8,
     holds: bool,
-    new_ids: bool,
-    names_holds: bool,
+    posted: Posted,
     delta: bool,
 }
 
 impl Provider {
     fn any(name: char, chance: &mut Chance) -> Self {
+        // Drawn in this order: every saved seed depends on it.
+        let lag = chance.upto(2);
+        let skew = chance.upto(2);
+        let holds = !chance.one_in(3);
+        let new_ids = !chance.one_in(3);
+        let names_holds = chance.one_in(3);
+        let delta = chance.one_in(2);
+        let posted = match (new_ids, names_holds) {
+            (false, _) => Posted::SameId,
+            (true, false) => Posted::NewId,
+            (true, true) => Posted::NewIdNamingHold,
+        };
         Self {
             name,
-            lag: chance.upto(2),
-            skew: chance.upto(2),
-            holds: !chance.one_in(3),
-            new_ids: !chance.one_in(3),
-            names_holds: chance.one_in(3),
-            delta: chance.one_in(2),
+            lag,
+            skew,
+            holds,
+            posted,
+            delta,
         }
     }
 
@@ -83,18 +102,18 @@ impl Provider {
         let known = day - self.lag;
         let mut listed = Vec::new();
         for (number, one) in purchases.iter().enumerate() {
-            let (text, held, billed) = SHOPS[one.shop];
+            let (text, authorized, billed) = SHOPS[one.shop];
             let hold = format!("{}{number}-hold", self.name);
             if one.made <= known && known < one.settled && self.holds {
-                listed.push(record(&hold, one.made + self.skew, held, text, true));
+                listed.push(record(&hold, one.made + self.skew, authorized, text, true));
             } else if one.settled <= known && !one.void {
-                let id = if self.new_ids {
-                    format!("{}{number}", self.name)
-                } else {
+                let id = if self.posted == Posted::SameId {
                     hold.clone()
+                } else {
+                    format!("{}{number}", self.name)
                 };
                 let mut posted = record(&id, one.settled + self.skew, billed, text, false);
-                if self.names_holds && self.new_ids && self.holds {
+                if self.posted == Posted::NewIdNamingHold && self.holds {
                     posted.replaces_provider_id = Some(hold);
                 }
                 listed.push(posted);

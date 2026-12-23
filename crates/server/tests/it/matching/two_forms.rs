@@ -1,11 +1,6 @@
 //! A purchase listed in both its forms, and purchases of two shops for one amount, while a
 //! second provider reports or after the first form is gone.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "integration test: helpers outside #[test] functions panic to fail the test"
-)]
-
 use super::exactly_once::{
     assert_none_flagged, fare, flagged, holding, note, notes, records, replacing,
 };
@@ -164,7 +159,7 @@ async fn a_bill_that_brings_its_hold_is_flagged_with_the_other_providers_hold() 
     let second = bound_link(&world, &checking).await;
     let hold = record("b-hold", 5, -100, "CITY FUEL", true);
     apply(&world, &second, vec![hold], &[], Coverage::Delta).await;
-    let held = only_transaction(&world, checking.id).await.id;
+    let theirs = only_transaction(&world, checking.id).await.id;
     let both = vec![
         record("a-hold", 5, -100, "CITY FUEL", true),
         replacing(record("a1", 6, -4_210, "CITY FUEL", false), "a-hold"),
@@ -172,7 +167,7 @@ async fn a_bill_that_brings_its_hold_is_flagged_with_the_other_providers_hold() 
     apply(&world, &first, both, &[], Coverage::Delta).await;
     let all = transactions(&world, checking.id).await;
     assert_eq!(records(holding(&all, "a1")), ["a-hold", "a1"]);
-    assert_eq!(holding(&all, "a1").duplicate_candidates, [held]);
+    assert_eq!(holding(&all, "a1").duplicate_candidates, [theirs]);
 }
 
 /// Thousands of one amount and day, nothing else known of them: each lists a few others, not
