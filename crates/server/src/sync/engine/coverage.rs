@@ -8,7 +8,7 @@ use jiff::{Span, Timestamp};
 
 use super::fetch::Asked;
 use crate::sync::SyncError;
-use crate::sync::apply::Coverage;
+use crate::sync::apply::{Coverage, NormalizedTransaction, is_well_formed};
 
 const DAY_OUT_OF_RANGE: &str = "a day the provider reported is out of range";
 
@@ -17,8 +17,8 @@ pub(super) struct Answer<'a> {
     pub(super) asked: Asked,
     /// Its first day.
     pub(super) start: Date,
-    /// The latest day its balance or a transaction is dated.
-    pub(super) latest: Option<Date>,
+    pub(super) balance_on: Option<Date>,
+    pub(super) transactions: &'a [NormalizedTransaction],
     pub(super) today: Date,
     pub(super) zone: &'a TimeZone,
 }
@@ -33,7 +33,8 @@ impl Answer<'_> {
         tx: &mut StoreTx,
         account: &ProviderAccountRecord,
     ) -> Result<(Coverage, Option<MissingDays>), SyncError> {
-        let latest = self.latest.map(|day| day.min(self.today));
+        let newest = self.dated().map(|(day, _)| day).max();
+        let latest = self.balance_on.map(|day| day.min(self.today)).max(newest);
         let (heard_to, missing) = match (account.heard_to, latest) {
             // Nobody expects what is older than the first answer went back.
             (None, latest) => (latest.map_or(self.start, |day| day.max(self.start)), None),
@@ -47,6 +48,7 @@ impl Answer<'_> {
             }
             (Some(known), _) => (known, None),
         };
+        let silent_from = self.silent_from(tx, account, heard_to).await?;
         if account.heard_to != Some(heard_to) {
             tx.set_provider_account_heard(account.id, heard_to, missing)
                 .await?;
@@ -57,10 +59,45 @@ impl Answer<'_> {
                 Asked::Whole => Date::MIN,
                 Asked::Recent | Asked::Changes => self.start,
             },
-            silent_from: self.midnight(heard_to)?,
+            silent_from: self.midnight(silent_from)?,
             today_from: self.midnight(self.today)?,
         };
         Ok((coverage, missing))
+    }
+
+    /// The first day since when the bank may have said nothing: the last one heard of, or the
+    /// day after a transaction coffer did not know. A bank that lists a new one spoke after it
+    /// was made, so also after a pending record last listed on that day or before. One that
+    /// can't be stored would be new on every sync, so it says nothing.
+    async fn silent_from(
+        &self,
+        tx: &mut StoreTx,
+        account: &ProviderAccountRecord,
+        heard_to: Date,
+    ) -> Result<Date, SyncError> {
+        let mut silent_from = heard_to;
+        for (day, transaction) in self.dated() {
+            if day >= silent_from
+                && is_well_formed(transaction)
+                && tx
+                    .find_source(account.connection, &transaction.provider_id)
+                    .await?
+                    .is_none()
+            {
+                silent_from = day
+                    .tomorrow()
+                    .map_err(|_| SyncError::Invalid(DAY_OUT_OF_RANGE))?;
+            }
+        }
+        Ok(silent_from)
+    }
+
+    /// The transactions the provider dated, each with its day, or today for a later one.
+    fn dated(&self) -> impl Iterator<Item = (Date, &NormalizedTransaction)> {
+        self.transactions
+            .iter()
+            .filter(|transaction| transaction.date_reported)
+            .map(|transaction| (transaction.posted_on.min(self.today), transaction))
     }
 
     fn midnight(&self, day: Date) -> Result<Timestamp, SyncError> {

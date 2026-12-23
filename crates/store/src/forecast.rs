@@ -25,7 +25,7 @@ use crate::covers::{self, CoverRecord};
 use crate::emergency_funds::fetch_emergency_funds;
 use crate::household::fetch_forecast_settings;
 use crate::planned_items::read_all as read_planned_items;
-use crate::provider_accounts::provider_account_from_row;
+use crate::provider_accounts::read_all as read_all_provider_accounts;
 use crate::rule_filed_transfers;
 use crate::settlements;
 use crate::spending_sql::{
@@ -532,13 +532,7 @@ async fn loose_ends(
 async fn feeds(
     conn: &mut SqliteConnection,
 ) -> Result<(Vec<ProviderAccountRecord>, Vec<ConnectionHealth>), StoreError> {
-    let provider_accounts = sqlx::query("SELECT * FROM provider_accounts ORDER BY id")
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(StoreError::from_sqlx)?
-        .iter()
-        .map(provider_account_from_row)
-        .collect::<Result<_, _>>()?;
+    let provider_accounts = read_all_provider_accounts(&mut *conn).await?;
     let connections = sqlx::query("SELECT id, label, status FROM connections ORDER BY id")
         .fetch_all(&mut *conn)
         .await

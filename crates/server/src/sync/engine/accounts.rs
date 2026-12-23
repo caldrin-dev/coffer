@@ -515,11 +515,11 @@ impl SyncService {
             return self.apply_one_by_one(job).await;
         }
         let (coverage, missing) = if let Coverage::Window { start } = data.coverage {
-            let dated = transactions.iter().filter(|record| record.date_reported);
             let answer = Answer {
                 asked,
                 start,
-                latest: balance_on.max(dated.map(|record| record.posted_on).max()),
+                balance_on,
+                transactions: &transactions,
                 today,
                 zone: &zone,
             };

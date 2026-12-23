@@ -12,62 +12,47 @@ use jiff::civil::date;
 use jiff::{SignedDuration, Span, Timestamp};
 use secrecy::ExposeSecret as _;
 
+/// The first run asks for the provider's maximum window, and so does any run once 20 hours have
+/// passed since the last that did. One before that asks from 14 days before that last one,
+/// however many runs came between.
 #[tokio::test]
 async fn first_window_is_max_then_overlap() {
     let world = world().await;
-    for _ in 0..3 {
+    let mut expected = Vec::new();
+    let mut whole_on = world.today();
+    for (hours, days) in [
+        (0, 88),
+        (10, 14),
+        (9, 14),
+        (1, 88),
+        (36, 88),
+        (200 * 24, 88),
+    ] {
+        world
+            .server
+            .clock
+            .advance(SignedDuration::from_hours(hours));
+        if days == 88 {
+            whole_on = world.today();
+        }
+        expected.push(Some(whole_on.checked_sub(Span::new().days(days)).unwrap()));
         world.fake.push(Ok(fetched(Vec::new())));
+        assert_eq!(world.sync().await.status, SyncRunStatus::Succeeded);
     }
 
-    let first = world.sync().await;
-    assert_eq!(first.status, SyncRunStatus::Succeeded);
-    let first_today = world.today();
-    let first_success = world
-        .server
-        .store
-        .get_connection(world.connection)
-        .await
-        .unwrap()
-        .last_success_at
-        .unwrap();
-
-    world.server.clock.advance(SignedDuration::from_hours(36));
-    world.sync().await;
-
-    world
-        .server
-        .clock
-        .advance(SignedDuration::from_hours(200 * 24));
-    world.sync().await;
-
     let requests = world.fake.requests();
-    assert_eq!(requests.len(), 3);
-    assert_eq!(
-        requests[0].window_start,
-        Some(first_today.checked_sub(Span::new().days(88)).unwrap()),
-        "the first run asks for the provider's maximum window"
-    );
-    let success_day = first_success
-        .to_zoned_datetime(world.server.config.default_timezone.clone())
-        .date();
-    assert_eq!(
-        requests[1].window_start,
-        Some(success_day.checked_sub(Span::new().days(14)).unwrap()),
-        "later runs overlap the last success"
-    );
-    assert_eq!(
-        requests[2].window_start,
-        Some(world.days_ago(88)),
-        "after a long gap the window is clamped to the maximum"
-    );
+    let asked: Vec<_> = requests
+        .iter()
+        .map(|request| request.window_start)
+        .collect();
+    assert_eq!(asked, expected);
     assert!(requests.iter().all(|request| request.cursor.is_none()));
 }
 
-/// An account that fails does not move its own window: the next run asks
-/// again from shortly before the account was last applied, or for the
-/// maximum window when it never was.
+/// An account that fails is asked about again in full with the next whole window, a day later at
+/// most, whether it was ever applied or not. Until then it shares the others' short one.
 #[tokio::test]
-async fn failed_account_keeps_its_window() {
+async fn a_failed_account_gets_the_next_whole_window() {
     let world = world().await;
     let failing = world.account("Failing", "USD").await;
     let healthy = world.account("Healthy", "USD").await;
@@ -101,11 +86,11 @@ async fn failed_account_keeps_its_window() {
     fetch(&world, false);
     assert_eq!(world.sync().await.status, SyncRunStatus::Succeeded);
     let x_applied = world.today();
-    world.server.clock.advance(day * 5);
+    world.server.clock.advance(SignedDuration::from_mins(1));
     // Run 3: x fails again.
     fetch(&world, true);
     assert_eq!(world.sync().await.status, SyncRunStatus::Partial);
-    world.server.clock.advance(day * 5);
+    world.server.clock.advance(day);
     // Run 4.
     fetch(&world, false);
     world.sync().await;
@@ -114,18 +99,18 @@ async fn failed_account_keeps_its_window() {
     assert_eq!(requests.len(), 4);
     assert_eq!(
         requests[1].window_start,
-        Some(world.days_ago(88 + 10)),
-        "an account never applied gets the maximum window"
+        Some(x_applied.checked_sub(Span::new().days(88)).unwrap()),
+        "an account never applied"
     );
     assert_eq!(
         requests[2].window_start,
         Some(x_applied.checked_sub(Span::new().days(14)).unwrap()),
-        "every account applied: the overlap before the last apply"
+        "a whole window came just before"
     );
     assert_eq!(
         requests[3].window_start,
-        Some(x_applied.checked_sub(Span::new().days(14)).unwrap()),
-        "the failed account's last apply decides, not the last run"
+        Some(world.days_ago(88)),
+        "an account applied before, that failed since"
     );
 }
 

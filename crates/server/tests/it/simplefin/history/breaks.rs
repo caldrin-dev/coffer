@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::{CARD, CHECKING, EXAMPLE_BANK_DOWN, Household, OAK_BANK, Purchase};
 
 const NAMELESS: &str = "One of your connections may need attention";
+const LATE: &str = "ACT-LATE";
 
 impl Household {
     fn hours_pass(&self, hours: i64) {
@@ -238,9 +239,37 @@ async fn a_hold_goes_when_its_charge_posts_however_long_it_was_open() {
     }
 }
 
-/// An answer no newer than the day a hold was last listed keeps the hold, but the charge it
-/// brings still posts it, with what a person did to it. Another hold, which it says nothing
-/// of, is named as what a charge in other words may be.
+/// A bridge that repeats its bank's last answer without a hold says nothing of the hold, nor
+/// does what it adds from before the hold was last listed, or a transaction of that day that
+/// can't be stored and so is new every time.
+#[tokio::test]
+async fn a_repeated_answer_is_never_the_bank_speaking() {
+    let (home, card, _) = Household::two_banks().await;
+    let shop = home.purchase(0, "SHOP", "-10.00");
+    home.learns(CARD, vec![home.hold("HOTEL"), shop]);
+    home.sync().await;
+    let older = home.purchase(30, "OLDER", "-20.00");
+    let unusable = home.purchase(0, "NO\u{1}ID", "-30.00");
+    home.change(CARD, |account| {
+        account.purchases.extend([older, unusable]);
+    });
+    home.sync().await;
+    assert!(home.asked().0 < 20);
+    assert_eq!(home.shops(card).await, ["HOTEL (hold)", "SHOP"]);
+    home.change(CARD, |account| {
+        account.purchases.retain(|one| !one.pending);
+    });
+
+    for day in 1..=5 {
+        home.live_with(CHECKING, 1).await;
+        let shops = home.shops(card).await;
+        assert_eq!(shops, ["HOTEL (hold)", "OLDER", "SHOP"], "day {day}");
+    }
+}
+
+/// An answer no newer than the day before a hold was last listed keeps the hold, but the
+/// charge it brings still posts it, with what a person did to it. Another hold, which it says
+/// nothing of, is named as what a charge in other words may be, until the bank speaks again.
 #[tokio::test]
 async fn a_charge_posts_its_hold_before_the_bank_says_more() {
     for charged in ["-500.00", "-510.00"] {
@@ -255,8 +284,11 @@ async fn a_charge_posts_its_hold_before_the_bank_says_more() {
         let hold = home.bought_at(card, "HOTEL").await;
 
         home.day_passes();
-        let hotel = home.purchase(1, "HOTEL", charged);
-        let garage = home.purchase(1, "GARAGE", "-90.00");
+        home.learns(CARD, Vec::new());
+        home.sync().await;
+        home.day_passes();
+        let hotel = home.purchase(2, "HOTEL", charged);
+        let garage = home.purchase(2, "GARAGE", "-90.00");
         home.change(CARD, |account| account.purchases = vec![hotel, garage]);
         home.sync().await;
 
@@ -272,6 +304,11 @@ async fn a_charge_posts_its_hold_before_the_bank_says_more() {
             garage.duplicate_candidates == [rental.id],
             "nobody is asked whether they are one, {charged}"
         );
+
+        home.day_passes();
+        home.learns(CARD, Vec::new());
+        home.sync().await;
+        assert_eq!(home.shops(card).await, ["GARAGE", "HOTEL"], "{charged}");
     }
 }
 
@@ -308,23 +345,32 @@ impl Dice {
     }
 }
 
+#[tokio::test]
+async fn whatever_a_bank_listed_is_stored_or_its_day_is_named() {
+    live_through([1, 3], EXAMPLE_BANK_DOWN).await;
+}
+
+#[tokio::test]
+async fn whatever_a_bank_listed_is_stored_or_named_beside_nameless_errors() {
+    live_through([2, 4], NAMELESS).await;
+}
+
 /// Over timelines of breaks with and without errors, idle weeks, days with coffer off and an
 /// account added late, whatever a bank listed is stored, or its day is named. A bank that
 /// always answered is never said to miss anything.
-#[tokio::test]
-async fn whatever_a_bank_listed_is_stored_or_its_day_is_named() {
-    for seed in 1..=4 {
+async fn live_through(seeds: [u64; 2], error: &'static str) {
+    for seed in seeds {
         let mut dice = Dice(seed);
-        let (home, card, checking) = Household::two_banks().await;
-        let mut late = None;
-        let mut bought: Vec<(bool, &'static str, Date)> = Vec::new();
+        let (home, _, _) = Household::two_banks().await;
+        let mut late_bought = home.day(0);
+        let mut late_first_asked = None;
+        let mut bought: Vec<(&'static str, &'static str, Date)> = Vec::new();
         let mut unheard = Vec::new();
         let (mut broken_for, mut idle_for, mut off_for) = (0, 0, 0);
         for step in 0..600 {
             home.hours_pass(8);
             if broken_for == 0 && dice.below(60) == 0 {
                 broken_for = 1 + dice.below(400);
-                let error = [NAMELESS, EXAMPLE_BANK_DOWN][usize::try_from(seed % 2).unwrap()];
                 home.errors(if dice.below(2) == 0 {
                     vec![error]
                 } else {
@@ -340,22 +386,29 @@ async fn whatever_a_bank_listed_is_stored_or_its_day_is_named() {
             if idle_for == 0 && dice.below(3) == 0 {
                 let shop: &'static str = Box::leak(format!("CARD {step}").into_boxed_str());
                 let amount = Box::leak(format!("-{step}.10").into_boxed_str());
-                bought.push((true, shop, home.day(0)));
+                bought.push((CARD, shop, home.day(0)));
                 unheard.push(home.purchase(0, shop, amount));
             }
             if broken_for == 0 {
                 home.errors(Vec::new());
                 home.learns(CARD, std::mem::take(&mut unheard));
             }
-            let shop: &'static str = Box::leak(format!("CHECKING {step}").into_boxed_str());
-            bought.push((false, shop, home.day(0)));
-            home.learns(CHECKING, vec![home.purchase(0, shop, "-7.00")]);
+            home.learns(CHECKING, Vec::new());
+            if step % 6 == 0 {
+                let shop: &'static str = Box::leak(format!("CHECKING {step}").into_boxed_str());
+                bought.push((CHECKING, shop, home.day(0)));
+                home.learns(CHECKING, vec![home.purchase(0, shop, "-7.00")]);
+            }
             if step == 300 {
-                home.opens("ACT-LATE");
-                home.learns("ACT-LATE", vec![home.purchase(80, "LATE", "-1.00")]);
+                home.opens(LATE);
+                late_bought = home.day(80);
+                home.learns(LATE, vec![home.purchase(80, "LATE", "-1.00")]);
             }
             if off_for == 0 && dice.below(2) == 0 {
                 home.sync().await;
+                if step >= 300 && home.asked().0 > 80 {
+                    late_first_asked.get_or_insert(home.day(88));
+                }
             }
             broken_for = broken_for.saturating_sub(1);
             idle_for = idle_for.saturating_sub(1);
@@ -364,25 +417,22 @@ async fn whatever_a_bank_listed_is_stored_or_its_day_is_named() {
         home.learns(CARD, unheard);
         home.day_passes();
         home.sync().await;
-        if late.is_none() {
-            late = Some(home.world.bind("ACT-LATE", AccountKind::Savings).await);
-        }
 
-        assert_eq!(home.shops(late.unwrap()).await, ["LATE"], "seed {seed}");
+        // With coffer off when the account came, its first window can start after the purchase,
+        // as a new connection's can: nobody said that one would come.
+        let late = home.world.bind(LATE, AccountKind::Savings).await;
+        let in_reach = late_first_asked.unwrap_or(home.day(88)) <= late_bought;
+        let arrived = !home.shops(late).await.is_empty();
+        assert_eq!(arrived, in_reach, "{LATE}, seed {seed}");
         assert_eq!(home.missing(CHECKING).await, [], "seed {seed}");
         let named = home.missing(CARD).await;
-        for (of_card, account) in [(true, card), (false, checking)] {
-            let mut tx = home.world.server.store.begin().await.unwrap();
-            let provider = if of_card { CARD } else { CHECKING };
-            let _ = account;
-            for (_, shop, day) in bought.iter().filter(|one| one.0 == of_card) {
-                let id = format!("{shop}-false");
-                let known = tx.find_source(home.connection, &id).await.unwrap();
-                let told = named
-                    .iter()
-                    .any(|days| of_card && days.from <= *day && *day <= days.until);
-                assert!(known.is_some() || told, "{provider}, seed {seed}");
-            }
+        let mut tx = home.world.server.store.begin().await.unwrap();
+        for (account, shop, day) in bought {
+            let id = format!("{shop}-false");
+            let known = tx.find_source(home.connection, &id).await.unwrap();
+            let lost = |days: &MissingDays| days.from <= day && day <= days.until;
+            let told = account == CARD && named.iter().any(lost);
+            assert!(known.is_some() || told, "{account}, seed {seed}");
         }
     }
 }

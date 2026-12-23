@@ -32,9 +32,7 @@ use super::model::{
     RULES,
 };
 
-/// How many days before its last sync a windowed provider is asked again for.
-const OVERLAP: i64 = 14;
-/// The most a windowed provider is asked for.
+/// How many days a windowed provider is asked for by the first sync of a day.
 const MOST_DAYS: i64 = 88;
 /// The most operations one batch takes, and the most transactions a page holds.
 const PAGE: usize = 200;
@@ -220,7 +218,7 @@ impl<'h> World<'h> {
     pub(super) async fn sync(&mut self, day: Date) {
         set_clock(&self.server, day);
         self.daily_jobs().await;
-        let start = self.last_sync - OVERLAP.days();
+        let start = day - MOST_DAYS.days();
         let linked = linked_accounts();
         self.fake
             .push(Ok(feed::window(self.home, &linked, start, day)));

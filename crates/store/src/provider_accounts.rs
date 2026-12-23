@@ -121,9 +121,7 @@ pub struct ProviderAccountUpsert {
     pub seen_at: Timestamp,
 }
 
-pub(crate) fn provider_account_from_row(
-    row: &SqliteRow,
-) -> Result<ProviderAccountRecord, StoreError> {
+fn provider_account_from_row(row: &SqliteRow) -> Result<ProviderAccountRecord, StoreError> {
     let last_balance = match (
         parsed_opt::<Date>(row, "last_balance_on")?,
         text_opt(row, "last_balance_raw")?,
@@ -172,6 +170,21 @@ pub(crate) fn provider_account_from_row(
         heard_to: parsed_opt(row, "heard_to")?,
         missing,
     })
+}
+
+/// Every provider account, ordered by id.
+pub(crate) async fn read_all<'e>(
+    executor: impl SqliteExecutor<'e>,
+) -> Result<Vec<ProviderAccountRecord>, StoreError> {
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM provider_accounts ORDER BY id"
+    ))
+    .fetch_all(executor)
+    .await
+    .map_err(StoreError::from_sqlx)?;
+    rows.iter().map(provider_account_from_row).collect()
 }
 
 async fn fetch_provider_account<'e>(

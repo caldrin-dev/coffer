@@ -81,6 +81,11 @@ fn valid_amount_raw(raw: &str) -> bool {
     digits(whole) && digits(fraction)
 }
 
+/// Whether the record can be stored: any other is skipped, on every sync that brings it.
+pub(super) fn is_well_formed(record: &NormalizedTransaction) -> bool {
+    valid_provider_id(&record.provider_id) && valid_amount_raw(&record.amount_raw)
+}
+
 /// A transaction record as a provider reports it, its amount already in
 /// the account currency's minor units. Texts are sanitized to the
 /// transaction limits when applied.
@@ -201,8 +206,7 @@ impl Record {
     /// The record, its texts sanitized; `None` when its provider id or raw
     /// amount is malformed.
     fn new(normalized: NormalizedTransaction) -> Option<Self> {
-        if !valid_provider_id(&normalized.provider_id) || !valid_amount_raw(&normalized.amount_raw)
-        {
+        if !is_well_formed(&normalized) {
             return None;
         }
         Some(Self {
