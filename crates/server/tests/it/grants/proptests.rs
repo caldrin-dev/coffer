@@ -206,6 +206,7 @@ fn read_uris(
         "/api/v1/plan-items".to_owned(),
         "/api/v1/plan-items?include_inactive=true".to_owned(),
         "/api/v1/forecast".to_owned(),
+        "/api/v1/future".to_owned(),
         "/api/v1/reports/plan-vs-actual?from=2026-10".to_owned(),
         "/api/v1/reports/spending?from=2026-10-01&to=2026-10-31&by=payee".to_owned(),
         "/api/v1/household/settings".to_owned(),

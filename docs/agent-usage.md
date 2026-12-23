@@ -43,7 +43,7 @@ session, never with another token.
 
 | Scope | Allows |
 |---|---|
-| `read` | Read household data: `me`, `members`, `audit`, accounts, categories, transactions, connections, provider accounts and sync runs, and the plan: planned items, the household's forecast settings, the forecast, free money, plan versus actual, and `POST /api/v1/forecast/what-if`, which is a `POST` but persists nothing, so `read` may call it, and net worth: `GET /api/v1/reports/net-worth`, `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` and `GET /api/v1/fx/manual-rates`. |
+| `read` | Read household data: `me`, `members`, `audit`, accounts, categories, transactions, connections, provider accounts and sync runs, and the plan: planned items, the household's forecast settings, the forecast, free money, where net worth is heading (`GET /api/v1/future`), plan versus actual, and `POST /api/v1/forecast/what-if`, which is a `POST` but persists nothing, so `read` may call it, and net worth: `GET /api/v1/reports/net-worth`, `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` and `GET /api/v1/fx/manual-rates`. |
 | `write` | Everything in `read`, plus changes to household data, as far as the token's [areas](#areas) allow: accounts (creating, changing, recording balances), transactions (creating, reviewing, categorizing, assigning, merging, deleting), categories, rules, connections (connecting, reconnecting, removing, binding provider accounts), sync (requesting one) and planned items (creating, changing, deleting). Removing or reconnecting another member's connection also needs the `admin` role. |
 | `admin` | Everything in `write`, plus household administration, such as changing the forecast settings or entering an exchange rate by hand, which needs the `everything` area. Only admins can create `admin` tokens. |
 
@@ -62,7 +62,7 @@ A `write` or `admin` token names what it may change: one or more areas, or
 |---|---|---|
 | `review` | Review transactions | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee and notes), `POST /api/v1/transactions/batch` |
 | `categories` | Change categories | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}`, `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` |
-| `plan` | Change the plan | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}`, `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}`. Not deleting a planned item. |
+| `plan` | Change the plan | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}`, `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}`, and `PATCH /api/v1/future/settings`. Not deleting a planned item. |
 | `balances` | Record balances | `PUT /api/v1/accounts/{account_id}/balances/{on}` |
 | `sync` | Ask for a sync | `POST /api/v1/connections/{connection_id}/sync` |
 
@@ -74,7 +74,8 @@ area above names needs `everything`**, even from a token holding all five areas.
 
 Over MCP, `review` shows `review_transactions`, `categories` shows `create_category`,
 `update_category`, `create_category_group` and `update_category_group`, `plan` shows
-`create_plan_item`, `update_plan_item`, `settle_plan_item` and `unsettle_plan_item`,
+`create_plan_item`, `update_plan_item`, `settle_plan_item`, `unsettle_plan_item` and
+`set_future_settings`,
 `balances` shows `set_account_balance`, and `sync` shows `request_sync`
 (see [Connecting over MCP](#connecting-over-mcp)).
 
@@ -149,7 +150,7 @@ token's access.
   one, unmarked, and a bucket none of whose accounts it sees isn't there.
   `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` and `GET /api/v1/fx/manual-rates` need `all`
   at `balances`: which rates are stored depends on the currencies in use.
-- The forecast, a what-if, free money and the plan-versus-actual report sum every account, so
+- The forecast, a what-if, free money, the future and the plan-versus-actual report sum every account, so
   there is no partial one: below `all` at `transactions` they are a 403 whose
   detail is "this action needs transactions access to every account",
   whether or not any account is hidden. Ask the member for a token with that
@@ -164,7 +165,7 @@ token's access.
   account". `GET /api/v1/transactions` silently leaves out the accounts the
   token sees only at `balances`; naming one in `account=` is the 403.
 - Actions that span every account need an `all` grant: reading the audit
-  log, a connection's sync runs, the forecast, a what-if, free money and the plan-versus-actual
+  log, a connection's sync runs, the forecast, a what-if, free money, the future and the plan-versus-actual
   report need `all` at `transactions`; creating
   an account, binding a provider account, requesting a sync, adding,
   reconnecting or removing a connection, creating or changing a category
@@ -683,6 +684,14 @@ number: `surplus` is `null` and `blockers` say why). **Never report a
 `provisional` number without its cautions**, and never report a number for an
 `unavailable` one: say what blocks it and what to do.
 
+### Where net worth is heading
+
+`GET /api/v1/future` (`read`) projects net worth 25 years ahead in today's money, as a range,
+and says when the household's target is reached; `PATCH /api/v1/future/settings` (`write`)
+changes what it is made with. **Give the range with the likely date, never as a promise or
+advice.** The line, its defaults, what it leaves out and a worked example are in
+[agent-future.md](agent-future.md).
+
 ### Net worth and exchange rates
 
 What the household is worth, per day, week or month in one display currency,
@@ -893,6 +902,7 @@ blockers applies word for word.
 | `get_forecast` | `GET /api/v1/forecast` | `read`, and `all` at `transactions` |
 | `what_if_forecast` | `POST /api/v1/forecast/what-if` | `read`, and `all` at `transactions` |
 | `get_free_money` | `GET /api/v1/free-money` | `read`, and `all` at `transactions` |
+| `get_future` | `GET /api/v1/future` | `read`, and `all` at `transactions` |
 | `get_plan_vs_actual` | `GET /api/v1/reports/plan-vs-actual` | `read`, and `all` at `transactions` |
 | `get_spending` | `GET /api/v1/reports/spending` | `read`, and `all` at `transactions` |
 | `get_net_worth` | `GET /api/v1/reports/net-worth` | `read` |
@@ -903,6 +913,7 @@ blockers applies word for word.
 | `create_category_group`, `update_category_group` | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
 | `create_plan_item`, `update_plan_item` | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `settle_plan_item`, `unsettle_plan_item` | `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
+| `set_future_settings` | `PATCH /api/v1/future/settings` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `set_account_balance` | `PUT /api/v1/accounts/{account_id}/balances/{on}` | `write` on the account, and the `balances` area |
 | `request_sync` | `POST /api/v1/connections/{connection_id}/sync` | `write`, `all` at `write` for a token with grants, and the `sync` area |
 | `list_connections` | `GET /api/v1/connections` | `read` |

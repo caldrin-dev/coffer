@@ -352,13 +352,7 @@ async fn money_spent_on_a_goal_is_spending() {
     assert_eq!(read, [usd_month("2026-05", 0, 520)]);
 
     let june = date(2026, 6, 5);
-    let sister = account(
-        &world,
-        "USD",
-        LiquidityClass::Cash,
-        BelongsTo::SomeoneElse,
-    )
-    .await;
+    let sister = account(&world, "USD", LiquidityClass::Cash, BelongsTo::SomeoneElse).await;
     let for_goal = Filed::ForGoal(world.category, goal);
     transaction(&world, (sister, "USD"), june, -70, for_goal, false).await;
     assert_eq!(

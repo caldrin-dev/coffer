@@ -2628,6 +2628,210 @@
         ]
       }
     },
+    "/api/v1/future": {
+      "get": {
+        "tags": [
+          "future"
+        ],
+        "summary": "Where net worth is heading.",
+        "description": "Net worth 25 years ahead, as a range, and when it reaches the household's target. It isn't a prediction, a promise or advice: it says where today's net worth and today's saving lead if growth stays the same every year. Give the range with the likely value, never the likely value alone.\n\nEverything is in the display currency at today's exchange rates and in today's money: growth is real, over inflation. A line starts from `inputs.start` and, each month, grows by the exact twelfth root of the yearly growth, rounded to a minor unit, then takes in `inputs.monthly_saving`. `likely` uses `inputs.growth_bp` basis points a year, 500 (5%) unless the household set one. Each month, `pessimistic` is the lowest and `optimistic` the highest of the values at that growth and 150 basis points (1.5 points) either side. Each line has today and the same day of each of the next 25 years. `target` says the first month each line is at or above the target: `likely`, `earliest` on `optimistic` and `latest` on `pessimistic`, `null` when that isn't within 25 years.\n\nThe house is left out unless `include_house` is set: every account in the `illiquid` liquidity class and every `mortgage`, with their net in `inputs.house_left_out`. A car goes with it, while its loan stays. `history` is net worth at each month's end so far, by the same rule.\n\nThe monthly saving is the average, over the last 12 complete months, of money in `income` categories less money in `expense` categories, money spent on goals included, less outflows filed nowhere on the household's cash and card accounts. Only months wholly after the first transaction count (`inputs.saving_months`). Transfers never count, so what is paid into a loan or a mortgage as a transfer reads as saved. Deposits filed nowhere aren't income. A saving the household set replaces the average, and `inputs.saving_source` says which was used.\n\n`status` is `unavailable` with a blocker, and then there are no lines; `provisional` with any caution; `firm` otherwise. Go by each `kind`. Blockers: `no_display_currency`, and `no_net_worth_today` when an account has no amount today, none counts or the day isn't filled yet. Cautions: `net_worth_provisional` (`getNetWorth` says why, except for an account that never had a balance, whose `first_on` is `null` there); `saving_from_fewer_months`; `no_saving_history`, which takes the saving as zero; `saving_currency_not_converted`, money left out for want of a rate; and `target_in_other_currency` and `saving_in_other_currency`, a setting ignored since the display currency changed.\n\nTax, inflation beyond real growth, and good and bad years aren't modelled. A projection too large to represent is 422.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "operationId": "getFuture",
+        "responses": {
+          "200": {
+            "description": "The projection, even when it has no lines: see `status`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Future"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/future/settings": {
+      "patch": {
+        "tags": [
+          "future"
+        ],
+        "summary": "Changes what the projection is made with.",
+        "description": "Changes the settings given and answers the projection they make, as `getFuture` does. A field left out stays; `null` clears the target, or returns the growth or the monthly saving to its default. The defaults are no target, a growth of 500 basis points (5% a year over inflation), the monthly saving of the last 12 months' transactions, and the house left out. Set the monthly saving when that year was unusual, such as one with a large purchase.\n\nAn amount must be in the display currency, and is refused with 422 without one. So is a target outside 1 to 10^15 minor units, a growth outside -500 to 1500, a monthly saving past 10^15 either way, and settings whose projection is too large to represent: nothing is saved then. Audited as `household.future.update` with the old and new values; the same settings again write nothing.\n\nNeeds `write`, and from a token limited to areas the `plan` area; a token with account grants also needs `all` at `write`, as for a planned item. The refusal is the same whatever exists.",
+        "operationId": "updateFutureSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FutureSettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The projection with the settings as they now are.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Future"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/fx/coverage": {
       "get": {
         "tags": [
@@ -10848,6 +11052,446 @@
           }
         }
       },
+      "Future": {
+        "type": "object",
+        "description": "The answer. Every amount is in the display currency and in today's money.",
+        "required": [
+          "as_of",
+          "display_currency",
+          "status",
+          "settings",
+          "inputs",
+          "history",
+          "likely",
+          "pessimistic",
+          "optimistic",
+          "target",
+          "blockers",
+          "cautions"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date",
+            "description": "The household's day the projection starts from."
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FutureBlocker"
+            },
+            "description": "Why there are no lines; not empty exactly when `status` is `unavailable`."
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FutureCaution"
+            },
+            "description": "What keeps the lines but stops them being firm."
+          },
+          "display_currency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Currency",
+                "description": "What every amount is in; `null` until an admin sets it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FuturePoint"
+            },
+            "description": "Net worth so far, oldest first, without the house when it is left out. A day whose\ntotal isn't known is left out."
+          },
+          "inputs": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FutureInputs",
+                "description": "What the lines were made from; `null` when `status` is `unavailable`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "likely": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FuturePoint"
+            },
+            "description": "Today and each of the next 25 years, at the household's growth."
+          },
+          "optimistic": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FuturePoint"
+            },
+            "description": "The high side of the range on the same days: the highest of the same three values."
+          },
+          "pessimistic": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FuturePoint"
+            },
+            "description": "The low side of the range on the same days: the lowest of the values at the\nhousehold's growth and 1.5 points either side."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/FutureSettings",
+            "description": "What the household chose, as stored. `inputs` says what was used."
+          },
+          "status": {
+            "$ref": "#/components/schemas/FutureStatus",
+            "description": "How far to trust the numbers."
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TargetReach",
+                "description": "`null` when none is set in the display currency, or `status` is `unavailable`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "FutureBlocker": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_display_currency"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_net_worth_today"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Why there are no lines. `no_display_currency`: an admin has to choose one.\n`no_net_worth_today`: net worth has no total for today."
+      },
+      "FutureCaution": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The net worth the lines start from isn't firm: a balance or a rate is old or missing,\nor something else the net worth report warns about.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "net_worth_provisional"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The monthly saving is an average over fewer than 12 months.",
+            "required": [
+              "months",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "saving_from_fewer_months"
+                ]
+              },
+              "months": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "No complete month of transactions yet, so the monthly saving is taken as zero.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_saving_history"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "No exchange rate for this currency, so what came in and was spent in it is in neither\n`monthly_income` nor `monthly_spending`, nor in a monthly saving taken from them.",
+            "required": [
+              "currency",
+              "kind"
+            ],
+            "properties": {
+              "currency": {
+                "$ref": "#/components/schemas/Currency"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "saving_currency_not_converted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The monthly saving set is in this currency, not the display currency, so the data's is\nused instead.",
+            "required": [
+              "currency",
+              "kind"
+            ],
+            "properties": {
+              "currency": {
+                "$ref": "#/components/schemas/Currency"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "saving_in_other_currency"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The target is in this currency, not the display currency, so it is ignored.",
+            "required": [
+              "currency",
+              "kind"
+            ],
+            "properties": {
+              "currency": {
+                "$ref": "#/components/schemas/Currency"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "target_in_other_currency"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Something that keeps the lines but stops them being firm."
+      },
+      "FutureInputs": {
+        "type": "object",
+        "description": "What the lines were made from.",
+        "required": [
+          "start",
+          "house_left_out",
+          "include_house",
+          "monthly_saving",
+          "saving_source",
+          "monthly_income",
+          "monthly_spending",
+          "saving_months",
+          "growth_bp",
+          "spread_bp",
+          "horizon_years"
+        ],
+        "properties": {
+          "growth_bp": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The yearly growth over inflation of the likely line, in basis points."
+          },
+          "horizon_years": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "house_left_out": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What leaving the house out took from net worth, its mortgages already subtracted; zero\nwhen it counts."
+          },
+          "include_house": {
+            "type": "boolean"
+          },
+          "monthly_income": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The average month's income in the data, even when the saving was set. Rounded on its\nown, as `monthly_spending` and `monthly_saving` are, so they can differ by one minor\nunit."
+          },
+          "monthly_saving": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Added each month; negative when more is spent than comes in."
+          },
+          "monthly_spending": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The average month's spending in the data, positive, even when the saving was set. Money\nspent on a goal is in it, and so are outflows filed nowhere."
+          },
+          "saving_months": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many complete months the averages are over: 0 to 12.",
+            "minimum": 0
+          },
+          "saving_source": {
+            "$ref": "#/components/schemas/SavingSource"
+          },
+          "spread_bp": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How far either side of `growth_bp` the range goes, in basis points."
+          },
+          "start": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Where the lines start: net worth today, without the house when it is left out."
+          }
+        }
+      },
+      "FuturePoint": {
+        "type": "object",
+        "description": "What net worth is, or would be, on one day.",
+        "required": [
+          "on",
+          "value"
+        ],
+        "properties": {
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "value": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "FutureSettings": {
+        "type": "object",
+        "description": "What the household chose. `null` means it didn't: no target, the default growth, and the\nmonthly saving its transactions say.",
+        "required": [
+          "target",
+          "growth_bp",
+          "monthly_saving",
+          "include_house"
+        ],
+        "properties": {
+          "growth_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The yearly growth over inflation, in basis points: 500 is 5%.",
+            "maximum": 1500,
+            "minimum": -500
+          },
+          "include_house": {
+            "type": "boolean",
+            "description": "Whether hard-to-sell accounts and mortgages count."
+          },
+          "monthly_saving": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "What is saved each month, negative for spending more than comes in: at most 10^15\nminor units either way."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "The net worth to reach: 1 to 10^15 minor units."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "FutureSettingsPatch": {
+        "type": "object",
+        "description": "The settings to change. A field left out stays as it is.",
+        "properties": {
+          "growth_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The yearly growth over inflation, in basis points: 500 is 5%. `null` returns to the\ndefault, 500.",
+            "maximum": 1500,
+            "minimum": -500
+          },
+          "include_house": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether hard-to-sell accounts and mortgages count; `null` leaves it."
+          },
+          "monthly_saving": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "What is saved each month, in minor units of the display currency, negative for\nspending more than comes in: at most 10^15 either way. `null` returns to what the\nlast 12 months' transactions say."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "The net worth to reach, 1 to 10^15 minor units of the display currency; `null` for\nnone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FutureStatus": {
+        "type": "string",
+        "description": "How far to trust the numbers.",
+        "enum": [
+          "firm",
+          "provisional",
+          "unavailable"
+        ]
+      },
       "FxCoverage": {
         "type": "object",
         "description": "What is known about fetching one currency's rates.",
@@ -14406,6 +15050,14 @@
           }
         }
       },
+      "SavingSource": {
+        "type": "string",
+        "description": "Where the monthly saving comes from.",
+        "enum": [
+          "data",
+          "set"
+        ]
+      },
       "Scope": {
         "type": "string",
         "description": "The rights an agent token or role carries. Ordered `Read < Write < Admin`.",
@@ -15170,6 +15822,50 @@
           "initial"
         ]
       },
+      "TargetReach": {
+        "type": "object",
+        "description": "When the target is reached, to the month. A date is `null` when that isn't within 25\nyears, and today when it is `already` reached.",
+        "required": [
+          "target",
+          "already",
+          "likely",
+          "earliest",
+          "latest"
+        ],
+        "properties": {
+          "already": {
+            "type": "boolean",
+            "description": "Net worth is at or above it today."
+          },
+          "earliest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "At the high side of the range."
+          },
+          "latest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "At the low side of the range."
+          },
+          "likely": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "On the likely line."
+          },
+          "target": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
       "TransactionFlag": {
         "type": "string",
         "description": "Something about a transaction that needs a person's attention.",
@@ -15737,6 +16433,10 @@
     {
       "name": "forecast",
       "description": "How much cash the household needs over the coming months, and how much above that could be invested. A planned amount is a positive magnitude with a direction; a balance, `cash_available`, `projected_cash` and `surplus` carry a sign, and a negative `surplus` is a shortfall."
+    },
+    {
+      "name": "future",
+      "description": "Where net worth is heading over 25 years, as a range in today's money, and when it reaches the household's target. Not a prediction or advice."
     },
     {
       "name": "reports",

@@ -47,7 +47,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
   with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
   (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its read,
-  which runs the plan versus actual report's own two queries.
+  which runs the plan versus actual report's own two queries, a goal's money counted as spending.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies, identity, sessions, agent tokens); `http` (router, request
@@ -87,7 +87,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   household forecast `settings`, `emergency_funds` (one currency's target set or removed by an
   admin, audited, and read only with the forecast's access), the `forecast` and its what-if,
   the `spending` report (the forecast's access),
-  `free_money` (the same read and input as the forecast, with its access), the
+  `free_money` (the same read and input as the forecast, with its access),
+  `future` (net worth's own report and a year of transactions handed to the domain's projection,
+  with the forecast's access, and its settings, changed in the `plan` area), the
   `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
   what the actor sees at `balances`, and hands it to the domain's report),
   `manual_rates` (exchange rates an admin enters: validated, audited and marked),

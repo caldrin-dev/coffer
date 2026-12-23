@@ -62,7 +62,8 @@ const fn hint(area: WriteArea) -> &'static str {
         }
         WriteArea::Categories => "Create, change and archive categories and their groups.",
         WriteArea::Plan => {
-            "Create and change planned items, and mark a month paid or skipped. Not delete them."
+            "Create and change planned items, mark a month paid or skipped, and choose what the \
+             future is projected with. Not delete planned items."
         }
         WriteArea::Balances => "Record an account's balance by hand.",
         WriteArea::Sync => "Ask a bank connection to sync now.",

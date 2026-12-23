@@ -285,6 +285,7 @@ fn cases(household: &Household) -> Vec<Case> {
         },
     ];
     cases.extend(forecast_cases());
+    cases.extend(future_cases());
     cases.extend(category_cases(household));
     cases.extend(plan_cases(household));
     cases.extend(bank_cases(household));
@@ -433,6 +434,25 @@ fn without_identity(answer: Answer) -> Answer {
         }
         refused @ Answer::Problem(_) => refused,
     }
+}
+
+/// Future's tools, its settings changed and then cleared of what a `null` clears.
+fn future_cases() -> Vec<Case> {
+    let mut cases = vec![get("get_future", json!({}), "/api/v1/future")];
+    cases.extend(
+        [
+            json!({"growth_bp": 400, "include_house": true}),
+            json!({"growth_bp": null, "monthly_saving": null}),
+        ]
+        .map(|patch| Case {
+            tool: "set_future_settings",
+            arguments: patch.clone(),
+            method: Method::PATCH,
+            uri: "/api/v1/future/settings".to_owned(),
+            body: Some(patch),
+        }),
+    );
+    cases
 }
 
 /// The forecast's tools, its what-if's and free money's.

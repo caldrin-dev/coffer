@@ -30,6 +30,14 @@
 - Authorization: reading needs the forecast's access (`authorize_forecast`: it sums every account and reads transactions), decided before anything is read; changing settings needs `WriteHousehold` and that access (planning data, as plan items; the answer reveals the projection), audited (`household.future.update`).
 - Words: "net worth", "monthly saving", "real growth", "target", "today's money". No "Monte Carlo", "probability", "%" of success.
 
+## Corrections (2026-12-23), which win over the rest of this plan
+
+- **The range** is, each month, the lowest and highest of the three values, not always the lowest and highest growth: growth applies to debt too, so a household in debt would get its ends swapped.
+- **Goal spending counts** as spending in the monthly saving, as `GET /reports/spending` counts it: the money left net worth.
+- **A partial first month is left out:** a month counts when it starts on or after the day of the first transaction.
+- **`net_worth_provisional`** is one more caution: the net worth report isn't firm, or a counted account never had a balance.
+- **The migration is `0034`.** Changing the settings names the write area `plan` and takes `all` at `write`, as a planned item does.
+
 ## Review Focus
 
 1. **Exactness and rounding.** Growth 0 → `v(m) = start + m × saving` exactly; one step of 100,000.00 at 500 bp → 100,407.41 (the monthly factor 1.004074123784); twelve steps of 100,000.00 at 500 bp with no saving → 105,000.00 within 1 cent → Task 1 `twelve_months_compound_to_the_annual_rate`; negative values round away from zero symmetrically. → Task 1 `zero_growth_is_linear`, `one_step_rounds_half_away_from_zero`, `twelve_months_compound_to_the_annual_rate` (100,000.00, 500 bp, no saving → 105,000.00 ± 1 cent), `the_monthly_factor_is_the_exact_root` (F^12 brackets the annual factor at SCALE), `negative_values_round_symmetrically`.

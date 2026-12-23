@@ -5,8 +5,8 @@ use utoipa::openapi::path::ParameterIn::{Path, Query};
 
 use super::{Needs, Row, as_operation, reply};
 use crate::http::api::extract::{TypedJson, TypedPath, TypedQuery};
-use crate::http::api::{accounts, categories, forecast, free_money, fx, household, me, members};
-use crate::http::api::{connections, plan_items, reports, rules, spending, transactions};
+use crate::http::api::{accounts, categories, forecast, free_money, future, fx, household, me};
+use crate::http::api::{connections, members, plan_items, reports, rules, spending, transactions};
 use crate::http::problem::Problem;
 
 const REVIEW_QUEUE_FILTER: &str = "review";
@@ -284,6 +284,29 @@ pub(super) const ROWS: &[Row] = &[
             Box::pin(async move {
                 call.arguments.finish()?;
                 reply(free_money::get(State(call.state), call.actor).await)
+            })
+        },
+    },
+    Row {
+        name: "get_future",
+        title: "Where net worth is heading",
+        operation: "getFuture",
+        needs: Needs::Read,
+        lead: "Where net worth is heading over 25 years in today's money, with a range and when \
+               the target is reached. Give the range with the likely date, never the likely date \
+               alone; never report it as a promise or advice. A date that is `null` isn't \
+               reached within 25 years: say that. Never report a `provisional` answer without \
+               its cautions, nor any figure from an `unavailable` one: its `blockers` say why. \
+               Go by each blocker's and caution's `kind`. Say what it assumes: the monthly \
+               saving and where it comes from, the growth, and whether the house is left out. \
+               Before relying on a saving from the data, look in `get_spending` for deposits \
+               nobody has filed, which aren't income here. coffer's docs/agent-future.md has a \
+               worked example.",
+        input: as_operation,
+        call: |call| {
+            Box::pin(async move {
+                call.arguments.finish()?;
+                reply(future::get(State(call.state), call.actor).await)
             })
         },
     },

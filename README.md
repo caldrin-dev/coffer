@@ -61,8 +61,9 @@ configured, to sync; which hosts it
 reaches and how to restrict them is in
 [docs/configuration.md](docs/configuration.md#outbound-network). Agents use
 the API as described in [docs/agent-usage.md](docs/agent-usage.md), and plan
-and forecast as described in [docs/agent-forecast.md](docs/agent-forecast.md), and net
-worth and exchange rates as described in [docs/agent-net-worth.md](docs/agent-net-worth.md).
+and forecast as described in [docs/agent-forecast.md](docs/agent-forecast.md), net
+worth and exchange rates as described in [docs/agent-net-worth.md](docs/agent-net-worth.md),
+and where net worth is heading as described in [docs/agent-future.md](docs/agent-future.md).
 
 ## Dependency age
 

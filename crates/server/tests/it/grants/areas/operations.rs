@@ -143,6 +143,12 @@ async fn area_writes(
             None,
         ),
         row(
+            "updateFutureSettings",
+            Area(Plan),
+            "PATCH future/settings",
+            json!({"growth_bp": 300}),
+        ),
+        row(
             "setBalance",
             Area(Balances),
             &format!("PUT accounts/{account}/balances/2026-10-01"),
