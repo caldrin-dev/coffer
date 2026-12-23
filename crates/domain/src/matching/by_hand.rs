@@ -44,6 +44,10 @@ pub fn words_of<'t>(texts: impl IntoIterator<Item = &'t str>) -> BTreeSet<String
 /// The pairs `(entered, reported)` to ask about, each transaction in one at most: of one
 /// amount, at most [`DATE_TOLERANCE_DAYS`] apart, one of the two changed, and not told `apart`.
 ///
+/// An entered one that changed, or was never asked about, is paired with every reported one,
+/// new or not, so that it is asked about with the nearest. Those entered that had their look
+/// before are then paired with what is new.
+///
 /// The caller leaves out those that are in a question already.
 #[must_use]
 pub fn pair_by_hand(
@@ -62,13 +66,12 @@ pub fn pair_by_hand(
     }
     let mut pairs = Vec::new();
     for (entered, reported) in by_amount.into_values() {
-        let (new, known): (Vec<_>, Vec<_>) = reported.into_iter().partition(|one| one.changed);
-        let mut sides = Sides::new(entered, new);
+        let (changed, known): (Vec<_>, Vec<_>) = entered.into_iter().partition(|one| one.changed);
+        let mut sides = Sides::new(changed, reported);
         pairs.extend(sides.pair(&apart));
-        // What a person has just entered may be what was reported before.
-        let entered = sides.entered.into_values().flatten();
-        let entered = entered.filter(|one| one.changed).collect();
-        pairs.extend(Sides::new(entered, known).pair(&apart));
+        let left = sides.reported.into_values().flatten();
+        let new = left.filter(|one| one.changed).collect();
+        pairs.extend(Sides::new(known, new).pair(&apart));
     }
     pairs
 }
@@ -131,9 +134,18 @@ impl<'a> Sides<'a> {
         for pair in &mut pairs {
             self.prefer_words(pair, apart);
         }
-        // Without a pair told apart, whatever is left has nothing near enough.
-        if refused {
-            pairs.extend(self.nearest_left(apart));
+        // Without a pair told apart, whatever is left has nothing near enough. With one, its two
+        // sides are free again, and others may be nearer to them than to what they got. Each
+        // turn makes a pair more or the pairs nearer, so it ends.
+        let mut better = refused;
+        while better {
+            better = false;
+            for pair in &mut pairs {
+                better |= self.prefer_nearer(pair, apart);
+            }
+            let found = self.nearest_left(apart);
+            better |= !found.is_empty();
+            pairs.extend(found);
         }
         let ids = pairs.into_iter();
         ids.map(|(one, other)| (one.transaction, other.transaction))
@@ -213,6 +225,28 @@ impl<'a> Sides<'a> {
         }
     }
 
+    /// Changes a side of `pair` for the nearest one left that is nearer to the other side.
+    /// Returns whether it did.
+    fn prefer_nearer(
+        &mut self,
+        pair: &mut (&'a Shown, &'a Shown),
+        apart: &impl Fn(TransactionId, TransactionId) -> bool,
+    ) -> bool {
+        let (one, other) = *pair;
+        if let Some(nearer) = swap_nearer(&mut self.reported, one, other, |new| {
+            !apart(one.transaction, new.transaction)
+        }) {
+            pair.1 = nearer;
+        } else if let Some(nearer) = swap_nearer(&mut self.entered, other, one, |new| {
+            !apart(new.transaction, other.transaction)
+        }) {
+            pair.0 = nearer;
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Takes out, for each purchase entered that is left, the nearest one it isn't told apart
     /// from.
     fn nearest_left(
@@ -248,6 +282,29 @@ impl<'a> Sides<'a> {
     }
 }
 
+/// Puts `current` back and takes out the one nearest to `to` that is nearer than it and `free`.
+fn swap_nearer<'a>(
+    left: &mut ByDay<'a>,
+    to: &Shown,
+    current: &'a Shown,
+    free: impl Fn(&Shown) -> bool,
+) -> Option<&'a Shown> {
+    let (on, now) = (day_number(to.posted_on), day_number(current.posted_on));
+    for days in 0..(on - now).abs() {
+        for day in [on - days, on + days] {
+            let Some(those) = left.get_mut(&day) else {
+                continue;
+            };
+            if let Some(place) = those.iter().position(|one| free(one)) {
+                let nearer = those.remove(place);
+                left.entry(now).or_default().push(current);
+                return Some(nearer);
+            }
+        }
+    }
+    None
+}
+
 /// Puts `current` back and takes out the first of `day` that shares the most words, if that is
 /// more than `current` does. `words` is `None` for one that can't be chosen.
 fn swap<'a>(
@@ -272,6 +329,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     use jiff::civil::date;
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::Index;
 
     use super::{Shown, pair_by_hand, words_of};
     use crate::ids::TransactionId;
@@ -367,6 +427,130 @@ mod tests {
         assert!(places(&[on(5, "")], &[on(5, "")], &[]).is_empty());
         assert_eq!(places(&[new(5, "")], &[on(5, "")], &[]).len(), 1);
         assert_eq!(places(&[on(5, "")], &[new(5, "")], &[]).len(), 1);
+    }
+
+    #[test]
+    fn one_never_asked_about_is_paired_with_the_nearest_new_or_not() {
+        let reported = [on(3, "CAFE"), new(6, "CAFE")];
+        let never_asked = places(&[new(2, "")], &reported, &[]);
+        assert_eq!(never_asked, BTreeSet::from([(0, 0)]));
+        let then = places(&[new(2, "")], &reported, &[(0, 0)]);
+        assert_eq!(then, BTreeSet::from([(0, 1)]), "told apart from it");
+        let had_its_look = places(&[on(2, "")], &reported, &[]);
+        assert_eq!(had_its_look, BTreeSet::from([(0, 1)]));
+    }
+
+    /// A question refused frees a side that another one is nearer to.
+    #[test]
+    fn what_a_pair_told_apart_frees_goes_to_the_nearest() {
+        let entered = [new(4, ""), new(5, "")];
+        let reported = [on(1, ""), on(5, "")];
+        let pairs = places(&entered, &reported, &[(1, 1)]);
+        assert_eq!(pairs, BTreeSet::from([(0, 1), (1, 0)]));
+    }
+
+    /// What a household goes through, one step at a time, and what it is asked.
+    #[derive(Default)]
+    struct Household {
+        entered: Vec<Shown>,
+        reported: Vec<Shown>,
+        open: Vec<(TransactionId, TransactionId)>,
+        apart: BTreeSet<(TransactionId, TransactionId)>,
+    }
+
+    fn days(one: &Shown, other: &Shown) -> i32 {
+        (one.posted_on - other.posted_on).get_days().abs()
+    }
+
+    impl Household {
+        /// The two of a pair that may be asked about: near enough and not told apart.
+        fn may_be_one(&self, one: &Shown, other: &Shown) -> bool {
+            let told = self.apart.contains(&(one.transaction, other.transaction));
+            days(one, other) <= 4 && !told
+        }
+
+        /// Looks at those `changed`, and checks each question it opens against what is free.
+        fn look(&mut self, changed: &[TransactionId]) {
+            let open = &self.open;
+            let free = |all: &[Shown]| -> Vec<Shown> {
+                let asked = |id| open.iter().any(|(one, other)| *one == id || *other == id);
+                let free = all.iter().filter(|one| !asked(one.transaction)).cloned();
+                free.map(|one| Shown {
+                    changed: changed.contains(&one.transaction),
+                    ..one
+                })
+                .collect()
+            };
+            let (mut entered, mut reported) = (free(&self.entered), free(&self.reported));
+            let pairs = pair_by_hand(&entered, &reported, |one, other| {
+                self.apart.contains(&(one, other))
+            });
+            let mut asked = Vec::new();
+            for (one, other) in &pairs {
+                let place = |all: &[Shown], id| all.iter().position(|one| one.transaction == id);
+                let one = entered.remove(place(&entered, *one).unwrap());
+                let other = reported.remove(place(&reported, *other).unwrap());
+                assert!(self.may_be_one(&one, &other), "too far, or answered");
+                asked.push((one, other));
+            }
+            for (one, other) in &asked {
+                let apart = days(one, other);
+                let nearer = |free: &Shown| self.may_be_one(one, free) && days(one, free) < apart;
+                assert!(!reported.iter().any(nearer), "a nearer one is reported");
+                let nearer =
+                    |free: &Shown| self.may_be_one(free, other) && days(free, other) < apart;
+                assert!(!entered.iter().any(nearer), "a nearer one is entered");
+            }
+            for one in &entered {
+                let left = reported.iter().any(|other| self.may_be_one(one, other));
+                assert!(!left, "two are left in silence");
+            }
+            self.open.extend(pairs);
+        }
+
+        /// Someone says that the open question at `place` is about two purchases.
+        fn dismiss(&mut self, place: usize) {
+            let (one, other) = self.open.remove(place);
+            assert!(self.apart.insert((one, other)), "asked about twice");
+            self.look(&[one, other]);
+        }
+    }
+
+    proptest! {
+        /// Whatever comes and is answered, a question is about the nearest that is free and not
+        /// told apart, nothing near enough is left unasked, and no pair is asked about twice.
+        #[test]
+        fn a_question_is_about_the_nearest_not_yet_told_apart(
+            before in (vec(1_i8..12, 0..6), vec(1_i8..12, 0..6)),
+            steps in vec((0_u8..4, 1_i8..12, any::<Index>()), 0..12),
+        ) {
+            let mut home = Household {
+                entered: before.0.iter().map(|day| on(*day, "")).collect(),
+                reported: before.1.iter().map(|day| on(*day, "")).collect(),
+                ..Household::default()
+            };
+            // Those that stood before anyone was asked, looked at with the first new record.
+            home.reported.push(on(6, ""));
+            let first = home.entered.iter().chain(home.reported.last());
+            home.look(&first.map(|one| one.transaction).collect::<Vec<_>>());
+            for (what, day, which) in steps {
+                let one = on(day, "");
+                let id = one.transaction;
+                match what {
+                    0 => home.entered.push(one),
+                    1 => home.reported.push(one),
+                    _ if home.open.is_empty() => continue,
+                    _ => {
+                        home.dismiss(which.index(home.open.len()));
+                        continue;
+                    }
+                }
+                home.look(&[id]);
+            }
+            while !home.open.is_empty() {
+                home.dismiss(0);
+            }
+        }
     }
 
     #[test]
