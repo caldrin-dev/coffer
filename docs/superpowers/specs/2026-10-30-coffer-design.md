@@ -294,6 +294,15 @@ coffer uses:
   removed it stays, and so do agent tokens and the links an admin made, which
   the page says. Admins can
   disable a member (kills sessions and revokes their tokens).
+- **The passkey again:** a signed-in person confirms with their passkey, with user
+  verification, before what would outlive the session: adding or removing a passkey, creating
+  an agent token or widening one's grants or areas, creating an invite or a re-enroll link, and
+  raising a member to admin. The confirmation is good for that one action in that session, once,
+  for 120 seconds. Taking access away asks for nothing. The existing pages open the browser's
+  passkey prompt, without a new page; adding a passkey takes two (the one already held, then
+  the new one), with one button to go on in a browser that wants a click for each. Without
+  JavaScript these actions are refused and say so. Agents never pass it. Enrollment, recovery
+  and redeeming an invite have no session and are unchanged.
 - **Recovery:** an admin can issue a "re-enroll" link for a member who lost all
   passkeys (same properties as an invite). If the only admin loses all
   passkeys, a CLI command on the host mints an admin re-enroll link (host

@@ -160,13 +160,29 @@
   what the provider did stands, and a removal not saved after the provider disconnected is logged
   with the connection's id. A long rule run stops at its next batch and keeps what is done; a
   sync already queued is the server's own work and goes on. What a request only reads isn't
-  checked again. A token's narrowed grants or areas apply from its next request. *Open:* a stolen
-  session can add a passkey of its own and then remove the owner's, which also signs the owner
-  out, since neither asks for a fresh passkey check (cof-gj9). Agent tokens aren't revoked, nor
+  checked again. A token's narrowed grants or areas apply from its next request. Agent tokens aren't revoked, nor
   are the pending invites and re-enroll links an admin made, and re-enrolling leaves the member's
   earlier passkeys: the pages say so and where to revoke them, since a lost device that still
   holds a passkey can sign in again until that passkey is removed, and one that had a session
   could have made any of them.
+- **What outlives a session needs the passkey again** (spec §6.3), so a stolen signed-in
+  browser can't take its member over: adding or removing a passkey, creating an agent token or
+  widening its grants or areas, creating an invite or a re-enroll link, and raising a member to
+  admin. The assertion requires user verification, is made with a passkey the member already has,
+  and is bound to the member, the session and the whole action (a token's name, scope, expiry,
+  grants and areas; the passkey removed; the new passkey's registration and label). It is single
+  use, lives 120 seconds, and is verified inside the write transaction before the first write.
+  The service enforces it, not the page, and an agent has no session to make one with: an admin
+  agent can still lower a role, never raise one. A member has at most 4 checks pending, apart
+  from their sign-ins; checks and sign-ins have separate budgets, so anonymous sign-ins can't
+  crowd a check out. A failed check is refused and logged like a failed sign-in, not audited.
+  *What remains:* someone who holds the session *and* can pass the passkey prompt (an unlocked
+  device whose screen lock they know, or a passkey synced to them) can do all of the above. A
+  stolen session alone can still take access away: disable or demote a member, revoke tokens
+  and invites, narrow a token. It can also do everything else a session does, such as read and
+  change the household's data, until it ends. Script running on coffer's own page could answer
+  the prompt the person sees with a challenge for another action, since the browser's prompt
+  doesn't say what it approves; the content security policy is what stands against that.
 - Authorization is centralized (`policy::authorize`) and applied by every
   handler. An agent token is capped by its scope and by its member's role,
   and the member is re-read on every request, so disabling a member or

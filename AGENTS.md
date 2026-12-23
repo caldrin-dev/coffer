@@ -64,7 +64,10 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   which the domain's one rule for the saving (`future/saving.rs`) reads.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
-  ceremonies, identity, sessions, agent tokens); `http` (router, request
+  ceremonies, identity (`identity/passkey_use.rs`: a member's passkeys and signing in),
+  sessions, agent tokens, and in `checks.rs` the passkey asked for again before what outlives
+  a session, with `credentials.rs`, how a stored passkey is read and marked used; the pages
+  carry that check through `pages/account/passkey_check.rs`); `http` (router, request
   extractors, problem bodies, idempotency keys, `api/` JSON v1 and, in `api/mcp/`, its tools over
   MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
   then by what they change `write.rs`, `categories.rs` and `plan.rs`, with what creates share in
