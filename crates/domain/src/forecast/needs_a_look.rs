@@ -66,8 +66,8 @@ pub struct NeedsALook {
 ///
 /// An overspend is what its bucket is over by and no cover took, so each is in exactly one of
 /// `needs_a_source`, `covered_from_free_money` and `auto_covered`. Of a budget that repeats less
-/// often than monthly it is only what this month added, not what it was already over by. A `name` is its planned item's,
-/// as its bucket gives it.
+/// often than monthly it is only what this month added, not what it was already over by. A `name` is
+/// its planned item's, as its bucket gives it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -194,7 +194,7 @@ pub fn needs_a_look(input: &NeedsALookInput<'_>) -> Result<NeedsALook, ForecastE
     let overspends = overspends(input, &reduction, &held)?;
     let mut entries = overspends.need_a_source;
     entries.extend(overspends.covered);
-    entries.extend(covers_not_needed(buckets)?);
+    entries.extend(covers_not_needed(forecast, buckets)?);
     for bucket in &buckets.buckets {
         entries.extend(ahead_of_pace(bucket, today)?);
     }
@@ -439,17 +439,21 @@ fn held_for_budgets(
     Ok(held)
 }
 
-fn covers_not_needed(buckets: &Buckets) -> Result<Vec<LookEntry>, ForecastError> {
+fn covers_not_needed(
+    forecast: &ForecastInput,
+    buckets: &Buckets,
+) -> Result<Vec<LookEntry>, ForecastError> {
     let mut entries = Vec::new();
     for caution in &buckets.cautions {
         if let Caution::CoverNotNeeded { cover, to, unused } = *caution {
-            // Only a bucket is covered.
-            let mut covered = buckets.buckets.iter().filter(|bucket| bucket.item == to);
-            let bucket = covered.next().ok_or(ForecastError::IncompleteInput)?;
+            // From the item, which a cover always has: its bucket may not be in this month.
+            let source = LineSource::PlannedItem { id: to };
+            let mut covered = forecast.items.iter().filter(|item| item.source == source);
+            let item = covered.next().ok_or(ForecastError::IncompleteInput)?;
             entries.push(LookEntry::CoverNotNeeded {
                 cover,
                 to,
-                name: bucket.name.clone(),
+                name: item.name.clone(),
                 unused,
             });
         }

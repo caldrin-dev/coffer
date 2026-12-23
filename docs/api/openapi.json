@@ -14417,7 +14417,7 @@
             }
           }
         ],
-        "description": "One thing to look at.\n\nAn overspend is what its bucket is over by and no cover took, so each is in exactly one of\n`needs_a_source`, `covered_from_free_money` and `auto_covered`. Of a budget that repeats less\noften than monthly it is only what this month added, not what it was already over by. A `name` is its planned item's,\nas its bucket gives it."
+        "description": "One thing to look at.\n\nAn overspend is what its bucket is over by and no cover took, so each is in exactly one of\n`needs_a_source`, `covered_from_free_money` and `auto_covered`. Of a budget that repeats less\noften than monthly it is only what this month added, not what it was already over by. A `name` is\nits planned item's, as its bucket gives it."
       },
       "LowPoint": {
         "type": "object",
