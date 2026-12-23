@@ -97,6 +97,12 @@ fn sample(ids: &Ids) -> Vec<(&'static str, Value, String)> {
             json!({"item_id": quiet_plan}),
             format!("/api/v1/plan-items/{quiet_plan}"),
         ),
+    ]
+}
+
+/// The same for the tools that name no account and nothing in one.
+fn sample_of_the_household() -> Vec<(&'static str, Value, String)> {
+    vec![
         ("get_forecast", json!({}), "/api/v1/forecast".to_owned()),
         ("get_buckets", json!({}), "/api/v1/buckets".to_owned()),
         (
@@ -167,7 +173,8 @@ async fn a_hidden_account_answers_in_a_tool_as_it_does_in_the_api() {
         plan,
         quiet_plan,
     };
-    compare(&world, &token, sample(&ids)).await;
+    let requests = [sample(&ids), sample_of_the_household()].concat();
+    compare(&world, &token, requests).await;
 
     for (name, arguments) in [
         ("list_accounts", json!({})),
