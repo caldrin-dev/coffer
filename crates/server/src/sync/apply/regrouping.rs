@@ -302,6 +302,12 @@ impl Apply<'_> {
         transaction: TransactionId,
         others: impl Iterator<Item = TransactionId>,
     ) -> Result<(), SyncError> {
+        let mut others = others.peekable();
+        // Before any read: a binding asks this of every transaction it moves, and most have
+        // no other.
+        if others.peek().is_none() {
+            return Ok(());
+        }
         let current = self.tx.get_transaction(transaction).await?;
         let listing = self.tx.listed_as_candidate(transaction).await?;
         let room = MOST_CANDIDATES.saturating_sub(current.duplicate_candidates.len());
