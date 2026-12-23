@@ -14,7 +14,8 @@ pub(super) struct Purchase<'a> {
     /// Days since 1970.
     pub(super) day: i64,
     pub(super) amount: i64,
-    /// Its description keys, none of them empty.
+    /// Its description keys, none of them empty and each once: listed twice under one key,
+    /// it would count as two of the few that a search takes.
     keys: Vec<&'a str>,
 }
 
@@ -38,11 +39,16 @@ impl<'a> Purchase<'a> {
     }
 
     fn new(posted_on: Date, amount: i64, keys: &[&'a str]) -> Self {
-        let keys = keys.iter().copied().filter(|key| !key.is_empty());
+        let mut distinct: Vec<&'a str> = Vec::with_capacity(keys.len());
+        for &key in keys {
+            if !key.is_empty() && !distinct.contains(&key) {
+                distinct.push(key);
+            }
+        }
         Self {
             day: day_number(posted_on),
             amount,
-            keys: keys.collect(),
+            keys: distinct,
         }
     }
 
@@ -172,4 +178,100 @@ fn side<'b>(
         let apart = (i128::from(*other) - i128::from(amount)).unsigned_abs();
         places.iter().map(move |&place| (apart, place))
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::bool::weighted;
+    use proptest::collection::vec;
+    use proptest::prelude::{Just, Strategy, prop_oneof};
+    use proptest::sample::select;
+
+    use super::*;
+
+    /// A purchase, whether it is found by its key too, and whether it is accepted.
+    #[derive(Debug, Clone)]
+    struct Drawn {
+        day: i8,
+        amount: i64,
+        keys: [&'static str; 2],
+        by_key: bool,
+        accepted: bool,
+    }
+
+    impl Drawn {
+        fn purchase(&self) -> Purchase<'static> {
+            Purchase::new(date(2026, 10, self.day), self.amount, &self.keys)
+        }
+
+        fn shares_key(&self, other: &Self) -> bool {
+            let mut keys = self.keys.iter().filter(|key| !key.is_empty());
+            keys.any(|key| other.keys.contains(key))
+        }
+    }
+
+    /// Few days, amounts and keys, so that many lie near one another and many carry one
+    /// key twice, as a hold does that shows its own provider's words.
+    fn drawn() -> impl Strategy<Value = Drawn> {
+        let key = || select(vec!["", "HARBOR TABLE", "METRO FARE"]);
+        let keys = prop_oneof![key().prop_map(|key| [key, key]), [key(), key()]];
+        let amounts = vec![-1_000, -1_050, -1_100, -1_200, -1_250, 0, 1_000];
+        let purchase = (1_i8..=6, select(amounts), keys);
+        (purchase, weighted(0.8), weighted(0.8)).prop_map(
+            |((day, amount, keys), by_key, accepted)| Drawn {
+                day,
+                amount,
+                keys,
+                by_key,
+                accepted,
+            },
+        )
+    }
+
+    /// What [`Nearby::nearest`] says it finds, by going through them all.
+    fn scan(
+        all: &[Drawn],
+        order: &[usize],
+        wanted: &Drawn,
+        pending: Pending,
+        most: usize,
+    ) -> Vec<(Apart, usize)> {
+        let near = order.iter().enumerate().filter_map(|(rank, &place)| {
+            let one = &all[place];
+            let days = i64::from((one.day - wanted.day).abs());
+            let fits = match pending {
+                Pending::Itself => within_successor_tolerance(wanted.amount, one.amount),
+                Pending::Others => within_successor_tolerance(one.amount, wanted.amount),
+            };
+            let alike = one.amount == wanted.amount || one.by_key && fits && wanted.shares_key(one);
+            let apart = (days, u128::from(one.amount.abs_diff(wanted.amount)));
+            (one.accepted && days <= DATE_TOLERANCE_DAYS && alike).then_some((apart, rank, place))
+        });
+        let mut near: Vec<_> = near.collect();
+        near.sort_unstable();
+        let nearest = near.into_iter().take(most);
+        nearest.map(|(apart, _, place)| (apart, place)).collect()
+    }
+
+    proptest::proptest! {
+        /// The index finds what a scan finds, each once, up to the most asked for.
+        #[test]
+        fn the_index_finds_what_a_scan_finds(
+            (all, order) in vec(drawn(), 0..40).prop_flat_map(|all| {
+                let order: Vec<usize> = (0..all.len()).collect();
+                (Just(all), Just(order).prop_shuffle())
+            }),
+            wanted in drawn(),
+            most in 1_usize..6,
+        ) {
+            let purchases: Vec<Purchase<'_>> = all.iter().map(Drawn::purchase).collect();
+            let index = Nearby::new(&purchases, order.iter().copied(), |place| all[place].by_key);
+            for pending in [Pending::Itself, Pending::Others] {
+                let found = index.nearest(&wanted.purchase(), pending, most, |place| {
+                    all[place].accepted
+                });
+                proptest::prop_assert_eq!(found, scan(&all, &order, &wanted, pending, most));
+            }
+        }
+    }
 }
