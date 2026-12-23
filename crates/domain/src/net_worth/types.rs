@@ -70,6 +70,9 @@ pub struct NetWorthInput {
     /// The first day each account has a value, whatever the range. From then on an
     /// included account with no row on a point's day is a hole, reported as one.
     pub first_on: Vec<(AccountId, Date)>,
+    /// The accounts that have any balance at all, whatever its day. An included open account
+    /// not among them is named as missing one.
+    pub with_balance: Vec<AccountId>,
     /// Why rates may be missing, for the currencies of `accounts` and `display`.
     pub coverage: Vec<CurrencyState>,
 }
@@ -389,8 +392,8 @@ pub enum NetWorthCaution {
         first_on: Date,
         last_on: Date,
     },
-    /// An open account that counts has never had a balance up to `through`, so nothing here
-    /// says what it holds or owes, and every sum is without it. Its `first_on` is `null`.
+    /// An open account that counts has never had a balance, so nothing here says what it holds
+    /// or owes, and every sum is without it. Its `first_on` is `null`.
     BalanceMissing { account: AccountId },
     /// From `from` up to `to` the range's periods hold nothing counted, so the
     /// last point is older than the range's end and is not the value now: every

@@ -36,6 +36,33 @@ async fn a_counted_debt_without_a_balance_keeps_net_worth_from_being_firm() {
     );
 }
 
+/// Added after the daily table's last day: it has a balance, which the table doesn't reach
+/// yet. That the days aren't filled says so; "never had a balance" would be untrue, over any
+/// range.
+#[tokio::test]
+async fn a_balance_the_table_has_not_reached_is_not_a_missing_one() {
+    let world = world().await;
+    world.display("USD").await;
+    let checking = world.holding("Checking", "USD").await;
+    world.balance(checking, TODAY, 2_000_000).await;
+    world.at("2026-11-03");
+    let savings = world.holding("Savings", "USD").await;
+    world.balance(savings, "2026-11-03", 500_000).await;
+
+    let report = world
+        .report("from=2026-11-02&to=2026-11-03&interval=day")
+        .await;
+    assert!(
+        report["cautions"] == json!([{"kind": "to_date_not_yet_filled", "through": TODAY}]),
+        "only that today isn't filled"
+    );
+
+    let past = world
+        .report(&format!("from={TODAY}&to={TODAY}&interval=day"))
+        .await;
+    assert_eq!(past["status"], "firm", "a balance dated after the range");
+}
+
 /// A token that can't see the account gets the same bytes with it and without it.
 #[tokio::test]
 async fn a_hidden_account_without_a_balance_changes_nothing() {

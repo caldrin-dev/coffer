@@ -36,6 +36,9 @@ pub struct NetWorthData {
     /// the last day filled. It comes from the snapshots, the source of truth, so
     /// a row missing from the table shows as a hole even on that first day.
     pub first_on: Vec<(AccountId, Date)>,
+    /// The accounts in scope that have any balance at all, whatever its day: `first_on` leaves
+    /// out one whose first is past the last day filled, which is not one that never had one.
+    pub with_balance: Vec<AccountId>,
     /// What is known of fetching the rates of the accounts' currencies and the
     /// display currency, by currency. It names no other currency, but what it says
     /// of these can depend on an account outside the scope: see
@@ -110,13 +113,21 @@ async fn fetch_rows(
     Ok(rows)
 }
 
-async fn fetch_first_on(
+/// Of the accounts asked about, when each first has a value and which have a balance at all.
+#[derive(Default)]
+struct Firsts {
+    first_on: Vec<(AccountId, Date)>,
+    with_balance: Vec<AccountId>,
+}
+
+async fn fetch_firsts(
     conn: &mut SqliteConnection,
     accounts: &[AccountId],
     through: Date,
-) -> Result<Vec<(AccountId, Date)>, StoreError> {
+) -> Result<Firsts, StoreError> {
+    let mut firsts = Firsts::default();
     if accounts.is_empty() {
-        return Ok(Vec::new());
+        return Ok(firsts);
     }
     let mut query = QueryBuilder::<Sqlite>::new(
         "SELECT account_id, MIN(on_date) AS first_on FROM balance_snapshots WHERE account_id IN",
@@ -128,14 +139,15 @@ async fn fetch_first_on(
         .fetch_all(conn)
         .await
         .map_err(StoreError::from_sqlx)?;
-    let mut first_on = Vec::new();
     for row in &rows {
+        let account = parsed(row, "account_id")?;
+        firsts.with_balance.push(account);
         let first = parsed::<Date>(row, "first_on")?.max(MIN_VALUE_DATE);
         if first <= through {
-            first_on.push((parsed(row, "account_id")?, first));
+            firsts.first_on.push((account, first));
         }
     }
-    Ok(first_on)
+    Ok(firsts)
 }
 
 /// The currencies of `accounts` and the display currency, in code order.
@@ -181,7 +193,7 @@ pub(crate) async fn fetch_net_worth(
     let display = fetch_display_currency(&mut *conn).await?;
     let stale_after_days = fetch_forecast_settings(&mut *conn).await?.stale_after_days;
     let accounts = accounts_in_scope(&mut *conn, scope, true).await?;
-    let (rows, first_on) = match state.current_through() {
+    let (rows, firsts) = match state.current_through() {
         Some(through) => {
             let included: Vec<AccountId> = accounts
                 .iter()
@@ -201,10 +213,10 @@ pub(crate) async fn fetch_net_worth(
             };
             (
                 fetch_rows(&mut *conn, &included, &dates, display).await?,
-                fetch_first_on(&mut *conn, &every, through).await?,
+                fetch_firsts(&mut *conn, &every, through).await?,
             )
         }
-        None => (Vec::new(), Vec::new()),
+        None => (Vec::new(), Firsts::default()),
     };
     let codes = codes_of(&accounts, display);
     let coverage = fetch_coverage(&mut *conn, &codes).await?;
@@ -215,7 +227,8 @@ pub(crate) async fn fetch_net_worth(
         stale_after_days,
         accounts,
         rows,
-        first_on,
+        first_on: firsts.first_on,
+        with_balance: firsts.with_balance,
         coverage,
         manual_rates_held,
     })
@@ -233,7 +246,7 @@ impl Store {
 
     /// Everything a report over `[from, to]` for `scope` reads, seen at one moment.
     /// Rows stop at the last day filled, and while a rebuild is needed there are
-    /// none. `accounts`, `rows` and `first_on` hold only what `scope` covers, and
+    /// none. `accounts`, `rows`, `first_on` and `with_balance` hold only what `scope` covers, and
     /// `state` and the settings are the household's.
     ///
     /// `coverage` and `manual_rates_held` are limited to the currencies of `accounts` and the display currency,

@@ -251,6 +251,7 @@ impl Ledger {
             display: data.display,
             stale_after_days: data.stale_after_days,
             first_on: data.first_on,
+            with_balance: data.with_balance,
             rows: data.rows,
             accounts: data
                 .accounts

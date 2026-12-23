@@ -491,14 +491,10 @@ fn balance_missing_cautions(
     input: &NetWorthInput,
     members: &[&ReportAccount],
 ) -> Vec<NetWorthCaution> {
-    let has_had_one = |account: AccountId| {
-        input.first_on.iter().any(|(id, _)| *id == account)
-            || input.rows.iter().any(|row| row.account == account)
-    };
     members
         .iter()
         .filter(|holder| is_included(holder) && holder.closed_on.is_none())
-        .filter(|holder| !has_had_one(holder.id))
+        .filter(|holder| !input.with_balance.contains(&holder.id))
         .map(|holder| NetWorthCaution::BalanceMissing { account: holder.id })
         .collect()
 }
