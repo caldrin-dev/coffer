@@ -201,7 +201,8 @@
     needs, whether or not any is set, and a restricted `admin` token that may set one
     can't confirm a guess by the answer. Removing one needs that access too, decided
     before anything is read, since a 404 for a missing one would say whether it was
-    set. The other settings (whether income counts, the default
+    set. A currency's thresholds take that access to read and to set, refused with a 403:
+    the list names the currencies in use, and an answer what was set before. The other settings (whether income counts, the default
     horizon, when a balance is stale) read the same for every token: they say how
     a forecast is worked out, not what the household holds or plans.
   - A forecast, a what-if and a plan-versus-actual report sum every account's
@@ -293,7 +294,7 @@
     and skipped marks and balances entered by hand can be removed, below). `review_transactions` takes only
     `review`, `assignee` and `splits`, not a payee or notes, which an injected instruction could
     use to plant text for the next reader.
-    `set_emergency_fund` needs `admin` and `everything`. The four category tools create, rename,
+    `set_emergency_fund` and `set_currency_thresholds` need `admin` and `everything`. The four category tools create, rename,
     move and archive categories and groups, which every account shares, and need the
     `categories` area; archiving keeps existing splits and can be undone. `update_category`
     takes no `kind`: moving a category to `transfer` takes its money out of spending, past
@@ -450,7 +451,8 @@
   grants, each change audited with the token. They can categorize, assign and mark reviewed
   (`review`); create, rename, move and archive categories and groups (`categories`); create and
   change planned items and mark their months paid or skipped (`plan`); record a day's balance
-  (`balances`); ask for a sync (`sync`); and set an emergency fund (`admin` and `everything`).
+  (`balances`); ask for a sync (`sync`); and set an emergency fund or how large an
+  overspend free money absorbs without asking (`admin` and `everything`).
   Such a token could still mark everything reviewed, rename or archive every category, change or
   stop every planned item, mark unpaid bills paid, record wrong balances, or reach another tool
   the client holds, such as email, with what it read. That is for the client's permissions and

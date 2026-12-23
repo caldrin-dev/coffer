@@ -139,7 +139,8 @@ token's access.
   hinted at one answers likewise, and a split linked to such a goal reads `goal: null`.
 - `GET /api/v1/household/settings`, and the answer of a settings patch or of setting an
   emergency fund, say `emergency_funds: null` below `all` at `transactions`, whether or
-  not any is set. Removing an emergency fund needs that access too. The other settings
+  not any is set. Removing an emergency fund needs that access too, and so does reading or
+  setting a currency's thresholds, refused with a 403 without it. The other settings
   read the same for every token. A patch naming `display_currency` also needs `all` at
   `balances`, whatever it names, even with `admin`: a 403 whose detail is "this
   action needs balances access to every account". A patch of other settings doesn't.
@@ -662,6 +663,14 @@ short:
   `PUT` and `DELETE /api/v1/household/emergency-funds/{currency}` set and remove one
   currency's emergency fund, a fixed amount or some months of its recurring `must_pay`
   and `essentials` outflows (`admin`); the MCP tool `set_emergency_fund` sets one.
+- `GET /api/v1/household/thresholds` (MCP `list_thresholds`) lists each currency's
+  `auto_cover`: the most an overspend may be for free money to absorb it without asking,
+  with `is_default` while nobody set it. The default is 100 of the currency's major units,
+  such as 100.00 USD. `PUT /api/v1/household/thresholds/{currency}` (`admin`; MCP
+  `set_currency_thresholds`) with `{"auto_cover": 5000}` sets it in minor units, 0 to 10^15,
+  where 0 always asks; `{"auto_cover": null}` puts the default back, and a field left out
+  stays. Set only an amount the member asked for: a higher one means they are asked less.
+  A change is audited as `household.thresholds.set`.
 - `PATCH /api/v1/plan-items/{id}` changes the `category`, `amount`, `direction`, `spending`
   and `tier` from `effective_from`: `this_month` (the default), `next_month` (recurring items
   only) or a `YYYY-MM` month that is this month or next. The past never changes. The item
@@ -955,6 +964,7 @@ blockers applies word for word.
 |---|---|---|
 | `whoami` | `GET /api/v1/me` | `read` |
 | `get_household_settings` | `GET /api/v1/household/settings` | `read` |
+| `list_thresholds` | `GET /api/v1/household/thresholds` | `read`, and `all` at `transactions` |
 | `list_members` | `GET /api/v1/members` | `read` |
 | `list_accounts`, `get_account` | `GET /api/v1/accounts`, `GET /api/v1/accounts/{account_id}` | `read` |
 | `list_account_balances` | `GET /api/v1/accounts/{account_id}/balances` | `read` |
@@ -976,6 +986,7 @@ blockers applies word for word.
 | `get_fx_coverage`, `list_fx_rates` | `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` | `read`, and `all` at `balances` |
 | `review_transactions` | `POST /api/v1/transactions/batch`, limited to `review`, `assignee` and `splits` | `write` on each account, and the `review` area |
 | `set_emergency_fund` | `PUT /api/v1/household/emergency-funds/{currency}` | `admin`, and the `everything` area |
+| `set_currency_thresholds` | `PUT /api/v1/household/thresholds/{currency}` | `admin`, `all` at `transactions` for a token with grants, and the `everything` area |
 | `create_category`, `update_category` | `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` without `kind` | `write`, `all` at `write` for a token with grants, and the `categories` area |
 | `create_category_group`, `update_category_group` | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
 | `create_plan_item`, `update_plan_item` | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}` | `write`, `all` at `write` for a token with grants, and the `plan` area |

@@ -193,7 +193,8 @@ When a bucket's spent exceeds its planned amount this month:
    shortfall is next), Home asks: "Restaurants went $640 over. Free money covers $180; take the
    rest from: Hobbies, Clothes, Japan trip, Emergency fund". Nothing is moved until the owner
    picks; meanwhile the number honestly shows the emergency fund dipping.
-5. **Auto-cover threshold** (household setting, default $100, my call): an overspend at or below
+5. **Auto-cover threshold** (household setting per currency, default 100 major units such as
+   $100, my call): an overspend at or below
    it is covered from free money silently and listed on Home after the fact; above it, Home lists
    it as needing a look even when free money absorbs it.
 6. From the cover sheet the owner can instead **change the plan** ("Raise Restaurants to $350 a

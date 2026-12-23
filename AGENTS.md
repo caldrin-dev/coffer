@@ -22,7 +22,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   audit entry types, money, transactions, matching, sync run
   triggers and statuses, clock; `accounts`, with whose money an account is
   (`belonging.rs`) and the guess at a kind from a provider's name (`suggest.rs`); `plan` (planned items, schedules, goals,
-  forecast settings, the emergency fund target per currency), `forecast` and `plan_report`, the pure calculations
+  forecast settings, the emergency fund target per currency, and in `plan/thresholds.rs` the amount
+  per currency under which free money absorbs an overspend without asking), `forecast` and `plan_report`, the pure calculations
   behind the cash forecast and plan versus actual (`forecast.rs` computes it; its
   `book.rs`, `lines.rs` and `cautions.rs` hold the running amounts, the line each
   account, item and goal gets, and what makes the answer provisional; `free_money.rs`
@@ -50,7 +51,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   type, so a different database backend changes only this crate. It holds
   transactions, counted without reading them in `transactions/count.rs` with the
   listing's own filter, planned items and their settlements, the household settings (with the
-  display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), covers (`covers.rs`),
+  display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
+  (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   exchange rates and their coverage, the daily net worth
   table (`net_worth.rs`, **the only file that writes `account_daily_values`**:
   a snapshot, a rate, the display currency or a time zone that puts today before its
@@ -102,7 +104,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   this month taken from another bucket, a goal or the emergency fund, checked against the month's
   buckets under the write lock, and taken back), the
   household forecast `settings`, `emergency_funds` (one currency's target set or removed by an
-  admin, audited, and read only with the forecast's access), the `forecast` and its what-if,
+  admin, audited, and read only with the forecast's access), `thresholds` (each currency's, listed
+  for those in use and changed by an admin, both with the forecast's access), the `forecast` and
+  its what-if,
   the `spending` report (the forecast's access),
   `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
   input and access, `buckets` (a month's, from that input and access and, for budgets that repeat
