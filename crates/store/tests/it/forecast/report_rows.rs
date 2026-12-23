@@ -112,7 +112,7 @@ async fn a_reports_transactions_add_up_to_its_actuals() {
     let from = date(2026, 10, 1);
     let data = world
         .store
-        .plan_report_data(from, date(2026, 12, 1), from)
+        .plan_report_data(from, date(2026, 12, 1), (from, date(2026, 11, 30)))
         .await
         .unwrap();
 

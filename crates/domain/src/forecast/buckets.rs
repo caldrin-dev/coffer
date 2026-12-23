@@ -66,9 +66,9 @@ enum Used<'a> {
 ///
 /// # Errors
 /// [`ForecastError::IncompleteInput`] when `input.forecast` is not at the household's today, or a
-/// past month's last day, in `input.month`, or when a budget of
-/// [`long_budgets`] has no [`PeriodSpent`]; [`ForecastError::OutOfRange`] when a total doesn't fit
-/// in `i64`.
+/// past month's last day, in `input.month`, or when `input.months` misses a past `input.month` or
+/// a month since a period of [`long_budgets`] starts; [`ForecastError::OutOfRange`] when a total
+/// doesn't fit in `i64`.
 pub fn compute_buckets(input: &BucketsInput) -> Result<Buckets, ForecastError> {
     let BucketsInput {
         forecast, month, ..

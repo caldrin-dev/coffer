@@ -1,7 +1,6 @@
 //! A month's buckets, worked by hand from the dates and amounts here.
 
 use std::collections::BTreeMap;
-use std::iter;
 
 use jiff::civil::{Date, date};
 
@@ -12,8 +11,8 @@ use super::{
 use crate::forecast::{
     AccountInput, Blocker, Bucket, BucketKind, BucketPeriod, BucketTotals, Buckets, BucketsInput,
     CategorySpent, Caution, EmergencyFundBucket, ForecastError, ForecastInput, ForecastStatus,
-    ItemInput, Pace, SpentTransaction, compute_buckets, compute_free_money, long_budgets,
-    long_budgets_spent,
+    ItemInput, MonthsInput, MonthsRecord, Pace, RefundsUndo, SpentTransaction, compute_buckets,
+    compute_free_money, long_budgets, record_months,
 };
 use crate::ids::CategoryId;
 use crate::money::Currency;
@@ -50,27 +49,34 @@ fn spent_in(rows: &[SpentTransaction], from: Date, through: Date) -> Vec<Categor
         .collect()
 }
 
-/// Each month from the first day a long budget's period starts through `forecast`'s.
-fn period_months(forecast: &ForecastInput, rows: &[SpentTransaction]) -> Vec<ForecastInput> {
-    let as_of = forecast.as_of;
-    let first = long_budgets(&forecast.items, month(as_of))
-        .unwrap()
-        .iter()
-        .map(|long| month(long.period.from))
-        .min();
-    iter::successors(first, |one| Some(one.next()))
-        .take_while(|one| *one <= month(as_of))
-        .map(|one| {
-            let day = one.first_day().last_of_month().min(as_of);
-            ForecastInput::to_match_bills(
-                day,
-                forecast.items.clone(),
-                spent_in(rows, one.first_day(), day),
-                rows.to_vec(),
-                forecast.earliest_transaction,
-            )
-        })
-        .collect()
+/// `rows` posted by `day`.
+fn posted_by(rows: &[SpentTransaction], day: Date) -> Vec<SpentTransaction> {
+    let posted = rows.iter().filter(|row| row.posted_on <= day);
+    posted.copied().collect()
+}
+
+/// The record of the months `from` to `through`, of the plan and household in `forecast`.
+fn recorded(
+    from: CalendarMonth,
+    through: CalendarMonth,
+    forecast: &ForecastInput,
+    rows: &[SpentTransaction],
+) -> MonthsRecord {
+    record_months(MonthsInput {
+        today: TODAY,
+        from,
+        through,
+        items: forecast.items.clone(),
+        spent_transactions: rows.to_vec(),
+        refunds: RefundsUndo::ItsMonth,
+        this_month: Some(ForecastInput {
+            as_of: TODAY,
+            category_spent: spent_in(rows, TODAY.first_of_month(), TODAY),
+            spent_transactions: posted_by(rows, TODAY),
+            ..forecast.clone()
+        }),
+    })
+    .unwrap()
 }
 
 /// What `items` and `rows` give the buckets of `as_of`'s month, gathered as the ledger does.
@@ -79,18 +85,20 @@ fn gathered(as_of: Date, items: Vec<ItemInput>, rows: &[SpentTransaction]) -> Bu
         today: TODAY,
         as_of,
         category_spent: spent_in(rows, as_of.first_of_month(), as_of),
-        spent_transactions: rows.to_vec(),
+        spent_transactions: posted_by(rows, as_of),
         items,
         ..household()
     };
+    let asked = month(as_of);
+    let first = long_budgets(&forecast.items, asked)
+        .unwrap()
+        .iter()
+        .map(|long| month(long.period.from))
+        .chain((asked < month(TODAY)).then_some(asked))
+        .min();
     BucketsInput {
-        month: month(as_of),
-        long_period_spent: long_budgets_spent(
-            &forecast.items,
-            month(as_of),
-            period_months(&forecast, rows),
-        )
-        .unwrap(),
+        month: asked,
+        months: first.map(|first| recorded(first, asked, &forecast, rows)),
         free_money: (as_of == TODAY).then(|| compute_free_money(&forecast).unwrap()),
         forecast,
     }
@@ -733,8 +741,11 @@ fn an_input_for_another_day_or_without_a_periods_spending_is_refused() {
         vec![quarterly(date(2026, 9, 1), CategoryId::new())],
         &[],
     );
-    no_spending.long_period_spent.clear();
+    no_spending.months = None;
     assert_eq!(compute_buckets(&no_spending), refused);
+    let mut no_record = gathered(LAST_OF_OCTOBER, Vec::new(), &[]);
+    no_record.months = None;
+    assert_eq!(compute_buckets(&no_record), refused);
 }
 
 #[test]

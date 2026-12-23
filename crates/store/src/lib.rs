@@ -56,7 +56,7 @@ pub use connections::{
 };
 pub use error::StoreError;
 pub use forecast::{
-    BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, LooseEndsRow, MonthsSpending,
+    BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, LooseEndsRow, MonthsToRead,
     NewerSpendingRow, SpentTransactionRow,
 };
 pub use household::HouseholdSettingsRecord;

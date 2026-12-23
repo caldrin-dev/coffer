@@ -1,75 +1,98 @@
-//! What a month's buckets read besides the forecast's: the months before, for the budgets that
-//! repeat less often than monthly, at the same moment as everything else.
+//! What a month's buckets read besides the forecast of its day: every transaction the record of
+//! closed months needs and today's forecast, at the same moment as everything else.
 
-use coffer_domain::plan::CalendarMonth;
-use coffer_store::BucketsData;
+use coffer_store::{BucketsData, MonthsToRead};
 use jiff::civil::{Date, date};
 
 use super::super::plan::{World, world};
 use super::AS_OF;
 
-fn month(first_day: Date) -> CalendarMonth {
-    CalendarMonth::of(first_day).unwrap()
-}
+const LAST_OF_OCTOBER: Date = date(2026, 10, 31);
 
 impl World {
-    async fn since(&self, first: Option<Date>) -> BucketsData {
+    /// The buckets' data at `as_of`, on `AS_OF`, with these other months.
+    async fn read(&self, as_of: Date, months: Option<MonthsToRead>) -> BucketsData {
         self.store
-            .buckets_data(AS_OF, AS_OF, |_| first.map(month))
+            .buckets_data(as_of, AS_OF, |_| months)
             .await
             .unwrap()
     }
 }
 
-/// By month, net of refunds, from the first month asked through `as_of`, and all of it as far as
-/// `as_of`'s balance shows: no balance is needed in the month itself.
+/// From the first day asked to the last, as far as today's balance shows, though October's last
+/// balance is of the 28th: its forecast stops there, and the record doesn't.
 #[tokio::test]
-async fn the_months_before_are_read_one_by_one() {
+async fn the_days_asked_are_read_as_todays_balance_shows_them() {
     let world = world().await;
+    world.balance(world.account, date(2026, 10, 28), 0).await;
     world.balance(world.account, date(2026, 11, 13), 0).await;
-    world.spend(world.account, date(2026, 8, 31), -1).await;
-    world.spend(world.account, date(2026, 9, 1), -10).await;
-    world.spend(world.account, date(2026, 9, 30), -200).await;
-    world.spend(world.account, date(2026, 10, 2), 3_000).await;
-    world
-        .spend(world.account, date(2026, 11, 13), -40_000)
-        .await;
-    world
-        .spend(world.account, date(2026, 11, 14), -500_000)
+    for (on, minor_units) in [
+        (date(2026, 8, 23), -1),
+        (date(2026, 8, 24), -20),
+        (date(2026, 10, 2), 300),
+        (date(2026, 10, 30), -4_000),
+        (date(2026, 11, 13), -50_000),
+        (date(2026, 11, 14), -600_000),
+    ] {
+        world.spend(world.account, on, minor_units).await;
+    }
+    let read = |last| MonthsToRead {
+        days: (date(2026, 8, 24), last),
+        with_today: false,
+    };
+    let posted = |data: &BucketsData| -> Vec<(Date, i64)> {
+        data.spent_transactions
+            .iter()
+            .map(|row| (row.posted_on, row.spent_minor))
+            .collect()
+    };
+
+    let through_today = world.read(LAST_OF_OCTOBER, Some(read(AS_OF))).await;
+    let through_november_12 = world
+        .read(LAST_OF_OCTOBER, Some(read(date(2026, 11, 12))))
         .await;
 
-    let data = world.since(Some(date(2026, 9, 1))).await;
-
-    let since = data.since.unwrap();
-    let spent: Vec<_> = since
-        .category_spent
-        .iter()
-        .map(|(month, row)| (month.first_day(), row.category, row.spent_minor))
-        .collect();
-    assert_eq!(
-        spent,
-        [
-            (date(2026, 9, 1), world.category, 210),
-            (date(2026, 10, 1), world.category, -3_000),
-            (date(2026, 11, 1), world.category, 40_000),
-        ]
-    );
-    let posted: Vec<Date> = since
+    let shown = [
+        (date(2026, 8, 24), 20),
+        (date(2026, 10, 2), -300),
+        (date(2026, 10, 30), 4_000),
+        (date(2026, 11, 13), 50_000),
+    ];
+    assert_eq!(posted(&through_today), shown);
+    assert_eq!(posted(&through_november_12), shown[..3]);
+    let of_october: Vec<Date> = through_today
+        .forecast
         .spent_transactions
         .iter()
         .map(|row| row.posted_on)
         .collect();
-    assert_eq!(
-        posted,
-        [
-            date(2026, 8, 31),
-            date(2026, 9, 1),
-            date(2026, 9, 30),
-            date(2026, 10, 2),
-            date(2026, 11, 13),
-        ],
-        "from the days a bill of the first month may have been paid on"
-    );
+    assert_eq!(of_october, [date(2026, 10, 2)], "the forecast's own");
+}
+
+/// Today's forecast is read beside a past month's only when it is asked for, and never twice.
+#[tokio::test]
+async fn todays_forecast_is_read_when_asked() {
+    let world = world().await;
+    world.balance(world.account, LAST_OF_OCTOBER, 0).await;
+    world.balance(world.account, AS_OF, 0).await;
+    world.spend(world.account, date(2026, 10, 2), -10).await;
+    world.spend(world.account, date(2026, 11, 2), -200).await;
+    let asked = |with_today| {
+        Some(MonthsToRead {
+            days: (date(2026, 10, 1), AS_OF),
+            with_today,
+        })
+    };
+
+    let october = world.read(LAST_OF_OCTOBER, asked(true)).await;
+    assert_eq!(october.forecast.category_spent[0].spent_minor, 10);
+    let today = october.today.unwrap();
+    assert_eq!(today.category_spent[0].spent_minor, 200);
+
+    let alone = world.read(LAST_OF_OCTOBER, asked(false)).await;
+    assert!(alone.today.is_none(), "not asked for");
+    let november = world.read(AS_OF, asked(true)).await;
+    assert!(november.today.is_none(), "it is the forecast read already");
 }
 
 #[tokio::test]
@@ -78,23 +101,24 @@ async fn no_month_asked_reads_the_forecasts_data_alone() {
     world.balance(world.account, AS_OF, 0).await;
     world.spend(world.account, date(2026, 11, 2), -10).await;
 
-    let data = world.since(None).await;
+    let data = world.read(AS_OF, None).await;
 
-    assert_eq!(data.since, None);
-    let forecast = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
-    assert_eq!(data.forecast, forecast);
+    assert_eq!(data.spent_transactions, []);
+    assert!(data.today.is_none());
+    assert_eq!(data.forecast.category_spent[0].spent_minor, 10);
 }
 
-/// A purchase stored between the two parts of the read is in neither.
+/// A purchase stored between the parts of the read is in none of them.
 #[tokio::test(flavor = "multi_thread")]
-async fn both_parts_see_one_moment() {
+async fn every_part_sees_one_moment() {
     let world = world().await;
+    world.balance(world.account, LAST_OF_OCTOBER, 0).await;
     world.balance(world.account, AS_OF, 0).await;
     world.spend(world.account, date(2026, 11, 2), -10).await;
 
     let data = world
         .store
-        .buckets_data(AS_OF, AS_OF, |_| {
+        .buckets_data(LAST_OF_OCTOBER, AS_OF, |_| {
             tokio::task::block_in_place(|| {
                 tokio::runtime::Handle::current().block_on(world.spend(
                     world.account,
@@ -102,21 +126,25 @@ async fn both_parts_see_one_moment() {
                     -200,
                 ));
             });
-            Some(month(AS_OF))
+            Some(MonthsToRead {
+                days: (date(2026, 11, 1), AS_OF),
+                with_today: true,
+            })
         })
         .await
         .unwrap();
 
-    assert_eq!(data.forecast.category_spent[0].spent_minor, 10);
-    let since = data.since.unwrap();
-    assert_eq!(since.category_spent[0].1.spent_minor, 10);
-    assert_eq!(since.spent_transactions, data.forecast.spent_transactions);
+    let [row] = data.spent_transactions.as_slice() else {
+        panic!("expected the one purchase stored before the read");
+    };
+    assert_eq!(row.spent_minor, 10);
+    assert_eq!(data.today.unwrap().category_spent[0].spent_minor, 10);
     assert_eq!(world.category_spent().await, [210], "it was stored");
 }
 
-/// Read alone or inside a change, what each goal spent is what a forecast that day reads.
+/// Read alone or inside a change, what each goal spent is as far as the day asked for.
 #[tokio::test]
-async fn goal_spending_reads_as_the_forecasts() {
+async fn goal_spending_reads_the_same_alone_and_inside_a_change() {
     let world = world().await;
     let goal = world.goal().await;
     world.balance(world.account, date(2026, 11, 10), 0).await;
@@ -134,6 +162,4 @@ async fn goal_spending_reads_as_the_forecasts() {
 
     assert_eq!(alone, [(goal, 70)]);
     assert_eq!(inside, alone);
-    let forecast = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
-    assert_eq!(forecast.goal_spent, alone);
 }

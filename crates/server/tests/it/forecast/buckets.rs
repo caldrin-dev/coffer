@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 
 use super::{World, all, goal_schedule, monthly, noon, on, outflow, usd, with, world};
 
+mod closed_months;
+
 const BUCKETS: &str = "/api/v1/buckets";
 const REFUSAL: &str = "this action needs transactions access to every account";
 

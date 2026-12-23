@@ -4,13 +4,10 @@ use jiff::civil::{Date, date};
 
 use super::super::{budget, every, monthly, one_off, paid_on, usd};
 use super::{
-    LAST_OF_OCTOBER, TODAY, figures, food_budget, gathered, month, on, period_months, quarterly,
+    LAST_OF_OCTOBER, TODAY, figures, food_budget, gathered, month, on, quarterly, recorded,
     this_month,
 };
-use crate::forecast::{
-    Buckets, ForecastError, ItemInput, PeriodSpent, SpentTransaction, compute_buckets,
-    long_budgets_spent,
-};
+use crate::forecast::{Buckets, ForecastError, ItemInput, SpentTransaction, compute_buckets};
 use crate::ids::CategoryId;
 use crate::plan::{IntervalUnit, MonthSpan, SettlementKind};
 
@@ -234,18 +231,11 @@ fn each_month_fills_the_amount_in_force_then() {
             (410, date(2026, 11, 7)),
         ],
     );
-    let input = gathered(TODAY, vec![first, raised.clone(), clothes.clone()], &rows);
+    let mut input = gathered(TODAY, vec![first, raised.clone(), clothes.clone()], &rows);
+    input.forecast.items = vec![raised, clothes];
     let answer = compute_buckets(&input).unwrap();
     assert_eq!(figures(&answer, "Groceries"), [400, 400, 0, 0]);
     assert_eq!(figures(&answer, "Clothes"), [300, 60, 240, 0]);
-    assert_eq!(
-        long_budgets_spent(
-            &[raised, clothes],
-            month(TODAY),
-            period_months(&input.forecast, &rows)
-        ),
-        Ok(input.long_period_spent)
-    );
 }
 
 /// Alone in its category, a refund counts whichever month it comes in: 100, less 130, and 50.
@@ -264,27 +254,22 @@ fn a_refund_counts_over_the_whole_period() {
     assert_eq!(figures(&answer, "Clothes"), [300, 20, 280, 0]);
 }
 
-/// A month missing at either end or in the middle, twice, or read before its last day: refused.
+/// A record that starts after the period does, or ends before the month asked for: refused.
 #[test]
 fn a_period_with_a_month_missing_is_refused() {
     let shared = CategoryId::new();
     let rows = spent(shared, &[(100, date(2026, 9, 7))]);
-    let input = gathered(TODAY, vec![quarterly(SEP_15, shared)], &rows);
-    let items = &input.forecast.items;
-    let months = period_months(&input.forecast, &rows);
-    let answer = |picked: &[usize]| {
-        let picked: Vec<_> = picked.iter().map(|&at| months[at].clone()).collect();
-        long_budgets_spent(items, month(TODAY), picked)
-    };
-    let refused = Err(ForecastError::IncompleteInput);
-    for picked in [&[][..], &[0, 1], &[1, 2], &[0, 2], &[0, 1, 1, 2]] {
-        assert_eq!(answer(picked), refused, "{picked:?}");
+    let mut input = gathered(TODAY, vec![quarterly(SEP_15, shared)], &rows);
+    let (september, october, november) = (month(SEP_15), month(LAST_OF_OCTOBER), month(TODAY));
+    for (from, through) in [(october, november), (september, october)] {
+        input.months = Some(recorded(from, through, &input.forecast, &rows));
+        assert_eq!(
+            compute_buckets(&input),
+            Err(ForecastError::IncompleteInput),
+            "{from:?} to {through:?}"
+        );
     }
-    let mut early = months.clone();
-    early[0].as_of = date(2026, 9, 29);
-    assert_eq!(long_budgets_spent(items, month(TODAY), early), refused);
-    let [PeriodSpent { spent_minor, .. }] = answer(&[0, 1, 2]).unwrap()[..] else {
-        panic!("expected one budget");
-    };
-    assert_eq!(spent_minor, 100);
+    input.months = Some(recorded(september, november, &input.forecast, &rows));
+    let answer = compute_buckets(&input).unwrap();
+    assert_eq!(figures(&answer, "Clothes"), [300, 100, 200, 0]);
 }

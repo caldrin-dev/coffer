@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 
 use coffer_domain::forecast::{
-    CategorySpent, ForecastError, ForecastInput, SpentTransaction, payments_read_from,
-    taken_by_bills,
+    CategorySpent, ForecastError, ForecastInput, MonthsInput, RefundsUndo, SpentTransaction,
+    months_read, payments_read_from, record_months,
 };
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{CategoryId, PlannedItemId};
@@ -23,7 +23,7 @@ use jiff::civil::Date;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use super::forecast::{spent_transaction, stored_items};
+use super::forecast::{items_at, items_over, spent_transaction};
 use super::settlements::settled_months;
 use super::{Ledger, LedgerError, plan_items};
 
@@ -77,19 +77,22 @@ impl Ledger {
         let today = self.today().await?;
         let (start, end_exclusive) = report_window(query.from, months, average_months)
             .map_err(|_| LedgerError::Invalid(TOO_LARGE))?;
+        let through =
+            last_begun(query.from, months, today).map_err(|_| LedgerError::Invalid(TOO_LARGE))?;
+        // Today's whole month: `actuals` counts what a provider dates after today too.
+        let (first, last) = months_read(query.from, through.unwrap_or(query.from), today);
         let data = self
             .store
-            .plan_report_data(
-                start,
-                end_exclusive,
-                payments_read_from(query.from.first_day()),
-            )
+            .plan_report_data(start, end_exclusive, (first, last.last_of_month()))
             .await
             .map_err(|err| match err {
                 StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
                 other => other.into(),
             })?;
-        bills_paid(query.from, months, today, &data)
+        through
+            .map_or(Ok(Vec::new()), |through| {
+                bills_paid(query.from, through, today, &data)
+            })
             .and_then(|paid| {
                 plan_vs_actual(&input(
                     query.from,
@@ -104,15 +107,24 @@ impl Ledger {
     }
 }
 
-/// What bills take from the spending of each of the `months` from `from` up to today's: matched
-/// once a month, as the forecast on the month's last day, or today, does.
-///
-/// Each matching also reads the payments posted later in the report, for the refunds among
-/// them: a payment refunded in a reported month paid nothing, as `actual` nets the two. They
-/// can't take a bill from an earlier payment, since the oldest is matched first.
-fn bills_paid(
+/// The last of the `months` from `from` that has begun by `today`; `None` when none has.
+fn last_begun(
     from: CalendarMonth,
     months: u8,
+    today: Date,
+) -> Result<Option<CalendarMonth>, ForecastError> {
+    let this_month = CalendarMonth::of(today).map_err(|_| ForecastError::OutOfRange)?;
+    Ok(iter::successors(Some(from), |month| Some(month.next()))
+        .take(usize::from(months))
+        .take_while(|month| *month <= this_month)
+        .last())
+}
+
+/// What bills take from the spending of each month from `from` to `through`, today's at most:
+/// what the record of closed months says, and for today's month the forecast.
+fn bills_paid(
+    from: CalendarMonth,
+    through: CalendarMonth,
     today: Date,
     data: &PlanReportData,
 ) -> Result<Vec<MonthPaid>, ForecastError> {
@@ -133,13 +145,6 @@ fn bills_paid(
         .collect();
     let settled = settled_months(&data.settlements);
     let this_month = CalendarMonth::of(today).map_err(|_| ForecastError::OutOfRange)?;
-    let Some(through) = iter::successors(Some(from), |month| Some(month.next()))
-        .take(usize::from(months))
-        .take_while(|month| *month <= this_month)
-        .last()
-    else {
-        return Ok(Vec::new());
-    };
     // Today's month is as the forecast at today matches it, over all of the month's spending.
     let forecast = (through.next() >= this_month).then(|| {
         let spent = data

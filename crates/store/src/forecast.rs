@@ -39,7 +39,7 @@ use crate::{
     SettlementRecord, Store, StoreError, StoreTx,
 };
 
-pub use months::{BucketsData, MonthsSpending};
+pub use months::{BucketsData, MonthsToRead};
 
 /// Everything a forecast reads.
 #[derive(Debug, Clone, PartialEq, Eq)]

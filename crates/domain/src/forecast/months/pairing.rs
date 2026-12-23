@@ -80,7 +80,8 @@ fn window(rows: &[SpentTransaction], on: Date) -> Range<usize> {
     let from = on
         .checked_sub(Span::new().days(BILL_EARLY_PAYMENT_DAYS))
         .unwrap_or(Date::MIN);
-    let through = CalendarMonth::of(on).map_or(on, |month| month.next().first_day().last_of_month());
+    let through =
+        CalendarMonth::of(on).map_or(on, |month| month.next().first_day().last_of_month());
     rows.partition_point(|row| row.posted_on < from)
         ..rows.partition_point(|row| row.posted_on <= through)
 }
@@ -103,8 +104,12 @@ fn pairs(
     let mut by_key: BTreeMap<PoolKey, Vec<usize>> = BTreeMap::new();
     for (at, row) in rows.iter().enumerate() {
         let paid_this_months = this_month.is_some_and(|month| month.paid_with(row));
-        if !row.possible_duplicate && !paid_this_months && left.get(at).is_some_and(|&one| one > 0) {
-            by_key.entry((row.category, row.currency)).or_default().push(at);
+        if !row.possible_duplicate && !paid_this_months && left.get(at).is_some_and(|&one| one > 0)
+        {
+            by_key
+                .entry((row.category, row.currency))
+                .or_default()
+                .push(at);
         }
     }
     let mut pairs = Vec::new();
@@ -190,7 +195,9 @@ pub(super) fn pair(
         let mut taken = BTreeSet::new();
         let mut settled_now = Vec::new();
         for one in round.iter().filter(|one| !one.unclear) {
-            if paired.used.contains(&one.row) || taken.contains(&one.row) || paid.contains(&one.bill)
+            if paired.used.contains(&one.row)
+                || taken.contains(&one.row)
+                || paid.contains(&one.bill)
             {
                 continue;
             }
@@ -217,7 +224,8 @@ pub(super) fn pair(
         }
         for one in settled_now {
             paired.used.insert(one.row);
-            if let (Some(seen), Some(&amount)) = (paired.seen.get_mut(one.bill), left.get(one.row)) {
+            if let (Some(seen), Some(&amount)) = (paired.seen.get_mut(one.bill), left.get(one.row))
+            {
                 *seen = Seen::Paid(one.row, amount);
             }
         }

@@ -12,8 +12,8 @@ use super::{
 };
 use crate::forecast::reduction::{is_stored_budget, pool_key};
 use crate::forecast::{
-    ForecastInput, ItemInput, LineSource, PaidBy, PaidOccurrence, SpentTransaction, bills_paid_in,
-    compute_forecast, taken_by_bills,
+    ForecastInput, ItemInput, LineSource, MonthsInput, PaidBy, PaidOccurrence, RefundsUndo,
+    SpentTransaction, TakenByBills, bills_paid_in, compute_forecast, record_months,
 };
 use crate::ids::CategoryId;
 use crate::money::Currency;
@@ -94,24 +94,62 @@ fn a_payment_in_the_next_month_pays_last_months_bill() {
     assert_eq!(paid, [(date(2026, 10, 28), Some(paid_by(&row, 1_000, 0)))]);
 }
 
-/// What bills take in the month of each of `days`, one input per day, from `items` and all of
-/// `rows`, with history since before the first look-back.
-fn taken_in(days: &[Date], items: &[ItemInput], rows: &[SpentTransaction]) -> Vec<i64> {
-    let inputs = days.iter().map(|&as_of| {
-        let spent: i64 = rows
-            .iter()
-            .filter(|row| month(row.posted_on) == month(as_of))
-            .map(|row| row.spent_minor)
-            .sum();
-        let spent = rows
-            .first()
-            .map(|row| super::spent(row.category, spent))
-            .into_iter()
-            .collect();
-        let seen_since = Some(date(2020, 1, 1));
-        ForecastInput::to_match_bills(as_of, items.to_vec(), spent, rows.to_vec(), seen_since)
-    });
-    let taken = taken_by_bills(inputs).unwrap();
+/// What the bills of `forecast`'s month take of its spending, read as today's month.
+pub(super) fn taken_this_month(forecast: &ForecastInput) -> Vec<TakenByBills> {
+    let this_month = month(forecast.as_of);
+    record_months(MonthsInput {
+        today: forecast.as_of,
+        from: this_month,
+        through: this_month,
+        items: forecast.items.clone(),
+        spent_transactions: forecast.spent_transactions.clone(),
+        refunds: RefundsUndo::ItsMonth,
+        this_month: Some(forecast.clone()),
+    })
+    .unwrap()
+    .taken_by_bills()
+    .unwrap()
+}
+
+/// What bills take in the month of each of `days`, in order, as a report over those months on
+/// `today` reads them, from `items` and all of `rows`, one category's, with history since before
+/// the first look-back.
+fn taken_in(
+    today: Date,
+    days: &[Date],
+    items: &[ItemInput],
+    rows: &[SpentTransaction],
+) -> Vec<i64> {
+    let through = *days.last().unwrap();
+    let spent: i64 = rows
+        .iter()
+        .filter(|row| month(row.posted_on) == month(today))
+        .map(|row| row.spent_minor)
+        .sum();
+    let spent = rows
+        .first()
+        .map(|row| super::spent(row.category, spent))
+        .into_iter()
+        .collect();
+    let seen_since = Some(date(2020, 1, 1));
+    let taken = record_months(MonthsInput {
+        today,
+        from: month(days[0]),
+        through: month(through),
+        items: items.to_vec(),
+        spent_transactions: rows.to_vec(),
+        refunds: RefundsUndo::AnyMonthThrough(through.last_of_month()),
+        this_month: Some(ForecastInput::to_match_bills(
+            today,
+            items.to_vec(),
+            spent,
+            rows.to_vec(),
+            seen_since,
+        )),
+    })
+    .unwrap()
+    .taken_by_bills()
+    .unwrap();
     days.iter()
         .map(|&day| {
             taken
@@ -139,7 +177,45 @@ fn a_month_gives_the_payments_posted_in_it() {
         paid_on(home, usd(1_000), date(2026, 11, 28)),
     ];
     let days = [date(2026, 10, 31), date(2026, 11, 30)];
-    assert_eq!(taken_in(&days, &items, &rows), [1_000, 2_080]);
+    for today in [days[1], date(2026, 12, 15)] {
+        let taken = taken_in(today, &days, &items, &rows);
+        assert_eq!(taken, [1_000, 2_080], "{today}");
+    }
+}
+
+/// October's rent of the 28th was never paid. The payment of 2 December is nearest November's, so
+/// that of 21 November paid nothing: it stays November's budget's, and no December payment makes
+/// October look paid.
+#[test]
+fn a_later_payment_hides_no_missed_bill() {
+    let home = CategoryId::new();
+    let items = [
+        monthly("Rent", usd(1_000), date(2026, 10, 28), home),
+        budget(monthly("Food", usd(300), date(2026, 9, 1), home)),
+    ];
+    let rows = [
+        paid_on(home, usd(1_000), date(2026, 11, 21)),
+        paid_on(home, usd(1_000), date(2026, 12, 2)),
+    ];
+    let days = [date(2026, 10, 31), date(2026, 11, 30), date(2026, 12, 31)];
+    let taken = taken_in(date(2027, 1, 15), &days, &items, &rows);
+    assert_eq!(taken, [0, 0, 1_000]);
+}
+
+/// 105 may be the bill of 100 or the budget's. While November runs it counts for 100, the careful
+/// answer; once it is over it is on one of the two whole, the budget's.
+#[test]
+fn a_payment_that_might_be_the_budgets_is_its_own_once_the_month_is_over() {
+    let home = CategoryId::new();
+    let items = [
+        monthly("Bill", usd(100), date(2026, 11, 5), home),
+        budget(monthly("Upkeep", usd(500), date(2026, 11, 20), home)),
+    ];
+    let rows = [paid_on(home, usd(105), date(2026, 11, 5))];
+    for (today, expected) in [(AS_OF, 5), (date(2026, 12, 15), 0)] {
+        let taken = taken_in(today, &[AS_OF], &items, &rows);
+        assert_eq!(taken, [expected], "{today}");
+    }
 }
 
 /// What spending took off a budget of 500, on the 20th, in the forecast as of the 15th, and what
@@ -178,7 +254,7 @@ fn both_answers(
         ..household()
     })
     .unwrap();
-    let taken: i64 = taken_in(&[AS_OF], &items, &rows).iter().sum();
+    let taken: i64 = taken_in(AS_OF, &[AS_OF], &items, &rows).iter().sum();
     let reduced_by = super::line(&forecast, "Upkeep").reduced_by.minor_units;
     (reduced_by, spent - taken)
 }
@@ -266,27 +342,26 @@ fn a_budget_is_left_the_same_as_in_the_forecast() {
     }
 }
 
-/// A bill settled as paid, that nothing fits, claims its amount once: what the months before it
-/// left of it, or what they took early. Seen alone, each month claims all it can, as the forecast
-/// on its last day does.
+/// A bill settled as paid, that nothing fits, claims its amount once, from its own month. While
+/// November runs, the forecast still looks there for the 40 that October didn't hold.
 #[test]
 fn a_settled_bill_claims_its_amount_once() {
     let home = CategoryId::new();
     let days = [date(2026, 10, 31), date(2026, 11, 30)];
-    for (name, bill_on, posted, together, alone) in [
+    for (name, bill_on, posted, november_runs, november_over) in [
         (
             "October's, where October had 60",
             date(2026, 10, 5),
             [(60, date(2026, 10, 12)), (70, date(2026, 11, 3))],
             [60, 40],
-            [60, 40],
+            [60, 0],
         ),
         (
-            "November's, claimed in October's last week",
+            "November's, with 70 spent in October",
             date(2026, 11, 3),
             [(70, date(2026, 10, 12)), (80, date(2026, 11, 9))],
-            [70, 30],
-            [70, 80],
+            [0, 80],
+            [0, 80],
         ),
     ] {
         let mut bill = one_off("Bill", usd(100), bill_on, home);
@@ -296,9 +371,15 @@ fn a_settled_bill_claims_its_amount_once() {
             budget(monthly("Upkeep", usd(500), date(2026, 9, 20), home)),
         ];
         let rows = posted.map(|(minor, on)| paid_on(home, usd(minor), on));
-        assert_eq!(taken_in(&days, &items, &rows), together, "{name}");
-        let each = days.map(|day| taken_in(&[day], &items, &rows)[0]);
-        assert_eq!(each, alone, "{name}, a month at a time");
+        for (today, expected) in [
+            (days[1], november_runs),
+            (date(2026, 12, 15), november_over),
+        ] {
+            let together = taken_in(today, &days, &items, &rows);
+            assert_eq!(together, expected, "{name}, on {today}");
+            let each = days.map(|day| taken_in(today, &[day], &items, &rows)[0]);
+            assert_eq!(each, expected, "{name}, on {today}, a month at a time");
+        }
     }
 }
 
@@ -310,7 +391,10 @@ fn a_settled_bill_claims_nothing_from_a_month_of_refunds() {
     let mut bill = one_off("Bill", usd(100), date(2026, 11, 5), home);
     bill.settled.insert(month(AS_OF), SettlementKind::Paid);
     let rows = [paid_on(home, usd(-30), date(2026, 11, 6))];
-    assert_eq!(taken_in(&[AS_OF], &[bill], &rows), [0]);
+    for today in [AS_OF, date(2026, 12, 15)] {
+        let taken = taken_in(today, &[AS_OF], std::slice::from_ref(&bill), &rows);
+        assert_eq!(taken, [0], "{today}");
+    }
 }
 
 /// Every bill and one-off of the month is listed, by date, paid or not, one not yet due and one
@@ -392,7 +476,7 @@ proptest! {
     fn it_leaves_budgets_what_the_forecast_does(generated in input()) {
         let input = ForecastInput { today: generated.as_of, ..generated };
         let forecast = compute_forecast(&input).unwrap();
-        let taken = taken_by_bills([input.clone()]).unwrap();
+        let taken = taken_this_month(&input);
         let mut spent: BTreeMap<(CategoryId, Currency), i64> = BTreeMap::new();
         for row in &input.category_spent {
             *spent.entry((row.category, row.currency)).or_default() += row.spent_minor;

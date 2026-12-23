@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::civil::date;
 use proptest::{prop_assert_eq, proptest};
 
+use super::super::bills_paid::taken_this_month;
 use super::super::properties::input;
 use super::super::{currency, paid_on, usd};
 use super::{LAST_OF_OCTOBER, TODAY, figures, food_budget, gathered, month, named, rent_from};
 use crate::forecast::reduction::{is_stored_budget, pool_key};
 use crate::forecast::{
     BucketKind, BucketsInput, Caution, ForecastInput, ItemInput, LineSource, compute_buckets,
-    compute_free_money, long_budgets, taken_by_bills,
+    compute_free_money, long_budgets,
 };
 use crate::fx::RateBook;
 use crate::ids::{CategoryId, PlannedItemId};
@@ -52,7 +53,10 @@ fn buckets_and_plan_vs_actual_agree_on_a_shared_category() {
             left_out_minor: 0,
             possible_duplicate_minor: 0,
         }],
-        bills_paid: taken_by_bills([input.forecast])
+        bills_paid: input
+            .months
+            .unwrap()
+            .taken_by_bills()
             .unwrap()
             .into_iter()
             .map(|taken| MonthPaid {
@@ -125,7 +129,7 @@ proptest! {
         let free = compute_free_money(&forecast).unwrap();
         let answer = compute_buckets(&BucketsInput {
             month: in_month,
-            long_period_spent: Vec::new(),
+            months: None,
             free_money: Some(free.clone()),
             forecast: forecast.clone(),
         })
@@ -166,12 +170,11 @@ proptest! {
             prop_assert_eq!(set_aside, row.set_aside.minor_units);
         }
 
-        let taken = taken_by_bills([forecast.clone()]).unwrap();
         let mut pools: BTreeMap<(CategoryId, Currency), i64> = BTreeMap::new();
         for row in &forecast.category_spent {
             *pools.entry((row.category, row.currency)).or_default() += row.spent_minor;
         }
-        for row in &taken {
+        for row in &taken_this_month(&forecast) {
             *pools.entry((row.category, row.amount.currency)).or_default() -=
                 row.amount.minor_units;
         }

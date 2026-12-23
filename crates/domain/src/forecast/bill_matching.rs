@@ -239,9 +239,10 @@ impl<'a> BudgetPlans<'a> {
     /// than the category's budgets plan for its whole month.
     pub(super) fn tells_apart(&mut self, amount: i128, posted_on: Date, bill: &Bill) -> bool {
         amount == bill.amount
-            || self.items.get(bill.index).is_some_and(|item| {
-                item.also_matches_on(bill.on).any(|held| held == amount)
-            })
+            || self
+                .items
+                .get(bill.index)
+                .is_some_and(|item| item.also_matches_on(bill.on).any(|held| held == amount))
             || CalendarMonth::of(posted_on).is_ok_and(|month| amount > self.of(bill.key, month))
     }
 }

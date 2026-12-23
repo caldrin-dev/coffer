@@ -36,8 +36,8 @@ pub struct PlanReportData {
     pub settlements: Vec<SettlementRecord>,
     /// Per month, category and currency, ordered by them.
     pub actuals: Vec<MonthActual>,
-    /// What each transaction spent in each category, by the rules of `actuals`, from
-    /// `payments_from` on, ordered by date and id: what can have paid a bill.
+    /// What each transaction spent in each category, by the rules of `actuals`, over the days
+    /// asked for, ordered by date and id: what can have paid a bill.
     pub spent_transactions: Vec<SpentTransactionRow>,
     /// The first posted transaction on any of the household's accounts, through `to_exclusive`.
     pub earliest_transaction: Option<Date>,
@@ -235,8 +235,9 @@ fn month_moved_from_row(row: &SqliteRow) -> Result<MonthMoved, StoreError> {
 
 impl Store {
     /// Everything a plan versus actual report over `[from, to_exclusive)` reads, seen at
-    /// one moment. [`PlanReportData::spent_transactions`] is read from `payments_from`, which
-    /// may be before `from`: the window's first payments may be for bills before it.
+    /// one moment. [`PlanReportData::spent_transactions`] is read from the first to the last day
+    /// of `payments`, which may be out of the window: its first payments may be for bills before
+    /// it, and its last bills paid after it.
     ///
     /// # Errors
     ///
@@ -246,8 +247,10 @@ impl Store {
         &self,
         from: Date,
         to_exclusive: Date,
-        payments_from: Date,
+        payments: (Date, Date),
     ) -> Result<PlanReportData, StoreError> {
+        let (payments_from, payments_through) = payments;
+        let payments_until = payments_through.tomorrow().unwrap_or(Date::MAX);
         let (from_date, to_date) = (from, to_exclusive);
         let (from, to_exclusive) = (from.to_string(), to_exclusive.to_string());
         // One read transaction: a sync committing midway can't split a report.
@@ -266,7 +269,7 @@ impl Store {
             .collect::<Result<_, _>>()?;
         let spent_transactions = sqlx::query(REPORT_SPENT_TRANSACTIONS)
             .bind(payments_from.to_string())
-            .bind(&to_exclusive)
+            .bind(payments_until.to_string())
             .fetch_all(&mut *tx)
             .await
             .map_err(StoreError::from_sqlx)?

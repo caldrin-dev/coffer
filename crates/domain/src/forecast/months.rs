@@ -149,7 +149,9 @@ pub fn record_months(input: MonthsInput) -> Result<MonthsRecord, ForecastError> 
     }
     let this_month = if through.next() >= current {
         let read = this_month.filter(|forecast| forecast.as_of == today);
-        Some(ThisMonth::read(&read.ok_or(ForecastError::IncompleteInput)?)?)
+        Some(ThisMonth::read(
+            &read.ok_or(ForecastError::IncompleteInput)?,
+        )?)
     } else {
         None
     };
@@ -174,16 +176,29 @@ pub fn record_months(input: MonthsInput) -> Result<MonthsRecord, ForecastError> 
     let paired = pairing::pair(&items, &bills, &rows, &left, &closed, this_month.as_ref());
 
     let paid = |at: usize, row: &SpentTransaction| {
-        let by_forecast = this_month.as_ref().is_some_and(|month| month.paid_with(row));
+        let by_forecast = this_month
+            .as_ref()
+            .is_some_and(|month| month.paid_with(row));
         if paired.used.contains(&at) || by_forecast {
             left.get(at).copied().unwrap_or_default()
         } else {
             0
         }
     };
-    let mut pools = pools(&rows, &bills, &paired.seen, from..=through.min(last_closed(current)), paid);
+    let mut pools = pools(
+        &rows,
+        &bills,
+        &paired.seen,
+        from..=through.min(last_closed(current)),
+        paid,
+    );
     if let Some(this_month) = this_month.filter(|_| through == current) {
-        pools.extend(this_month.pools.into_iter().map(|(key, pool)| ((current, key), pool)));
+        pools.extend(
+            this_month
+                .pools
+                .into_iter()
+                .map(|(key, pool)| ((current, key), pool)),
+        );
     }
     let seen = bills
         .iter()
@@ -226,7 +241,9 @@ fn pools(
         else {
             continue;
         };
-        let pool = pools.entry((month, (row.category, row.currency))).or_default();
+        let pool = pools
+            .entry((month, (row.category, row.currency)))
+            .or_default();
         let spent = i128::from(row.spent_minor);
         pool.spent += spent;
         pool.on_budgets += spent - paid(at, row);
@@ -254,7 +271,9 @@ impl MonthsRecord {
 
     /// What `month`'s bills leave to the budgets of `key`.
     pub(super) fn on_budgets(&self, month: CalendarMonth, key: PoolKey) -> i128 {
-        self.pools.get(&(month, key)).map_or(0, |pool| pool.on_budgets)
+        self.pools
+            .get(&(month, key))
+            .map_or(0, |pool| pool.on_budgets)
     }
 
     /// What each category and currency spent in `month`.
@@ -271,7 +290,10 @@ impl MonthsRecord {
         let claimed = self.of(month, |pool| pool.claimed);
         (
             self.of(month, |pool| pool.on_budgets).collect(),
-            claimed.filter(|&(_, minor)| minor > 0).map(|(key, _)| key).collect(),
+            claimed
+                .filter(|&(_, minor)| minor > 0)
+                .map(|(key, _)| key)
+                .collect(),
         )
     }
 
