@@ -36,6 +36,7 @@ async fn a_read_token_lists_the_members_the_api_answers() {
             Scope::Read,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();

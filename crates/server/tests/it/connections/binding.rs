@@ -459,6 +459,7 @@ async fn bind_needs_write_on_account() {
         via: Via::Agent {
             token: AgentTokenId::new(),
             scope: Scope::Read,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
     };
     assert!(matches!(
@@ -743,6 +744,7 @@ async fn accounts_to_set_up_are_counted_only_for_who_could_set_them_up() {
         via: Via::Agent {
             token: AgentTokenId::new(),
             scope: Scope::Read,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
     };
 

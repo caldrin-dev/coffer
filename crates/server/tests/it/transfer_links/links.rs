@@ -216,6 +216,7 @@ async fn links_are_audited_with_the_agent() {
             Scope::Write,
             None,
             vec![on(world.checking, Write), on(world.savings, Write)],
+            coffer_server::testkit::unlimited_areas(Scope::Write),
         )
         .await
         .unwrap();

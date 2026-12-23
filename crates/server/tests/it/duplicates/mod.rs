@@ -78,6 +78,7 @@ async fn world() -> World {
             Scope::Write,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Write),
         )
         .await
         .unwrap();

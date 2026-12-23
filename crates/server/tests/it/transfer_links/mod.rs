@@ -56,6 +56,7 @@ async fn world() -> World {
             Scope::Admin,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Admin),
         )
         .await
         .unwrap();
@@ -98,6 +99,7 @@ impl World {
                 Scope::Write,
                 None,
                 grants,
+                coffer_server::testkit::unlimited_areas(Scope::Write),
             )
             .await
             .unwrap()

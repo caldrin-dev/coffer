@@ -74,7 +74,7 @@ proptest::proptest! {
             tx.replace_token_grants(token, &grants).await.unwrap();
             tx.commit().await.unwrap();
 
-            let actor = Actor { member: world.alice.member, role, via: Via::Agent { token, scope } };
+            let actor = Actor { member: world.alice.member, role, via: Via::Agent { token, scope, areas: coffer_domain::policy::TokenAreas::Everything } };
             let access = world.server.access.resolve(&actor).await.unwrap();
             let ceiling = grant_ceiling(actor.effective_scope());
             for (n, account) in accounts.iter().enumerate() {

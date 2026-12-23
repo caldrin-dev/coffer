@@ -232,6 +232,7 @@ async fn confirming_reauthorization_needs_write_on_every_account() {
                 target: GrantTarget::All,
                 level: AccountLevel::Transactions,
             }],
+            coffer_server::testkit::unlimited_areas(Scope::Admin),
         )
         .await
         .unwrap();
@@ -241,6 +242,7 @@ async fn confirming_reauthorization_needs_write_on_every_account() {
         via: Via::Agent {
             token: record.id,
             scope: Scope::Admin,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
     };
 

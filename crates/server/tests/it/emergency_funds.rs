@@ -209,6 +209,7 @@ async fn a_member_cannot_set_one() {
             Scope::Write,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Write),
         )
         .await
         .unwrap();

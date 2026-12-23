@@ -11,7 +11,8 @@ use axum::{Json, Router};
 use coffer_domain::identity::{Actor, ColorScheme, Scope, ThemeName, TokenName, role_ceiling};
 use coffer_domain::ids::{AgentTokenId, PasskeyId};
 use coffer_domain::policy::{
-    AccountLevel, Action, TokenGrant, authorize, grant_ceiling, validate_grants,
+    AccountLevel, Action, EVERYTHING, TokenAreas, TokenGrant, authorize, grant_ceiling,
+    validate_grants,
 };
 use coffer_store::{AgentTokenRecord, PasskeyRecord};
 use jiff::{SignedDuration, Timestamp};
@@ -21,6 +22,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
+use super::areas::{AREAS_HELP, area_choices, areas_editor, areas_summary, take_areas};
 use super::grants::{
     Back, GrantChoices, LIMIT_HELP, account_field, grants_editor, grants_summary, level_field,
 };
@@ -151,7 +153,11 @@ async fn render(
                             " · Expires "
                             (token.expires_at.map_or_else(|| "never".to_owned(), |at| at.to_string()))
                             " · " (grants_summary(grants, &accounts))
-                        }, &grants_editor(token, grants, &accounts, now, csrf, Back::Account)))
+                            " · " (areas_summary(token))
+                        }, &html! {
+                            (grants_editor(token, grants, &accounts, now, csrf, Back::Account))
+                            (areas_editor(token, now, csrf, Back::Account))
+                        }))
                     }
                 }
             }
@@ -196,6 +202,8 @@ fn new_token_form(ceiling: Scope, accounts: &[AccountView], csrf: &str) -> Marku
             @for account in accounts.iter().filter(|account| !account.closed) {
                 (level_field(&account.name, &account_field(account.id), None, AccountLevel::Write))
             }
+            p.item-meta { (AREAS_HELP) }
+            (area_choices(TokenAreas::NONE))
             button.btn.btn-primary type="submit" { "Create token" }
         }
     }
@@ -314,9 +322,10 @@ async fn set_appearance(
     Ok(Redirect::to("/account"))
 }
 
-/// One agent token in a list: its name and `meta`, chips for its scope and
-/// status (quiet once it no longer works), and a revoke form posting to
-/// `revoke` while it is active, then `detail` across the item's full width.
+/// One agent token in a list: its name and `meta`, chips for its scope, for
+/// one that may change everything and for its status (quiet once it no longer
+/// works), and a revoke form posting to `revoke` while it is active, then
+/// `detail` across the item's full width.
 pub(super) fn token_item(
     token: &AgentTokenRecord,
     now: Timestamp,
@@ -333,6 +342,7 @@ pub(super) fn token_item(
                 span.item-meta { (meta) }
             }
             span.chip { (token.scope.as_str()) }
+            @if token.areas == TokenAreas::Everything { span.chip { (EVERYTHING) } }
             @if token.revoked_at.is_some() { span.chip.chip-quiet { "revoked" } }
             @else if !active { span.chip.chip-quiet { "expired" } }
             @else { span.chip { "active" } }
@@ -385,9 +395,10 @@ struct NewTokenForm {
     scope: String,
     #[serde(default)]
     expires_days: String,
-    /// The level selects, see [`GrantChoices`].
+    /// The area checkboxes, see [`take_areas`], and the level selects, see
+    /// [`GrantChoices`].
     #[serde(flatten)]
-    levels: BTreeMap<String, String>,
+    choices: BTreeMap<String, String>,
 }
 
 /// The grants of a new token. All accounts is capped at the scope, so the
@@ -413,16 +424,17 @@ fn new_token_grants(
 async fn create_token(
     State(state): State<AppState>,
     session: PageSession,
-    PageForm(form): PageForm<NewTokenForm>,
+    PageForm(mut form): PageForm<NewTokenForm>,
 ) -> Result<Response, PageError> {
     let actor = session.verify(&state, &form.csrf)?;
     let name = TokenName::parse(&form.name).map_err(AuthError::Invalid)?;
     let scope = Scope::from_str(&form.scope).map_err(AuthError::Invalid)?;
     let expires_at = expiry(&state, &form.expires_days)?;
-    let grants = new_token_grants(scope, &form.levels)?;
+    let areas = take_areas(&mut form.choices)?;
+    let grants = new_token_grants(scope, &form.choices)?;
     let (record, secret) = state
         .agent_tokens
-        .create(&actor, name, scope, expires_at, grants)
+        .create(&actor, name, scope, expires_at, grants, areas)
         .await?;
     let created = Created {
         name: record.name.to_string(),

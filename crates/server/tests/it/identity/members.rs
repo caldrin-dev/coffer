@@ -7,7 +7,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use coffer_domain::audit::{AuditActor, AuditChanges};
 use coffer_domain::identity::{Actor, Role, Scope, Via};
 use coffer_domain::ids::AgentTokenId;
-use coffer_domain::policy::{Action, DenyReason};
+use coffer_domain::policy::{Action, DenyReason, TokenAreas};
 use coffer_domain::time::Clock;
 use coffer_server::auth::AuthError;
 use coffer_store::{Invite, NewAgentToken, NewSession, StoreError};
@@ -119,6 +119,7 @@ async fn cannot_remove_last_passkey() {
         via: Via::Agent {
             token: AgentTokenId::new(),
             scope: Scope::Admin,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
     };
     let err = server.identity.begin_add_passkey(&agent).await.unwrap_err();
@@ -188,6 +189,7 @@ async fn disabling_member_ends_sessions_tokens_and_logins() {
         member: bob,
         name: label("agent"),
         scope: Scope::Read,
+        areas: TokenAreas::NONE,
         token_hash,
         prefix: "coffer_abcde".into(),
         created_at: now,
@@ -337,6 +339,7 @@ async fn agents_cannot_issue_enrollment_links() {
         via: Via::Agent {
             token: AgentTokenId::new(),
             scope: Scope::Admin,
+            areas: coffer_domain::policy::TokenAreas::Everything,
         },
     };
     let session_required = |err: &AuthError| {

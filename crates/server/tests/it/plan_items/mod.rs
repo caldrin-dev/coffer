@@ -68,6 +68,7 @@ async fn world_on(server: TestServer) -> World {
             Scope::Write,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Write),
         )
         .await
         .unwrap();
@@ -151,6 +152,7 @@ impl World {
                 scope,
                 None,
                 grants,
+                coffer_server::testkit::unlimited_areas(scope),
             )
             .await
             .unwrap();

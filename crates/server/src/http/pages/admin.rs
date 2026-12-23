@@ -18,6 +18,7 @@ use serde::Deserialize;
 use url::Url;
 
 use super::account::{token_item, viewer};
+use super::areas::{areas_editor, areas_summary};
 use super::grants::{Back, grants_editor, grants_summary};
 use super::layout::{Frame, Nav, csrf_field, empty_state, once, page};
 use super::{PageError, PageForm, PageSession};
@@ -147,7 +148,11 @@ async fn render_members(
                             " · Created " (token.created_at) " · Last used "
                             (token.last_used_at.map_or_else(|| "never".to_owned(), |at| at.to_string()))
                             " · " (grants_summary(grants, &accounts))
-                        }, &grants_editor(token, grants, &accounts, now, csrf, Back::Members)))
+                            " · " (areas_summary(token))
+                        }, &html! {
+                            (grants_editor(token, grants, &accounts, now, csrf, Back::Members))
+                            (areas_editor(token, now, csrf, Back::Members))
+                        }))
                     }
                 }
             }
