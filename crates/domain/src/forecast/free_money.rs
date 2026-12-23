@@ -81,7 +81,7 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
 
     // The reduction caps budgets at the month's end and paid-ahead bills at a week on its own,
     // so the longer end only lets it see the whole must pay window.
-    let reduction = reduction::reduce(input, must_pay_until)?;
+    let reduction = reduction::reduce(input, must_pay_until, input.as_of)?;
     for (item, adjustment) in input.items.iter().zip(&reduction.by_item) {
         let claim = claim(item, adjustment, today, next_month, must_pay_until)?;
         if claim != Row::default() {
@@ -95,11 +95,6 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
     }
 
     let blockers = currency_blockers(forecast.blockers, input, rows.keys().copied());
-    let unblocked = |currency: Currency| {
-        !blockers
-            .iter()
-            .any(|blocker| blocks_currency(blocker, input, currency))
-    };
     let in_forecast: BTreeSet<Currency> = forecast.totals.iter().map(|row| row.currency).collect();
     // With income off, the forecast raises nothing about income, so each of its cautions
     // speaks to free money too.
@@ -116,25 +111,55 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
             currency,
             &row,
             fund.minor_units,
-            unblocked(currency),
+            has_number(&blockers, input, currency),
         )?);
     }
 
-    let status = if currencies.iter().all(|row| row.free_money.is_none()) {
+    let any_number = currencies.iter().any(|row| row.free_money.is_some());
+    Ok(FreeMoney {
+        as_of: today,
+        must_pay_through,
+        status: status(any_number, &blockers, &cautions),
+        currencies,
+        blockers,
+        cautions,
+    })
+}
+
+/// How far to trust an answer with a number per currency, `any_number` when one has its own.
+pub(super) fn status(
+    any_number: bool,
+    blockers: &[Blocker],
+    cautions: &[Caution],
+) -> ForecastStatus {
+    if !any_number {
         ForecastStatus::Unavailable
     } else if blockers.is_empty() && cautions.is_empty() {
         ForecastStatus::Firm
     } else {
         ForecastStatus::Provisional
-    };
-    Ok(FreeMoney {
-        as_of: today,
-        must_pay_through,
-        status,
-        currencies,
-        blockers,
-        cautions,
-    })
+    }
+}
+
+/// What `item` has set aside by `at`, in minor units: what a goal accrued less what was spent from
+/// it, and nothing for a finished goal or anything else.
+pub(super) fn set_aside(item: &ItemInput, at: Date) -> i64 {
+    match item.schedule {
+        PlanSchedule::Goal {
+            start_on,
+            due_on,
+            completed: false,
+        } => goal_need(
+            item.amount.minor_units,
+            item.goal_spent_minor,
+            start_on,
+            due_on,
+            at,
+        ),
+        PlanSchedule::Goal { .. }
+        | PlanSchedule::Recurring { .. }
+        | PlanSchedule::OneOff { .. } => 0,
+    }
 }
 
 /// The blockers of answers given per currency, free money's and the cash projection's, from the
@@ -165,14 +190,17 @@ pub(super) fn currency_blockers(
     blockers
 }
 
-/// Whether `blocker` leaves `currency` without a number, here and in the cash projection: no
-/// counted account leaves every one, none in one currency only that one, and a missing balance
-/// only its account's.
-pub(super) fn blocks_currency(
-    blocker: &Blocker,
-    input: &ForecastInput,
-    currency: Currency,
-) -> bool {
+/// Whether `blockers`, from [`currency_blockers`], leave `currency` a number of its own.
+pub(super) fn has_number(blockers: &[Blocker], input: &ForecastInput, currency: Currency) -> bool {
+    !blockers
+        .iter()
+        .any(|blocker| blocks_currency(blocker, input, currency))
+}
+
+/// Whether `blocker` leaves `currency` without a number, here, in the cash projection and in the
+/// buckets: no counted account leaves every one, none in one currency only that one, and a missing
+/// balance only its account's.
+fn blocks_currency(blocker: &Blocker, input: &ForecastInput, currency: Currency) -> bool {
     match blocker {
         Blocker::NoCountedAccounts => true,
         Blocker::BalanceMissing { account, .. } => input
@@ -196,20 +224,7 @@ fn claim(
 ) -> Result<Row, ForecastError> {
     let mut claim = Row::default();
     match item.schedule {
-        PlanSchedule::Goal {
-            completed: true, ..
-        } => {}
-        PlanSchedule::Goal {
-            start_on, due_on, ..
-        } => {
-            claim.set_aside = i128::from(goal_need(
-                item.amount.minor_units,
-                item.goal_spent_minor,
-                start_on,
-                due_on,
-                today,
-            ));
-        }
+        PlanSchedule::Goal { .. } => claim.set_aside = i128::from(set_aside(item, today)),
         PlanSchedule::Recurring { .. } | PlanSchedule::OneOff { .. }
             if item.direction == PlanDirection::Inflow => {}
         PlanSchedule::Recurring { .. } | PlanSchedule::OneOff { .. } => {

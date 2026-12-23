@@ -22,9 +22,9 @@
 //!   between the legs stays what it is filed as.
 //!
 //! An occurrence a person settled (R9a) stays in `planned`, since it is what was planned, and
-//! the row's `settled` says how much of it is. It takes no share of a rollover's spending,
-//! as in the forecast: a settlement says that bill was paid some other way, so spending in
-//! its category wasn't for it.
+//! the row's `settled` says how much of it is. A rollover's spending is what the bills in its
+//! category leave to the budget, and they take what the forecast says they take
+//! ([`taken_by_bills`](crate::forecast::MonthsRecord::taken_by_bills)), settled or not.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -43,6 +43,10 @@ use crate::plan::{
 use crate::transactions::CategoryKind;
 use crate::transfer_rate::{CrossCurrencyLink, mismatches};
 
+mod rollover;
+
+use rollover::{paid_by_month, rollover_rows};
+
 /// Everything one report reads, gathered by the caller at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanReportInput {
@@ -57,6 +61,9 @@ pub struct PlanReportInput {
     pub items: Vec<ReportItem>,
     /// Per month, category and currency, as far back as [`report_window`] says.
     pub actuals: Vec<MonthActual>,
+    /// What bills and one-offs take from the reported months up to today's, which no budget
+    /// spent. Each is part of its month's `actuals`.
+    pub bills_paid: Vec<MonthPaid>,
     pub uncategorized: Vec<MonthUncategorized>,
     /// Per month and currency, as far back as [`report_window`] says, ordered by them.
     pub not_household: Vec<MonthNotHousehold>,
@@ -111,6 +118,18 @@ pub struct MonthActual {
     pub left_out_minor: i64,
     /// The magnitude of what `net_minor` holds from possible duplicates.
     pub possible_duplicate_minor: i64,
+}
+
+/// What bills and one-offs take from one month's spending in a category and currency, as
+/// [`taken_by_bills`](crate::forecast::MonthsRecord::taken_by_bills) says. A month may have several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MonthPaid {
+    /// The month it was spent in, whichever month the bill is dated in.
+    pub month: CalendarMonth,
+    pub category: CategoryId,
+    pub currency: Currency,
+    /// Positive for money out.
+    pub paid_minor: i64,
 }
 
 /// Outflows with no splits on spendable accounts, in one month and currency.
@@ -298,8 +317,11 @@ pub struct RolloverRow {
     /// The occurrences of the category's budgets in those months.
     pub budgeted: Money,
     /// What those months spent on them, while a budget was running: each month's `actual`
-    /// once the bills and one-offs dated up to and including today have taken their share, a
-    /// settled one taking none. A month of refunds lowers it.
+    /// less the payments posted in it that paid a bill or a one-off, whichever month's and
+    /// whatever it planned. A finished month's payments each go to the nearest bill they fit,
+    /// today's month's as the forecast matches them. A bill settled as `paid` that no payment
+    /// fits takes up to its amount from its own month; one nothing paid, or skipped, takes
+    /// nothing. Refunds lower it.
     pub spent: Money,
     /// `budgeted` minus `spent`: positive for what was left unspent, negative for
     /// overspent.
@@ -411,7 +433,14 @@ pub fn plan_vs_actual(input: &PlanReportInput) -> Result<PlanReport, ForecastErr
             })
             .collect(),
         settled: settled_rows(input, reported)?,
-        rollovers: rollover_rows(input, &pairs, &up_to_today, &planned, &actuals)?,
+        rollovers: rollover_rows(
+            input,
+            &pairs,
+            &up_to_today,
+            &planned,
+            &actuals,
+            &paid_by_month(&input.bills_paid),
+        )?,
         partial_months: reported
             .iter()
             .copied()
@@ -458,9 +487,6 @@ struct Planned {
     total: i128,
     /// The part of `total` from budgets.
     budget: i128,
-    /// The bills and one-offs dated up to and including today, which spending pays first
-    /// (R9), unless a person settled them (R9a).
-    due_by_today: i128,
     /// The part of `total` a person settled.
     settled: i128,
 }
@@ -481,7 +507,7 @@ fn planned_by_month(input: &PlanReportInput, reported: &[CalendarMonth]) -> BTre
             let amount = i128::from(values.amount.minor_units);
             let is_budget = values.spending == Some(PlanSpending::Budget);
             let is_settled = item.settled.contains_key(&month);
-            for on in item
+            for _ in item
                 .schedule
                 .occurrences(month.first_day(), month.next().first_day())
             {
@@ -494,8 +520,6 @@ fn planned_by_month(input: &PlanReportInput, reported: &[CalendarMonth]) -> BTre
                 }
                 if is_budget {
                     entry.budget += amount;
-                } else if on <= input.today && !is_settled {
-                    entry.due_by_today += amount;
                 }
             }
         }
@@ -649,65 +673,6 @@ fn goal_rows(
         }
     }
     Ok(rows)
-}
-
-/// A line for each of `pairs` with a budget falling in `months`. A month's spending counts
-/// only while a budget in the pair is running, so what came before or after it isn't
-/// charged to it.
-fn rollover_rows(
-    input: &PlanReportInput,
-    pairs: &BTreeSet<Pair>,
-    months: &[CalendarMonth],
-    planned: &BTreeMap<Key, Planned>,
-    actuals: &BTreeMap<Key, Happened>,
-) -> Result<Vec<RolloverRow>, ForecastError> {
-    let budgets: Vec<&ReportItem> = input.items.iter().filter(|item| item.active).collect();
-    let mut rows = Vec::new();
-    for &pair @ (category, currency) in pairs {
-        let (mut budgeted, mut spent) = (0, 0);
-        for &month in months {
-            let key = (month, category, currency);
-            let plan = planned.get(&key).copied().unwrap_or_default();
-            budgeted += plan.budget;
-            let running = budgets.iter().any(|item| {
-                let values = item.versions.in_force(month);
-                values.spending == Some(PlanSpending::Budget)
-                    && (values.category, values.amount.currency) == pair
-                    && runs_in(&item.schedule, month)
-            });
-            if !running {
-                continue;
-            }
-            let actual = actuals.get(&key).map_or(0, |happened| happened.actual);
-            spent += if actual > 0 {
-                (actual - plan.due_by_today).max(0)
-            } else {
-                actual
-            };
-        }
-        if budgeted > 0 {
-            rows.push(RolloverRow {
-                category,
-                currency,
-                budgeted: money(budgeted, currency)?,
-                spent: money(spent, currency)?,
-                rollover: money(budgeted - spent, currency)?,
-            });
-        }
-    }
-    Ok(rows)
-}
-
-/// Whether a budget on `schedule` is running in `month`: from the month of its first
-/// occurrence through the month of its end date, whether or not an occurrence falls there.
-fn runs_in(schedule: &PlanSchedule, month: CalendarMonth) -> bool {
-    let first_day = month.first_day();
-    match *schedule {
-        PlanSchedule::Recurring {
-            anchor_on, end_on, ..
-        } => anchor_on.first_of_month() <= first_day && end_on.is_none_or(|end| first_day <= end),
-        PlanSchedule::OneOff { .. } | PlanSchedule::Goal { .. } => false,
-    }
 }
 
 #[cfg(test)]

@@ -1057,13 +1057,121 @@
         ]
       }
     },
+    "/api/v1/buckets": {
+      "get": {
+        "tags": [
+          "forecast"
+        ],
+        "summary": "A month's buckets.",
+        "description": "For one month, what each planned outflow planned, spent and has left. This month is answered as of today, and one of the 36 months before it as of its last day, with the plan in force that month; a later or older month is 422.\n\nEvery outflow with an occurrence in the month is a bucket. `left` is what it still needs and `over` how far spending went past the plan, neither below 0. A `bill` or `one_off` is spent by the payment matched to it, as the forecast matches them, even one posted in the month after; one paid for less than planned, settled or skipped has nothing left. A `budget` is spent by its category's spending, less what bills took. Each purchase counts on one budget: those sharing a category are used up in date order, budgets that repeat monthly or more often first, and the last one carries what is past them all.\n\nA budget that repeats less often than monthly answers for its whole `period`, in whole calendar months, with what was spent in it through `as_of`. `period` is `null` on any other bucket. `pace`, for this month's other budgets only, compares the share of the month gone by with the share of the plan spent, in thousandths.\n\n`goals` are listed apart, each with what it should have set aside by `as_of`. `totals` adds the buckets up per currency, goals left out, and mixes periods when a budget has its own. Currencies are never added together or converted. `emergency_funds` and each total's `free_money` are this month's only, as `getFreeMoney` answers them, and `null` for a past month.\n\nSpending counts as far as the accounts' balances on `as_of` show it, as in the forecast. `status` is `unavailable` when no currency has a balance to read spending by: the buckets are still listed, but what they say was spent and is left isn't known. It is `provisional` with any blocker or caution, and `firm` otherwise; `getForecast` describes the blockers and cautions.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "operationId": "getBuckets",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "description": "The month, written `YYYY-MM`: this month, the default, or one of the 36 before it.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarMonth"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The month's buckets, even when what was spent isn't known: see `status`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Buckets"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/cash-projection": {
       "get": {
         "tags": [
           "forecast"
         ],
         "summary": "The cash projection.",
-        "description": "Where each currency's cash is heading over the next 3 months if the plan holds, day by day, and its low point. The window runs from `as_of`, the household's today, to `through`, the day before the same day 3 months on.\n\nThe line starts from the cash the forecast counts, less what this month's budgets still need (all of it today, since when it is spent is unknown), less what bills and one-offs dated before today still owe, less what is due today, less what goals have set aside so far. Each day after takes off the planned outflows due that day and what goals set aside that day, and adds planned income due that day, whatever the forecast's `include_income` setting says. A later month's budgets all come off on its first day, whatever their date, and the last month's do in full even when `through` comes before that date: the line may read low for it, never high. A bill paid, matched up to 7 days early or settled (`settlePlanItem`) needs nothing. Income due today isn't added, since a balance may already show it, nor is income expected in an account that doesn't count as cash, or in a currency held only on a card. So `projected` is the cash nothing has claimed: negative when it falls short.\n\nIncome isn't matched to what arrived. Paid before its date and already in the balance, it is still added on its date, so the line reads too high by its amount from then on. The caution `income_due_soon` names each planned income due within 7 days after today: check whether it has already arrived.\n\n`low_point` is the earliest day of the lowest `projected`. Its `causes` are what took the line down to it since its last peak, largest first and at most 3: the planned outflows due since, each with its date (`on`), and what each goal set aside since. The peak is the latest day of the highest `projected` before the low point; when no day is above the cash available, it is that cash, and late bills and what this month's budgets still need count too. `causes` is empty only when nothing lowered the line. The emergency fund is beside the line, never taken off it: `dips_into_emergency_fund` says whether the low point is below `emergency_fund_target`. Without a target it is false, with the caution `emergency_fund_not_set`, even for a low point below 0.\n\nCurrencies are never added together or converted: each has its own row, sorted by currency. A blocker leaves a currency without a line (`days` is empty and `low_point` is `null`): an account without a balance blocks its own currency, `no_counted_account_in_currency` blocks one with no open account that counts as cash, and `no_counted_accounts` blocks all of them. `status` is `unavailable` when no currency has a line, `provisional` with any blocker or caution, and `firm` otherwise. The other cautions are those of a 3-month forecast that counts income, as `getForecast` describes them, without `cash_dips_below_emergency_fund`, which the low point says to the day.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "Where each currency's cash is heading over the next 3 months if the plan holds, day by day, and its low point. The window runs from `as_of`, the household's today, to `through`, the day before the same day 3 months on.\n\nThe line starts from the cash the forecast counts, less what this month's budgets still need (all of it today, since when it is spent is unknown), less what bills and one-offs dated before today still owe, less what is due today, less what goals have set aside so far. Each day after takes off the planned outflows due that day and what goals set aside that day, and adds planned income due that day, whatever the forecast's `include_income` setting says. A later month's budgets all come off on its first day, whatever their date, and the last month's do in full even when `through` comes before that date: the line may read low for it, never high. A bill paid, matched up to 7 days early or settled (`settlePlanItem`) needs nothing. Income due today isn't added, since a balance may already show it, nor is income expected in an account that doesn't count as cash, or in a currency held only on a card. So `projected` is the cash nothing has claimed: negative when it falls short.\n\nIncome that already arrived, matched to a deposit up to 7 days early, is in the balance and isn't added again: the `payments` of the forecast's items (`getForecast`) say what was taken as arrived, and by which deposit. The caution `income_due_soon` names each planned income due within 7 days after today that no deposit was matched to, and a later one when an earlier deposit matched to nothing may be it. It is still added on its date, so if it has come the line reads too high by its amount from then on: check whether it has already arrived.\n\n`low_point` is the earliest day of the lowest `projected`. Its `causes` are what took the line down to it since its last peak, largest first and at most 3: the planned outflows due since, each with its date (`on`), and what each goal set aside since. The peak is the latest day of the highest `projected` before the low point; when no day is above the cash available, it is that cash, and late bills and what this month's budgets still need count too. `causes` is empty only when nothing lowered the line. The emergency fund is beside the line, never taken off it: `dips_into_emergency_fund` says whether the low point is below `emergency_fund_target`. Without a target it is false, with the caution `emergency_fund_not_set`, even for a low point below 0.\n\nCurrencies are never added together or converted: each has its own row, sorted by currency. A blocker leaves a currency without a line (`days` is empty and `low_point` is `null`): an account without a balance blocks its own currency, `no_counted_account_in_currency` blocks one with no open account that counts as cash, and `no_counted_accounts` blocks all of them. `status` is `unavailable` when no currency has a line, `provisional` with any blocker or caution, and `firm` otherwise. The other cautions are those of a 3-month forecast that counts income, as `getForecast` describes them, without `cash_dips_below_emergency_fund`, which the low point says to the day.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getCashProjection",
         "parameters": [
           {
@@ -2528,7 +2636,7 @@
           "forecast"
         ],
         "summary": "The cash forecast.",
-        "description": "How much cash the household needs over the window, and how much above that could be invested: `surplus` is `cash_available` minus `cash_needed`, and `cash_needed` is the planned outflows, plus the goals, plus the emergency fund, minus any income counted. Each currency has its own emergency fund target (`setEmergencyFund`), applied only to that currency's totals: a fixed amount, or some months of that currency's recurring `must_pay` and `essentials` outflows, from `as_of`, whatever the horizon. `emergency_funds` lists the targets of the currencies in `totals`.\n\nA currency in use without a target holds nothing back, with the caution `emergency_fund_not_set` naming it.\n\n`status` says how far to trust it. `firm` is a number with nothing to warn about. `provisional` is a number with `cautions`, each saying what might change it. `unavailable` is no number: `surplus` is `null` and `blockers` say why, such as an account without a balance. Several currencies are never netted: `surplus` is `null`, with the blocker `mixed_currencies`, and each row of `totals` has its own.\n\nA planned amount is a positive magnitude with a `direction`. Balances, `cash_available`, `projected_cash` and `surplus` carry a sign: a card owing money is negative, and a negative `surplus` is a shortfall. Amounts are integer minor units.\n\nA bill or one-off a person settled for a month (`settlePlanItem`) counts as nothing in that month: no gross, no gap, no caution. Settled as `paid`, it keeps what it was paid with off its category's budgets, never so far that settling raises the need. `settled` lists it with its amount, so no number silently differs, and it doesn't make the status `provisional` of itself, since a person decided.\n\nEvery number traces to its lines: `accounts` says which balances counted, `items` what each planned item added, `months` the same by calendar month. A stored budget counts its whole month: its occurrences earlier in `as_of`'s month are on its line and in the first month, less the spending bills and one-offs dated up to `as_of` leave in its category. This month's spending counts only where a balance already shows it: posted, not pending, on or before its account's balance date, and not removed or revised by its provider, though a refund flagged so still counts. Money out a balance may not show raises the caution `spending_newer_than_balance`, with `total` for what posted after the balance's date and `pending` for what has not posted, and leaves the number as it is: the forecast assumes each balance already reflects them, so where one doesn't, the cash available is overstated by up to those amounts. Only `expense` spending lowers what a goal needs, so moving money to savings for a goal doesn't.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "How much cash the household needs over the window, and how much above that could be invested: `surplus` is `cash_available` minus `cash_needed`, and `cash_needed` is the planned outflows, plus the goals, plus the emergency fund, minus any income counted. Each currency has its own emergency fund target (`setEmergencyFund`), applied only to that currency's totals: a fixed amount, or some months of that currency's recurring `must_pay` and `essentials` outflows, from `as_of`, whatever the horizon. `emergency_funds` lists the targets of the currencies in `totals`.\n\nA currency in use without a target holds nothing back, with the caution `emergency_fund_not_set` naming it.\n\n`status` says how far to trust it. `firm` is a number with nothing to warn about. `provisional` is a number with `cautions`, each saying what might change it. `unavailable` is no number: `surplus` is `null` and `blockers` say why, such as an account without a balance. Several currencies are never netted: `surplus` is `null`, with the blocker `mixed_currencies`, and each row of `totals` has its own.\n\nA planned amount is a positive magnitude with a `direction`. Balances, `cash_available`, `projected_cash` and `surplus` carry a sign: a card owing money is negative, and a negative `surplus` is a shortfall. Amounts are integer minor units.\n\nA bill or one-off a person settled for a month (`settlePlanItem`) counts as nothing in that month: no gross, no gap, no caution. Settled as `paid`, it keeps what it was paid with off its category's budgets, never so far that settling raises the need. `settled` lists it with its amount, so no number silently differs, and it doesn't make the status `provisional` of itself, since a person decided.\n\nPlanned income that already arrived, matched to a deposit up to 7 days early, is in the balance and counts nowhere else: its line's `payments` says which deposit it was. With `include_income`, `income_due_soon` names each income due within 7 days after `as_of` that no deposit was matched to, and a later one when an earlier deposit matched to nothing may be it. Both still count.\n\nEvery number traces to its lines: `accounts` says which balances counted, `items` what each planned item added, `months` the same by calendar month. A stored budget counts its whole month: its occurrences earlier in `as_of`'s month are on its line and in the first month, less the spending bills and one-offs dated up to `as_of` leave in its category. This month's spending counts only where a balance already shows it: posted, not pending, on or before its account's balance date, and not removed or revised by its provider, though a refund flagged so still counts. Money out a balance may not show raises the caution `spending_newer_than_balance`, with `total` for what posted after the balance's date and `pending` for what has not posted, and leaves the number as it is: the forecast assumes each balance already reflects them, so where one doesn't, the cash available is overstated by up to those amounts. Only `expense` spending lowers what a goal needs, so moving money to savings for a goal doesn't.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getForecast",
         "parameters": [
           {
@@ -2774,6 +2882,210 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FreeMoney"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/future": {
+      "get": {
+        "tags": [
+          "future"
+        ],
+        "summary": "Where net worth is heading.",
+        "description": "Net worth 25 years ahead, as a range, and when it reaches the household's target. It isn't a prediction, a promise or advice: it says where today's net worth and today's saving lead if growth stays the same every year. Give the range with the likely value, never the likely value alone.\n\nEverything is in the display currency at today's exchange rates and in today's money: growth is real, over inflation. A line starts from `inputs.start` and, each month, grows by the exact twelfth root of the yearly growth, rounded to a minor unit, then takes in `inputs.monthly_saving`. `likely` uses `inputs.growth_bp` basis points a year, 500 (5%) unless the household set one. Each month, `pessimistic` is the lowest and `optimistic` the highest of the values at that growth and 150 basis points (1.5 points) either side. Each line has today and the same day of each of the next 25 years. `target` says the first month each line is at or above the target: `likely`, `earliest` on `optimistic` and `latest` on `pessimistic`, `null` when that isn't within 25 years.\n\nThe house is left out unless `include_house` is set: every account in the `illiquid` liquidity class, every `property` and every `mortgage`, with their net in `inputs.house_left_out`. A car goes with it, while its loan stays. `history` is net worth at each month's end so far, by the same rule.\n\nThe monthly saving is what crosses the edge of the accounts the lines start from, averaged over the last 12 complete months. A transfer link between two of them only moved money, whatever it is filed as. One that leaves them is gone: `inputs.monthly_to_house`, such as mortgage payments while the house is left out, or `inputs.monthly_to_uncounted`, to other accounts net worth doesn't count. Money from another of the household's own accounts, such as a house sold or a loan drawn, is never income or a refund. What no link explains goes by its category: on cash and cards, `income` less `expense`, refunds lowering it, less outflows filed nowhere. Goals' spending and charges still pending count. Interest filed as an expense on a loan, and expenses paid from an investment account, are spending too, but nothing an investment or a loan takes in is income: growth covers what investments earn. Money that leaves an investment account filed nowhere is taken as a trade, with no caution. Deposits filed nowhere aren't income. Only months wholly after the first transaction count (`inputs.saving_months`). A saving the household set replaces the average, and `inputs.saving_source` says which was used.\n\n`status` is `unavailable` with a blocker, and then there are no lines; `provisional` with any caution; `firm` otherwise. Go by each `kind`. Blockers: `no_display_currency`, and `no_net_worth_today` when an account has no amount today, none counts or the day isn't filled yet. Cautions: `net_worth_provisional` (`getNetWorth` says why, except for an account that never had a balance, whose `first_on` is `null` there); `house_owes_more_than_its_worth`, a debt the lines don't show; and, only when the saving comes from the data, what may make it too high, with a `monthly` amount: `loan_payments_counted_as_saved`, whole payments, whose interest wasn't saved; `moved_to_closed_accounts`, what went into accounts closed since and never left them, which net worth no longer counts; `unlinked_transfers`, gone to nobody knows where; `linked_transfers_differ`, legs of one currency that aren't equal; `spending_left_out`, charges their provider removed or revised; and `possible_duplicate_inflows`, income and refunds. Also then `account_started_late`, a cash or card account whose transactions cover only some of the months; `months_without_transactions`, those with nothing on any cash or card account, so one account's silent months aren't said; `transfer_link_rate_mismatch`, a link across currencies whose legs disagree by more than 5%, and no caution says it below that; and `transfer_link_rate_unchecked`, one no rate can check; `saving_rate_stale`; `saving_from_fewer_months`; and `no_saving_history`, which takes the saving as zero. Whatever the saving, `saving_currency_not_converted`, money left out for want of a rate; and `target_in_other_currency` and `saving_in_other_currency`, a setting ignored since the display currency changed.\n\nTax, inflation beyond real growth, and good and bad years aren't modelled. A projection too large to represent is 422.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "operationId": "getFuture",
+        "responses": {
+          "200": {
+            "description": "The projection, even when it has no lines: see `status`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Future"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/future/settings": {
+      "patch": {
+        "tags": [
+          "future"
+        ],
+        "summary": "Changes what the projection is made with.",
+        "description": "Changes the settings given and answers the projection they make, as `getFuture` does. A field left out stays; `null` clears the target, or returns the growth or the monthly saving to its default. The defaults are no target, a growth of 500 basis points (5% a year over inflation), the monthly saving of the last 12 months' transactions, and the house left out. Set the monthly saving when that year was unusual, such as one with a large purchase.\n\nAn amount must be in the display currency, and is refused with 422 without one. So is a target outside 1 to 10^15 minor units, a growth outside -500 to 1500, a monthly saving past 10^15 either way, and settings whose projection is too large to represent: nothing is saved then. Audited as `household.future.update` with the old and new values; the same settings again write nothing.\n\nNeeds `write`, and from a token limited to areas the `plan` area; a token with account grants also needs `all` at `write`, as for a planned item. The refusal is the same whatever exists.",
+        "operationId": "updateFutureSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FutureSettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The projection with the settings as they now are.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Future"
                 }
               }
             }
@@ -5643,7 +5955,7 @@
           "reports"
         ],
         "summary": "Plan versus actual.",
-        "description": "Per category and month, what the plan says against what happened. `planned` is the occurrences of today's active items falling in the month, not spread across months, and the plan has no history, so changing an item rewrites past months. `actual` is posted splits on any of the household's accounts: positive for spending in an `expense` category and for income in an `income` one, net of refunds, so it can be negative. `transfer` categories don't count. `difference` is `planned` minus `actual`, and `rolling_average` the mean of `actual` over the `average_months` calendar months ending at that month, zeros included.\n\nMost money that isn't in `actual` is reported beside it, at what its splits say, not the transaction's revised amount. Not reported here: a deposit with no splits, which may be income (`getSpending` has it in `uncategorized_inflows`), what is in a `transfer` category, pending transactions, and money with no splits on invested or illiquid accounts or on accounts that aren't the household's (`listTransactions` has them). `not_the_households` is the net of categorized money on those last ones, whatever its flags. A charge, or a deposit in an `income` category, whose provider removed it or revised it away from its splits stays out of `actual`, with the amount in `left_out`; a refund on such a transaction keeps counting. A possible duplicate stays in `actual`, with the amount in `possible_duplicate`. A split linked to a goal counts only on that goal's line in `goals`, as `spent_against` beside what its schedule `accrued`, and a removed, revised or possibly duplicate charge there is in that line's `left_out`. Outflows with no splits are never spending: `uncategorized` lists them, without invested and illiquid accounts. What a transfer link between two counted accounts says moved is out of all of these, whatever it is filed as: `moved_between_counted_accounts` says what left and what arrived, per month and currency, and a difference between the legs stays as filed. Any other link changes nothing here. An account closed since its leg posted still counts.\n\nAn occurrence a person settled (`settlePlanItem`) stays in `planned`, since it is what was planned: a row's `settled` says how much of `planned` it is, and the list `settled` says which item, for which month, and whether `paid` or `skipped`. A settled occurrence takes no share of the spending in `rollovers`, since that spending wasn't for it.\n\n`rollovers` has a line for each category and currency with a budget: what was `budgeted` over the reported months up to today's, what they `spent` on it while a budget was running, once bills and one-offs dated up to today have taken their share, and the `rollover` between them, positive for unspent and negative for overspent. It is a window over those months, not a running balance, so moving `from` changes it, and today's month counts all its budget occurrences. A bill has none, and the forecast doesn't carry it over. `partial_months` names the reported month holding today, whose figures aren't final. Amounts are integer minor units, and currencies are never netted.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "Per category and month, what the plan says against what happened. `planned` is the occurrences of today's active items falling in the month, not spread across months, at the amount, category and spending kind the item had that month, on today's schedule. `actual` is posted splits on any of the household's accounts: positive for spending in an `expense` category and for income in an `income` one, net of refunds, so it can be negative. `transfer` categories don't count. `difference` is `planned` minus `actual`, and `rolling_average` the mean of `actual` over the `average_months` calendar months ending at that month, zeros included.\n\nMost money that isn't in `actual` is reported beside it, at what its splits say, not the transaction's revised amount. Not reported here: a deposit with no splits, which may be income (`getSpending` has it in `uncategorized_inflows`), what is in a `transfer` category, pending transactions, and money with no splits on invested or illiquid accounts or on accounts that aren't the household's (`listTransactions` has them). `not_the_households` is the net of categorized money on those last ones, whatever its flags. A charge, or a deposit in an `income` category, whose provider removed it or revised it away from its splits stays out of `actual`, with the amount in `left_out`; a refund on such a transaction keeps counting. A possible duplicate stays in `actual`, with the amount in `possible_duplicate`. A split linked to a goal counts only on that goal's line in `goals`, as `spent_against` beside what its schedule `accrued`, and a removed, revised or possibly duplicate charge there is in that line's `left_out`. Outflows with no splits are never spending: `uncategorized` lists them, without invested and illiquid accounts. What a transfer link between two counted accounts says moved is out of all of these, whatever it is filed as: `moved_between_counted_accounts` says what left and what arrived, per month and currency, and a difference between the legs stays as filed. Any other link changes nothing here. An account closed since its leg posted still counts.\n\nAn occurrence a person settled (`settlePlanItem`) stays in `planned`, since it is what was planned: a row's `settled` says how much of `planned` it is, and the list `settled` says which item, for which month, and whether `paid` or `skipped`. In `rollovers` one settled as `paid` takes the payment that fits it, or up to its amount of the spending, once over the reported months, and one settled as `skipped` takes nothing.\n\n`rollovers` has a line for each category and currency with a budget: what was `budgeted` over the reported months up to today's, what they `spent` on it while a budget was running, less what bills and one-offs take as in the forecast, and the `rollover` between them, positive for unspent and negative for overspent. A payment that may be the budget's own spending stays on the budget, up to the bill's amount. It is a window over those months, not a running balance, so moving `from` changes it, and today's month counts all its budget occurrences. A bill has none, and the forecast doesn't carry it over. `partial_months` names the reported month holding today, whose figures aren't final. Amounts are integer minor units, and currencies are never netted.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getPlanVsActual",
         "parameters": [
           {
@@ -9473,7 +9785,7 @@
           },
           {
             "type": "object",
-            "description": "The plan uses a currency no open account that counts as cash is in. Free money and the\ncash projection have no number for it; the forecast never raises it.",
+            "description": "The plan uses a currency no open account that counts as cash is in. Free money and the\ncash projection have no number for it, and a month's buckets don't know what was spent in\nit; for a past month, an account open during it is enough. The forecast never raises it.",
             "required": [
               "currency",
               "kind"
@@ -9492,6 +9804,237 @@
           }
         ],
         "description": "Why there is no number at all."
+      },
+      "Bucket": {
+        "type": "object",
+        "description": "One planned outflow in one month.",
+        "required": [
+          "item",
+          "name",
+          "tier",
+          "kind",
+          "category",
+          "effective_from",
+          "planned",
+          "spent",
+          "left",
+          "over",
+          "period",
+          "pace"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/CategoryId"
+          },
+          "effective_from": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CalendarMonth",
+                "description": "The month the values used here took effect from; null when they are the item's first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "item": {
+            "$ref": "#/components/schemas/PlannedItemId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BucketKind"
+          },
+          "left": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What it still needs, never below 0. For a bill or a one-off, its unpaid occurrences: one\npaid for less, or skipped, needs nothing."
+          },
+          "name": {
+            "type": "string"
+          },
+          "over": {
+            "$ref": "#/components/schemas/Money",
+            "description": "How far spending went past the plan, never below 0. A bill's occurrences don't make up for\neach other, so one may have both `left` and `over`."
+          },
+          "pace": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Pace",
+                "description": "Only for this month's budgets that repeat monthly or more often."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "period": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BucketPeriod",
+                "description": "The whole months `planned` and `spent` cover, for a budget that repeats less often than\nmonthly; null for any other bucket, which covers `month`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "planned": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Its occurrences in the month, or in `period`, at the values in force in the month."
+          },
+          "spent": {
+            "$ref": "#/components/schemas/Money",
+            "description": "For a bill or a one-off, what paid it, or its planned amount where a person settled it as\npaid. For a budget, its share of the category's spending, never below 0, so that each\npurchase counts on one budget. Those sharing a category are used up in date order, and the\nlast carries what is past them all; one that repeats less often than monthly comes after\nthe others, and only what a month spent past them counts for it."
+          },
+          "tier": {
+            "$ref": "#/components/schemas/PlanTier"
+          }
+        }
+      },
+      "BucketKind": {
+        "type": "string",
+        "description": "What a bucket is.",
+        "enum": [
+          "bill",
+          "budget",
+          "one_off"
+        ]
+      },
+      "BucketPeriod": {
+        "type": "object",
+        "description": "Whole calendar months.",
+        "required": [
+          "from",
+          "until_exclusive"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the first month."
+          },
+          "until_exclusive": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the month after the last."
+          }
+        }
+      },
+      "BucketTotals": {
+        "type": "object",
+        "description": "One currency's buckets added up, goals left out. A budget that repeats less often than monthly\nadds its whole period.",
+        "required": [
+          "currency",
+          "planned",
+          "spent",
+          "left",
+          "over",
+          "free_money"
+        ],
+        "properties": {
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "free_money": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "Free money today. Null for a past month, or when a blocker leaves the currency without a\nnumber."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "left": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "over": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "planned": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "spent": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "Buckets": {
+        "type": "object",
+        "description": "For one month, what every bill, budget and goal planned, spent and has left.",
+        "required": [
+          "month",
+          "as_of",
+          "current",
+          "buckets",
+          "goals",
+          "totals",
+          "emergency_funds",
+          "status",
+          "blockers",
+          "cautions"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it is worked out at: the household's today, or a past month's last day. A bill of\na past month may have been paid after it."
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Blocker"
+            },
+            "description": "`no_counted_account_in_currency` names a currency of the plan in which no account that\ncounts as cash was open in `month`, so nothing spent in it is known, and\n`no_counted_accounts` says that none was in any currency. An account closed since was open\nfor what is dated up to the day after it closed."
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Bucket"
+            },
+            "description": "By tier (`must_pay`, `essentials`, `flexible`), then name, then item."
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Caution"
+            }
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether `month` is the household's current one."
+          },
+          "emergency_funds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/EmergencyFundBucket"
+            },
+            "description": "One per currency in use, sorted by currency. Null for a past month: what the emergency\nfund holds is only known today."
+          },
+          "goals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GoalBucket"
+            },
+            "description": "By name, then item."
+          },
+          "month": {
+            "$ref": "#/components/schemas/CalendarMonth"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ForecastStatus",
+            "description": "`unavailable` when no currency has a balance to read spending by, so what was spent isn't\nknown; `provisional` with any blocker or caution; `firm` otherwise."
+          },
+          "totals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BucketTotals"
+            },
+            "description": "One per currency, sorted by currency. Never added together."
+          }
+        }
       },
       "CalendarMonth": {
         "type": "string",
@@ -10491,7 +11034,7 @@
           },
           {
             "type": "object",
-            "description": "Planned income due within a week after today, which the cash projection adds on `on`. If\nit has already arrived, the balance shows it and the line counts it twice, `amount` too\nhigh from that day. Only the cash projection raises it.",
+            "description": "Planned income that no deposit was matched to, so it still counts, on `on`: due within 7\ndays after `as_of` (and after today), or later when a deposit matched to nothing may be it.\nIf it has already arrived, the balance shows it and it counts twice, `amount` too high from\nthat day. Look for a deposit posted more than 7 days before `on`, filed under another\ncategory or under none, paid in parts, more than 10% below `amount`, marked as a possible\nduplicate, pending,\nor newer than its account's balance. The cash projection raises it, and a forecast with\n`include_income`.",
             "required": [
               "item",
               "name",
@@ -10818,6 +11361,42 @@
           }
         },
         "additionalProperties": false
+      },
+      "EmergencyFundBucket": {
+        "type": "object",
+        "description": "One currency's emergency fund today, as free money counts it.",
+        "required": [
+          "currency",
+          "target",
+          "held"
+        ],
+        "properties": {
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "held": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "How much of the target the cash covers, 0 when none is set. Null when a blocker leaves the\ncurrency without a number."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "The target in money; null when none is set."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "EmergencyFundTarget": {
         "oneOf": [
@@ -11218,6 +11797,733 @@
           }
         }
       },
+      "Future": {
+        "type": "object",
+        "description": "The answer. Every amount is in the display currency and in today's money.",
+        "required": [
+          "as_of",
+          "display_currency",
+          "status",
+          "settings",
+          "inputs",
+          "history",
+          "likely",
+          "pessimistic",
+          "optimistic",
+          "target",
+          "blockers",
+          "cautions"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date",
+            "description": "The household's day the projection starts from."
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FutureBlocker"
+            },
+            "description": "Why there are no lines; not empty exactly when `status` is `unavailable`."
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FutureCaution"
+            },
+            "description": "What keeps the lines but stops them being firm."
+          },
+          "display_currency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Currency",
+                "description": "What every amount is in; `null` until an admin sets it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FuturePoint"
+            },
+            "description": "Net worth so far, oldest first, without the house when it is left out. A day whose\ntotal isn't known is left out."
+          },
+          "inputs": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FutureInputs",
+                "description": "What the lines were made from; `null` when `status` is `unavailable`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "likely": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FuturePoint"
+            },
+            "description": "Today and each of the next 25 years, at the household's growth."
+          },
+          "optimistic": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FuturePoint"
+            },
+            "description": "The high side of the range on the same days: the highest of the same three values."
+          },
+          "pessimistic": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FuturePoint"
+            },
+            "description": "The low side of the range on the same days: the lowest of the values at the\nhousehold's growth and 1.5 points either side."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/FutureSettings",
+            "description": "What the household chose, as stored. `inputs` says what was used."
+          },
+          "status": {
+            "$ref": "#/components/schemas/FutureStatus",
+            "description": "How far to trust the numbers."
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TargetReach",
+                "description": "`null` when none is set in the display currency, or `status` is `unavailable`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "FutureBlocker": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_display_currency"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_net_worth_today"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Why there are no lines. `no_display_currency`: an admin has to choose one.\n`no_net_worth_today`: net worth has no total for today."
+      },
+      "FutureCaution": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The net worth the lines start from isn't firm: a balance or a rate is old or missing,\nor something else the net worth report warns about.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "net_worth_provisional"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The house is left out and more is owed on it than it is worth, or its value isn't\nrecorded: this much is owed beyond what the lines show.",
+            "required": [
+              "owed",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "house_owes_more_than_its_worth"
+                ]
+              },
+              "owed": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month was paid into loans the lines count and is taken as saved. The part\nthat repaid the loan is; the interest isn't, and coffer can't tell them apart. These are\nthe whole payments: what the loan's own account records as spent, interest or a purchase,\nis spending, and isn't taken off them.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "loan_payments_counted_as_saved"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month of what went into accounts closed since never left them, as far as the\ntransactions say. Net worth stops counting a closed account, so it isn't in the lines,\nand the saving takes it as still there.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "moved_to_closed_accounts"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month left the accounts the lines start from as transfers that no link says\narrived, over what came in the same way in the same month. What a loan grew by, filed\nnowhere, is in it too. It is taken as still there.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "unlinked_transfers"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The two legs of linked transfers in one currency differ by this much a month. Both are\ntaken as money that only moved, so spending may be missing.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "linked_transfers_differ"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month of charges isn't in the spending, since their provider removed them\nor revised them away from their splits. A revised one is at its new amount.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "spending_left_out"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month of the income and refunds is on transactions flagged as possible\nduplicates.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "possible_duplicate_inflows"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This cash or card account's own transactions cover only the last `months` of the months\naveraged: what it took in and paid before isn't known, and the average is spread over\nall of them.",
+            "required": [
+              "account",
+              "months",
+              "kind"
+            ],
+            "properties": {
+              "account": {
+                "$ref": "#/components/schemas/AccountId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "account_started_late"
+                ]
+              },
+              "months": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This many of the months averaged have nothing on any cash or card account.",
+            "required": [
+              "months",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "months_without_transactions"
+                ]
+              },
+              "months": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The latest rate for this currency, or for the display currency, is more than 7 days old,\nso what the saving holds in it may be worth something else today.",
+            "required": [
+              "currency",
+              "rate_on",
+              "kind"
+            ],
+            "properties": {
+              "currency": {
+                "$ref": "#/components/schemas/Currency"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "saving_rate_stale"
+                ]
+              },
+              "rate_on": {
+                "type": "string",
+                "format": "date"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This transfer link is in two currencies, and there is no usable rate to compare its legs\nat. It counts as moved money, so spending may be missing.",
+            "required": [
+              "link",
+              "outflow",
+              "inflow",
+              "kind"
+            ],
+            "properties": {
+              "inflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What arrived."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transfer_link_rate_unchecked"
+                ]
+              },
+              "link": {
+                "$ref": "#/components/schemas/TransferLinkId"
+              },
+              "outflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What left, negative."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The legs of this transfer link in two currencies differ by more than the tolerance at\nthe rate for the day they posted, such as for a slipped decimal point. It still counts\nas moved money, so spending may be missing.",
+            "required": [
+              "link",
+              "outflow",
+              "inflow",
+              "expected_inflow",
+              "rate_on",
+              "manual_rate",
+              "kind"
+            ],
+            "properties": {
+              "expected_inflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What the outflow comes to in the inflow's currency at the rate used."
+              },
+              "inflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What arrived."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transfer_link_rate_mismatch"
+                ]
+              },
+              "link": {
+                "$ref": "#/components/schemas/TransferLinkId"
+              },
+              "manual_rate": {
+                "type": "boolean",
+                "description": "An admin entered a rate used."
+              },
+              "outflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What left, negative."
+              },
+              "rate_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date of the older rate used."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The monthly saving is an average over fewer than 12 months.",
+            "required": [
+              "months",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "saving_from_fewer_months"
+                ]
+              },
+              "months": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "No complete month of transactions yet, so the monthly saving is taken as zero.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_saving_history"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "No exchange rate for this currency, so what came in, went out or is doubtful in it is in\nno monthly amount, nor in a monthly saving taken from them, nor in another caution.",
+            "required": [
+              "currency",
+              "kind"
+            ],
+            "properties": {
+              "currency": {
+                "$ref": "#/components/schemas/Currency"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "saving_currency_not_converted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The monthly saving set is in this currency, not the display currency, so the data's is\nused instead.",
+            "required": [
+              "currency",
+              "kind"
+            ],
+            "properties": {
+              "currency": {
+                "$ref": "#/components/schemas/Currency"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "saving_in_other_currency"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The target is in this currency, not the display currency, so it is ignored.",
+            "required": [
+              "currency",
+              "kind"
+            ],
+            "properties": {
+              "currency": {
+                "$ref": "#/components/schemas/Currency"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "target_in_other_currency"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Something that keeps the lines but stops them being firm."
+      },
+      "FutureInputs": {
+        "type": "object",
+        "description": "What the lines were made from.",
+        "required": [
+          "start",
+          "house_left_out",
+          "include_house",
+          "monthly_saving",
+          "saving_source",
+          "monthly_income",
+          "monthly_spending",
+          "monthly_to_house",
+          "monthly_to_uncounted",
+          "saving_months",
+          "growth_bp",
+          "spread_bp",
+          "horizon_years"
+        ],
+        "properties": {
+          "growth_bp": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The yearly growth over inflation of the likely line, in basis points."
+          },
+          "horizon_years": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "house_left_out": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What leaving the house out took from net worth, its mortgages already subtracted; zero\nwhen it counts."
+          },
+          "include_house": {
+            "type": "boolean"
+          },
+          "monthly_income": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The average month's income on the cash and cards the lines start from, even when the\nsaving was set. Money from another of the household's own accounts is never in it, nor is\nwhat an investment earns. Rounded on its own, as each monthly amount is, so they can\ndiffer by a few minor units."
+          },
+          "monthly_saving": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Added each month; negative when more goes out than comes in. From the data, it is\n`monthly_income` less `monthly_spending`, `monthly_to_house` and\n`monthly_to_uncounted`."
+          },
+          "monthly_spending": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The average month's spending on the accounts the lines start from, positive, even when\nthe saving was set. Money spent on a goal is in it, and so are outflows filed nowhere. A\nlinked transfer never is, whatever it is filed as."
+          },
+          "monthly_to_house": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What an average month's transfer links moved into the house while it is left out, such\nas mortgage payments, whatever they are filed as. Zero when the house counts."
+          },
+          "monthly_to_uncounted": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The same into the other accounts net worth doesn't count, such as a child's."
+          },
+          "saving_months": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many complete months the averages are over: 0 to 12.",
+            "minimum": 0
+          },
+          "saving_source": {
+            "$ref": "#/components/schemas/SavingSource"
+          },
+          "spread_bp": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How far either side of `growth_bp` the range goes, in basis points."
+          },
+          "start": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Where the lines start: net worth today, without the house when it is left out."
+          }
+        }
+      },
+      "FuturePoint": {
+        "type": "object",
+        "description": "What net worth is, or would be, on one day.",
+        "required": [
+          "on",
+          "value"
+        ],
+        "properties": {
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "value": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "FutureSettings": {
+        "type": "object",
+        "description": "What the household chose. `null` means it didn't: no target, the default growth, and the\nmonthly saving its transactions say.",
+        "required": [
+          "target",
+          "growth_bp",
+          "monthly_saving",
+          "include_house"
+        ],
+        "properties": {
+          "growth_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The yearly growth over inflation, in basis points: 500 is 5%.",
+            "maximum": 1500,
+            "minimum": -500
+          },
+          "include_house": {
+            "type": "boolean",
+            "description": "Whether hard-to-sell accounts and mortgages count."
+          },
+          "monthly_saving": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "What is saved each month, negative for spending more than comes in: at most 10^15\nminor units either way."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "The net worth to reach: 1 to 10^15 minor units."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "FutureSettingsPatch": {
+        "type": "object",
+        "description": "The settings to change. A field left out stays as it is.",
+        "properties": {
+          "growth_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The yearly growth over inflation, in basis points: 500 is 5%. `null` returns to the\ndefault, 500.",
+            "maximum": 1500,
+            "minimum": -500
+          },
+          "include_house": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether hard-to-sell accounts and mortgages count; `null` leaves it."
+          },
+          "monthly_saving": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "What is saved each month, in minor units of the display currency, negative for\nspending more than comes in: at most 10^15 either way. `null` returns to what the\nlast 12 months' transactions say."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "The net worth to reach, 1 to 10^15 minor units of the display currency; `null` for\nnone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FutureStatus": {
+        "type": "string",
+        "description": "How far to trust the numbers.",
+        "enum": [
+          "firm",
+          "provisional",
+          "unavailable"
+        ]
+      },
       "FxCoverage": {
         "type": "object",
         "description": "What is known about fetching one currency's rates.",
@@ -11344,6 +12650,55 @@
           }
         }
       },
+      "GoalBucket": {
+        "type": "object",
+        "description": "One goal, at `as_of`.",
+        "required": [
+          "item",
+          "name",
+          "target",
+          "start_on",
+          "due_on",
+          "completed",
+          "set_aside",
+          "spent",
+          "remaining"
+        ],
+        "properties": {
+          "completed": {
+            "type": "boolean"
+          },
+          "due_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "item": {
+            "$ref": "#/components/schemas/PlannedItemId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "remaining": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The target less `spent`, never below 0."
+          },
+          "set_aside": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What should be set aside by `as_of`, less what was spent, as free money counts it: 0 once\nthe goal is completed."
+          },
+          "spent": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The spending linked to it, never below 0."
+          },
+          "start_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "target": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
       "GoalLine": {
         "type": "object",
         "description": "A sinking fund's figures.",
@@ -11367,6 +12722,34 @@
           },
           "target": {
             "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "GoalProgress": {
+        "type": "object",
+        "description": "How far a goal has come, at the household's today.",
+        "required": [
+          "accrued",
+          "set_aside",
+          "spent",
+          "remaining"
+        ],
+        "properties": {
+          "accrued": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The share of the target its schedule says should have been put aside by today, whatever\nwas spent."
+          },
+          "remaining": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The target less `spent`, never below 0."
+          },
+          "set_aside": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What should be set aside today: `accrued` less `spent`, never below 0. 0 once the goal is\ncompleted."
+          },
+          "spent": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The spending linked to it, never below 0."
           }
         }
       },
@@ -11722,7 +13105,7 @@
           "occurrences": {
             "type": "integer",
             "format": "int32",
-            "description": "How many times it falls in the window, and for a stored budget earlier in `as_of`'s\nmonth too: 0 for a goal. An inflow counts only from the day after `as_of`, and a bill\nalready paid, up to a week early, isn't counted (it is in `payments`).",
+            "description": "How many times it falls in the window, and for a stored budget earlier in `as_of`'s\nmonth too: 0 for a goal. An inflow counts only from the day after `as_of`. A bill already\npaid and income that already arrived, up to a week early, aren't counted (they are in\n`payments`).",
             "minimum": 0
           },
           "payments": {
@@ -11730,7 +13113,7 @@
             "items": {
               "$ref": "#/components/schemas/OccurrencePayment"
             },
-            "description": "For a stored recurring bill or one-off: each occurrence from the start of last month up\nto and including `as_of`, and each later one a payment already paid, by date, and what\npaid it. A settled one isn't here but in `settled`. Empty for anything else."
+            "description": "For a stored recurring bill or one-off: each occurrence from the start of last month up\nto and including `as_of`, and each later one a payment already paid, by date, and what\npaid it. A settled one isn't here but in `settled`.\n\nFor stored income: only the occurrences dated `as_of` up to 7 days on that already arrived,\nby date, and the deposit in `paid_by`. The money is in the cash available, so they count\nnowhere else. Empty for anything else."
           },
           "reduced_by": {
             "$ref": "#/components/schemas/Money",
@@ -13043,7 +14426,7 @@
       },
       "OccurrencePayment": {
         "type": "object",
-        "description": "One occurrence of a bill, and the transaction that paid it.",
+        "description": "One occurrence of a bill and the transaction that paid it, or of planned income and the deposit\nit arrived as.",
         "required": [
           "on",
           "amount",
@@ -13130,9 +14513,36 @@
         },
         "additionalProperties": false
       },
+      "Pace": {
+        "type": "object",
+        "description": "How fast a budget is being spent, linear over the calendar month. In thousandths, rounded\nhalf-even.",
+        "required": [
+          "elapsed_permille",
+          "spent_permille",
+          "ahead"
+        ],
+        "properties": {
+          "ahead": {
+            "type": "boolean",
+            "description": "Whether the budget is being spent faster than the month goes by."
+          },
+          "elapsed_permille": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The days gone by, today included, over the days in the month.",
+            "minimum": 0
+          },
+          "spent_permille": {
+            "type": "integer",
+            "format": "int32",
+            "description": "What was spent over what was planned: past 1000 when the budget is overspent. A share too\nlarge to write reads as the largest there is.",
+            "minimum": 0
+          }
+        }
+      },
       "PaidBy": {
         "type": "object",
-        "description": "The transaction matched to an occurrence. If it is wrong, settling the occurrence's month\nsends it to the next one, and filing it in another category takes it away.",
+        "description": "The transaction matched to an occurrence. If it is wrong, settling the occurrence's month\nsends it to the next one, and filing it in another category takes it away. Income can't be\nsettled, so only filing its deposit elsewhere does.",
         "required": [
           "transaction",
           "posted_on",
@@ -13142,11 +14552,11 @@
         "properties": {
           "amount": {
             "$ref": "#/components/schemas/Money",
-            "description": "What it spent in the item's category, a positive magnitude, after any refund of it."
+            "description": "What it spent in the item's category, a positive magnitude, after any refund of it. For\nincome, what it brought in there."
           },
           "difference": {
             "$ref": "#/components/schemas/Money",
-            "description": "`amount` less the occurrence's: negative when it paid less than planned. Whatever it is,\nthe occurrence counts as paid."
+            "description": "`amount` less the occurrence's: negative when it was less than planned. Whatever it is,\nthe occurrence counts as paid, or as arrived."
           },
           "posted_on": {
             "type": "string",
@@ -13727,6 +15137,7 @@
           "tier",
           "settlements",
           "versions",
+          "goal",
           "created_at",
           "updated_at"
         ],
@@ -13759,6 +15170,17 @@
           },
           "direction": {
             "$ref": "#/components/schemas/PlanDirection"
+          },
+          "goal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GoalProgress",
+                "description": "A goal's progress today. `null` on anything else, and on every goal for a token without\n`all` at `transactions`: the spending it counts may be on any account."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "$ref": "#/components/schemas/PlannedItemId"
@@ -14290,7 +15712,7 @@
           },
           "spent": {
             "$ref": "#/components/schemas/Money",
-            "description": "What those months spent on them, while a budget was running: each month's `actual`\nonce the bills and one-offs dated up to and including today have taken their share, a\nsettled one taking none. A month of refunds lowers it."
+            "description": "What those months spent on them, while a budget was running: each month's `actual`\nless the payments posted in it that paid a bill or a one-off, whichever month's and\nwhatever it planned. A finished month's payments each go to the nearest bill they fit,\ntoday's month's as the forecast matches them. A bill settled as `paid` that no payment\nfits takes up to its amount from its own month; one nothing paid, or skipped, takes\nnothing. Refunds lower it."
           }
         }
       },
@@ -14860,6 +16282,14 @@
             "format": "date-time"
           }
         }
+      },
+      "SavingSource": {
+        "type": "string",
+        "description": "Where the monthly saving comes from.",
+        "enum": [
+          "data",
+          "set"
+        ]
       },
       "Scope": {
         "type": "string",
@@ -15625,6 +17055,50 @@
           "initial"
         ]
       },
+      "TargetReach": {
+        "type": "object",
+        "description": "When the target is reached, to the month. A date is `null` when that isn't within 25\nyears, and today when it is `already` reached.",
+        "required": [
+          "target",
+          "already",
+          "likely",
+          "earliest",
+          "latest"
+        ],
+        "properties": {
+          "already": {
+            "type": "boolean",
+            "description": "Net worth is at or above it today."
+          },
+          "earliest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "At the high side of the range."
+          },
+          "latest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "At the low side of the range."
+          },
+          "likely": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "On the likely line."
+          },
+          "target": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
       "TransactionFlag": {
         "type": "string",
         "description": "Something about a transaction that needs a person's attention.",
@@ -16192,6 +17666,10 @@
     {
       "name": "forecast",
       "description": "How much cash the household needs over the coming months, and how much above that could be invested. A planned amount is a positive magnitude with a direction; a balance, `cash_available`, `projected_cash` and `surplus` carry a sign, and a negative `surplus` is a shortfall."
+    },
+    {
+      "name": "future",
+      "description": "Where net worth is heading over 25 years, as a range in today's money, and when it reaches the household's target. Not a prediction or advice."
     },
     {
       "name": "reports",

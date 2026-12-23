@@ -179,6 +179,17 @@ impl Ledger {
         actor: &Actor,
         query_for: impl FnOnce(Date) -> NetWorthQuery,
     ) -> Result<NetWorthReport, LedgerError> {
+        let (_, report, _) = self.net_worth_and_accounts(actor, query_for).await?;
+        Ok(report)
+    }
+
+    /// [`Self::net_worth_by_day`] with the household's day it was made on and the accounts
+    /// it was made from, from the same read.
+    pub(super) async fn net_worth_and_accounts(
+        &self,
+        actor: &Actor,
+        query_for: impl FnOnce(Date) -> NetWorthQuery,
+    ) -> Result<(Date, NetWorthReport, Vec<AccountRecord>), LedgerError> {
         authorize(actor, Action::ReadHousehold)?;
         let scope = self
             .access
@@ -232,7 +243,8 @@ impl Ledger {
                 .map(|record| report_account(record, &zone))
                 .collect(),
         };
-        net_worth_report(&input).map_err(refused)
+        let report = net_worth_report(&input).map_err(refused)?;
+        Ok((today, report, data.accounts))
     }
 
     /// Why rates may be missing, per currency of a visible account or the display

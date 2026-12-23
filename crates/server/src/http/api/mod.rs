@@ -4,11 +4,13 @@
 
 mod accounts;
 mod audit;
+mod buckets;
 mod categories;
 pub(crate) mod connections;
 pub mod extract;
 mod forecast;
 mod free_money;
+mod future;
 mod fx;
 mod household;
 pub(super) mod mcp;
@@ -91,7 +93,10 @@ fn routes() -> ApiRouter {
         .op(routes!(forecast::get))
         .op(routes!(forecast::what_if))
         .op(routes!(free_money::get))
+        .op(routes!(buckets::get))
         .op(routes!(projection::get))
+        .op(routes!(future::get))
+        .op(routes!(future::update_settings))
         .op(routes!(reports::plan_vs_actual))
         .op(routes!(reports::net_worth))
         .op(routes!(spending::get))

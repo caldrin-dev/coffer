@@ -548,8 +548,9 @@ fn duplicates_sentence(count: u32) -> String {
 /// Planned income that may already be in the balance.
 fn income_soon_sentence(name: &str, on: Date, amount: Money) -> String {
     format!(
-        "{name}, {}, is due on {}. If it has already arrived, the balance shows it and it counts \
-         twice.",
+        "{name}, {}, is due on {}, and no deposit matches it. If it has already arrived, more \
+         than a week early, under another category or in parts, the balance shows it and it \
+         counts twice.",
         magnitude(amount),
         day(on),
     )

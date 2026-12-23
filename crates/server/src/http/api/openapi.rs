@@ -30,6 +30,7 @@ pub(super) mod tags {
     pub const TRANSACTIONS: &str = "transactions";
     pub const PLAN: &str = "plan";
     pub const FORECAST: &str = "forecast";
+    pub const FUTURE: &str = "future";
     pub const REPORTS: &str = "reports";
     pub const FX: &str = "fx";
     pub const CONNECTIONS: &str = "connections";
@@ -46,7 +47,7 @@ pub fn document() -> OpenApi {
 }
 
 /// What each of [`tags`] covers.
-fn operation_tags() -> [Tag; 14] {
+fn operation_tags() -> [Tag; 15] {
     let tag = |name: &str, description: &str| {
         TagBuilder::new()
             .name(name)
@@ -93,6 +94,11 @@ fn operation_tags() -> [Tag; 14] {
              that could be invested. A planned amount is a positive magnitude with a \
              direction; a balance, `cash_available`, `projected_cash` and `surplus` carry a \
              sign, and a negative `surplus` is a shortfall.",
+        ),
+        tag(
+            tags::FUTURE,
+            "Where net worth is heading over 25 years, as a range in today's money, and when \
+             it reaches the household's target. Not a prediction or advice.",
         ),
         tag(
             tags::REPORTS,

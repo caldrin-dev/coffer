@@ -27,8 +27,17 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `book.rs`, `lines.rs` and `cautions.rs` hold the running amounts, the line each
   account, item and goal gets, and what makes the answer provisional; `free_money.rs`
   computes free money per currency from the same pieces, and `projection.rs` the cash
-  projection, day by day over 3 months with its low point and, in `projection/causes.rs`, what caused it, so the three can't disagree); `spending`,
-  the report of where money went over a period; `fx`, exchange rates held
+  projection, day by day over 3 months with its low point and, in `projection/causes.rs`, what caused it, so the three can't disagree;
+  `bills_paid.rs` says what paid each occurrence of a bill, `income_arrived.rs` which planned
+  income already arrived and which may have (spec R9d),
+  `months.rs` keeps the one record of closed months (spec R9c) that past buckets, long budgets and
+  `plan_report/rollover.rs` read, with `months/pairing.rs` matching its payments once and
+  `months/this_month.rs` keeping it in step with the forecast, and `buckets.rs` says what each
+  bill, budget and goal planned, spent and has left in one month, from the same pieces again, with
+  `buckets/period.rs` for a budget that repeats less often than monthly and `buckets/shares.rs`
+  for which budget of a category each purchase counts on, never two); `spending`,
+  the report of where money went over a period; `future`, net worth 25 years ahead in today's
+  money, with a range, a target's dates and the monthly saving the data says; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
   periods and the report). No I/O.
@@ -46,7 +55,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
   with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
-  (`spending.rs`) uses too.
+  (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its read,
+  with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
+  which the domain's one rule for the saving (`future/saving.rs`) reads.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies, identity, sessions, agent tokens); `http` (router, request
@@ -88,7 +99,11 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   admin, audited, and read only with the forecast's access), the `forecast` and its what-if,
   the `spending` report (the forecast's access),
   `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
-  input and access, the `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
+  input and access, `buckets` (a month's, from that input and access and, for budgets that repeat
+  less often than monthly, the months of their periods, all from the store's one read in
+  `forecast/months.rs`), `future` (net worth's own report and a year of transactions handed to the
+  domain's projection, with the forecast's access, and its settings, changed in the `plan` area),
+  the `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
   what the actor sees at `balances`, and hands it to the domain's report),
   `manual_rates` (exchange rates an admin enters: validated, audited and marked),
   transactions and their splits, `review_count` (how many wait for a review, in the accounts

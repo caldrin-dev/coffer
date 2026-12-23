@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod audit;
 pub mod forecast;
+pub mod future;
 pub mod fx;
 pub mod identity;
 pub mod ids;

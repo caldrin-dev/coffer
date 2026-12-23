@@ -22,7 +22,9 @@ use crate::plan::{
 
 mod account_cautions;
 mod bill_matching;
+mod bills_paid;
 mod blockers;
+mod buckets;
 mod budget_month;
 mod clamp_and_duplicates;
 mod emergency_fund_caution;
@@ -30,8 +32,10 @@ mod free_money;
 mod free_money_properties;
 mod goals_and_emergency_fund;
 mod golden;
+mod income_arrived;
 mod inflow_window;
 mod item_cautions;
+mod late_payments;
 mod newer_spending;
 mod paid_early;
 mod projection;
@@ -100,6 +104,7 @@ fn household() -> ForecastInput {
         items: Vec::new(),
         category_spent: Vec::new(),
         spent_transactions: Vec::new(),
+        received_transactions: Vec::new(),
         loose_ends: Vec::new(),
         last_month_loose_ends: Vec::new(),
         earliest_transaction: Some(date(2020, 1, 1)),

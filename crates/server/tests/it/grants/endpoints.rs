@@ -509,6 +509,7 @@ async fn balances_level_grant_on_all_cannot_derive_spending() {
     });
     for uri in [
         "/api/v1/forecast",
+        "/api/v1/future",
         "/api/v1/reports/plan-vs-actual?from=2026-10",
         "/api/v1/reports/spending?from=2026-10-01&to=2026-10-31",
         "/api/v1/audit",

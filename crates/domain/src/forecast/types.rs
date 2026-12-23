@@ -48,6 +48,9 @@ pub struct ForecastInput {
     /// The same spending, one row per transaction and category, from
     /// [`payments_read_from`](super::payments_read_from): what can pay a bill.
     pub spent_transactions: Vec<SpentTransaction>,
+    /// What came in under an `income` category over the same days, one row per transaction and
+    /// category, no later than its account's balance date: what planned income may have arrived as.
+    pub received_transactions: Vec<ReceivedTransaction>,
     /// Spending in `as_of`'s month that is not settled yet.
     pub loose_ends: Vec<LooseEnds>,
     /// The same for last month, where a bill's payment may be waiting to be filed.
@@ -187,6 +190,20 @@ pub struct SpentTransaction {
     pub possible_duplicate: bool,
 }
 
+/// What one transaction brought in, in one `income` category, on an account that counts as cash
+/// and whose balance shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReceivedTransaction {
+    pub transaction: TransactionId,
+    pub category: CategoryId,
+    pub currency: Currency,
+    pub posted_on: Date,
+    /// Positive for money in, negative for income taken back.
+    pub received_minor: i64,
+    /// It may be another transaction again, so no planned income arrived as it.
+    pub possible_duplicate: bool,
+}
+
 /// This month's money in one currency that could yet change a category's
 /// spending.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,7 +274,7 @@ pub enum FeedStatus {
     ReauthRequired,
 }
 
-/// Why a forecast could not be answered.
+/// Why a forecast, or an answer built from its input, could not be given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ForecastError {
@@ -265,6 +282,10 @@ pub enum ForecastError {
     /// wrapped number.
     #[error("the forecast's totals are too large to represent")]
     OutOfRange,
+    /// The caller left out what the answer reads, or gathered it for another day. Never a number
+    /// worked out without it.
+    #[error("the input lacks what the answer reads")]
+    IncompleteInput,
 }
 
 /// The answer: how much cash is free over the window from `as_of` up to, and
@@ -408,8 +429,9 @@ pub struct ItemLine {
     #[cfg_attr(feature = "openapi", schema(required))]
     pub effective_from: Option<CalendarMonth>,
     /// How many times it falls in the window, and for a stored budget earlier in `as_of`'s
-    /// month too: 0 for a goal. An inflow counts only from the day after `as_of`, and a bill
-    /// already paid, up to a week early, isn't counted (it is in `payments`).
+    /// month too: 0 for a goal. An inflow counts only from the day after `as_of`. A bill already
+    /// paid and income that already arrived, up to a week early, aren't counted (they are in
+    /// `payments`).
     pub occurrences: u32,
     #[cfg_attr(feature = "openapi", schema(required))]
     pub first_on: Option<Date>,
@@ -431,11 +453,16 @@ pub struct ItemLine {
     pub goal: Option<GoalLine>,
     /// For a stored recurring bill or one-off: each occurrence from the start of last month up
     /// to and including `as_of`, and each later one a payment already paid, by date, and what
-    /// paid it. A settled one isn't here but in `settled`. Empty for anything else.
+    /// paid it. A settled one isn't here but in `settled`.
+    ///
+    /// For stored income: only the occurrences dated `as_of` up to 7 days on that already arrived,
+    /// by date, and the deposit in `paid_by`. The money is in the cash available, so they count
+    /// nowhere else. Empty for anything else.
     pub payments: Vec<OccurrencePayment>,
 }
 
-/// One occurrence of a bill, and the transaction that paid it.
+/// One occurrence of a bill and the transaction that paid it, or of planned income and the deposit
+/// it arrived as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct OccurrencePayment {
@@ -451,16 +478,18 @@ pub struct OccurrencePayment {
 }
 
 /// The transaction matched to an occurrence. If it is wrong, settling the occurrence's month
-/// sends it to the next one, and filing it in another category takes it away.
+/// sends it to the next one, and filing it in another category takes it away. Income can't be
+/// settled, so only filing its deposit elsewhere does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PaidBy {
     pub transaction: TransactionId,
     pub posted_on: Date,
-    /// What it spent in the item's category, a positive magnitude, after any refund of it.
+    /// What it spent in the item's category, a positive magnitude, after any refund of it. For
+    /// income, what it brought in there.
     pub amount: Money,
-    /// `amount` less the occurrence's: negative when it paid less than planned. Whatever it is,
-    /// the occurrence counts as paid.
+    /// `amount` less the occurrence's: negative when it was less than planned. Whatever it is,
+    /// the occurrence counts as paid, or as arrived.
     pub difference: Money,
 }
 
@@ -565,7 +594,8 @@ pub enum Blocker {
     /// A counted account has no balance, so it could hold anything.
     BalanceMissing { account: AccountId, name: String },
     /// The plan uses a currency no open account that counts as cash is in. Free money and the
-    /// cash projection have no number for it; the forecast never raises it.
+    /// cash projection have no number for it, and a month's buckets don't know what was spent in
+    /// it; for a past month, an account open during it is enough. The forecast never raises it.
     NoCountedAccountInCurrency { currency: Currency },
 }
 
@@ -742,9 +772,14 @@ pub enum Caution {
         currency: Currency,
         projected_cash: Money,
     },
-    /// Planned income due within a week after today, which the cash projection adds on `on`. If
-    /// it has already arrived, the balance shows it and the line counts it twice, `amount` too
-    /// high from that day. Only the cash projection raises it.
+    /// Planned income that no deposit was matched to, so it still counts, on `on`: due within 7
+    /// days after `as_of` (and after today), or later when a deposit matched to nothing may be it.
+    /// If it has already arrived, the balance shows it and it counts twice, `amount` too high from
+    /// that day. Look for a deposit posted more than 7 days before `on`, filed under another
+    /// category or under none, paid in parts, more than 10% below `amount`, marked as a possible
+    /// duplicate, pending,
+    /// or newer than its account's balance. The cash projection raises it, and a forecast with
+    /// `include_income`.
     IncomeDueSoon {
         item: LineSource,
         name: String,

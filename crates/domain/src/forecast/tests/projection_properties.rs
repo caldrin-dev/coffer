@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use jiff::ToSpan;
 use jiff::civil::Date;
+use proptest::collection;
 use proptest::prelude::{Strategy, any, prop_assert, prop_assert_eq, prop_assume};
 use proptest::proptest;
 use proptest::strategy::ValueTree;
@@ -18,10 +19,10 @@ use crate::forecast::reduction::{ItemAdjustment, is_stored_budget, reduce};
 use crate::forecast::settled::is_settled;
 use crate::forecast::{
     CashProjection, CurrencyProjection, Forecast, ForecastInput, FreeMoney, ItemInput, LineSource,
-    LowPoint, LowPointCause, ProjectedDay, compute_cash_projection, compute_forecast,
-    compute_free_money,
+    LowPoint, LowPointCause, ProjectedDay, ReceivedTransaction, compute_cash_projection,
+    compute_forecast, compute_free_money,
 };
-use crate::ids::CategoryId;
+use crate::ids::{CategoryId, TransactionId};
 use crate::money::{Currency, Money};
 use crate::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending, PlanTier, goal_need};
 
@@ -138,6 +139,30 @@ fn rising_and_falling() -> impl Strategy<Value = ForecastInput> {
     })
 }
 
+/// Any household, and deposits for some of its income of the week after `as_of`.
+fn paid_early() -> impl Strategy<Value = ForecastInput> {
+    let deposits = collection::vec((0_i64..8, any::<bool>()), 12);
+    (input(), deposits).prop_map(|(mut input, deposits)| {
+        for (item, (days, came)) in input.items.iter().zip(deposits) {
+            let week = (input.as_of, input.as_of.checked_add(8.days()).unwrap());
+            let due = item.occurrences(week.0, week.1).first().copied();
+            if let (true, PlanDirection::Inflow, Some(on), Some(category)) =
+                (came, item.direction, due, item.category)
+            {
+                input.received_transactions.push(ReceivedTransaction {
+                    transaction: TransactionId::new(),
+                    category,
+                    currency: item.amount.currency,
+                    posted_on: on.checked_sub(days.days()).unwrap().min(input.as_of),
+                    received_minor: item.amount.minor_units,
+                    possible_duplicate: false,
+                });
+            }
+        }
+        input
+    })
+}
+
 /// The last peak before the low point: the latest day of the highest cash, if it is above the cash
 /// the line starts from.
 fn peak(row: &CurrencyProjection, low: &LowPoint) -> Option<Date> {
@@ -225,7 +250,8 @@ fn expected_causes(
     low: &LowPoint,
 ) -> Vec<LowPointCause> {
     let peak = peak(row, low);
-    let reduction = reduce(input, projection.through.tomorrow().unwrap()).unwrap();
+    let until = projection.through.tomorrow().unwrap();
+    let reduction = reduce(input, until, projection.as_of).unwrap();
     let mut found: Vec<LowPointCause> = input
         .items
         .iter()
@@ -260,7 +286,7 @@ proptest! {
     /// further, so only whole months compare. The forecast counts income in a currency held only
     /// on a card and the line doesn't, so all of it so far goes back in.
     #[test]
-    fn month_ends_match_the_forecasts_projected_cash(input in input()) {
+    fn month_ends_match_the_forecasts_projected_cash(input in paid_early()) {
         let forecast = forecast(&input);
         let projection = compute_cash_projection(&input).unwrap();
         let through = projection.through;

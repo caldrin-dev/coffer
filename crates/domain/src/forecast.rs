@@ -10,16 +10,20 @@ use jiff::civil::Date;
 use crate::ids::AccountId;
 use crate::money::{Currency, Money};
 use crate::plan::{EmergencyFund, EmergencyFundTarget, PlanSchedule, PlanTier};
-use book::{Book, Bucket, Window, buckets};
+use book::{Book, Window, buckets};
 use cautions::cautions;
 use lines::{account_line, dated_line, goal_line, not_counted};
 
 mod bill_matching;
+mod bills_paid;
 mod book;
+mod buckets;
 mod cautions;
 mod free_money;
+mod income_arrived;
 mod item_input;
 mod lines;
+mod months;
 mod projection;
 mod reduction;
 mod settled;
@@ -30,8 +34,15 @@ pub use bill_matching::{
     BILL_AMOUNT_TOLERANCE_PERCENT, BILL_EARLY_PAYMENT_DAYS, BILL_LOOK_BACK_MONTHS,
     REFUND_UNDOES_FROM_PERCENT, REFUND_UNDOES_TO_PERCENT, bills_looked_at_from, payments_read_from,
 };
+pub use buckets::{
+    Bucket, BucketKind, BucketPeriod, BucketTotals, Buckets, BucketsInput, EmergencyFundBucket,
+    GoalBucket, LongBudget, Pace, compute_buckets, long_budgets,
+};
 pub use free_money::{FreeMoney, FreeMoneyCurrency, MUST_PAY_DAYS, StillNeed, compute_free_money};
 pub use lines::{CountingFacts, left_out_of_forecast};
+pub use months::{
+    MonthsInput, MonthsRecord, RefundsUndo, TakenByBills, months_read, record_months,
+};
 pub use projection::{
     CashProjection, CurrencyProjection, LowPoint, LowPointCause, PROJECTION_MONTHS, ProjectedDay,
     compute_cash_projection,
@@ -41,7 +52,8 @@ pub use types::{
     FeedAlert, FeedProblem, FeedProblemReason, FeedStatus, Forecast, ForecastError, ForecastInput,
     ForecastStatus, GoalLine, HintEffect, ItemInput, ItemLine, LineSource, LooseEnds, MonthBucket,
     MonthCurrency, MonthItem, NewerSpending, NotCountedReason, OccurrencePayment, PaidBy,
-    RuleFiledTransfers, SettledBudget, SettledLine, SpentTransaction, UnboundAccount,
+    ReceivedTransaction, RuleFiledTransfers, SettledBudget, SettledLine, SpentTransaction,
+    UnboundAccount,
 };
 
 /// Computes the forecast for `input`, which the caller has validated.
@@ -50,6 +62,15 @@ pub use types::{
 /// Returns [`ForecastError::OutOfRange`] when a total does not fit in `i64`, or
 /// `as_of` is before year 0.
 pub fn compute_forecast(input: &ForecastInput) -> Result<Forecast, ForecastError> {
+    forecast_with(input, None)
+}
+
+/// [`compute_forecast`], with what paid the bills read from the record of closed months that holds
+/// `as_of`'s, when one is given.
+fn forecast_with(
+    input: &ForecastInput,
+    closed: Option<&MonthsRecord>,
+) -> Result<Forecast, ForecastError> {
     let end_exclusive = months_after(input.as_of, input.horizon_months);
     let income_end_exclusive = same_day_after(input.as_of, input.horizon_months);
     let buckets = buckets(input.as_of, end_exclusive)?;
@@ -66,7 +87,7 @@ pub fn compute_forecast(input: &ForecastInput) -> Result<Forecast, ForecastError
         buckets: &buckets,
         counted: &counted,
     };
-    let reduction = reduction::reduce(input, end_exclusive)?;
+    let reduction = reduction::reduce_with(input, end_exclusive, input.as_of, closed)?;
 
     let mut book = Book::new(buckets.len());
     let accounts: Vec<AccountLine> = input
@@ -101,7 +122,14 @@ pub fn compute_forecast(input: &ForecastInput) -> Result<Forecast, ForecastError
     let no_surplus = blockers
         .iter()
         .any(|blocker| !matches!(blocker, Blocker::MixedCurrencies { .. }));
-    let mut cautions = cautions(input, &items, &reduction, fund_cautions, &counted)?;
+    let mut cautions = cautions(
+        input,
+        &items,
+        &reduction,
+        fund_cautions,
+        &counted,
+        income_end_exclusive,
+    )?;
     let (totals, months) = settle(book, &buckets, input, no_surplus, &mut cautions)?;
 
     let surplus = match (blockers.is_empty(), totals.as_slice()) {
@@ -295,7 +323,7 @@ fn blockers(input: &ForecastInput, accounts: &[AccountLine], book: &Book) -> Vec
 /// than mixed currencies leaves every row without a surplus.
 fn settle(
     book: Book,
-    buckets: &[Bucket],
+    buckets: &[book::Bucket],
     input: &ForecastInput,
     no_surplus: bool,
     cautions: &mut Vec<Caution>,
