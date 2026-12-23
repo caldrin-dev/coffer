@@ -283,7 +283,11 @@ impl Apply<'_> {
             .await?;
         self.report.attached += u32::try_from(records.len()).unwrap_or(u32::MAX);
         self.touched.insert(current.id);
-        self.drop_stale_candidates(current.id).await?;
+        // A binding holds the write lock for all it puts back, and few are asked about.
+        let asks = !current.duplicate_candidates.is_empty();
+        if asks || !self.tx.listed_as_candidate(current.id).await?.is_empty() {
+            self.drop_stale_candidates(current.id).await?;
+        }
         Ok(repriced)
     }
 
