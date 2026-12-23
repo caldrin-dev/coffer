@@ -1,9 +1,9 @@
 //! Binding a provider account again after it was unbound (spec §8.4): its held records find the
 //! transactions they left, which may move to another account, with what someone said of them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use coffer_domain::ids::{AccountId, ProviderAccountId, SourceRecordId, TransactionId};
+use coffer_domain::ids::{AccountId, AnswerId, ProviderAccountId, SourceRecordId, TransactionId};
 use jiff::Timestamp;
 
 use crate::convert::parsed;
@@ -303,28 +303,44 @@ impl StoreTx {
     /// Forget the answers that the held record `source` is another purchase than a record
     /// still in the transaction it left, or that left it too. Someone merged the two after
     /// answering, and `source` is about to go elsewhere: apart again, but not said to be two.
+    /// Returns each answer forgotten, with the records of its other side, for the caller to
+    /// audit.
     ///
     /// # Errors
     ///
-    /// Backend failures.
+    /// Backend failures, or a row that no longer parses.
     pub async fn forget_answers_merged_since(
         &mut self,
         source: SourceRecordId,
-    ) -> Result<(), StoreError> {
-        sqlx::query(
-            "DELETE FROM kept_apart_records WHERE answer_id IN ( \
-                 SELECT mine.answer_id FROM transaction_sources own \
-                 JOIN kept_apart_records mine ON mine.source_id = own.id \
-                 JOIN kept_apart_records other ON other.answer_id = mine.answer_id \
-                     AND other.side <> mine.side \
-                 JOIN transaction_sources s ON s.id = other.source_id \
-                 WHERE own.id = ? AND own.left_transaction_id IS NOT NULL \
-                 AND COALESCE(s.transaction_id, s.left_transaction_id) = own.left_transaction_id)",
+    ) -> Result<BTreeMap<AnswerId, Vec<SourceRecordId>>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT other.answer_id, other.source_id FROM transaction_sources own \
+             JOIN kept_apart_records mine ON mine.source_id = own.id \
+             JOIN kept_apart_records other ON other.answer_id = mine.answer_id \
+                 AND other.side <> mine.side \
+             WHERE own.id = ? AND other.source_id IS NOT NULL AND EXISTS ( \
+                 SELECT 1 FROM kept_apart_records there \
+                 JOIN transaction_sources s ON s.id = there.source_id \
+                 WHERE there.answer_id = mine.answer_id AND there.side <> mine.side \
+                 AND COALESCE(s.transaction_id, s.left_transaction_id) = own.left_transaction_id) \
+             ORDER BY other.answer_id, other.source_id",
         )
         .bind(source.to_string())
-        .execute(&mut *self.tx)
+        .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        Ok(())
+        let mut forgotten: BTreeMap<AnswerId, Vec<SourceRecordId>> = BTreeMap::new();
+        for row in &rows {
+            let others = forgotten.entry(parsed(row, "answer_id")?).or_default();
+            others.push(parsed(row, "source_id")?);
+        }
+        for answer in forgotten.keys() {
+            sqlx::query("DELETE FROM kept_apart_records WHERE answer_id = ?")
+                .bind(answer.to_string())
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        }
+        Ok(forgotten)
     }
 }

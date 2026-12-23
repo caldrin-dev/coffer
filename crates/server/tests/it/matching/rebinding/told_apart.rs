@@ -1,12 +1,13 @@
 //! What someone said are two purchases stays two when a provider account is bound again, and
 //! what only looks like one of them is asked about.
 
+use coffer_domain::audit::AuditActor;
 use coffer_domain::ids::TransactionId;
 use coffer_server::sync::apply::NormalizedTransaction;
 use coffer_store::TransactionRecord;
 
 use super::super::exactly_once::{flagged, holding, note, notes, records};
-use super::super::record;
+use super::super::{record, transaction_audit};
 use super::{Fed, fed, wordless};
 
 impl Fed {
@@ -212,6 +213,55 @@ async fn a_purchase_told_apart_and_reported_late_joins_or_is_asked_about() {
             assert!(!asked(&all, "a", "b"), "{case}: asked again");
         }
     }
+}
+
+/// Told apart, then merged by a person after all: once binding takes the two to different
+/// accounts, the answer that they are two is out of date. Forgetting it is audited as the
+/// person's who bound it, and nothing keeps the two from being one purchase again.
+#[tokio::test]
+async fn an_answer_merged_since_is_forgotten_and_audited() {
+    let mut fed = fed().await;
+    let right = fed.right.clone();
+    fed.tell(0, vec![fare("a", 5)], &[]).await;
+    fed.tell(1, vec![fare("b", 5)], &[]).await;
+    fed.unmerge("b").await;
+    let (kept, merged) = (fed.id_of("a").await, fed.id_of("b").await);
+    let (ledger, alice) = (fed.world.ledger.clone(), fed.world.alice);
+    ledger.merge(&alice, kept, merged, false).await.unwrap();
+    let all = fed.all().await;
+    let record_of = |id: &str| {
+        let mut sources = holding(&all, id).sources.iter();
+        let source = sources.find(|one| one.provider_txn_id == id);
+        source.unwrap().id.to_string()
+    };
+
+    fed.unbind(0).await;
+    fed.bind(0, &right).await;
+
+    let events = transaction_audit(&fed.world).await;
+    let forgotten: Vec<_> = events
+        .iter()
+        .filter(|event| event.action == "transaction.answer_forgotten")
+        .collect();
+    assert_eq!(forgotten.len(), 1, "one entry for the answer");
+    let by = AuditActor::Member {
+        member: alice.member,
+        agent: None,
+    };
+    assert!(forgotten[0].actor == by, "not by who bound it");
+    assert!(forgotten[0].entity_id == kept.to_string(), "what it was in");
+    let was = |field: &str, record: String| {
+        let mut changes = forgotten[0].changes.iter();
+        changes.any(|(name, change)| name == field && change.before == record.clone().into())
+    };
+    assert!(was("source", record_of("a")), "which record");
+    assert!(was("kept_apart_from", record_of("b")), "told from which");
+
+    fed.unbind(1).await;
+    fed.bind(1, &right).await;
+    let all = fed.all().await;
+    assert_eq!(all.len(), 1, "still told apart");
+    assert_eq!(records(&all[0]), ["a", "b"]);
 }
 
 /// The two sides are in different accounts by the time the second is unbound: the answer

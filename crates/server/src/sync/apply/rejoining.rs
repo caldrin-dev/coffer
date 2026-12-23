@@ -51,8 +51,9 @@ struct OldAccount {
 }
 
 /// Runs the held records of a provider account just bound to `account` through the rules
-/// above and matching. `by` is who bound it: a move to another account is theirs, and the
-/// rest is audited as the sync's.
+/// above and matching. `by` is who bound it: a move to another account is theirs, and so is
+/// an answer it ends; the rest is audited as the sync's. The caller has checked that nothing
+/// moves to an account of another currency.
 ///
 /// # Errors
 ///
@@ -73,7 +74,7 @@ pub async fn apply_held(
     let vanishing = HashSet::new();
     let mut apply = Apply::new(tx, now, &provider_account, &vanishing);
     apply.told = apply.tx.kept_apart(account.id, &[]).await?;
-    let (new, repriced) = apply.rejoin_or_move(&account, held).await?;
+    let (new, repriced) = apply.rejoin_or_move(&account, by, held).await?;
     let old = apply.move_here(&account, by, &new).await?;
     apply.place_new(&account, new, repriced).await?;
     let id = provider_account.id;
@@ -134,6 +135,7 @@ impl Apply<'_> {
     async fn rejoin_or_move(
         &mut self,
         account: &AccountRecord,
+        by: &AuditActor,
         held: Vec<SourceRecord>,
     ) -> Result<(Vec<Unplaced>, Vec<Repriced>), SyncError> {
         let left = self.tx.left_transactions(self.provider_account).await?;
@@ -163,8 +165,8 @@ impl Apply<'_> {
         }
         let shown = self.tx.shown_when_left(self.provider_account).await?;
         let mut repriced = Vec::new();
-        for (transaction, records) in by_transaction {
-            let transaction = self.tx.get_transaction(transaction).await?;
+        for (id, records) in by_transaction {
+            let transaction = self.tx.get_transaction(id).await?;
             if transaction.account == account.id {
                 let posted = posted_connections(&transaction.sources, &[]);
                 if !posted.contains(&self.connection) {
@@ -194,11 +196,33 @@ impl Apply<'_> {
                 continue;
             }
             for source in records {
-                self.tx.forget_answers_merged_since(source.id).await?;
+                self.forget_merged_answers(by, id, source.id).await?;
                 new.push(as_new(source));
             }
         }
         Ok((new, repriced))
+    }
+
+    /// `source` won't go back to `transaction`, which it left. Someone may have said it is
+    /// another purchase than a record there and merged the two later: that answer is
+    /// forgotten, and `by`, who bound the provider account, is who ends it.
+    async fn forget_merged_answers(
+        &mut self,
+        by: &AuditActor,
+        transaction: TransactionId,
+        source: SourceRecordId,
+    ) -> Result<(), SyncError> {
+        let forgotten = self.tx.forget_answers_merged_since(source).await?;
+        for (answer, others) in forgotten {
+            let others: Vec<String> = others.iter().map(ToString::to_string).collect();
+            let changes = AuditChanges::new()
+                .unset("answer", answer)
+                .unset("source", source)
+                .unset("kept_apart_from", others.join(","));
+            self.audit_by(by, "transaction.answer_forgotten", transaction, changes)
+                .await?;
+        }
+        Ok(())
     }
 
     /// Puts `records` back in `current`, which they left. It shows what those in `shown` say
