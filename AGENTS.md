@@ -36,7 +36,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   bill, budget and goal planned, spent and has left in one month, from the same pieces again, with
   `buckets/period.rs` for a budget that repeats less often than monthly and `buckets/shares.rs`
   for which budget of a category each purchase counts on, never two); `spending`,
-  the report of where money went over a period; `fx`, exchange rates held
+  the report of where money went over a period; `future`, net worth 25 years ahead in today's
+  money, with a range, a target's dates and the monthly saving the data says; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
   periods and the report). No I/O.
@@ -54,7 +55,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
   with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
-  (`spending.rs`) uses too.
+  (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its read,
+  with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
+  which the domain's one rule for the saving (`future/saving.rs`) reads.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies, identity, sessions, agent tokens); `http` (router, request
@@ -98,7 +101,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
   input and access, `buckets` (a month's, from that input and access and, for budgets that repeat
   less often than monthly, the months of their periods, all from the store's one read in
-  `forecast/months.rs`), the `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
+  `forecast/months.rs`), `future` (net worth's own report and a year of transactions handed to the
+  domain's projection, with the forecast's access, and its settings, changed in the `plan` area),
+  the `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
   what the actor sees at `balances`, and hands it to the domain's report),
   `manual_rates` (exchange rates an admin enters: validated, audited and marked),
   transactions and their splits, `review_count` (how many wait for a review, in the accounts

@@ -97,6 +97,7 @@ fn sample(ids: &Ids) -> Vec<(&'static str, Value, String)> {
         ),
         ("get_forecast", json!({}), "/api/v1/forecast".to_owned()),
         ("get_buckets", json!({}), "/api/v1/buckets".to_owned()),
+        ("get_future", json!({}), "/api/v1/future".to_owned()),
         (
             "get_plan_vs_actual",
             json!({"from": "2026-09"}),

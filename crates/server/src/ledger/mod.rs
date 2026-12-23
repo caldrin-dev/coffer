@@ -12,6 +12,7 @@ pub mod duplicates;
 pub mod emergency_funds;
 pub mod forecast;
 pub mod free_money;
+pub mod future;
 pub mod manual_rates;
 pub mod members;
 pub mod net_worth;

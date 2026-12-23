@@ -19,6 +19,7 @@ mod egress;
 mod egress_relay;
 mod emergency_funds;
 mod forecast;
+mod future;
 mod fx_ecb;
 mod fx_job;
 mod grants;

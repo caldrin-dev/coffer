@@ -37,6 +37,7 @@ async fn every_tool_says_how_to_read_it() {
         "get_free_money",
         "get_buckets",
         "get_cash_projection",
+        "get_future",
         "get_net_worth",
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
@@ -44,6 +45,19 @@ async fn every_tool_says_how_to_read_it() {
         for word in ["`status`", "provisional", "cautions", "blockers", "`kind`"] {
             assert!(description.contains(word), "{name}: {word}");
         }
+    }
+    // A person plans on these, so how to say them is part of the answer.
+    for (name, words) in [
+        ("get_future", "Give the range with the likely date"),
+        ("get_future", "never report it as a promise or advice"),
+        (
+            "set_future_settings",
+            "Only values the member asked for, never one you worked out",
+        ),
+    ] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        let description = tool["description"].as_str().unwrap();
+        assert!(description.contains(words), "{name}: {words}");
     }
 }
 
@@ -144,6 +158,7 @@ async fn a_read_token_is_shown_no_tool_that_writes_and_each_tool_says_which_it_i
         "review_transactions",
         "set_account_balance",
         "set_emergency_fund",
+        "set_future_settings",
         "settle_plan_item",
         "unsettle_plan_item",
         "update_category",

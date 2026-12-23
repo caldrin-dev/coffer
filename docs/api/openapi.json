@@ -2964,6 +2964,210 @@
         ]
       }
     },
+    "/api/v1/future": {
+      "get": {
+        "tags": [
+          "future"
+        ],
+        "summary": "Where net worth is heading.",
+        "description": "Net worth 25 years ahead, as a range, and when it reaches the household's target. It isn't a prediction, a promise or advice: it says where today's net worth and today's saving lead if growth stays the same every year. Give the range with the likely value, never the likely value alone.\n\nEverything is in the display currency at today's exchange rates and in today's money: growth is real, over inflation. A line starts from `inputs.start` and, each month, grows by the exact twelfth root of the yearly growth, rounded to a minor unit, then takes in `inputs.monthly_saving`. `likely` uses `inputs.growth_bp` basis points a year, 500 (5%) unless the household set one. Each month, `pessimistic` is the lowest and `optimistic` the highest of the values at that growth and 150 basis points (1.5 points) either side. Each line has today and the same day of each of the next 25 years. `target` says the first month each line is at or above the target: `likely`, `earliest` on `optimistic` and `latest` on `pessimistic`, `null` when that isn't within 25 years.\n\nThe house is left out unless `include_house` is set: every account in the `illiquid` liquidity class, every `property` and every `mortgage`, with their net in `inputs.house_left_out`. A car goes with it, while its loan stays. `history` is net worth at each month's end so far, by the same rule.\n\nThe monthly saving is what crosses the edge of the accounts the lines start from, averaged over the last 12 complete months. A transfer link between two of them only moved money, whatever it is filed as. One that leaves them is gone: `inputs.monthly_to_house`, such as mortgage payments while the house is left out, or `inputs.monthly_to_uncounted`, to other accounts net worth doesn't count. Money from another of the household's own accounts, such as a house sold or a loan drawn, is never income or a refund. What no link explains goes by its category: on cash and cards, `income` less `expense`, refunds lowering it, less outflows filed nowhere. Goals' spending and charges still pending count. Interest filed as an expense on a loan, and expenses paid from an investment account, are spending too, but nothing an investment or a loan takes in is income: growth covers what investments earn. Money that leaves an investment account filed nowhere is taken as a trade, with no caution. Deposits filed nowhere aren't income. Only months wholly after the first transaction count (`inputs.saving_months`). A saving the household set replaces the average, and `inputs.saving_source` says which was used.\n\n`status` is `unavailable` with a blocker, and then there are no lines; `provisional` with any caution; `firm` otherwise. Go by each `kind`. Blockers: `no_display_currency`, and `no_net_worth_today` when an account has no amount today, none counts or the day isn't filled yet. Cautions: `net_worth_provisional` (`getNetWorth` says why, except for an account that never had a balance, whose `first_on` is `null` there); `house_owes_more_than_its_worth`, a debt the lines don't show; and, only when the saving comes from the data, what may make it too high, with a `monthly` amount: `loan_payments_counted_as_saved`, whole payments, whose interest wasn't saved; `moved_to_closed_accounts`, what went into accounts closed since and never left them, which net worth no longer counts; `unlinked_transfers`, gone to nobody knows where; `linked_transfers_differ`, legs of one currency that aren't equal; `spending_left_out`, charges their provider removed or revised; and `possible_duplicate_inflows`, income and refunds. Also then `account_started_late`, a cash or card account whose transactions cover only some of the months; `months_without_transactions`, those with nothing on any cash or card account, so one account's silent months aren't said; `transfer_link_rate_mismatch`, a link across currencies whose legs disagree by more than 5%, and no caution says it below that; and `transfer_link_rate_unchecked`, one no rate can check; `saving_rate_stale`; `saving_from_fewer_months`; and `no_saving_history`, which takes the saving as zero. Whatever the saving, `saving_currency_not_converted`, money left out for want of a rate; and `target_in_other_currency` and `saving_in_other_currency`, a setting ignored since the display currency changed.\n\nTax, inflation beyond real growth, and good and bad years aren't modelled. A projection too large to represent is 422.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "operationId": "getFuture",
+        "responses": {
+          "200": {
+            "description": "The projection, even when it has no lines: see `status`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Future"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/future/settings": {
+      "patch": {
+        "tags": [
+          "future"
+        ],
+        "summary": "Changes what the projection is made with.",
+        "description": "Changes the settings given and answers the projection they make, as `getFuture` does. A field left out stays; `null` clears the target, or returns the growth or the monthly saving to its default. The defaults are no target, a growth of 500 basis points (5% a year over inflation), the monthly saving of the last 12 months' transactions, and the house left out. Set the monthly saving when that year was unusual, such as one with a large purchase.\n\nAn amount must be in the display currency, and is refused with 422 without one. So is a target outside 1 to 10^15 minor units, a growth outside -500 to 1500, a monthly saving past 10^15 either way, and settings whose projection is too large to represent: nothing is saved then. Audited as `household.future.update` with the old and new values; the same settings again write nothing.\n\nNeeds `write`, and from a token limited to areas the `plan` area; a token with account grants also needs `all` at `write`, as for a planned item. The refusal is the same whatever exists.",
+        "operationId": "updateFutureSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FutureSettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The projection with the settings as they now are.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Future"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/fx/coverage": {
       "get": {
         "tags": [
@@ -11593,6 +11797,733 @@
           }
         }
       },
+      "Future": {
+        "type": "object",
+        "description": "The answer. Every amount is in the display currency and in today's money.",
+        "required": [
+          "as_of",
+          "display_currency",
+          "status",
+          "settings",
+          "inputs",
+          "history",
+          "likely",
+          "pessimistic",
+          "optimistic",
+          "target",
+          "blockers",
+          "cautions"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date",
+            "description": "The household's day the projection starts from."
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FutureBlocker"
+            },
+            "description": "Why there are no lines; not empty exactly when `status` is `unavailable`."
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FutureCaution"
+            },
+            "description": "What keeps the lines but stops them being firm."
+          },
+          "display_currency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Currency",
+                "description": "What every amount is in; `null` until an admin sets it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FuturePoint"
+            },
+            "description": "Net worth so far, oldest first, without the house when it is left out. A day whose\ntotal isn't known is left out."
+          },
+          "inputs": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FutureInputs",
+                "description": "What the lines were made from; `null` when `status` is `unavailable`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "likely": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FuturePoint"
+            },
+            "description": "Today and each of the next 25 years, at the household's growth."
+          },
+          "optimistic": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FuturePoint"
+            },
+            "description": "The high side of the range on the same days: the highest of the same three values."
+          },
+          "pessimistic": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FuturePoint"
+            },
+            "description": "The low side of the range on the same days: the lowest of the values at the\nhousehold's growth and 1.5 points either side."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/FutureSettings",
+            "description": "What the household chose, as stored. `inputs` says what was used."
+          },
+          "status": {
+            "$ref": "#/components/schemas/FutureStatus",
+            "description": "How far to trust the numbers."
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TargetReach",
+                "description": "`null` when none is set in the display currency, or `status` is `unavailable`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "FutureBlocker": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_display_currency"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_net_worth_today"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Why there are no lines. `no_display_currency`: an admin has to choose one.\n`no_net_worth_today`: net worth has no total for today."
+      },
+      "FutureCaution": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The net worth the lines start from isn't firm: a balance or a rate is old or missing,\nor something else the net worth report warns about.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "net_worth_provisional"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The house is left out and more is owed on it than it is worth, or its value isn't\nrecorded: this much is owed beyond what the lines show.",
+            "required": [
+              "owed",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "house_owes_more_than_its_worth"
+                ]
+              },
+              "owed": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month was paid into loans the lines count and is taken as saved. The part\nthat repaid the loan is; the interest isn't, and coffer can't tell them apart. These are\nthe whole payments: what the loan's own account records as spent, interest or a purchase,\nis spending, and isn't taken off them.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "loan_payments_counted_as_saved"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month of what went into accounts closed since never left them, as far as the\ntransactions say. Net worth stops counting a closed account, so it isn't in the lines,\nand the saving takes it as still there.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "moved_to_closed_accounts"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month left the accounts the lines start from as transfers that no link says\narrived, over what came in the same way in the same month. What a loan grew by, filed\nnowhere, is in it too. It is taken as still there.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "unlinked_transfers"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The two legs of linked transfers in one currency differ by this much a month. Both are\ntaken as money that only moved, so spending may be missing.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "linked_transfers_differ"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month of charges isn't in the spending, since their provider removed them\nor revised them away from their splits. A revised one is at its new amount.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "spending_left_out"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month of the income and refunds is on transactions flagged as possible\nduplicates.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "possible_duplicate_inflows"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This cash or card account's own transactions cover only the last `months` of the months\naveraged: what it took in and paid before isn't known, and the average is spread over\nall of them.",
+            "required": [
+              "account",
+              "months",
+              "kind"
+            ],
+            "properties": {
+              "account": {
+                "$ref": "#/components/schemas/AccountId"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "account_started_late"
+                ]
+              },
+              "months": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This many of the months averaged have nothing on any cash or card account.",
+            "required": [
+              "months",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "months_without_transactions"
+                ]
+              },
+              "months": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The latest rate for this currency, or for the display currency, is more than 7 days old,\nso what the saving holds in it may be worth something else today.",
+            "required": [
+              "currency",
+              "rate_on",
+              "kind"
+            ],
+            "properties": {
+              "currency": {
+                "$ref": "#/components/schemas/Currency"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "saving_rate_stale"
+                ]
+              },
+              "rate_on": {
+                "type": "string",
+                "format": "date"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This transfer link is in two currencies, and there is no usable rate to compare its legs\nat. It counts as moved money, so spending may be missing.",
+            "required": [
+              "link",
+              "outflow",
+              "inflow",
+              "kind"
+            ],
+            "properties": {
+              "inflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What arrived."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transfer_link_rate_unchecked"
+                ]
+              },
+              "link": {
+                "$ref": "#/components/schemas/TransferLinkId"
+              },
+              "outflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What left, negative."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The legs of this transfer link in two currencies differ by more than the tolerance at\nthe rate for the day they posted, such as for a slipped decimal point. It still counts\nas moved money, so spending may be missing.",
+            "required": [
+              "link",
+              "outflow",
+              "inflow",
+              "expected_inflow",
+              "rate_on",
+              "manual_rate",
+              "kind"
+            ],
+            "properties": {
+              "expected_inflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What the outflow comes to in the inflow's currency at the rate used."
+              },
+              "inflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What arrived."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transfer_link_rate_mismatch"
+                ]
+              },
+              "link": {
+                "$ref": "#/components/schemas/TransferLinkId"
+              },
+              "manual_rate": {
+                "type": "boolean",
+                "description": "An admin entered a rate used."
+              },
+              "outflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What left, negative."
+              },
+              "rate_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date of the older rate used."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The monthly saving is an average over fewer than 12 months.",
+            "required": [
+              "months",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "saving_from_fewer_months"
+                ]
+              },
+              "months": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "No complete month of transactions yet, so the monthly saving is taken as zero.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_saving_history"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "No exchange rate for this currency, so what came in, went out or is doubtful in it is in\nno monthly amount, nor in a monthly saving taken from them, nor in another caution.",
+            "required": [
+              "currency",
+              "kind"
+            ],
+            "properties": {
+              "currency": {
+                "$ref": "#/components/schemas/Currency"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "saving_currency_not_converted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The monthly saving set is in this currency, not the display currency, so the data's is\nused instead.",
+            "required": [
+              "currency",
+              "kind"
+            ],
+            "properties": {
+              "currency": {
+                "$ref": "#/components/schemas/Currency"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "saving_in_other_currency"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The target is in this currency, not the display currency, so it is ignored.",
+            "required": [
+              "currency",
+              "kind"
+            ],
+            "properties": {
+              "currency": {
+                "$ref": "#/components/schemas/Currency"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "target_in_other_currency"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Something that keeps the lines but stops them being firm."
+      },
+      "FutureInputs": {
+        "type": "object",
+        "description": "What the lines were made from.",
+        "required": [
+          "start",
+          "house_left_out",
+          "include_house",
+          "monthly_saving",
+          "saving_source",
+          "monthly_income",
+          "monthly_spending",
+          "monthly_to_house",
+          "monthly_to_uncounted",
+          "saving_months",
+          "growth_bp",
+          "spread_bp",
+          "horizon_years"
+        ],
+        "properties": {
+          "growth_bp": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The yearly growth over inflation of the likely line, in basis points."
+          },
+          "horizon_years": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "house_left_out": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What leaving the house out took from net worth, its mortgages already subtracted; zero\nwhen it counts."
+          },
+          "include_house": {
+            "type": "boolean"
+          },
+          "monthly_income": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The average month's income on the cash and cards the lines start from, even when the\nsaving was set. Money from another of the household's own accounts is never in it, nor is\nwhat an investment earns. Rounded on its own, as each monthly amount is, so they can\ndiffer by a few minor units."
+          },
+          "monthly_saving": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Added each month; negative when more goes out than comes in. From the data, it is\n`monthly_income` less `monthly_spending`, `monthly_to_house` and\n`monthly_to_uncounted`."
+          },
+          "monthly_spending": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The average month's spending on the accounts the lines start from, positive, even when\nthe saving was set. Money spent on a goal is in it, and so are outflows filed nowhere. A\nlinked transfer never is, whatever it is filed as."
+          },
+          "monthly_to_house": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What an average month's transfer links moved into the house while it is left out, such\nas mortgage payments, whatever they are filed as. Zero when the house counts."
+          },
+          "monthly_to_uncounted": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The same into the other accounts net worth doesn't count, such as a child's."
+          },
+          "saving_months": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many complete months the averages are over: 0 to 12.",
+            "minimum": 0
+          },
+          "saving_source": {
+            "$ref": "#/components/schemas/SavingSource"
+          },
+          "spread_bp": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How far either side of `growth_bp` the range goes, in basis points."
+          },
+          "start": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Where the lines start: net worth today, without the house when it is left out."
+          }
+        }
+      },
+      "FuturePoint": {
+        "type": "object",
+        "description": "What net worth is, or would be, on one day.",
+        "required": [
+          "on",
+          "value"
+        ],
+        "properties": {
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "value": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "FutureSettings": {
+        "type": "object",
+        "description": "What the household chose. `null` means it didn't: no target, the default growth, and the\nmonthly saving its transactions say.",
+        "required": [
+          "target",
+          "growth_bp",
+          "monthly_saving",
+          "include_house"
+        ],
+        "properties": {
+          "growth_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The yearly growth over inflation, in basis points: 500 is 5%.",
+            "maximum": 1500,
+            "minimum": -500
+          },
+          "include_house": {
+            "type": "boolean",
+            "description": "Whether hard-to-sell accounts and mortgages count."
+          },
+          "monthly_saving": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "What is saved each month, negative for spending more than comes in: at most 10^15\nminor units either way."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "The net worth to reach: 1 to 10^15 minor units."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "FutureSettingsPatch": {
+        "type": "object",
+        "description": "The settings to change. A field left out stays as it is.",
+        "properties": {
+          "growth_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The yearly growth over inflation, in basis points: 500 is 5%. `null` returns to the\ndefault, 500.",
+            "maximum": 1500,
+            "minimum": -500
+          },
+          "include_house": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether hard-to-sell accounts and mortgages count; `null` leaves it."
+          },
+          "monthly_saving": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "What is saved each month, in minor units of the display currency, negative for\nspending more than comes in: at most 10^15 either way. `null` returns to what the\nlast 12 months' transactions say."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "The net worth to reach, 1 to 10^15 minor units of the display currency; `null` for\nnone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FutureStatus": {
+        "type": "string",
+        "description": "How far to trust the numbers.",
+        "enum": [
+          "firm",
+          "provisional",
+          "unavailable"
+        ]
+      },
       "FxCoverage": {
         "type": "object",
         "description": "What is known about fetching one currency's rates.",
@@ -15352,6 +16283,14 @@
           }
         }
       },
+      "SavingSource": {
+        "type": "string",
+        "description": "Where the monthly saving comes from.",
+        "enum": [
+          "data",
+          "set"
+        ]
+      },
       "Scope": {
         "type": "string",
         "description": "The rights an agent token or role carries. Ordered `Read < Write < Admin`.",
@@ -16116,6 +17055,50 @@
           "initial"
         ]
       },
+      "TargetReach": {
+        "type": "object",
+        "description": "When the target is reached, to the month. A date is `null` when that isn't within 25\nyears, and today when it is `already` reached.",
+        "required": [
+          "target",
+          "already",
+          "likely",
+          "earliest",
+          "latest"
+        ],
+        "properties": {
+          "already": {
+            "type": "boolean",
+            "description": "Net worth is at or above it today."
+          },
+          "earliest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "At the high side of the range."
+          },
+          "latest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "At the low side of the range."
+          },
+          "likely": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "On the likely line."
+          },
+          "target": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
       "TransactionFlag": {
         "type": "string",
         "description": "Something about a transaction that needs a person's attention.",
@@ -16683,6 +17666,10 @@
     {
       "name": "forecast",
       "description": "How much cash the household needs over the coming months, and how much above that could be invested. A planned amount is a positive magnitude with a direction; a balance, `cash_available`, `projected_cash` and `surplus` carry a sign, and a negative `surplus` is a shortfall."
+    },
+    {
+      "name": "future",
+      "description": "Where net worth is heading over 25 years, as a range in today's money, and when it reaches the household's target. Not a prediction or advice."
     },
     {
       "name": "reports",
