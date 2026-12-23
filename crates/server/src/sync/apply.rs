@@ -17,7 +17,7 @@
 //! that describe one purchase differently never rewrite it in turn.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId, SourceRecordId, TransactionId};
@@ -32,11 +32,13 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 
 use self::matching::Unplaced;
+use self::regrouping::Apart;
 use super::SyncError;
 use super::dating::{RecordDating, may_precede_window};
 use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
 
 mod matching;
+mod regrouping;
 
 /// The reason every sync change is attributed to.
 pub const SYNC_REASON: &str = "system:sync";
@@ -287,6 +289,32 @@ struct Apply<'a> {
     report: ApplyReport,
     /// The rules, read when the first new transaction needs them.
     rules: Option<Vec<Rule>>,
+    /// The transactions created beside another connection's of their amount.
+    created_apart: Vec<Apart>,
+    /// The transactions a removed record left to other records.
+    left_behind: BTreeSet<TransactionId>,
+}
+
+impl<'a> Apply<'a> {
+    fn new(
+        tx: &'a mut StoreTx,
+        now: Timestamp,
+        provider_account: &ProviderAccountRecord,
+        vanishing: &'a HashSet<SourceRecordId>,
+    ) -> Self {
+        Self {
+            tx,
+            now,
+            connection: provider_account.connection,
+            provider_account: provider_account.id,
+            vanished: HashSet::new(),
+            vanishing,
+            report: ApplyReport::default(),
+            rules: None,
+            created_apart: Vec::new(),
+            left_behind: BTreeSet::new(),
+        }
+    }
 }
 
 /// Applies one provider account's records (see the module documentation).
@@ -345,19 +373,8 @@ pub(super) async fn apply_account_batch_beside(
     if skipped > 0 {
         tracing::warn!(skipped, "skipped malformed provider records");
     }
-    let mut apply = Apply {
-        tx,
-        now,
-        connection,
-        provider_account: provider_account.id,
-        vanished: HashSet::new(),
-        vanishing,
-        report: ApplyReport {
-            skipped,
-            ..ApplyReport::default()
-        },
-        rules: None,
-    };
+    let mut apply = Apply::new(tx, now, provider_account, vanishing);
+    apply.report.skipped = skipped;
 
     // 1. The vanished set; nothing is deleted yet.
     let mut vanished: BTreeMap<SourceRecordId, SourceRecord> = BTreeMap::new();
@@ -401,6 +418,11 @@ pub(super) async fn apply_account_batch_beside(
     for source in vanished.into_values() {
         apply.remove(source).await?;
     }
+
+    // 4. Flag what could have been paired otherwise.
+    if let Some(account) = &batch.account {
+        apply.flag_regroupable(account).await?;
+    }
     Ok(apply.report)
 }
 
@@ -422,16 +444,7 @@ pub async fn apply_held(
     }
     let held = tx.held_sources(provider_account.id).await?;
     let vanishing = HashSet::new();
-    let mut apply = Apply {
-        tx,
-        now,
-        connection: provider_account.connection,
-        provider_account: provider_account.id,
-        vanished: HashSet::new(),
-        vanishing: &vanishing,
-        report: ApplyReport::default(),
-        rules: None,
-    };
+    let mut apply = Apply::new(tx, now, &provider_account, &vanishing);
     let held = held.into_iter().map(|source| Unplaced {
         held: Some(source.id),
         record: Record::from_held(source),
@@ -439,6 +452,7 @@ pub async fn apply_held(
     apply
         .place_new(&account, held.collect(), Vec::new())
         .await?;
+    apply.flag_regroupable(&account).await?;
     Ok(apply.report)
 }
 
@@ -709,6 +723,7 @@ impl Apply<'_> {
         };
         let remaining = self.tx.sources_of(transaction).await?;
         if !remaining.is_empty() {
+            self.left_behind.insert(transaction);
             let changes = AuditChanges::new().unset("source", source.id);
             self.audit("transaction.detach_source", transaction, changes)
                 .await?;

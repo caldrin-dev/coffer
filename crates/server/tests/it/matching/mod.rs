@@ -11,6 +11,7 @@
 mod exactly_once;
 mod ownership;
 mod pending;
+mod regrouping;
 mod reimport;
 mod split_amounts;
 

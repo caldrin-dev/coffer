@@ -19,16 +19,16 @@ use coffer_store::TransactionRecord;
 const FARE: &str = "METRO TRANSIT FARE";
 const TABLE: &str = "TST* HARBOR TABLE";
 
-fn fare(id: &str, day: i8, pending: bool) -> NormalizedTransaction {
+pub(super) fn fare(id: &str, day: i8, pending: bool) -> NormalizedTransaction {
     record(id, day, -290, FARE, pending)
 }
 
-fn replacing(mut posted: NormalizedTransaction, hold: &str) -> NormalizedTransaction {
+pub(super) fn replacing(mut posted: NormalizedTransaction, hold: &str) -> NormalizedTransaction {
     posted.replaces_provider_id = Some(hold.into());
     posted
 }
 
-async fn note(world: &World, id: TransactionId, text: &str) {
+pub(super) async fn note(world: &World, id: TransactionId, text: &str) {
     let patch = TransactionPatch {
         notes: Patch::Set(text.into()),
         ..TransactionPatch::default()
@@ -40,12 +40,12 @@ async fn note(world: &World, id: TransactionId, text: &str) {
         .unwrap();
 }
 
-fn notes(one: &TransactionRecord) -> Option<&str> {
+pub(super) fn notes(one: &TransactionRecord) -> Option<&str> {
     one.notes.as_ref().map(Notes::as_str)
 }
 
 /// The ids of the records a transaction holds, sorted.
-fn records(one: &TransactionRecord) -> Vec<&str> {
+pub(super) fn records(one: &TransactionRecord) -> Vec<&str> {
     let mut ids: Vec<&str> = one
         .sources
         .iter()
@@ -55,17 +55,17 @@ fn records(one: &TransactionRecord) -> Vec<&str> {
     ids
 }
 
-fn holding<'a>(all: &'a [TransactionRecord], record: &str) -> &'a TransactionRecord {
+pub(super) fn holding<'a>(all: &'a [TransactionRecord], record: &str) -> &'a TransactionRecord {
     all.iter()
         .find(|one| records(one).contains(&record))
         .unwrap_or_else(|| panic!("no transaction holds {record}"))
 }
 
-fn flagged(one: &TransactionRecord) -> bool {
+pub(super) fn flagged(one: &TransactionRecord) -> bool {
     one.flags.contains(&TransactionFlag::PossibleDuplicate)
 }
 
-fn assert_none_flagged(all: &[TransactionRecord]) {
+pub(super) fn assert_none_flagged(all: &[TransactionRecord]) {
     for one in all {
         assert!(one.flags.is_empty(), "a transaction carries a flag");
     }

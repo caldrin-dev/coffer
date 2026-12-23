@@ -19,6 +19,7 @@ use coffer_store::{
 use jiff::Span;
 use jiff::civil::Date;
 
+use super::regrouping::{Apart, Reported as RecordOf};
 use super::{Apply, RECORD_MOVED, RULES_REASON, Record};
 use crate::canonical::{fill_from_rules, posted_connections};
 use crate::sync::SyncError;
@@ -162,6 +163,13 @@ impl Apply<'_> {
             }
         }
         let joined: HashSet<TransactionId> = becomes.values().copied().collect();
+        // The amounts another connection reports near the fetch's records.
+        let elsewhere = |row: &&CandidateRow| {
+            let mut sources = row.sources.iter();
+            sources.any(|source| source.connection != self.connection)
+        };
+        let shared = around.rows.iter().filter(elsewhere);
+        let shared: HashSet<i64> = shared.map(|row| row.amount_minor).collect();
         // The pending ones first: a posted one may be flagged with them.
         for pending in [true, false] {
             for (place, (one, placement)) in new.iter().zip(&placements).enumerate() {
@@ -181,6 +189,17 @@ impl Apply<'_> {
                     }
                     let created = self.create(account, &one.record, one.held, &may_be).await?;
                     becomes.insert(place, created);
+                    if shared.contains(&one.record.fields.amount_minor) {
+                        self.created_apart.push(Apart {
+                            transaction: created,
+                            amount_minor: one.record.fields.amount_minor,
+                            records: vec![RecordOf {
+                                connection: self.connection,
+                                posted_on: one.record.fields.posted_on,
+                                key: incoming[place].description_key.clone(),
+                            }],
+                        });
+                    }
                 }
             }
         }
@@ -361,7 +380,7 @@ impl Apply<'_> {
 
     /// Flags `transaction` as a possible duplicate of `others`, appending that to
     /// `changes`.
-    async fn flag_duplicate(
+    pub(super) async fn flag_duplicate(
         &mut self,
         transaction: TransactionId,
         others: &[TransactionId],

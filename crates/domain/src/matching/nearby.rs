@@ -17,7 +17,7 @@ pub(super) struct Purchase<'a> {
     keys: Vec<&'a str>,
 }
 
-fn day_number(day: Date) -> i64 {
+pub(super) fn day_number(day: Date) -> i64 {
     i64::from((day - date(1970, 1, 1)).get_days())
 }
 

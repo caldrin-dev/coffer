@@ -8,7 +8,8 @@
 //! `fp1:<amount minor units>:<description key>`.
 //!
 //! `placing` holds the rules, `pairing` pairs purchases nothing but their day
-//! tells apart, and `nearby` finds what lies near a record.
+//! tells apart, `nearby` finds what lies near a record, and `regrouping` finds
+//! what alike purchases could have been paired with instead.
 
 use jiff::civil::Date;
 
@@ -17,10 +18,17 @@ use crate::ids::TransactionId;
 mod nearby;
 mod pairing;
 mod placing;
+mod regrouping;
 #[cfg(test)]
 mod tests;
 
 pub use placing::{place, same_amount_elsewhere};
+pub use regrouping::{REGROUPED_DAYS, Regrouping, Shared};
+
+/// The most transactions one is flagged with as a possible duplicate of: the
+/// nearest. A provider can report thousands of one amount and day, and a list of
+/// all of them for each helps nobody.
+pub const MOST_CANDIDATES: usize = 20;
 
 /// The version of [`fingerprint`]'s definition, stored with every
 /// fingerprint so the definition can evolve.

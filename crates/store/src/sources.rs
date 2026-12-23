@@ -102,11 +102,15 @@ pub struct SourceUpdate {
 /// them, and `SQLite` bounds the values a statement takes.
 const SOURCES_AT_ONCE: usize = 1_000;
 
+/// How many amounts one query looks for, for the same reason.
+const AMOUNTS_AT_ONCE: usize = 1_000;
+
 /// An imported transaction that may receive an incoming record, with its
 /// source records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CandidateRow {
     pub transaction: TransactionId,
+    pub created_at: Timestamp,
     pub posted_on: Date,
     pub pending: bool,
     pub amount_minor: i64,
@@ -491,22 +495,65 @@ impl StoreTx {
         from: Date,
         to: Date,
     ) -> Result<Vec<CandidateRow>, StoreError> {
-        let rows = sqlx::query(
-            "SELECT id, posted_on, pending, amount_minor, raw_description FROM transactions \
-             WHERE account_id = ? AND origin = 'imported' AND posted_on >= ? AND posted_on <= ? \
-             ORDER BY posted_on, id",
-        )
-        .bind(account.to_string())
-        .bind(from.to_string())
-        .bind(to.to_string())
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
+        self.candidates(account, from, to, None).await
+    }
+
+    /// Those of [`StoreTx::match_candidates`] with one of `amounts`.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn match_candidates_of(
+        &mut self,
+        account: AccountId,
+        from: Date,
+        to: Date,
+        amounts: &[i64],
+    ) -> Result<Vec<CandidateRow>, StoreError> {
+        let mut found = Vec::new();
+        for some in amounts.chunks(AMOUNTS_AT_ONCE) {
+            found.extend(self.candidates(account, from, to, Some(some)).await?);
+        }
+        Ok(found)
+    }
+
+    async fn candidates(
+        &mut self,
+        account: AccountId,
+        from: Date,
+        to: Date,
+        amounts: Option<&[i64]>,
+    ) -> Result<Vec<CandidateRow>, StoreError> {
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "SELECT id, posted_on, pending, amount_minor, raw_description, created_at \
+             FROM transactions WHERE origin = 'imported' AND account_id = ",
+        );
+        query
+            .push_bind(account.to_string())
+            .push(" AND posted_on >= ")
+            .push_bind(from.to_string())
+            .push(" AND posted_on <= ")
+            .push_bind(to.to_string());
+        if let Some(amounts) = amounts {
+            query.push(" AND amount_minor IN (");
+            let mut listed = query.separated(", ");
+            for amount in amounts {
+                listed.push_bind(*amount);
+            }
+            query.push(")");
+        }
+        let rows = query
+            .push(" ORDER BY posted_on, id")
+            .build()
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
         let mut candidates = rows
             .iter()
             .map(|row| {
                 Ok(CandidateRow {
                     transaction: parsed(row, "id")?,
+                    created_at: time(row, "created_at")?,
                     posted_on: parsed(row, "posted_on")?,
                     pending: is_pending(row)?,
                     amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,
