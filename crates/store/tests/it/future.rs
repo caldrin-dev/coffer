@@ -1,5 +1,5 @@
 //! Future's settings, and the year of income and spending its projection reads: what counts is
-//! what plan versus actual counts.
+//! what the spending report counts, and money filed nowhere that left is spending too.
 
 #![expect(
     clippy::unwrap_used,
@@ -332,9 +332,10 @@ async fn linked_money_only_moved() {
     assert_eq!(months(&world).await, [], "a movement isn't spending");
 }
 
-/// As plan versus actual has it, where a goal's money is on the goal's own line.
+/// As the spending report has it, not plan versus actual, where a goal's money is on the
+/// goal's own line: it left net worth.
 #[tokio::test]
-async fn money_for_a_goal_is_not_in_the_spending() {
+async fn money_spent_on_a_goal_is_spending() {
     let world = world().await;
     let goal = world
         .insert(world.new_item(PlanSchedule::Goal {
@@ -347,7 +348,24 @@ async fn money_for_a_goal_is_not_in_the_spending() {
     posted(&world, on, -500, Filed::ForGoal(world.category, goal)).await;
     posted(&world, on, -20, Filed::Under(world.category)).await;
 
-    assert_eq!(months(&world).await, [usd_month("2026-05", 0, 20)]);
+    let read = months(&world).await;
+    assert_eq!(read, [usd_month("2026-05", 0, 520)]);
+
+    let june = date(2026, 6, 5);
+    let sister = account(
+        &world,
+        "USD",
+        LiquidityClass::Cash,
+        BelongsTo::SomeoneElse,
+    )
+    .await;
+    let for_goal = Filed::ForGoal(world.category, goal);
+    transaction(&world, (sister, "USD"), june, -70, for_goal, false).await;
+    assert_eq!(
+        months(&world).await,
+        read,
+        "money that isn't the household's was never in its net worth"
+    );
 }
 
 #[tokio::test]

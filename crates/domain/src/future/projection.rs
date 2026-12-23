@@ -236,6 +236,9 @@ pub fn compute_future(input: &FutureInput) -> Result<Future, FutureError> {
 
     let averages = averages(input, display)?;
     let cautions = &mut future.cautions;
+    if input.net_worth_provisional {
+        cautions.push(FutureCaution::NetWorthProvisional);
+    }
     let set = in_display(
         settings.monthly_saving,
         display,

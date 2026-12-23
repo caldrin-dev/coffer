@@ -84,6 +84,9 @@ pub struct FutureInput {
     /// Net worth at each month's end, oldest first, today last. Without a point dated `today`
     /// there is no projection: an older value isn't today's.
     pub history: Vec<HistoryPoint>,
+    /// Something stops the net worth behind `history` being firm, such as a stale balance or
+    /// an account without one.
+    pub net_worth_provisional: bool,
     /// Rows outside [`super::saving_window`], or in a month that isn't complete, are ignored.
     pub saving_months: Vec<SavingMonth>,
     /// The day of the first transaction on the household's accounts.
@@ -103,8 +106,8 @@ pub struct HistoryPoint {
     pub house_minor: i64,
 }
 
-/// What came in and what was spent in one month and currency, as plan versus actual counts
-/// it, transfers and what is linked to a goal left out.
+/// What came in and what was spent in one month and currency, transfers left out. It counts
+/// what the spending report counts, a goal's money too, and the outflows filed nowhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SavingMonth {
     pub month: CalendarMonth,
@@ -189,9 +192,8 @@ pub struct FutureInputs {
     /// own, as `monthly_spending` and `monthly_saving` are, so they can differ by one minor
     /// unit.
     pub monthly_income: Money,
-    /// The average month's spending in the data, positive, even when the saving was set. As in
-    /// plan versus actual's categories, money spent on a goal isn't in it, so a saving from
-    /// the data is higher than what was left by that much.
+    /// The average month's spending in the data, positive, even when the saving was set. Money
+    /// spent on a goal is in it, and so are outflows filed nowhere.
     pub monthly_spending: Money,
     /// How many complete months the averages are over: 0 to 12.
     pub saving_months: u8,
@@ -250,6 +252,9 @@ pub enum FutureBlocker {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FutureCaution {
+    /// The net worth the lines start from isn't firm: a balance or a rate is old or missing,
+    /// or something else the net worth report warns about.
+    NetWorthProvisional,
     /// The monthly saving is an average over fewer than 12 months.
     SavingFromFewerMonths { months: u8 },
     /// No complete month of transactions yet, so the monthly saving is taken as zero.

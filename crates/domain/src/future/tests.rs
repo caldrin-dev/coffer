@@ -56,6 +56,7 @@ fn input(start: i64) -> FutureInput {
         display: Some(currency("USD")),
         settings: FutureSettings::default(),
         history: vec![point(TODAY, start, 0)],
+        net_worth_provisional: false,
         saving_months: full_year(0, 0),
         first_transaction: Some(date(2025, 6, 10)),
         rates: RateBook::default(),

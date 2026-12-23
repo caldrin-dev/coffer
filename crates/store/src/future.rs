@@ -1,6 +1,7 @@
 //! Future's settings, and what its projection reads of a year of transactions (money redesign
-//! §4.7). What came in and what was spent are plan versus actual's own queries, so the two
-//! can't disagree. As there, money linked to a goal is in neither.
+//! §4.7). What came in and what was spent are plan versus actual's own queries, with one
+//! difference: money spent on a goal is spending, as in the spending report, since it left net
+//! worth.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +17,7 @@ use sqlx::{Row as _, SqliteConnection, SqliteExecutor};
 use crate::convert::{corrupt, int, parsed_opt, text_opt};
 use crate::fx::load_rate_book;
 use crate::household::fetch_display_currency;
-use crate::plan_report::{month_actuals, month_uncategorized};
+use crate::plan_report::{GoalMoney, month_actuals, month_uncategorized};
 use crate::spending_sql::the_households;
 use crate::{Store, StoreError, StoreTx};
 
@@ -83,7 +84,7 @@ async fn saving_months(
 ) -> Result<Vec<SavingMonth>, StoreError> {
     // Income, then spending, positive for money out.
     let mut months: BTreeMap<(CalendarMonth, Currency), (i128, i128)> = BTreeMap::new();
-    for actual in month_actuals(&mut *conn, from, to_exclusive).await? {
+    for actual in month_actuals(&mut *conn, from, to_exclusive, GoalMoney::InItsCategory).await? {
         let (income, spending) = months.entry((actual.month, actual.currency)).or_default();
         match actual.kind {
             CategoryKind::Income => *income += i128::from(actual.net_minor),

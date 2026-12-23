@@ -336,6 +336,21 @@ fn a_saving_set_overrides_the_data() {
 }
 
 #[test]
+fn a_provisional_net_worth_is_never_firm() {
+    let mut unsure = mockup();
+    let firm = answer(&unsure);
+    unsure.net_worth_provisional = true;
+    let future = answer(&unsure);
+    assert_eq!(future.status, FutureStatus::Provisional);
+    assert_eq!(future.cautions, [FutureCaution::NetWorthProvisional]);
+    assert_eq!(
+        (future.inputs, future.likely, future.target),
+        (firm.inputs, firm.likely, firm.target),
+        "it changes no number"
+    );
+}
+
+#[test]
 fn no_display_currency_blocks() {
     let mut unset = mockup();
     unset.display = None;
