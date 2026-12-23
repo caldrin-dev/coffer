@@ -180,54 +180,7 @@ pub(super) fn reduce_with(
         |record| record.spent_in(in_month),
     );
 
-    let looked_at_from = bills_looked_at_from(input.as_of);
-    let through_as_of = input.as_of.tomorrow().unwrap_or(Date::MAX);
-    // The last day a payment already made may be for, exclusive. It may cross into next month.
-    let early_until = input
-        .as_of
-        .checked_add(Span::new().days(BILL_EARLY_PAYMENT_DAYS + 1))
-        .map_or(end_exclusive, |day| day.min(end_exclusive));
-    let mut bills = Vec::new();
-    let mut month_budgets = Vec::new();
-    for (index, item) in input.items.iter().enumerate() {
-        let Some(key) = pool_key(item) else {
-            continue;
-        };
-        let amount = i128::from(item.amount.minor_units);
-        if is_stored_budget(item) {
-            let dates = item.occurrences(month_start, reducible_until);
-            month_budgets.extend(occurrences(dates, index, key, amount));
-        } else {
-            // A goal has no occurrences, so this is recurring bills and one-offs. One dated
-            // `as_of`, or within the week after, may be what a payment already made paid, so it
-            // can take a transaction, but it has not passed, so it owes no gap. One settled as
-            // paid later this month, or in that week, was paid, so it has a claim on what was
-            // spent too.
-            let bill = |on| Bill {
-                on,
-                index,
-                key,
-                amount,
-                settled: settlement_of(item, on),
-                // Last month's only: this month's is what a balance-only household still has to
-                // answer for, with a caution and a way to settle it.
-                before_history: on < month_start
-                    && input.earliest_transaction.is_none_or(|first| on < first),
-            };
-            let dates = item.occurrences(looked_at_from, through_as_of);
-            bills.extend(dates.into_iter().map(bill));
-            // A settled one in the early window counts even in next month: a payment already
-            // made may be how it was paid.
-            let later = item.occurrences(through_as_of, reducible_until.max(early_until));
-            bills.extend(later.into_iter().map(bill).filter(|one| match one.settled {
-                Some(SettlementKind::Paid) => true,
-                Some(SettlementKind::Skipped) => false,
-                None => one.on < early_until,
-            }));
-        }
-    }
-    bills.sort_by_key(|bill| (bill.on, bill.index));
-
+    let (bills, month_budgets) = bills_and_budgets(input, reducible_until, end_exclusive);
     let matching = closed.map_or_else(
         || match_bills(&bills, input),
         |record| record.matching(&bills, &input.items, input.as_of),
@@ -295,6 +248,64 @@ pub(super) fn reduce_with(
         unclaimed,
         left_to_budgets,
     })
+}
+
+/// The occurrences that could take a payment, by date and then input order, and those of the
+/// budgets from the start of `input.as_of`'s month up to `reducible_until`.
+fn bills_and_budgets(
+    input: &ForecastInput,
+    reducible_until: Date,
+    end_exclusive: Date,
+) -> (Vec<Bill>, Vec<Occurrence>) {
+    let month_start = input.as_of.first_of_month();
+    let looked_at_from = bills_looked_at_from(input.as_of);
+    let through_as_of = input.as_of.tomorrow().unwrap_or(Date::MAX);
+    // The last day a payment already made may be for, exclusive. It may cross into next month.
+    let early_until = input
+        .as_of
+        .checked_add(Span::new().days(BILL_EARLY_PAYMENT_DAYS + 1))
+        .map_or(end_exclusive, |day| day.min(end_exclusive));
+    let mut bills = Vec::new();
+    let mut month_budgets = Vec::new();
+    for (index, item) in input.items.iter().enumerate() {
+        let Some(key) = pool_key(item) else {
+            continue;
+        };
+        let amount = i128::from(item.amount.minor_units);
+        if is_stored_budget(item) {
+            let dates = item.occurrences(month_start, reducible_until);
+            month_budgets.extend(occurrences(dates, index, key, amount));
+        } else {
+            // A goal has no occurrences, so this is recurring bills and one-offs. One dated
+            // `as_of`, or within the week after, may be what a payment already made paid, so it
+            // can take a transaction, but it has not passed, so it owes no gap. One settled as
+            // paid later this month, or in that week, was paid, so it has a claim on what was
+            // spent too.
+            let bill = |on| Bill {
+                on,
+                index,
+                key,
+                amount,
+                settled: settlement_of(item, on),
+                // Last month's only: this month's is what a balance-only household still has to
+                // answer for, with a caution and a way to settle it.
+                before_history: on < month_start
+                    && input.earliest_transaction.is_none_or(|first| on < first),
+            };
+            let dates = item.occurrences(looked_at_from, through_as_of);
+            bills.extend(dates.into_iter().map(bill));
+            // A settled one in the early window counts even in next month: a payment already
+            // made may be how it was paid.
+            let later = item.occurrences(through_as_of, reducible_until.max(early_until));
+            bills.extend(later.into_iter().map(bill).filter(|one| match one.settled {
+                Some(SettlementKind::Paid) => true,
+                Some(SettlementKind::Skipped) => false,
+                None => one.on < early_until,
+            }));
+        }
+    }
+    bills.sort_by_key(|bill| (bill.on, bill.index));
+    (bills, month_budgets)
 }
 
 /// The month's spending per category and currency, and the days it was posted on.
