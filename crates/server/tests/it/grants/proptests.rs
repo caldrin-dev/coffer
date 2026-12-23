@@ -35,27 +35,32 @@ fn level() -> impl proptest::strategy::Strategy<Value = AccountLevel> {
     proptest::sample::select(LEVELS.to_vec())
 }
 
-proptest::proptest! {
-    #![proptest_config(proptest::test_runner::Config::with_cases(32))]
-
-    /// Grants as stored, unvalidated (above the scope included), resolved
-    /// for every role and token scope: `scope()` agrees with
-    /// `authorize_account`, no level exceeds the scope's ceiling, and an
-    /// account no grant names is hidden. A session ignores stored grants.
-    #[test]
-    fn resolver_never_exceeds_the_scope_ceiling(
+/// Grants as stored, unvalidated (above the scope included), resolved
+/// for every role and token scope: `scope()` agrees with
+/// `authorize_account`, no level exceeds the scope's ceiling, and an
+/// account no grant names is hidden. A session ignores stored grants.
+///
+/// The cases share one household, since a case only replaces its token's grants: creating a
+/// database for each was nearly all of the test's time.
+#[test]
+fn resolver_never_exceeds_the_scope_ceiling() {
+    let runtime = runtime();
+    let (world, accounts, token) = runtime.block_on(async {
+        let world = world().await;
+        let mut accounts = Vec::new();
+        for n in 0..4 {
+            accounts.push(world.account(&format!("Account {n}")).await);
+        }
+        let (token, _) = world.token(Scope::Admin, Vec::new()).await;
+        (world, accounts, token)
+    });
+    proptest::proptest!(proptest::test_runner::Config::with_cases(32), |(
         role in proptest::sample::select(vec![Role::Member, Role::Admin]),
         scope in proptest::sample::select(vec![Scope::Read, Scope::Write, Scope::Admin]),
         all in proptest::option::of(level()),
         named in proptest::collection::vec(proptest::option::of(level()), 3),
-    ) {
-        runtime().block_on(async {
-            let world = world().await;
-            let mut accounts = Vec::new();
-            for n in 0..4 {
-                accounts.push(world.account(&format!("Account {n}")).await);
-            }
-            let (token, _) = world.token(Scope::Admin, Vec::new()).await;
+    )| {
+        runtime.block_on(async {
             let mut grants = BTreeMap::new();
             if let Some(level) = all {
                 grants.insert(GrantTarget::All, level);
@@ -108,7 +113,7 @@ proptest::proptest! {
             proptest::prop_assert!(uniform.sees_every_account(grant_ceiling(session.effective_scope())));
             Ok(())
         })?;
-    }
+    });
 }
 
 /// One generated household: per account, its level for the token (`None`:
@@ -202,6 +207,7 @@ fn read_uris(
         "/api/v1/plan-items?include_inactive=true".to_owned(),
         "/api/v1/forecast".to_owned(),
         "/api/v1/reports/plan-vs-actual?from=2026-10".to_owned(),
+        "/api/v1/reports/spending?from=2026-10-01&to=2026-10-31&by=payee".to_owned(),
         "/api/v1/household/settings".to_owned(),
         "/api/v1/reports/net-worth?from=2026-01-01&interval=day".to_owned(),
         "/api/v1/reports/net-worth?from=2026-01-01&interval=month".to_owned(),

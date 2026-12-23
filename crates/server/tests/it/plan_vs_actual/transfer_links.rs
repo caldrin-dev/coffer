@@ -10,11 +10,11 @@ use super::{TRANSACTIONS, World, budget, goal, is_empty, noon, row, usd, world};
 const OCTOBER: &str = "2026-10";
 
 impl World {
-    async fn savings(&self) -> AccountId {
+    pub(super) async fn savings(&self) -> AccountId {
         self.holding("Savings", "savings").await
     }
 
-    async fn linked(&self, outflow: &str, inflow: &str) -> Value {
+    pub(super) async fn linked(&self, outflow: &str, inflow: &str) -> Value {
         self.admin_send(
             Method::POST,
             "/api/v1/transfer-links",
@@ -534,7 +534,7 @@ async fn a_refund_that_moved_leaves_nothing_left_out() {
 impl World {
     /// -1,250.00 USD out of a new checking account and +12.50 EUR into a euro one, on `on`,
     /// linked; returns the link.
-    async fn dollars_to_euros(&self, on: &str) -> Value {
+    pub(super) async fn dollars_to_euros(&self, on: &str) -> Value {
         let checking = self.checking().await;
         let euros = self.holding_in("Euros", "checking", "EUR").await;
         let out = self.manual(checking, on, -125_000).await;
@@ -542,7 +542,7 @@ impl World {
         self.linked(&out, &into).await
     }
 
-    async fn enter_usd_rate(&self, on: &str, rate: &str) {
+    pub(super) async fn enter_usd_rate(&self, on: &str, rate: &str) {
         self.admin_send(
             Method::PUT,
             &format!("/api/v1/fx/manual-rates/USD/{on}"),

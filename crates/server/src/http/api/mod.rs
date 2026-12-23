@@ -20,6 +20,7 @@ mod provider_accounts;
 mod reports;
 mod router;
 mod rules;
+mod spending;
 mod transactions;
 mod transfer_links;
 
@@ -91,6 +92,7 @@ fn routes() -> ApiRouter {
         .op(routes!(free_money::get))
         .op(routes!(reports::plan_vs_actual))
         .op(routes!(reports::net_worth))
+        .op(routes!(spending::get))
         .op(routes!(fx::coverage))
         .op(routes!(fx::rates))
         .op(routes!(fx::manual_rates))

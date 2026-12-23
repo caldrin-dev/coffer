@@ -27,7 +27,7 @@ use crate::rule_filed_transfers;
 use crate::settlements;
 use crate::spending_sql::{
     adds_to_category, count, counts_against_goal, left_out_of_category, spendable, splits_hold,
-    summed, the_households, uncategorized,
+    summed, the_households, uncategorized, without_splits,
 };
 use crate::transfer_links::{
     after_moved, both_counted, counted_cash, link_amount, link_legs, link_stands,

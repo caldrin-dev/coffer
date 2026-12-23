@@ -16,7 +16,7 @@ fn says(net_minor: i64) -> Value {
 
 impl World {
     /// A 529 in USD, by its kind held for someone else.
-    async fn college_fund(&self) -> AccountId {
+    pub(super) async fn college_fund(&self) -> AccountId {
         self.holding("College fund", "education").await
     }
 
