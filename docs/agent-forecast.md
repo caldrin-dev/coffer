@@ -1073,31 +1073,61 @@ of today and a past one as of its last day, with the plan in force that month.
 ## Finished months
 
 A past month's buckets, the earlier months of a budget that repeats less often than monthly, and
-the `rollovers` of plan versus actual all read one record of the months that are over, so they
-agree. In it:
+the `rollovers` of plan versus actual all match payments to bills by one record of the months that
+are over, so they agree on what paid what. They don't count the same accounts: buckets count those
+in the forecast, up to what today's balances show, and the report every account of the household's.
+In the record:
 
 - A payment pays one bill at most: the nearest by date among those it fits, by the same rules of
-  category, currency and amount as today's. It can be posted from 7 days before the bill to the
+  category, currency and amount as today's. Half way between two, it is the older one's, paid late. It can be posted from 7 days before the bill to the
   end of the month after it. A missed bill stays missed: rent of 1,000 paid in October and
   November but not in September leaves September's 1,000 `left`, with `bill_not_seen`.
 - A payment comes off the budgets of the month it was posted in, once, whichever month's bill it
   paid.
 - A bill settled as `paid` that no payment fits takes up to its amount from its own month's
   spending, never from another month's.
-- Nothing posted later changes a month once the month after it is over. What people edit does:
-  the plan, a category, a settlement, or a transaction of those days.
+- An account counts for what was posted while it was open, so closing it later takes nothing out of a
+  finished month.
 
-What to know when you explain one:
+What can still change a finished month:
+
+- **Until the month after it is over, a payment of that month.** Rent of 1,000 on the 3rd, October's
+  paid on 29 October and November's on 5 November: until the 5th, the 29th is nearest 3 November, so
+  October's rent reads as missed. From the 5th it reads as paid. After 30 November nothing posted
+  later changes October.
+- **What people edit:** the plan, a category, a settlement, or a transaction of those days.
+- **Taking an account out of the forecast, or saying it isn't the household's.** With 250 of October's
+  groceries on an account that is now `someone_else`'s, October's budget of 400 reads 0 spent. The
+  report leaves that account out too, but still counts one only taken out of the forecast.
+
+What changes on the 1st, when this month closes and the nearest bill decides instead of the oldest:
 
 - **This month is the careful reading, and can give some back when it closes.** A bill of 100
   settled as `paid` in October, when October's category spent 60, takes 60 from October and, while
   November runs, 40 from November's budget. On 1 December November's budget has the 40 back.
+- **It can also lose a bill.** Bills of 100 on 10 and 20 November, paid on the 4th and the 13th, both
+  read as paid in November. The 13th is nearest the 10th, and the 4th is too early for the 20th: on 1
+  December one is missed, and the other 100 is on November's budget.
+- **An early payment can go back to the month before.** A bill of 100 on 2 November, paid on 28 October
+  and again on 2 November: while November runs the forecast gives it the older payment, and the second
+  is on November's budget. On 1 December the second paid it, and October's budget has the first.
 - **A refund can make this month take a settled bill's money again.** 100 spent in October and 60
   of it refunded, with a bill of 100 settled as `paid`: October gives the 40 it kept, and
   November's forecast may still take 100.
 - **Last month's missed bill can read as paid today.** Rent due on the 15th, missed in October and
   paid on 15 November: the forecast gives that payment to October's rent, the oldest, and still
-  needs November's. October's buckets say October was missed. Either way one rent is owed.
+  needs November's. October's buckets say October was missed. Either way one rent is owed. On 1 December November's
+  rent reads as paid.
+
+What to know when you explain one:
+
+- **A bill always paid nearer the next one shows a missed one at its start.** 100 every Wednesday from
+  2 September to 28 October, each paid 4 days late, so 3 days before the next: nine bills, nine
+  payments. September still reads 400 of 500 with `bill_not_seen`, and the last 100 is on November's
+  budget.
+- **A nearer date wins over an exact amount.** Bills of 100 on the 5th and 105 on the 8th, paid 100 on
+  the 8th and 105 on the 9th, read as 105 and 100. With only the 105 paid, on the 6th, it is the bill
+  of 105 that reads as missed.
 - **A payment too late for its bill is budget spending.** A bill of 200 of 10 September paid on 5
   November stays unpaid, and the 200 are on November's budget.
 - **A payment that might be the budget's stays on it, whole.** Beside a budget of 400, 105 for a

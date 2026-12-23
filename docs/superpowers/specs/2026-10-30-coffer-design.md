@@ -1018,7 +1018,8 @@ the earlier months of a budget that repeats less often than monthly, and plan ve
 read one record, matched once per request:
 
 - A payment pays one occurrence at most. Among those it fits (R9b's category, currency and amount), the
-  nearest by date, closest pairs first, the older on a tie. It may be posted from 7 days before the
+  nearest by date, closest pairs first; at the same distance a late payment before an early one, then the
+  older occurrence. It may be posted from 7 days before the
   occurrence to the end of the month after it. An occurrence settled as `paid` takes part, a skipped one
   doesn't.
 - Months are settled oldest first, each from what was posted by the end of the month after it, so nothing
@@ -1032,19 +1033,27 @@ read one record, matched once per request:
 - A payment that can't be told from budget spending stays on the budget whole, and the bill is unclear.
 - A refund undoes a charge of its own month only; any other lowers the month it was posted in. The
   rollover differs: it nets its reported months as `actual` does, so a refund in any of them counts.
-- Today's month stays the forecast's. One of its payments pays last month's bill in the record only if
+- A transaction counts on an account that was open when it was posted, as in the report, so closing one
+  takes nothing out of a finished month. One no longer in the forecast, or no longer the household's
+  (B4), leaves every month.
+- Today's month stays the forecast's, but its bills compete for the last closed month's payments as they
+  will once it is over. One of its payments pays last month's bill in the record only if
   the forecast took it for a bill too, so none comes off two budgets, and none off neither.
 
 Matching starts four months before the first one asked for. What one month hands to the next is which
 payments it used, and that fades: starting two months before, a chain of like bills could still show, and
-from four, none did over 60,000 random households. It is measured, not proven.
+from four, none did over 60,000 random households, bills paid a steady number of days late among them.
+Late before early on a tie is what ends a chain of bills each paid half way to the next. It is measured,
+not proven.
 
 Accepted limits. The forecast may give this month's payment to last month's missed bill while the record
 calls that bill missed: the total owed is the same. While a month runs it is the careful reading, and can
 give some back when it closes: a bill of 100 settled for October, which spent 60, takes 40 from November
 until 1 December. After a refund the forecast may charge part of a settled bill again: 100 spent, 60 back,
 40 claimed by October and up to 100 by November's forecast. A payment after the month that follows its
-bill is budget spending.
+bill is budget spending. A payment of the last closed month that the forecast gave to one of this month's
+bills goes back to its month's budgets on the 1st if another was nearer. A frequent bill always paid
+nearer the next one leaves its first occurrence missed and its last payment on a budget.
 
 **R9a. Settling a month.** A bill can be paid with no transaction to categorize, such as a
 transfer or from an account coffer doesn't track, and the safe default of R9 would then
