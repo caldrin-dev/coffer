@@ -108,6 +108,14 @@ fn latest(records: &[SourceRecord]) -> Option<&SourceRecord> {
     records.iter().max_by_key(latest)
 }
 
+/// The one transaction `places` name. With more than one, matching says where the records
+/// go: none of them is the right one for being first or oldest.
+fn only_place<'a>(places: impl IntoIterator<Item = &'a TransactionId>) -> Option<TransactionId> {
+    let mut places = places.into_iter();
+    let first = places.next()?;
+    places.all(|place| place == first).then_some(*first)
+}
+
 impl Apply<'_> {
     /// Whether what looks like `transaction`, or a record that left it, may join by that.
     pub(super) fn by_looks(&self, transaction: Option<&TransactionId>) -> ByLooks {
@@ -146,7 +154,7 @@ impl Apply<'_> {
             held: Some(source.id),
             moving: None,
             took_hold: source.took_hold,
-            together: together.get(&source.id).copied(),
+            together: only_place(together.get(&source.id).into_iter().flatten()),
             record: Record::from_held(source),
         };
         let mut new = Vec::new();
@@ -198,9 +206,12 @@ impl Apply<'_> {
                     took_hold: says.took_hold,
                     by_looks: by_looks[&says.id],
                     apart: records.iter().flat_map(apart_from).collect(),
-                    together: records
-                        .iter()
-                        .find_map(|one| together.get(&one.id).copied()),
+                    together: only_place(
+                        records
+                            .iter()
+                            .filter_map(|one| together.get(&one.id))
+                            .flatten(),
+                    ),
                     moving: Some(Box::new(Moving {
                         transaction,
                         records,

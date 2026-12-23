@@ -793,7 +793,9 @@ the question or by un-merging them, is an answer about the provider records each
   to another account than the one that another's record of the same transaction stays in, the two are
   remembered (`parted_records`). Once both are in one account, the one placed joins the other's
   transaction as a named replacement would (M2), whatever it says: a merge a person made holds across
-  any detour. A later form of either keeps this. Dismissing or un-merging the two ends it.
+  any detour. A later form of either keeps this. Dismissing or un-merging the two ends it. Where
+  the records it was parted from are in more than one transaction by then, none is picked for it:
+  it is placed by the matching rules.
 - **A hold that posts while unbound** is found as in a bound account's fetch. A record naming the
   hold takes its place. One naming nothing takes it if the usual rules place it on that hold alone,
   among the holds the same fetch takes back, so that the next bind puts it in the transaction the

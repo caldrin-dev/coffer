@@ -41,8 +41,8 @@ impl StoreTx {
     }
 
     /// For each held record of `provider_account`, the transaction of `account` that a record
-    /// it was parted from is in or, held as well, left; the oldest of several. Not the one it
-    /// left itself.
+    /// it was parted from is in or, held as well, left: each such transaction, which can be
+    /// more than one. Not the one it left itself.
     ///
     /// # Errors
     ///
@@ -51,7 +51,7 @@ impl StoreTx {
         &mut self,
         provider_account: ProviderAccountId,
         account: AccountId,
-    ) -> Result<HashMap<SourceRecordId, TransactionId>, StoreError> {
+    ) -> Result<HashMap<SourceRecordId, Vec<TransactionId>>, StoreError> {
         let rows = sqlx::query(
             "WITH pairs AS (SELECT source_id AS own, other_id AS other FROM parted_records \
                  UNION SELECT other_id, source_id FROM parted_records) \
@@ -61,18 +61,17 @@ impl StoreTx {
              JOIN transactions t \
                  ON t.id = COALESCE(other.transaction_id, other.left_transaction_id) \
              WHERE own.provider_account_ref = ? AND own.transaction_id IS NULL \
-             AND t.account_id = ? AND t.id IS NOT own.left_transaction_id \
-             ORDER BY own.id, t.id",
+             AND t.account_id = ? AND t.id IS NOT own.left_transaction_id",
         )
         .bind(provider_account.to_string())
         .bind(account.to_string())
         .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        let mut places = HashMap::new();
+        let mut places: HashMap<_, Vec<_>> = HashMap::new();
         for row in &rows {
-            let place = parsed(row, "place")?;
-            places.entry(parsed(row, "own")?).or_insert(place);
+            let own = parsed(row, "own")?;
+            places.entry(own).or_default().push(parsed(row, "place")?);
         }
         Ok(places)
     }

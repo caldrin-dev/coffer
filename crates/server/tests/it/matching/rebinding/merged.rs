@@ -132,6 +132,37 @@ async fn a_merge_survives_the_hold_posting_on_the_detour() {
     }
 }
 
+/// Parted from records that are in two transactions by now, one is not put with either for
+/// being older: what they say decides.
+#[tokio::test]
+async fn a_record_parted_from_two_places_is_placed_by_what_it_says() {
+    let mut fed = fed().await;
+    let (wrong, right) = (fed.wrong.clone(), fed.right.clone());
+    let coffee = |id| record(id, 5, -700, "COFFEE CORNER", false);
+    let third = bound_link(&fed.world, &wrong).await;
+    let c = record("c", 20, -701, "78", false);
+    apply(&fed.world, &third, vec![c], &[], Coverage::Delta).await;
+    fed.tell(0, vec![coffee("a")], &[]).await;
+    fed.tell(1, vec![coffee("b")], &[]).await;
+    let (older, both) = (fed.id_of("c").await, fed.id_of("a").await);
+    let (ledger, alice) = (&fed.world.ledger, &fed.world.alice);
+    ledger.merge(alice, older, both, false).await.unwrap();
+    fed.unbind(0).await;
+    fed.bind(0, &right).await;
+    fed.unmerge("b").await;
+
+    fed.unbind(0).await;
+    fed.bind(0, &wrong).await;
+
+    let all = fed.of(&wrong).await;
+    assert_eq!(records(holding(&all, "a")), ["a"], "with the older");
+    assert_eq!(records(holding(&all, "c")), ["c"]);
+    // Matching would join it to `b`, which a person has told apart from another, so it asks.
+    let like = holding(&all, "b").id;
+    assert_eq!(holding(&all, "a").duplicate_candidates, [like], "not asked");
+    assert_eq!(all.len(), 3, "a transaction of no record");
+}
+
 /// An un-merge is the last word: nothing brings the two together again.
 #[tokio::test]
 async fn an_undone_merge_stays_undone_after_a_detour() {
