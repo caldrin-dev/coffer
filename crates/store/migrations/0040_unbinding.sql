@@ -2,7 +2,8 @@
 
 -- The transaction a held record was in when its provider account was unbound, so that binding
 -- again can put it back. Only a held record has one: attaching it forgets it. Empty once that
--- transaction is deleted, or for a record that never had one.
+-- transaction is deleted, or for a record that never had one. A later form of a held record,
+-- reported while unbound, takes this over from it.
 ALTER TABLE transaction_sources
     ADD COLUMN left_transaction_id TEXT REFERENCES transactions (id) ON DELETE SET NULL
         CHECK (left_transaction_id IS NULL OR transaction_id IS NULL);
@@ -57,7 +58,8 @@ CREATE INDEX transactions_left_behind_transaction_id
 
 -- Two provider accounts' records that were in one transaction until a binding took one of them
 -- to another account. Once both are in one account they are one purchase again, which nothing
--- in them may say: a person may have merged them. Told apart by hand, they no longer are.
+-- in them may say: a person may have merged them. A later form of either record takes the pair
+-- along. Told apart by hand, they are a pair no longer.
 CREATE TABLE parted_records (
     source_id TEXT NOT NULL REFERENCES transaction_sources (id) ON DELETE CASCADE,
     other_id  TEXT NOT NULL REFERENCES transaction_sources (id) ON DELETE CASCADE,

@@ -776,7 +776,28 @@ the question or by un-merging them, is an answer about the provider records each
   `POST .../unbind` naming the account it is bound to now (409 when it isn't), with the access of a bind.
   The preview counts what leaves and what stays, and warns that an account the bank gave a new id would
   lose the older history the new id doesn't report. A bind answers `rejoined`, `moved`, `left_behind`
-  and `records_other_currency`. It is no MCP tool.
+  and `records_other_currency`. It is no MCP tool. An unbind takes back the balances that provider
+  account reported, and doesn't restore one its sync wrote over, another provider's or a person's of
+  the same day: the day stays empty until a balance is reported or recorded for it again. A category
+  only a rule filled comes back only from a rule still enabled. A bind moves kept transactions with
+  their notes and splits, so whoever reads the account bound to can read them.
+- **A transaction that waits for its own record is no other's to join.** One kept without a record,
+  which a held record of another provider account left, is asked about and not joined (M3 to M5),
+  in a sync as in a bind: the new record becomes a transaction, flagged with it. Otherwise two cards
+  bound to each other's account would trade a note to the wrong purchase. It waits no longer for a
+  provider account whose connection was removed, nor for one of the same connection that had stopped
+  being listed before the run that first listed this one: that is the same bank account under a new
+  id. The same bank account under a new connection, the old one unbound and not removed, is asked
+  about.
+- **Records a bind parts are put together again.** Where a bind takes one provider account's record
+  to another account than the one that another's record of the same transaction stays in, the two are
+  remembered (`parted_records`). Once both are in one account, the one placed joins the other's
+  transaction as a named replacement would (M2), whatever it says: a merge a person made holds across
+  any detour. A later form of either keeps this. Dismissing or un-merging the two ends it.
+- **A hold that posts while unbound** is found as in a bound account's fetch. A record naming the
+  hold takes its place. One naming nothing takes it if the usual rules place it on that hold alone,
+  among the holds the same fetch takes back, so that the next bind puts it in the transaction the
+  hold left. A hold whose transaction was told apart from another is not guessed at.
 - A dismissed pair can still be merged by hand. While a transaction has an open question about another,
   no answer about the two stands: one a merge brought waits until the question is gone.
 
@@ -799,7 +820,12 @@ under M5, when each provider has reported only one of them: the count comes righ
 but each transaction may show one shop's text and hold a record of the other's, and a note
 stays where it was written. A posted purchase someone wrote on, which the bank takes back,
 gives what they wrote to the next one of its amount and key within 4 days, unflagged (M3):
-that can't be told from the same purchase under a new id. A record whose description has no
+that can't be told from the same purchase under a new id. A hold someone wrote on, which posts
+while its provider account is unbound with no name for it, stays where it was and the purchase may
+count twice, when the amount moved more than 20 %, when another amount comes in other words or none,
+or when the posted form arrives in a later fetch than the one that took the hold back. Of several
+records of one provider account parted from one transaction, only the first goes back to it. A
+record whose description has no
 usable words takes a hold of its amount that has just gone, another shop's included, with what
 someone wrote on it, unflagged. Two tipped bills at one place whose holds fit both are flagged
 for a person. A provider that dates purchases later than another, over more than 90 days of
