@@ -363,8 +363,7 @@ async fn token_to_change(
 ) -> Result<AgentTokenRecord, AuthError> {
     let record = match tx.get_agent_token(id).await {
         Ok(record)
-            if record.member == actor.member
-                || authorize(actor, Action::ManageMembers).is_ok() =>
+            if record.member == actor.member || authorize(actor, Action::ManageMembers).is_ok() =>
         {
             record
         }

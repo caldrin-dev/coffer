@@ -188,6 +188,7 @@ async fn disabling_member_ends_sessions_tokens_and_logins() {
         member: bob,
         name: label("agent"),
         scope: Scope::Read,
+        areas: TokenAreas::NONE,
         token_hash,
         prefix: "coffer_abcde".into(),
         created_at: now,
