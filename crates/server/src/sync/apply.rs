@@ -26,18 +26,21 @@ use coffer_domain::rules::Rule;
 use coffer_domain::time::IanaZone;
 use coffer_domain::transactions::{Description, Memo, Payee, TransactionFlag};
 use coffer_store::{
-    AccountRecord, Attribution, ConnectionStatus, ImportedFields, NewSource, ProviderAccountRecord,
-    SourceRecord, SourceUpdate, StoreTx, TransactionRecord,
+    AccountRecord, Attribution, ConnectionStatus, ImportedFields, KeptApart, NewSource,
+    ProviderAccountRecord, SourceRecord, SourceUpdate, StoreTx, TransactionRecord,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
 
+pub(crate) use self::kept_apart::look_again;
+pub(super) use self::kept_apart::stop_waiting_for;
 use self::matching::Unplaced;
 use self::regrouping::Changed;
 use super::SyncError;
 use super::dating::{RecordDating, may_precede_window};
 use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
 
+mod kept_apart;
 mod matching;
 mod regrouping;
 
@@ -294,6 +297,11 @@ struct Apply<'a> {
     created: Vec<Changed>,
     /// The transactions already there that a record joined, changed or left.
     touched: BTreeSet<TransactionId>,
+    /// The day of the provider account's latest record before this apply: some questions
+    /// waited for it to go on.
+    latest_before: Option<Date>,
+    /// The answers about the account before this apply, those that no longer stood too.
+    told: Vec<KeptApart>,
 }
 
 impl<'a> Apply<'a> {
@@ -314,6 +322,8 @@ impl<'a> Apply<'a> {
             rules: None,
             created: Vec::new(),
             touched: BTreeSet::new(),
+            latest_before: None,
+            told: Vec::new(),
         }
     }
 }
@@ -376,6 +386,10 @@ pub(super) async fn apply_account_batch_beside(
     }
     let mut apply = Apply::new(tx, now, provider_account, vanishing);
     apply.report.skipped = skipped;
+    if let Some(account) = &batch.account {
+        apply.latest_before = apply.tx.latest_record_of(provider_account.id).await?;
+        apply.told = apply.tx.kept_apart(account.id, &[]).await?;
+    }
 
     // 1. The vanished set; nothing is deleted yet.
     let mut vanished: BTreeMap<SourceRecordId, SourceRecord> = BTreeMap::new();
@@ -446,6 +460,7 @@ pub async fn apply_held(
     let held = tx.held_sources(provider_account.id).await?;
     let vanishing = HashSet::new();
     let mut apply = Apply::new(tx, now, &provider_account, &vanishing);
+    apply.told = apply.tx.kept_apart(account.id, &[]).await?;
     let held = held.into_iter().map(|source| Unplaced {
         held: Some(source.id),
         record: Record::from_held(source),
@@ -599,6 +614,13 @@ impl Apply<'_> {
                 transacted_in: record.transacted_in.clone(),
             })
             .await?;
+        // What was said of the record it names is said of it: that is the same purchase.
+        if let Some(named) = record.replaces.as_deref()
+            && let Some(earlier) = self.tx.find_source(self.connection, named).await?
+            && earlier.provider_account == self.provider_account
+        {
+            self.tx.follow_replacement(earlier.id, source.id).await?;
+        }
         Ok(source.id)
     }
 

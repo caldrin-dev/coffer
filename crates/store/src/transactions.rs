@@ -655,8 +655,9 @@ impl StoreTx {
             "INSERT INTO transactions (id, account_id, origin, posted_on, transacted_on, \
              pending, amount_minor, currency, raw_description, imported_payee, payee, \
              payee_edited, memo, notes, review, flag_possible_duplicate, flag_source_removed, \
-             flag_split_mismatch, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'unreviewed', 0, 0, 0, ?, ?)",
+             flag_split_mismatch, created_at, updated_at, began_as_hold) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, 0, ?11, ?12, \
+             'unreviewed', 0, 0, 0, ?13, ?13, ?6)",
         )
         .bind(id.to_string())
         .bind(new.account.to_string())
@@ -668,10 +669,8 @@ impl StoreTx {
         .bind(new.currency.as_str())
         .bind(new.raw_description.as_str())
         .bind(imported_payee)
-        .bind(imported_payee)
         .bind(new.memo.as_ref().map(Memo::as_str))
         .bind(stored_notes(new.notes.as_ref()))
-        .bind(at)
         .bind(at)
         .execute(&mut *self.tx)
         .await

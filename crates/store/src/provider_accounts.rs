@@ -511,6 +511,28 @@ impl StoreTx {
             .transpose()
     }
 
+    /// The provider accounts of `connection` that feed an account, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn bound_provider_accounts(
+        &mut self,
+        connection: ConnectionId,
+    ) -> Result<Vec<ProviderAccountRecord>, StoreError> {
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM provider_accounts WHERE connection_id = ? AND account_id IS NOT NULL \
+             ORDER BY id"
+        ))
+        .bind(connection.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(provider_account_from_row).collect()
+    }
+
     /// Dismiss (with `Some(at)`) or restore (with `None`) an unbound provider account.
     ///
     /// # Errors

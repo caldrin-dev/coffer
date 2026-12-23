@@ -19,6 +19,7 @@ use coffer_store::{
 use jiff::Span;
 use jiff::civil::Date;
 
+use super::kept_apart::Pairs;
 use super::regrouping::Changed;
 use super::{Apply, RECORD_MOVED, RULES_REASON, Record};
 use crate::canonical::{fill_from_rules, posted_connections};
@@ -234,8 +235,9 @@ impl Apply<'_> {
                 (one, posted.into_iter().collect())
             }))
         };
+        let apart = Pairs::new(&self.standing(account).await?);
         for one in repriced {
-            self.flag_repriced(&one, &elsewhere).await?;
+            self.flag_repriced(&one, &elsewhere, &apart).await?;
         }
         Ok(())
     }
@@ -298,12 +300,31 @@ impl Apply<'_> {
             .checked_add(tolerance)
             .map_err(|_| SyncError::Invalid(DATE_OUT_OF_RANGE))?;
         let rows = self.tx.match_candidates(account.id, from, to).await?;
-        let candidates = rows.iter().map(|row| self.candidate(row)).collect();
+        let pairs = Pairs::new(&self.told);
+        let without = rows.iter().filter(|row| self.lost_its_record(row));
+        let without: HashSet<TransactionId> = without.map(|row| row.transaction).collect();
+        let candidates = rows.iter().map(|row| {
+            let apart = pairs.of(row.transaction);
+            let apart = apart.filter(|one| without.contains(one));
+            let apart = apart.filter(|_| !without.contains(&row.transaction));
+            self.candidate(row, apart.collect())
+        });
+        let candidates = candidates.collect();
         let rows = rows.into_iter().map(|row| (row.transaction, row)).collect();
         Ok(Around { rows, candidates })
     }
 
-    fn candidate(&self, row: &CandidateRow) -> Candidate {
+    /// Whether all that this connection reported of it is gone, or all that anyone did.
+    fn lost_its_record(&self, row: &CandidateRow) -> bool {
+        let own = row.sources.iter();
+        let mut own = own.filter(|one| one.connection == self.connection);
+        match own.next() {
+            None => row.sources.is_empty(),
+            Some(first) => self.is_vanished(&first.id) && own.all(|one| self.is_vanished(&one.id)),
+        }
+    }
+
+    fn candidate(&self, row: &CandidateRow, apart_from_lost: Vec<TransactionId>) -> Candidate {
         let own = |source: &&SourceRecord| source.connection == self.connection;
         let vanished = |source: &&SourceRecord| self.is_vanished(&source.id);
         let live = || row.sources.iter().filter(|source| !vanished(source));
@@ -314,8 +335,10 @@ impl Apply<'_> {
             .max_by_key(|source| (source.first_seen_at, source.id));
         let own_form = form_of(live().filter(own));
         let live_own = own_form != Reported::Nothing;
-        // Every record it has came after it, so it was made for one that is gone.
-        let own_hold_posted = own_form == Reported::Posted
+        // Every record it has came after it, so it was made for one that is gone: a hold, or
+        // a posted one that came back under a new id.
+        let own_hold_posted = row.began_as_hold
+            && own_form == Reported::Posted
             && row
                 .sources
                 .iter()
@@ -336,6 +359,7 @@ impl Apply<'_> {
                 && (last_own.is_some() || row.sources.is_empty()),
             orphaned: row.sources.is_empty(),
             reported: form_of(live()),
+            apart_from_lost,
         }
     }
 
@@ -364,6 +388,7 @@ impl Apply<'_> {
         &mut self,
         one: &Repriced,
         elsewhere: &Elsewhere,
+        apart: &Pairs,
     ) -> Result<(), SyncError> {
         let current = self.tx.get_transaction(one.transaction).await?;
         if current.amount_minor != one.by.amount_minor {
@@ -372,6 +397,7 @@ impl Apply<'_> {
         let listing = self.tx.listed_as_candidate(one.transaction).await?;
         let mut known: HashSet<TransactionId> = listing.into_iter().collect();
         known.extend(&current.duplicate_candidates);
+        known.extend(apart.of(one.transaction));
         // One connection reports a purchase once: two it posted are two.
         let posted = posted_connections(&current.sources, &[&self.vanished, self.vanishing]);
         let posted = posted.into_iter().collect();

@@ -451,10 +451,15 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   `merge_conflict` unless `discard_duplicate_state` is `true`.
 - `POST /api/v1/transactions/{transaction_id}/dismiss-duplicate`
   (`write`) clears `possible_duplicate` when the candidates are distinct
-  purchases. The answer isn't remembered: a later sync that changes the amount
-  or the records of one of them can flag the pair again.
+  purchases. The answer is remembered: no sync asks about the pair again, unless a
+  provider takes back a record of one of the two or gives it a new id, which may ask once more. Another
+  transaction can still be flagged with either. You can still merge a dismissed pair.
+  Dismissals from before coffer remembered them may be asked about once more.
 - `POST /api/v1/transactions/{transaction_id}/unmerge` (`write`) moves one
-  source record back into a transaction of its own.
+  source record back into a transaction of its own. No sync asks about the two
+  again, unless a provider takes back a record of one or gives it a new id. What was answered about
+  the record before a merge goes with it; an answer about the records together ends, and the
+  transaction may come back with `possible_duplicate` set.
 
 ### Transfer links
 
@@ -1051,10 +1056,11 @@ A typical pass over newly synced transactions with the owner:
    and `review: "reviewed"` as needed, and the batch applies atomically.
 3. For each flagged duplicate, compare it with its `duplicate_candidates`:
    merge the same purchase with `.../merge`, or dismiss distinct purchases
-   with `.../dismiss-duplicate`. A dismissal isn't remembered: while two
-   providers report an account, a later sync of another purchase of the same
-   amount can flag the same pair again, even daily for weeks. Dismiss it again
-   if nothing about the pair has changed.
+   with `.../dismiss-duplicate`. A dismissal is remembered for the pair, so a
+   flag that comes later is mostly a new question, about another transaction. The same pair
+   can come back when a provider has since taken back a record of one of the two or given it a new id, when a
+   deleted purchase is reported again, when a record was un-merged from one of them, or once
+   if it was dismissed before coffer remembered answers.
 
 Amounts are always integers in minor units with their currency, and
 negative is money out of the account; splits sum exactly to the
