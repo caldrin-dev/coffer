@@ -103,6 +103,7 @@ async fn login_requires_user_verification() {
                     .id,
                 Role::Admin,
             ),
+            coffer_server::auth::Check::AssumedForTests,
             Role::Member,
             None,
         )
@@ -151,7 +152,12 @@ async fn ceremonies_are_capped_until_they_expire() {
     let (server, _, alice) = with_admin().await;
     let link = server
         .identity
-        .create_invite(&session(alice, Role::Admin), Role::Member, None)
+        .create_invite(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let token = link_token(&link);
@@ -176,7 +182,12 @@ async fn login_flood_does_not_block_enrollment() {
     let (_, _) = with_bob(&server, alice).await;
     let link = server
         .identity
-        .create_invite(&session(alice, Role::Admin), Role::Member, None)
+        .create_invite(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     for _ in 0..100 {
@@ -289,6 +300,7 @@ async fn add_passkey_ceremony_is_bound_to_the_member_who_began_it() {
         .identity
         .finish_add_passkey(
             &session(bob, Role::Member),
+            coffer_server::auth::Check::AssumedForTests,
             ceremony,
             label("stolen"),
             credential,
@@ -328,14 +340,25 @@ async fn a_ceremony_of_one_kind_cannot_finish_another() {
         .unwrap();
     let err = server
         .identity
-        .finish_add_passkey(&admin, login, label("passkey"), registration)
+        .finish_add_passkey(
+            &admin,
+            coffer_server::auth::Check::AssumedForTests,
+            login,
+            label("passkey"),
+            registration,
+        )
         .await
         .unwrap_err();
     assert!(matches!(err, AuthError::CeremonyExpired), "{err:?}");
 
     let invite = server
         .identity
-        .create_invite(&admin, Role::Member, None)
+        .create_invite(
+            &admin,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let (enrollment, _) = server

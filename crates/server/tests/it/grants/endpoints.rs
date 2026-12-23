@@ -72,6 +72,7 @@ async fn connection_and_category_creates_refuse_before_reserving_the_key() {
         .agent_tokens
         .replace_grants(
             &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
             id,
             vec![grant(GrantTarget::All, AccountLevel::Write)],
         )
@@ -453,6 +454,7 @@ async fn plan_writes_need_every_account_at_write_before_reserving_the_key() {
         .agent_tokens
         .replace_grants(
             &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
             id,
             vec![grant(GrantTarget::All, AccountLevel::Write)],
         )
@@ -545,7 +547,12 @@ async fn grant_change_applies_to_plan_at_next_request() {
     world
         .server
         .agent_tokens
-        .replace_grants(&world.alice, id, vec![on(b, AccountLevel::Transactions)])
+        .replace_grants(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            id,
+            vec![on(b, AccountLevel::Transactions)],
+        )
         .await
         .unwrap();
 

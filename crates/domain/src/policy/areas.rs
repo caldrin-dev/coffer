@@ -103,6 +103,16 @@ impl TokenAreas {
         }
     }
 
+    /// Whether these allow a change `before` doesn't.
+    #[must_use]
+    pub fn widen(self, before: Self) -> bool {
+        match (before, self) {
+            (Self::Everything, _) => false,
+            (Self::Only(_), Self::Everything) => true,
+            (Self::Only(held), Self::Only(new)) => new.0 & !held.0 != 0,
+        }
+    }
+
     /// The names held, in a fixed order: `everything` alone, or the areas.
     #[must_use]
     pub fn names(self) -> Vec<&'static str> {

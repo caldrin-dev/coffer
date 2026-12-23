@@ -39,7 +39,12 @@ async fn world() -> World {
     let alice = actor(alice, Role::Admin);
     let invite = server
         .identity
-        .create_invite(&alice, Role::Member, None)
+        .create_invite(
+            &alice,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let bob = server.authenticator().enroll(&invite, "bob", "Bob").await;
@@ -64,11 +69,14 @@ async fn token(world: &World, owner: &Actor, scope: Scope) -> (AgentTokenId, Sec
         .agent_tokens
         .create(
             owner,
-            TokenName::parse("claude").unwrap(),
-            scope,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(scope),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("claude").unwrap(),
+                scope,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(scope),
+            },
         )
         .await
         .unwrap();
@@ -230,11 +238,14 @@ async fn member_role_cannot_exceed_its_ceiling() {
         .agent_tokens
         .create(
             &world.bob,
-            TokenName::parse("too much").unwrap(),
-            Scope::Admin,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("too much").unwrap(),
+                scope: Scope::Admin,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Admin),
+            },
         )
         .await
         .unwrap_err();
@@ -384,11 +395,14 @@ async fn granted_token(world: &World, scope: Scope) -> SecretToken {
         .agent_tokens
         .create(
             &world.alice,
-            TokenName::parse("restricted").unwrap(),
-            scope,
-            None,
-            grants,
-            coffer_server::testkit::unlimited_areas(scope),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("restricted").unwrap(),
+                scope,
+                lifetime: None,
+                grants,
+                areas: coffer_server::testkit::unlimited_areas(scope),
+            },
         )
         .await
         .unwrap();

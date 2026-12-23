@@ -36,7 +36,7 @@ async fn full_journey() {
     let invites = admin.get("/admin/invites").await;
     assert_eq!(invites.status, StatusCode::OK);
     let created = admin
-        .post_form(
+        .submit(
             "/admin/invites",
             &[("csrf", &csrf), ("role", "member"), ("display_name", "Bob")],
         )
@@ -65,7 +65,7 @@ async fn full_journey() {
     assert!(bob_account.body.contains("value=\"write\""));
     assert!(!bob_account.body.contains("value=\"admin\""));
     let refused = bob
-        .post_form(
+        .submit(
             "/account/tokens",
             &[
                 ("csrf", &bob_account.csrf()),
@@ -81,7 +81,7 @@ async fn full_journey() {
     assert_eq!(members.status, StatusCode::OK);
     assert!(members.body.contains("bob"));
     let created = admin
-        .post_form(
+        .submit(
             "/account/tokens",
             &[
                 ("csrf", &csrf),
@@ -119,9 +119,7 @@ async fn full_journey() {
     assert_eq!(done.json()["redirect"], "/");
     let page = returning.get("/account").await;
     assert_eq!(page.status, StatusCode::OK);
-    let out = returning
-        .post_form("/logout", &[("csrf", &page.csrf())])
-        .await;
+    let out = returning.submit("/logout", &[("csrf", &page.csrf())]).await;
     assert_eq!(out.status, StatusCode::SEE_OTHER);
     assert_eq!(out.header(header::LOCATION), "/login");
     let after = returning.get("/account").await;

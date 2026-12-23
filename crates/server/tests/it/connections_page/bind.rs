@@ -505,7 +505,12 @@ async fn a_member_binds_through_the_service_and_a_removed_connection_does_not() 
     let invite = world
         .server
         .identity
-        .create_invite(&world.alice, Role::Member, None)
+        .create_invite(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let mut bob = Browser::new(&world.server);

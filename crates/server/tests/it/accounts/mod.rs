@@ -55,11 +55,14 @@ async fn token(world: &World, scope: Scope) -> (AgentTokenId, SecretToken) {
         .agent_tokens
         .create(
             &world.alice,
-            TokenName::parse("claude").unwrap(),
-            scope,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(scope),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("claude").unwrap(),
+                scope,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(scope),
+            },
         )
         .await
         .unwrap();

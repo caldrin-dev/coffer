@@ -742,6 +742,7 @@ async fn grant_change_applies_at_the_next_request() {
         .agent_tokens
         .replace_grants(
             &held.world.alice,
+            coffer_server::auth::Check::AssumedForTests,
             id,
             vec![on(other, AccountLevel::Balances)],
         )

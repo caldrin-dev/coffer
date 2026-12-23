@@ -35,6 +35,7 @@ mod net_worth;
 mod openapi;
 mod pages;
 mod panics;
+mod passkey_check;
 mod plaid_client;
 mod plaid_forget;
 mod plaid_link;

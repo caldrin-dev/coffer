@@ -212,11 +212,14 @@ async fn links_are_audited_with_the_agent() {
         .agent_tokens
         .create(
             &world.alice,
-            TokenName::parse("agent").unwrap(),
-            Scope::Write,
-            None,
-            vec![on(world.checking, Write), on(world.savings, Write)],
-            coffer_server::testkit::unlimited_areas(Scope::Write),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("agent").unwrap(),
+                scope: Scope::Write,
+                lifetime: None,
+                grants: vec![on(world.checking, Write), on(world.savings, Write)],
+                areas: coffer_server::testkit::unlimited_areas(Scope::Write),
+            },
         )
         .await
         .unwrap();

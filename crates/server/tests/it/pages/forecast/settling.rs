@@ -143,7 +143,12 @@ async fn settling_says_all_of_the_month_and_can_be_undone_by_a_member() {
     let invite = world
         .server
         .identity
-        .create_invite(&world.alice, Role::Member, None)
+        .create_invite(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let mut bob = Browser::new(&world.server);

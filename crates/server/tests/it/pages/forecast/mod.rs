@@ -604,7 +604,12 @@ async fn more_links_to_the_forecast_for_every_member() {
     let invite = world
         .server
         .identity
-        .create_invite(&world.alice, Role::Member, None)
+        .create_invite(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let mut bob = Browser::new(&world.server);

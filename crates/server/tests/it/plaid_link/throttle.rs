@@ -133,11 +133,14 @@ impl World {
             .agent_tokens
             .create(
                 &self.alice,
-                TokenName::parse("narrow").unwrap(),
-                Scope::Read,
-                None,
-                Vec::new(),
-                coffer_server::testkit::unlimited_areas(Scope::Read),
+                coffer_server::auth::Check::AssumedForTests,
+                coffer_server::auth::NewToken {
+                    name: TokenName::parse("narrow").unwrap(),
+                    scope: Scope::Read,
+                    lifetime: None,
+                    grants: Vec::new(),
+                    areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+                },
             )
             .await
             .unwrap();

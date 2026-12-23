@@ -12,23 +12,12 @@ use serde_json::json;
 async fn post_without_csrf_rejected() {
     let (_server, mut admin, _) = with_admin().await;
 
-    let missing = admin
-        .post_form("/account/tokens", &[("name", "sneaky"), ("scope", "read")])
-        .await;
-    assert_eq!(missing.status, StatusCode::FORBIDDEN);
-    let wrong = admin
-        .post_form(
-            "/account/tokens",
-            &[("csrf", "AAAA"), ("name", "sneaky"), ("scope", "read")],
-        )
-        .await;
-    assert_eq!(wrong.status, StatusCode::FORBIDDEN);
+    let token = [("name", "sneaky"), ("scope", "read")];
+    admin.assert_needs_csrf("/account/tokens", &token).await;
     let logout = admin.post_form("/logout", &[]).await;
     assert_eq!(logout.status, StatusCode::FORBIDDEN);
-    let invite = admin
-        .post_form("/admin/invites", &[("role", "member")])
-        .await;
-    assert_eq!(invite.status, StatusCode::FORBIDDEN);
+    let invite = [("role", "member")];
+    admin.assert_needs_csrf("/admin/invites", &invite).await;
 
     // The add-passkey ceremony needs the header.
     let begin = admin
@@ -36,7 +25,7 @@ async fn post_without_csrf_rejected() {
             "/auth/passkeys/begin",
             Some(TEST_PUBLIC_URL),
             None,
-            &json!({}),
+            &json!({ "label": "sneaky" }),
         )
         .await;
     assert_eq!(begin.status, StatusCode::FORBIDDEN);
@@ -155,11 +144,14 @@ async fn bearer_token_does_not_authenticate_pages() {
         .agent_tokens
         .create(
             &alice,
-            TokenName::parse("agent").unwrap(),
-            Scope::Admin,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("agent").unwrap(),
+                scope: Scope::Admin,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Admin),
+            },
         )
         .await
         .unwrap();

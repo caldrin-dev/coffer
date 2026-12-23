@@ -18,7 +18,11 @@ async fn reenroll_adds_passkey_to_existing_member() {
     let (_, bob) = with_bob(&server, alice).await;
     let link = server
         .identity
-        .create_reenroll(&session(alice, Role::Admin), bob)
+        .create_reenroll(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+        )
         .await
         .unwrap();
     assert!(
@@ -56,7 +60,7 @@ async fn cannot_remove_last_passkey() {
     let only = server.store.list_passkeys(alice).await.unwrap()[0].id;
     let err = server
         .identity
-        .remove_passkey(&actor, only)
+        .remove_passkey(&actor, coffer_server::auth::Check::AssumedForTests, only)
         .await
         .unwrap_err();
     assert!(matches!(err, AuthError::LastPasskey), "{err:?}");
@@ -80,12 +84,22 @@ async fn cannot_remove_last_passkey() {
     let credential = second.register(options).unwrap();
     let added = server
         .identity
-        .finish_add_passkey(&actor, ceremony, label("phone"), credential)
+        .finish_add_passkey(
+            &actor,
+            coffer_server::auth::Check::AssumedForTests,
+            ceremony,
+            label("phone"),
+            credential,
+        )
         .await
         .unwrap();
     assert_eq!(server.store.list_passkeys(alice).await.unwrap().len(), 2);
 
-    server.identity.remove_passkey(&actor, only).await.unwrap();
+    server
+        .identity
+        .remove_passkey(&actor, coffer_server::auth::Check::AssumedForTests, only)
+        .await
+        .unwrap();
     let left = server.store.list_passkeys(alice).await.unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].id, added);
@@ -109,7 +123,7 @@ async fn cannot_remove_last_passkey() {
     let bobs = server.store.list_passkeys(bob).await.unwrap()[0].id;
     let err = server
         .identity
-        .remove_passkey(&actor, bobs)
+        .remove_passkey(&actor, coffer_server::auth::Check::AssumedForTests, bobs)
         .await
         .unwrap_err();
     assert!(matches!(err, AuthError::NotFound), "{err:?}");
@@ -121,11 +135,14 @@ async fn cannot_remove_last_passkey() {
                 .agent_tokens
                 .create(
                     &session(alice, Role::Admin),
-                    label("agent"),
-                    Scope::Admin,
-                    None,
-                    Vec::new(),
-                    coffer_domain::policy::TokenAreas::Everything,
+                    coffer_server::auth::Check::AssumedForTests,
+                    coffer_server::auth::NewToken {
+                        name: label("agent"),
+                        scope: Scope::Admin,
+                        lifetime: None,
+                        grants: Vec::new(),
+                        areas: coffer_domain::policy::TokenAreas::Everything,
+                    },
                 )
                 .await
                 .unwrap()
@@ -166,7 +183,12 @@ async fn cannot_disable_last_admin() {
     let (_, bob) = with_bob(&server, alice).await;
     server
         .identity
-        .set_role(&admin, bob, Role::Admin)
+        .set_role(
+            &admin,
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+            Role::Admin,
+        )
         .await
         .unwrap();
     server.identity.disable_member(&admin, alice).await.unwrap();
@@ -242,7 +264,11 @@ async fn disabling_member_ends_sessions_tokens_and_logins() {
     // A disabled member cannot be re-enrolled either.
     let err = server
         .identity
-        .create_reenroll(&session(alice, Role::Admin), bob)
+        .create_reenroll(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+        )
         .await
         .unwrap_err();
     assert!(matches!(err, AuthError::MemberDisabled), "{err:?}");
@@ -263,7 +289,12 @@ async fn admin_cannot_demote_self_if_last() {
     let admin = session(alice, Role::Admin);
     let err = server
         .identity
-        .set_role(&admin, alice, Role::Member)
+        .set_role(
+            &admin,
+            coffer_server::auth::Check::AssumedForTests,
+            alice,
+            Role::Member,
+        )
         .await
         .unwrap_err();
     assert!(matches!(err, AuthError::LastAdmin), "{err:?}");
@@ -275,12 +306,22 @@ async fn admin_cannot_demote_self_if_last() {
     let (_, bob) = with_bob(&server, alice).await;
     server
         .identity
-        .set_role(&admin, bob, Role::Admin)
+        .set_role(
+            &admin,
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+            Role::Admin,
+        )
         .await
         .unwrap();
     server
         .identity
-        .set_role(&admin, alice, Role::Member)
+        .set_role(
+            &admin,
+            coffer_server::auth::Check::AssumedForTests,
+            alice,
+            Role::Member,
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -354,11 +395,14 @@ async fn agents_cannot_issue_enrollment_links() {
                 .agent_tokens
                 .create(
                     &session(alice, Role::Admin),
-                    label("agent"),
-                    Scope::Admin,
-                    None,
-                    Vec::new(),
-                    coffer_domain::policy::TokenAreas::Everything,
+                    coffer_server::auth::Check::AssumedForTests,
+                    coffer_server::auth::NewToken {
+                        name: label("agent"),
+                        scope: Scope::Admin,
+                        lifetime: None,
+                        grants: Vec::new(),
+                        areas: coffer_domain::policy::TokenAreas::Everything,
+                    },
                 )
                 .await
                 .unwrap()
@@ -375,19 +419,24 @@ async fn agents_cannot_issue_enrollment_links() {
     };
     let err = server
         .identity
-        .create_invite(&agent, Role::Admin, None)
+        .create_invite(
+            &agent,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Admin,
+            None,
+        )
         .await
         .unwrap_err();
     assert!(session_required(&err), "{err:?}");
     let err = server
         .identity
-        .create_reenroll(&agent, bob)
+        .create_reenroll(&agent, coffer_server::auth::Check::AssumedForTests, bob)
         .await
         .unwrap_err();
     assert!(session_required(&err), "{err:?}");
     let err = server
         .identity
-        .create_reenroll(&agent, alice)
+        .create_reenroll(&agent, coffer_server::auth::Check::AssumedForTests, alice)
         .await
         .unwrap_err();
     assert!(session_required(&err), "{err:?}");
@@ -397,9 +446,42 @@ async fn agents_cannot_issue_enrollment_links() {
         server.identity.list_pending_invites(&agent).await.unwrap(),
         Vec::<Invite>::new()
     );
+    // Raising a member gives access that outlives the agent's token, so it takes a person's
+    // passkey.
+    let err = server
+        .identity
+        .set_role(
+            &agent,
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+            Role::Admin,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, AuthError::Denied(d)
+            if d.action == Action::ManageMembers && d.reason == DenyReason::SessionRequired),
+        "{err:?}"
+    );
+    // Lowering one only takes access away.
     server
         .identity
-        .set_role(&agent, bob, Role::Admin)
+        .set_role(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+            Role::Admin,
+        )
+        .await
+        .unwrap();
+    server
+        .identity
+        .set_role(
+            &agent,
+            coffer_server::auth::Check::Missing,
+            bob,
+            Role::Member,
+        )
         .await
         .unwrap();
 }

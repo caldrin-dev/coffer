@@ -33,11 +33,14 @@ async fn token_with(world: &World, grants: Vec<TokenGrant>) -> SecretToken {
         .agent_tokens
         .create(
             &world.alice,
-            TokenName::parse("some accounts").unwrap(),
-            Scope::Read,
-            None,
-            grants,
-            coffer_server::testkit::unlimited_areas(Scope::Read),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("some accounts").unwrap(),
+                scope: Scope::Read,
+                lifetime: None,
+                grants,
+                areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+            },
         )
         .await
         .unwrap();

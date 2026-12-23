@@ -116,14 +116,17 @@ impl World {
             .agent_tokens
             .create(
                 &self.alice,
-                TokenName::parse("restricted").unwrap(),
-                Scope::Read,
-                None,
-                vec![TokenGrant {
-                    target: GrantTarget::Account(visible),
-                    level: AccountLevel::Balances,
-                }],
-                coffer_server::testkit::unlimited_areas(Scope::Read),
+                coffer_server::auth::Check::AssumedForTests,
+                coffer_server::auth::NewToken {
+                    name: TokenName::parse("restricted").unwrap(),
+                    scope: Scope::Read,
+                    lifetime: None,
+                    grants: vec![TokenGrant {
+                        target: GrantTarget::Account(visible),
+                        level: AccountLevel::Balances,
+                    }],
+                    areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+                },
             )
             .await
             .unwrap();

@@ -6,7 +6,7 @@ use std::str::FromStr as _;
 
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::response::Redirect;
+use axum::response::{IntoResponse as _, Redirect, Response};
 use axum::routing::post;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, AgentTokenId};
@@ -18,9 +18,11 @@ use jiff::Timestamp;
 use maud::{Markup, html};
 use serde::Deserialize;
 
+use super::account::passkey_check::{Step, step};
 use super::account::token_active;
 use super::layout::csrf_field;
 use super::{PageError, PageForm, PageSession};
+use crate::auth::Guarded;
 use crate::http::AppState;
 use crate::ledger::accounts::AccountView;
 
@@ -42,6 +44,10 @@ const BACK_FIELD: &str = "back";
 /// What the edit form says to an admin, who edits a token that is not theirs.
 pub(super) const ADMIN_HELP: &str = "The member can widen this token again from their own account \
                                      page. Every change is recorded in the audit log.";
+
+/// What a form that can widen a token says under its button.
+pub(super) const WIDENING_HELP: &str =
+    "Allowing more asks for your passkey. Allowing less doesn't.";
 
 /// The page a saved token form returns to. It is named, never a URL, so a
 /// forged form cannot redirect anywhere else.
@@ -180,7 +186,8 @@ pub(super) fn grants_editor(
     html! {
         details.item-detail {
             summary { "Change account access" }
-            form method="post" action={ "/account/tokens/" (token.id) "/grants" } {
+            form method="post" action={ "/account/tokens/" (token.id) "/grants" }
+                data-passkey-check {
                 (csrf_field(csrf))
                 (back.field())
                 p.item-meta { (LIMIT_HELP) }
@@ -195,6 +202,7 @@ pub(super) fn grants_editor(
                     }
                 }
                 button.btn type="submit" { "Save access" }
+                p.fine { (WIDENING_HELP) }
             }
         }
     }
@@ -268,6 +276,8 @@ fn level_choice(value: &str) -> Result<Option<AccountLevel>, PageError> {
 struct GrantsForm {
     #[serde(default)]
     csrf: String,
+    #[serde(default)]
+    passkey_check: String,
     /// Where to return, see [`Back`].
     #[serde(default)]
     back: String,
@@ -283,13 +293,21 @@ async fn set_token_grants(
     session: PageSession,
     Path(id): Path<String>,
     PageForm(form): PageForm<GrantsForm>,
-) -> Result<Redirect, PageError> {
+) -> Result<Response, PageError> {
     let actor = session.verify(&state, &form.csrf)?;
     let id = AgentTokenId::from_str(&id).map_err(|_| PageError::not_found())?;
     let grants = GrantChoices::parse(&form.levels)?.into_grants()?;
+    let what = Guarded::ReplaceGrants {
+        token: id,
+        grants: grants.clone(),
+    };
+    let check = match step(&state, &actor, what, &form.passkey_check).await? {
+        Step::Asked(answer) => return Ok(answer),
+        Step::Act(check) => check,
+    };
     state
         .agent_tokens
-        .replace_grants(&actor, id, grants)
+        .replace_grants(&actor, check, id, grants)
         .await?;
-    Ok(Back::redirect(&actor, &form.back))
+    Ok(Back::redirect(&actor, &form.back).into_response())
 }

@@ -104,7 +104,17 @@ impl Writers {
         let areas = TokenAreas::only(areas);
         self.server
             .agent_tokens
-            .create(&self.alice, name, Scope::Write, None, Vec::new(), areas)
+            .create(
+                &self.alice,
+                coffer_server::auth::Check::AssumedForTests,
+                coffer_server::auth::NewToken {
+                    name,
+                    scope: Scope::Write,
+                    lifetime: None,
+                    grants: Vec::new(),
+                    areas,
+                },
+            )
             .await
             .unwrap()
             .1

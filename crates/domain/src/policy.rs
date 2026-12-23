@@ -330,6 +330,26 @@ pub fn validate_grants(scope: Scope, grants: &[TokenGrant]) -> Result<(), GrantE
     Ok(())
 }
 
+/// Whether a token of `scope` holding `after` could do anything it can't with `before`, no
+/// grants being uniform access at its scope. A grant on `all` reaches accounts created
+/// later, so only one on `all` as high as it covers it.
+#[must_use]
+pub fn widens_grants(scope: Scope, before: &[TokenGrant], after: &[TokenGrant]) -> bool {
+    if before.is_empty() {
+        return false;
+    }
+    if after.is_empty() {
+        return true;
+    }
+    let ceiling = grant_ceiling(scope);
+    after.iter().any(|new| {
+        !before.iter().any(|held| {
+            (held.target == GrantTarget::All || held.target == new.target)
+                && held.level.min(ceiling) >= new.level.min(ceiling)
+        })
+    })
+}
+
 /// The accounts an account-scoped query may return.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountScope {

@@ -23,7 +23,17 @@ impl World {
         let (record, secret) = self
             .server
             .agent_tokens
-            .create(&self.alice, name, scope, None, grants, areas)
+            .create(
+                &self.alice,
+                coffer_server::auth::Check::AssumedForTests,
+                coffer_server::auth::NewToken {
+                    name,
+                    scope,
+                    lifetime: None,
+                    grants,
+                    areas,
+                },
+            )
             .await
             .unwrap();
         (record.id, secret)
@@ -313,7 +323,12 @@ async fn replaced_areas_apply_at_the_next_request_and_to_a_replay() {
     world
         .server
         .agent_tokens
-        .replace_areas(&world.alice, id, plan)
+        .replace_areas(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            id,
+            plan,
+        )
         .await
         .unwrap();
     let (status, answer) = send().await;

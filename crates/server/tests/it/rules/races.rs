@@ -18,11 +18,14 @@ async fn agent(world: &World, grants: Vec<TokenGrant>) -> Actor {
         .agent_tokens
         .create(
             &world.alice,
-            TokenName::parse("runner").unwrap(),
-            Scope::Write,
-            None,
-            grants,
-            coffer_server::testkit::unlimited_areas(Scope::Write),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("runner").unwrap(),
+                scope: Scope::Write,
+                lifetime: None,
+                grants,
+                areas: coffer_server::testkit::unlimited_areas(Scope::Write),
+            },
         )
         .await
         .unwrap();
@@ -164,7 +167,12 @@ async fn a_grant_taken_away_midway_writes_nothing_more() {
     world
         .server
         .agent_tokens
-        .replace_grants(&world.alice, token_of(&actor), vec![write_on(other.id)])
+        .replace_grants(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            token_of(&actor),
+            vec![write_on(other.id)],
+        )
         .await
         .unwrap();
 
@@ -199,6 +207,7 @@ async fn a_token_narrowed_midway_takes_nothing_more_back() {
         .agent_tokens
         .replace_areas(
             &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
             token_of(&actor),
             coffer_domain::policy::TokenAreas::only([WriteArea::Plan]),
         )

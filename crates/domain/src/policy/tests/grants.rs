@@ -11,6 +11,7 @@ use crate::policy::{
     AccessSummary, AccountAccess, AccountLevel, AccountScope, Action, Denied, DenyReason,
     GrantError, GrantTarget, TokenGrant, account_access_for_scope, account_access_with_grants,
     authorize_account, authorize_every_account, grant_ceiling, plan_item_visible, validate_grants,
+    widens_grants,
 };
 
 fn account(n: u128) -> AccountId {
@@ -315,6 +316,94 @@ fn every_account_actions_need_an_all_grant() {
         ),
         denied(AccountLevel::Write)
     );
+}
+
+#[test]
+fn grants_widen_only_when_they_reach_something_new() {
+    use AccountLevel::{Balances, Transactions, Write};
+    let all = |level| grant(GrantTarget::All, level);
+    let on = |n, level| grant(GrantTarget::Account(account(n)), level);
+    for (what, scope, before, after, widens) in [
+        (
+            "the same",
+            Scope::Write,
+            vec![on(1, Balances)],
+            vec![on(1, Balances)],
+            false,
+        ),
+        (
+            "a lower level",
+            Scope::Write,
+            vec![on(1, Write)],
+            vec![on(1, Balances)],
+            false,
+        ),
+        (
+            "a higher level",
+            Scope::Write,
+            vec![on(1, Balances)],
+            vec![on(1, Write)],
+            true,
+        ),
+        (
+            "fewer accounts",
+            Scope::Write,
+            vec![on(1, Write), on(2, Write)],
+            vec![on(2, Write)],
+            false,
+        ),
+        (
+            "another account",
+            Scope::Write,
+            vec![on(1, Write)],
+            vec![on(2, Balances)],
+            true,
+        ),
+        (
+            "one of all",
+            Scope::Write,
+            vec![all(Balances)],
+            vec![on(1, Balances)],
+            false,
+        ),
+        (
+            "one above all",
+            Scope::Write,
+            vec![all(Balances)],
+            vec![on(1, Transactions)],
+            true,
+        ),
+        (
+            "all, for later accounts",
+            Scope::Write,
+            vec![on(1, Write)],
+            vec![all(Balances)],
+            true,
+        ),
+        (
+            "from no restriction",
+            Scope::Write,
+            Vec::new(),
+            vec![all(Write)],
+            false,
+        ),
+        (
+            "to no restriction",
+            Scope::Write,
+            vec![all(Write)],
+            Vec::new(),
+            true,
+        ),
+        (
+            "above the scope",
+            Scope::Read,
+            vec![all(Transactions)],
+            vec![all(Write)],
+            false,
+        ),
+    ] {
+        assert_eq!(widens_grants(scope, &before, &after), widens, "{what}");
+    }
 }
 
 #[test]

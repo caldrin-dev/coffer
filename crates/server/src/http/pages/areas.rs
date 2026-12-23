@@ -6,7 +6,7 @@ use std::str::FromStr as _;
 
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::response::Redirect;
+use axum::response::{IntoResponse as _, Response};
 use axum::routing::post;
 use coffer_domain::identity::Scope;
 use coffer_domain::ids::AgentTokenId;
@@ -16,11 +16,12 @@ use jiff::Timestamp;
 use maud::{Markup, html};
 use serde::Deserialize;
 
+use super::account::passkey_check::{Step, step};
 use super::account::token_active;
-use super::grants::{ADMIN_HELP, Back};
+use super::grants::{ADMIN_HELP, Back, WIDENING_HELP};
 use super::layout::csrf_field;
 use super::{PageError, PageForm, PageSession};
-use crate::auth::AuthError;
+use crate::auth::{AuthError, Guarded};
 use crate::http::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -130,7 +131,8 @@ pub(super) fn areas_editor(
     html! {
         details.item-detail {
             summary { "Change permissions" }
-            form method="post" action={ "/account/tokens/" (token.id) "/areas" } {
+            form method="post" action={ "/account/tokens/" (token.id) "/areas" }
+                data-passkey-check {
                 (csrf_field(csrf))
                 (back.field())
                 @if back == Back::Members {
@@ -138,6 +140,7 @@ pub(super) fn areas_editor(
                 }
                 (area_choices(token.areas))
                 button.btn type="submit" { "Save permissions" }
+                p.fine { (WIDENING_HELP) }
             }
         }
     }
@@ -168,6 +171,8 @@ pub(super) fn take_areas(fields: &mut BTreeMap<String, String>) -> Result<TokenA
 struct AreasForm {
     #[serde(default)]
     csrf: String,
+    #[serde(default)]
+    passkey_check: String,
     /// Where to return, see [`Back`].
     #[serde(default)]
     back: String,
@@ -182,13 +187,21 @@ async fn set_token_areas(
     session: PageSession,
     Path(id): Path<String>,
     PageForm(mut form): PageForm<AreasForm>,
-) -> Result<Redirect, PageError> {
+) -> Result<Response, PageError> {
     let actor = session.verify(&state, &form.csrf)?;
     let id = AgentTokenId::from_str(&id).map_err(|_| PageError::not_found())?;
     let areas = take_areas(&mut form.fields)?;
     if !form.fields.is_empty() {
         return Err(PageError::invalid("the form could not be read"));
     }
-    state.agent_tokens.replace_areas(&actor, id, areas).await?;
-    Ok(Back::redirect(&actor, &form.back))
+    let what = Guarded::ReplaceAreas { token: id, areas };
+    let check = match step(&state, &actor, what, &form.passkey_check).await? {
+        Step::Asked(answer) => return Ok(answer),
+        Step::Act(check) => check,
+    };
+    state
+        .agent_tokens
+        .replace_areas(&actor, check, id, areas)
+        .await?;
+    Ok(Back::redirect(&actor, &form.back).into_response())
 }

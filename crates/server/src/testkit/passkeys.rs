@@ -1,6 +1,6 @@
 //! Software passkeys that drive identity ceremonies without HTTP.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use coffer_domain::identity::{DisplayName, TokenName, Username};
 use coffer_domain::ids::MemberId;
@@ -34,16 +34,20 @@ fn origin() -> Url {
     Url::parse(TEST_PUBLIC_URL).expect("valid test origin")
 }
 
-/// A software authenticator bound to a test server's identity service.
+/// A software authenticator bound to a test server's identity service. A clone is the same
+/// device: what one registers, the other can sign with.
+#[derive(Clone)]
 pub struct SoftAuthenticator {
-    inner: WebauthnAuthenticator<SoftPasskey>,
+    inner: Arc<Mutex<WebauthnAuthenticator<SoftPasskey>>>,
     identity: Arc<Identity>,
 }
 
 impl SoftAuthenticator {
     pub(super) fn new(identity: Arc<Identity>, verifies_user: bool) -> Self {
         Self {
-            inner: WebauthnAuthenticator::new(SoftPasskey::new(verifies_user)),
+            inner: Arc::new(Mutex::new(WebauthnAuthenticator::new(SoftPasskey::new(
+                verifies_user,
+            )))),
             identity,
         }
     }
@@ -54,11 +58,18 @@ impl SoftAuthenticator {
     ///
     /// When the authenticator declines (for example, it cannot verify the
     /// user, or it already holds an excluded credential).
+    ///
+    /// # Panics
+    ///
+    /// If another use of the device panicked.
     pub fn register(
         &mut self,
         options: CreationChallengeResponse,
     ) -> Result<RegisterPublicKeyCredential, WebauthnCError> {
-        self.inner.do_registration(origin(), options)
+        self.inner
+            .lock()
+            .expect("the device is usable")
+            .do_registration(origin(), options)
     }
 
     /// Signs authentication `options` as a browser would.
@@ -68,6 +79,8 @@ impl SoftAuthenticator {
     /// If the authenticator holds none of the allowed credentials.
     pub fn sign(&mut self, options: RequestChallengeResponse) -> PublicKeyCredential {
         self.inner
+            .lock()
+            .expect("the device is usable")
             .do_authentication(origin(), options)
             .expect("soft passkey assertion")
     }

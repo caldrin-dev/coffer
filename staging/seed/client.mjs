@@ -21,6 +21,8 @@ export class PageSession {
     this.base = base;
     this.origin = origin;
     this.cookie = undefined;
+    // Whose fixture passkey signed in, which answers when a form asks for it again.
+    this.member = undefined;
   }
 
   async post(path, headers, body) {
@@ -57,6 +59,7 @@ export class PageSession {
       label: 'fixture passkey',
       credential: register(options, member, this.origin),
     });
+    this.member = member;
   }
 
   async login(member) {
@@ -66,6 +69,7 @@ export class PageSession {
       ceremony,
       credential: assertion(options, member, this.origin),
     });
+    this.member = member;
   }
 
   async page(path) {
@@ -86,8 +90,21 @@ export class PageSession {
     return response.text();
   }
 
+  // Posts a form whose action needs the passkey again, as coffer.js does: first asking for the
+  // challenge, which changes nothing, then with its answer.
+  async submitChecked(formPage, path, fields) {
+    const asked = await this.submit(formPage, path, { ...fields, passkey_check: 'ask' });
+    const { check } = JSON.parse(asked);
+    const answer = check && {
+      ceremony: check.ceremony,
+      credential: assertion(check.options, this.member, this.origin),
+    };
+    const passkeyCheck = answer ? JSON.stringify(answer) : '';
+    return this.submit(formPage, path, { ...fields, passkey_check: passkeyCheck });
+  }
+
   async createInvite(role, displayName) {
-    const page = await this.submit('/admin/invites', '/admin/invites', {
+    const page = await this.submitChecked('/admin/invites', '/admin/invites', {
       role,
       display_name: displayName,
     });
@@ -101,7 +118,7 @@ export class PageSession {
   async createToken(name, scope, levels = {}) {
     const areas = scope === 'read' ? {} : { area_everything: 'yes' };
     const fields = { name, scope, ...levels, ...areas };
-    const page = await this.submit('/account', '/account/tokens', fields);
+    const page = await this.submitChecked('/account', '/account/tokens', fields);
     const secret = NEW_TOKEN.exec(page)?.[1];
     if (!secret) throw new Error('the account page shows no new token');
     return secret;

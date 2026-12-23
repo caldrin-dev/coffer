@@ -1,5 +1,7 @@
 //! The signed-in member's own passkeys, agent tokens and appearance.
 
+pub(super) mod passkey_check;
+
 use std::collections::BTreeMap;
 use std::str::FromStr as _;
 
@@ -24,13 +26,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
+use self::passkey_check::{Answer, Step, challenge, step};
 use super::areas::{AREAS_HELP, area_choices, areas_editor, areas_summary, take_areas};
 use super::grants::{
     Back, GrantChoices, LIMIT_HELP, account_field, grants_editor, grants_summary, level_field,
 };
 use super::layout::{Frame, Nav, Viewer, csrf_field, empty_state, once, page};
 use super::{ApiJson, PageError, PageForm, PageSession};
-use crate::auth::{AuthError, CeremonyId};
+use crate::auth::{AuthError, CeremonyId, Check, Guarded, NewToken};
 use crate::http::AppState;
 use crate::http::problem::Problem;
 use crate::ledger::accounts::AccountView;
@@ -178,7 +181,7 @@ async fn render(
 fn new_token_form(ceiling: Scope, accounts: &[AccountView], csrf: &str) -> Markup {
     html! {
         h3 { "Create a token" }
-        form method="post" action="/account/tokens" {
+        form method="post" action="/account/tokens" data-passkey-check {
             (csrf_field(csrf))
             label.field {
                 "Name"
@@ -207,6 +210,7 @@ fn new_token_form(ceiling: Scope, accounts: &[AccountView], csrf: &str) -> Marku
             p.item-meta { (AREAS_HELP) }
             (area_choices(TokenAreas::NONE))
             button.btn.btn-primary type="submit" { "Create token" }
+            p.fine { "Asks for your passkey." }
         }
     }
 }
@@ -232,20 +236,39 @@ fn passkeys_card(passkeys: &[PasskeyRecord], admin: bool, csrf: &str) -> Markup 
                                 (passkey.last_used_at.map_or_else(|| "never".to_owned(), |at| at.to_string()))
                             }
                         }
-                        div.item-actions {
-                            form method="post" action={ "/account/passkeys/" (passkey.id) "/remove" } {
-                                (csrf_field(csrf))
-                                button.btn type="submit" { "Remove" }
+                        @if passkeys.len() > 1 {
+                            div.item-actions {
+                                form method="post" action={ "/account/passkeys/" (passkey.id) "/remove" }
+                                    data-passkey-check {
+                                    (csrf_field(csrf))
+                                    button.btn type="submit" { "Remove" }
+                                }
                             }
                         }
                     }
                 }
             }
+            @if passkeys.len() == 1 {
+                p.item-meta {
+                    "This is your only passkey. Add a second one: if you lose this one, only a "
+                    @if admin {
+                        "re-enroll link from another admin or a command on the machine coffer runs on"
+                    } @else {
+                        "re-enroll link from an admin"
+                    }
+                    " lets you back in."
+                }
+            }
+            noscript { p.fine { "Adding a passkey needs JavaScript: turn it on and reload the page." } }
             label.field {
                 "Name for the new passkey"
                 input #passkey-label .input type="text" maxlength="64" value="passkey";
             }
-            button #add-passkey .btn type="button" data-csrf=(csrf) { "Add a passkey" }
+            // The script may put a second button beside this one.
+            div.item-actions {
+                button #add-passkey .btn type="button" data-csrf=(csrf) { "Add a passkey" }
+            }
+            p.fine { "Adding or removing one first asks for a passkey you already have." }
         }
     }
 }
@@ -384,22 +407,37 @@ struct CsrfOnly {
     csrf: String,
 }
 
+#[derive(Deserialize)]
+struct RemoveForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    passkey_check: String,
+}
+
 async fn remove_passkey(
     State(state): State<AppState>,
     session: PageSession,
     Path(id): Path<String>,
-    PageForm(form): PageForm<CsrfOnly>,
-) -> Result<Redirect, PageError> {
+    PageForm(form): PageForm<RemoveForm>,
+) -> Result<Response, PageError> {
     let actor = session.verify(&state, &form.csrf)?;
     let id = PasskeyId::from_str(&id).map_err(|_| PageError::not_found())?;
-    state.identity.remove_passkey(&actor, id).await?;
-    Ok(Redirect::to("/account"))
+    let what = Guarded::RemovePasskey(id);
+    let check = match step(&state, &actor, what, &form.passkey_check).await? {
+        Step::Asked(answer) => return Ok(answer),
+        Step::Act(check) => check,
+    };
+    state.identity.remove_passkey(&actor, check, id).await?;
+    Ok(Redirect::to("/account").into_response())
 }
 
 #[derive(Deserialize)]
 struct NewTokenForm {
     #[serde(default)]
     csrf: String,
+    #[serde(default)]
+    passkey_check: String,
     name: String,
     scope: String,
     #[serde(default)]
@@ -436,15 +474,20 @@ async fn create_token(
     PageForm(mut form): PageForm<NewTokenForm>,
 ) -> Result<Response, PageError> {
     let actor = session.verify(&state, &form.csrf)?;
-    let name = TokenName::parse(&form.name).map_err(AuthError::Invalid)?;
     let scope = Scope::from_str(&form.scope).map_err(AuthError::Invalid)?;
-    let expires_at = expiry(&state, &form.expires_days)?;
-    let areas = take_areas(&mut form.choices)?;
-    let grants = new_token_grants(scope, &form.choices)?;
-    let (record, secret) = state
-        .agent_tokens
-        .create(&actor, name, scope, expires_at, grants, areas)
-        .await?;
+    let new = NewToken {
+        name: TokenName::parse(&form.name).map_err(AuthError::Invalid)?,
+        scope,
+        lifetime: lifetime(&form.expires_days)?,
+        areas: take_areas(&mut form.choices)?,
+        grants: new_token_grants(scope, &form.choices)?,
+    };
+    let what = Guarded::CreateToken(new.clone());
+    let check = match step(&state, &actor, what, &form.passkey_check).await? {
+        Step::Asked(answer) => return Ok(answer),
+        Step::Act(check) => check,
+    };
+    let (record, secret) = state.agent_tokens.create(&actor, check, new).await?;
     let created = Created {
         name: record.name.to_string(),
         secret,
@@ -454,22 +497,16 @@ async fn create_token(
         .into_response())
 }
 
-fn expiry(state: &AppState, days: &str) -> Result<Option<jiff::Timestamp>, PageError> {
+fn lifetime(days: &str) -> Result<Option<SignedDuration>, PageError> {
     let days = days.trim();
     if days.is_empty() {
         return Ok(None);
     }
-    let days = days
-        .parse::<u32>()
+    days.parse::<u32>()
         .ok()
         .filter(|days| (1..=MAX_EXPIRY_DAYS).contains(days))
-        .ok_or_else(|| PageError::invalid("expiry must be 1 to 3650 days"))?;
-    state
-        .clock
-        .now()
-        .checked_add(SignedDuration::from_hours(i64::from(days) * 24))
-        .map(Some)
-        .map_err(|_| PageError::invalid("expiry must be 1 to 3650 days"))
+        .map(|days| Some(SignedDuration::from_hours(i64::from(days) * 24)))
+        .ok_or_else(|| PageError::invalid("expiry must be 1 to 3650 days"))
 }
 
 async fn revoke_token(
@@ -499,16 +536,33 @@ pub(super) fn json_session(
     Ok(session.verify(state, presented)?)
 }
 
+#[derive(Deserialize)]
+struct BeginBody {
+    #[serde(default)]
+    label: String,
+}
+
+/// The new passkey's creation options, and the challenge a passkey the member already has
+/// must answer for it to be added under this name.
 async fn begin_passkey(
     State(state): State<AppState>,
     session: Result<PageSession, PageError>,
     headers: HeaderMap,
+    ApiJson(body): ApiJson<BeginBody>,
 ) -> Result<Json<Value>, Problem> {
     let actor = json_session(session, &state, &headers)?;
+    let label = TokenName::parse(&body.label).map_err(AuthError::Invalid)?;
     let (ceremony, options) = state.identity.begin_add_passkey(&actor).await?;
-    Ok(Json(
-        json!({ "ceremony": ceremony.as_str(), "options": options }),
-    ))
+    let what = Guarded::AddPasskey {
+        registration: ceremony.clone(),
+        label,
+    };
+    let check = state.identity.checks().begin(&actor, what).await?;
+    Ok(Json(json!({
+        "ceremony": ceremony.as_str(),
+        "options": options,
+        "check": check.map(|(id, options)| challenge(&id, &options)),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -516,6 +570,8 @@ struct FinishBody {
     ceremony: String,
     label: String,
     credential: RegisterPublicKeyCredential,
+    /// The answer of a passkey the member already has.
+    check: Option<Answer>,
 }
 
 async fn finish_passkey(
@@ -527,9 +583,10 @@ async fn finish_passkey(
     let actor = json_session(session, &state, &headers)?;
     let ceremony = CeremonyId::from_str(&body.ceremony)?;
     let label = TokenName::parse(&body.label).map_err(AuthError::Invalid)?;
+    let check = body.check.map_or(Ok(Check::Missing), Check::try_from)?;
     state
         .identity
-        .finish_add_passkey(&actor, ceremony, label, body.credential)
+        .finish_add_passkey(&actor, check, ceremony, label, body.credential)
         .await?;
     Ok(Json(json!({ "redirect": "/account" })))
 }

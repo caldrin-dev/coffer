@@ -393,7 +393,17 @@ pub(super) async fn token(server: &TestServer, actor: &Actor, scope: Scope) -> S
     let tokens = &server.agent_tokens;
     let areas = coffer_server::testkit::unlimited_areas(scope);
     let made = tokens
-        .create(actor, name, scope, None, Vec::new(), areas)
+        .create(
+            actor,
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name,
+                scope,
+                lifetime: None,
+                grants: Vec::new(),
+                areas,
+            },
+        )
         .await;
     made.unwrap().1
 }

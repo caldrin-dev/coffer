@@ -96,7 +96,12 @@ async fn recover_admin_prints_a_reenroll_link() {
     };
     let invite = server
         .identity
-        .create_invite(&admin, Role::Member, None)
+        .create_invite(
+            &admin,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     server.authenticator().enroll(&invite, "bob", "Bob").await;
