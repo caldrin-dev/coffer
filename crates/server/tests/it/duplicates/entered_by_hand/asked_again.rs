@@ -10,7 +10,8 @@ use serde_json::json;
 
 use super::{enter, questions, take_back};
 use crate::duplicates::{
-    Link, World, account, apply, dismiss, get, holding, link, record, transactions, world,
+    Link, World, account, apply, dismiss, get, holding, link, merge, record, transactions, unmerge,
+    world,
 };
 
 /// The pairs asked about in the account of `link`, each as it is listed.
@@ -158,6 +159,55 @@ async fn one_whose_question_went_with_the_other_is_asked_about_with_the_next() {
     take_back(&world, &link, "a").await;
     assert_eq!(questions(&world, &link, entered).await, 1, "withdrawn");
     assert_eq!(questions(&world, &link, next).await, 1, "withdrawn");
+}
+
+/// The person takes the record `id` of `link` out of the transaction it joined; returns its own.
+async fn taken_out(world: &World, link: &Link, id: &str) -> TransactionId {
+    let joined = holding(world, link, id).await;
+    let mut own = joined.sources.iter();
+    let own = own.find(|one| one.connection == link.connection).unwrap();
+    let (status, _) = unmerge(world, joined.id, own.id, None).await;
+    assert_eq!(status, StatusCode::CREATED, "it joined none");
+    holding(world, link, id).await.id
+}
+
+/// The one asked about is merged into another the person had said isn't the one entered: that
+/// question is over, and the one entered is asked about with the next.
+#[tokio::test]
+async fn a_merge_of_two_reported_that_ends_a_question_asks_about_the_next() {
+    let world = world().await;
+    let checking = account(&world, "Checking").await;
+    let entered = enter(&world, &checking, 5, -1_250).await;
+    let first = link(&world, &checking).await;
+    let reported = |id, day, words| record(id, day, -1_250, words, false);
+    apply(&world, &first, vec![reported("r0", 5, "CAFE")]).await;
+    let told = holding(&world, &first, "r0").await.id;
+    let (status, _) = dismiss(&world, told).await;
+    assert_eq!(status, StatusCode::OK);
+    let second = link(&world, &checking).await;
+    apply(&world, &second, vec![reported("r1", 6, "BISTRO")]).await;
+    // Alone near it, each joins the one before: the person takes it out.
+    let near = taken_out(&world, &second, "r1").await;
+    let next = vec![reported("r0", 5, "CAFE"), reported("r2", 8, "KIOSK")];
+    apply(&world, &first, next).await;
+    let far = taken_out(&world, &first, "r2").await;
+    let about_entered = async || {
+        let mut asked = asked(&world, &first).await;
+        asked.retain(|(one, other)| *one == entered || *other == entered);
+        asked
+    };
+    assert!(
+        about_entered().await == BTreeSet::from([(near, entered)]),
+        "not asked about with the nearest left"
+    );
+
+    let (status, _) = merge(&world, told, json!({"duplicate": near})).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        about_entered().await == BTreeSet::from([(far, entered)]),
+        "nobody is asked about the next"
+    );
 }
 
 /// The bank record a question was about leaves with an unbind: the one entered is asked about

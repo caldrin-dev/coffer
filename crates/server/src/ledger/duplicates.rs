@@ -360,14 +360,14 @@ impl Ledger {
             discard_in_merge(&mut tx, now, actor, &access, side, target.id).await?;
         }
 
-        // What was asked about with either may be left to another once they are one.
+        // What was asked about with either may be left to another once they are one: a question
+        // about the one may be answered for the other.
         let mut looked_at = vec![target.id];
-        if target.origin == manual {
-            for side in [&target, &duplicate] {
-                looked_at.extend(&side.duplicate_candidates);
-                looked_at.extend(tx.listed_as_candidate(side.id).await?);
-            }
+        for side in [&target, &duplicate] {
+            looked_at.extend(&side.duplicate_candidates);
+            looked_at.extend(tx.listed_as_candidate(side.id).await?);
         }
+        looked_at.retain(|one| *one != duplicate.id);
         let moved: Vec<String> = duplicate.sources.iter().map(|s| s.id.to_string()).collect();
         let mut changes = AuditChanges::new()
             .set("merged", duplicate.id)

@@ -791,8 +791,8 @@ what it flagged (`possible_duplicates`). Those entered before coffer asked count
 such look at their account after the upgrade, mostly its next sync, and never again
 (`entered_by_hand_unasked`, migration 0043). An account whose connection was removed before the upgrade has
 no next sync: its pairs of before are looked at once someone enters, deletes, merges or dismisses there, or
-binds it again. A pair told apart isn't asked about again. Dismissing a question, or losing its other side,
-asks about each side left with its next nearest at once, in the same transaction.
+binds it again. A pair told apart isn't asked about again. Dismissing a question, losing its other side, or merging that
+into another it was told apart from, asks about each side left with its next nearest at once, in the same transaction.
 - **Merging keeps the one entered by hand, whichever way it is asked,** with its category, splits, notes,
   review, assignee, goal, transfer link and payee. If the bank's side holds work of a person too, that is a 409
   `merge_conflict`, and it is discarded only by a merge into the one entered by hand that says so.
