@@ -1,7 +1,7 @@
 //! The capture of every log event in a test process, and the signal for when
 //! code under test logs a given event.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -68,7 +68,7 @@ pub fn capture_logs() {
 /// identifies its own records.
 #[must_use]
 pub fn captured_log_text() -> String {
-    captured().text().to_owned()
+    captured().text()
 }
 
 /// Logs a line holding a fresh marker and returns the marker. A test that
@@ -95,22 +95,31 @@ fn captured() -> MutexGuard<'static, CapturedLog> {
     CAPTURED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Captured log lines, of which only the newest `limit` bytes are kept.
+/// Captured log lines, of which only the newest `limit` bytes are kept, newlines included.
+/// They are kept apart rather than as one text, so that dropping the oldest once it is full
+/// moves none of the others: a long test logs hundreds of thousands of lines.
 struct CapturedLog {
-    text: String,
+    lines: VecDeque<String>,
+    bytes: usize,
     limit: usize,
 }
 
 impl CapturedLog {
     const fn with_limit(limit: usize) -> Self {
         Self {
-            text: String::new(),
+            lines: VecDeque::new(),
+            bytes: 0,
             limit,
         }
     }
 
-    fn text(&self) -> &str {
-        &self.text
+    fn text(&self) -> String {
+        let mut text = String::with_capacity(self.bytes);
+        for line in &self.lines {
+            text.push_str(line);
+            text.push('\n');
+        }
+        text
     }
 
     /// Appends `line` and a newline, then drops the oldest whole lines
@@ -121,18 +130,12 @@ impl CapturedLog {
         while !line.is_char_boundary(end) {
             end -= 1;
         }
-        self.text.push_str(&line[..end]);
-        self.text.push('\n');
-        if let Some(excess) = self.text.len().checked_sub(self.limit).filter(|&e| e > 0) {
-            // Cut after the first newline at or after byte `excess - 1`, so
-            // that a newline ending exactly at the excess keeps everything
-            // after it. Newlines are always character boundaries.
-            let from = excess - 1;
-            let cut = self.text.as_bytes()[from..]
-                .iter()
-                .position(|&byte| byte == b'\n')
-                .map_or(self.text.len(), |at| from + at + 1);
-            self.text.drain(..cut);
+        self.lines.push_back(line[..end].to_owned());
+        self.bytes += end + 1;
+        while self.bytes > self.limit
+            && let Some(oldest) = self.lines.pop_front()
+        {
+            self.bytes -= oldest.len() + 1;
         }
     }
 }
