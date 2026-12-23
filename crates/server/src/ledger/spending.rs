@@ -98,8 +98,11 @@ impl Ledger {
             monthly,
             limit: usize::from(limit),
             splits: data.splits,
+            not_household: data.not_household,
             uncategorized: data.uncategorized,
             moved: data.moved,
+            cross_currency_links: data.cross_currency_links,
+            rates: data.rates,
         })
         .map_err(|_| LedgerError::Invalid(TOO_LARGE))
     }

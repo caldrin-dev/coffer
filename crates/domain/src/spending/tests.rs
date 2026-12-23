@@ -40,7 +40,6 @@ fn split(n: u32, of: u32, net_minor: i64) -> SpendingSplit {
         payee: Some(format!("Shop {of}")),
         description: "CARD 1234".to_owned(),
         assignee: None,
-        households: true,
         for_goal: false,
         net_minor,
         left_out_minor: 0,
@@ -57,8 +56,11 @@ fn input(splits: Vec<SpendingSplit>) -> SpendingInput {
         monthly: false,
         limit: 50,
         splits,
+        not_household: Vec::new(),
         uncategorized: Vec::new(),
         moved: Vec::new(),
+        cross_currency_links: Vec::new(),
+        rates: RateBook::default(),
     }
 }
 
@@ -176,10 +178,13 @@ fn money_left_out_and_possible_duplicates_are_said_on_the_line() {
 
 #[test]
 fn another_persons_money_is_only_said_apart() {
-    let mut elsewhere = split(1, 1, -900);
-    elsewhere.households = false;
+    let mut asked = input(Vec::new());
+    asked.not_household = vec![SpendingNotHousehold {
+        currency: usd(),
+        net_minor: -900,
+    }];
 
-    let found = only(&input(vec![elsewhere]));
+    let found = only(&asked);
 
     assert_eq!(found.spending.lines.len(), 0);
     assert_eq!(found.not_the_households.net.minor_units, -900);
@@ -311,8 +316,10 @@ fn each_currency_is_answered_on_its_own() {
     let mut asked = input(vec![split(2, 1, -300), euros]);
     asked.uncategorized = vec![SpendingUncategorized {
         currency: eur(),
-        count: 2,
-        total_minor: 70,
+        out_count: 2,
+        out_minor: 70,
+        in_count: 1,
+        in_minor: 5_000,
     }];
     asked.moved = vec![SpendingMoved {
         currency: usd(),
@@ -329,6 +336,12 @@ fn each_currency_is_answered_on_its_own() {
     assert_eq!(first.spending.total.amount.minor_units, 200);
     assert_eq!(first.uncategorized.count, 2);
     assert_eq!(first.uncategorized.total.minor_units, 70);
+    assert_eq!(first.uncategorized_inflows.count, 1);
+    assert_eq!(first.uncategorized_inflows.total.minor_units, 5_000);
+    assert_eq!(
+        first.income.total.amount.minor_units, 0,
+        "nobody filed it as income"
+    );
     assert_eq!(
         first.moved_between_counted_accounts.money_out.minor_units,
         0
@@ -350,7 +363,11 @@ fn a_total_past_i64_is_refused() {
 proptest! {
     #[test]
     fn total_is_lines_plus_other_whatever_the_lines_stand_for(
-        rows in prop::collection::vec((0_u32..8, 0_u32..6, -1_000_i64..1_000), 1..30),
+        // No split is 0: the database refuses one.
+        rows in prop::collection::vec(
+            (0_u32..8, 0_u32..6, prop_oneof![-1_000_i64..0, 1_i64..1_000]),
+            1..30,
+        ),
         limit in 1_usize..5,
     ) {
         let splits: Vec<SpendingSplit> = rows

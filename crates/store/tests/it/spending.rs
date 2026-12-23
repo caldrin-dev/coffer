@@ -169,8 +169,11 @@ impl World {
             monthly: false,
             limit: 50,
             splits: data.splits,
+            not_household: data.not_household,
             uncategorized: data.uncategorized,
             moved: data.moved,
+            cross_currency_links: data.cross_currency_links,
+            rates: data.rates,
         })
         .unwrap()
         .currencies

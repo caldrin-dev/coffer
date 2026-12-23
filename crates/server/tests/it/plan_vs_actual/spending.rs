@@ -1,21 +1,19 @@
 //! The spending report through the real router (spec §6.9). It is here to share the worlds
 //! plan versus actual is tested in, whose numbers it has to agree with.
 
-use std::collections::BTreeMap;
-
 use axum::http::{Method, StatusCode};
 use coffer_domain::identity::Scope;
 use coffer_domain::policy::AccountLevel::{Balances, Transactions};
 use serde_json::{Value, json};
 
-use super::{DUPLICATE, REMOVED, TRANSACTIONS, World, all, goal, on, usd, world};
+use super::{TRANSACTIONS, World, all, goal, on, usd, world};
 
 const SPENDING: &str = "/api/v1/reports/spending";
 const OCTOBER: &str = "from=2026-10-01&to=2026-10-31";
 const NOBODY_KNOWS: &str = "01990000-0000-7000-8000-000000000000";
 
 impl World {
-    async fn spending(&self, query: &str) -> Value {
+    pub(super) async fn spending(&self, query: &str) -> Value {
         let (status, text) = self
             .send(
                 Method::GET,
@@ -327,56 +325,81 @@ async fn a_restricted_token_is_refused_whatever_it_asks() {
 }
 
 #[tokio::test]
-async fn goal_spending_counts_in_its_category_and_the_rest_agrees_with_plan_versus_actual() {
+async fn goal_spending_counts_in_its_category() {
     let world = world().await;
     let checking = world.checking().await;
-    let food = world.expense("Food").await;
     let roof = world.expense("Roof").await;
-    let pay = world.category("Pay", "income").await;
     let saving = world.item(&goal("New roof", 100_000, roof)).await;
-    world.posted(checking, "2026-09-03", -1_100, food).await;
-    world.posted(checking, "2026-10-03", -2_200, food).await;
-    world.posted(checking, "2026-10-09", 300, food).await;
     world.posted(checking, "2026-10-10", -400, roof).await;
     world
         .posted_linked(checking, "2026-10-11", -5_000, roof, &saving)
         .await;
-    world.posted(checking, "2026-10-25", 9_000, pay).await;
-    let removed = world.posted(checking, "2026-10-12", -600, food).await;
-    world.plant(REMOVED, &removed).await;
-    let twice = world.posted(checking, "2026-10-13", -700, food).await;
-    world.plant(DUPLICATE, &twice).await;
 
-    let spent = world.spending("from=2026-09-01&to=2026-10-31").await;
-    let planned = world.report("from=2026-09&months=2").await;
+    let report = world.spending(OCTOBER).await;
 
-    let found = dollars(&spent);
-    let mut ours = BTreeMap::new();
-    for list in ["spending", "income"] {
-        for line in found[list]["lines"].as_array().unwrap() {
-            let without_goals = line["amount"]["minor_units"].as_i64().unwrap()
-                - line["for_goals"]["minor_units"].as_i64().unwrap();
-            ours.insert(
-                line["key"].as_str().unwrap().to_owned(),
-                (
-                    without_goals,
-                    line["left_out"]["minor_units"].as_i64().unwrap(),
-                    line["possible_duplicate"]["minor_units"].as_i64().unwrap(),
-                ),
-            );
-        }
+    let line = &dollars(&report)["spending"]["lines"][0];
+    assert_eq!(line["amount"], usd(5_400));
+    assert_eq!(line["for_goals"], usd(5_000));
+}
+
+/// Without it, a household that files nothing reads as one without income. What only moved
+/// isn't in it, nor is a deposit where the household doesn't spend from.
+#[tokio::test]
+async fn a_deposit_nobody_filed_is_said_beside_income() {
+    let world = world().await;
+    let checking = world.checking().await;
+    let savings = world.savings().await;
+    let brokerage = world.holding("Brokerage", "brokerage").await;
+    let fund = world.college_fund().await;
+    let food = world.expense("Food").await;
+    world.manual(checking, "2026-10-01", 300_000).await;
+    world.manual(brokerage, "2026-10-02", 70).await;
+    world.manual(fund, "2026-10-02", 80).await;
+    let outflow = world.manual(checking, "2026-10-03", -500).await;
+    let inflow = world.manual(savings, "2026-10-03", 600).await;
+    world.linked(&outflow, &inflow).await;
+
+    let report = world.spending(OCTOBER).await;
+
+    let found = dollars(&report);
+    assert_eq!(
+        found["uncategorized_inflows"],
+        json!({"count": 2, "total": usd(300_100)})
+    );
+    assert_eq!(found["uncategorized"], json!({"count": 0, "total": usd(0)}));
+    assert_eq!(found["income"]["lines"], json!([]));
+
+    let narrowed = world.spending(&format!("{OCTOBER}&category={food}")).await;
+    assert_eq!(narrowed["currencies"], json!([]));
+}
+
+/// All of both legs is out of the lines, so the link to check is named, whatever the report
+/// is narrowed to, for a period either leg is in.
+#[tokio::test]
+async fn a_link_across_currencies_that_disagrees_is_named() {
+    let world = world().await;
+    let food = world.expense("Food").await;
+    let link = world.dollars_to_euros("2026-10-05").await;
+    assert_eq!(world.spending(OCTOBER).await["cautions"], json!([]));
+    world.enter_usd_rate("2026-10-05", "1.1172").await;
+
+    for query in [OCTOBER.to_owned(), format!("{OCTOBER}&category={food}")] {
+        let report = world.spending(&query).await;
+
+        assert_eq!(
+            report["cautions"],
+            json!([{
+                "kind": "transfer_link_rate_mismatch",
+                "link": link["id"],
+                "outflow": usd(-125_000),
+                "inflow": {"minor_units": 1_250, "currency": "EUR"},
+                "expected_inflow": {"minor_units": 111_887, "currency": "EUR"},
+                "rate_on": "2026-10-05",
+                "manual_rate": true,
+            }]),
+            "{query}"
+        );
     }
-    let mut theirs: BTreeMap<String, (i64, i64, i64)> = BTreeMap::new();
-    for row in planned["rows"].as_array().unwrap() {
-        let sums = theirs
-            .entry(row["category"].as_str().unwrap().to_owned())
-            .or_default();
-        sums.0 += row["actual"]["minor_units"].as_i64().unwrap();
-        sums.1 += row["left_out"]["minor_units"].as_i64().unwrap();
-        sums.2 += row["possible_duplicate"]["minor_units"].as_i64().unwrap();
-    }
-    assert_eq!(ours, theirs);
-    assert_eq!(ours[&food.to_string()], (3_700, 600, 700));
-    assert_eq!(found["spending"]["lines"][0]["for_goals"], usd(5_000));
-    assert_eq!(found["spending"]["lines"][0]["amount"], usd(5_400));
+    let later = world.spending("from=2026-10-06&to=2026-10-31").await;
+    assert_eq!(later["cautions"], json!([]));
 }

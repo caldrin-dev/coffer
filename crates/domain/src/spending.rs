@@ -6,6 +6,9 @@
 //! difference: a split linked to a goal counts in its category, since the question is where
 //! money went, and `for_goals` says how much of an amount that is. Each currency is answered
 //! on its own, never converted or added to another.
+//!
+//! Deposits with no splits are beside `income` in `uncategorized_inflows`, so that a
+//! household that files nothing doesn't read as one that earned nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,10 +16,13 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::forecast::{ForecastError, money};
+use crate::fx::RateBook;
 use crate::ids::{CategoryGroupId, CategoryId, MemberId, TransactionId};
 use crate::money::{Currency, Money};
 use crate::plan::CalendarMonth;
+use crate::plan_report::{ReportCaution, rate_cautions};
 use crate::transactions::CategoryKind;
+use crate::transfer_rate::CrossCurrencyLink;
 
 /// What a line stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -45,15 +51,21 @@ pub struct SpendingInput {
     pub monthly: bool,
     /// The most lines a list holds; the rest are summed in `other`.
     pub limit: usize,
-    /// The posted splits in the period.
+    /// The posted splits in the period on the household's accounts.
     pub splits: Vec<SpendingSplit>,
+    /// At most one per currency.
+    pub not_household: Vec<SpendingNotHousehold>,
     /// At most one per currency.
     pub uncategorized: Vec<SpendingUncategorized>,
     /// At most one per currency.
     pub moved: Vec<SpendingMoved>,
+    /// The links between counted accounts in two currencies with a leg posted in the period.
+    pub cross_currency_links: Vec<CrossCurrencyLink>,
+    /// The rates to compare their legs at. No amount of the report depends on a rate.
+    pub rates: RateBook,
 }
 
-/// One posted split in the period.
+/// One posted split in the period on one of the household's accounts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpendingSplit {
     pub transaction: TransactionId,
@@ -68,8 +80,6 @@ pub struct SpendingSplit {
     pub payee: Option<String>,
     pub description: String,
     pub assignee: Option<(MemberId, String)>,
-    /// On an account whose money is the household's.
-    pub households: bool,
     /// Linked to a goal.
     pub for_goal: bool,
     /// What counts of the split, negative for money out.
@@ -80,13 +90,26 @@ pub struct SpendingSplit {
     pub possible_duplicate_minor: i64,
 }
 
-/// Outflows with no splits on spendable accounts, in one currency.
+/// Posted splits in `expense` and `income` categories, linked to no goal, on accounts that
+/// aren't the household's, in one currency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpendingNotHousehold {
+    pub currency: Currency,
+    /// The sum of the splits, negative for money out.
+    pub net_minor: i64,
+}
+
+/// Transactions with no splits on the household's spendable accounts, in one currency, less
+/// what moved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpendingUncategorized {
     pub currency: Currency,
-    pub count: u32,
-    /// Positive for money out.
-    pub total_minor: i64,
+    pub out_count: u32,
+    /// Positive.
+    pub out_minor: i64,
+    pub in_count: u32,
+    /// Positive.
+    pub in_minor: i64,
 }
 
 /// What a transfer link between two counted accounts says moved, in one currency.
@@ -107,6 +130,8 @@ pub struct SpendingReport {
     pub currencies: Vec<CurrencySpending>,
     /// The months the period only partly covers, or that aren't over.
     pub partial_months: Vec<CalendarMonth>,
+    /// What a person should look at, which changes no amount above. Ordered by link.
+    pub cautions: Vec<ReportCaution>,
 }
 
 /// One currency's answer.
@@ -120,14 +145,17 @@ pub struct CurrencySpending {
     pub income: SpendingList,
     /// Outflows with no splits. Never in `spending`.
     pub uncategorized: SpendingWithoutSplits,
+    /// Deposits with no splits, which may be income, a refund or money moved. Never in
+    /// `income`.
+    pub uncategorized_inflows: SpendingWithoutSplits,
     /// Money a transfer link says only moved between two counted accounts.
     pub moved_between_counted_accounts: SpendingMovedMoney,
-    /// Categorized money on accounts that aren't the household's. Never in `spending` or
-    /// `income`.
+    /// Categorized money on accounts that aren't the household's, but for what is linked to a
+    /// goal. Never in `spending` or `income`.
     pub not_the_households: SpendingElsewhere,
 }
 
-/// Outflows no one has categorized.
+/// Transactions no one has categorized, all out or all in, with a positive `total`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SpendingWithoutSplits {
@@ -247,6 +275,9 @@ pub fn spending(input: &SpendingInput) -> Result<SpendingReport, ForecastError> 
     for split in &input.splits {
         add_split(input.by, split, &mut found)?;
     }
+    for row in &input.not_household {
+        found.entry(row.currency).or_default().not_household = Some(*row);
+    }
     for row in &input.uncategorized {
         found.entry(row.currency).or_default().uncategorized = Some(*row);
     }
@@ -259,6 +290,7 @@ pub fn spending(input: &SpendingInput) -> Result<SpendingReport, ForecastError> 
             .map(|(currency, found)| currency_spending(input, currency, found))
             .collect::<Result<_, _>>()?,
         partial_months: partial_months(input)?,
+        cautions: rate_cautions(&input.cross_currency_links, &input.rates),
     })
 }
 
@@ -267,7 +299,7 @@ pub fn spending(input: &SpendingInput) -> Result<SpendingReport, ForecastError> 
 struct Found<'a> {
     spending: Lines<'a>,
     income: Lines<'a>,
-    elsewhere: i128,
+    not_household: Option<SpendingNotHousehold>,
     uncategorized: Option<SpendingUncategorized>,
     moved: Option<SpendingMoved>,
 }
@@ -342,10 +374,6 @@ fn add_split<'a>(
         return Ok(());
     }
     let found = found.entry(split.currency).or_default();
-    if !split.households {
-        found.elsewhere += net;
-        return Ok(());
-    }
     let month = CalendarMonth::of(split.posted_on).map_err(|_| ForecastError::OutOfRange)?;
     let mut amounts = Amounts {
         amount: sign * net,
@@ -406,10 +434,14 @@ fn currency_spending(
     currency: Currency,
     found: Found<'_>,
 ) -> Result<CurrencySpending, ForecastError> {
-    let amount = |minor_units: i128| money(minor_units, currency);
-    let (uncategorized, uncategorized_total) = found
-        .uncategorized
-        .map_or((0, 0), |row| (row.count, row.total_minor));
+    let amount = |minor_units: i64| Money {
+        minor_units,
+        currency,
+    };
+    let (out_count, out_minor, in_count, in_minor) =
+        found.uncategorized.map_or((0, 0, 0, 0), |row| {
+            (row.out_count, row.out_minor, row.in_count, row.in_minor)
+        });
     let (money_out, money_in) = found
         .moved
         .map_or((0, 0), |row| (row.out_minor, row.in_minor));
@@ -418,15 +450,19 @@ fn currency_spending(
         spending: list(input, currency, found.spending)?,
         income: list(input, currency, found.income)?,
         uncategorized: SpendingWithoutSplits {
-            count: uncategorized,
-            total: amount(i128::from(uncategorized_total))?,
+            count: out_count,
+            total: amount(out_minor),
+        },
+        uncategorized_inflows: SpendingWithoutSplits {
+            count: in_count,
+            total: amount(in_minor),
         },
         moved_between_counted_accounts: SpendingMovedMoney {
-            money_out: amount(i128::from(money_out))?,
-            money_in: amount(i128::from(money_in))?,
+            money_out: amount(money_out),
+            money_in: amount(money_in),
         },
         not_the_households: SpendingElsewhere {
-            net: amount(found.elsewhere)?,
+            net: amount(found.not_household.map_or(0, |row| row.net_minor)),
         },
     })
 }

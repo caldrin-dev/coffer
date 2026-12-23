@@ -91,18 +91,30 @@ impl From<SpendingQuery> for SpendingRequest {
                    provider removed it or revised it away from its splits stays out of \
                    `amount`, with the figure in `left_out`. A possible duplicate stays in \
                    `amount`, with the figure in `possible_duplicate`.\n\n\
-                   Money in no line is still said: `uncategorized` counts the outflows with no \
-                   splits on spendable accounts, which are never spending; \
-                   `moved_between_counted_accounts` what left and what arrived; \
-                   `not_the_households` the net of categorized money on accounts that aren't the \
-                   household's.\n\n\
+                   Beside the lines: `uncategorized` counts the outflows with no splits on the \
+                   household's spendable accounts, which are never spending, and \
+                   `uncategorized_inflows` the deposits with none there, which are never in \
+                   `income` though they may be pay, so an `income` of 0 beside one doesn't mean \
+                   nothing came in; `moved_between_counted_accounts` says what left and what \
+                   arrived; `not_the_households` the net of categorized money on accounts that \
+                   aren't the household's, whatever its flags.\n\n\
+                   Reported nowhere here: what is in a `transfer` category, pending \
+                   transactions, and money with no splits on invested or illiquid accounts or on \
+                   accounts that aren't the household's: `listTransactions` has them. A split \
+                   linked to a goal on an account that isn't the household's is on the goal's \
+                   line of `getPlanVsActual`.\n\n\
+                   `cautions` names a transfer link across currencies with a leg in the period \
+                   whose legs disagree at the day's rate, as `getPlanVsActual` does. All of both \
+                   legs counts as moved, so spending may be missing until a person checks the \
+                   link.\n\n\
                    A `payee` line's payee is the one members see, compared ignoring case and \
                    surrounding space and shown as its latest spelling. A transaction without one \
                    goes by its description, and `from` says `description`. `key` is what a line \
                    stands for: a category, group or member id, or the payee's text in lower \
                    case; `null` with a `null` name for what is assigned to nobody.\n\n\
-                   The filters narrow every part. Narrowed to a category or group, \
-                   `uncategorized` is empty, having no category, and \
+                   The filters narrow every part but `cautions`. Narrowed to a category or \
+                   group, `uncategorized` and `uncategorized_inflows` are empty, having no \
+                   category, and \
                    `moved_between_counted_accounts` says what moved of the splits there. An \
                    unknown filter is 422. `partial_months` names the months the period only \
                    partly covers or that aren't over. Amounts are integer minor units, and a \

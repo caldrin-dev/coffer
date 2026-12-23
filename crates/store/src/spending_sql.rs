@@ -71,17 +71,44 @@ macro_rules! counts_against_goal {
 }
 pub(crate) use counts_against_goal;
 
-/// An outflow with no splits at all, in `t`, and something of it that didn't only move, by
-/// `$counted`. Any other link leaves it here until it is filed: money to a 529 or a brokerage is
-/// real spending (spec §8.11 B9), so it stays on a list.
-macro_rules! uncategorized {
-    ($counted:ident) => {
+/// Categorized money that what the household spent leaves out for being on an account that
+/// isn't the household's: a split `s` in an `expense` or `income` category `c`, linked to no
+/// goal, on the account `a`. Its raw amounts are summed and flags are ignored, since the sum
+/// says what is left out, not what it meant.
+macro_rules! not_the_households {
+    () => {
         concat!(
-            "FILTER (WHERE t.amount_minor < 0 AND NOT EXISTS \
+            "s.goal_id IS NULL AND c.kind IN ('expense', 'income') AND NOT ",
+            the_households!()
+        )
+    };
+}
+pub(crate) use not_the_households;
+
+/// A transaction `t` with no splits at all whose amount is `$sign` 0, and something of it
+/// that didn't only move, by `$counted`.
+macro_rules! without_splits {
+    ($counted:ident, $sign:literal) => {
+        concat!(
+            "FILTER (WHERE t.amount_minor ",
+            $sign,
+            " 0 AND NOT EXISTS \
              (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id) AND ",
             after_moved!("t.amount_minor", $counted),
-            " < 0)"
+            " ",
+            $sign,
+            " 0)"
         )
+    };
+}
+pub(crate) use without_splits;
+
+/// An outflow with no splits, by [`without_splits`]. Any link but a movement between counted
+/// accounts leaves it here until it is filed: money to a 529 or a brokerage is real spending
+/// (spec §8.11 B9), so it stays on a list.
+macro_rules! uncategorized {
+    ($counted:ident) => {
+        without_splits!($counted, "<")
     };
 }
 pub(crate) use uncategorized;

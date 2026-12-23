@@ -2,22 +2,27 @@
 //! sync committing midway can't split it. What counts comes from [`crate::spending_sql`],
 //! as plan versus actual's does.
 
+use coffer_domain::fx::RateBook;
 use coffer_domain::ids::{AccountId, CategoryGroupId, CategoryId};
 use coffer_domain::money::Currency;
-use coffer_domain::spending::{SpendingMoved, SpendingSplit, SpendingUncategorized};
+use coffer_domain::spending::{
+    SpendingMoved, SpendingNotHousehold, SpendingSplit, SpendingUncategorized,
+};
+use coffer_domain::transfer_rate::CrossCurrencyLink;
 use jiff::civil::Date;
 use sqlx::sqlite::{SqliteArguments, SqliteRow};
 use sqlx::{Sqlite, query::Query};
 
 use crate::convert::{int, parsed, parsed_opt, text, text_opt};
 use crate::spending_sql::{
-    adds_to_category, count, left_out_of_category, spendable, splits_hold, summed, the_households,
-    uncategorized,
+    adds_to_category, count, left_out_of_category, not_the_households, spendable, splits_hold,
+    summed, the_households, uncategorized, without_splits,
 };
 use crate::transfer_links::{
     after_moved, both_counted_when_posted, counted_when_posted, link_amount, link_legs,
     link_stands, moved_minor,
 };
+use crate::transfer_rates;
 use crate::{AssigneeFilter, Store, StoreError};
 
 /// Which part of the period's money a report is about: all of it, or what matches every
@@ -35,12 +40,21 @@ pub struct SpendingFilter {
 /// Everything a spending report reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpendingData {
-    /// Every posted split in the period, ordered by transaction and position.
+    /// Every posted split in the period on the household's accounts, ordered by transaction
+    /// and position.
     pub splits: Vec<SpendingSplit>,
+    /// Per currency, ordered by it.
+    pub not_household: Vec<SpendingNotHousehold>,
     /// Per currency, ordered by it.
     pub uncategorized: Vec<SpendingUncategorized>,
     /// Per currency, ordered by it.
     pub moved: Vec<SpendingMoved>,
+    /// The links that were between counted accounts in two currencies with a leg in the
+    /// period, ordered by id, whatever the filter: money missing from a narrowed report may
+    /// be on either leg.
+    pub cross_currency_links: Vec<CrossCurrencyLink>,
+    /// The rates to compare their legs at.
+    pub rates: RateBook,
 }
 
 /// A transaction `t` of the period, `?1` to before `?2`, in the account `?3` and assigned
@@ -61,16 +75,14 @@ macro_rules! in_category {
     };
 }
 
-/// Every split with what counts of it, whosever account it is on and whatever its kind:
-/// the calculation says what each adds to.
+/// Every split on the household's accounts with what counts of it, whatever its kind: the
+/// calculation says what each adds to.
 const SPLITS: &str = concat!(
     "SELECT t.id AS transaction_id, t.posted_on AS posted_on, t.currency AS currency, \
      s.category_id AS category, c.name AS category_name, c.kind AS kind, \
      c.group_id AS category_group, g.name AS group_name, t.payee AS payee, \
      t.raw_description AS description, t.assignee_id AS assignee, \
-     m.display_name AS assignee_name, ",
-    the_households!(),
-    " AS households, s.goal_id IS NOT NULL AS for_goal, \
+     m.display_name AS assignee_name, s.goal_id IS NOT NULL AS for_goal, \
      CASE WHEN ",
     left_out_of_category!(),
     " THEN 0 ELSE ",
@@ -97,19 +109,43 @@ const SPLITS: &str = concat!(
     in_period!(),
     " AND ",
     in_category!(),
+    " AND ",
+    the_households!(),
     " ORDER BY t.id, s.position"
 );
 
-/// Uncategorized outflows, as plan versus actual counts them. They are in no category, so a
-/// report narrowed to one has none.
+/// What [`SPLITS`] leaves out for being on an account that isn't the household's, as plan
+/// versus actual says it: [`not_the_households`].
+const ELSEWHERE: &str = concat!(
+    "SELECT t.currency AS currency, SUM(s.minor_units) AS net_minor \
+     FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
+     JOIN transactions t ON t.id = s.transaction_id \
+     JOIN accounts a ON a.id = t.account_id \
+     WHERE ",
+    in_period!(),
+    " AND ",
+    in_category!(),
+    " AND ",
+    not_the_households!(),
+    " GROUP BY t.currency ORDER BY t.currency"
+);
+
+/// Uncategorized outflows, as plan versus actual counts them, and inflows, by the same
+/// rules. They are in no category, so a report narrowed to one has none.
 const UNCATEGORIZED: &str = concat!(
     "SELECT t.currency AS currency, COUNT(*) ",
     uncategorized!(both_counted_when_posted),
-    " AS uncategorized_count, COALESCE(-SUM(",
+    " AS out_count, COALESCE(-SUM(",
     after_moved!("t.amount_minor", both_counted_when_posted),
     ") ",
     uncategorized!(both_counted_when_posted),
-    ", 0) AS uncategorized_minor \
+    ", 0) AS out_minor, COUNT(*) ",
+    without_splits!(both_counted_when_posted, ">"),
+    " AS in_count, COALESCE(SUM(",
+    after_moved!("t.amount_minor", both_counted_when_posted),
+    ") ",
+    without_splits!(both_counted_when_posted, ">"),
+    ", 0) AS in_minor \
      FROM transactions t JOIN accounts a ON a.id = t.account_id \
      WHERE ",
     in_period!(),
@@ -117,7 +153,7 @@ const UNCATEGORIZED: &str = concat!(
     the_households!(),
     " AND ",
     spendable!(),
-    " GROUP BY t.currency HAVING uncategorized_count > 0 ORDER BY t.currency"
+    " GROUP BY t.currency HAVING out_count > 0 OR in_count > 0 ORDER BY t.currency"
 );
 
 /// What moved of every posted leg, whatever it is filed as, unless the report is narrowed
@@ -175,7 +211,6 @@ fn split_from_row(row: &SqliteRow) -> Result<SpendingSplit, StoreError> {
         payee: text_opt(row, "payee")?,
         description: text(row, "description")?,
         assignee: assignee.zip(assignee_name),
-        households: int(row, "households")? != 0,
         for_goal: int(row, "for_goal")? != 0,
         net_minor: int(row, "net_minor")?,
         left_out_minor: int(row, "left_out_minor")?,
@@ -183,11 +218,20 @@ fn split_from_row(row: &SqliteRow) -> Result<SpendingSplit, StoreError> {
     })
 }
 
+fn elsewhere_from_row(row: &SqliteRow) -> Result<SpendingNotHousehold, StoreError> {
+    Ok(SpendingNotHousehold {
+        currency: currency(row)?,
+        net_minor: summed(row, "net_minor")?,
+    })
+}
+
 fn uncategorized_from_row(row: &SqliteRow) -> Result<SpendingUncategorized, StoreError> {
     Ok(SpendingUncategorized {
         currency: currency(row)?,
-        count: count(row, "uncategorized_count")?,
-        total_minor: summed(row, "uncategorized_minor")?,
+        out_count: count(row, "out_count")?,
+        out_minor: summed(row, "out_minor")?,
+        in_count: count(row, "in_count")?,
+        in_minor: summed(row, "in_minor")?,
     })
 }
 
@@ -213,6 +257,7 @@ impl Store {
         to_exclusive: Date,
         filter: SpendingFilter,
     ) -> Result<SpendingData, StoreError> {
+        let (from_date, to_date) = (from, to_exclusive);
         let (from, to_exclusive) = (from.to_string(), to_exclusive.to_string());
         let account = filter.account.map(|id| id.to_string());
         let assignee = filter.assignee.map(|assignee| match assignee {
@@ -239,6 +284,13 @@ impl Store {
             .iter()
             .map(split_from_row)
             .collect::<Result<_, _>>()?;
+        let not_household = narrowed(ELSEWHERE)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(StoreError::from_sqlx)?
+            .iter()
+            .map(elsewhere_from_row)
+            .collect::<Result<_, _>>()?;
         let uncategorized = narrowed(UNCATEGORIZED)
             .fetch_all(&mut *tx)
             .await
@@ -258,11 +310,16 @@ impl Store {
             .iter()
             .map(moved_from_row)
             .collect::<Result<_, _>>()?;
+        let (cross_currency_links, rates) =
+            transfer_rates::for_report(&mut tx, from_date, to_date).await?;
         tx.commit().await.map_err(StoreError::from_sqlx)?;
         Ok(SpendingData {
             splits,
+            not_household,
             uncategorized,
             moved,
+            cross_currency_links,
+            rates,
         })
     }
 }

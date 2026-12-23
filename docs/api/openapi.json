@@ -5415,7 +5415,7 @@
           "reports"
         ],
         "summary": "Plan versus actual.",
-        "description": "Per category and month, what the plan says against what happened. `planned` is the occurrences of today's active items falling in the month, not spread across months, and the plan has no history, so changing an item rewrites past months. `actual` is posted splits on any account: positive for spending in an `expense` category and for income in an `income` one, net of refunds, so it can be negative. `transfer` categories don't count. `difference` is `planned` minus `actual`, and `rolling_average` the mean of `actual` over the `average_months` calendar months ending at that month, zeros included.\n\nMoney that isn't in `actual` is still reported, at what its splits say, not the transaction's revised amount. A charge, or a deposit in an `income` category, whose provider removed it or revised it away from its splits stays out of `actual`, with the amount in `left_out`; a refund on such a transaction keeps counting. A possible duplicate stays in `actual`, with the amount in `possible_duplicate`. A split linked to a goal counts only on that goal's line in `goals`, as `spent_against` beside what its schedule `accrued`, and a removed, revised or possibly duplicate charge there is in that line's `left_out`. Outflows with no splits are never spending: `uncategorized` lists them, without invested and illiquid accounts. What a transfer link between two counted accounts says moved is out of all of these, whatever it is filed as: `moved_between_counted_accounts` says what left and what arrived, per month and currency, and a difference between the legs stays as filed. Any other link changes nothing here. An account closed since its leg posted still counts.\n\nAn occurrence a person settled (`settlePlanItem`) stays in `planned`, since it is what was planned: a row's `settled` says how much of `planned` it is, and the list `settled` says which item, for which month, and whether `paid` or `skipped`. A settled occurrence takes no share of the spending in `rollovers`, since that spending wasn't for it.\n\n`rollovers` has a line for each category and currency with a budget: what was `budgeted` over the reported months up to today's, what they `spent` on it while a budget was running, once bills and one-offs dated up to today have taken their share, and the `rollover` between them, positive for unspent and negative for overspent. It is a window over those months, not a running balance, so moving `from` changes it, and today's month counts all its budget occurrences. A bill has none, and the forecast doesn't carry it over. `partial_months` names the reported month holding today, whose figures aren't final. Amounts are integer minor units, and currencies are never netted.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "Per category and month, what the plan says against what happened. `planned` is the occurrences of today's active items falling in the month, not spread across months, and the plan has no history, so changing an item rewrites past months. `actual` is posted splits on any of the household's accounts: positive for spending in an `expense` category and for income in an `income` one, net of refunds, so it can be negative. `transfer` categories don't count. `difference` is `planned` minus `actual`, and `rolling_average` the mean of `actual` over the `average_months` calendar months ending at that month, zeros included.\n\nMost money that isn't in `actual` is reported beside it, at what its splits say, not the transaction's revised amount. Not reported here: a deposit with no splits, which may be income (`getSpending` has it in `uncategorized_inflows`), what is in a `transfer` category, pending transactions, and money with no splits on invested or illiquid accounts or on accounts that aren't the household's (`listTransactions` has them). `not_the_households` is the net of categorized money on those last ones, whatever its flags. A charge, or a deposit in an `income` category, whose provider removed it or revised it away from its splits stays out of `actual`, with the amount in `left_out`; a refund on such a transaction keeps counting. A possible duplicate stays in `actual`, with the amount in `possible_duplicate`. A split linked to a goal counts only on that goal's line in `goals`, as `spent_against` beside what its schedule `accrued`, and a removed, revised or possibly duplicate charge there is in that line's `left_out`. Outflows with no splits are never spending: `uncategorized` lists them, without invested and illiquid accounts. What a transfer link between two counted accounts says moved is out of all of these, whatever it is filed as: `moved_between_counted_accounts` says what left and what arrived, per month and currency, and a difference between the legs stays as filed. Any other link changes nothing here. An account closed since its leg posted still counts.\n\nAn occurrence a person settled (`settlePlanItem`) stays in `planned`, since it is what was planned: a row's `settled` says how much of `planned` it is, and the list `settled` says which item, for which month, and whether `paid` or `skipped`. A settled occurrence takes no share of the spending in `rollovers`, since that spending wasn't for it.\n\n`rollovers` has a line for each category and currency with a budget: what was `budgeted` over the reported months up to today's, what they `spent` on it while a budget was running, once bills and one-offs dated up to today have taken their share, and the `rollover` between them, positive for unspent and negative for overspent. It is a window over those months, not a running balance, so moving `from` changes it, and today's month counts all its budget occurrences. A bill has none, and the forecast doesn't carry it over. `partial_months` names the reported month holding today, whose figures aren't final. Amounts are integer minor units, and currencies are never netted.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getPlanVsActual",
         "parameters": [
           {
@@ -5547,7 +5547,7 @@
           "reports"
         ],
         "summary": "Spending.",
-        "description": "Where the money went from `from` to `to`, both included, by category, group, payee or assignee, with income beside it. There is one entry per currency, never converted or added to another. `spending` is money in `expense` categories, positive for money spent and net of refunds, so a line can be negative; `income` is money in `income` categories. Each has a `total`, `lines` largest first and then by name, and `other`, which sums the lines past `limit`. `total` is `lines` plus `other`, except `count`: a transaction split over two lines is one in `total`. With `monthly`, each has `months`, those with something to say.\n\nWhat counts is what `getPlanVsActual` counts: posted splits on the household's accounts, without `transfer` categories and without money a transfer link says moved between counted accounts. One difference: **a split linked to a goal counts in its category here**, and `for_goals` says how much of `amount` that is. A charge, or a deposit in an `income` category, whose provider removed it or revised it away from its splits stays out of `amount`, with the figure in `left_out`. A possible duplicate stays in `amount`, with the figure in `possible_duplicate`.\n\nMoney in no line is still said: `uncategorized` counts the outflows with no splits on spendable accounts, which are never spending; `moved_between_counted_accounts` what left and what arrived; `not_the_households` the net of categorized money on accounts that aren't the household's.\n\nA `payee` line's payee is the one members see, compared ignoring case and surrounding space and shown as its latest spelling. A transaction without one goes by its description, and `from` says `description`. `key` is what a line stands for: a category, group or member id, or the payee's text in lower case; `null` with a `null` name for what is assigned to nobody.\n\nThe filters narrow every part. Narrowed to a category or group, `uncategorized` is empty, having no category, and `moved_between_counted_accounts` says what moved of the splits there. An unknown filter is 422. `partial_months` names the months the period only partly covers or that aren't over. Amounts are integer minor units, and a total too large to represent is 422.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "Where the money went from `from` to `to`, both included, by category, group, payee or assignee, with income beside it. There is one entry per currency, never converted or added to another. `spending` is money in `expense` categories, positive for money spent and net of refunds, so a line can be negative; `income` is money in `income` categories. Each has a `total`, `lines` largest first and then by name, and `other`, which sums the lines past `limit`. `total` is `lines` plus `other`, except `count`: a transaction split over two lines is one in `total`. With `monthly`, each has `months`, those with something to say.\n\nWhat counts is what `getPlanVsActual` counts: posted splits on the household's accounts, without `transfer` categories and without money a transfer link says moved between counted accounts. One difference: **a split linked to a goal counts in its category here**, and `for_goals` says how much of `amount` that is. A charge, or a deposit in an `income` category, whose provider removed it or revised it away from its splits stays out of `amount`, with the figure in `left_out`. A possible duplicate stays in `amount`, with the figure in `possible_duplicate`.\n\nBeside the lines: `uncategorized` counts the outflows with no splits on the household's spendable accounts, which are never spending, and `uncategorized_inflows` the deposits with none there, which are never in `income` though they may be pay, so an `income` of 0 beside one doesn't mean nothing came in; `moved_between_counted_accounts` says what left and what arrived; `not_the_households` the net of categorized money on accounts that aren't the household's, whatever its flags.\n\nReported nowhere here: what is in a `transfer` category, pending transactions, and money with no splits on invested or illiquid accounts or on accounts that aren't the household's: `listTransactions` has them. A split linked to a goal on an account that isn't the household's is on the goal's line of `getPlanVsActual`.\n\n`cautions` names a transfer link across currencies with a leg in the period whose legs disagree at the day's rate, as `getPlanVsActual` does. All of both legs counts as moved, so spending may be missing until a person checks the link.\n\nA `payee` line's payee is the one members see, compared ignoring case and surrounding space and shown as its latest spelling. A transaction without one goes by its description, and `from` says `description`. `key` is what a line stands for: a category, group or member id, or the payee's text in lower case; `null` with a `null` name for what is assigned to nobody.\n\nThe filters narrow every part but `cautions`. Narrowed to a category or group, `uncategorized` and `uncategorized_inflows` are empty, having no category, and `moved_between_counted_accounts` says what moved of the splits there. An unknown filter is 422. `partial_months` names the months the period only partly covers or that aren't over. Amounts are integer minor units, and a total too large to represent is 422.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getSpending",
         "parameters": [
           {
@@ -10322,6 +10322,7 @@
           "spending",
           "income",
           "uncategorized",
+          "uncategorized_inflows",
           "moved_between_counted_accounts",
           "not_the_households"
         ],
@@ -10339,7 +10340,7 @@
           },
           "not_the_households": {
             "$ref": "#/components/schemas/SpendingElsewhere",
-            "description": "Categorized money on accounts that aren't the household's. Never in `spending` or\n`income`."
+            "description": "Categorized money on accounts that aren't the household's, but for what is linked to a\ngoal. Never in `spending` or `income`."
           },
           "spending": {
             "$ref": "#/components/schemas/SpendingList",
@@ -10348,6 +10349,10 @@
           "uncategorized": {
             "$ref": "#/components/schemas/SpendingWithoutSplits",
             "description": "Outflows with no splits. Never in `spending`."
+          },
+          "uncategorized_inflows": {
+            "$ref": "#/components/schemas/SpendingWithoutSplits",
+            "description": "Deposits with no splits, which may be income, a refund or money moved. Never in\n`income`."
           }
         }
       },
@@ -13706,7 +13711,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "The legs of this transfer link between counted accounts in two currencies differ by\nmore than the tolerance at the rate for the day they posted, such as for a slipped\ndecimal point. The link still counts as moved money, so spending may be missing from\nthe rows above until a person checks it.",
+            "description": "The legs of this transfer link between counted accounts in two currencies differ by\nmore than the tolerance at the rate for the day they posted, such as for a slipped\ndecimal point. The link still counts as moved money, so spending may be missing from\nthe report until a person checks it.",
             "required": [
               "link",
               "outflow",
@@ -13750,7 +13755,7 @@
             }
           }
         ],
-        "description": "Something in the reported months worth a look."
+        "description": "Something in the reported period worth a look."
       },
       "ReviewCount": {
         "type": "object",
@@ -14840,9 +14845,17 @@
         "description": "The answer.",
         "required": [
           "currencies",
-          "partial_months"
+          "partial_months",
+          "cautions"
         ],
         "properties": {
+          "cautions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportCaution"
+            },
+            "description": "What a person should look at, which changes no amount above. Ordered by link."
+          },
           "currencies": {
             "type": "array",
             "items": {
@@ -14908,7 +14921,7 @@
       },
       "SpendingWithoutSplits": {
         "type": "object",
-        "description": "Outflows no one has categorized.",
+        "description": "Transactions no one has categorized, all out or all in, with a positive `total`.",
         "required": [
           "count",
           "total"
