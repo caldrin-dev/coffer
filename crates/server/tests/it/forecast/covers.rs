@@ -7,8 +7,10 @@ use coffer_domain::audit::{AuditChanges, AuditValue};
 use coffer_domain::identity::Scope;
 use coffer_domain::ids::{AccountId, CoverId, PlannedItemId};
 use coffer_domain::policy::AccountLevel::{Balances, Transactions, Write};
-use coffer_store::{AuditFilter, PageRequest};
+use coffer_store::{AuditFilter, CoverRecord, PageRequest};
 use serde_json::{Value, json};
+
+use crate::mcp::{Answer, tool};
 
 use super::{
     ITEMS, SETTINGS, World, all, goal_schedule, line, monthly, noon, on, outflow, usd, with, world,
@@ -620,4 +622,62 @@ async fn a_reader_lists_and_cant_cover_and_a_partial_token_does_neither() {
         assert!(there == not_there, "{case}: whether it exists isn't told");
     }
     assert_eq!(world.covers("").await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_agent_covers_lists_and_takes_back_over_mcp() {
+    let world = world().await;
+    let plan = world.overspent().await;
+    let token = world.token(Scope::Write, vec![all(Write)]).await;
+    let server = &world.server;
+    let call =
+        async |name: &str, arguments: Value| match tool(server, &token, name, arguments).await {
+            Answer::Value(value) => value,
+            Answer::Problem(problem) => panic!("{name}: {}", problem["code"]),
+        };
+    let mut arguments = cover(&from(&plan.hobbies), &plan.restaurants, 6_400);
+    arguments["idempotency_key"] = json!("one");
+
+    let made = call("create_cover", arguments.clone()).await;
+    let again = call("create_cover", arguments).await;
+
+    assert!(made == again, "a retry answers as the first call did");
+    let listed = call("list_covers", json!({})).await;
+    assert_eq!(listed["items"], json!([made.clone()]));
+    assert!(!made["agent"].is_null(), "the token is recorded");
+    assert_eq!(world.free().await, 712_800);
+
+    call("remove_cover", json!({"cover_id": made["id"]})).await;
+
+    assert_eq!(world.free().await, 706_400);
+    assert!(world.covers("").await.is_empty(), "none is listed");
+}
+
+/// Every forecast reads every cover, so a month is limited. The covers that fill it are written
+/// to the store directly: 200 requests would only check each one against the buckets again.
+#[tokio::test]
+async fn a_month_holds_at_most_200_covers() {
+    let world = world().await;
+    let plan = world.overspent().await;
+    let one = cover(&from(&plan.hobbies), &plan.restaurants, 1);
+    let made = world.cover(&one).await;
+    let month = serde_json::from_value(made["month"].clone()).unwrap();
+    let store = &world.server.store;
+    let record = store.covers_in(month).await.unwrap().remove(0);
+    let mut tx = store.begin().await.unwrap();
+    for _ in 0..198 {
+        let copy = CoverRecord {
+            id: CoverId::new(),
+            ..record.clone()
+        };
+        tx.insert_cover(&copy).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    world.cover(&one).await;
+    let (status, problem) = world.try_cover(&one).await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(problem["detail"], "a month holds at most 200 covers");
+    assert_eq!(world.covers("").await.len(), 200);
 }

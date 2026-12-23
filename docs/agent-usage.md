@@ -74,8 +74,8 @@ area above names needs `everything`**, even from a token holding all five areas.
 
 Over MCP, `review` shows `review_transactions`, `categories` shows `create_category`,
 `update_category`, `create_category_group` and `update_category_group`, `plan` shows
-`create_plan_item`, `update_plan_item`, `settle_plan_item`, `unsettle_plan_item` and
-`set_future_settings`, `balances` shows `set_account_balance` and `remove_account_balance`, and
+`create_plan_item`, `update_plan_item`, `settle_plan_item`, `unsettle_plan_item`,
+`create_cover`, `remove_cover` and `set_future_settings`, `balances` shows `set_account_balance` and `remove_account_balance`, and
 `sync` shows `request_sync`
 (see [Connecting over MCP](#connecting-over-mcp)).
 
@@ -955,6 +955,7 @@ blockers applies word for word.
 | `get_free_money` | `GET /api/v1/free-money` | `read`, and `all` at `transactions` |
 | `get_cash_projection` | `GET /api/v1/cash-projection` | `read`, and `all` at `transactions` |
 | `get_buckets` | `GET /api/v1/buckets` | `read`, and `all` at `transactions` |
+| `list_covers` | `GET /api/v1/covers` | `read`, and `all` at `transactions` |
 | `get_future` | `GET /api/v1/future` | `read`, and `all` at `transactions` |
 | `get_plan_vs_actual` | `GET /api/v1/reports/plan-vs-actual` | `read`, and `all` at `transactions` |
 | `get_spending` | `GET /api/v1/reports/spending` | `read`, and `all` at `transactions` |
@@ -966,6 +967,7 @@ blockers applies word for word.
 | `create_category_group`, `update_category_group` | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
 | `create_plan_item`, `update_plan_item` | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `settle_plan_item`, `unsettle_plan_item` | `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
+| `create_cover`, `remove_cover` | `POST /api/v1/covers`, `DELETE /api/v1/covers/{cover_id}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `set_future_settings` | `PATCH /api/v1/future/settings` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `set_account_balance`, `remove_account_balance` | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` | `write` on the account, and the `balances` area |
 | `request_sync` | `POST /api/v1/connections/{connection_id}/sync` | `write`, `all` at `write` for a token with grants, and the `sync` area |
