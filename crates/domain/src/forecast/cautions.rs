@@ -83,24 +83,7 @@ pub(super) fn cautions(
             cautions.push(caution);
         }
     }
-    // From the items and not their lines: a goal the links have fully paid has no line, which
-    // is when they may have overstated it most.
-    cautions.extend(
-        input
-            .items
-            .iter()
-            .filter(|item| {
-                item.goal_linked_both_sides
-                    && matches!(
-                        item.schedule,
-                        PlanSchedule::Goal {
-                            completed: false,
-                            ..
-                        }
-                    )
-            })
-            .map(|item| Caution::GoalLinkedBothSides { goal: item.source }),
-    );
+    cautions.extend(goals_linked_both_sides(input));
     for (&(category, currency), gap) in &reduction.not_seen {
         cautions.push(Caution::BillNotSeen {
             category,
@@ -128,18 +111,37 @@ pub(super) fn cautions(
                 },
             }),
     );
-    if input.include_income {
-        cautions.extend(income_due_soon(
-            input,
-            reduction,
-            counted,
-            income_end_exclusive,
-        ));
-    }
+    cautions.extend(income_due_soon(
+        input,
+        reduction,
+        counted,
+        income_end_exclusive,
+    ));
     Ok(cautions)
 }
 
-/// A caution for each planned income that counts and may have arrived all the same ([`due_soon`]).
+/// A caution for each unfinished goal with spending linked on both sides. From the items and not
+/// their lines: a goal the links have fully paid has no line, which is when they may have
+/// overstated it most.
+fn goals_linked_both_sides(input: &ForecastInput) -> impl Iterator<Item = Caution> + '_ {
+    input
+        .items
+        .iter()
+        .filter(|item| {
+            item.goal_linked_both_sides
+                && matches!(
+                    item.schedule,
+                    PlanSchedule::Goal {
+                        completed: false,
+                        ..
+                    }
+                )
+        })
+        .map(|item| Caution::GoalLinkedBothSides { goal: item.source })
+}
+
+/// A caution for each planned income that counts and may have arrived all the same ([`due_soon`]),
+/// none when income is left out.
 fn income_due_soon(
     input: &ForecastInput,
     reduction: &Reduction,
@@ -150,6 +152,7 @@ fn income_due_soon(
         .items
         .iter()
         .zip(&reduction.by_item)
+        .filter(|_| input.include_income)
         .filter(|(item, _)| item.account_hint.is_none_or(|hint| counted.contains(&hint)))
         .flat_map(|(item, adjustment)| {
             due_soon(
