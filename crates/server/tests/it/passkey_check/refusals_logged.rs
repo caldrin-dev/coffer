@@ -117,5 +117,5 @@ async fn nothing_else_logs_a_refused_check() {
     let narrower = format!("{}/areas", world.token);
     send(&mut world.alice, &narrower, &[("area_plan", "yes")], "").await;
 
-    assert!(lines(&world.actor).is_empty());
+    assert_eq!(lines(&world.actor), Vec::<String>::new());
 }
