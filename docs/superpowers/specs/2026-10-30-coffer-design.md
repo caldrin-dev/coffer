@@ -1161,6 +1161,52 @@ bill is budget spending. A payment of the last closed month that the forecast ga
 bills goes back to its month's budgets on the 1st if another was nearer. A frequent bill always paid
 nearer the next one leaves its first occurrence missed and its last payment on a budget.
 
+**R9d. Planned income that already arrived (cof-cl0).** A salary dated Monday and paid the Friday before
+is in the balance, so counting it on Monday counts it twice, and nobody can settle income to correct it.
+One rule, in the shared reduction, says which planned income arrived, and the forecast, the what-if and
+the cash projection all read it. An occurrence that arrived is dropped from every total and listed in its
+line's `payments` with `paid_by`, as a bill paid early is.
+
+- **Which occurrences.** Those of stored income dated after `as_of` and up to 7 days on
+  (`INCOME_EARLY_DAYS`, the same week as a bill's); income dated `as_of` or before isn't counted anyway
+  (R19), and one dated `as_of` is listed when it arrived. Earlier ones, back to the first of last month,
+  take part too, so that last week's pay isn't taken for next week's. Hypothetical income never arrived.
+  Income hinted at an account that doesn't count takes no part: it is in no total.
+- **Which deposits.** Money in, one row per transaction and `income` category, that the cash already
+  holds: posted, on a counted account, up to `as_of` and no later than that account's balance. One newer
+  than the balance isn't in the cash yet, so its occurrence still counts. What a link says moved between
+  counted accounts is no income. A deposit its provider removed or revised away from its splits, or that
+  may be a duplicate, says nothing. One taken back by a later amount out of exactly its size in the
+  same category never arrived; any other amount out changes nothing, the safe direction.
+- **What fits.** The same category and currency, posted from 7 days before the date to 7 days after, for at least
+  90% of the amount planned or of one the item held during the month. There is no upper limit: pay with a
+  bonus is still the pay, and dropping an occurrence only lowers the line. The account isn't compared,
+  since the money is in the cash wherever it landed.
+- **Which goes with which.** Each deposit is one occurrence at most and each occurrence one deposit.
+  Pairs within 10% either way go first, then the larger deposits. The larger ones go by the smallest excess
+  over the amount planned, so a pay with a bonus isn't given to a small income nearer by date. Then the
+  nearest by date, closest first, then late before early (as R9c), then the closest amount, then the older
+  occurrence. Two salaries
+  in a category are told apart this way, and weekly pay a few days late stays last week's.
+- **What is left in doubt is said, never guessed.** A smaller deposit, a pay in two parts, one filed
+  elsewhere or not at all, one flagged or newer than the balance: the occurrence still counts, whole, and
+  each one due within 7 days after `as_of` that nothing matched raises `income_due_soon`, in the projection
+  and in a forecast that counts income. It is raised with no candidate in sight too, since a household that
+  types its balances has no deposit to find. With an `as_of` after today, those 7 days end 7 days after
+  today: later pay isn't due to have come.
+- **Pay more than 7 days early.** It isn't matched, so it counts. The caution is also raised for an item's
+  first date past those 7 days when a deposit no occurrence used fits it (category, currency, 90%): for
+  recurring income one posted at most 14 days before the date (`RECURRING_DOUBT_DAYS`), for a one-off any
+  deposit read. Only dates the answer counts. Regular pay on time raises nothing by this, its deposit
+  being used.
+
+Free money and the buckets never count planned income, so none of this reaches them. Known limits: pay
+more than 7 days early is counted twice, with no caution until its last 7 days when its deposit is taken
+for another date (weekly pay 8 or more days early), when it is recurring and more than 14 days early, or
+when it is older than what is read (7 days before the first day of the month before `as_of`'s); and an unplanned deposit in the category,
+as large as the pay and nearer its date than any other, is taken for it, so the line reads low by one pay
+until the real one arrives. `payments` shows it, and filing it elsewhere corrects it.
+
 **R9a. Settling a month.** A bill can be paid with no transaction to categorize, such as a
 transfer or from an account coffer doesn't track, and the safe default of R9 would then
 count it until the month ends. A settlement records that one item's occurrences in one
@@ -1305,7 +1351,8 @@ owes what nothing paid (R9b), and a budget counts its whole month in `as_of`'s (
 before `as_of` is left out. Planned inflows, stored or hypothetical, count only from the
 day after `as_of`, also in what `excluded_inflows` reports: a balance dated `as_of` may
 already hold that day's money, so counting it could count it twice, and if it hasn't
-arrived the surplus reads low, the safe direction. The window's end stays where it is, so
+arrived the surplus reads low, the safe direction. Stored income that arrived up to 7 days
+before its date doesn't count either (R9d). The window's end stays where it is, so
 a monthly salary paid on `as_of`'s own day counts once less. A balance is the latest on or
 before `as_of`, and its age runs to the earlier of `as_of` and today, so a future `as_of`
 does not mark a balance dated today as stale. When `as_of` plus the horizon clamps to a shorter month, the

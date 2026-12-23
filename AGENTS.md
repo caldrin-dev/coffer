@@ -30,7 +30,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   goal covered of another's overspend (the rule is `plan/cover.rs`, its refusals `plan/error.rs`),
   `settled_pools.rs` says what a settled bill leaves its category's budgets, and `projection.rs` the cash
   projection, day by day over 3 months with its low point and, in `projection/causes.rs`, what caused it, so the three can't disagree;
-  `bills_paid.rs` says what paid each occurrence of a bill,
+  `bills_paid.rs` says what paid each occurrence of a bill, `income_arrived.rs` which planned
+  income already arrived and which may have (spec R9d),
   `months.rs` keeps the one record of closed months (spec R9c) that past buckets, long budgets and
   `plan_report/rollover.rs` read, with `months/pairing.rs` matching its payments once and
   `months/this_month.rs` keeping it in step with the forecast, and `buckets.rs` says what each

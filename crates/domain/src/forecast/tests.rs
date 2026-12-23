@@ -32,6 +32,7 @@ mod free_money;
 mod free_money_properties;
 mod goals_and_emergency_fund;
 mod golden;
+mod income_arrived;
 mod inflow_window;
 mod item_cautions;
 mod late_payments;
@@ -103,6 +104,7 @@ fn household() -> ForecastInput {
         items: Vec::new(),
         category_spent: Vec::new(),
         spent_transactions: Vec::new(),
+        received_transactions: Vec::new(),
         loose_ends: Vec::new(),
         last_month_loose_ends: Vec::new(),
         earliest_transaction: Some(date(2020, 1, 1)),

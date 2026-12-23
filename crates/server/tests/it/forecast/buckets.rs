@@ -115,6 +115,8 @@ async fn this_months_buckets() {
         json!({
             "name": "Rent", "tier": "must_pay", "kind": "bill", "effective_from": null,
             "planned": usd(200_000), "spent": usd(201_000), "left": usd(0), "over": usd(1_000),
+            "covered_in": usd(0), "covered_out": usd(0), "covered_by_emergency_fund": usd(0),
+            "uncovered": usd(1_000), "covers": [],
             "period": null, "pace": null,
         })
     );
@@ -123,6 +125,8 @@ async fn this_months_buckets() {
         json!({
             "name": "Groceries", "tier": "essentials", "kind": "budget", "effective_from": null,
             "planned": usd(60_000), "spent": usd(25_000), "left": usd(35_000), "over": usd(0),
+            "covered_in": usd(0), "covered_out": usd(0), "covered_by_emergency_fund": usd(0),
+            "uncovered": usd(0), "covers": [],
             "period": null,
             "pace": {"elapsed_permille": 333, "spent_permille": 417, "ahead": true},
         })

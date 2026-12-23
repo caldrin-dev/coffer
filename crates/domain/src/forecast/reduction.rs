@@ -21,6 +21,9 @@
 //! from another bill. One settled as paid does keep what it was paid with off a budget, but never
 //! so far that settling raises the need.
 //!
+//! Spending does nothing to stored income, but a deposit does (R9d): an occurrence that
+//! [`income_arrived`] says has already arrived is in the balance, so it needs no counting.
+//!
 //! [Covers](super::covers) come last. They move what the plan sets aside and none of the above.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,7 +36,6 @@ use super::bill_matching::{
     BILL_EARLY_PAYMENT_DAYS, Bill, Matching, Seen, bills_looked_at_from, match_bills,
 };
 use super::covers::{CoverMoves, Moves};
-use super::money;
 use super::months::MonthsRecord;
 use super::settled::settlement_of;
 use super::settled_pools::pools_settled;
@@ -41,6 +43,7 @@ use super::types::{
     Caution, ForecastError, ForecastInput, ItemInput, LineSource, OccurrencePayment, PaidBy,
     SpentTransaction,
 };
+use super::{income_arrived, money};
 use crate::ids::CategoryId;
 use crate::money::Currency;
 use crate::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending, SettlementKind};
@@ -66,11 +69,14 @@ pub(super) struct ItemAdjustment {
     /// What a recurring bill or one-off dated before `as_of` still needs.
     pub(super) unpaid: i128,
     /// What the transactions say of each occurrence the look-back reaches, and of each later one
-    /// a payment already paid, by date.
+    /// a payment already paid, by date. For income, each from `as_of` on that already arrived.
     pub(super) payments: Vec<OccurrencePayment>,
-    /// The occurrences dated `as_of` or later that a payment already paid, in date order: they
-    /// need nothing.
+    /// The occurrences dated `as_of` or later that a payment already paid, or that already
+    /// arrived, in date order: they count nowhere.
     pub(super) paid_ahead: Vec<Date>,
+    /// For income, the first date past the week ahead that a deposit no date took may be: it
+    /// counts, and may have arrived.
+    pub(super) came_early: Option<Date>,
     /// What covers add to what it still needs this month, never taking off more than that.
     pub(super) covered: i128,
     /// What covers gave it and took from it.
@@ -214,6 +220,8 @@ pub(super) fn reduce_with(
             record(&read, bill, *seen, item, adjustment, &mut outcome)?;
         }
     }
+
+    record_income(input, &mut by_item)?;
 
     let month = MonthSpent {
         spent: &spent,
@@ -415,6 +423,26 @@ struct Outcome {
     /// How many occurrences before the first transaction, and how much, per currency.
     missing_history: BTreeMap<Currency, (u32, i128)>,
     spending_sensitive_currencies: BTreeSet<Currency>,
+}
+
+/// Enters what the deposits say of stored income: what already arrived, and what may have.
+fn record_income(
+    input: &ForecastInput,
+    by_item: &mut [ItemAdjustment],
+) -> Result<(), ForecastError> {
+    let arrivals = income_arrived::arrived(input)?;
+    for (index, payment) in arrivals.payments {
+        if let Some(adjustment) = by_item.get_mut(index) {
+            adjustment.paid_ahead.push(payment.on);
+            adjustment.payments.push(payment);
+        }
+    }
+    for (index, on) in arrivals.in_doubt {
+        if let Some(adjustment) = by_item.get_mut(index) {
+            adjustment.came_early = Some(on);
+        }
+    }
+    Ok(())
 }
 
 /// Enters what the transactions say of one unsettled occurrence. One dated `as_of` or later owes

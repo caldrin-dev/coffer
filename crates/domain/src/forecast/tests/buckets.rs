@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::{Date, date};
 
-use super::{budget, every, household, monthly, one_off, paid_on, usd};
+use super::{budget, every, household, inflow, monthly, one_off, paid_on, usd};
 use crate::forecast::{
     Bucket, BucketKind, Buckets, BucketsInput, CategorySpent, ForecastInput, ItemInput,
-    MonthsInput, MonthsRecord, RefundsUndo, SpentTransaction, compute_buckets, compute_free_money,
-    long_budgets, record_months,
+    MonthsInput, MonthsRecord, ReceivedTransaction, RefundsUndo, SpentTransaction, compute_buckets,
+    compute_free_money, long_budgets, record_months,
 };
-use crate::ids::CategoryId;
+use crate::ids::{CategoryId, TransactionId};
 use crate::money::Currency;
 use crate::plan::{CalendarMonth, IntervalUnit, MonthSpan, PlanTier, SettlementKind};
 
@@ -78,6 +78,31 @@ fn recorded(
         }),
     })
     .unwrap()
+}
+
+/// Planned income is no bucket, so pay that arrived early changes none of them (spec §8.9 R9d).
+#[test]
+fn pay_that_arrived_early_changes_no_bucket() {
+    let pay = CategoryId::new();
+    let friday = date(2026, 11, 13);
+    let items = vec![
+        inflow(monthly("Salary", usd(400_000), friday, pay)),
+        monthly("Rent", usd(100_000), friday, CategoryId::new()),
+    ];
+    let mut paid = gathered(TODAY, items, &[]);
+    let before = compute_buckets(&paid).unwrap();
+    paid.forecast.received_transactions = vec![ReceivedTransaction {
+        transaction: TransactionId::new(),
+        category: pay,
+        currency: usd(0).currency,
+        posted_on: TODAY,
+        received_minor: 400_000,
+        possible_duplicate: false,
+    }];
+    assert!(
+        compute_buckets(&paid).unwrap() == before,
+        "the same buckets"
+    );
 }
 
 /// What `items` and `rows` give the buckets of `as_of`'s month, gathered as the ledger does.

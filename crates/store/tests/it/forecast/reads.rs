@@ -112,6 +112,63 @@ async fn spent_transactions_reach_back_a_month_one_by_one() {
     );
 }
 
+/// What planned income may have arrived as (spec §8.9 R9d): only what the balance already shows,
+/// since dropping the income for a deposit that isn't in the cash would count it nowhere.
+#[tokio::test]
+async fn received_transactions_are_the_income_the_balance_shows() {
+    let world = world().await;
+    let pay = world.category_of(CategoryKind::Income).await;
+    let excluded = world
+        .forecast_account(NewAccount {
+            include_in_forecast: false,
+            ..cash_account("Excluded")
+        })
+        .await;
+    for account in [world.account, excluded] {
+        world.balance(account, date(2026, 11, 13), 0).await;
+    }
+    let split = Some((pay, None));
+    for (account, on, minor, pending) in [
+        (world.account, date(2026, 9, 23), 1, false),
+        (world.account, date(2026, 9, 24), 2, false),
+        (world.account, date(2026, 11, 13), 3, false),
+        (world.account, date(2026, 11, 13), -4, false),
+        (world.account, date(2026, 11, 12), 5, false),
+        (world.account, date(2026, 11, 14), 100, false),
+        (world.account, date(2026, 11, 13), 200, true),
+        (excluded, date(2026, 11, 13), 300, false),
+        (world.account, date(2026, 11, 13), 400, false),
+        (world.account, date(2026, 11, 13), -500, false),
+    ] {
+        world.transaction(account, on, minor, split, pending).await;
+    }
+    world
+        .transaction(world.account, date(2026, 11, 13), 600, None, false)
+        .await;
+    world.spend(world.account, date(2026, 11, 13), 700).await;
+    world.flag(Flag::PossibleDuplicate, 5).await;
+    world.flag(Flag::SourceRemoved, 400).await;
+    world.flag(Flag::SourceRemoved, -500).await;
+
+    let data = world.store.forecast_data(AS_OF).await.unwrap();
+
+    let mut rows: Vec<(Date, i64, bool)> = data
+        .received_transactions
+        .iter()
+        .map(|row| (row.posted_on, row.received_minor, row.possible_duplicate))
+        .collect();
+    rows.sort_unstable();
+    assert!(
+        rows == [
+            (date(2026, 9, 24), 2, false),
+            (date(2026, 11, 12), 5, true),
+            (date(2026, 11, 13), -4, false),
+            (date(2026, 11, 13), 3, false),
+        ],
+        "posted, in the balance, on a counted account, filed as income and not taken back"
+    );
+}
+
 #[tokio::test]
 async fn category_spent_counts_only_as_of_s_month() {
     let world = world().await;
