@@ -2,7 +2,7 @@
 //! closed months needs and today's forecast, at the same moment as everything else.
 
 use coffer_domain::money::{Currency, Money};
-use coffer_store::{BucketsData, MonthsToRead, SpentTransactionRow};
+use coffer_store::{BucketsData, GoalSpent, MonthsToRead, SpentTransactionRow};
 use jiff::civil::{Date, date};
 
 use super::super::plan::{World, world};
@@ -213,6 +213,14 @@ async fn goal_spending_reads_the_same_alone_and_inside_a_change() {
         minor_units: 70,
         currency: Currency::parse("USD").unwrap(),
     };
-    assert_eq!(alone.spent, [(goal, spent)]);
+    let spent = GoalSpent {
+        goal,
+        spent,
+        by_start: Money {
+            minor_units: 0,
+            ..spent
+        },
+    };
+    assert_eq!(alone.spent, [spent]);
     assert_eq!(inside, alone);
 }

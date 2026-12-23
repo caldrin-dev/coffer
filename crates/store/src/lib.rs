@@ -68,8 +68,8 @@ pub use connections::{
 pub use covers::CoverRecord;
 pub use error::StoreError;
 pub use forecast::{
-    BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, GoalsUsed, LooseEndsRow,
-    MonthsToRead, NewerSpendingRow, SpentTransactionRow,
+    BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, GoalSpent, GoalsUsed,
+    LooseEndsRow, MonthsToRead, NewerSpendingRow, SpentTransactionRow,
 };
 pub use future::FutureData;
 pub use household::HouseholdSettingsRecord;
