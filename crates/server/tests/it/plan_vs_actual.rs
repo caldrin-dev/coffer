@@ -10,6 +10,7 @@ mod access;
 mod belonging;
 mod bills_paid;
 mod flagged;
+mod goal_currency;
 mod goals;
 mod limits;
 mod merged;

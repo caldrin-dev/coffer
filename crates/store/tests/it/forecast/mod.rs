@@ -296,6 +296,6 @@ impl World {
         data.goal_spent
             .iter()
             .find(|(found, _)| *found == goal)
-            .map_or(0, |(_, spent)| *spent)
+            .map_or(0, |(_, spent)| spent.minor_units)
     }
 }

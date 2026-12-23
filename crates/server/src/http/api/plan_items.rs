@@ -184,17 +184,21 @@ pub(super) async fn get(
                    gives the default for its kind unless `tier` is sent. Changing `schedule` removes the \
                    item's settlements from the household's current month on; changing `amount`, \
                    its currency included, removes those from next month on, so a bill paid this \
-                   month stays paid. Nobody said the new terms were paid: the answer shows what \
-                   is left, the audit entry says which went, and earlier months stay. Any other change keeps them, and a settled item can't \
-                   become a budget or income until they are deleted. Needs `write`; a token with \
-                   account grants also needs `all` at `write`.",
+                   month stays paid. Making it a budget or income does the same. Only a month \
+                   whose own amount or kind changes loses its settlement, a change already pending \
+                   from next month included. Nobody said the new \
+                   terms were paid: the answer shows what is left, the audit entry says which went, \
+                   and earlier months stay, except that a one-off's new date removes its \
+                   settlement in any month. Any other change keeps them, and an item settled for \
+                   this month can't become a budget or income this month until that settlement is \
+                   deleted. Needs `write`; a token with account grants also needs `all` at `write`.",
     security(("bearer" = [])),
     params(PlannedItemPath),
     request_body = PlannedItemPatch,
     responses(
         (status = 200, description = "The planned item as it now is.", body = PlannedItemView),
-        (status = 409, description = "A new currency on a goal with linked splits, or a settled \
-                                      item becoming a budget or income.",
+        (status = 409, description = "A new currency on a goal with linked splits, or an item \
+                                      settled for this month becoming a budget or income in it.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -259,7 +263,7 @@ pub(super) async fn delete(
                    `settled`; plan versus actual keeps them in `planned` and says they are settled. \
                    The month must be in the years 1970 to 2200, at most 12 months from today's \
                    either way, and hold an occurrence of the item. A budget, a goal and income can't \
-                   be settled. Sending what the month already says writes nothing and answers with \
+                   be settled, by what the item is in that month. Sending what the month already says writes nothing and answers with \
                    it, who and when included. Another `kind` replaces it. Needs `write`; a token \
                    with account grants also needs `all` at `write`, decided before anything is \
                    looked up.",

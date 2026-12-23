@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 use super::super::{goal, item_uri, one_off, recurring, with, world};
 use super::{HAS_LINKS, NO_SUCH_GOAL, TRANSACTIONS, euros, linked, transaction_uri};
 
+const HELD_TO_CURRENCY: &str = "the goal has linked splits in another currency: with links it \
+     can only change to the one currency they are all in";
+
 #[tokio::test]
 async fn split_links_to_a_goal_and_reads_back() {
     let world = world().await;
@@ -273,6 +276,74 @@ async fn goal_with_links_cannot_change_currency() {
     let uri = item_uri(&goal_id);
     let (_, read) = world.call(Method::GET, &uri, &world.admin, None).await;
     assert_eq!(read["amount"]["currency"], "USD");
+}
+
+/// Planned in dollars until December and in euros from January, with dollars of December linked:
+/// back in dollars every month reads the link in its own currency, so nothing needs unlinking.
+#[tokio::test]
+async fn a_goal_may_return_to_the_only_currency_its_links_are_in() {
+    let world = world().await;
+    let home = world.account("Home").await;
+    let goal_id = world.create(&goal(world.expense)).await;
+    let in_euros = json!({"amount": euros(300_000)});
+    world.patch(&goal_id, &in_euros).await;
+    let bought = json!({"account": home, "posted_on": "2026-12-10", "minor_units": -500,
+                        "description": "Purchase"});
+    let (status, bought) = world
+        .call(Method::POST, TRANSACTIONS, &world.admin, Some(&bought))
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    world
+        .link(bought["id"].as_str().unwrap(), -500, &goal_id)
+        .await;
+    let balance = format!("/api/v1/accounts/{home}/balances/2027-01-14");
+    let held = json!({"minor_units": 100_000});
+    let (status, _) = world
+        .call(Method::PUT, &balance, &world.admin, Some(&held))
+        .await;
+    assert!(status.is_success(), "a balance that shows the purchase");
+    let dollars = json!({"minor_units": 300_000, "currency": "USD"});
+    let pounds = json!({"amount": {"minor_units": 300_000, "currency": "GBP"}});
+
+    let refused = world
+        .patch_refused(&goal_id, &pounds, StatusCode::CONFLICT)
+        .await;
+    let read = world.patch(&goal_id, &json!({"amount": dollars})).await;
+
+    assert_eq!(refused, HELD_TO_CURRENCY, "a currency nothing is linked in");
+    assert!(read["amount"] == dollars, "back in dollars");
+    assert_eq!(read["goal"]["other_currencies"], json!([]));
+    assert_eq!(read["goal"]["spent"]["minor_units"], 500, "the link counts");
+}
+
+/// Links in two currencies hold the goal to the one it has: no other reads both.
+#[tokio::test]
+async fn a_goal_with_links_in_two_currencies_cannot_change_currency() {
+    let world = world().await;
+    let home = world.account("Home").await;
+    let goal_id = world.create(&goal(world.expense)).await;
+    let dollars = world.manual(home, -500).await;
+    world.link(&dollars, -500, &goal_id).await;
+    let in_euros = json!({"name": "Euros", "kind": "checking", "currency": "EUR"});
+    let (status, account) = world
+        .call(
+            Method::POST,
+            "/api/v1/accounts",
+            &world.admin,
+            Some(&in_euros),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let account = serde_json::from_value(account["id"].clone()).unwrap();
+    let ticket = world.manual(account, -700).await;
+    world.force_link(&ticket, -700, &goal_id).await;
+
+    let body = json!({"amount": euros(300_000)});
+    let refused = world
+        .patch_refused(&goal_id, &body, StatusCode::CONFLICT)
+        .await;
+
+    assert_eq!(refused, HELD_TO_CURRENCY);
 }
 
 #[tokio::test]

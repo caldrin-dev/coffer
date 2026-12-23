@@ -22,6 +22,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   audit entry types, money, transactions, matching, sync run
   triggers and statuses, clock; `accounts`, with whose money an account is
   (`belonging.rs`) and the guess at a kind from a provider's name (`suggest.rs`); `plan` (planned items, schedules, goals,
+  the one rule for which currency of a goal's spending counts (`plan/goal_spending.rs`),
   forecast settings, the emergency fund target per currency), `forecast` and `plan_report`, the pure calculations
   behind the cash forecast and plan versus actual (`forecast.rs` computes it; its
   `book.rs`, `lines.rs` and `cautions.rs` hold the running amounts, the line each

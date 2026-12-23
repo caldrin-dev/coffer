@@ -199,7 +199,7 @@ fn golden_three_month_forecast() {
 
     let vacation = line(&forecast, "Vacation");
     assert_eq!(vacation.counted, usd(500_000), "the remaining target");
-    let vacation_goal = vacation.goal.unwrap();
+    let vacation_goal = vacation.goal.as_ref().unwrap();
     assert_eq!(vacation_goal.target, usd(600_000), "target");
     assert_eq!(vacation_goal.spent, usd(100_000), "spent");
     assert_eq!(vacation_goal.due_on, date(2027, 1, 31), "due date");
@@ -209,7 +209,10 @@ fn golden_three_month_forecast() {
     assert_eq!(roof.counted, usd(600_000), "halfway through at the end");
     assert_eq!(roof.occurrences, 0, "a goal has no occurrences");
     assert_eq!(roof.first_on, None, "a goal has no occurrences");
-    assert!(!roof.goal.unwrap().due_in_horizon, "due after the window");
+    assert!(
+        !roof.goal.as_ref().unwrap().due_in_horizon,
+        "due after the window"
+    );
 
     let salary = line(&forecast, "Salary");
     assert_eq!(salary.gross, usd(2_400_000), "three pay days");

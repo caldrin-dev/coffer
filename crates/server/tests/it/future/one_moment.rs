@@ -1,33 +1,21 @@
 //! The projection is of one moment: a change made while it is being read is in all of it or in
 //! none of it.
 
-use std::future::poll_fn;
-use std::pin::{Pin, pin};
-use std::task::Poll;
+use std::num::NonZeroUsize;
+use std::pin::pin;
+
+use coffer_server::testkit::hold_after_statements;
+use tracing::Instrument as _;
 
 use super::careful::each_month;
 use super::{TODAY, household, usd};
 
-/// Far more waits than a projection has, so a loop that never ends fails instead.
-const MOST_WAITS: usize = 5_000;
-
-/// Runs `work` until it has to wait once more than `waits` times: its answer, or `None` where
-/// it stopped, to be carried on later.
-async fn up_to<F: Future>(mut work: Pin<&mut F>, waits: usize) -> Option<F::Output> {
-    let mut waited = 0;
-    poll_fn(|context| match work.as_mut().poll(context) {
-        Poll::Ready(answer) => Poll::Ready(Some(answer)),
-        Poll::Pending if waited == waits => Poll::Ready(None),
-        Poll::Pending => {
-            waited += 1;
-            Poll::Pending
-        }
-    })
-    .await
-}
+/// Far more statements than a projection runs, so a loop that never ends fails instead.
+const MOST_STATEMENTS: usize = 5_000;
 
 /// Half the start and part of the income are in euros, so today's rate moves net worth and the
-/// saving together. The rate changes once at each place the read waits, one run per place.
+/// saving together. The rate changes once after each statement of the read, one run per
+/// statement.
 #[tokio::test]
 async fn a_rate_changed_midway_is_in_all_of_it_or_none() {
     let (world, _) = household().await;
@@ -49,14 +37,21 @@ async fn a_rate_changed_midway_is_in_all_of_it_or_none() {
     assert_eq!(inputs(1)["monthly_saving"], usd(280_000), "two to one");
 
     let (mut saw_before, mut saw_after) = (false, false);
-    for waits in 0..MOST_WAITS {
+    for statements in (1..MOST_STATEMENTS).filter_map(NonZeroUsize::new) {
         world.rates("USD", &[(TODAY, "1")]).await;
-        let mut reading = pin!(ledger.future(&world.alice));
-        if up_to(reading.as_mut(), waits).await.is_some() {
-            assert!(saw_before && saw_after, "the change came at every place");
-            return;
+        let span = tracing::info_span!("held_read");
+        let hold = hold_after_statements(&span, statements);
+        let mut reading = pin!(ledger.future(&world.alice).instrument(span));
+        tokio::select! {
+            biased;
+            () = hold.reached() => {}
+            _ = &mut reading => {
+                assert!(saw_before && saw_after, "the change came at every place");
+                return;
+            }
         }
         world.rates("USD", &[(TODAY, "2")]).await;
+        drop(hold);
         let answer = reading.await.unwrap();
 
         let (before, after) = (answer == answers[0], answer == answers[1]);
