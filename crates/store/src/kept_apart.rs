@@ -1,41 +1,31 @@
-//! Pairs of transactions someone said are two purchases, by dismissing a possible
-//! duplicate or by un-merging one (spec §8.4), and what matching needs to know before it
-//! asks about others of them. A pair has no order: either side finds it, and it is stored
-//! once. The answer stands until it lapses, when a provider takes back what it reported of
-//! one of the two. Deleting a transaction forgets its pairs.
+//! What someone said are two purchases, by dismissing a possible duplicate or by un-merging
+//! one (spec §8.4), and what matching needs to know before it asks about others.
+//!
+//! An answer is about the provider records each side held when it was given. It stands while
+//! each side's are all in one transaction, and the two in different ones. That is worked out
+//! when it is read: merging and un-merging change nothing here, and a record deleted ends it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use coffer_domain::ids::{AccountId, ConnectionId, ProviderAccountId, TransactionId};
-use jiff::Timestamp;
+use coffer_domain::ids::{
+    AccountId, AnswerId, ConnectionId, ProviderAccountId, SourceRecordId, TransactionId,
+};
 use jiff::civil::Date;
 use sqlx::{QueryBuilder, Row as _, Sqlite};
 
 use crate::convert::parsed;
+use crate::members::expect_one;
 use crate::{StoreError, StoreTx};
 
-mod merging;
-
-pub use merging::SplitAnswers;
-
-/// Whether the pair `k` is an open question, whichever of the two lists the other.
-macro_rules! asked {
-    () => {
-        "(EXISTS (SELECT 1 FROM duplicate_candidates c \
-         WHERE c.transaction_id = k.first_id AND c.candidate_id = k.second_id) \
-         OR EXISTS (SELECT 1 FROM duplicate_candidates c \
-         WHERE c.transaction_id = k.second_id AND c.candidate_id = k.first_id))"
-    };
-}
-
-/// One side of a pair kept apart: `transaction` isn't the purchase `from` is.
+/// One side of an answer: `transaction` isn't the purchase `from` is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptApart {
+    pub answer: AnswerId,
     pub transaction: TransactionId,
     pub from: TransactionId,
-    /// No answer stands: what they rested on is gone, so the pair may be asked about again,
-    /// or it is being asked about.
-    pub lapsed: bool,
+    /// The answer stands. Otherwise a record it was about is gone, or the two are an open
+    /// question, and these are the transactions the two were.
+    pub stands: bool,
     /// The day and amount `transaction` shows.
     pub posted_on: Date,
     pub amount_minor: i64,
@@ -80,122 +70,196 @@ impl StoreTx {
         Ok(())
     }
 
-    /// Remember that `transaction` is another purchase than each of `others`, as someone
-    /// answered at `answered_at`. A pair already remembered, from whichever side, stays one,
-    /// and stands again if it had lapsed.
+    /// Remember that `transaction`, as the records it holds, is another purchase than each of
+    /// `others`. A pair with an answer that stands, from whichever side, keeps that one.
     ///
     /// # Errors
     ///
-    /// [`StoreError::Invalid`] if one is in another account than `transaction`, checked
-    /// before any pair is recorded. Otherwise backend failures, including a transaction
-    /// that does not exist or is its own pair.
+    /// [`StoreError::Invalid`] if one is `transaction` or in another account than it, checked
+    /// before any answer is recorded; `NotFound` for a transaction that does not exist.
+    /// Otherwise backend failures.
     pub async fn keep_apart(
         &mut self,
         transaction: TransactionId,
         others: &[TransactionId],
-        answered_at: Timestamp,
     ) -> Result<(), StoreError> {
+        if others.contains(&transaction) {
+            return Err(StoreError::Invalid("a transaction is one purchase"));
+        }
         self.refuse_across_accounts(transaction, others).await?;
-        for other in others {
-            sqlx::query(
-                "INSERT INTO transactions_kept_apart (first_id, second_id, first_given, \
-                 second_given, answered_at) VALUES (?1, ?2, ?1, ?2, ?3) \
-                 ON CONFLICT (first_id, second_id, first_given, second_given) \
-                 DO UPDATE SET lapsed = 0, answered_at = excluded.answered_at",
-            )
-            .bind(transaction.min(*other).to_string())
-            .bind(transaction.max(*other).to_string())
-            .bind(answered_at.as_millisecond())
-            .execute(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
+        let known = self.kept_apart_from(transaction).await?;
+        for other in others.iter().filter(|other| !known.contains(other)) {
+            let answer = AnswerId::new();
+            for (side, of) in [(1, transaction), (2, *other)] {
+                let result = sqlx::query(
+                    "INSERT INTO kept_apart_records \
+                     (answer_id, account_id, side, transaction_id, source_id) \
+                     SELECT ?1, t.account_id, ?2, t.id, s.id FROM transactions t \
+                     LEFT JOIN transaction_sources s ON s.transaction_id = t.id WHERE t.id = ?3",
+                )
+                .bind(answer.to_string())
+                .bind(side)
+                .bind(of.to_string())
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+                if result.rows_affected() == 0 {
+                    return Err(StoreError::NotFound);
+                }
+            }
         }
         Ok(())
     }
 
-    /// Lets every answer about `transaction` lapse. Returns the other side of each that
-    /// still stood, in id order.
+    /// The answers about `source` are about `replacement` from now on: their provider names
+    /// the one as the other's earlier form.
     ///
     /// # Errors
     ///
     /// Backend failures.
-    pub async fn lapse_answers(
+    pub async fn follow_replacement(
         &mut self,
-        transaction: TransactionId,
-    ) -> Result<Vec<TransactionId>, StoreError> {
-        let standing = self.kept_apart_from(transaction).await?;
-        sqlx::query(
-            "UPDATE transactions_kept_apart SET lapsed = 1 WHERE first_id = ?1 OR second_id = ?1",
-        )
-        .bind(transaction.to_string())
-        .execute(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        Ok(standing)
+        source: SourceRecordId,
+        replacement: SourceRecordId,
+    ) -> Result<(), StoreError> {
+        sqlx::query("UPDATE kept_apart_records SET source_id = ? WHERE source_id = ?")
+            .bind(replacement.to_string())
+            .bind(source.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        Ok(())
     }
 
     /// The transactions `transaction` is kept apart from by an answer that stands, in id
-    /// order. While a question about the two is open, none does: one a merge brought to a
-    /// transaction with a question of its own waits until that is gone.
+    /// order.
     ///
     /// # Errors
     ///
-    /// Backend failures.
+    /// `NotFound` if it does not exist. Otherwise backend failures.
     pub async fn kept_apart_from(
         &mut self,
         transaction: TransactionId,
     ) -> Result<Vec<TransactionId>, StoreError> {
-        let rows = sqlx::query(concat!(
-            "SELECT second_id AS other FROM transactions_kept_apart k \
-             WHERE first_id = ?1 AND lapsed = 0 AND NOT ",
-            asked!(),
-            " UNION SELECT first_id FROM transactions_kept_apart k \
-             WHERE second_id = ?1 AND lapsed = 0 AND NOT ",
-            asked!(),
-            " ORDER BY other",
-        ))
-        .bind(transaction.to_string())
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        rows.iter().map(|row| parsed(row, "other")).collect()
+        let account = self.get_transaction(transaction).await?.account;
+        let sides = self.kept_apart(account, &[]).await?.into_iter();
+        let own = sides.filter(|side| side.stands && side.transaction == transaction);
+        let mut others: Vec<TransactionId> = own.map(|side| side.from).collect();
+        others.sort_unstable();
+        others.dedup();
+        Ok(others)
     }
 
-    /// Every pair of `account` kept apart, lapsed ones too, once from each side.
+    /// Every answer of `account` about two transactions there are, once from each side, with
+    /// the records `gone` taken as deleted. One that doesn't stand is among them while each
+    /// side is still known: by what is left of its records or, without any, as the
+    /// transaction it was. None stands while a question about the two is open: one a merge
+    /// brought to a transaction with a question of its own waits until that is gone.
     ///
     /// # Errors
     ///
     /// Backend failures, or a row that no longer parses.
-    pub async fn kept_apart(&mut self, account: AccountId) -> Result<Vec<KeptApart>, StoreError> {
-        // CROSS JOIN holds SQLite to this order: the pairs are few, the account's
+    pub async fn kept_apart(
+        &mut self,
+        account: AccountId,
+        gone: &[&HashSet<SourceRecordId>],
+    ) -> Result<Vec<KeptApart>, StoreError> {
+        let gone = gone.iter().copied().flatten();
+        let gone: Vec<String> = gone.map(|source| format!("\"{source}\"")).collect();
+        // A side that had no record is lost once it has one: nobody has said what that is.
+        // CROSS JOIN holds SQLite to this order: the answers are few, the account's
         // transactions many.
-        let rows = sqlx::query(concat!(
-            "WITH pairs AS (SELECT first_id, second_id, MIN(lapsed OR ",
-            asked!(),
-            ") AS lapsed FROM transactions_kept_apart k GROUP BY first_id, second_id) \
-             SELECT t.id, k.second_id AS other, k.lapsed, t.posted_on, t.amount_minor \
-             FROM pairs k CROSS JOIN transactions t ON t.id = k.first_id \
-             WHERE t.account_id = ?1 \
-             UNION ALL \
-             SELECT t.id, k.first_id, k.lapsed, t.posted_on, t.amount_minor \
-             FROM pairs k CROSS JOIN transactions t ON t.id = k.second_id \
-             WHERE t.account_id = ?1",
-        ))
+        let rows = sqlx::query(
+            "WITH sides AS ( \
+                 SELECT k.answer_id, k.side, \
+                     COALESCE(MIN(s.transaction_id), MIN(k.transaction_id)) AS place, \
+                     SUM(CASE WHEN k.source_id IS NULL THEN EXISTS (SELECT 1 \
+                             FROM transaction_sources n WHERE n.transaction_id = k.transaction_id) \
+                         ELSE s.transaction_id IS NULL \
+                             OR s.id IN (SELECT value FROM json_each(?2)) END) AS lost \
+                 FROM kept_apart_records k LEFT JOIN transaction_sources s ON s.id = k.source_id \
+                 WHERE k.account_id = ?1 GROUP BY k.answer_id, k.side \
+                 HAVING COUNT(DISTINCT s.transaction_id) < 2) \
+             SELECT one.answer_id, one.place AS id, other.place AS other, \
+                 t.posted_on, t.amount_minor, \
+                 one.lost + other.lost = 0 AND NOT EXISTS (SELECT 1 FROM duplicate_candidates c \
+                     WHERE (c.transaction_id = one.place AND c.candidate_id = other.place) \
+                     OR (c.transaction_id = other.place AND c.candidate_id = one.place)) AS stands \
+             FROM sides one JOIN sides other ON other.answer_id = one.answer_id \
+                 AND other.side <> one.side AND other.place <> one.place \
+             CROSS JOIN transactions t ON t.id = one.place \
+             WHERE EXISTS (SELECT 1 FROM transactions o WHERE o.id = other.place)",
+        )
         .bind(account.to_string())
+        .bind(format!("[{}]", gone.join(",")))
         .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
         rows.iter()
             .map(|row| {
                 Ok(KeptApart {
+                    answer: parsed(row, "answer_id")?,
                     transaction: parsed(row, "id")?,
                     from: parsed(row, "other")?,
-                    lapsed: row.try_get("lapsed").map_err(StoreError::from_sqlx)?,
+                    stands: row.try_get("stands").map_err(StoreError::from_sqlx)?,
                     posted_on: parsed(row, "posted_on")?,
                     amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,
                 })
             })
             .collect()
+    }
+
+    /// Remembers that `transaction` began as a hold if `merged`, about to be merged into it,
+    /// did.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if `transaction` does not exist. Otherwise backend failures.
+    pub async fn take_on_hold(
+        &mut self,
+        transaction: TransactionId,
+        merged: TransactionId,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query(
+            "UPDATE transactions SET began_as_hold = MAX(began_as_hold, \
+             (SELECT began_as_hold FROM transactions WHERE id = ?2)) WHERE id = ?1",
+        )
+        .bind(transaction.to_string())
+        .bind(merged.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
+    }
+
+    /// Forgets that `transaction` began as a hold unless it still is one: the record it
+    /// began as may be the one just un-merged from it.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if it does not exist. Otherwise backend failures.
+    pub async fn forget_hold(&mut self, transaction: TransactionId) -> Result<(), StoreError> {
+        let result = sqlx::query("UPDATE transactions SET began_as_hold = pending WHERE id = ?")
+            .bind(transaction.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
+    }
+
+    /// Forgets every answer of `account`, for a test that compares with never having had any.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    #[cfg(feature = "testkit")]
+    pub async fn forget_answers(&mut self, account: AccountId) -> Result<(), StoreError> {
+        sqlx::query("DELETE FROM kept_apart_records WHERE account_id = ?")
+            .bind(account.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        Ok(())
     }
 
     /// The day of the latest record of each connection that still reports `account`: a

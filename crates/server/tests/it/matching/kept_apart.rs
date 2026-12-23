@@ -65,10 +65,19 @@ impl Shared {
         apply(&self.world, link, Vec::new(), &[id], Coverage::Delta).await;
     }
 
-    /// Un-merges the record `id` from the only transaction; the one it is in now.
+    /// Both providers go on to a day long after, with other purchases.
+    async fn go_on(&self) {
+        for (provider, id) in ["a-other", "b-other"].into_iter().enumerate() {
+            let other = record(id, 28, -777, OTHER_SHOP, false);
+            self.tell(provider, vec![other]).await;
+        }
+    }
+
+    /// Un-merges the record `id` from the transaction that holds it; the one it is in now.
     async fn unmerge(&self, id: &str) -> TransactionId {
         let world = &self.world;
-        let both = only_transaction(world, self.account).await;
+        let all = transactions(world, self.account).await;
+        let both = holding(&all, id);
         let own = |source: &&coffer_store::SourceRecord| source.provider_txn_id == id;
         let source = both.sources.iter().find(own).unwrap().id;
         let unmerged = world.ledger.unmerge(&world.alice, both.id, source, None);
@@ -78,8 +87,7 @@ impl Shared {
     /// Someone says the two are two purchases.
     async fn keep_apart(&self, one: TransactionId, other: TransactionId) {
         let mut tx = self.world.server.store.begin().await.unwrap();
-        let now = self.world.server.clock.now();
-        tx.keep_apart(one, &[other], now).await.unwrap();
+        tx.keep_apart(one, &[other]).await.unwrap();
         tx.commit().await.unwrap();
     }
 
@@ -311,6 +319,82 @@ async fn an_answer_lapses_with_the_record_it_rested_on() {
     }
 }
 
+/// An un-merged hold goes, and the same fetch brings a purchase that takes its place without
+/// naming it. That may be the very purchase the hold was told apart from, so it is asked about.
+#[tokio::test]
+async fn an_answer_is_not_handed_to_another_purchase() {
+    for void in [false, true] {
+        let shared = shared().await;
+        shared.tell(1, vec![fare("b-hold", 4, true)]).await;
+        let mut listed = vec![fare("a0", 5, false)];
+        let mut posted = vec![fare("b0", 5, false)];
+        if !void {
+            listed.push(fare("a1", 5, false));
+            posted.push(fare("b1", 5, false));
+        }
+        shared.tell(0, listed).await;
+        shared.unmerge("b-hold").await;
+
+        advance(&shared.world);
+        let link = &shared.links[1];
+        apply(&shared.world, link, posted, &["b-hold"], Coverage::Delta).await;
+        let all = transactions(&shared.world, shared.account).await;
+        let purchases = if void { 1 } else { 2 };
+        assert!(
+            all.len() == purchases || all.iter().any(flagged),
+            "a silent second transaction"
+        );
+    }
+}
+
+/// A hold and another provider's record were told apart from a purchase as one transaction.
+/// Once they are two, nobody has said so of either.
+#[tokio::test]
+async fn an_answer_ends_when_the_records_it_was_about_part() {
+    for unmerged in ["a-void", "b-real"] {
+        let shared = shared().await;
+        shared.tell(0, vec![fare("a-void", 12, true)]).await;
+        shared.tell(1, vec![fare("b-real", 13, false)]).await;
+        shared.tell(0, vec![fare("a-real", 13, false)]).await;
+        assert_eq!(shared.dismiss_all().await, 1);
+
+        shared.unmerge(unmerged).await;
+        shared.take_back(0, "a-void").await;
+        shared.go_on().await;
+        shared
+            .assert_together("a-real", "b-real", "after the hold went")
+            .await;
+    }
+}
+
+/// A question waited because one of its two had been told apart from a hold. The hold goes,
+/// alone or from a transaction someone wrote on: what waited is asked all the same.
+#[tokio::test]
+async fn what_waited_is_asked_about_when_the_answer_ends() {
+    for noted in [false, true] {
+        let shared = shared().await;
+        shared
+            .tell(0, vec![fare("a1", 1, false), fare("a3", 3, false)])
+            .await;
+        shared.tell(1, vec![fare("b-void", 1, true)]).await;
+        let apart = shared.unmerge("b-void").await;
+        if noted {
+            note(&shared.world, apart, "for work").await;
+        }
+        shared.tell(1, vec![fare("b1", 4, false)]).await;
+        shared.tell(1, vec![fare("b3", 6, false)]).await;
+        let all = transactions(&shared.world, shared.account).await;
+        assert_eq!(all.len(), 4);
+        assert_none_flagged(&all);
+
+        shared.take_back(1, "b-void").await;
+        shared.go_on().await;
+        shared
+            .assert_together("a1", "b3", "after the hold went")
+            .await;
+    }
+}
+
 /// A hold that posts, whether its new id is named or not, takes nothing back.
 #[tokio::test]
 async fn an_answer_stands_when_a_hold_posts() {
@@ -341,6 +425,10 @@ async fn an_answer_stands_when_a_hold_posts() {
             Coverage::Delta,
         )
         .await;
+        // An id nobody names may be another purchase's.
+        let asked = usize::from(!named);
+        assert_eq!(shared.dismiss_all().await, asked, "named: {named}");
+        shared.go_on().await;
         assert_eq!(shared.dismiss_all().await, 0, "asked again");
     }
 }
@@ -534,7 +622,9 @@ async fn an_unmerged_pair_stays_two_purchases() {
             assert!(one.id != other.id, "merged again");
             if joins {
                 assert!(other.id == apart, "it is the one split off");
-                assert_none_flagged(&all);
+                shared
+                    .assert_together("a", "b-again", "nothing says it is the same record")
+                    .await;
             }
         }
     }

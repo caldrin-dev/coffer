@@ -720,18 +720,23 @@ A flag set on a transaction that was already there, by a new amount or by M7, is
 `transaction.possible_duplicate` with the candidates added; one set on a new transaction
 is part of its `transaction.import`.
 
-**What someone answered is remembered.** Two transactions a member or an agent said are two
-purchases, by dismissing the question or by un-merging them, are stored as a pair without an
-order (`transactions_kept_apart`), in the transaction of that change and its audit entry. No
-sync flags the pair again, for a new amount (M1, M2) or under M7; a new transaction is in no
-pair yet, so a question about it is a new one.
-- **An answer stands while what it rested on stands.** Two records of one provider may be the whole
-  reason two transactions were two purchases. When a transaction loses a record because its provider
-  voided or withdrew it, and has none of that connection left once the fetch is applied, its answers
-  lapse (`lapsed`, audited as `kept_apart_from` unset), and M7 looks at it again in that same apply.
-  The pair may be asked about once more: an extra question beats a silent second transaction. A second
-  answer stands in its turn. A lapse only allows a question and never merges. A hold replaced by its
-  posted form, an id change placed back on the transaction and a removed connection are no loss.
+**What someone answered is remembered.** That two transactions are two purchases, said by dismissing
+the question or by un-merging them, is an answer about the provider records each of the two held then
+(`kept_apart_records`), stored in the transaction of that change with its audit entry.
+- **An answer stands while the records it was about do:** each side's are all in one transaction, and
+  the two in different ones. That is worked out when it is read, so it goes wherever a merge or an
+  un-merge takes the records, and a merge undone leaves the answers of before. No sync asks about the
+  pair again, for a new amount (M1, M2) or under M7. A record that joins a side later changes nothing.
+- **It ends when a record it was about is gone or parted from the others of its side:** two records of one
+  provider may be the whole reason two transactions were two purchases. The later form of a record that
+  its provider names, or that keeps its id, is the same record. A new id that names nothing is another
+  one, even placed on the same transaction, since it may be the other purchase's. A removed connection
+  keeps its records. A transaction that had no record when it was answered about is that side itself,
+  until a record joins it.
+- When an answer ends, M7 looks at both its transactions again in the same operation, the sync, the
+  merge or the un-merge, so the pair, or a question that waited for it, may be asked about once more: an
+  extra question beats a silent second transaction. An un-merge has M7 look at its two as well. Ending
+  never merges.
 - Under M7, a transaction told apart from any other is a purchase only some providers report,
   and each day's new purchase of its amount looks like it until the others report that too. So
   a question with such a transaction on either side waits until, for each of the two, a
@@ -740,27 +745,20 @@ pair yet, so a question about it is a new one.
   silent, or in the removal itself. An apply looks again at the answered transactions from 99 days
   before its connection's latest record until then: about three months for a connection that is up to
   date, and once as much more as it was silent for one that comes back.
-- A new record doesn't join (M3 to M5) a transaction told apart, by an answer that stands or lapsed,
+- A new record doesn't join (M3 to M5) a transaction told apart, by an answer that stands or has ended,
   from one that has lost its own record of the connection, or has none left, if it could be that one's
   under a new id: within 4 days, and of its amount or posted from its hold. Joining would merge the two
   again. What this fetch lost may come back in other words; one gone since an earlier fetch takes only
   a record in its words. Any other record is placed as if nothing had been answered. A record in the
   words of a withdrawn transaction someone wrote on joins that one, and is then asked about.
-- A dismissed pair can still be merged by hand, which forgets it. The merged-away
-  transaction's other pairs become the target's: what it isn't, the target isn't. While the target has
-  an open question of its own about a transaction, that one stands. Deleting a transaction forgets its pairs.
-- An un-merge keeps the two apart, and takes each answer, standing or lapsed, back to the record it was
-  about: each pair remembers which transactions it was given about, and each record the one it was merged
-  from (`merged_from`) and since when it is there (`joined_at`). So a merge undone at once leaves the
-  answers of before. An answer stays if a record it was about stays, goes with the record moved out if only
-  that one was, and otherwise lapses, as when its record has since come back under a new id: nobody gave it
-  about what is left, and an extra question beats a hidden second transaction. A question isn't given back.
+- A dismissed pair can still be merged by hand. While a transaction has an open question about another,
+  no answer about the two stands: one a merge brought waits until the question is gone.
 
 A transaction that is or was pending is remembered as having begun as a hold
 (`transactions.began_as_hold`). One it posted from has no other form left, so M6 doesn't flag a
 pending record beside it; a posted one that came back under a new id is flagged. Transactions posted before
 migration 0039 count as never having been a hold, which can only ask a question too many. A merge keeps
-it if either was one; an un-merge that undoes a merge forgets it of the one kept.
+it if either was one; an un-merge forgets it of the one kept, unless that is still pending.
 Answers given before migration 0039 aren't remembered: each such pair may be asked about once more.
 
 When a member lets the cursor pass failing records, the records of a delta are applied one

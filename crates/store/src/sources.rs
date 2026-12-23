@@ -305,8 +305,8 @@ impl StoreTx {
             "INSERT INTO transaction_sources (id, connection_id, provider_account_ref, \
              provider_txn_id, transaction_id, posted_on, transacted_on, amount_raw, \
              amount_minor, description, payee, memo, pending, fingerprint, \
-             fingerprint_version, first_seen_at, last_seen_at, joined_at, dated_in, \
-             transacted_in) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.to_string())
         .bind(new.connection.to_string())
@@ -326,7 +326,6 @@ impl StoreTx {
             fields.description.as_str(),
         ))
         .bind(i64::from(FINGERPRINT_VERSION))
-        .bind(seen)
         .bind(seen)
         .bind(seen)
         .bind(new.dated_in.as_ref().map(IanaZone::name))
@@ -396,8 +395,7 @@ impl StoreTx {
         expect_one(result.rows_affected())
     }
 
-    /// Link a source record to `transaction`, which it joins at `at` unless it is there.
-    /// [`StoreTx::merge_records`] and [`StoreTx::split_record`] move one as a person says.
+    /// Link a source record to `transaction`.
     ///
     /// # Errors
     ///
@@ -407,19 +405,13 @@ impl StoreTx {
         &mut self,
         id: SourceRecordId,
         transaction: TransactionId,
-        at: Timestamp,
     ) -> Result<(), StoreError> {
-        let result = sqlx::query(
-            "UPDATE transaction_sources SET transaction_id = ?1, \
-             merged_from = CASE WHEN transaction_id IS ?1 THEN merged_from END, \
-             joined_at = CASE WHEN transaction_id IS ?1 THEN joined_at ELSE ?3 END WHERE id = ?2",
-        )
-        .bind(transaction.to_string())
-        .bind(id.to_string())
-        .bind(at.as_millisecond())
-        .execute(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
+        let result = sqlx::query("UPDATE transaction_sources SET transaction_id = ? WHERE id = ?")
+            .bind(transaction.to_string())
+            .bind(id.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
         expect_one(result.rows_affected())
     }
 

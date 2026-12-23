@@ -19,6 +19,7 @@ use coffer_store::{
 use jiff::Span;
 use jiff::civil::Date;
 
+use super::kept_apart::Pairs;
 use super::regrouping::Changed;
 use super::{Apply, RECORD_MOVED, RULES_REASON, Record};
 use crate::canonical::{fill_from_rules, posted_connections};
@@ -234,8 +235,9 @@ impl Apply<'_> {
                 (one, posted.into_iter().collect())
             }))
         };
+        let apart = Pairs::new(&self.standing(account).await?);
         for one in repriced {
-            self.flag_repriced(&one, &elsewhere).await?;
+            self.flag_repriced(&one, &elsewhere, &apart).await?;
         }
         Ok(())
     }
@@ -298,7 +300,7 @@ impl Apply<'_> {
             .checked_add(tolerance)
             .map_err(|_| SyncError::Invalid(DATE_OUT_OF_RANGE))?;
         let rows = self.tx.match_candidates(account.id, from, to).await?;
-        let pairs = self.pairs_kept_apart(account).await?;
+        let pairs = Pairs::new(&self.told);
         let without = rows.iter().filter(|row| self.lost_its_record(row));
         let without: HashSet<TransactionId> = without.map(|row| row.transaction).collect();
         let candidates = rows.iter().map(|row| {
@@ -386,6 +388,7 @@ impl Apply<'_> {
         &mut self,
         one: &Repriced,
         elsewhere: &Elsewhere,
+        apart: &Pairs,
     ) -> Result<(), SyncError> {
         let current = self.tx.get_transaction(one.transaction).await?;
         if current.amount_minor != one.by.amount_minor {
@@ -394,7 +397,7 @@ impl Apply<'_> {
         let listing = self.tx.listed_as_candidate(one.transaction).await?;
         let mut known: HashSet<TransactionId> = listing.into_iter().collect();
         known.extend(&current.duplicate_candidates);
-        known.extend(self.tx.kept_apart_from(one.transaction).await?);
+        known.extend(apart.of(one.transaction));
         // One connection reports a purchase once: two it posted are two.
         let posted = posted_connections(&current.sources, &[&self.vanished, self.vanishing]);
         let posted = posted.into_iter().collect();
@@ -462,7 +465,7 @@ impl Apply<'_> {
             .await?;
         let source = match held {
             Some(source) => {
-                self.tx.attach_source(source, created.id, self.now).await?;
+                self.tx.attach_source(source, created.id).await?;
                 source
             }
             None => self.insert_source(record, Some(created.id)).await?,

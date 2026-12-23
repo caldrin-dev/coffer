@@ -172,6 +172,10 @@ id_type!(
     SourceRecordId
 );
 id_type!(
+    /// Identifies an answer that two transactions are two purchases.
+    AnswerId
+);
+id_type!(
     /// Identifies one run of a provider sync.
     SyncRunId
 );

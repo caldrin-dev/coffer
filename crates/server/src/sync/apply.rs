@@ -26,12 +26,13 @@ use coffer_domain::rules::Rule;
 use coffer_domain::time::IanaZone;
 use coffer_domain::transactions::{Description, Memo, Payee, TransactionFlag};
 use coffer_store::{
-    AccountRecord, Attribution, ConnectionStatus, ImportedFields, NewSource, ProviderAccountRecord,
-    SourceRecord, SourceUpdate, StoreTx, TransactionRecord,
+    AccountRecord, Attribution, ConnectionStatus, ImportedFields, KeptApart, NewSource,
+    ProviderAccountRecord, SourceRecord, SourceUpdate, StoreTx, TransactionRecord,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
 
+pub(crate) use self::kept_apart::look_again;
 pub(super) use self::kept_apart::stop_waiting_for;
 use self::matching::Unplaced;
 use self::regrouping::Changed;
@@ -299,6 +300,8 @@ struct Apply<'a> {
     /// The day of the provider account's latest record before this apply: some questions
     /// waited for it to go on.
     latest_before: Option<Date>,
+    /// The answers about the account before this apply, those that no longer stood too.
+    told: Vec<KeptApart>,
 }
 
 impl<'a> Apply<'a> {
@@ -320,6 +323,7 @@ impl<'a> Apply<'a> {
             created: Vec::new(),
             touched: BTreeSet::new(),
             latest_before: None,
+            told: Vec::new(),
         }
     }
 }
@@ -382,7 +386,10 @@ pub(super) async fn apply_account_batch_beside(
     }
     let mut apply = Apply::new(tx, now, provider_account, vanishing);
     apply.report.skipped = skipped;
-    apply.latest_before = apply.tx.latest_record_of(provider_account.id).await?;
+    if let Some(account) = &batch.account {
+        apply.latest_before = apply.tx.latest_record_of(provider_account.id).await?;
+        apply.told = apply.tx.kept_apart(account.id, &[]).await?;
+    }
 
     // 1. The vanished set; nothing is deleted yet.
     let mut vanished: BTreeMap<SourceRecordId, SourceRecord> = BTreeMap::new();
@@ -453,6 +460,7 @@ pub async fn apply_held(
     let held = tx.held_sources(provider_account.id).await?;
     let vanishing = HashSet::new();
     let mut apply = Apply::new(tx, now, &provider_account, &vanishing);
+    apply.told = apply.tx.kept_apart(account.id, &[]).await?;
     let held = held.into_iter().map(|source| Unplaced {
         held: Some(source.id),
         record: Record::from_held(source),
@@ -606,6 +614,13 @@ impl Apply<'_> {
                 transacted_in: record.transacted_in.clone(),
             })
             .await?;
+        // What was said of the record it names is said of it: that is the same purchase.
+        if let Some(named) = record.replaces.as_deref()
+            && let Some(earlier) = self.tx.find_source(self.connection, named).await?
+            && earlier.provider_account == self.provider_account
+        {
+            self.tx.follow_replacement(earlier.id, source.id).await?;
+        }
         Ok(source.id)
     }
 
@@ -621,7 +636,7 @@ impl Apply<'_> {
         let current = self.tx.get_transaction(transaction).await?;
         let source = match held {
             Some(source) => {
-                self.tx.attach_source(source, transaction, self.now).await?;
+                self.tx.attach_source(source, transaction).await?;
                 source
             }
             None => self.insert_source(record, Some(transaction)).await?,
@@ -734,10 +749,9 @@ impl Apply<'_> {
             return Ok(());
         };
         let remaining = self.tx.sources_of(transaction).await?;
-        let changes = AuditChanges::new().unset("source", source.id);
-        let changes = self.lapse_answers(transaction, &remaining, changes).await?;
         if !remaining.is_empty() {
             self.touched.insert(transaction);
+            let changes = AuditChanges::new().unset("source", source.id);
             self.audit("transaction.detach_source", transaction, changes)
                 .await?;
             return self
@@ -749,12 +763,13 @@ impl Apply<'_> {
             let listing = self.tx.listed_as_candidate(transaction).await?;
             self.tx.delete_transaction(transaction).await?;
             self.touched.remove(&transaction);
-            let changes = changes
+            let changes = AuditChanges::new()
                 .unset("account", current.account)
                 .unset("origin", current.origin.as_str())
                 .unset("posted_on", current.posted_on)
                 .unset("amount_minor", current.amount_minor)
-                .unset("description", current.raw_description.as_str());
+                .unset("description", current.raw_description.as_str())
+                .unset("source", source.id);
             self.audit("transaction.delete", transaction, changes)
                 .await?;
             self.report.deleted += 1;
@@ -766,7 +781,11 @@ impl Apply<'_> {
             self.tx
                 .set_flag(transaction, TransactionFlag::SourceRemoved, true)
                 .await?;
-            let changes = changes.change("source_removed", false, true);
+            let changes = AuditChanges::new().unset("source", source.id).change(
+                "source_removed",
+                false,
+                true,
+            );
             self.audit("transaction.source_removed", transaction, changes)
                 .await?;
             self.report.source_removed += 1;

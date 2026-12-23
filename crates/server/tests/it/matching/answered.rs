@@ -1,22 +1,26 @@
 //! Made-up purchases of two providers, with every question answered as it comes by someone who
-//! knows what was bought: none is lost, no answer hides a second transaction that would be
-//! asked about if answers were forgotten, and none is asked for twice unless its provider took
-//! a record back (spec §8.4).
+//! knows what was bought, who also un-merges what was joined wrongly and now and then merges two
+//! by mistake: none is lost, no answer hides a second transaction that would be asked about if
+//! answers were forgotten, and a pair is asked about twice only if a record the answer was about
+//! has gone or moved (spec §8.4).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 
 use super::exactly_once::flagged;
 use super::{Link, World, account, advance, apply, bound_link, record, transactions, world};
-use coffer_domain::ids::{AccountId, ConnectionId, TransactionId};
+use coffer_domain::ids::{AccountId, ConnectionId, SourceRecordId, TransactionId};
 use coffer_server::sync::apply::{Coverage, NormalizedTransaction};
 use coffer_store::TransactionRecord;
 use jiff::ToSpan as _;
 use jiff::civil::date;
 
-/// The sequences tried are spread evenly over the 300 that all held when this was written:
-/// each part takes every 76th, 3 to 4 seconds in a debug build at a load of about 9.
-const TRIED: u64 = 300;
-const APART: usize = 76;
+/// The sequences tried, of 600 that all held when this was written: those where an answer once
+/// hid a second transaction, and some of each kind. A part takes about 4 seconds in a debug build.
+const TRIED: [u64; 24] = [
+    0, 34, 41, 88, 90, 142, 181, 1, 2, 3, 100, 137, 200, 242, 300, 333, 350, 402, 419, 455, 500,
+    523, 560, 599,
+];
+const PARTS: usize = 6;
 
 /// The days purchases are made on, and one long after them.
 const BUSY: i64 = 22;
@@ -59,12 +63,14 @@ struct Provider {
     skew: i64,
     holds: bool,
     new_ids: bool,
+    /// A posted purchase names the hold it was, where its id is new.
+    names: bool,
     /// It knows nothing older.
     since: i64,
 }
 
 impl Provider {
-    fn any(name: char, seat: usize, since: i64, chance: &mut Chance) -> Self {
+    fn any(name: char, seat: usize, since: i64, chance: &mut Chance, names: bool) -> Self {
         Self {
             name,
             seat,
@@ -72,6 +78,7 @@ impl Provider {
             skew: chance.below(3),
             holds: !chance.one_in(3),
             new_ids: !chance.one_in(3),
+            names,
             since,
         }
     }
@@ -97,12 +104,17 @@ impl Provider {
             if one.made <= known && known < one.settled && self.holds {
                 listed.push(on(hold, one.made + self.skew, authorized, words, true));
             } else if one.settled <= known && !one.void {
-                let id = if self.new_ids {
-                    format!("{}{number}", self.name)
+                let on_day = one.settled + self.skew;
+                let posted = if self.new_ids {
+                    let id = format!("{}{number}", self.name);
+                    NormalizedTransaction {
+                        replaces_provider_id: self.names.then_some(hold),
+                        ..on(id, on_day, billed, words, false)
+                    }
                 } else {
-                    hold
+                    on(hold, on_day, billed, words, false)
                 };
-                listed.push(on(id, one.settled + self.skew, billed, words, false));
+                listed.push(posted);
             }
         }
         let other = format!("{}-other-{day}", self.name);
@@ -111,19 +123,26 @@ impl Provider {
     }
 }
 
-/// The purchases `one` holds records of; none for one that only shows a provider goes on.
+/// The purchase a record is of; none for one that only shows a provider goes on.
+fn purchase_of(id: &str) -> Option<usize> {
+    if id.contains("other") {
+        return None;
+    }
+    let digits: String = id.chars().filter(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
 fn purchases_in(one: &TransactionRecord) -> BTreeSet<usize> {
     let ids = one.sources.iter().map(|source| &source.provider_txn_id);
-    ids.filter(|id| !id.contains("other"))
-        .filter_map(|id| {
-            let digits: String = id.chars().filter(char::is_ascii_digit).collect();
-            digits.parse().ok()
-        })
-        .collect()
+    ids.filter_map(|id| purchase_of(id)).collect()
 }
 
 fn connections_of(one: &TransactionRecord) -> BTreeSet<ConnectionId> {
     one.sources.iter().map(|source| source.connection).collect()
+}
+
+fn records_of(one: &TransactionRecord) -> BTreeSet<SourceRecordId> {
+    one.sources.iter().map(|source| source.id).collect()
 }
 
 /// The transactions that hold `first`'s purchases or, followed from one to the next, those of
@@ -146,44 +165,130 @@ fn together(
     }
 }
 
+/// A record in a transaction of fewer than its purchases need, that is the only one there of
+/// its purchase: un-merging it is right.
+fn joined_wrongly(all: &[TransactionRecord]) -> Option<(TransactionId, SourceRecordId)> {
+    let held: Vec<_> = all.iter().map(purchases_in).collect();
+    all.iter().zip(&held).find_map(|(one, own)| {
+        let (places, purchases) = together(&held, own);
+        if own.len() < 2 || places.len() >= purchases.len() {
+            return None;
+        }
+        let alone = one.sources.iter().rev().find(|source| {
+            let of = |id: &str| purchase_of(id);
+            let same = one.sources.iter();
+            let same =
+                same.filter(|other| of(&other.provider_txn_id) == of(&source.provider_txn_id));
+            of(&source.provider_txn_id).is_some() && same.count() == 1
+        })?;
+        Some((one.id, alone.id))
+    })
+}
+
 struct Household {
     world: World,
     account: AccountId,
     /// Whether answers are remembered.
     remembers: bool,
-    /// The pairs said to be two purchases, until a record of one is taken back.
-    answered: BTreeSet<(TransactionId, TransactionId)>,
-    asked_again: bool,
+    /// The records of each pair said to be two purchases.
+    answered: Vec<[BTreeSet<SourceRecordId>; 2]>,
+    /// What the person does unasked.
+    whims: Chance,
+    outcome: Outcome,
 }
 
 impl Household {
+    async fn all(&self) -> Vec<TransactionRecord> {
+        transactions(&self.world, self.account).await
+    }
+
     /// What a provider lists now, then an answer to each question there is.
     async fn hears(&mut self, link: &Link, listed: Vec<NormalizedTransaction>, gone: &[&str]) {
-        let before = transactions(&self.world, self.account).await;
+        let known = |all: &[TransactionRecord]| -> HashMap<String, SourceRecordId> {
+            let sources = all.iter().flat_map(|one| one.sources.iter());
+            let own = sources.filter(|source| source.connection == link.connection);
+            own.map(|source| (source.provider_txn_id.clone(), source.id))
+                .collect()
+        };
+        let named: Vec<_> = listed
+            .iter()
+            .filter_map(|one| Some((one.replaces_provider_id.clone()?, one.provider_id.clone())))
+            .collect();
+        let before = known(&self.all().await);
         advance(&self.world);
         apply(&self.world, link, listed, gone, Coverage::Delta).await;
-        let after = transactions(&self.world, self.account).await;
-        let after: BTreeMap<_, _> = after
-            .iter()
-            .map(|one| (one.id, connections_of(one)))
-            .collect();
-        for one in &before {
-            let kept = after.get(&one.id);
-            if kept.is_none_or(|kept| !connections_of(one).is_subset(kept)) {
-                let id = one.id;
-                self.answered.retain(|pair| pair.0 != id && pair.1 != id);
+        let after = known(&self.all().await);
+        for (hold, posted) in named {
+            if let (Some(hold), None, Some(posted)) =
+                (before.get(&hold), before.get(&posted), after.get(&posted))
+            {
+                for side in self.answered.iter_mut().flatten() {
+                    if side.remove(hold) {
+                        side.insert(*posted);
+                    }
+                }
             }
         }
         while self.answers_one().await {}
     }
 
+    /// Un-merges one record that was joined wrongly, if there is any.
+    async fn unmerges_one(&mut self) -> bool {
+        let all = self.all().await;
+        let Some((from, source)) = joined_wrongly(&all) else {
+            return false;
+        };
+        let (ledger, alice) = (&self.world.ledger, &self.world.alice);
+        ledger.unmerge(alice, from, source, None).await.unwrap();
+        let mut rest = records_of(all.iter().find(|one| one.id == from).unwrap());
+        rest.remove(&source);
+        self.answered.push([BTreeSet::from([source]), rest]);
+        self.outcome.unmerged += 1;
+        self.forgets().await;
+        while self.answers_one().await {}
+        true
+    }
+
+    /// Merges two purchases that have nothing in common, if there are any.
+    async fn merges_by_mistake(&mut self) {
+        let all = self.all().await;
+        let bought: Vec<_> = all
+            .iter()
+            .filter(|one| !purchases_in(one).is_empty())
+            .collect();
+        let start = usize::try_from(self.whims.below(1_000)).unwrap();
+        for step in 0..bought.len() {
+            let target = bought[(start + step) % bought.len()];
+            let apart = |other: &&&TransactionRecord| {
+                connections_of(other).is_disjoint(&connections_of(target))
+                    && purchases_in(other).is_disjoint(&purchases_in(target))
+            };
+            if let Some(duplicate) = bought.iter().find(apart) {
+                let (ledger, alice) = (&self.world.ledger, &self.world.alice);
+                let merged = ledger.merge(alice, target.id, duplicate.id, true).await;
+                merged.unwrap();
+                self.outcome.mistakes += 1;
+                return;
+            }
+        }
+    }
+
+    async fn forgets(&self) {
+        if !self.remembers {
+            let mut tx = self.world.server.store.begin().await.unwrap();
+            tx.forget_answers(self.account).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+    }
+
     /// Answers the first question, if any: the two are one when the transactions that hold
     /// their purchases are more than those are.
     async fn answers_one(&mut self) -> bool {
-        let all = transactions(&self.world, self.account).await;
+        let all = self.all().await;
         let Some(asked) = all.iter().find(|one| flagged(one)) else {
             return false;
         };
+        self.outcome.questions += 1;
         let held: Vec<_> = all.iter().map(purchases_in).collect();
         let (places, purchases) = together(&held, &purchases_in(asked));
         let same = places.iter().map(|place| &all[*place]).find(|other| {
@@ -191,23 +296,37 @@ impl Household {
                 && asked.duplicate_candidates.contains(&other.id)
                 && connections_of(other).is_disjoint(&connections_of(asked))
         });
-        let pairs = asked.duplicate_candidates.iter();
-        let pairs = pairs.map(|other| (asked.id.min(*other), asked.id.max(*other)));
-        let pairs: Vec<_> = pairs.collect();
-        self.asked_again |= pairs.iter().any(|pair| self.answered.contains(pair));
+        let own = records_of(asked);
+        let others = all.iter();
+        let others = others.filter(|one| asked.duplicate_candidates.contains(&one.id));
+        let pairs: Vec<_> = others
+            .map(|other| [own.clone(), records_of(other)])
+            .collect();
+        let stands = |[first, second]: &[BTreeSet<_>; 2], [one, other]: &[BTreeSet<_>; 2]| {
+            (first.is_subset(one) && second.is_subset(other))
+                || (first.is_subset(other) && second.is_subset(one))
+        };
+        let known = |pair| self.answered.iter().any(|answer| stands(answer, pair));
+        self.outcome.asked_again |= pairs.iter().any(known);
         let (ledger, alice) = (&self.world.ledger, &self.world.alice);
         if let Some(same) = same {
             let merged = ledger.merge(alice, asked.id, same.id, true).await;
             merged.unwrap();
+            // A question one of them had stays open, though the other was answered about it.
+            let all = self.all().await;
+            let mut open = Vec::new();
+            for one in &all {
+                let others = all.iter();
+                let others = others.filter(|other| one.duplicate_candidates.contains(&other.id));
+                open.extend(others.map(|other| [records_of(one), records_of(other)]));
+            }
+            self.answered
+                .retain(|answer| !open.iter().any(|pair| stands(answer, pair)));
             return true;
         }
         ledger.dismiss_duplicate(alice, asked.id).await.unwrap();
         self.answered.extend(pairs);
-        if !self.remembers {
-            let mut tx = self.world.server.store.begin().await.unwrap();
-            tx.lapse_answers(asked.id).await.unwrap();
-            tx.commit().await.unwrap();
-        }
+        self.forgets().await;
         true
     }
 }
@@ -229,15 +348,21 @@ fn happens(seed: u64) -> Happens {
     }
 }
 
-/// What is wrong at the end of a sequence.
-struct Outcome {
-    lost: usize,
-    doubled: usize,
-    asked_again: bool,
+/// What a sequence came to.
+#[derive(Debug, Default)]
+pub(super) struct Outcome {
+    pub(super) lost: usize,
+    pub(super) doubled: usize,
+    pub(super) asked_again: bool,
+    pub(super) questions: usize,
+    pub(super) unmerged: usize,
+    pub(super) mistakes: usize,
 }
 
-async fn live(seed: u64, remembers: bool) -> Outcome {
+pub(super) async fn live(seed: u64, remembers: bool) -> Outcome {
     let mut chance = Chance(seed);
+    // Apart, so that what is bought and reported doesn't depend on them.
+    let mut whims = Chance(!seed);
     let happens = happens(seed);
     let purchases: Vec<Purchase> = (0..4 + chance.below(6))
         .map(|_| {
@@ -254,9 +379,10 @@ async fn live(seed: u64, remembers: bool) -> Outcome {
         .collect();
     let turned = 6 + chance.below(10);
     let mut providers = [
-        Provider::any('a', 0, 0, &mut chance),
-        Provider::any('b', 1, 0, &mut chance),
+        Provider::any('a', 0, 0, &mut chance, whims.one_in(2)),
+        Provider::any('b', 1, 0, &mut chance, whims.one_in(2)),
     ];
+    let mistaken = whims.one_in(2);
     let world = world().await;
     let checking = account(&world).await;
     let mut links = [
@@ -267,8 +393,9 @@ async fn live(seed: u64, remembers: bool) -> Outcome {
         world,
         account: checking.id,
         remembers,
-        answered: BTreeSet::new(),
-        asked_again: false,
+        answered: Vec::new(),
+        whims,
+        outcome: Outcome::default(),
     };
     let mut reported = [BTreeSet::new(), BTreeSet::new()];
     let days = (0..=BUSY + 14).chain([60, 90, 120, LONG_AFTER, LONG_AFTER + 3]);
@@ -279,7 +406,8 @@ async fn live(seed: u64, remembers: bool) -> Outcome {
             removed.await.unwrap();
             while household.answers_one().await {}
             links[1] = bound_link(&household.world, &checking).await;
-            providers[1] = Provider::any('c', 1, turned - 8, &mut chance);
+            let names = household.whims.one_in(2);
+            providers[1] = Provider::any('c', 1, turned - 8, &mut chance, names);
             reported[1].clear();
         }
         let second_first = chance.one_in(2);
@@ -297,43 +425,38 @@ async fn live(seed: u64, remembers: bool) -> Outcome {
                 .collect();
             household.hears(&links[turn], listed, &gone).await;
             reported[turn] = ids;
+
+            let (notices, slips) = (household.whims.one_in(4), household.whims.one_in(12));
+            if notices {
+                household.unmerges_one().await;
+            }
+            if mistaken && slips && day < BUSY {
+                household.merges_by_mistake().await;
+            }
         }
+        // Whatever is still joined wrongly is noticed in the end.
+        while (60..LONG_AFTER).contains(&day) && household.unmerges_one().await {}
     }
 
-    let all = transactions(&household.world, household.account).await;
-    let held: Vec<_> = all.iter().map(purchases_in).collect();
+    let held: Vec<_> = household.all().await.iter().map(purchases_in).collect();
     let made = purchases.iter().enumerate().filter(|(_, one)| !one.void);
     let mut left: BTreeSet<usize> = made.map(|(number, _)| number).collect();
-    let (mut lost, mut doubled) = (0, 0);
+    let mut outcome = household.outcome;
     while let Some(first) = left.pop_first() {
         let (places, there) = together(&held, &BTreeSet::from([first]));
         left.retain(|one| !there.contains(one));
         // One given up is no purchase, though the hold a removed provider left of it stays and may
         // be taken for the next purchase.
         let real = there.iter().filter(|number| !purchases[**number].void);
-        lost += real.count().saturating_sub(places.len());
-        doubled += places.len().saturating_sub(there.len());
+        outcome.lost += real.count().saturating_sub(places.len());
+        outcome.doubled += places.len().saturating_sub(there.len());
     }
-    Outcome {
-        lost,
-        doubled,
-        asked_again: household.asked_again,
-    }
+    outcome
 }
 
-async fn a_part_holds(part: u64) {
-    all_hold((part..TRIED).step_by(APART)).await;
-}
-
-/// Where a hold given up once left an answer that hid a second transaction.
-#[tokio::test]
-async fn a_sequence_that_went_wrong_holds() {
-    all_hold([142].into_iter()).await;
-}
-
-async fn all_hold(seeds: impl Iterator<Item = u64>) {
+async fn a_part_holds(part: usize) {
     let mut wrong = Vec::new();
-    for seed in seeds {
+    for seed in TRIED.into_iter().skip(part).step_by(PARTS) {
         let remembered = live(seed, true).await;
         let forgotten = live(seed, false).await;
         if remembered.lost > 0 {

@@ -1,16 +1,14 @@
 //! What someone answered about an account's possible duplicates, as an apply reads it: the
 //! pairs they said are two purchases, by dismissing the question or un-merging them (spec
-//! §8.4). Such a pair isn't asked about again while what the answer rested on stands: it
-//! lapses when a provider takes back all it reported of one of the two, since the two
-//! records that provider had may have been the whole reason. A lapsed pair may be asked
-//! about again, and is never merged by itself.
+//! §8.4). Such a pair isn't asked about again while the records the answer was about are
+//! there. Once one is gone the answer has ended, and what it kept from being asked is looked
+//! at again. It is never merged by itself.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use coffer_domain::audit::AuditChanges;
 use coffer_domain::ids::{ConnectionId, TransactionId};
 use coffer_domain::matching::{DATE_TOLERANCE_DAYS, REGROUPED_DAYS};
-use coffer_store::{AccountRecord, KeptApart, SourceRecord, StoreTx};
+use coffer_store::{AccountRecord, KeptApart, ProviderAccountRecord, SourceRecord, StoreTx};
 use jiff::civil::Date;
 use jiff::{Span, Timestamp};
 
@@ -27,7 +25,7 @@ const DAYS_WAITED: i64 = 1;
 pub(super) struct Pairs(HashMap<TransactionId, BTreeSet<TransactionId>>);
 
 impl Pairs {
-    fn new(sides: &[KeptApart]) -> Self {
+    pub(super) fn new(sides: &[KeptApart]) -> Self {
         let mut pairs: HashMap<_, BTreeSet<_>> = HashMap::new();
         for side in sides {
             pairs.entry(side.transaction).or_default().insert(side.from);
@@ -61,12 +59,14 @@ pub(super) struct Side {
 }
 
 /// The answers that stand, and how far each connection has come since.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Answers {
     pairs: Pairs,
     sides: Vec<KeptApart>,
     /// The day of the latest record of each connection that still reports the account.
     latest: HashMap<ConnectionId, Date>,
+    /// The transactions of the answers that have ended, some of them deleted.
+    pub(super) ended: Vec<TransactionId>,
 }
 
 impl Answers {
@@ -129,61 +129,77 @@ pub(in crate::sync) async fn stop_waiting_for(
     now: Timestamp,
     connection: ConnectionId,
 ) -> Result<(), SyncError> {
-    let vanishing = HashSet::new();
     for fed in tx.bound_provider_accounts(connection).await? {
-        let Some(account) = fed.account else {
-            continue;
-        };
-        let account = tx.get_account(account).await?;
-        let mut apply = Apply::new(tx, now, &fed, &vanishing);
-        apply.latest_before = apply.tx.latest_record_of(fed.id).await?;
-        apply.flag_regroupable(&account).await?;
+        let before = tx.latest_record_of(fed.id).await?;
+        flag_beside(tx, now, &fed, |apply| apply.latest_before = before).await?;
     }
     Ok(())
 }
 
+/// Looks again at what a person changed by moving `moved`: at `changed`, and at what the
+/// answers that stood `before` and have ended kept from being asked (spec §8.4).
+///
+/// # Errors
+///
+/// Storage failures.
+pub(crate) async fn look_again(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    moved: &SourceRecord,
+    before: Vec<KeptApart>,
+    changed: &[TransactionId],
+) -> Result<(), SyncError> {
+    let fed = tx.get_provider_account(moved.provider_account).await?;
+    flag_beside(tx, now, &fed, |apply| {
+        apply.told = before;
+        apply.touched.extend(changed);
+    })
+    .await
+}
+
+/// M7 for the account `fed` feeds, without any record of it, for what `about` says.
+async fn flag_beside(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    fed: &ProviderAccountRecord,
+    about: impl FnOnce(&mut Apply<'_>),
+) -> Result<(), SyncError> {
+    let Some(account) = fed.account else {
+        return Ok(());
+    };
+    let account = tx.get_account(account).await?;
+    let vanishing = HashSet::new();
+    let mut apply = Apply::new(tx, now, fed, &vanishing);
+    about(&mut apply);
+    apply.flag_regroupable(&account).await
+}
+
 impl Apply<'_> {
-    /// The pairs of `account` kept apart, those whose answer lapsed too.
-    pub(super) async fn pairs_kept_apart(
+    /// The answers of `account` that stand without the records about to vanish.
+    pub(super) async fn standing(
         &mut self,
         account: &AccountRecord,
-    ) -> Result<Pairs, SyncError> {
-        Ok(Pairs::new(&self.tx.kept_apart(account.id).await?))
+    ) -> Result<Vec<KeptApart>, SyncError> {
+        let gone = [&self.vanished, self.vanishing];
+        let mut sides = self.tx.kept_apart(account.id, &gone).await?;
+        sides.retain(|side| side.stands);
+        Ok(sides)
     }
 
     pub(super) async fn answers(&mut self, account: &AccountRecord) -> Result<Answers, SyncError> {
-        let mut sides = self.tx.kept_apart(account.id).await?;
-        sides.retain(|side| !side.lapsed);
-        if sides.is_empty() {
-            return Ok(Answers::default());
-        }
+        let sides = self.standing(account).await?;
+        let standing: HashSet<_> = sides.iter().map(|side| side.answer).collect();
+        let stood = self.told.iter().filter(|side| side.stands);
+        let ended = stood.filter(|side| !standing.contains(&side.answer));
         Ok(Answers {
+            ended: ended.map(|side| side.transaction).collect(),
             pairs: Pairs::new(&sides),
+            latest: if sides.is_empty() {
+                HashMap::new()
+            } else {
+                self.tx.latest_reported(account.id).await?
+            },
             sides,
-            latest: self.tx.latest_reported(account.id).await?,
         })
-    }
-
-    /// Lets the answers about `transaction`, which has just lost a record, lapse if this
-    /// connection has none left among those `remaining`, appending them to `changes`. The
-    /// new records are placed by then, so a hold that posted or an id that changed has one.
-    pub(super) async fn lapse_answers(
-        &mut self,
-        transaction: TransactionId,
-        remaining: &[SourceRecord],
-        changes: AuditChanges,
-    ) -> Result<AuditChanges, SyncError> {
-        if remaining
-            .iter()
-            .any(|one| one.connection == self.connection)
-        {
-            return Ok(changes);
-        }
-        let lapsed = self.tx.lapse_answers(transaction).await?;
-        if lapsed.is_empty() {
-            return Ok(changes);
-        }
-        let lapsed: Vec<String> = lapsed.iter().map(ToString::to_string).collect();
-        Ok(changes.unset("kept_apart_from", lapsed.join(",")))
     }
 }

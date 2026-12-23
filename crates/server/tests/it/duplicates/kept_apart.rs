@@ -117,39 +117,25 @@ async fn a_merge_does_not_bring_back_an_answered_question() {
     }
 }
 
-/// A merge undone at once leaves both with the answers they had, standing or lapsed, and the
-/// one that they are two.
+/// A merge undone at once leaves both with the answers they had, and the one that they are two.
 #[tokio::test]
 async fn an_unmerge_gives_back_the_answers_of_before_the_merge() {
-    let (world, [target, duplicate, own, theirs, both, asked, lapsed]) = purchases().await;
+    let (world, [target, duplicate, own, theirs, both, asked]) = purchases().await;
     keep_apart(&world, target, own).await;
     keep_apart(&world, theirs, duplicate).await;
     keep_apart(&world, target, both).await;
     keep_apart(&world, duplicate, both).await;
     keep_apart(&world, duplicate, asked).await;
     flag_with(&world, target, &[asked]).await;
-    keep_apart(&world, duplicate, lapsed).await;
-    let mut tx = world.server.store.begin().await.unwrap();
-    tx.lapse_answers(lapsed).await.unwrap();
-    tx.commit().await.unwrap();
 
     let source = record_of(&world, duplicate).await;
     merge_into(&world, target, duplicate).await;
-    let case = "the lapsed one doesn't stand again";
-    assert_apart(&world, target, &[own, theirs, both], case).await;
+    assert_apart(&world, target, &[own, theirs, both], "merged").await;
     let split = move_out(&world, target, source).await;
 
     assert_apart(&world, target, &[own, both, split], "the one kept").await;
     let given_back = [theirs, both, asked, target];
     assert_apart(&world, split, &given_back, "the one split off").await;
-    let mut tx = world.server.store.begin().await.unwrap();
-    let account = tx.get_transaction(target).await.unwrap().account;
-    let pairs = tx.kept_apart(account).await.unwrap();
-    let of_lapsed: Vec<_> = pairs.iter().filter(|side| side.from == lapsed).collect();
-    assert!(
-        of_lapsed.len() == 1 && of_lapsed[0].transaction == split && of_lapsed[0].lapsed,
-        "the lapsed one is given back lapsed"
-    );
 }
 
 /// Merged one into the next, or both sides of an answer into others: each gets its own back.

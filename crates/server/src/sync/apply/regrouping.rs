@@ -11,7 +11,7 @@ use coffer_domain::matching::{
     DATE_TOLERANCE_DAYS, MOST_CANDIDATES, REGROUPED_DAYS, Regrouping, Shared,
 };
 use coffer_domain::transactions::TransactionFlag;
-use coffer_store::{AccountRecord, CandidateRow};
+use coffer_store::{AccountRecord, CandidateRow, StoreError};
 use jiff::Span;
 use jiff::civil::Date;
 
@@ -199,15 +199,20 @@ impl Apply<'_> {
         account: &AccountRecord,
     ) -> Result<(), SyncError> {
         let mut changed = std::mem::take(&mut self.created);
+        let answers = self.answers(account).await?;
+        self.touched.extend(&answers.ended);
         for transaction in std::mem::take(&mut self.touched) {
-            let current = self.tx.get_transaction(transaction).await?;
+            let current = match self.tx.get_transaction(transaction).await {
+                // One side of an answer that ended.
+                Err(StoreError::NotFound) => continue,
+                current => current?,
+            };
             changed.push(Changed {
                 transaction,
                 amount_minor: current.amount_minor,
                 posted_on: current.posted_on,
             });
         }
-        let answers = self.answers(account).await?;
         changed.extend(answers.waiting(self.latest_before));
         let known = self.known_alike(account, &changed).await?;
         let connections: BTreeSet<_> = known.values().flat_map(Known::connections).collect();
