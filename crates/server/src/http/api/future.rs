@@ -33,23 +33,36 @@ use crate::ledger::future::FutureSettingsPatch;
                    is at or above the target: `likely`, `earliest` on `optimistic` and \
                    `latest` on `pessimistic`, `null` when that isn't within 25 years.\n\n\
                    The house is left out unless `include_house` is set: every account in the \
-                   `illiquid` liquidity class and every `mortgage`, with their net in \
-                   `inputs.house_left_out`. A car goes with it, while its loan stays. \
+                   `illiquid` liquidity class, every `property` and every `mortgage`, with \
+                   their net in `inputs.house_left_out`. A car goes with it, while its loan \
+                   stays. \
                    `history` is net worth at each month's end so far, by the same rule.\n\n\
                    The monthly saving is the average, over the last 12 complete months, of \
                    money in `income` categories less money in `expense` categories, money \
                    spent on goals included, less outflows filed nowhere on the household's \
                    cash and card accounts. Only months wholly after the first transaction \
-                   count (`inputs.saving_months`). Transfers never count, so what is paid into \
-                   a loan or a mortgage as a transfer reads as saved. Deposits filed nowhere \
-                   aren't income. A saving the household set replaces the average, and \
-                   `inputs.saving_source` says which was used.\n\n\
+                   count (`inputs.saving_months`). Transfers aren't income or spending, but \
+                   what transfer links moved to accounts the lines don't start from is taken \
+                   from the saving too: `inputs.monthly_to_house`, such as mortgage payments \
+                   while the house is left out, and `inputs.monthly_to_uncounted`, to other \
+                   accounts net worth doesn't count. What a link says came from another of the \
+                   household's own accounts, such as a house sold or a loan drawn, is never \
+                   income or a refund. Deposits filed nowhere aren't income. A saving the \
+                   household set replaces the average, and `inputs.saving_source` says which \
+                   was used.\n\n\
                    `status` is `unavailable` with a blocker, and then there are no lines; \
                    `provisional` with any caution; `firm` otherwise. Go by each `kind`. \
                    Blockers: `no_display_currency`, and `no_net_worth_today` when an account \
                    has no amount today, none counts or the day isn't filled yet. Cautions: \
                    `net_worth_provisional` (`getNetWorth` says why, except for an account \
                    that never had a balance, whose `first_on` is `null` there); \
+                   `house_owes_more_than_its_worth`, a debt the lines don't show; and, only \
+                   when the saving comes from the data, what may make it too high, with a \
+                   `monthly` amount: `loan_payments_counted_as_saved`, interest included; \
+                   `unlinked_transfers`, gone to nobody knows where; `spending_left_out`, \
+                   charges their provider removed or revised; `possible_duplicate_income`; and \
+                   `saved_outside_net_worth`. Also then `transfer_link_rate_mismatch`, a link \
+                   whose legs disagree, as `getSpending` says it; \
                    `saving_from_fewer_months`; `no_saving_history`, which takes the saving as \
                    zero; `saving_currency_not_converted`, money left out for want of a rate; \
                    and `target_in_other_currency` and `saving_in_other_currency`, a setting \

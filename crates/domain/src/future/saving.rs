@@ -48,6 +48,9 @@ struct Doubts {
     outside: i128,
 }
 
+/// The caution that says a monthly average.
+type SayMonthly = fn(Money) -> FutureCaution;
+
 /// Monthly averages in the display currency, each rounded on its own.
 pub(super) struct Averages {
     /// How many months they are over.
@@ -235,7 +238,7 @@ impl Sums {
 
 impl Doubts {
     /// Each amount with the caution that says it, given its monthly average.
-    fn cautions(self) -> [(i128, fn(Money) -> FutureCaution); 5] {
+    fn cautions(self) -> [(i128, SayMonthly); 5] {
         use FutureCaution as C;
         [
             (self.loan_payments, |monthly| {

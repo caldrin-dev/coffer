@@ -36,6 +36,9 @@
 - **Goal spending counts** as spending in the monthly saving, as `GET /reports/spending` counts it: the money left net worth.
 - **A partial first month is left out:** a month counts when it starts on or after the day of the first transaction.
 - **`net_worth_provisional`** is one more caution: the net worth report isn't firm, or a counted account never had a balance.
+- **Money moved out of the lines isn't saved:** linked transfers to the left-out house are `monthly_to_house`, and to other accounts net worth doesn't count `monthly_to_uncounted`. What a link says came from the household's own accounts is never income.
+- **More cautions:** `house_owes_more_than_its_worth`, and, unless the saving was set by hand, `loan_payments_counted_as_saved`, `unlinked_transfers` (netted month by month), `spending_left_out`, `possible_duplicate_income`, `saved_outside_net_worth` and `transfer_link_rate_mismatch`.
+- **A `property` is the house** whatever its liquidity class.
 - **The migration is `0034`.** Changing the settings names the write area `plan` and takes `all` at `write`, as a planned item does.
 
 ## Review Focus

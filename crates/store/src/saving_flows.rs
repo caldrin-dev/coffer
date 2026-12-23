@@ -60,9 +60,9 @@ const OUT: &str = concat!(
      a.liquidity AS from_liquidity, a.include_in_net_worth AS from_counted, ",
     spendable!(),
     " AS spendable, d.kind AS to_kind, d.liquidity AS to_liquidity, d.counted AS to_counted, \
-     d.arrived AS arrived, MAX(0, -t.amount_minor - (",
+     d.arrived AS arrived, MAX(0, (",
     counted_in_saving!(),
-    ")) AS unspent \
+    ") - t.amount_minor) AS unspent \
      FROM transactions t JOIN accounts a ON a.id = t.account_id \
      LEFT JOIN (SELECT lk.outflow_id AS outflow, ai.kind AS kind, ai.liquidity AS liquidity, \
      ai.include_in_net_worth AS counted, \

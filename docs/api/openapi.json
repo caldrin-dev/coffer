@@ -2634,7 +2634,7 @@
           "future"
         ],
         "summary": "Where net worth is heading.",
-        "description": "Net worth 25 years ahead, as a range, and when it reaches the household's target. It isn't a prediction, a promise or advice: it says where today's net worth and today's saving lead if growth stays the same every year. Give the range with the likely value, never the likely value alone.\n\nEverything is in the display currency at today's exchange rates and in today's money: growth is real, over inflation. A line starts from `inputs.start` and, each month, grows by the exact twelfth root of the yearly growth, rounded to a minor unit, then takes in `inputs.monthly_saving`. `likely` uses `inputs.growth_bp` basis points a year, 500 (5%) unless the household set one. Each month, `pessimistic` is the lowest and `optimistic` the highest of the values at that growth and 150 basis points (1.5 points) either side. Each line has today and the same day of each of the next 25 years. `target` says the first month each line is at or above the target: `likely`, `earliest` on `optimistic` and `latest` on `pessimistic`, `null` when that isn't within 25 years.\n\nThe house is left out unless `include_house` is set: every account in the `illiquid` liquidity class and every `mortgage`, with their net in `inputs.house_left_out`. A car goes with it, while its loan stays. `history` is net worth at each month's end so far, by the same rule.\n\nThe monthly saving is the average, over the last 12 complete months, of money in `income` categories less money in `expense` categories, money spent on goals included, less outflows filed nowhere on the household's cash and card accounts. Only months wholly after the first transaction count (`inputs.saving_months`). Transfers never count, so what is paid into a loan or a mortgage as a transfer reads as saved. Deposits filed nowhere aren't income. A saving the household set replaces the average, and `inputs.saving_source` says which was used.\n\n`status` is `unavailable` with a blocker, and then there are no lines; `provisional` with any caution; `firm` otherwise. Go by each `kind`. Blockers: `no_display_currency`, and `no_net_worth_today` when an account has no amount today, none counts or the day isn't filled yet. Cautions: `net_worth_provisional` (`getNetWorth` says why, except for an account that never had a balance, whose `first_on` is `null` there); `saving_from_fewer_months`; `no_saving_history`, which takes the saving as zero; `saving_currency_not_converted`, money left out for want of a rate; and `target_in_other_currency` and `saving_in_other_currency`, a setting ignored since the display currency changed.\n\nTax, inflation beyond real growth, and good and bad years aren't modelled. A projection too large to represent is 422.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "Net worth 25 years ahead, as a range, and when it reaches the household's target. It isn't a prediction, a promise or advice: it says where today's net worth and today's saving lead if growth stays the same every year. Give the range with the likely value, never the likely value alone.\n\nEverything is in the display currency at today's exchange rates and in today's money: growth is real, over inflation. A line starts from `inputs.start` and, each month, grows by the exact twelfth root of the yearly growth, rounded to a minor unit, then takes in `inputs.monthly_saving`. `likely` uses `inputs.growth_bp` basis points a year, 500 (5%) unless the household set one. Each month, `pessimistic` is the lowest and `optimistic` the highest of the values at that growth and 150 basis points (1.5 points) either side. Each line has today and the same day of each of the next 25 years. `target` says the first month each line is at or above the target: `likely`, `earliest` on `optimistic` and `latest` on `pessimistic`, `null` when that isn't within 25 years.\n\nThe house is left out unless `include_house` is set: every account in the `illiquid` liquidity class, every `property` and every `mortgage`, with their net in `inputs.house_left_out`. A car goes with it, while its loan stays. `history` is net worth at each month's end so far, by the same rule.\n\nThe monthly saving is the average, over the last 12 complete months, of money in `income` categories less money in `expense` categories, money spent on goals included, less outflows filed nowhere on the household's cash and card accounts. Only months wholly after the first transaction count (`inputs.saving_months`). Transfers aren't income or spending, but what transfer links moved to accounts the lines don't start from is taken from the saving too: `inputs.monthly_to_house`, such as mortgage payments while the house is left out, and `inputs.monthly_to_uncounted`, to other accounts net worth doesn't count. What a link says came from another of the household's own accounts, such as a house sold or a loan drawn, is never income or a refund. Deposits filed nowhere aren't income. A saving the household set replaces the average, and `inputs.saving_source` says which was used.\n\n`status` is `unavailable` with a blocker, and then there are no lines; `provisional` with any caution; `firm` otherwise. Go by each `kind`. Blockers: `no_display_currency`, and `no_net_worth_today` when an account has no amount today, none counts or the day isn't filled yet. Cautions: `net_worth_provisional` (`getNetWorth` says why, except for an account that never had a balance, whose `first_on` is `null` there); `house_owes_more_than_its_worth`, a debt the lines don't show; and, only when the saving comes from the data, what may make it too high, with a `monthly` amount: `loan_payments_counted_as_saved`, interest included; `unlinked_transfers`, gone to nobody knows where; `spending_left_out`, charges their provider removed or revised; `possible_duplicate_income`; and `saved_outside_net_worth`. Also then `transfer_link_rate_mismatch`, a link whose legs disagree, as `getSpending` says it; `saving_from_fewer_months`; `no_saving_history`, which takes the saving as zero; `saving_currency_not_converted`, money left out for want of a rate; and `target_in_other_currency` and `saving_in_other_currency`, a setting ignored since the display currency changed.\n\nTax, inflation beyond real growth, and good and bad years aren't modelled. A projection too large to represent is 422.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getFuture",
         "responses": {
           "200": {
@@ -11212,6 +11212,165 @@
           },
           {
             "type": "object",
+            "description": "The house is left out and more is owed on it than it is worth, or its value isn't\nrecorded: this much is owed beyond what the lines show.",
+            "required": [
+              "owed",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "house_owes_more_than_its_worth"
+                ]
+              },
+              "owed": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month was paid into loans the lines count and is taken as saved. The part\nthat repaid the loan is; the interest isn't, and coffer can't tell them apart.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "loan_payments_counted_as_saved"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month left cash and cards as transfers that no link says arrived, over what\ncame in the same way in the same month. It is taken as still there.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "unlinked_transfers"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month of charges isn't in the spending, since their provider removed them\nor revised them away from their splits.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "spending_left_out"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month of the income is on transactions flagged as possible duplicates.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "possible_duplicate_income"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "This much a month of the saving stayed in accounts the lines don't start from.",
+            "required": [
+              "monthly",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "saved_outside_net_worth"
+                ]
+              },
+              "monthly": {
+                "$ref": "#/components/schemas/Money"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The legs of this transfer link in two currencies differ by more than the tolerance at\nthe rate for the day they posted, such as for a slipped decimal point. It still counts\nas moved money, so spending may be missing.",
+            "required": [
+              "link",
+              "outflow",
+              "inflow",
+              "expected_inflow",
+              "rate_on",
+              "manual_rate",
+              "kind"
+            ],
+            "properties": {
+              "expected_inflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What the outflow comes to in the inflow's currency at the rate used."
+              },
+              "inflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What arrived."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transfer_link_rate_mismatch"
+                ]
+              },
+              "link": {
+                "$ref": "#/components/schemas/TransferLinkId"
+              },
+              "manual_rate": {
+                "type": "boolean",
+                "description": "An admin entered a rate used."
+              },
+              "outflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What left, negative."
+              },
+              "rate_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date of the older rate used."
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The monthly saving is an average over fewer than 12 months.",
             "required": [
               "months",
@@ -11248,7 +11407,7 @@
           },
           {
             "type": "object",
-            "description": "No exchange rate for this currency, so what came in and was spent in it is in neither\n`monthly_income` nor `monthly_spending`, nor in a monthly saving taken from them.",
+            "description": "No exchange rate for this currency, so what came in, went out or is doubtful in it is in\nno monthly amount, nor in a monthly saving taken from them, nor in another caution.",
             "required": [
               "currency",
               "kind"
@@ -11317,6 +11476,8 @@
           "saving_source",
           "monthly_income",
           "monthly_spending",
+          "monthly_to_house",
+          "monthly_to_uncounted",
           "saving_months",
           "growth_bp",
           "spread_bp",
@@ -11342,15 +11503,23 @@
           },
           "monthly_income": {
             "$ref": "#/components/schemas/Money",
-            "description": "The average month's income in the data, even when the saving was set. Rounded on its\nown, as `monthly_spending` and `monthly_saving` are, so they can differ by one minor\nunit."
+            "description": "The average month's income in the data, even when the saving was set. Money from\nanother of the household's own accounts is never in it. Rounded on its own, as each\nmonthly amount is, so they can differ by a few minor units."
           },
           "monthly_saving": {
             "$ref": "#/components/schemas/Money",
-            "description": "Added each month; negative when more is spent than comes in."
+            "description": "Added each month; negative when more goes out than comes in. From the data, it is\n`monthly_income` less `monthly_spending`, `monthly_to_house` and\n`monthly_to_uncounted`."
           },
           "monthly_spending": {
             "$ref": "#/components/schemas/Money",
             "description": "The average month's spending in the data, positive, even when the saving was set. Money\nspent on a goal is in it, and so are outflows filed nowhere."
+          },
+          "monthly_to_house": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What an average month's transfer links moved into the house while it is left out, such\nas mortgage payments, but for what `monthly_spending` already holds. Zero when the\nhouse counts."
+          },
+          "monthly_to_uncounted": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The same into the other accounts net worth doesn't count, such as a child's."
           },
           "saving_months": {
             "type": "integer",

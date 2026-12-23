@@ -66,12 +66,14 @@ raise the growth or the saving to make a target look reachable.
 ## The house
 
 Unless `include_house` is true, the lines leave out every account in the `illiquid` liquidity
-class (a home, a vehicle, another asset that is hard to sell) and every `mortgage`.
+class (a home, a vehicle, another asset that is hard to sell), every `property` whatever its
+class, and every `mortgage`.
 `inputs.house_left_out` is what that took out, the mortgage already subtracted.
 
 coffer doesn't know which asset a loan is for. A car is left out while its loan stays, which
 makes the answer lower. A mortgage is left out even when the home isn't recorded; then
-`house_left_out` is negative, and the household owes more than the lines show.
+`house_left_out` is negative, the household owes more than the lines show, and
+`house_owes_more_than_its_worth` says how much.
 
 ## The monthly saving
 
@@ -81,22 +83,36 @@ The average, over the last 12 complete months, of what came in less what was spe
 - **Spent:** the net of `expense` categories, **money spent on goals included**, since it left
   net worth, plus outflows filed nowhere on the household's cash and card accounts.
 - Transfers count as neither, nor does money on accounts that aren't the household's.
+- **Less what was moved out of the lines.** What a transfer link says left a counted account for
+  the house, while it is left out, is `inputs.monthly_to_house`: mortgage payments, mostly. What
+  went to another account net worth doesn't count, such as a child's college account, is
+  `inputs.monthly_to_uncounted`. A payment filed as spending, or nowhere, is in
+  `monthly_spending` already and isn't taken twice.
+- **Money from another of the household's own accounts is never income or a refund**, whatever
+  it is filed as, once it is linked: selling the house or drawing a loan isn't saving. So
+  `monthly_income` and `monthly_spending` can differ from `get_spending` by it.
 - Each currency is converted at today's rate.
 
 Only months wholly after the first transaction count, up to 12 (`inputs.saving_months`): a
 month the data starts in the middle of may hold a salary and none of the bills. This month
 isn't over, so it never counts.
 
-Look at three things before relying on it:
+So `monthly_saving` = `monthly_income` - `monthly_spending` - `monthly_to_house` -
+`monthly_to_uncounted`, each rounded on its own.
+
+Look at these before relying on it. No caution says them:
 
 - **Deposits filed nowhere aren't income**, so the saving reads too low until they are filed.
   `get_spending` shows them in `uncategorized_inflows`.
-- **What is paid into a loan or a mortgage as a transfer isn't spending**, so the saving reads
-  too high by that much, interest included. With the house left out, a mortgage payment
-  recorded this way counts as saved every month although the money went to the house.
+- **A sale or a loan whose deposit is filed as income and isn't linked** counts as earned.
+- **Dividends and interest filed as income** count as saved, and the growth assumes them again.
+- **Money that leaves an investment account without a link** isn't seen, since it can't be told
+  from a trade.
 - **A year that was unusual**, with a large purchase or a bonus, isn't what every year will be.
+- **Interest a mortgage account records as spending of its own** is counted beside the payment,
+  so the saving reads too low.
 
-For the last two, the member can set `monthly_saving`. It then replaces the average,
+The member can set `monthly_saving`. It then replaces the average,
 `inputs.saving_source` says `set`, and `monthly_income` and `monthly_spending` still say what
 the data has.
 
@@ -113,11 +129,21 @@ the data has.
 | Caution | What it means |
 |---|---|
 | `net_worth_provisional` | Net worth isn't firm, so neither is the start: an old balance, an old or missing rate, or another caution of `get_net_worth` over the whole history. An account that never had a balance raises it too; there, its `first_on` is `null`. |
+| `house_owes_more_than_its_worth` (`owed`) | The house is left out, and more is owed on it than it is worth, or its value isn't recorded. The household owes this much beyond what the lines show. |
+| `loan_payments_counted_as_saved` (`monthly`) | Paid into loans the lines count, and taken as saved. The part that repaid the loan is; the interest isn't, and coffer can't tell them apart. |
+| `unlinked_transfers` (`monthly`) | Left cash and cards filed as a transfer that no link says arrived, less what came in the same way in the same month. Link the two sides, or file it as spending if it was. |
+| `spending_left_out` (`monthly`) | Charges their provider removed or revised away from their splits, so not in the spending. `get_spending` shows them in `left_out`. |
+| `possible_duplicate_income` (`monthly`) | Income that may be counted twice. |
+| `saved_outside_net_worth` (`monthly`) | Saved in accounts the lines don't start from. |
+| `transfer_link_rate_mismatch` | A transfer across currencies whose two sides disagree, as `get_spending` says it, and here also for a brokerage or a loan. |
 | `saving_from_fewer_months` (`months`) | The average is over fewer than 12 months. |
 | `no_saving_history` | No complete month yet, so the saving is taken as zero. |
 | `saving_currency_not_converted` (`currency`) | No rate for it, so what came in and went out in it isn't counted. |
 | `target_in_other_currency` (`currency`) | The target was set before the display currency changed, and is ignored. |
 | `saving_in_other_currency` (`currency`) | The same for the monthly saving; the data's is used. |
+
+From `loan_payments_counted_as_saved` to `saving_from_fewer_months` and `no_saving_history`,
+they are only said when the saving comes from the data: one the member set doesn't rest on it.
 
 ## What isn't modelled
 
@@ -137,7 +163,9 @@ left on its mortgage. Over 2026, 5,000.00 came in each month, and 4,200.00 went 
 it filed nowhere. Its target is 500,000.00.
 
 - The house is left out: `house_left_out` is 150,000.00 and `start` is 100,000.00.
-- `monthly_saving` is 5,000.00 - 4,200.00 = 800.00, over 12 months.
+- `monthly_saving` is 5,000.00 - 4,200.00 = 800.00, over 12 months. The mortgage payment is in
+  the 4,200.00, filed as spending. Filed as a transfer and linked to the mortgage, it would be in
+  `monthly_to_house` instead, and the saving would be the same.
 - The first month at 5%: 100,000.00 × 1.004074123784 = 100,407.41, plus 800.00 is 101,207.41.
 
 | In | `pessimistic` (3.5%) | `likely` (5%) | `optimistic` (6.5%) |
