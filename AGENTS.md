@@ -52,7 +52,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   ceremonies, identity, sessions, agent tokens); `http` (router, request
   extractors, problem bodies, idempotency keys, `api/` JSON v1 and, in `api/mcp/`, its tools over
   MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
-  then by what they change `write.rs` and `categories.rs`, with what creates share in
+  then by what they change `write.rs`, `categories.rs` and `plan.rs`, with what creates share in
   `create.rs`; `schema.rs`, a tool's schemas read from the OpenAPI document), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,
   Activity, More: inline links on a wide screen, a bar fixed to the bottom of a phone's),

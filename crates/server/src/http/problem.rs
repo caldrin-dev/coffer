@@ -102,6 +102,10 @@ pub struct ProblemBody {
     /// been read as a valid rate.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Whole seconds to wait before retrying, the same number as `Retry-After`. Absent
+    /// when there is no wait.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<u32>,
 }
 
 /// The errors any authenticated operation may answer, for its OpenAPI
@@ -226,6 +230,7 @@ impl Problem {
             status: self.status.as_u16(),
             code: self.code,
             detail: self.detail.clone(),
+            retry_after: self.retry_after,
         }
     }
 }

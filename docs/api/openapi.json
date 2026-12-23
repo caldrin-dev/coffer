@@ -4414,7 +4414,7 @@
           "plan"
         ],
         "summary": "Changes a planned item.",
-        "description": "Changes the fields given and checks them against the item they would leave. `null` clears `account_hint` and `notes`. `schedule` replaces the whole schedule, and its `type` must stay the item's own. `spending` is refused unless the item is left a recurring outflow. Changing `direction` to `inflow` drops its kind; changing it to `outflow` makes it a `bill` unless `spending` says otherwise. An outflow keeps its `tier` unless one is sent, a bill made a budget included; changing `direction` to `inflow` drops it, and to `outflow` gives the default for its kind unless `tier` is sent. Changing `amount`, its currency included, or `schedule` removes the item's settlements from the household's current month on, since nobody said that was paid: the answer shows what is left, the audit entry says which went, and earlier months stay. Any other change keeps them, and a settled item can't become a budget or income until they are deleted. Needs `write`; a token with account grants also needs `all` at `write`.",
+        "description": "Changes the fields given and checks them against the item they would leave. `null` clears `account_hint` and `notes`. `schedule` replaces the whole schedule, and its `type` must stay the item's own. `spending` is refused unless the item is left a recurring outflow. Changing `direction` to `inflow` drops its kind; changing it to `outflow` makes it a `bill` unless `spending` says otherwise. An outflow keeps its `tier` unless one is sent, a bill made a budget included; changing `direction` to `inflow` drops it, and to `outflow` gives the default for its kind unless `tier` is sent. Changing `schedule` removes the item's settlements from the household's current month on; changing `amount`, its currency included, removes those from next month on, so a bill paid this month stays paid. Nobody said the new terms were paid: the answer shows what is left, the audit entry says which went, and earlier months stay. Any other change keeps them, and a settled item can't become a budget or income until they are deleted. Needs `write`; a token with account grants also needs `all` at `write`.",
         "operationId": "updatePlanItem",
         "parameters": [
           {
@@ -13717,6 +13717,15 @@
               "null"
             ],
             "description": "A human-readable explanation of this occurrence. Never echoes input\nor a credential, but for the rate `unusual_rate` has to compare, once it has\nbeen read as a valid rate."
+          },
+          "retry_after": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Whole seconds to wait before retrying, the same number as `Retry-After`. Absent\nwhen there is no wait.",
+            "minimum": 0
           },
           "status": {
             "type": "integer",
