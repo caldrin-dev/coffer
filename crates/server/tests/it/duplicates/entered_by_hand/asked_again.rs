@@ -159,3 +159,30 @@ async fn one_whose_question_went_with_the_other_is_asked_about_with_the_next() {
     assert_eq!(questions(&world, &link, entered).await, 1, "withdrawn");
     assert_eq!(questions(&world, &link, next).await, 1, "withdrawn");
 }
+
+/// The bank record a question was about leaves with an unbind: the one entered is asked about
+/// with the next, which another provider of the account reports.
+#[tokio::test]
+async fn an_unbind_that_takes_the_other_side_asks_about_the_next() {
+    let world = world().await;
+    let checking = account(&world, "Checking").await;
+    let entered = enter(&world, &checking, 5, -1_250).await;
+    let wrong = link(&world, &checking).await;
+    apply(&world, &wrong, vec![record("a", 6, -1_250, "CAFE", false)]).await;
+    let other = link(&world, &checking).await;
+    let further = record("b", 1, -1_250, "BISTRO", false);
+    apply(&world, &other, vec![further]).await;
+    let near = holding(&world, &wrong, "a").await.id;
+    let far = holding(&world, &other, "b").await.id;
+    assert!(
+        asked(&world, &wrong).await == BTreeSet::from([(near, entered)]),
+        "not asked about with the nearest"
+    );
+
+    let syncs = world.server.app_state().sync;
+    let unbound = syncs.unbind(&world.alice, wrong.provider_account.id, checking.id);
+    assert_eq!(unbound.await.unwrap().transactions_deleted, 1);
+
+    assert_eq!(questions(&world, &wrong, far).await, 1, "the next one");
+    assert_eq!(questions(&world, &wrong, entered).await, 1, "the entered one");
+}
