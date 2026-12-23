@@ -234,10 +234,14 @@ pub fn compute_future(input: &FutureInput) -> Result<Future, FutureError> {
         return Ok(future);
     };
 
-    let averages = averages(input, display)?;
     let cautions = &mut future.cautions;
     if input.net_worth_provisional {
         cautions.push(FutureCaution::NetWorthProvisional);
+    }
+    if house_left_out.minor_units < 0 {
+        cautions.push(FutureCaution::HouseOwesMoreThanItsWorth {
+            owed: money(-i128::from(house_left_out.minor_units), display)?,
+        });
     }
     let set = in_display(
         settings.monthly_saving,
@@ -251,11 +255,14 @@ pub fn compute_future(input: &FutureInput) -> Result<Future, FutureError> {
         |currency| FutureCaution::TargetInOtherCurrency { currency },
         cautions,
     );
+    let averages = averages(input, display, set.is_none())?;
     let (monthly_saving, saving_source) = if let Some(set) = set {
         (set, SavingSource::Set)
     } else {
-        // Only a saving taken from the data rests on how much of it there is.
+        // Only a saving taken from the data rests on how much of it there is, and on what it
+        // can't tell from a saving.
         cautions.extend(averages.too_few_months());
+        cautions.extend_from_slice(&averages.doubts);
         (money(averages.saving, display)?, SavingSource::Data)
     };
     // The answer says the average income and spending either way.
@@ -276,6 +283,8 @@ pub fn compute_future(input: &FutureInput) -> Result<Future, FutureError> {
         saving_source,
         monthly_income: money(averages.income, display)?,
         monthly_spending: money(averages.spending, display)?,
+        monthly_to_house: money(averages.to_house, display)?,
+        monthly_to_uncounted: money(averages.to_uncounted, display)?,
         saving_months: averages.months,
         growth_bp,
         spread_bp: GROWTH_SPREAD_BP,

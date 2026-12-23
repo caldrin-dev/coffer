@@ -22,7 +22,7 @@ use crate::spending_sql::{
 };
 use crate::transfer_links::{
     after_moved, both_counted_when_posted, counted_when_posted, link_amount, link_legs,
-    link_stands, moved_minor,
+    link_stands, moved_for_saving, moved_minor,
 };
 use crate::transfer_rates;
 use crate::{PlannedItemRecord, SettlementRecord, Store, StoreError};
@@ -55,22 +55,22 @@ pub struct PlanReportData {
 /// any of the household's accounts, counted or not, since it says what happened rather than
 /// what a balance shows.
 macro_rules! category_months {
-    ($which:literal) => {
+    ($which:literal, $counted:ident) => {
         concat!(
             "SELECT substr(t.posted_on, 1, 7) AS month, s.category_id AS category, \
              c.kind AS kind, t.currency AS currency, \
              COALESCE(SUM(",
-            after_moved!("s.minor_units", both_counted_when_posted),
+            after_moved!("s.minor_units", $counted),
             ") FILTER (WHERE NOT ",
             left_out_of_category!(),
             "), 0) AS net_minor, \
              COALESCE(ABS(SUM(",
-            after_moved!("s.minor_units", both_counted_when_posted),
+            after_moved!("s.minor_units", $counted),
             ") FILTER (WHERE ",
             left_out_of_category!(),
             ")), 0) AS left_out_minor, \
              COALESCE(ABS(SUM(",
-            after_moved!("s.minor_units", both_counted_when_posted),
+            after_moved!("s.minor_units", $counted),
             ") FILTER (WHERE t.flag_possible_duplicate = 1 AND ",
             adds_to_category!(),
             " AND ",
@@ -90,11 +90,12 @@ macro_rules! category_months {
 }
 
 /// What a report takes as actual. A goal's are on its own line.
-const REPORT_ACTUALS: &str = category_months!("s.goal_id IS NULL");
+const REPORT_ACTUALS: &str = category_months!("s.goal_id IS NULL", both_counted_when_posted);
 
-/// [`REPORT_ACTUALS`] with what is linked to a goal in its category, as the spending report
-/// has it.
-const ACTUALS_WITH_GOALS: &str = category_months!("TRUE");
+/// What a monthly saving takes as income and spending: [`REPORT_ACTUALS`] with what is linked
+/// to a goal in its category, as the spending report has it, and without what came from
+/// another of the household's own accounts ([`moved_for_saving`]).
+const SAVING_ACTUALS: &str = category_months!("TRUE", moved_for_saving);
 
 /// What [`REPORT_ACTUALS`] leaves out for being on an account that isn't the household's, by
 /// month: [`not_the_households`].
@@ -218,26 +219,26 @@ fn month_moved_from_row(row: &SqliteRow) -> Result<MonthMoved, StoreError> {
     })
 }
 
-/// Where what is linked to a goal counts.
+/// What the actuals are read for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GoalMoney {
-    /// On the goal's own line, so in no category.
-    Apart,
-    /// In its category, like any other.
-    InItsCategory,
+pub(crate) enum ActualsFor {
+    /// Plan versus actual, which has a goal's money on the goal's own line.
+    Report,
+    /// A monthly saving.
+    Saving,
 }
 
 /// What each category came to in `[from, to_exclusive)`: see [`REPORT_ACTUALS`] and
-/// [`ACTUALS_WITH_GOALS`].
+/// [`SAVING_ACTUALS`].
 pub(crate) async fn month_actuals(
     conn: &mut SqliteConnection,
     from: Date,
     to_exclusive: Date,
-    goals: GoalMoney,
+    reader: ActualsFor,
 ) -> Result<Vec<MonthActual>, StoreError> {
-    let sql = match goals {
-        GoalMoney::Apart => REPORT_ACTUALS,
-        GoalMoney::InItsCategory => ACTUALS_WITH_GOALS,
+    let sql = match reader {
+        ActualsFor::Report => REPORT_ACTUALS,
+        ActualsFor::Saving => SAVING_ACTUALS,
     };
     sqlx::query(sql)
         .bind(from.to_string())
@@ -287,7 +288,7 @@ impl Store {
         let month = CalendarMonth::of(from_date).map_err(StoreError::backend)?;
         let items = read_planned_items(&mut tx, true, month).await?;
         let settlements = settlements::all(&mut tx).await?;
-        let actuals = month_actuals(&mut tx, from_date, to_date, GoalMoney::Apart).await?;
+        let actuals = month_actuals(&mut tx, from_date, to_date, ActualsFor::Report).await?;
         let goal_spent = sqlx::query(REPORT_GOAL_SPENT)
             .bind(&from)
             .bind(&to_exclusive)

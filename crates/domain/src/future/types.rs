@@ -3,8 +3,9 @@
 use jiff::civil::Date;
 use serde::Serialize;
 
-use super::{MAX_FUTURE_AMOUNT_MINOR, MAX_GROWTH_BP, MIN_GROWTH_BP};
+use super::{MAX_FUTURE_AMOUNT_MINOR, MAX_GROWTH_BP, MIN_GROWTH_BP, SavingFlows};
 use crate::fx::RateBook;
+use crate::ids::TransferLinkId;
 use crate::money::{Currency, Money};
 use crate::plan::CalendarMonth;
 
@@ -89,9 +90,11 @@ pub struct FutureInput {
     pub net_worth_provisional: bool,
     /// Rows outside [`super::saving_window`], or in a month that isn't complete, are ignored.
     pub saving_months: Vec<SavingMonth>,
+    /// The transfers of the same months; the same rows are ignored.
+    pub flows: SavingFlows,
     /// The day of the first transaction on the household's accounts.
     pub first_transaction: Option<Date>,
-    /// The rates at `today` of the currencies of `saving_months` and of `display`.
+    /// The rates at `today` of the currencies of `saving_months`, `flows` and `display`.
     pub rates: RateBook,
 }
 
@@ -107,7 +110,8 @@ pub struct HistoryPoint {
 }
 
 /// What came in and what was spent in one month and currency, transfers left out. It counts
-/// what the spending report counts, a goal's money too, and the outflows filed nowhere.
+/// what the spending report counts, a goal's money too, and the outflows filed nowhere, but
+/// nothing that came from another of the household's own accounts, whatever it is filed as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SavingMonth {
     pub month: CalendarMonth,
@@ -117,6 +121,11 @@ pub struct SavingMonth {
     /// The net of `expense` categories and the uncategorized outflows: positive for money
     /// out.
     pub spending_minor: i64,
+    /// The magnitude of the charges `spending_minor` leaves out because their provider
+    /// removed them or revised them away from their splits.
+    pub spending_left_out_minor: i64,
+    /// The magnitude of what `income_minor` holds from possible duplicates.
+    pub duplicate_income_minor: i64,
 }
 
 /// The answer. Every amount is in the display currency and in today's money.
@@ -185,16 +194,24 @@ pub struct FutureInputs {
     /// when it counts.
     pub house_left_out: Money,
     pub include_house: bool,
-    /// Added each month; negative when more is spent than comes in.
+    /// Added each month; negative when more goes out than comes in. From the data, it is
+    /// `monthly_income` less `monthly_spending`, `monthly_to_house` and
+    /// `monthly_to_uncounted`.
     pub monthly_saving: Money,
     pub saving_source: SavingSource,
-    /// The average month's income in the data, even when the saving was set. Rounded on its
-    /// own, as `monthly_spending` and `monthly_saving` are, so they can differ by one minor
-    /// unit.
+    /// The average month's income in the data, even when the saving was set. Money from
+    /// another of the household's own accounts is never in it. Rounded on its own, as each
+    /// monthly amount is, so they can differ by a few minor units.
     pub monthly_income: Money,
     /// The average month's spending in the data, positive, even when the saving was set. Money
     /// spent on a goal is in it, and so are outflows filed nowhere.
     pub monthly_spending: Money,
+    /// What an average month's transfer links moved into the house while it is left out, such
+    /// as mortgage payments, but for what `monthly_spending` already holds. Zero when the
+    /// house counts.
+    pub monthly_to_house: Money,
+    /// The same into the other accounts net worth doesn't count, such as a child's.
+    pub monthly_to_uncounted: Money,
     /// How many complete months the averages are over: 0 to 12.
     pub saving_months: u8,
     /// The yearly growth over inflation of the likely line, in basis points.
@@ -255,12 +272,44 @@ pub enum FutureCaution {
     /// The net worth the lines start from isn't firm: a balance or a rate is old or missing,
     /// or something else the net worth report warns about.
     NetWorthProvisional,
+    /// The house is left out and more is owed on it than it is worth, or its value isn't
+    /// recorded: this much is owed beyond what the lines show.
+    HouseOwesMoreThanItsWorth { owed: Money },
+    /// This much a month was paid into loans the lines count and is taken as saved. The part
+    /// that repaid the loan is; the interest isn't, and coffer can't tell them apart.
+    LoanPaymentsCountedAsSaved { monthly: Money },
+    /// This much a month left cash and cards as transfers that no link says arrived, over what
+    /// came in the same way in the same month. It is taken as still there.
+    UnlinkedTransfers { monthly: Money },
+    /// This much a month of charges isn't in the spending, since their provider removed them
+    /// or revised them away from their splits.
+    SpendingLeftOut { monthly: Money },
+    /// This much a month of the income is on transactions flagged as possible duplicates.
+    PossibleDuplicateIncome { monthly: Money },
+    /// This much a month of the saving stayed in accounts the lines don't start from.
+    SavedOutsideNetWorth { monthly: Money },
+    /// The legs of this transfer link in two currencies differ by more than the tolerance at
+    /// the rate for the day they posted, such as for a slipped decimal point. It still counts
+    /// as moved money, so spending may be missing.
+    TransferLinkRateMismatch {
+        link: TransferLinkId,
+        /// What left, negative.
+        outflow: Money,
+        /// What arrived.
+        inflow: Money,
+        /// What the outflow comes to in the inflow's currency at the rate used.
+        expected_inflow: Money,
+        /// The date of the older rate used.
+        rate_on: Date,
+        /// An admin entered a rate used.
+        manual_rate: bool,
+    },
     /// The monthly saving is an average over fewer than 12 months.
     SavingFromFewerMonths { months: u8 },
     /// No complete month of transactions yet, so the monthly saving is taken as zero.
     NoSavingHistory,
-    /// No exchange rate for this currency, so what came in and was spent in it is in neither
-    /// `monthly_income` nor `monthly_spending`, nor in a monthly saving taken from them.
+    /// No exchange rate for this currency, so what came in, went out or is doubtful in it is in
+    /// no monthly amount, nor in a monthly saving taken from them, nor in another caution.
     SavingCurrencyNotConverted { currency: Currency },
     /// The monthly saving set is in this currency, not the display currency, so the data's is
     /// used instead.

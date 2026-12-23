@@ -94,6 +94,20 @@ macro_rules! counted_when_posted {
 }
 pub(crate) use counted_when_posted;
 
+/// As [`both_counted_when_posted`], for what a household saved: what reaches `t` from another of
+/// its own accounts was its money before, so a house sold or a loan drawn is no income, and a
+/// mortgage's own leg is no refund of the payment, whatever they are filed as.
+macro_rules! moved_for_saving {
+    () => {
+        concat!(
+            "((",
+            both_counted_when_posted!(),
+            ") OR (li.id = t.id AND ao.belongs_to = 'household'))"
+        )
+    };
+}
+pub(crate) use moved_for_saving;
+
 /// Whether the link `l` is one movement, by `$counted`.
 macro_rules! one_movement {
     ($counted:ident) => {

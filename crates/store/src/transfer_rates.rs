@@ -48,6 +48,21 @@ const FOR_FORECAST: &str = cross_currency_links!(both_counted, "<=");
 /// For a report: both accounts counted when their legs posted, and a leg in `[?1, ?2)`.
 const FOR_REPORT: &str = cross_currency_links!(both_counted_when_posted, "<");
 
+/// Both accounts were counted cash when their legs posted, or net worth counts both: a saving
+/// takes what moved between either pair as still there.
+macro_rules! kept_when_moved {
+    () => {
+        concat!(
+            "((",
+            both_counted_when_posted!(),
+            ") OR (ao.include_in_net_worth = 1 AND ai.include_in_net_worth = 1))"
+        )
+    };
+}
+
+/// For a monthly saving: [`FOR_REPORT`]'s links, and those to a brokerage or a loan.
+const FOR_SAVING: &str = cross_currency_links!(kept_when_moved, "<");
+
 fn link_from_row(row: &SqliteRow) -> Result<CrossCurrencyLink, StoreError> {
     let money = |amount: &str, currency: &str| -> Result<Money, StoreError> {
         Ok(Money {
@@ -111,6 +126,16 @@ pub(crate) async fn for_report(
     to_exclusive: Date,
 ) -> Result<(Vec<CrossCurrencyLink>, RateBook), StoreError> {
     gather(conn, FOR_REPORT, from, to_exclusive).await
+}
+
+/// The links across currencies that a monthly saving over `[from, to_exclusive)` takes as money
+/// kept, with their rates: every one [`for_report`] has, and more.
+pub(crate) async fn for_saving(
+    conn: &mut SqliteConnection,
+    from: Date,
+    to_exclusive: Date,
+) -> Result<(Vec<CrossCurrencyLink>, RateBook), StoreError> {
+    gather(conn, FOR_SAVING, from, to_exclusive).await
 }
 
 impl Store {

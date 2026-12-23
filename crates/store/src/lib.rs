@@ -26,6 +26,7 @@ mod planned_items;
 mod provider_accounts;
 mod rule_filed_transfers;
 mod rules;
+mod saving_flows;
 mod sessions;
 mod settlements;
 mod sources;

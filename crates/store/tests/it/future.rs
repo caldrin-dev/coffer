@@ -165,6 +165,8 @@ fn usd_month(month: &str, income_minor: i64, spending_minor: i64) -> SavingMonth
         currency: cur("USD"),
         income_minor,
         spending_minor,
+        spending_left_out_minor: 0,
+        duplicate_income_minor: 0,
     }
 }
 
@@ -330,6 +332,69 @@ async fn linked_money_only_moved() {
     tx.commit().await.unwrap();
 
     assert_eq!(months(&world).await, [], "a movement isn't spending");
+}
+
+/// The charges a provider took back or revised aren't in the spending, and income that may be
+/// there twice is, so both are read beside them.
+#[tokio::test]
+async fn what_the_flags_make_doubtful_is_read() {
+    let world = world().await;
+    let salary = Filed::Under(category(&world, CategoryKind::Income).await);
+    let on = date(2026, 5, 5);
+    posted(&world, on, -500, Filed::Under(world.category)).await;
+    posted(&world, on, 800, salary).await;
+    let pool = world.pool().await;
+    for flags in [
+        "UPDATE transactions SET flag_source_removed = 1 WHERE amount_minor = -500",
+        "UPDATE transactions SET flag_possible_duplicate = 1 WHERE amount_minor = 800",
+    ] {
+        sqlx::query(flags).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+
+    let doubtful = SavingMonth {
+        spending_left_out_minor: 500,
+        duplicate_income_minor: 800,
+        ..usd_month("2026-05", 800, 0)
+    };
+    assert_eq!(months(&world).await, [doubtful]);
+}
+
+/// Each account's part adds up to the income less the spending the saving is made of, and only
+/// a transfer from cash with no link is unexplained.
+#[tokio::test]
+async fn the_flows_agree_with_the_income_and_spending() {
+    let world = world().await;
+    let on = date(2026, 5, 5);
+    let salary = Filed::Under(category(&world, CategoryKind::Income).await);
+    let sweep = Filed::Under(category(&world, CategoryKind::Transfer).await);
+    let invested = LiquidityClass::Invested;
+    let broker = account(&world, "USD", invested, BelongsTo::Household).await;
+    posted(&world, on, 5_000, salary).await;
+    posted(&world, on, -700, Filed::Under(world.category)).await;
+    posted(&world, on, -30, Filed::Nowhere).await;
+    posted(&world, on, -400, sweep).await;
+    posted(&world, on, 150, sweep).await;
+    transaction(&world, (world.account, "USD"), on, -9, sweep, true).await;
+    transaction(&world, (broker, "USD"), on, 60, salary, false).await;
+    transaction(&world, (broker, "USD"), on, -90, sweep, false).await;
+
+    let data = world.store.future_data(TODAY).await.unwrap();
+    assert_eq!(data.saving_months, [usd_month("2026-05", 5_060, 730)]);
+    let mut nets: Vec<i64> = data
+        .flows
+        .accounts
+        .iter()
+        .map(|row| row.net_minor)
+        .collect();
+    nets.sort_unstable();
+    assert_eq!(nets, [60, 4_270], "5,060 - 730 in all");
+    let out: Vec<_> = (data.flows.out.iter())
+        .map(|row| (row.to, row.minor, row.unexplained_minor))
+        .collect();
+    assert_eq!(out, [(None, 400, 400)], "a brokerage's trades aren't read");
+    let back: Vec<i64> = data.flows.unlinked_in.iter().map(|row| row.minor).collect();
+    assert_eq!(back, [150]);
 }
 
 /// As the spending report has it, not plan versus actual, where a goal's money is on the

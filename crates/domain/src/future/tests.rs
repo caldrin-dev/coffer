@@ -3,11 +3,14 @@
 
 use jiff::civil::{Date, date};
 
-use super::{Future, FutureInput, FutureSettings, HistoryPoint, SavingMonth, compute_future};
+use super::{
+    Future, FutureInput, FutureSettings, HistoryPoint, SavingFlows, SavingMonth, compute_future,
+};
 use crate::fx::RateBook;
 use crate::money::{Currency, Money};
 use crate::plan::CalendarMonth;
 
+mod flows;
 mod projection;
 mod properties;
 mod saving;
@@ -39,6 +42,8 @@ fn month(on: Date, code: &str, income_minor: i64, spending_minor: i64) -> Saving
         currency: currency(code),
         income_minor,
         spending_minor,
+        spending_left_out_minor: 0,
+        duplicate_income_minor: 0,
     }
 }
 
@@ -58,6 +63,7 @@ fn input(start: i64) -> FutureInput {
         history: vec![point(TODAY, start, 0)],
         net_worth_provisional: false,
         saving_months: full_year(0, 0),
+        flows: SavingFlows::default(),
         first_transaction: Some(date(2025, 6, 10)),
         rates: RateBook::default(),
     }

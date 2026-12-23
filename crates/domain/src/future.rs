@@ -14,14 +14,19 @@
 //! - The monthly saving is what the last 12 complete months say, or what the household set.
 //!   Only months wholly after the first transaction count: a month the data starts in the
 //!   middle of may hold a salary and none of the bills.
+//! - What is moved to an account the lines don't start from, such as the house's mortgage, left
+//!   the net worth they grow, so it isn't saved. What can't be told from a saving, such as the
+//!   interest in a loan payment, is a caution ([`SavingFlows`]).
 //!
 //! It isn't a prediction. Tax, inflation beyond real growth, and good and bad years aren't
 //! modelled.
 
+mod flows;
 mod projection;
 mod saving;
 mod types;
 
+pub use flows::{AccountNet, AccountSort, SavingFlows, TransferOut, UnlinkedIn};
 pub use projection::{compute_future, grow};
 pub use saving::saving_window;
 pub use types::{
@@ -47,11 +52,12 @@ pub const MAX_GROWTH_BP: i32 = 1_500;
 pub const MAX_FUTURE_AMOUNT_MINOR: i64 = 1_000_000_000_000_000;
 
 /// Whether an account is part of "the house", left out unless the household counts it: what is
-/// hard to sell, and every mortgage. No link says which asset a loan is secured by, so a
-/// car is left out while its loan stays, which errs low.
+/// hard to sell, every property whatever its class, and every mortgage. No link says which
+/// asset a loan is secured by, so a car is left out while its loan stays, which errs low.
 #[must_use]
 pub fn is_house(liquidity: LiquidityClass, kind: AccountKind) -> bool {
-    liquidity == LiquidityClass::Illiquid || kind == AccountKind::Mortgage
+    liquidity == LiquidityClass::Illiquid
+        || matches!(kind, AccountKind::Property | AccountKind::Mortgage)
 }
 
 /// `numerator ÷ denominator` to the nearest whole number, halves away from zero. The

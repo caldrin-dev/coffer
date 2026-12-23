@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 
 use super::net_worth::{World, world, world_on};
 
+mod careful;
+
 const FUTURE: &str = "/api/v1/future";
 const SETTINGS: &str = "/api/v1/future/settings";
 const TODAY: &str = "2027-01-15";
@@ -77,18 +79,26 @@ impl World {
         made["id"].as_str().unwrap().to_owned()
     }
 
-    /// A transaction on `holder`, filed in `category` if there is one.
-    async fn moved(&self, holder: AccountId, on: &str, minor_units: i64, category: Option<&str>) {
+    /// A transaction on `holder`, filed in `category` if there is one, by its id.
+    async fn moved(
+        &self,
+        holder: AccountId,
+        on: &str,
+        minor_units: i64,
+        category: Option<&str>,
+    ) -> String {
         let body = json!({"account": holder, "posted_on": on, "minor_units": minor_units,
                           "description": "moved"});
         let made = self
             .admin_send(Method::POST, "/api/v1/transactions", &body)
             .await;
+        let id = made["id"].as_str().unwrap();
         if let Some(category) = category {
             let splits = json!({"splits": [{"category": category, "minor_units": minor_units}]});
-            let uri = format!("/api/v1/transactions/{}", made["id"].as_str().unwrap());
+            let uri = format!("/api/v1/transactions/{id}");
             self.admin_send(Method::PATCH, &uri, &splits).await;
         }
+        id.to_owned()
     }
 }
 
@@ -151,6 +161,8 @@ async fn future_answers_from_net_worth_and_saving() {
             "saving_source": "data",
             "monthly_income": usd(500_000),
             "monthly_spending": usd(420_000),
+            "monthly_to_house": usd(0),
+            "monthly_to_uncounted": usd(0),
             "saving_months": 12,
             "growth_bp": 500,
             "spread_bp": 150,
