@@ -111,7 +111,9 @@ pub(super) fn connection_card(
             @if let Some(held) = &connection.held_cursor {
                 (held_notice(connection, held, may_release, csrf))
             }
-            @if may_remove && connection.status == ConnectionState::ReauthRequired {
+            // A new login keeps the token there is, so it can't help where that doesn't open.
+            @if may_remove && connection.status == ConnectionState::ReauthRequired
+                && !shared.forgettable.contains(&id) {
                 (reconnect_section(id, plaid, plaid_offered, csrf))
             }
             @if live && plaid && !plaid_offered && !shared.forgettable.contains(&id) {

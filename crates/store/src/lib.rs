@@ -33,6 +33,7 @@ mod rebinding;
 mod rule_filed_transfers;
 mod rules;
 mod saving_ledger;
+mod server_key;
 mod sessions;
 mod settlements;
 mod sources;
@@ -88,6 +89,7 @@ pub use provider_accounts::{
     MissingDays, ProviderAccountRecord, ProviderAccountUpsert, RawBalance,
 };
 pub use rules::{RuleFields, RuleRecord};
+pub use server_key::EndedAccess;
 pub use sessions::{NewSession, SessionRecord};
 pub use settlements::SettlementRecord;
 pub use sources::{CandidateRow, ImportedFields, NewSource, SourceRecord, SourceUpdate};

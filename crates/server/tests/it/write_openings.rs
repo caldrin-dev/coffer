@@ -71,6 +71,9 @@ fn every_write_for_nobody_is_known() {
             // When a session was last used: only one still stored is touched. The other is
             // `create`, for tests.
             ("auth/sessions.rs", 2),
+            // Which server key the database goes with, and the operator's replacement of a
+            // lost one, both from the host.
+            ("cli/server_key.rs", 2),
             ("fx/job.rs", 2),
             // Frees a key its own failed request reserved.
             ("http/idempotency.rs", 1),

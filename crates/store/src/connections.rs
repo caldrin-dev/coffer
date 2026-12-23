@@ -202,7 +202,30 @@ async fn fetch_connection<'e>(
     connection_from_row(&row)
 }
 
+async fn fetch_connections<'e>(
+    executor: impl SqliteExecutor<'e>,
+) -> Result<Vec<ConnectionRecord>, StoreError> {
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM connections ORDER BY id"
+    ))
+    .fetch_all(executor)
+    .await
+    .map_err(StoreError::from_sqlx)?;
+    rows.iter().map(connection_from_row).collect()
+}
+
 impl StoreTx {
+    /// Every connection as seen by this transaction; see [`Store::list_connections`].
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn list_connections(&mut self) -> Result<Vec<ConnectionRecord>, StoreError> {
+        fetch_connections(&mut *self.tx).await
+    }
+
     /// Fetch a connection inside the transaction.
     ///
     /// # Errors
@@ -365,15 +388,7 @@ impl Store {
     ///
     /// Backend failures, or a row that no longer parses.
     pub async fn list_connections(&self) -> Result<Vec<ConnectionRecord>, StoreError> {
-        let rows = sqlx::query(concat!(
-            "SELECT ",
-            columns!(),
-            " FROM connections ORDER BY id"
-        ))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        rows.iter().map(connection_from_row).collect()
+        fetch_connections(&self.pool).await
     }
 }
 
