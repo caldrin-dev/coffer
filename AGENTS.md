@@ -105,7 +105,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   this month taken from another bucket, a goal or the emergency fund, checked against the month's
   buckets under the write lock, and taken back), the
   household forecast `settings`, `emergency_funds` (one currency's target set or removed by an
-  admin, audited, and read only with the forecast's access), the `forecast` and its what-if,
+  admin, audited, and read only with the forecast's access), the `forecast` and its what-if
+  (`forecast/items.rs` turns stored items, with what goals spent, into its input),
   the `spending` report (the forecast's access),
   `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
   input and access, `buckets` (a month's, from that input and access and, for budgets that repeat

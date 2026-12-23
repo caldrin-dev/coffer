@@ -5,40 +5,39 @@
 //! partial answer, and nothing about a hidden account or item can reach a token that
 //! can't see it. They write nothing.
 
-use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::iter;
 
 use coffer_domain::forecast::{
-    AccountInput, BILL_EARLY_PAYMENT_DAYS, BalanceInput, CategorySpent, FeedAlert, FeedProblem,
-    FeedProblemReason, FeedStatus, Forecast, ForecastError, ForecastInput, ItemInput, LineSource,
-    LooseEnds, MonthsInput, MonthsRecord, NewerSpending, RefundsUndo, SpentTransaction,
-    UnboundAccount, bills_looked_at_from, compute_forecast, covers_read_from, months_read,
-    record_months,
+    AccountInput, BalanceInput, CategorySpent, FeedAlert, FeedProblem, FeedProblemReason,
+    FeedStatus, Forecast, ForecastError, ForecastInput, ItemInput, LineSource, LooseEnds,
+    MonthsInput, MonthsRecord, NewerSpending, RefundsUndo, SpentTransaction, UnboundAccount,
+    compute_forecast, covers_read_from, months_read, record_months,
 };
 use coffer_domain::identity::Actor;
-use coffer_domain::ids::{AccountId, CategoryId, ConnectionId, PlannedItemId};
+use coffer_domain::ids::{AccountId, CategoryId, ConnectionId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::{
-    CalendarMonth, EmergencyFund, EmergencyFunds, ForecastSettings, GoalSpending,
-    MAX_HYPOTHETICAL_ITEMS, MonthSpan, PlanDirection, PlanItemType, PlanSchedule, PlanSpending,
-    PlanTier, PlanValues, PlannedItemName, SettlementKind, resolved_tier, settlement_applies,
+    CalendarMonth, EmergencyFund, EmergencyFunds, ForecastSettings, MAX_HYPOTHETICAL_ITEMS,
+    MonthSpan, PlanDirection, PlanSchedule, PlanSpending, PlanTier, PlannedItemName, resolved_tier,
     strict_date, validate_amount, validate_as_of,
 };
 use coffer_domain::policy::{AccountLevel, Action, authorize};
 use coffer_store::{
     BucketsData, CategoryGroupRecord, ConnectionHealth, ConnectionStatus, ForecastData,
-    LooseEndsRow, MonthsToRead, PlannedItemRecord, ProviderAccountRecord, SpentTransactionRow,
-    StoreError,
+    LooseEndsRow, MonthsToRead, ProviderAccountRecord, SpentTransactionRow, StoreError,
 };
-use jiff::Span;
 use jiff::civil::Date;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
 use super::plan_items::{self, check_hint, check_item_category, resolved_spending};
-use super::settlements::{Settled, settled_months};
+use super::settlements::settled_months;
 use super::{Ledger, LedgerError, settings};
+
+mod items;
+
+use items::{by_goal, stored_items};
+pub(super) use items::{items_at, items_over};
 
 const TOO_MANY_ITEMS: &str = "a what-if takes at most 50 hypothetical items";
 const TOO_LARGE: &str = "the forecast's totals are too large to represent";
@@ -601,200 +600,4 @@ fn feed_problems(record: &ProviderAccountRecord, expected: Option<Currency>) -> 
         Ok(_) => {}
     }
     found
-}
-
-/// What was spent on each goal, in every currency it was spent in.
-fn by_goal(spent: Vec<(PlannedItemId, Money)>) -> BTreeMap<PlannedItemId, Vec<Money>> {
-    let mut found: BTreeMap<PlannedItemId, Vec<Money>> = BTreeMap::new();
-    for (goal, amount) in spent {
-        found.entry(goal).or_default().push(amount);
-    }
-    found
-}
-
-/// The inputs of a stored item: one, but for a recurring item whose history reaches the
-/// look-back, which is one per version in force from last month on, each counting only the
-/// months it is in force for. A bill is matched to the amounts it held during a month as
-/// well as its own, so lowering one already paid doesn't make it unpaid. A goal holds the values in
-/// force in `as_of`'s month and counts what was spent in their currency. A one-off holds those of
-/// its own month, which are what a settlement of it was made on, or of `as_of`'s when that is
-/// later: one still unpaid is owed at what the plan says since, not at what it once said.
-pub(super) fn stored_items(
-    item: &PlannedItemRecord,
-    as_of: Date,
-    goal_spent: &BTreeMap<PlannedItemId, Vec<Money>>,
-    both_sides: &BTreeSet<(PlannedItemId, Currency)>,
-    settled: &BTreeMap<CalendarMonth, SettlementKind>,
-) -> Vec<ItemInput> {
-    let (Ok(this_month), Ok(first)) = (
-        CalendarMonth::of(as_of),
-        CalendarMonth::of(bills_looked_at_from(as_of)),
-    ) else {
-        return Vec::new();
-    };
-    if item.schedule.item_type() == PlanItemType::Recurring {
-        let looked_at = MonthSpan {
-            from: Some(first),
-            until: None,
-        };
-        let months = [first, first.next(), first.next().next()];
-        return recurring_inputs(item, looked_at, &months, settled);
-    }
-    let month = match item.schedule {
-        PlanSchedule::OneOff { on } => {
-            CalendarMonth::of(on).map_or(this_month, |its_month| its_month.max(this_month))
-        }
-        _ => this_month,
-    };
-    let input = dated_once_input(item, month, settled);
-    let currency = input.amount.currency;
-    let linked = goal_spent.get(&item.id).into_iter().flatten().copied();
-    let spending = GoalSpending::sorted(currency, linked);
-    vec![ItemInput {
-        goal_spent_minor: spending.counted_minor,
-        goal_other_currencies: spending.other_currencies,
-        goal_linked_both_sides: both_sides.contains(&(item.id, currency)),
-        ..input
-    }]
-}
-
-/// `items` as a forecast from `as_of` reads them, without what goals spent.
-pub(super) fn items_at<T: Borrow<PlannedItemRecord>>(
-    items: &[T],
-    as_of: Date,
-    settled: &Settled,
-) -> Vec<ItemInput> {
-    let not_settled = BTreeMap::new();
-    items
-        .iter()
-        .map(Borrow::borrow)
-        .flat_map(|item| {
-            let settled = settled.get(&item.id).unwrap_or(&not_settled);
-            stored_items(item, as_of, &BTreeMap::new(), &BTreeSet::new(), settled)
-        })
-        .collect()
-}
-
-/// The recurring items and one-offs of `items` as the record of closed months reads them: every
-/// version in force in a month of `days`, or of the week after, whose bills a payment made early
-/// may be for. A one-off holds the values in force in its own month.
-pub(super) fn items_over<T: Borrow<PlannedItemRecord>>(
-    items: &[T],
-    (from, through): (Date, Date),
-    settled: &Settled,
-) -> Vec<ItemInput> {
-    let paid_until = through
-        .checked_add(Span::new().days(BILL_EARLY_PAYMENT_DAYS))
-        .unwrap_or(Date::MAX);
-    let (Ok(first), Ok(last)) = (CalendarMonth::of(from), CalendarMonth::of(paid_until)) else {
-        return Vec::new();
-    };
-    let looked_at = MonthSpan {
-        from: Some(first),
-        until: Some(last.next()),
-    };
-    let months: Vec<CalendarMonth> = iter::successors(Some(first), |month| Some(month.next()))
-        .take_while(|month| *month <= last)
-        .collect();
-    let not_settled = BTreeMap::new();
-    items
-        .iter()
-        .map(Borrow::borrow)
-        .flat_map(|item| {
-            let settled = settled.get(&item.id).unwrap_or(&not_settled);
-            match item.schedule {
-                PlanSchedule::Recurring { .. } => {
-                    recurring_inputs(item, looked_at, &months, settled)
-                }
-                PlanSchedule::OneOff { on } => CalendarMonth::of(on)
-                    .map(|month| dated_once_input(item, month, settled))
-                    .into_iter()
-                    .collect(),
-                PlanSchedule::Goal { .. } => Vec::new(),
-            }
-        })
-        .collect()
-}
-
-/// One input per version of `item`, a recurring one, in force in `looked_at`, matched to the
-/// amounts it held during each of `months` as well as its own.
-fn recurring_inputs(
-    item: &PlannedItemRecord,
-    looked_at: MonthSpan,
-    months: &[CalendarMonth],
-    settled: &BTreeMap<CalendarMonth, SettlementKind>,
-) -> Vec<ItemInput> {
-    item.versions
-        .timeline()
-        .into_iter()
-        .filter(|one| one.span.overlaps(looked_at))
-        .map(|one| {
-            let mut stored = input_of(item, &one.version.values, one.span, settled);
-            for &month in months {
-                match_amounts_held(item, &mut stored, month);
-            }
-            stored
-        })
-        .collect()
-}
-
-/// `item`, a one-off or a goal, at the values in force in `month`. A one-off is matched like a
-/// bill: to the amounts it held during its own month too.
-fn dated_once_input(
-    item: &PlannedItemRecord,
-    month: CalendarMonth,
-    settled: &BTreeMap<CalendarMonth, SettlementKind>,
-) -> ItemInput {
-    let values = item.versions.in_force(month);
-    let mut stored = input_of(item, values, MonthSpan::ALWAYS, settled);
-    if let PlanSchedule::OneOff { on } = item.schedule
-        && let Ok(its_month) = CalendarMonth::of(on)
-    {
-        match_amounts_held(item, &mut stored, its_month);
-    }
-    stored
-}
-
-/// `item` at `values`, with nothing spent on a goal.
-fn input_of(
-    item: &PlannedItemRecord,
-    values: &PlanValues,
-    in_force: MonthSpan,
-    settled: &BTreeMap<CalendarMonth, SettlementKind>,
-) -> ItemInput {
-    ItemInput {
-        source: LineSource::PlannedItem { id: item.id },
-        name: item.name.as_str().to_owned(),
-        category: Some(values.category),
-        amount: values.amount,
-        direction: values.direction,
-        account_hint: item.account_hint,
-        schedule: item.schedule,
-        spending: values.spending,
-        tier: values.tier,
-        goal_spent_minor: 0,
-        goal_other_currencies: Vec::new(),
-        goal_linked_both_sides: false,
-        // One stored on a month these values make a budget or income says nothing of it: taking
-        // it at its word would lower a budget's need below what is unspent.
-        settled: if settlement_applies(values.direction, &item.schedule, values.spending) {
-            settled.clone()
-        } else {
-            BTreeMap::new()
-        },
-        in_force,
-        also_matches: BTreeMap::new(),
-    }
-}
-
-/// Lets a payment match `stored` by the amounts `item` held during `month`.
-fn match_amounts_held(item: &PlannedItemRecord, stored: &mut ItemInput, month: CalendarMonth) {
-    let held: Vec<Money> = item
-        .versions
-        .held_during(month)
-        .into_iter()
-        .map(|values| values.amount)
-        .filter(|amount| amount.currency == stored.amount.currency)
-        .collect();
-    stored.also_matches.insert(month, held);
 }
