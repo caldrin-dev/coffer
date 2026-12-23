@@ -172,10 +172,11 @@ async fn an_answer_about_one_entered_by_hand_outlives_an_unbind_and_a_bind() {
 }
 
 /// The answer was about the bank's record: once the bank takes that back, what stays for its
-/// note may be the purchase that was entered.
+/// note may be the purchase that was entered. Nor does it wait for a record taken back while held.
 #[tokio::test]
 async fn an_answer_about_one_entered_by_hand_ends_with_the_record() {
-    for entered_first in [true, false] {
+    for (entered_first, held) in [(true, false), (false, false), (true, true), (false, true)] {
+        let case = format!("entered first: {entered_first}, held: {held}");
         let world = world().await;
         let [entered, imported] = two_coffees(&world, entered_first).await;
         let store = &world.server.store;
@@ -185,6 +186,11 @@ async fn an_answer_about_one_entered_by_hand_ends_with_the_record() {
             .execute_unchecked_for_tests(noted, &imported.to_string())
             .await
             .unwrap();
+        if held {
+            let fed = world.provider_account("acct-1").await.id;
+            let unbound = world.server.sync.unbind(&world.alice, fed, checking).await;
+            assert_eq!(unbound.unwrap().transactions_kept, 1, "{case}");
+        }
         let withdrawn = ProviderAccountData {
             removed: vec!["a".into()],
             ..reported("acct-1", "USD", None, Vec::new())
@@ -193,9 +199,9 @@ async fn an_answer_about_one_entered_by_hand_ends_with_the_record() {
         world.sync_once(vec![withdrawn]).await;
 
         let all = world.transactions(checking).await;
-        assert_eq!(all.len(), 2, "entered first: {entered_first}");
+        assert_eq!(all.len(), 2, "{case}");
         let asked = all.iter().filter(|one| flagged(one)).count();
-        assert_eq!(asked, 1, "entered first: {entered_first}");
+        assert_eq!(asked, 1, "{case}");
     }
 }
 

@@ -2,14 +2,16 @@
 //! bound (spec §8.4). One that is a later form of a held one takes its place, so that the
 //! binding puts it back in the transaction that one left.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use coffer_domain::ids::{SourceRecordId, TransactionId};
+use coffer_domain::ids::{AccountId, ProviderAccountId, SourceRecordId, TransactionId};
 use coffer_domain::matching::{
     ByLooks, Candidate, Placement, Replaced, Reported, description_key, place,
 };
-use coffer_store::SourceRecord;
+use coffer_store::{ProviderAccountRecord, SourceRecord, StoreTx};
+use jiff::Timestamp;
 
+use super::kept_apart::look_again_without;
 use super::matching::incoming;
 use super::{Apply, RECORD_MOVED, Record};
 use crate::sync::SyncError;
@@ -42,6 +44,44 @@ fn purchases<'s>(
     }
     alone.extend(together.into_values());
     alone
+}
+
+/// The transactions the records `gone` of `provider_account`, unbound and about to lose them,
+/// had left: an answer about one of them that waited for its record ends with it.
+pub(super) async fn left_by(
+    tx: &mut StoreTx,
+    provider_account: ProviderAccountId,
+    gone: &[SourceRecord],
+) -> Result<BTreeSet<TransactionId>, SyncError> {
+    if gone.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let left = tx.left_transactions(provider_account).await?;
+    let gone = gone.iter();
+    Ok(gone.filter_map(|one| left.get(&one.id).copied()).collect())
+}
+
+/// Looks again at the transactions `left`, by [`left_by`], once the records are gone, in the
+/// account each is in.
+pub(super) async fn look_again_where_left(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    provider_account: &ProviderAccountRecord,
+    left: BTreeSet<TransactionId>,
+) -> Result<(), SyncError> {
+    let left: Vec<TransactionId> = left.into_iter().collect();
+    let mut places: BTreeMap<AccountId, Vec<TransactionId>> = BTreeMap::new();
+    for (one, account) in tx.accounts_of_transactions(&left).await? {
+        places.entry(account).or_default().push(one);
+    }
+    for (account, left) in places {
+        let fed = ProviderAccountRecord {
+            account: Some(account),
+            ..provider_account.clone()
+        };
+        look_again_without(tx, now, &fed, (Vec::new(), None), &left).await?;
+    }
+    Ok(())
 }
 
 impl Apply<'_> {

@@ -792,7 +792,8 @@ such look at their account after the upgrade, mostly its next sync, and never ag
 (`entered_by_hand_unasked`, migration 0043). An account whose connection was removed before the upgrade has
 no next sync: its pairs of before are looked at once someone enters, deletes, merges or dismisses there, or
 binds it again. A pair told apart isn't asked about again, nor while the answer waits for the records of an
-unbound provider account, as under M7. Dismissing a question, losing its other side, or merging that
+unbound provider account, as under M7. Once such a record is taken back, or its connection is removed while it
+is an open hold, the answer ends and the pair is looked at in that same operation. Dismissing a question, losing its other side, or merging that
 into another it was told apart from, asks about each side left with its next nearest at once, in the same transaction.
 - **Merging keeps the one entered by hand, whichever way it is asked,** with its category, splits, notes,
   review, assignee, goal, transfer link and payee. If the bank's side holds work of a person too, that is a 409

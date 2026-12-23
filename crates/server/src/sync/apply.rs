@@ -381,19 +381,15 @@ pub(super) async fn apply_account_batch_beside(
     }
 
     // 3. Remove the leftovers.
-    for source in vanished.into_values() {
-        if apply.unsure.contains(&source.id) && !apply.is_succeeded(&source).await? {
-            apply.vanished.remove(&source.id);
-            continue;
-        }
-        apply.remove(source).await?;
-    }
+    let left = apply.remove_all(vanished).await?;
 
     // 4. Flag what could have been paired otherwise.
     if let Some(account) = &batch.account {
         apply.flag_regroupable(account).await?;
     }
-    Ok(apply.report)
+    let report = apply.report;
+    holding::look_again_where_left(tx, now, provider_account, left).await?;
+    Ok(report)
 }
 
 /// The connection owning the imported fields of a transaction with these
@@ -455,6 +451,27 @@ fn sync_attribution(at: Timestamp) -> Attribution {
 }
 
 impl Apply<'_> {
+    /// Removes the `vanished`, but for the unsure ones that nothing stands for. Returns the
+    /// transactions that those held had left.
+    async fn remove_all(
+        &mut self,
+        vanished: BTreeMap<SourceRecordId, SourceRecord>,
+    ) -> Result<BTreeSet<TransactionId>, SyncError> {
+        let mut gone = Vec::new();
+        for source in vanished.into_values() {
+            if self.unsure.contains(&source.id) && !self.is_succeeded(&source).await? {
+                self.vanished.remove(&source.id);
+                continue;
+            }
+            gone.push(source);
+        }
+        let left = holding::left_by(self.tx, self.provider_account, &gone).await?;
+        for source in gone {
+            self.remove(source).await?;
+        }
+        Ok(left)
+    }
+
     /// Whether matching takes the source as gone from this fetch.
     fn is_vanished(&self, source: &SourceRecordId) -> bool {
         self.vanished.contains(source) || self.vanishing.contains(source)

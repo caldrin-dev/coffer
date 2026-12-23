@@ -10,6 +10,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 
 use super::Apply;
+use super::holding::{left_by, look_again_where_left};
 use super::kept_apart::flag_beside;
 use crate::sync::SyncError;
 
@@ -21,7 +22,7 @@ struct Fed {
     told: Vec<KeptApart>,
     /// The day of its latest record.
     latest: Option<Date>,
-    /// The transactions its holds have left.
+    /// The transactions its holds have left, now or when it was unbound.
     touched: BTreeSet<TransactionId>,
 }
 
@@ -57,13 +58,19 @@ pub(in crate::sync) async fn retire(
 
     // All go before anything is asked, so that no question is about one of them.
     for fed in &mut all {
+        let left = left_by(tx, fed.provider_account.id, &fed.holds).await?;
         let mut apply = Apply::new(tx, now, &fed.provider_account, &vanishing);
         for hold in std::mem::take(&mut fed.holds) {
             apply.remove(hold).await?;
         }
         fed.touched = apply.touched;
+        fed.touched.extend(left);
     }
     for fed in all {
+        if fed.provider_account.account.is_none() {
+            look_again_where_left(tx, now, &fed.provider_account, fed.touched).await?;
+            continue;
+        }
         flag_beside(tx, now, &fed.provider_account, |apply| {
             apply.told = fed.told;
             apply.latest_before = fed.latest;

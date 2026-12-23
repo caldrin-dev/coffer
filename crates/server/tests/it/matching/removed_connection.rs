@@ -197,6 +197,35 @@ async fn a_removed_connection_s_hold_leaves_its_question_to_the_next_purchase() 
     }
 }
 
+/// A hold was told apart from a purchase entered by hand, then held as its account was unbound.
+/// The answer ends with it, so the two are asked about in the removal.
+#[tokio::test]
+async fn an_answer_that_waits_for_a_removed_connection_s_hold_ends_with_it() {
+    let world = world().await;
+    let checking = account(&world).await;
+    let entered = enter(&world, &checking, 5, -290).await;
+    let link = bound_link(&world, &checking).await;
+    let hold = record("hold", 6, -290, "ACME STORE", true);
+    apply(&world, &link, vec![hold], &[], window()).await;
+    let imported = holding(&transactions(&world, checking.id).await, "hold").id;
+    let answered = world
+        .ledger
+        .dismiss_duplicate(&world.alice, imported, &[entered])
+        .await;
+    answered.unwrap();
+    let own = link.provider_account.id;
+    let syncs = &world.server.sync;
+    syncs.unbind(&world.alice, own, checking.id).await.unwrap();
+    let all = transactions(&world, checking.id).await;
+    assert!(!all.iter().any(flagged), "while it waits");
+
+    remove(&world, &link).await;
+
+    let left = transactions(&world, checking.id).await;
+    let kept = left.iter().find(|one| one.id == imported).unwrap();
+    assert!(kept.duplicate_candidates == [entered], "nobody is asked");
+}
+
 /// A person merged a hold into the purchase they had entered: that is theirs, and stays
 /// without the hold's record when the connection is removed.
 #[tokio::test]
@@ -210,7 +239,7 @@ async fn a_purchase_entered_by_hand_outlives_a_removed_connection_s_hold() {
     let all = transactions(&world, checking.id).await;
     let hold = holding(&all, "hold").id;
     let merged = world.ledger.merge(&world.alice, entered, hold, false).await;
-    assert!(merged.unwrap().id == entered);
+    assert!(merged.unwrap().id == entered, "the bank's side is kept");
 
     remove(&world, &link).await;
 
