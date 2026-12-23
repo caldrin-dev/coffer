@@ -95,14 +95,10 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
     }
 
     let unblocked = |currency: Currency| {
-        !forecast.blockers.iter().any(|blocker| match blocker {
-            Blocker::NoCountedAccounts => true,
-            Blocker::BalanceMissing { account, .. } => input
-                .accounts
-                .iter()
-                .any(|found| found.id == *account && found.currency == currency),
-            Blocker::MixedCurrencies { .. } => false,
-        })
+        !forecast
+            .blockers
+            .iter()
+            .any(|blocker| blocks_currency(blocker, input, currency))
     };
     let in_forecast: BTreeSet<Currency> = forecast.totals.iter().map(|row| row.currency).collect();
     // With income off, the forecast raises nothing about income, so each of its cautions
@@ -144,6 +140,23 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
         blockers,
         cautions,
     })
+}
+
+/// Whether `blocker` leaves `currency` without a number, here and in the cash projection: no
+/// counted account leaves every one, a missing balance only its account's.
+pub(super) fn blocks_currency(
+    blocker: &Blocker,
+    input: &ForecastInput,
+    currency: Currency,
+) -> bool {
+    match blocker {
+        Blocker::NoCountedAccounts => true,
+        Blocker::BalanceMissing { account, .. } => input
+            .accounts
+            .iter()
+            .any(|found| found.id == *account && found.currency == currency),
+        Blocker::MixedCurrencies { .. } => false,
+    }
 }
 
 /// What `item` claims of its currency's cash today. A goal claims what it has set aside, a
