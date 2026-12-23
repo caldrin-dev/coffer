@@ -24,7 +24,7 @@ use crate::plan::{
 mod covers;
 mod oracle;
 
-pub(super) use covers::{CoverPick, cover_picks, covers_of};
+pub(super) use covers::{CoverPick, cover_picks, covers_of, held};
 use oracle::{check_reduction, check_settled_list, dated, unsettled};
 
 pub(super) const MAX_AMOUNT: i64 = 1_000_000_000;
@@ -227,9 +227,17 @@ pub(super) fn emergency_funds() -> impl Strategy<Value = EmergencyFunds> {
 
 /// Any household, with any covers.
 pub(super) fn input() -> impl Strategy<Value = ForecastInput> {
-    (without_covers(), cover_picks()).prop_map(|(input, picks)| ForecastInput {
-        covers: covers_of(&picks, &input.items, input.as_of),
-        ..input
+    (without_covers(), cover_picks()).prop_map(|(input, picks)| {
+        // Gathered at `as_of`, so a property that moves today there has the months it reads.
+        let gathered = super::with_cover_months(ForecastInput {
+            today: input.as_of,
+            covers: covers_of(&picks, &input.items, input.as_of),
+            ..input.clone()
+        });
+        ForecastInput {
+            today: input.today,
+            ..gathered
+        }
     })
 }
 

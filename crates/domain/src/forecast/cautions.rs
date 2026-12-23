@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use jiff::Span;
 use jiff::civil::Date;
 
+use super::covers::not_needed;
 use super::income_arrived::due_soon;
 use super::lines::{not_counted, read_by_number};
 use super::reduction::Reduction;
@@ -93,6 +94,7 @@ pub(super) fn cautions(
     }
     cautions.extend(reduction.bill_cautions.iter().cloned());
     cautions.extend(reduction.cover_cautions.iter().cloned());
+    cautions.extend(not_needed(input, reduction)?);
     cautions.extend(fund_cautions);
     loose_end_cautions(input, reduction, &mut cautions);
     cautions.extend(

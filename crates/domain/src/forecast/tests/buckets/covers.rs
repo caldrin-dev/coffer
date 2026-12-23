@@ -2,6 +2,7 @@
 
 use jiff::civil::{Date, date};
 
+use super::super::with_cover_months;
 use super::super::{budget, cash, eur, every, goal, household, monthly, paid_on, usd};
 use super::{
     LAST_OF_OCTOBER, TODAY, figures, food_budget, gathered, month, named, quarterly, rent,
@@ -48,7 +49,10 @@ fn with_covers(
     covers: &[CoverInput],
 ) -> BucketsInput {
     let mut input = gathered(as_of, items.to_vec(), rows);
-    input.forecast.covers = covers.to_vec();
+    input.forecast = with_cover_months(ForecastInput {
+        covers: covers.to_vec(),
+        ..input.forecast
+    });
     input.free_money = input
         .free_money
         .map(|_| compute_free_money(&input.forecast).unwrap());

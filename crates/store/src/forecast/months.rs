@@ -245,10 +245,53 @@ async fn read_buckets(
         data.closed_since = closed_since(&mut *conn, start).await?;
     }
     if let Some(months) = months {
-        data.spent_transactions = spent_transactions(&mut *conn, months.days, today).await?;
-        if months.with_today && as_of != today {
-            data.today = Some(read_forecast(conn, today).await?);
-        }
+        read_months(conn, as_of, today, months, &mut data).await?;
     }
     Ok(data)
+}
+
+/// Adds to `data`, of a forecast from `as_of`, what `months` asks for.
+async fn read_months(
+    conn: &mut SqliteConnection,
+    as_of: Date,
+    today: Date,
+    months: MonthsToRead,
+    data: &mut BucketsData,
+) -> Result<(), StoreError> {
+    data.spent_transactions = spent_transactions(&mut *conn, months.days, today).await?;
+    if months.with_today && as_of != today {
+        data.today = Some(read_forecast(conn, today).await?);
+    }
+    Ok(())
+}
+
+impl Store {
+    /// What [`Store::forecast_data`] reads, then what `months` answers it needs of other months,
+    /// seen at one moment. `None` reads no more. Unlike [`Store::buckets_data`], another day than
+    /// today is read as a forecast from it, not as a closed month.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::buckets_data`].
+    pub async fn forecast_data_with_months(
+        &self,
+        as_of: Date,
+        today: Date,
+        months: impl FnOnce(&ForecastData) -> Option<MonthsToRead> + Send,
+    ) -> Result<BucketsData, StoreError> {
+        let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
+        let forecast = read_forecast(&mut tx, as_of).await?;
+        let months = months(&forecast);
+        let mut data = BucketsData {
+            forecast,
+            today: None,
+            spent_transactions: Vec::new(),
+            closed_since: BTreeSet::new(),
+        };
+        if let Some(months) = months {
+            read_months(&mut tx, as_of, today, months, &mut data).await?;
+        }
+        tx.commit().await.map_err(StoreError::from_sqlx)?;
+        Ok(data)
+    }
 }

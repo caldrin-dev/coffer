@@ -123,7 +123,8 @@ pub(super) const ROWS: &[Row] = &[
                what the source has left (`left`, or a goal's `set_aside`). A goal or the \
                emergency fund needs `confirmed: true`: first tell the member that the goal will \
                be short and catches up by its date, or that the emergency fund frees no money, \
-               and set it only once they have said to go on. Send an `idempotency_key`, and if a \
+               and set it only once they have said to go on. One that `cover_not_needed` names \
+               must be taken back before the month ends. Send an `idempotency_key`, and if a \
                call fails or gets no answer, retry with the same `idempotency_key`, or the \
                overspend can be covered twice. It needs `write` and the `plan` area.",
         input: |operation| operation.input_with_key(),

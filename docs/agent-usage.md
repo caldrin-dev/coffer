@@ -724,13 +724,16 @@ between accounts. Make one only when the member asked for it.
   `essentials`, `flexible` those two, and a goal or the emergency fund any bucket.
 - **A goal or the emergency fund** needs `confirmed: true`. Tell the member first what it does: a
   goal has that much less set aside and catches up evenly by its due date, and the emergency fund
-  frees no money, it only marks the overspend as covered. One must be set in that currency.
+  frees no money, it only marks the overspend as covered. One must be set in that currency. The
+  cover is a record of where the money came from, so removing the fund later leaves it as it was.
 - **How much:** at most the bucket's `uncovered`, and at most the source's `left` (a goal's
   `set_aside`), all in one currency. Anything else is a 422 that says why.
 - `GET /api/v1/covers?month=YYYY-MM` (`read`, `all` at `transactions` for a token with grants)
   lists a month's covers, by default this month's. `on` is the household's day each was made.
 - `DELETE /api/v1/covers/{cover_id}` takes back one of this month, and every number returns to what
-  it was. A finished month's cover stays: 409.
+  it was. A finished month's cover stays: 409. So take back one that is no longer needed before the
+  month ends: after it, what it drew from a goal stays drawn, counts as free money until the goal
+  has caught up, and only the goal's `short` says so.
 - **Deleting a planned item** takes this month's covers naming it along, and its audit entry keeps
   them. An item a finished month's cover names can't be deleted (409): make it inactive, which
   leaves the other side of that month as it was.

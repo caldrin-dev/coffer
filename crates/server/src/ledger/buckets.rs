@@ -199,6 +199,13 @@ fn answer(asked: Asked, data: BucketsData) -> Result<Buckets, ForecastError> {
             })
         })
         .transpose()?;
+    // The same months say whether this month's covers are still needed.
+    let covers_from =
+        coffer_domain::forecast::covers_read_from(&forecast.items, &forecast.covers, as_of, today)?;
+    let forecast = ForecastInput {
+        cover_months: covers_from.and(months.as_ref()).cloned(),
+        ..forecast
+    };
     let free_money = current.then(|| compute_free_money(&forecast)).transpose()?;
     compute_buckets(&BucketsInput {
         forecast,

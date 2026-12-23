@@ -40,7 +40,7 @@ pub use buckets::{
     Bucket, BucketKind, BucketPeriod, BucketTotals, Buckets, BucketsInput, EmergencyFundBucket,
     GoalBucket, LongBudget, Pace, compute_buckets, long_budgets,
 };
-pub use covers::{CoverInput, goal_draws};
+pub use covers::{CoverInput, covers_read_from, goal_draws};
 pub use free_money::{FreeMoney, FreeMoneyCurrency, MUST_PAY_DAYS, StillNeed, compute_free_money};
 pub use lines::{CountingFacts, left_out_of_forecast};
 pub use months::{

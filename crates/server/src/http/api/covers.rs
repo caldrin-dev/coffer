@@ -88,6 +88,10 @@ pub(super) async fn list(
                    amount is at most the bucket's `uncovered`, and at most the source's `left`, or \
                    a goal's `set_aside`. Both sides and the amount are in one currency. Anything \
                    else is 422, and an unknown planned item 404.\n\n\
+                   A cover no longer needed, which `cover_not_needed` names, must be taken back \
+                   before the month ends: after it, what it drew from a goal stays drawn and \
+                   counts as free money until the goal has caught up, and only the goal's `short` \
+                   says so.\n\n\
                    Needs `write`; a token with account grants also needs `all` at `write`, decided \
                    before anything is looked up. With an `Idempotency-Key`, a retry of the same \
                    request within 24 hours returns the first response instead of covering again.",

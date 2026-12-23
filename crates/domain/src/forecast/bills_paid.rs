@@ -54,6 +54,7 @@ impl ForecastInput {
             unbound: Vec::new(),
             feeds: Vec::new(),
             covers,
+            cover_months: None,
         }
     }
 }

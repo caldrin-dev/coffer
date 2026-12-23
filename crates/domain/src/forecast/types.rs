@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use jiff::civil::Date;
 use serde::Serialize;
 
-use super::CoverInput;
+use super::{CoverInput, MonthsRecord};
 use crate::accounts::{BelongsTo, LiquidityClass};
 use crate::fx::RateBook;
 use crate::ids::{
@@ -84,6 +84,9 @@ pub struct ForecastInput {
     /// that repeats less often than monthly keeps its covers for its whole period. One for a later
     /// month changes nothing.
     pub covers: Vec<CoverInput>,
+    /// The months from [`covers_read_from`](super::covers_read_from) through today's, when it
+    /// answers one: what says whether this month's covers are still needed.
+    pub cover_months: Option<MonthsRecord>,
 }
 
 /// One account, whether or not it counts.

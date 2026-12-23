@@ -87,7 +87,7 @@ pub(in crate::forecast) fn carries_excess(
 /// # Errors
 /// [`ForecastError::IncompleteInput`] when `record` misses a month since the first of the periods
 /// starts; [`ForecastError::OutOfRange`] when a period is past the calendar's end.
-pub(super) fn long_budgets_spent(
+pub(in crate::forecast) fn long_budgets_spent(
     asked: &[LongBudget],
     month: CalendarMonth,
     record: Option<&MonthsRecord>,

@@ -2,21 +2,24 @@
 //! so a cover, which moves the plan of one of them, frees or holds the same money in both.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
+use jiff::ToSpan;
 use jiff::civil::{Date, date};
-use proptest::prelude::{Strategy, prop_assert_eq};
+use proptest::prelude::{Strategy, prop_assert, prop_assert_eq};
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 use proptest::{collection, proptest};
 
-use super::super::properties::{CoverPick, cover_picks, covers_of, input};
-use super::super::{budget, every, monthly, paid_on, usd};
+use super::super::properties::{CoverPick, cover_picks, covers_of, held, input};
+use super::super::{budget, every, monthly, paid_on, usd, with_cover_months};
 use super::covers::{free, from_item, on};
 use super::{TODAY, figures, month};
 use crate::forecast::reduction::{Reduction, is_stored_budget, pool_key, reduce};
 use crate::forecast::{
-    Buckets, BucketsInput, CategorySpent, ForecastInput, ItemInput, LineSource, MonthsInput,
-    RefundsUndo, compute_buckets, compute_free_money, long_budgets, months_after, record_months,
+    Buckets, BucketsInput, CategorySpent, Caution, ForecastInput, ItemInput, LineSource,
+    MonthsInput, RefundsUndo, compute_buckets, compute_free_money, long_budgets, months_after,
+    record_months,
 };
 use crate::ids::CategoryId;
 use crate::money::Money;
@@ -87,14 +90,14 @@ fn a_longer_budget_frees_all_it_lends_beside_a_monthly_one() {
     assert_eq!(free(&after) - free(&before), 250);
 }
 
-/// What a stored outflow becomes: 0 a budget of three months dated in `as_of`'s month, 1 a monthly
-/// one, on this day of the month; anything else leaves it alone.
-type Remade = (u8, i8);
+/// What a stored outflow becomes: 0 a budget of three months, 1 a monthly one, from this day of the
+/// month this many months before `as_of`'s; anything else leaves it alone.
+type Remade = (u8, i8, i32);
 
 /// The budgets go where `spent` says there was spending, so that they share it.
 fn remade(
     item: ItemInput,
-    (kind, day): Remade,
+    (kind, day, ago): Remade,
     as_of: Date,
     spent: Option<&CategorySpent>,
 ) -> ItemInput {
@@ -109,7 +112,9 @@ fn remade(
     if !stored {
         return item;
     }
-    let anchor_on = date(as_of.year(), as_of.month(), day);
+    let anchor_on = date(as_of.year(), as_of.month(), day)
+        .checked_sub(ago.months())
+        .unwrap();
     budget(ItemInput {
         schedule: every(every_months, IntervalUnit::Months, anchor_on),
         settled: BTreeMap::new(),
@@ -122,9 +127,19 @@ fn remade(
     })
 }
 
-/// A household with many budgets of one month and of three, whose covers name them.
+/// A household with many budgets of one month and of three, whose covers name them. Each longer one
+/// is dated in `as_of`'s month.
 fn many_budgets() -> impl Strategy<Value = ForecastInput> {
-    let remakes = collection::vec((0..4_u8, 1..29_i8), 12);
+    budgets_from(0..1).prop_map(|input| ForecastInput {
+        items: dated_this_month(input.items, input.as_of),
+        ..input
+    })
+}
+
+/// The same with budgets that began up to `ago` months before, so that some longer ones have no
+/// occurrence in `as_of`'s month.
+fn budgets_from(ago: Range<i32>) -> impl Strategy<Value = ForecastInput> {
+    let remakes = collection::vec((0..4_u8, 1..29_i8, ago), 12);
     (input(), remakes, cover_picks()).prop_map(
         |(generated, remakes, picks): (_, _, Vec<CoverPick>)| {
             let ForecastInput { as_of, items, .. } = generated;
@@ -133,12 +148,12 @@ fn many_budgets() -> impl Strategy<Value = ForecastInput> {
                 .zip(remakes)
                 .map(|(item, remake)| remade(item, remake, as_of, generated.category_spent.first()))
                 .collect();
-            ForecastInput {
+            with_cover_months(ForecastInput {
                 today: as_of,
                 covers: covers_of(&picks, &items, as_of),
-                items: dated_this_month(items, as_of),
+                items,
                 ..generated
-            }
+            })
         },
     )
 }
@@ -161,9 +176,11 @@ fn dated_this_month(mut items: Vec<ItemInput>, as_of: Date) -> Vec<ItemInput> {
 
 fn buckets_of(input: &ForecastInput) -> Buckets {
     let in_month = month(input.as_of);
+    let long = long_budgets(&input.items, in_month).unwrap();
+    let from = long.iter().map(|one| month(one.period.from)).min();
     let months = record_months(MonthsInput {
         today: input.as_of,
-        from: in_month,
+        from: from.unwrap_or(in_month),
         through: in_month,
         items: input.items.clone(),
         spent_transactions: input.spent_transactions.clone(),
@@ -202,6 +219,52 @@ proptest! {
             let bucket = answer.buckets.iter().find(|bucket| bucket.item == id);
             let left = bucket.map_or(0, |bucket| i128::from(bucket.left.minor_units));
             prop_assert_eq!(needed, left, "a budget's need is not its bucket's left");
+        }
+    }
+
+    /// What this month's covers free is what their buckets were over by, or a caution says it: no
+    /// free money rests in silence on a cover that is no longer needed. Free money is what it holds
+    /// back taken off the cash, which no cover changes.
+    #[test]
+    fn what_covers_free_was_over_or_is_said(input in budgets_from(0..3)) {
+        let in_month = month(input.as_of);
+        let mut before = input.covers.clone();
+        before.retain(|cover| cover.month != in_month);
+        let plain = ForecastInput { covers: before, ..input.clone() };
+        let (without, with) = (buckets_of(&plain), buckets_of(&input));
+        let (held_without, held_with) = (held(&plain), held(&input));
+
+        for (currency, (need, set_aside)) in held_without {
+            let over = |answer: &Buckets| -> i128 {
+                let of_currency = answer.buckets.iter().filter(|one| one.over.currency == currency);
+                of_currency.map(|one| i128::from(one.over.minor_units)).sum()
+            };
+            let said = with.cautions.iter().filter_map(|caution| match caution {
+                Caution::CoverNotNeeded { unused, .. } => Some(*unused),
+                // A goal stays drawn on when what it gave reaches no bucket.
+                Caution::CoverFallsShort { from, missing, .. }
+                    if with.goals.iter().any(|goal| goal.item == *from) => Some(*missing),
+                _ => None,
+            });
+            let said: i128 = said
+                .filter(|amount| amount.currency == currency)
+                .map(|amount| i128::from(amount.minor_units))
+                .sum();
+            // A currency held in no account has no row once a goal in it needs nothing.
+            let (need_with, set_aside_with) = held_with.get(&currency).copied().unwrap_or_default();
+            let freed = need + set_aside - need_with - set_aside_with;
+            // Nothing is held this month for a longer budget dated before it, so what one gave past
+            // what it had left took no money back.
+            let not_held: i128 = without
+                .buckets
+                .iter()
+                .zip(&with.buckets)
+                .filter(|(one, _)| one.over.currency == currency)
+                .filter(|(one, _)| one.period.is_some_and(|period| period.from < in_month.first_day()))
+                .map(|(one, after)| i128::from(after.over.minor_units - one.over.minor_units).max(0))
+                .sum();
+            let absorbed = over(&without) - over(&with) + not_held;
+            prop_assert!(freed <= absorbed + said, "freed in silence");
         }
     }
 

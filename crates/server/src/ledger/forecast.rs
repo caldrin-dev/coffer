@@ -11,8 +11,10 @@ use std::iter;
 
 use coffer_domain::forecast::{
     AccountInput, BILL_EARLY_PAYMENT_DAYS, BalanceInput, CategorySpent, FeedAlert, FeedProblem,
-    FeedProblemReason, FeedStatus, Forecast, ForecastInput, ItemInput, LineSource, LooseEnds,
-    NewerSpending, SpentTransaction, UnboundAccount, bills_looked_at_from, compute_forecast,
+    FeedProblemReason, FeedStatus, Forecast, ForecastError, ForecastInput, ItemInput, LineSource,
+    LooseEnds, MonthsInput, MonthsRecord, NewerSpending, RefundsUndo, SpentTransaction,
+    UnboundAccount, bills_looked_at_from, compute_forecast, covers_read_from, months_read,
+    record_months,
 };
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, CategoryId, ConnectionId, PlannedItemId};
@@ -24,8 +26,9 @@ use coffer_domain::plan::{
 };
 use coffer_domain::policy::{AccountLevel, Action, authorize};
 use coffer_store::{
-    CategoryGroupRecord, ConnectionHealth, ConnectionStatus, ForecastData, LooseEndsRow,
-    PlannedItemRecord, ProviderAccountRecord, SpentTransactionRow, StoreError,
+    BucketsData, CategoryGroupRecord, ConnectionHealth, ConnectionStatus, ForecastData,
+    LooseEndsRow, MonthsToRead, PlannedItemRecord, ProviderAccountRecord, SpentTransactionRow,
+    StoreError,
 };
 use jiff::Span;
 use jiff::civil::Date;
@@ -37,7 +40,8 @@ use super::settlements::{Settled, settled_months};
 use super::{Ledger, LedgerError, settings};
 
 const TOO_MANY_ITEMS: &str = "a what-if takes at most 50 hypothetical items";
-pub(super) const TOO_LARGE: &str = "the forecast's totals are too large to represent";
+const TOO_LARGE: &str = "the forecast's totals are too large to represent";
+const INCOMPLETE: &str = "the forecast's input was incomplete";
 const FUND_TWICE: &str = "each currency's emergency fund once";
 
 /// What a forecast may say differently from the household's settings.
@@ -215,15 +219,30 @@ impl Ledger {
         Ok(checked)
     }
 
-    /// What a forecast or free money reads at `as_of`, in one read transaction.
-    pub(super) async fn forecast_data(&self, as_of: Date) -> Result<ForecastData, LedgerError> {
-        self.store
-            .forecast_data(as_of)
+    /// What a forecast or free money reads at `as_of`, in one read transaction, and
+    /// [`ForecastInput::cover_months`], which only some covers need read.
+    pub(super) async fn forecast_data(
+        &self,
+        as_of: Date,
+        today: Date,
+    ) -> Result<(ForecastData, Option<MonthsRecord>), LedgerError> {
+        let read = self
+            .store
+            .forecast_data_with_months(as_of, today, |data| {
+                let from = covers_from(data, as_of, today)?;
+                Some(MonthsToRead {
+                    days: months_read(from, CalendarMonth::of(today).ok()?, today),
+                    counted_from: from.first_day(),
+                    with_today: true,
+                })
+            })
             .await
             .map_err(|err| match err {
                 StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
                 other => other.into(),
-            })
+            })?;
+        let months = cover_months(&read, as_of, today).map_err(refused)?;
+        Ok((read.forecast, months))
     }
 
     /// The forecast of the stored data and `hypothetical`, for an actor already
@@ -236,7 +255,7 @@ impl Ledger {
         let today = self.today().await?;
         let as_of = options.as_of.unwrap_or(today);
         validate_as_of(as_of).map_err(plan_items::invalid)?;
-        let mut data = self.forecast_data(as_of).await?;
+        let (mut data, cover_months) = self.forecast_data(as_of, today).await?;
         let chosen = ForecastSettings {
             include_income: options
                 .include_income
@@ -251,9 +270,74 @@ impl Ledger {
         chosen.validate().map_err(settings::invalid)?;
         let stored_funds = std::mem::take(&mut data.emergency_funds);
         let funds = options.emergency_funds.unwrap_or(stored_funds);
-        compute_forecast(&input(today, as_of, chosen, funds, data, hypothetical))
-            .map_err(|_| LedgerError::Invalid(TOO_LARGE))
+        compute_forecast(&ForecastInput {
+            cover_months,
+            ..input(today, as_of, chosen, funds, data, hypothetical)
+        })
+        .map_err(refused)
     }
+}
+
+/// `IncompleteInput` is a mistake in what is gathered here and never the caller's, as is whatever
+/// else `ForecastError`, which is non-exhaustive, comes to hold.
+pub(super) fn refused(err: ForecastError) -> LedgerError {
+    match err {
+        ForecastError::OutOfRange => LedgerError::Invalid(TOO_LARGE),
+        _ => LedgerError::Internal(INCOMPLETE),
+    }
+}
+
+/// The first month `data`'s covers need read. A period out of range reads no more here: the
+/// calculation refuses it.
+fn covers_from(data: &ForecastData, as_of: Date, today: Date) -> Option<CalendarMonth> {
+    let items = items_at(&data.items, as_of, &settled_months(&data.settlements));
+    let covers = super::covers::cover_inputs(&data.covers);
+    covers_read_from(&items, &covers, as_of, today)
+        .ok()
+        .flatten()
+}
+
+/// The record of the months [`covers_from`] says, through today's.
+fn cover_months(
+    read: &BucketsData,
+    as_of: Date,
+    today: Date,
+) -> Result<Option<MonthsRecord>, ForecastError> {
+    let Some(from) = covers_from(&read.forecast, as_of, today) else {
+        return Ok(None);
+    };
+    let through = CalendarMonth::of(today).map_err(|_| ForecastError::OutOfRange)?;
+    let now = read.today.as_ref().unwrap_or(&read.forecast);
+    let settled = settled_months(&now.settlements);
+    let category_spent = now.category_spent.iter().map(|row| CategorySpent {
+        category: row.category,
+        currency: row.currency,
+        spent_minor: row.spent_minor,
+    });
+    record_months(MonthsInput {
+        today,
+        from,
+        through,
+        items: items_over(&now.items, months_read(from, through, today), &settled),
+        spent_transactions: read
+            .spent_transactions
+            .iter()
+            .map(spent_transaction)
+            .collect(),
+        refunds: RefundsUndo::ItsMonth,
+        this_month: Some(ForecastInput::to_match_bills(
+            today,
+            items_at(&now.items, today, &settled),
+            category_spent.collect(),
+            now.spent_transactions
+                .iter()
+                .map(spent_transaction)
+                .collect(),
+            now.earliest_transaction,
+            super::covers::cover_inputs(&now.covers),
+        )),
+    })
+    .map(Some)
 }
 
 /// A what-if's emergency funds, each target checked and each currency named once.
@@ -390,6 +474,7 @@ pub(super) fn input(
         unbound,
         feeds,
         covers: super::covers::cover_inputs(&data.covers),
+        cover_months: None,
     }
 }
 

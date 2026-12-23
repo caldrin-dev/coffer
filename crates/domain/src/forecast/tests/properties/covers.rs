@@ -10,6 +10,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 use proptest::{collection, proptest};
 
+use super::super::with_cover_months;
 use super::{MAX_AMOUNT, input, wide};
 use crate::forecast::covers::Moves;
 use crate::forecast::reduction::reduce;
@@ -32,16 +33,21 @@ pub(in crate::forecast::tests) fn cover_picks() -> impl Strategy<Value = Vec<Cov
 }
 
 /// Every two of `items` that a cover of `month` may name as source and target, by position: stored
-/// outflows planned in it and in one currency, whose tiers allow it.
+/// outflows with a bucket in it and in one currency, whose tiers allow it.
 fn lending(items: &[ItemInput], month: CalendarMonth) -> Vec<(usize, usize)> {
     let is_goal = |item: &ItemInput| matches!(item.schedule, PlanSchedule::Goal { .. });
+    let long = long_budgets(items, month).unwrap();
+    let is_long = |item: &ItemInput| {
+        long.iter()
+            .any(|one| item.source == LineSource::PlannedItem { id: one.item })
+    };
     let planned: Vec<(usize, &ItemInput)> = items
         .iter()
         .enumerate()
         .filter(|(_, item)| {
             item.direction == PlanDirection::Outflow
                 && matches!(item.source, LineSource::PlannedItem { .. })
-                && (is_goal(item) || !item.occurrences_in(month).is_empty())
+                && (is_goal(item) || is_long(item) || !item.occurrences_in(month).is_empty())
         })
         .collect();
     let tier = |item: &ItemInput| match item.tier {
@@ -135,11 +141,11 @@ pub(in crate::forecast::tests) fn covers_of(
 }
 
 fn with(input: &ForecastInput, covers: Vec<CoverInput>) -> ForecastInput {
-    ForecastInput {
+    with_cover_months(ForecastInput {
         today: input.as_of,
         covers,
         ..input.clone()
-    }
+    })
 }
 
 fn moves(input: &ForecastInput) -> Vec<Moves> {
@@ -150,7 +156,7 @@ fn moves(input: &ForecastInput) -> Vec<Moves> {
 }
 
 /// What free money holds back in each currency: what the plan still needs, and what goals have.
-fn held(input: &ForecastInput) -> BTreeMap<Currency, (i128, i128)> {
+pub(in crate::forecast::tests) fn held(input: &ForecastInput) -> BTreeMap<Currency, (i128, i128)> {
     let answer = compute_free_money(input).unwrap();
     let rows = answer.currencies.into_iter();
     rows.map(|row| {

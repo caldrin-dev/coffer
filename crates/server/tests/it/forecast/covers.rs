@@ -19,6 +19,7 @@ use super::{
 mod between_budgets;
 mod finished_months;
 mod later_changes;
+mod unused;
 
 const COVERS: &str = "/api/v1/covers";
 /// Every answer a cover changes.

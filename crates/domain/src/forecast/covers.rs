@@ -11,8 +11,8 @@
 //! - **A finished month's cover is history.** It moved its money then, so pausing an item or
 //!   changing its tier, currency or schedule since changes nothing of the other side. A source
 //!   that plans less now gives only that, so it never plans less than nothing.
-//! - **A bill given more than it is over by** needs none of it, so that much is free, with a
-//!   caution to take the cover back.
+//! - **What a bucket no longer needs** of this month's covers and doesn't hold is free, with a
+//!   caution to take the cover back before the month ends (`needed.rs`).
 //! - **A goal stays drawn on**, in the month and after it, and catches up evenly by its due date
 //!   ([`goal_set_aside`](crate::plan::goal_set_aside)), since it still needs its whole target.
 //! - **The emergency fund** gives nothing here, since it is worked out and not kept (§4.4): the
@@ -38,6 +38,11 @@ use crate::plan::{
     CalendarMonth, CoverSource, GoalDraw, PlanDirection, PlanSchedule, PlanTier, SettlementKind,
     may_lend,
 };
+
+mod needed;
+
+pub use needed::covers_read_from;
+pub(super) use needed::not_needed;
 
 /// A cover: an overspend of one month taken from somewhere other than free money. Whether it may
 /// be made is [`check_cover`](crate::plan::check_cover)'s to say.
@@ -355,10 +360,9 @@ impl CoverMoves {
     }
 
     /// Enters in `by_item` what the covers moved, and what that adds to or takes off what each
-    /// item still needs. The answer is what to say of the covers that fall short, and of those a
-    /// bill no longer needs.
+    /// item still needs. The answer is what to say of the covers that fall short.
     pub(super) fn enter(
-        mut self,
+        self,
         input: &ForecastInput,
         past_budgets: &BTreeMap<PoolKey, i128>,
         by_item: &mut [ItemAdjustment],
@@ -383,23 +387,6 @@ impl CoverMoves {
             } else {
                 let figures = Figures::of_payments(item, adjustment, self.month);
                 adjustment.covered = self.after(index, figures).left - figures.left;
-                // A bill holds none of what it doesn't need, so it is free, which must be said.
-                let moved = self.moves.get(index);
-                let mut unused = moved.map_or(0, |moves| moves.into - moves.out_of - figures.over);
-                let mut said = Vec::new();
-                // What was given last is what is no longer needed first.
-                for (cover, given) in self.given.iter().rev() {
-                    let of_cover = unused.min(*given);
-                    if of_cover > 0 && item.source == (LineSource::PlannedItem { id: cover.to }) {
-                        unused -= of_cover;
-                        said.push(Caution::CoverNotNeeded {
-                            cover: cover.id,
-                            to: cover.to,
-                            unused: money(of_cover, cover.amount.currency)?,
-                        });
-                    }
-                }
-                self.cautions.extend(said.into_iter().rev());
             }
         }
         for (adjustment, moves) in by_item.iter_mut().zip(self.moves) {

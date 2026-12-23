@@ -212,10 +212,11 @@ pub enum Caution {
         to: PlannedItemId,
         missing: Money,
     },
-    /// `unused` of a cover made this month pays for nothing: the bill or one-off it went to, `to`,
-    /// is no longer over by that much, since its payment was changed, filed elsewhere or settled.
-    /// A bill needs its unpaid occurrences and no more, so that money counts as free. Undo the
-    /// cover if it is no longer needed.
+    /// `unused` of a cover made this month pays for nothing: the bucket it went to, `to`, is no
+    /// longer over by that much, since a payment was changed, filed elsewhere or settled. A bill
+    /// needs its unpaid occurrences and no more, and nothing is held for a budget that repeats
+    /// less often than monthly in a month it has no occurrence in, so that money counts as free.
+    /// Undo the cover before the month ends if it is no longer needed: after it, the cover stays.
     CoverNotNeeded {
         cover: CoverId,
         to: PlannedItemId,

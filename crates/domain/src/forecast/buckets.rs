@@ -41,7 +41,7 @@ mod types;
 pub use pace::Pace;
 pub use period::{BucketPeriod, LongBudget, long_budgets};
 pub(super) use period::{is_long_budget, skips_a_month};
-pub(super) use shares::carries_excess;
+pub(super) use shares::{carries_excess, long_budgets_spent};
 pub use types::{
     Bucket, BucketKind, BucketTotals, Buckets, BucketsInput, EmergencyFundBucket, GoalBucket,
 };
