@@ -21,6 +21,7 @@ use crate::plan::{
 };
 
 mod agreement;
+mod bills;
 mod closed_months;
 mod shared_category;
 

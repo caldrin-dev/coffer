@@ -216,8 +216,8 @@ fn used_up(planned: i128, spent: i128) -> Amounts {
 /// on its own.
 fn paid(item: &ItemInput, adjustment: &ItemAdjustment, month: CalendarMonth) -> Amounts {
     let mut amounts = Amounts::default();
+    let planned = i128::from(item.amount.minor_units);
     for occurrence in occurrences_paid(item, adjustment, month) {
-        let planned = i128::from(occurrence.planned.minor_units);
         amounts.planned += planned;
         match (occurrence.settled, occurrence.paid) {
             (Some(SettlementKind::Paid), _) => amounts.spent += planned,
