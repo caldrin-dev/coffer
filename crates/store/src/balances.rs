@@ -134,6 +134,27 @@ impl StoreTx {
         }
         Ok(previous)
     }
+
+    /// Remove `account`'s snapshot of the day `on`, whatever its source, and rewrite the
+    /// daily rows that carried it in this transaction. A day with none changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn remove_balance(&mut self, account: AccountId, on: Date) -> Result<(), StoreError> {
+        let removed =
+            sqlx::query("DELETE FROM balance_snapshots WHERE account_id = ? AND on_date = ?")
+                .bind(account.to_string())
+                .bind(on.to_string())
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?
+                .rows_affected();
+        if removed > 0 {
+            self.refresh_after_snapshot(account, on).await?;
+        }
+        Ok(())
+    }
 }
 
 impl Store {

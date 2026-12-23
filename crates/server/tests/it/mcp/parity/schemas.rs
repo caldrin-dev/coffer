@@ -152,6 +152,7 @@ async fn a_read_token_is_shown_no_tool_that_writes_and_each_tool_says_which_it_i
         "create_category",
         "create_category_group",
         "create_plan_item",
+        "remove_account_balance",
         "request_sync",
         "review_transactions",
         "set_account_balance",

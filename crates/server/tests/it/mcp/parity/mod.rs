@@ -314,7 +314,22 @@ fn bank_cases(household: &Household) -> Vec<Case> {
             arguments: json!({"account_id": account, "on": "2026-10-01", "minor_units": 4_200}),
             method: Method::PUT,
             uri: format!("/api/v1/accounts/{account}/balances/2026-10-01"),
+            body: Some(balance.clone()),
+        },
+        // A second day, so that the API and the tool each have a balance to take back.
+        Case {
+            tool: "set_account_balance",
+            arguments: json!({"account_id": account, "on": "2026-09-30", "minor_units": 4_200}),
+            method: Method::PUT,
+            uri: format!("/api/v1/accounts/{account}/balances/2026-09-30"),
             body: Some(balance),
+        },
+        Case {
+            tool: "remove_account_balance",
+            arguments: json!({"account_id": account, "on": "2026-09-30"}),
+            method: Method::DELETE,
+            uri: format!("/api/v1/accounts/{account}/balances/2026-10-01"),
+            body: None,
         },
         Case {
             tool: "request_sync",

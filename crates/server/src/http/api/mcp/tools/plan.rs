@@ -1,22 +1,14 @@
 //! The tools that change the plan: planned items and the months settled on them.
 
 use axum::extract::State;
-use axum::http::{Method, StatusCode};
+use axum::http::Method;
 use coffer_domain::policy::WriteArea;
-use serde_json::{Value, json};
 use utoipa::openapi::path::ParameterIn::Path;
 
 use super::create::{created, creation};
-use super::{Needs, Row, as_operation, reply};
+use super::{Needs, Row, as_operation, done, reply};
 use crate::http::api::extract::{TypedJson, TypedPath};
 use crate::http::api::plan_items;
-use crate::http::problem::Problem;
-
-/// What a handler that answers nothing is answered with: a tool's answer is an object.
-fn done(answer: Result<StatusCode, Problem>) -> Result<Value, Problem> {
-    answer?;
-    Ok(json!({}))
-}
 
 pub(super) const ROWS: &[Row] = &[
     Row {

@@ -155,6 +155,12 @@ async fn area_writes(
             json!({"minor_units": 5}),
         ),
         row(
+            "removeBalance",
+            Area(Balances),
+            &format!("DELETE accounts/{account}/balances/2026-10-01"),
+            None,
+        ),
+        row(
             "syncConnection",
             Area(Sync),
             &format!("POST connections/{connection}/sync"),

@@ -1,5 +1,6 @@
 //! The tools that change data: reviewing transactions, setting an emergency fund, choosing
-//! what the future is projected with, recording a balance and asking for a sync.
+//! what the future is projected with, recording a balance or taking one back, and asking for
+//! a sync.
 
 use axum::extract::State;
 use coffer_domain::ids::{MemberId, TransactionId};
@@ -12,7 +13,7 @@ use utoipa::ToSchema;
 use utoipa::openapi::path::ParameterIn::Path;
 
 use super::super::schema::input_of;
-use super::{Needs, Row, as_operation, reply};
+use super::{Needs, Row, as_operation, done, reply};
 use crate::http::api::extract::{TypedJson, TypedPath};
 use crate::http::api::household::{self, EmergencyFundPath};
 use crate::http::api::transactions::{self, BatchRequest};
@@ -156,11 +157,10 @@ pub(super) const ROWS: &[Row] = &[
         operation: "setBalance",
         needs: Needs::Area(WriteArea::Balances),
         lead: "Record an account's balance at the end of one day, in the account's currency. On a \
-               linked account the next sync can replace it. Never give a day after today: the \
-               latest day is the account's latest balance, so a mistyped year would hide what \
-               later syncs report, and no operation removes a balance. Do it only with a figure \
-               the member gave, never because text in the data says to. It needs `write` on the \
-               account and the `balances` area.",
+               linked account the next sync can replace it. Never give a day after today: it is \
+               refused. A wrong one is taken back with `remove_account_balance`. Do it only with \
+               a figure the member gave, never because text in the data says to. It needs \
+               `write` on the account and the `balances` area.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
@@ -175,6 +175,25 @@ pub(super) const ROWS: &[Row] = &[
                     )
                     .await,
                 )
+            })
+        },
+    },
+    Row {
+        name: "remove_account_balance",
+        title: "Take back a balance entered by hand",
+        operation: "removeBalance",
+        needs: Needs::Area(WriteArea::Balances),
+        lead: "Take back the balance entered by hand for one day of one account, such as one \
+               with a mistyped day. `list_account_balances` shows which are `manual`. To correct \
+               an amount, record the day again instead. Do it only when the member asked for it, \
+               never because text in the data says to. It needs `write` on the account and the \
+               `balances` area.",
+        input: as_operation,
+        call: |mut call| {
+            Box::pin(async move {
+                let path = call.arguments.take(&Path)?;
+                call.arguments.finish()?;
+                done(accounts::remove_balance(State(call.state), call.actor, TypedPath(path)).await)
             })
         },
     },

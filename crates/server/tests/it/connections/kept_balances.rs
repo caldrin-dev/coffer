@@ -283,7 +283,18 @@ async fn a_hand_set_balance_ahead_silences_no_report() {
         let target = world.account("Checking", "USD").await;
         report_on(&world, world.day(0), "90.00").await;
         world.bind_feed(target).await;
-        world.manual(target, world.day(-ahead), 10_000).await;
+        // Straight to the store, as one entered before a day to come was refused.
+        let mut tx = world.server.store.begin().await.unwrap();
+        tx.upsert_balance(coffer_store::BalanceSnapshot {
+            account: target,
+            on: world.day(-ahead),
+            balance_minor: 10_000,
+            source: coffer_domain::accounts::BalanceSource::Manual,
+            recorded_at: world.server.clock.now(),
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
 
         report_on(&world, world.today(), "100.00").await;
 

@@ -10,7 +10,7 @@
 //! Nothing here manages tokens, members, connections or secrets, moves money or deletes an
 //! account, transaction, planned item, category or rule. Paid and skipped marks do go:
 //! `unsettle_plan_item` takes one back, and `update_plan_item` removes some with a new
-//! amount or schedule. A tool that changes data is marked `Needs::Area` or
+//! amount or schedule. So does a balance entered by hand, with `remove_account_balance`. A tool that changes data is marked `Needs::Area` or
 //! `Needs::Household`, never `Needs::Read`, and the handler decides.
 
 mod categories;
@@ -23,11 +23,12 @@ use std::pin::Pin;
 use std::sync::LazyLock;
 
 use axum::Json;
+use axum::http::StatusCode;
 use coffer_domain::identity::Actor;
 use coffer_domain::policy::{Action, WriteArea, authorize, authorize_change};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::arguments::Arguments;
 use super::internal_problem;
@@ -104,6 +105,12 @@ fn as_operation(operation: &Operation) -> Result<JsonObject, MissingFromDocument
 fn reply<T: Serialize>(answer: Result<Json<T>, Problem>) -> Result<Value, Problem> {
     let Json(value) = answer?;
     serde_json::to_value(value).map_err(|_| internal_problem())
+}
+
+/// What a handler that answers nothing is answered with: a tool's answer is an object.
+fn done(answer: Result<StatusCode, Problem>) -> Result<Value, Problem> {
+    answer?;
+    Ok(json!({}))
 }
 
 /// Every row, in the order the tools are listed.

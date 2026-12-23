@@ -128,6 +128,9 @@ These can make the saving read too high:
   isn't spending. File it as spending or link it.
 - **A transfer between two currencies whose two sides differ by up to 5%** at the day's rate counts
   as moved whole. A fee that small isn't said.
+- **A card closed while the bank still owed money on it**: what was paid into it beyond its
+  charges counts as saved, though net worth no longer has it. A refund that reached another
+  account is counted there.
 
 These make it read too low:
 

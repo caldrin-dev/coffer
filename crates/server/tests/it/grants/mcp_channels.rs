@@ -326,8 +326,19 @@ async fn a_partly_granted_token_is_held_to_its_grants_by_the_plan_balance_and_sy
 
     let audited = world.audit_count().await;
     let day = json!({"on": "2026-10-01", "minor_units": 1});
+    let taken_back = json!({"on": "2026-10-01"});
     let balances = [(readable, "forbidden"), (hidden, "not_found")]
-        .map(|(account, code)| ("set_account_balance", with_account(&day, account), code));
+        .into_iter()
+        .flat_map(|(account, code)| {
+            [
+                ("set_account_balance", with_account(&day, account), code),
+                (
+                    "remove_account_balance",
+                    with_account(&taken_back, account),
+                    code,
+                ),
+            ]
+        });
     for (name, arguments, code) in household_writes(bank, plan, category)
         .into_iter()
         .chain(balances)
