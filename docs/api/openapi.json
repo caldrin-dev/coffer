@@ -16094,15 +16094,11 @@
             "format": "date-time"
           },
           "missing_transactions": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/MissingTransactionsView",
-                "description": "The days whose transactions may be missing for good, or `null`: when the bank answered\nagain after a long time without, they lay further back than the provider goes. Every sync\nsince is complete. No sync brings them any more: only the bank's statement shows them, and\na linked account takes no transaction entered by hand."
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MissingTransactionsView"
+            },
+            "description": "Stretches of days the bank sent nothing for, oldest first; empty for most accounts. If\nthe account was used then, transactions may be missing: when the bank was heard of again,\nthose days lay further back than the provider goes. An account nobody used can have one\ntoo. No sync brings them any more: only the bank's statement shows them, and a linked\naccount takes no transaction entered by hand."
           },
           "name": {
             "type": "string"
