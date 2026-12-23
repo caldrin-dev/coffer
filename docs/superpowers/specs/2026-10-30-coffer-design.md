@@ -765,6 +765,11 @@ the question or by un-merging them, is an answer about the provider records each
 - **Unbinding after the connection was removed only ends the binding.** Nothing could bring its records back, so
   every transaction and balance stays, and the account takes transactions entered by hand again. Such a
   provider account can't be bound again.
+- **Undoing a wrong binding is an API call**, `GET /api/v1/provider-accounts/{id}/unbind-preview` then
+  `POST .../unbind` naming the account it is bound to now (409 when it isn't), with the access of a bind.
+  The preview counts what leaves and what stays, and warns that an account the bank gave a new id would
+  lose the older history the new id doesn't report. A bind answers `rejoined`, `moved`, `left_behind`
+  and `records_other_currency`. It is no MCP tool.
 - A dismissed pair can still be merged by hand. While a transaction has an open question about another,
   no answer about the two stands: one a merge brought waits until the question is gone.
 
@@ -967,7 +972,7 @@ today in any case.
 ### 8.8 Deferred
 
 Rules (a §2 goal), transfer links, a starter category set and unbinding a
-provider account move to a later plan (FX: §8.10), as did MCP (§6.12, since built). Household settings
+provider account (since built, §8.4) move to a later plan (FX: §8.10), as did MCP (§6.12, since built). Household settings
 arrive in plan 3, the time zone later (§8.7).
 
 ### 8.9 Plan and forecast
