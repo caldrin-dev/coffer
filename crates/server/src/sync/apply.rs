@@ -211,8 +211,8 @@ struct Apply<'a> {
     /// Those of `vanished` that stay if nothing posts them (see
     /// [`Coverage::HeardWindow`]).
     unsure: HashSet<SourceRecordId>,
-    /// The held sources whose place a posted record of this fetch took.
-    posted: HashSet<SourceRecordId>,
+    /// The held sources whose place a record of this fetch took.
+    succeeded: HashSet<SourceRecordId>,
     /// Sources gone from the same fetch that another batch deletes: to
     /// matching they already are, and this one leaves them in place.
     vanishing: &'a HashSet<SourceRecordId>,
@@ -247,7 +247,7 @@ impl<'a> Apply<'a> {
             provider_account: provider_account.id,
             vanished: HashSet::new(),
             unsure: HashSet::new(),
-            posted: HashSet::new(),
+            succeeded: HashSet::new(),
             vanishing,
             report: ApplyReport::default(),
             rules: None,
@@ -380,7 +380,7 @@ pub(super) async fn apply_account_batch_beside(
 
     // 3. Remove the leftovers.
     for source in vanished.into_values() {
-        if apply.unsure.contains(&source.id) && !apply.is_posted(&source).await? {
+        if apply.unsure.contains(&source.id) && !apply.is_succeeded(&source).await? {
             apply.vanished.remove(&source.id);
             continue;
         }
@@ -458,11 +458,11 @@ impl Apply<'_> {
         self.vanished.contains(source) || self.vanishing.contains(source)
     }
 
-    /// Whether this connection has a posted record in the transaction of the
-    /// pending `source`, or would have if its provider account were bound.
-    async fn is_posted(&mut self, source: &SourceRecord) -> Result<bool, SyncError> {
+    /// Whether nothing is lost with the pending `source`: this connection has a posted record in
+    /// its transaction, or, for a held one, a record that stands for its purchase.
+    async fn is_succeeded(&mut self, source: &SourceRecord) -> Result<bool, SyncError> {
         let Some(transaction) = source.transaction else {
-            return self.is_posted_while_held(source.id).await;
+            return self.is_succeeded_while_held(source.id).await;
         };
         let sources = self.tx.sources_of(transaction).await?;
         Ok(sources

@@ -133,6 +133,121 @@ async fn a_charge_posts_its_hold_while_unbound_before_the_bank_says_more() {
     }
 }
 
+/// A card with an open hold, filed if `written_on`, that its bank still listed a day later,
+/// when it last spoke: nothing dated before that day is it speaking again.
+async fn with_an_open_hold(written_on: bool) -> (Household, AccountId, Purchase) {
+    let (home, card, _) = Household::two_banks().await;
+    let hold = home.hold("HOTEL");
+    home.learns(CARD, vec![hold.clone()]);
+    home.sync().await;
+    if written_on {
+        home.files(&home.bought_at(card, "HOTEL").await).await;
+    }
+    home.day_passes();
+    home.learns(CARD, Vec::new());
+    home.sync().await;
+    (home, card, hold)
+}
+
+/// When the card of [`relisted_then_charged`] is unbound.
+#[derive(Debug, Clone, Copy)]
+enum Unbound {
+    Never,
+    BeforeTheNewListing,
+    AfterTheNewListing,
+}
+
+/// A hold is listed again under a new id while its bank says nothing more, then charged with
+/// a tip. Returns what the account shows, and whether the purchase is still filed.
+async fn relisted_then_charged(unbound: Unbound, written_on: bool) -> (Vec<String>, bool) {
+    let (home, card, hold) = with_an_open_hold(written_on).await;
+    if matches!(unbound, Unbound::BeforeTheNewListing) {
+        home.unbinds(card).await;
+    }
+
+    home.day_passes();
+    let relisted = Purchase { listing: 1, ..hold };
+    home.change(CARD, |account| account.purchases = vec![relisted]);
+    home.sync().await;
+    if matches!(unbound, Unbound::AfterTheNewListing) {
+        home.unbinds(card).await;
+    }
+
+    home.day_passes();
+    let charge = home.purchase(1, "HOTEL", "-510.00");
+    home.change(CARD, |account| account.purchases = vec![charge]);
+    home.sync().await;
+    if !matches!(unbound, Unbound::Never) {
+        assert_eq!(home.waiting().await, ["HOTEL"], "{unbound:?}, {written_on}");
+        home.binds_again(card).await;
+    }
+    let all = home.world.transactions(card).await;
+    let filed = all.iter().any(|txn| txn.review == ReviewStatus::Reviewed);
+    (home.shops(card).await, filed)
+}
+
+/// The two listings are one hold, so the charge posts it and the purchase counts once, with
+/// what someone wrote on it, whether the card was bound or not.
+#[tokio::test]
+async fn a_hold_listed_again_under_a_new_id_is_posted_by_its_charge_while_unbound() {
+    for written_on in [true, false] {
+        let bound = relisted_then_charged(Unbound::Never, written_on).await;
+        assert_eq!(bound, (vec!["HOTEL".to_owned()], written_on));
+        for unbound in [Unbound::BeforeTheNewListing, Unbound::AfterTheNewListing] {
+            let known = relisted_then_charged(unbound, written_on).await;
+            assert_eq!(known, bound, "{unbound:?}, written on: {written_on}");
+        }
+    }
+}
+
+/// Bound again before the charge comes, the hold and its new listing are still one purchase.
+#[tokio::test]
+async fn a_hold_listed_again_while_unbound_comes_back_as_one() {
+    for written_on in [true, false] {
+        let (home, card, hold) = with_an_open_hold(written_on).await;
+        home.unbinds(card).await;
+
+        home.day_passes();
+        let relisted = Purchase { listing: 1, ..hold };
+        home.change(CARD, |account| account.purchases = vec![relisted]);
+        home.sync().await;
+        home.binds_again(card).await;
+
+        let shops = home.shops(card).await;
+        assert_eq!(shops, ["HOTEL (hold)"], "written on: {written_on}");
+    }
+}
+
+/// Two holds listed side by side are two purchases, however alike, and a new listing of one
+/// takes the place of one only.
+#[tokio::test]
+async fn two_alike_holds_stay_two_while_unbound() {
+    let (home, card, _) = Household::two_banks().await;
+    let first = home.hold("HOTEL");
+    let [second, third] = [1, 2].map(|listing| Purchase {
+        listing,
+        ..first.clone()
+    });
+    home.learns(CARD, vec![first.clone()]);
+    home.sync().await;
+    home.unbinds(card).await;
+
+    home.day_passes();
+    home.change(CARD, |account| {
+        account.purchases = vec![first, second.clone()]
+    });
+    home.sync().await;
+    assert_eq!(home.waiting().await, ["HOTEL (hold)", "HOTEL (hold)"]);
+
+    home.day_passes();
+    home.change(CARD, |account| account.purchases = vec![second, third]);
+    home.sync().await;
+    assert_eq!(home.waiting().await, ["HOTEL (hold)", "HOTEL (hold)"]);
+
+    home.binds_again(card).await;
+    assert_eq!(home.shops(card).await, ["HOTEL (hold)", "HOTEL (hold)"]);
+}
+
 /// A hold merged into its charge goes as soon as an answer leaves it out, bound or not: the
 /// charge posted it.
 #[tokio::test]

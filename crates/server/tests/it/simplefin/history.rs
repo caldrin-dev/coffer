@@ -44,6 +44,8 @@ struct Purchase {
     at: i64,
     amount: &'static str,
     pending: bool,
+    /// How many ids it had before this one.
+    listing: usize,
 }
 
 struct BankAccount {
@@ -82,7 +84,12 @@ async fn answer(
                 .filter(|purchase| purchase.at >= start)
                 .map(|purchase| {
                     json!({
-                        "id": format!("{}-{}", purchase.shop, purchase.pending),
+                        "id": format!(
+                            "{}-{}{}",
+                            purchase.shop,
+                            purchase.pending,
+                            "+".repeat(purchase.listing)
+                        ),
                         "posted": if purchase.pending { 0 } else { purchase.at },
                         "transacted_at": purchase.at,
                         "amount": purchase.amount,
@@ -167,6 +174,7 @@ impl Household {
             at: self.days_ago(days_ago),
             amount,
             pending: false,
+            listing: 0,
         }
     }
 

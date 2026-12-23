@@ -850,8 +850,11 @@ the question or by un-merging them, is an answer about the provider records each
 - **A hold that posts while unbound** is found as in a bound account's fetch. A record naming the
   hold takes its place. One naming nothing takes it if the usual rules place it on that hold alone,
   among the holds the same fetch takes back, so that the next bind puts it in the transaction the
-  hold left. The hold then goes even if the bank said nothing more (§6.2). A hold whose transaction
-  was told apart from another is not guessed at.
+  hold left. The hold then goes even if the bank said nothing more (§6.2), and so it does when what
+  took its place is the same hold listed under a new id: kept beside it, the two would each look like
+  the hold a later charge posts, which would then post neither. Two listings of one amount that were
+  in one transaction when it was unbound count as one hold for the same reason. A hold whose
+  transaction was told apart from another is not guessed at.
 - A dismissed pair can still be merged by hand. While a transaction has an open question about another,
   no answer about the two stands: one a merge brought waits until the question is gone.
 
