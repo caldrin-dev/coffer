@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use super::nearby::{Apart, Nearby, Pending, Purchase};
 use super::pairing::pair_by_day;
 use super::{
-    Candidate, DATE_TOLERANCE_DAYS, Incoming, MOST_CANDIDATES, Other, Placement, Replaced,
+    ByLooks, Candidate, DATE_TOLERANCE_DAYS, Incoming, MOST_CANDIDATES, Other, Placement, Replaced,
     Reported, within_successor_tolerance,
 };
 use crate::ids::TransactionId;
@@ -35,6 +35,8 @@ pub fn place(records: &[Incoming], candidates: &[Candidate]) -> Vec<Placement> {
         by_transaction: &by_transaction,
         placed: vec![None; records.len()],
         taken: HashMap::new(),
+        asking: HashSet::new(),
+        asked_about: HashSet::new(),
     };
     fetch.join_named();
     for likeness in Likeness::IN_ORDER {
@@ -114,6 +116,10 @@ struct Fetch<'a> {
     placed: Vec<Option<Placement>>,
     /// The transactions joined, and the record that did.
     taken: HashMap<TransactionId, usize>,
+    /// The records that would have joined a transaction if nobody had told either apart, and
+    /// those transactions: nothing else takes them, so that M6 flags the one with the other.
+    asking: HashSet<usize>,
+    asked_about: HashSet<TransactionId>,
 }
 
 impl<'a> Fetch<'a> {
@@ -128,10 +134,36 @@ impl<'a> Fetch<'a> {
         self.taken.insert(transaction, record);
     }
 
-    /// Whether a new record may still join `candidate`.
-    fn open(&self, candidate: usize) -> bool {
+    /// `record` and `candidate` look like one purchase: they join, or a person is asked.
+    fn pair(&mut self, record: usize, candidate: usize) {
+        let transaction = self.candidates[candidate].transaction;
+        let both = [
+            self.records[record].by_looks,
+            self.candidates[candidate].by_looks,
+        ];
+        if both.contains(&ByLooks::Asks) {
+            self.asking.insert(record);
+            self.asked_about.insert(transaction);
+        } else {
+            self.join(record, transaction);
+        }
+    }
+
+    /// Whether a record still looks for a transaction to join.
+    fn looks(&self, record: usize) -> bool {
+        self.placed[record].is_none() && !self.asking.contains(&record)
+    }
+
+    /// Whether no record is in `candidate`, of this connection or of this fetch.
+    fn free(&self, candidate: usize) -> bool {
         let one = &self.candidates[candidate];
         one.own_form == Reported::Nothing && !self.taken.contains_key(&one.transaction)
+    }
+
+    /// Whether a new record may still join `candidate`.
+    fn open(&self, candidate: usize) -> bool {
+        let transaction = &self.candidates[candidate].transaction;
+        self.free(candidate) && !self.asked_about.contains(transaction)
     }
 
     /// Whether someone said `record` is another purchase than `candidate`.
@@ -223,7 +255,7 @@ impl<'a> Fetch<'a> {
         }
         let mut alike: BTreeMap<(i64, &str), Alike> = BTreeMap::new();
         for (place, record) in self.records.iter().enumerate() {
-            if self.placed[place].is_none()
+            if self.looks(place)
                 && !record.description_key.is_empty()
                 && likeness.is_of_record(record)
             {
@@ -254,7 +286,7 @@ impl<'a> Fetch<'a> {
                 places.iter().map(|&place| of[place].day).collect()
             };
             for (left, right) in pair_by_day(&days(&new, self.bought), &days(&open, self.known)) {
-                self.join(new[left], self.candidates[open[right]].transaction);
+                self.pair(new[left], open[right]);
             }
         }
     }
@@ -284,11 +316,11 @@ impl<'a> Fetch<'a> {
         }
     }
 
-    /// The candidates still open, by amount, and those that are holds by key.
-    fn still_open(&self) -> Nearby<'a> {
-        let open = self.by_transaction.iter().copied();
-        let open = open.filter(|&place| self.open(place));
-        Nearby::new(self.known, open, |place| self.candidates[place].own_hold)
+    /// The candidates that are `left`, by amount, and those that are holds by key.
+    fn those(&self, left: impl Fn(usize) -> bool) -> Nearby<'a> {
+        let places = self.by_transaction.iter().copied();
+        let places = places.filter(|&place| left(place));
+        Nearby::new(self.known, places, |place| self.candidates[place].own_hold)
     }
 
     /// M4 and M5: a record and a candidate that may be one purchase, though the
@@ -296,9 +328,9 @@ impl<'a> Fetch<'a> {
     fn pair_only_matches(&mut self) {
         let left = || {
             let records = self.by_id.iter().copied();
-            records.filter(|&record| self.placed[record].is_none())
+            records.filter(|&record| self.looks(record))
         };
-        let open = self.still_open();
+        let open = self.those(|place| self.open(place));
         let records = Nearby::new(self.bought, left(), |record| !self.records[record].pending);
         let only_matches: Vec<(usize, usize)> = left()
             .filter_map(|record| {
@@ -316,14 +348,14 @@ impl<'a> Fetch<'a> {
             })
             .collect();
         for (record, only) in only_matches {
-            self.join(record, self.candidates[only].transaction);
+            self.pair(record, only);
         }
     }
 
     /// M6: what is left becomes new, flagged with what it may be and with its
     /// other form (pending beside posted) wherever that is.
     fn flag_the_rest(self) -> Vec<Placement> {
-        let open = self.still_open();
+        let open = self.those(|place| self.free(place));
         let forms = [Reported::Pending, Reported::Posted];
         let [pending, posted] = forms.map(|form| OtherForm::of(&self, form));
         let mut new_holds: HashMap<usize, Vec<usize>> = HashMap::new();

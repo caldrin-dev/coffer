@@ -88,6 +88,18 @@ pub struct Incoming {
     /// The transactions someone said are another purchase than this record, which it neither
     /// joins nor is flagged with. Only a record held since it left a transaction has any.
     pub apart: Vec<TransactionId>,
+    /// [`ByLooks::Asks`] when someone told the transaction it left apart from another.
+    pub by_looks: ByLooks,
+}
+
+/// What becomes of a record and a transaction that look like one purchase (M3 to M5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ByLooks {
+    /// They pair.
+    Joins,
+    /// Either was told apart from something, which a new pairing could undo: the record
+    /// becomes new, flagged with the transaction, and a person says.
+    Asks,
 }
 
 /// Where the record that another one replaces is.
@@ -139,6 +151,9 @@ pub struct Candidate {
     /// what a new record may bring back while this one has not. A record that may be
     /// theirs never joins this one while they have none.
     pub apart_from_lost: Vec<TransactionId>,
+    /// [`ByLooks::Asks`] when someone told it apart from another and the records are those
+    /// of a provider account being bound.
+    pub by_looks: ByLooks,
 }
 
 /// Where a new record goes.

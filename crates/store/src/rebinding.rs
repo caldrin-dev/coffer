@@ -277,6 +277,29 @@ impl StoreTx {
         Ok(apart)
     }
 
+    /// Every transaction someone said is another purchase than some other, whether that one is
+    /// in its account, in another, waiting for its records or gone since: a record of it, or
+    /// one that left it, is on one side of an answer and those of the other side aren't here.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn told_apart_from_any(&mut self) -> Result<HashSet<TransactionId>, StoreError> {
+        let rows = sqlx::query(
+            "WITH sides AS ( \
+                 SELECT k.answer_id, k.side, CASE WHEN k.source_id IS NULL THEN k.transaction_id \
+                     ELSE COALESCE(s.transaction_id, s.left_transaction_id) END AS place \
+                 FROM kept_apart_records k LEFT JOIN transaction_sources s ON s.id = k.source_id) \
+             SELECT DISTINCT one.place AS place FROM sides one \
+             JOIN sides other ON other.answer_id = one.answer_id AND other.side <> one.side \
+             WHERE one.place IS NOT NULL AND other.place IS NOT one.place",
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| parsed(row, "place")).collect()
+    }
+
     /// Forget the answers that the held record `source` is another purchase than a record
     /// still in the transaction it left, or that left it too. Someone merged the two after
     /// answering, and `source` is about to go elsewhere: apart again, but not said to be two.

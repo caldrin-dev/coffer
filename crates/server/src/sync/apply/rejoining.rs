@@ -9,12 +9,17 @@
 //! 3. It is in another account and still has records: it stays, and they are placed as new.
 //!
 //! The others are placed as new, as on a first binding.
+//!
+//! No matching here undoes what a person told apart: a record that left a transaction told
+//! apart from another joins nothing it only looks like, and nothing joins such a transaction
+//! that way. What would have joined is flagged with it instead.
 
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{AccountId, SourceRecordId, TransactionId};
+use coffer_domain::matching::ByLooks;
 use coffer_domain::transactions::TransactionFlag;
 use coffer_store::{
     AccountRecord, KeptApart, ProviderAccountRecord, SourceRecord, StoreTx, TransactionRecord,
@@ -93,6 +98,15 @@ fn latest(records: &[SourceRecord]) -> Option<&SourceRecord> {
 }
 
 impl Apply<'_> {
+    /// Whether what looks like `transaction`, or a record that left it, may join by that.
+    pub(super) fn by_looks(&self, transaction: Option<&TransactionId>) -> ByLooks {
+        if transaction.is_some_and(|one| self.ask_about.contains(one)) {
+            ByLooks::Asks
+        } else {
+            ByLooks::Joins
+        }
+    }
+
     /// `source`, a new held record, says it replaces the one its provider calls `named`: if
     /// that is held too, it left the same transaction, unless another record that is still
     /// reported does already. Several naming one record are several purchases.
@@ -128,8 +142,14 @@ impl Apply<'_> {
         // purchase may be waiting for its own, and must not be taken for this one.
         let apart = self.tx.told_apart_from_held(self.provider_account).await?;
         let apart_from = |source: &SourceRecord| apart.get(&source.id).cloned().unwrap_or_default();
+        self.ask_about = self.tx.told_apart_from_any().await?;
+        let by_looks: HashMap<SourceRecordId, ByLooks> = held
+            .iter()
+            .map(|source| (source.id, self.by_looks(left.get(&source.id))))
+            .collect();
         let as_new = |source: SourceRecord| Unplaced {
             apart: apart_from(&source),
+            by_looks: by_looks[&source.id],
             held: Some(source.id),
             moving: None,
             record: Record::from_held(source),
@@ -164,6 +184,7 @@ impl Apply<'_> {
                 new.push(Unplaced {
                     record: Record::from_held(says.clone()),
                     held: Some(says.id),
+                    by_looks: by_looks[&says.id],
                     apart: records.iter().flat_map(apart_from).collect(),
                     moving: Some(Box::new(Moving {
                         transaction,

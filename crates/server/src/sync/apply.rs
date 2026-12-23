@@ -309,6 +309,9 @@ struct Apply<'a> {
     latest_before: Option<Date>,
     /// The answers about the account before this apply, those that no longer stood too.
     told: Vec<KeptApart>,
+    /// The transactions told apart from any other, while a provider account is being bound:
+    /// what looks like one of them is asked about, never joined. A sync has none.
+    ask_about: HashSet<TransactionId>,
 }
 
 impl<'a> Apply<'a> {
@@ -331,6 +334,7 @@ impl<'a> Apply<'a> {
             touched: BTreeSet::new(),
             latest_before: None,
             told: Vec::new(),
+            ask_about: HashSet::new(),
         }
     }
 }

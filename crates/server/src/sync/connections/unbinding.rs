@@ -81,8 +81,8 @@ impl Plan {
         account: AccountId,
     ) -> Result<Self, SyncError> {
         let told = tx.kept_apart(account, &[]).await?;
-        let answered = told.iter().filter(|side| side.stands);
-        let mut needed: HashSet<TransactionId> = answered.map(|side| side.transaction).collect();
+        // Whether or not the answer stands now, binding again must know which these were.
+        let mut needed: HashSet<TransactionId> = tx.told_apart_from_any().await?;
         // One that another provider account's held record left is where that goes back to.
         needed.extend(tx.awaited_by_others(fed.id).await?);
         let days = tx.reported_days(fed.id, account).await?;

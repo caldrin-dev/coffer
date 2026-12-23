@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 use coffer_domain::audit::{AuditActor, AuditChanges};
 use coffer_domain::ids::{SourceRecordId, TransactionId};
 use coffer_domain::matching::{
-    Candidate, DATE_TOLERANCE_DAYS, Elsewhere, Incoming, Other, Placement, Replaced, Reported,
-    description_key, place,
+    ByLooks, Candidate, DATE_TOLERANCE_DAYS, Elsewhere, Incoming, Other, Placement, Replaced,
+    Reported, description_key, place,
 };
 use coffer_domain::rules;
 use coffer_domain::transactions::{Memo, Payee, TransactionFlag, TransactionOrigin};
@@ -36,6 +36,8 @@ pub(super) struct Unplaced {
     pub(super) held: Option<SourceRecordId>,
     /// The transactions someone said are another purchase than it.
     pub(super) apart: Vec<TransactionId>,
+    /// Whether it may join a transaction it only looks like.
+    pub(super) by_looks: ByLooks,
     /// The transaction it is in already, just moved here from another account.
     pub(super) moving: Option<Box<Moving>>,
 }
@@ -46,7 +48,16 @@ impl Unplaced {
             record,
             held,
             apart: Vec::new(),
+            by_looks: ByLooks::Joins,
             moving: None,
+        }
+    }
+
+    fn incoming(&self, replaces: Option<Replaced>) -> Incoming {
+        Incoming {
+            apart: self.apart.clone(),
+            by_looks: self.by_looks,
+            ..incoming(&self.record, replaces)
         }
     }
 }
@@ -92,6 +103,7 @@ fn incoming(record: &Record, replaces: Option<Replaced>) -> Incoming {
         pending: record.fields.pending,
         replaces,
         apart: Vec::new(),
+        by_looks: ByLooks::Joins,
     }
 }
 
@@ -175,10 +187,7 @@ impl Apply<'_> {
         let incoming: Vec<Incoming> = new
             .iter()
             .zip(named)
-            .map(|(one, replaces)| Incoming {
-                apart: one.apart.clone(),
-                ..incoming(&one.record, replaces)
-            })
+            .map(|(one, replaces)| one.incoming(replaces))
             .collect();
         let days = incoming
             .iter()
@@ -425,6 +434,7 @@ impl Apply<'_> {
             orphaned: row.sources.is_empty(),
             reported: form_of(live()),
             apart_from_lost,
+            by_looks: self.by_looks(Some(&row.transaction)),
         }
     }
 
