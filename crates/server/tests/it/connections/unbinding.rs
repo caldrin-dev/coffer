@@ -8,6 +8,7 @@ use coffer_domain::accounts::AccountKind;
 use coffer_domain::audit::AuditActor;
 use coffer_domain::identity::{Actor, Role, Scope, Via};
 use coffer_domain::ids::{AgentTokenId, ProviderAccountId};
+use coffer_domain::money::Currency;
 use coffer_domain::policy::{TokenAreas, WriteArea};
 use coffer_domain::sync::SyncTrigger;
 use coffer_server::ledger::transactions::{Patch, TransactionPatch};
@@ -231,15 +232,77 @@ async fn the_daily_values_of_both_accounts_are_a_rebuilds_after_a_move() {
     assert_eq!(world.history(right).await, there);
 }
 
+/// The provider changes its account's currency while its records are held: none of an amount
+/// is brought into an account of the new one, whether it was ever bound or not.
+#[tokio::test]
+async fn a_held_amount_never_becomes_another_currencys() {
+    for bound_before in [false, true] {
+        let case = format!("bound before: {bound_before}");
+        let world = world().await;
+        let old = vec![txn("t-1", "-4.50"), txn("t-2", "-7.25")];
+        world
+            .sync_once(vec![reported(FEED, "USD", None, old)])
+            .await;
+        let dollars = world.account("Checking", "USD").await;
+        let euros = world.account("Euro account", "EUR").await;
+        if bound_before {
+            world.bind_feed(dollars).await;
+            world.unbind_feed().await.unwrap();
+        }
+        let new = vec![txn("t-2", "-7.25"), txn("t-3", "-1.00")];
+        world
+            .sync_once(vec![reported(FEED, "EUR", None, new.clone())])
+            .await;
+        let feed = world.provider_account(FEED).await;
+
+        let sync = &world.server.sync;
+        let bound = sync.bind(&world.alice, feed.id, euros).await.unwrap();
+
+        assert_eq!(bound.records_other_currency, 1, "{case}: not counted");
+        let there = world.transactions(euros).await;
+        let mut ids: Vec<&str> = there
+            .iter()
+            .map(|one| one.sources[0].provider_txn_id.as_str())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["t-2", "t-3"], "{case}: not those in euros");
+        let held = async || {
+            let mut tx = world.server.store.begin_read().await.unwrap();
+            tx.held_sources(feed.id).await.unwrap()
+        };
+        let left = held().await;
+        assert_eq!(left.len(), 1, "{case}: lost, or brought in");
+        assert!(
+            left[0].currency == Some(Currency::parse("USD").unwrap()),
+            "{case}: relabelled"
+        );
+
+        // Later syncs leave it held, and so does unbinding.
+        world
+            .sync_once(vec![reported(FEED, "EUR", None, new)])
+            .await;
+        assert_eq!(world.transactions(euros).await.len(), 2, "{case}: later");
+        world.unbind_feed().await.unwrap();
+        world
+            .sync_once(vec![reported(FEED, "USD", None, Vec::new())])
+            .await;
+        world.bind_feed(dollars).await;
+        let there = world.transactions(dollars).await;
+        assert_eq!(there.len(), 1, "{case}: not back in its currency");
+        assert_eq!(there[0].amount_minor, -450, "{case}: another amount");
+        assert_eq!(held().await.len(), 2, "{case}: euros in dollars");
+    }
+}
+
 /// The provider changes its account's currency after someone wrote on a transaction of it:
-/// no account of the new currency takes that transaction, and nothing is bound or created.
+/// no account of the new currency takes that transaction, which stays and is counted, while
+/// the rest binds.
 #[tokio::test]
 async fn a_transaction_never_moves_to_an_account_of_another_currency() {
     let world = world().await;
     let spent = |currency| reported(FEED, currency, None, vec![txn("t-1", "-4.50")]);
     world.sync_once(vec![spent("USD")]).await;
     let dollars = world.account("Checking", "USD").await;
-    let euros = world.account("Euro account", "EUR").await;
     world.bind_feed(dollars).await;
     let written_on = world.transactions(dollars).await.remove(0).id;
     let patch = TransactionPatch {
@@ -253,11 +316,11 @@ async fn a_transaction_never_moves_to_an_account_of_another_currency() {
     world.sync_once(vec![spent("EUR")]).await;
     let feed = world.provider_account(FEED).await;
     assert_eq!(feed.currency_raw, "EUR");
-    let (before, audited) = (world.transactions(dollars).await, world.audit().await.len());
+    let before = world.transactions(dollars).await;
 
     let sync = &world.server.sync;
-    let refused = sync.bind(&world.alice, feed.id, euros).await;
-    assert!(matches!(refused, Err(SyncError::MovesAnotherCurrency)));
+    let refused = sync.bind(&world.alice, feed.id, dollars).await;
+    assert!(matches!(refused, Err(SyncError::CurrencyMismatch)));
     let input = NewLinkedAccountInput {
         name: None,
         kind: Some(AccountKind::Checking),
@@ -267,16 +330,22 @@ async fn a_transaction_never_moves_to_an_account_of_another_currency() {
         belongs_to: None,
         beneficiary: None,
     };
-    let refused = sync.create_account_and_bind(&world.alice, feed.id, input);
-    let refused = refused.await;
-    assert!(matches!(refused, Err(SyncError::MovesAnotherCurrency)));
+    let created = sync.create_account_and_bind(&world.alice, feed.id, input);
+    let euros = created.await.unwrap().account.id;
 
     let after = world.transactions(dollars).await;
     assert!(after == before, "the transaction changed");
-    assert!(world.transactions(euros).await.is_empty(), "moved");
-    assert_eq!(world.provider_account(FEED).await.account, None);
-    let now = world.audit().await.len();
-    assert_eq!(now, audited, "something was written, or an account created");
+    let there = world.transactions(euros).await;
+    assert_eq!(there.len(), 1, "what came again in euros");
+    assert!(there[0].id != written_on, "moved");
+    let bound = world.audit_actions("provider_account.bind").await;
+    let bound = &bound.last().unwrap().changes;
+    let bound = serde_json::to_value(bound).unwrap().to_string();
+    assert!(bound.contains("left_behind"), "not in the audit entry");
+
+    world.unbind_feed().await.unwrap();
+    let again = sync.bind(&world.alice, feed.id, euros).await.unwrap();
+    assert_eq!(again.left_behind, 1, "not counted");
 }
 
 /// A failure at the unbind's last write undoes all of it.

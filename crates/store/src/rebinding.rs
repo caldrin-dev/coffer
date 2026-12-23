@@ -146,9 +146,28 @@ impl StoreTx {
             .collect()
     }
 
+    /// The transaction the held record `source` left, if any, won't get it back: see
+    /// [`StoreTx::left_behind`].
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn leave_behind(&mut self, source: SourceRecordId) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT OR IGNORE INTO transactions_left_behind (provider_account_ref, transaction_id) \
+             SELECT provider_account_ref, left_transaction_id FROM transaction_sources \
+             WHERE id = ? AND left_transaction_id IS NOT NULL",
+        )
+        .bind(source.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        Ok(())
+    }
+
     /// How many transactions lost the held record of `provider_account` that left them, taken
-    /// back by the provider, and have no record nor any that left them. Those that got one
-    /// back are forgotten.
+    /// back by the provider or gone to an account of another currency, and have no record nor
+    /// any that left them. Those that got one back are forgotten.
     ///
     /// # Errors
     ///

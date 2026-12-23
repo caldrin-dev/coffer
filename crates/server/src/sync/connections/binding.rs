@@ -76,8 +76,8 @@ impl SyncService {
     /// the provider account is already bound, its connection is removed or
     /// the account is closed, or a transaction would move to the account its transfer's
     /// other leg is in; [`SyncError::CurrencyMismatch`] when the
-    /// currencies differ; [`SyncError::MovesAnotherCurrency`] when a transaction that would
-    /// move there is in another; storage failures.
+    /// currencies differ now (records held in another one stay held, and are counted);
+    /// storage failures.
     pub async fn bind(
         &self,
         actor: &Actor,
@@ -259,13 +259,6 @@ async fn bind_in(
     if currency != target.currency {
         return Err(SyncError::CurrencyMismatch);
     }
-    // The provider may have changed its account's currency since it was last bound.
-    if tx
-        .would_move_another_currency(provider_account, account)
-        .await?
-    {
-        return Err(SyncError::MovesAnotherCurrency);
-    }
     let mut bound = tx.bind_provider_account(provider_account, account).await?;
     let brought_in = tx
         .bring_in_kept_balances(provider_account, account, currency)
@@ -310,6 +303,7 @@ async fn bind_in(
             .set("rejoined", i64::from(report.rejoined))
             .set("moved", i64::from(report.moved))
             .set("left_behind", i64::from(left_behind))
+            .set("records_other_currency", i64::from(report.other_currency))
             .set("balances_brought_in", i64::from(brought_in.written))
             .set("balances_first_day", brought_in.first_day)
             .set("balances_last_day", brought_in.last_day)
@@ -335,6 +329,7 @@ async fn bind_in(
         rejoined: report.rejoined,
         moved: report.moved,
         left_behind,
+        records_other_currency: report.other_currency,
     };
     Ok((bound, balance))
 }

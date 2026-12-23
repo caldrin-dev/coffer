@@ -232,9 +232,13 @@ pub struct BoundView {
     /// Transactions moved here from the account it was bound to before, with everything
     /// entered on them.
     pub moved: u32,
-    /// Transactions kept when it was unbound whose record the provider took back since. They
-    /// stay where they are, flagged `source_removed`, and may show a purchase twice.
+    /// Transactions kept when it was unbound that got no record back, since the provider took
+    /// it back or they are in another currency than this account. They stay where they are,
+    /// flagged `source_removed`, and may show a purchase twice.
     pub left_behind: u32,
+    /// Records the provider reported in another currency than this account's, before it
+    /// changed its own. An amount is never converted: they stay held, in no transaction.
+    pub records_other_currency: u32,
 }
 
 /// Whether an actor holding `access` may see `provider_account`: a bound

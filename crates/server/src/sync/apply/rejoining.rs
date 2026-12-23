@@ -6,7 +6,10 @@
 //!    it, and they go back to it. Matching then says whether the purchase is here already: if
 //!    so and a person touched only one of the two, that one takes the other's records; if
 //!    they touched both, both stay, flagged.
-//! 3. It is in another account and still has records: it stays, and they are placed as new.
+//! 3. It is in another account and still has records, or is in another currency than this
+//!    one: it stays, and they are placed as new.
+//!
+//! A record in another currency than the account is none of these: it stays held.
 //!
 //! The others are placed as new, as on a first binding.
 //!
@@ -52,8 +55,8 @@ struct OldAccount {
 
 /// Runs the held records of a provider account just bound to `account` through the rules
 /// above and matching. `by` is who bound it: a move to another account is theirs, and so is
-/// an answer it ends; the rest is audited as the sync's. The caller has checked that nothing
-/// moves to an account of another currency.
+/// an answer it ends; the rest is audited as the sync's. A record in another currency than
+/// `account`'s stays held and is only counted, and so does the transaction it left.
 ///
 /// # Errors
 ///
@@ -70,9 +73,12 @@ pub async fn apply_held(
     if provider_account.account != Some(account.id) {
         return Err(SyncError::Invalid(BINDING_MISMATCH));
     }
-    let held = tx.held_sources(provider_account.id).await?;
+    let held = tx.held_sources(provider_account.id).await?.into_iter();
+    let (held, other): (Vec<_>, Vec<_>) =
+        held.partition(|source| source.currency == Some(account.currency));
     let vanishing = HashSet::new();
     let mut apply = Apply::new(tx, now, &provider_account, &vanishing);
+    apply.report.other_currency = u32::try_from(other.len()).unwrap_or(u32::MAX);
     apply.told = apply.tx.kept_apart(account.id, &[]).await?;
     let (new, repriced) = apply.rejoin_or_move(&account, by, held).await?;
     let old = apply.move_here(&account, by, &new).await?;
@@ -173,6 +179,12 @@ impl Apply<'_> {
                     repriced.extend(self.rejoin(&transaction, &records, &shown).await?);
                     self.report.rejoined += 1;
                     continue;
+                }
+            } else if transaction.sources.is_empty() && transaction.currency != account.currency {
+                // Its records came again in this account's currency since: they are placed
+                // as new, and it is left behind.
+                for source in &records {
+                    self.tx.leave_behind(source.id).await?;
                 }
             } else if transaction.sources.is_empty()
                 && let Some(says) = latest(&records)

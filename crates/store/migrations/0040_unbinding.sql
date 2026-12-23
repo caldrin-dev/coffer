@@ -22,8 +22,24 @@ ALTER TABLE transaction_sources
     ADD COLUMN left_began_as_hold INTEGER NOT NULL DEFAULT 0
         CHECK (left_began_as_hold IN (0, 1));
 
--- The transactions a provider took back its held record of: nothing points at them any more,
--- and the next binding counts those that got no record back.
+-- The currency a record's amount was converted in. The provider can change its account's
+-- currency while the record is held, and its amount means nothing in another one: binding
+-- leaves it held. One stored before this was converted in the currency of the account it
+-- feeds; for a provider account that feeds none, the one it gives now is all there is to go
+-- by. That is the provider's text: one coffer doesn't know is no account's.
+ALTER TABLE transaction_sources
+    ADD COLUMN currency TEXT;
+
+UPDATE transaction_sources
+SET currency = (
+    SELECT COALESCE(a.currency, p.currency_raw)
+    FROM provider_accounts p LEFT JOIN accounts a ON a.id = p.account_id
+    WHERE p.id = transaction_sources.provider_account_ref
+);
+
+-- The transactions the next binding leaves without a record, and counts: a provider took
+-- back its held record of them, or its record went elsewhere since they are in another
+-- currency than the account bound to.
 CREATE TABLE transactions_left_behind (
     provider_account_ref TEXT NOT NULL REFERENCES provider_accounts (id),
     transaction_id       TEXT NOT NULL REFERENCES transactions (id) ON DELETE CASCADE,

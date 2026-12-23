@@ -511,32 +511,6 @@ impl StoreTx {
             .transpose()
     }
 
-    /// Whether binding `provider_account` to `account` would move a transaction of another
-    /// currency there: one that a held record of it left, in another account, without records.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures.
-    pub async fn would_move_another_currency(
-        &mut self,
-        provider_account: ProviderAccountId,
-        account: AccountId,
-    ) -> Result<bool, StoreError> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM transaction_sources own \
-             JOIN transactions t ON t.id = own.left_transaction_id \
-             JOIN accounts a ON a.id = ?2 \
-             WHERE own.provider_account_ref = ?1 AND t.account_id <> a.id \
-             AND t.currency <> a.currency \
-             AND NOT EXISTS (SELECT 1 FROM transaction_sources s WHERE s.transaction_id = t.id))",
-        )
-        .bind(provider_account.to_string())
-        .bind(account.to_string())
-        .fetch_one(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)
-    }
-
     /// The provider accounts of `connection` that feed an account, oldest first.
     ///
     /// # Errors

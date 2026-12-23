@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId, SourceRecordId, TransactionId};
+use coffer_domain::money::Currency;
 use coffer_domain::rules::Rule;
 use coffer_domain::time::IanaZone;
 use coffer_domain::transactions::{Description, Memo, Payee, TransactionFlag};
@@ -162,6 +163,8 @@ pub struct ApplyReport {
     pub rejoined: u32,
     /// Transactions that came from another account, with the records that had left them.
     pub moved: u32,
+    /// Held records left held by a binding: they are in another currency than the account.
+    pub other_currency: u32,
 }
 
 impl ApplyReport {
@@ -177,6 +180,7 @@ impl ApplyReport {
         self.skipped += other.skipped;
         self.rejoined += other.rejoined;
         self.moved += other.moved;
+        self.other_currency += other.other_currency;
     }
 }
 
@@ -193,17 +197,20 @@ struct Record {
     dated_in: Option<IanaZone>,
     /// See [`SourceRecord::transacted_in`].
     transacted_in: Option<IanaZone>,
+    /// See [`SourceRecord::currency`].
+    currency: Option<Currency>,
 }
 
 impl Record {
-    /// The record, its texts sanitized; `None` when its provider id or raw
-    /// amount is malformed.
-    fn new(normalized: NormalizedTransaction) -> Option<Self> {
+    /// The record, its amount in `currency`, its texts sanitized; `None` when its provider
+    /// id or raw amount is malformed.
+    fn new(normalized: NormalizedTransaction, currency: Option<Currency>) -> Option<Self> {
         if !valid_provider_id(&normalized.provider_id) || !valid_amount_raw(&normalized.amount_raw)
         {
             return None;
         }
         Some(Self {
+            currency,
             fields: ImportedFields {
                 posted_on: normalized.posted_on,
                 transacted_on: normalized.transacted_on,
@@ -239,6 +246,7 @@ impl Record {
             dating: None,
             dated_in: source.dated_in,
             transacted_in: source.transacted_in,
+            currency: source.currency,
         }
     }
 
@@ -270,6 +278,7 @@ impl Record {
             seen_at: now,
             dated_in: self.dated_in.clone(),
             transacted_in: self.transacted_in.clone(),
+            currency: self.currency,
         }
     }
 }
@@ -386,10 +395,14 @@ pub(super) async fn apply_account_batch_beside(
         .cloned()
         .collect();
     let total = batch.transactions.len() + batch.unusable.len();
-    let records: Vec<Record> = batch
-        .transactions
-        .into_iter()
-        .filter_map(Record::new)
+    // Its account's, which the caller checked is what the provider gives now.
+    let currency = match &batch.account {
+        Some(account) => Some(account.currency),
+        None => Currency::parse(&provider_account.currency_raw).ok(),
+    };
+    let records = batch.transactions.into_iter();
+    let records: Vec<Record> = records
+        .filter_map(|one| Record::new(one, currency))
         .collect();
     let skipped = u32::try_from(total - records.len()).unwrap_or(u32::MAX);
     if skipped > 0 {
@@ -628,6 +641,7 @@ impl Apply<'_> {
                 seen_at: self.now,
                 dated_in: record.dated_in.clone(),
                 transacted_in: record.transacted_in.clone(),
+                currency: record.currency,
             })
             .await?;
         // What was said of the record it names is said of it: that is the same purchase.

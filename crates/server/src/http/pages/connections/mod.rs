@@ -283,10 +283,7 @@ fn notice_for(err: &SyncError, form: FormKind) -> Option<Notice> {
             retry_after: Some(retry_seconds(*retry_after)),
             refused_row: None,
         },
-        SyncError::InProgress
-        | SyncError::Conflict(_)
-        | SyncError::CurrencyMismatch
-        | SyncError::MovesAnotherCurrency => {
+        SyncError::InProgress | SyncError::Conflict(_) | SyncError::CurrencyMismatch => {
             Notice::new(StatusCode::CONFLICT, capitalized(&err.to_string()))
         }
         SyncError::Invalid(_) => Notice::new(
