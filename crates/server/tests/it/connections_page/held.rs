@@ -28,7 +28,7 @@ fn release_fields(page: &Reply, connection: ConnectionId) -> [(&'static str, Str
         let value = form
             .split_once(&format!("name=\"{name}\" value=\""))
             .and_then(|(_, after)| after.split_once('"'))
-            .expect("the form has the field")
+            .unwrap()
             .0;
         (name, value.to_owned())
     })
