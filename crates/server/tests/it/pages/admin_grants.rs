@@ -355,15 +355,8 @@ async fn members_page_grants_edit_requires_csrf() {
     let (_, bob) = enrolled_member(&server, &alice).await;
     let original = only(checking, AccountLevel::Balances);
     let id = grants_token(&server, &bob, Scope::Write, original.clone()).await;
-    let path = edit_path(id);
-    let forms: [&[(&str, &str)]; 2] = [
-        &[("back", "members"), ("all", "write")],
-        &[("csrf", "forged"), ("back", "members"), ("all", "write")],
-    ];
-    for fields in forms {
-        let refused = admin.submit(&path, fields).await;
-        assert_eq!(refused.status, StatusCode::FORBIDDEN, "csrf is required");
-    }
+    let wider = [("back", "members"), ("all", "write")];
+    admin.assert_needs_csrf(&edit_path(id), &wider).await;
     assert_eq!(server.store.token_grants(id).await.unwrap(), original);
 }
 

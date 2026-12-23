@@ -184,13 +184,8 @@ async fn refused_area_changes_leave_the_token_as_it_was() {
         let refused = post(&mut admin, &path(id), &fields).await;
         assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
     }
-    for fields in [
-        vec![("area_plan", "yes")],
-        vec![("csrf", "forged"), ("area_plan", "yes")],
-    ] {
-        let refused = admin.submit(&path(id), &fields).await;
-        assert_eq!(refused.status, StatusCode::FORBIDDEN, "csrf is required");
-    }
+    let wider = [("area_plan", "yes")];
+    admin.assert_needs_csrf(&path(id), &wider).await;
 
     let (mut bob, _) = enrolled_member(&server, &alice).await;
     let not_his = post(&mut bob, &path(id), &[("area_everything", "yes")]).await;

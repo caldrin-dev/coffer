@@ -416,13 +416,7 @@ async fn grants_edit_requires_csrf() {
     }];
     let id = grants_token(&server, &alice, Scope::Write, original.clone()).await;
     let path = format!("/account/tokens/{id}/grants");
-    for fields in [
-        vec![("all", "write")],
-        vec![("csrf", "forged"), ("all", "write")],
-    ] {
-        let refused = admin.submit(&path, &fields).await;
-        assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    }
+    admin.assert_needs_csrf(&path, &[("all", "write")]).await;
     assert_eq!(server.store.token_grants(id).await.unwrap(), original);
 }
 
