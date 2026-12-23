@@ -143,10 +143,11 @@ pub enum Caution {
     /// A goal's due date has passed with money still to find.
     GoalOverdue { goal: LineSource, due_on: Date },
     /// One goal has spending linked to it, in the goal's own currency, on both the household's
-    /// accounts, counted or not, and an account that isn't the household's. What is linked in
-    /// another currency lowers no need, so it is no side. A contribution and the payment it funded would then both lower its need,
-    /// and the data can't tell, so the number stays and stops being firm. Link the payment or
-    /// the contribution, never both. A finished goal raises nothing.
+    /// accounts, counted or not, and an account that isn't the household's. A contribution and
+    /// the payment it funded would then both lower its need, and the data can't tell, so the
+    /// number stays and stops being firm. Link the payment or the contribution, never both. A
+    /// finished goal raises nothing. What is linked in another currency lowers no need, so it is
+    /// no side.
     GoalLinkedBothSides { goal: LineSource },
     /// Up to `amount` of what lowers one goal's need was spent on or before the day it starts
     /// (a refund since can make part of it later spending's). That may be its own, paid early,

@@ -11798,7 +11798,7 @@
           },
           {
             "type": "object",
-            "description": "One goal has spending linked to it, in the goal's own currency, on both the household's\naccounts, counted or not, and an account that isn't the household's. What is linked in\nanother currency lowers no need, so it is no side. A contribution and the payment it funded would then both lower its need,\nand the data can't tell, so the number stays and stops being firm. Link the payment or\nthe contribution, never both. A finished goal raises nothing.",
+            "description": "One goal has spending linked to it, in the goal's own currency, on both the household's\naccounts, counted or not, and an account that isn't the household's. A contribution and\nthe payment it funded would then both lower its need, and the data can't tell, so the\nnumber stays and stops being firm. Link the payment or the contribution, never both. A\nfinished goal raises nothing. What is linked in another currency lowers no need, so it is\nno side.",
             "required": [
               "goal",
               "kind"

@@ -299,7 +299,7 @@ async fn a_goal_shows_what_is_linked_to_it_in_another_currency() {
     );
 
     world
-        .spend_linked(checking, "2026-10-22", 5_600, travel, &trip)
+        .spend_linked(checking, "2026-10-22", -5_600, travel, &trip)
         .await;
     let refunded = text_of(&admin.get(PAGE).await.body);
 
