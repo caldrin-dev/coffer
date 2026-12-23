@@ -17,4 +17,5 @@ mod plan_versions;
 mod provider_dismissal;
 mod review_count;
 mod rules;
+mod spending;
 mod sync;
