@@ -46,7 +46,7 @@ async fn lived(home: &Household) -> World<'_> {
     let mut world = World::open(home).await;
     for day in sync_days() {
         world.sync(day).await;
-        if matches!(day.day(), 10 | 17) {
+        if day != day.last_of_month() {
             world.note_pending(day).await;
         }
         if day == LATE_RULE_ON {
@@ -99,10 +99,7 @@ async fn ask(world: &World<'_>, over: Over, name: &str, path: &str, query: Value
             format!("{key}={value}")
         });
         let written = written.collect::<Vec<_>>().join("&");
-        let started = std::time::Instant::now();
-        let answer = world.get(&format!("{path}?{written}")).await;
-        eprintln!("TIME {path}?{written} {:?}", started.elapsed());
-        return answer;
+        return world.get(&format!("{path}?{written}")).await;
     }
     match tool(&world.server, &world.token, name, query).await {
         Answer::Value(value) => value,
@@ -160,7 +157,11 @@ fn nothing_is_lost_or_doubled(world: &World<'_>, listed: &[Value]) {
         .iter()
         .map(|(seq, note)| {
             let entry = &world.home.entries[*seq];
-            (key_of(entry), note.clone())
+            let key = entry.pending_amount(TODAY).map_or_else(
+                || key_of(entry),
+                |held| (entry.account, entry.made, held, entry.text.clone()),
+            );
+            (key, note.clone())
         })
         .collect();
     written.sort();

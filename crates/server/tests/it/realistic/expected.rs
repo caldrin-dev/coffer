@@ -1,7 +1,7 @@
 //! What the API should answer, added up from the made-up ledger by plain code of its own:
 //! nothing here calls coffer's calculations.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Debug;
 
 use jiff::civil::{Date, date};
@@ -86,6 +86,7 @@ pub(super) fn filed(entry: &Entry, reviewed: Date) -> &[(Cat, i64)] {
 
 /// Tells a purchase that nothing near it can be mistaken for: no other record of its account
 /// has its amount within nine days, twice what matching allows between two dates and a day.
+/// An amount the ledger doesn't have is one too, so that comparing with the ledger shows it.
 pub(super) fn lone(home: &Household) -> impl Fn(Acct, Date, i64) -> bool {
     let mut days: HashMap<(Acct, i64), Vec<Date>> = HashMap::new();
     let mut add = |account, amount, day| days.entry((account, amount)).or_default().push(day);
@@ -101,10 +102,9 @@ pub(super) fn lone(home: &Household) -> impl Fn(Acct, Date, i64) -> bool {
         add(void.account, void.amount, void.made);
     }
     move |account, day, amount| {
-        let near = days[&(account, amount)]
-            .iter()
-            .filter(|other| (**other - day).get_days().abs() <= 9);
-        near.count() == 1
+        let same_amount = days.get(&(account, amount)).into_iter().flatten();
+        let near = same_amount.filter(|other| (**other - day).get_days().abs() <= 9);
+        near.count() <= 1
     }
 }
 
@@ -197,9 +197,10 @@ pub(super) fn actuals(home: &Household) -> Actuals {
 /// so it is known to be no spending.
 pub(super) fn unfiled(home: &Household) -> BTreeMap<String, (u64, i64)> {
     let mut found = BTreeMap::new();
-    for entry in home.posted_by(TODAY) {
-        let linked = links(home).iter().any(|(out, _)| out.seq == entry.seq);
-        if entry.amount < 0 && filed(entry, REVIEWED_THROUGH).is_empty() && !linked {
+    let linked: BTreeSet<_> = links(home).iter().map(|(out, _)| out.seq).collect();
+    let unlinked = |entry: &&Entry| !linked.contains(&entry.seq);
+    for entry in home.posted_by(TODAY).filter(unlinked) {
+        if entry.amount < 0 && filed(entry, REVIEWED_THROUGH).is_empty() {
             let line = found.entry(month(entry.posted)).or_insert((0, 0));
             *line = (line.0 + 1, line.1 - entry.amount);
         }

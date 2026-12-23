@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use coffer_domain::fx::{FxSource, RateObservation};
@@ -14,7 +15,7 @@ use coffer_domain::sync::SyncRunStatus;
 use coffer_server::fx::{FxService, RateError, RateProvider};
 use coffer_server::http::router;
 use coffer_server::secrets::SecretToken;
-use coffer_server::sync::provider::ProviderFuture;
+use coffer_server::sync::provider::{Provider, ProviderFuture};
 use coffer_server::testkit::{FakeProvider, TestServer};
 use http_body_util::BodyExt as _;
 use jiff::ToSpan as _;
@@ -40,6 +41,8 @@ const PAGE: usize = 200;
 pub(super) struct World<'h> {
     pub(super) home: &'h Household,
     pub(super) server: TestServer,
+    /// The server's router, kept rather than built again for each of some thousand requests.
+    app: Router,
     pub(super) fake: Arc<FakeProvider>,
     pub(super) actor: Actor,
     pub(super) token: SecretToken,
@@ -105,6 +108,7 @@ impl<'h> World<'h> {
         );
         let mut world = Self {
             home,
+            app: router(server.app_state()),
             server,
             fake,
             actor,
@@ -129,6 +133,12 @@ impl<'h> World<'h> {
         world.open_accounts().await;
         world.daily_jobs().await;
         world
+    }
+
+    /// Offers a second provider beside the first.
+    pub(super) fn offer_provider(&mut self, provider: Arc<dyn Provider>) {
+        self.server.use_provider(provider);
+        self.app = router(self.server.app_state());
     }
 
     async fn create_categories(&mut self) {
@@ -213,9 +223,7 @@ impl<'h> World<'h> {
         let linked = linked_accounts();
         self.fake
             .push(Ok(feed::window(self.home, &linked, start, day)));
-        let started = std::time::Instant::now();
         self.request_sync(&self.connection).await;
-        eprintln!("TIME sync {day} {:?}", started.elapsed());
         self.asked_from(start);
         self.last_sync = day;
         if day == day.last_of_month() && day.month() % 3 == 0 {
@@ -261,10 +269,18 @@ impl<'h> World<'h> {
                 continue;
             };
             // The dollar a pump holds is another record than the purchase it becomes, and of
-            // two alike nobody can say which one posted.
+            // two alike nobody can say which one posted: the same amount, or two bills of one
+            // place once each has its tip.
+            let entry = &self.home.entries[*seq];
             let pump = Pending::OtherId { held: -100 };
-            if self.home.entries[*seq].pending == pump
+            let same_place = self.home.entries.iter().filter(|other| {
+                let near = (other.made - entry.made).get_days().abs() <= 9;
+                near && (other.account, &other.text) == (entry.account, &entry.text)
+            });
+            let tipped = row.amount != entry.amount;
+            if entry.pending == pump
                 || !lone(row.account, row.posted_on, row.amount)
+                || (tipped && same_place.count() > 1)
             {
                 continue;
             }
@@ -358,10 +374,8 @@ impl<'h> World<'h> {
             )
             .header(header::CONTENT_TYPE, "application/json");
         let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
-        let response = router(self.server.app_state())
-            .oneshot(request.body(body).unwrap())
-            .await
-            .unwrap();
+        let app = self.app.clone();
+        let response = app.oneshot(request.body(body).unwrap()).await.unwrap();
         let status = response.status();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let text = String::from_utf8(bytes.to_vec()).unwrap();

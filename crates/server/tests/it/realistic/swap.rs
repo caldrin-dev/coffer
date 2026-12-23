@@ -1,6 +1,7 @@
 //! The household changes data providers: a second one, which writes everything its own way,
 //! is bound to the same accounts, both report for a month, then the first is removed.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::http::Method;
@@ -14,9 +15,9 @@ use jiff::civil::{Date, date};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 
-use super::expected::{self, Row, same};
+use super::expected::{self, Row, lone, same};
 use super::feed::{self, cleaned, sync_days};
-use super::model::Household;
+use super::model::{Entry, Household, Pending};
 use super::simulate::household;
 use super::world::{World, id_of, items, linked_accounts, reported_as};
 
@@ -89,7 +90,7 @@ async fn changing_providers_doubles_nothing_and_keeps_what_people_did() {
     let before = world.list("").await;
 
     let fake = Second::scripted();
-    world.server.use_provider(Arc::new(Second(fake.clone())));
+    world.offer_provider(Arc::new(Second(fake.clone())));
     let member = world.actor.member;
     let second = world
         .server
@@ -125,7 +126,7 @@ async fn changing_providers_doubles_nothing_and_keeps_what_people_did() {
     let told_apart = told_apart(&home);
     found.retain(&told_apart);
     wanted.retain(&told_apart);
-    assert!(wanted.len() > 700, "only {} told apart", wanted.len());
+    assert!(wanted.len() > 1_000, "only {} told apart", wanted.len());
     same(&found, &wanted, "transactions");
     assert_kept(&before, &listed);
     for account in linked_accounts() {
@@ -182,6 +183,28 @@ fn assert_kept(before: &[Value], after: &[Value]) {
         count += 1;
     }
     assert!(count > 500, "only {count} touched");
+}
+
+/// The purchases this test answers for: those with no other of the same amount near them on
+/// the same account, and whose amount didn't change as they posted while both providers
+/// reported.
+fn told_apart(home: &Household) -> impl Fn(&Row) -> bool {
+    let while_both = |entry: &&Entry| entry.posted > JOINS && entry.posted <= LEAVES;
+    let changed: HashSet<_> = home
+        .entries
+        .iter()
+        .filter(while_both)
+        .filter(|entry| match entry.pending {
+            Pending::OtherId { held } => held != entry.amount,
+            Pending::Never | Pending::SameId => false,
+        })
+        .map(|entry| (entry.account, entry.posted, entry.amount))
+        .collect();
+    let lone = lone(home);
+    move |row| {
+        lone(row.account, row.posted_on, row.amount)
+            && !changed.contains(&(row.account, row.posted_on, row.amount))
+    }
 }
 
 /// The ledger's rows, in the first provider's words up to the day it left and in the

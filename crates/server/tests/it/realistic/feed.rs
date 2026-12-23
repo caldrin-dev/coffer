@@ -16,7 +16,7 @@ use super::model::{Acct, Entry, FIRST_SYNC, Household, Pending, TODAY};
 /// month's end is that day's, and one to three irregular days between, some of them one
 /// after the other, so that a purchase is seen pending twice, once or never.
 pub(super) fn sync_days() -> Vec<Date> {
-    const BETWEEN: [&[i8]; 4] = [&[9, 10, 19], &[14], &[5, 16, 17], &[12, 23]];
+    const BETWEEN: [&[i8]; 4] = [&[9, 10], &[14], &[16, 17], &[21]];
     let mut days = BTreeSet::from([TODAY]);
     let mut month = date(2024, 2, 1);
     while month <= TODAY {
@@ -24,7 +24,7 @@ pub(super) fn sync_days() -> Vec<Date> {
         let between = BETWEEN[place].iter().map(|&day| i64::from(day) - 1);
         days.extend(between.map(|after| month + after.days()));
         days.insert(month.last_of_month());
-        month = month + 1.month();
+        month += 1.month();
     }
     days.into_iter()
         .filter(|day| *day > FIRST_SYNC && *day <= TODAY)
