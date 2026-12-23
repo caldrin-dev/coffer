@@ -8,6 +8,7 @@ mod forecast;
 mod foundation;
 mod fx;
 mod identity;
+mod kept_apart;
 mod ledger;
 mod net_worth;
 mod plan;

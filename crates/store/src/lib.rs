@@ -16,6 +16,7 @@ mod fx;
 mod household;
 mod idempotency;
 mod invites;
+mod kept_apart;
 mod kept_balances;
 mod members;
 mod net_worth;
@@ -63,6 +64,7 @@ pub use forecast::{
 pub use household::HouseholdSettingsRecord;
 pub use idempotency::{IdempotencyOwner, Reservation};
 pub use invites::{Invite, InviteKind, NewInvite};
+pub use kept_apart::KeptApart;
 pub use kept_balances::{BroughtIn, KeptBalance};
 pub use members::{Member, NewMember};
 pub use net_worth::{NetWorthData, NetWorthState, RebuildBatch, RunsThrough};

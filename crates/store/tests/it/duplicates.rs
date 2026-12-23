@@ -18,13 +18,13 @@ fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(1_800_000_000 + seconds).unwrap()
 }
 
-async fn open() -> (TempDir, Store) {
+pub(crate) async fn open() -> (TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("coffer.db")).await.unwrap();
     (dir, store)
 }
 
-async fn new_account(tx: &mut StoreTx, name: &str) -> AccountId {
+pub(crate) async fn new_account(tx: &mut StoreTx, name: &str) -> AccountId {
     tx.insert_account(NewAccount {
         id: AccountId::new(),
         name: AccountName::parse(name).unwrap(),
@@ -44,7 +44,7 @@ async fn new_account(tx: &mut StoreTx, name: &str) -> AccountId {
     .id
 }
 
-async fn new_transaction(tx: &mut StoreTx, account: AccountId) -> TransactionId {
+pub(crate) async fn new_transaction(tx: &mut StoreTx, account: AccountId) -> TransactionId {
     tx.insert_transaction(NewTransaction {
         origin: TransactionOrigin::Imported,
         account,

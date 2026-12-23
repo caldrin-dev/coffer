@@ -113,6 +113,8 @@ pub struct CandidateRow {
     pub created_at: Timestamp,
     pub posted_on: Date,
     pub pending: bool,
+    /// It was pending before it posted, or still is.
+    pub began_as_hold: bool,
     pub amount_minor: i64,
     pub description: Description,
     pub sources: Vec<SourceRecord>,
@@ -553,8 +555,8 @@ impl StoreTx {
         amounts: Option<&[i64]>,
     ) -> Result<Vec<CandidateRow>, StoreError> {
         let mut query = QueryBuilder::<Sqlite>::new(
-            "SELECT id, posted_on, pending, amount_minor, raw_description, created_at \
-             FROM transactions WHERE origin = 'imported' AND account_id = ",
+            "SELECT id, posted_on, pending, began_as_hold, amount_minor, raw_description, \
+             created_at FROM transactions WHERE origin = 'imported' AND account_id = ",
         );
         query
             .push_bind(account.to_string())
@@ -584,6 +586,9 @@ impl StoreTx {
                     created_at: time(row, "created_at")?,
                     posted_on: parsed(row, "posted_on")?,
                     pending: is_pending(row)?,
+                    began_as_hold: row
+                        .try_get("began_as_hold")
+                        .map_err(StoreError::from_sqlx)?,
                     amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,
                     description: Description::parse(&text(row, "raw_description")?)
                         .map_err(StoreError::backend)?,
@@ -603,7 +608,7 @@ impl StoreTx {
 
     /// Replace a transaction's imported fields. The payee members see
     /// follows the imported one unless a member edited it; no other user
-    /// field changes.
+    /// field changes. One that was pending is remembered as having begun as a hold.
     ///
     /// # Errors
     ///
@@ -616,11 +621,13 @@ impl StoreTx {
     ) -> Result<(), StoreError> {
         let payee = fields.payee.as_ref().map(Payee::as_str);
         let result = sqlx::query(
-            "UPDATE transactions SET posted_on = ?, transacted_on = ?, pending = ?, \
-             amount_minor = ?, raw_description = ?, imported_payee = ?, \
+            "UPDATE transactions SET began_as_hold = MAX(began_as_hold, pending, ?), \
+             posted_on = ?, transacted_on = ?, pending = ?, amount_minor = ?, \
+             raw_description = ?, imported_payee = ?, \
              payee = CASE WHEN payee_edited = 1 THEN payee ELSE ? END, memo = ?, \
              updated_at = ? WHERE id = ?",
         )
+        .bind(fields.pending)
         .bind(fields.posted_on.to_string())
         .bind(fields.transacted_on.map(|day| day.to_string()))
         .bind(fields.pending)
@@ -663,6 +670,44 @@ impl StoreTx {
         expect_one(result.rows_affected())
     }
 
+    /// Refuses a pair of `transaction` and one of `others` in another account.
+    ///
+    /// The paths that change the other side of a pair (dismissing, merging,
+    /// dropping a stale candidate) check access to one account only, so a pair
+    /// never spans two.
+    pub(crate) async fn refuse_across_accounts(
+        &mut self,
+        transaction: TransactionId,
+        others: &[TransactionId],
+    ) -> Result<(), StoreError> {
+        if others.is_empty() {
+            return Ok(());
+        }
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "SELECT count(*) FROM transactions AS other, transactions AS own \
+             WHERE own.id = ",
+        );
+        query
+            .push_bind(transaction.to_string())
+            .push(" AND other.account_id != own.account_id AND other.id IN (");
+        let mut ids = query.separated(", ");
+        for other in others {
+            ids.push_bind(other.to_string());
+        }
+        query.push(")");
+        let (mismatched,): (i64,) = query
+            .build_query_as()
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        if mismatched > 0 {
+            return Err(StoreError::Invalid(
+                "duplicate candidates are within one account",
+            ));
+        }
+        Ok(())
+    }
+
     /// Record `candidates` as transactions `transaction` may duplicate;
     /// ones already recorded are kept. A pair is always within one account.
     ///
@@ -676,36 +721,7 @@ impl StoreTx {
         transaction: TransactionId,
         candidates: &[TransactionId],
     ) -> Result<(), StoreError> {
-        if candidates.is_empty() {
-            return Ok(());
-        }
-        // The paths that change the other side of a pair (dismissing,
-        // merging, dropping a stale candidate) check access to one account
-        // only, so a pair never spans two.
-        let (mismatched,): (i64,) = {
-            let mut query = QueryBuilder::<Sqlite>::new(
-                "SELECT count(*) FROM transactions AS other, transactions AS own \
-                 WHERE own.id = ",
-            );
-            query
-                .push_bind(transaction.to_string())
-                .push(" AND other.account_id != own.account_id AND other.id IN (");
-            let mut ids = query.separated(", ");
-            for candidate in candidates {
-                ids.push_bind(candidate.to_string());
-            }
-            query.push(")");
-            query
-                .build_query_as()
-                .fetch_one(&mut *self.tx)
-                .await
-                .map_err(StoreError::from_sqlx)?
-        };
-        if mismatched > 0 {
-            return Err(StoreError::Invalid(
-                "duplicate candidates are within one account",
-            ));
-        }
+        self.refuse_across_accounts(transaction, candidates).await?;
         for candidate in candidates {
             sqlx::query(
                 "INSERT INTO duplicate_candidates (transaction_id, candidate_id) VALUES (?, ?) \
