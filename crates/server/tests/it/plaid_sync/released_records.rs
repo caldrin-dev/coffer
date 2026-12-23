@@ -100,14 +100,14 @@ async fn a_posted_record_joins_the_pending_one_its_delta_removes() {
         .await
         .unwrap();
     world.server.inject_source_insert_failure().await;
+    // The same shop: another shop's purchase would be another purchase.
+    let mut posted = record("posted", LINE, "4.5");
+    posted["name"] = json!("SHOP pending");
     world.script.always(
         SYNC,
         StatusCode::OK,
         page(
-            &[
-                record("posted", LINE, "4.5"),
-                record(INJECTED_FAILURE_RECORD_ID, LINE, "9"),
-            ],
+            &[posted, record(INJECTED_FAILURE_RECORD_ID, LINE, "9")],
             &[],
             &[json!({ "transaction_id": "pending", "account_id": LINE })],
             "cursor-1",

@@ -2,8 +2,9 @@
 //! canonical transactions inside the caller's transaction (spec §6.2,
 //! §8.4).
 //!
-//! The order matters. Records that vanished are only computed first; every
-//! incoming record is then matched (so a posted record can still attach to
+//! The order of these steps matters, that of the records never does. Records
+//! that vanished are only computed first; the incoming records are then
+//! matched together, in `matching` (so a posted record can still attach to
 //! the pending one it replaces); only then are the vanished records
 //! removed. Every change to a canonical transaction is audited as
 //! `system:sync`; a record that changes nothing writes no audit entry.
@@ -20,25 +21,22 @@ use std::collections::{BTreeMap, HashSet};
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId, SourceRecordId, TransactionId};
-use coffer_domain::matching::{
-    Candidate, DATE_TOLERANCE_DAYS, Incoming, MatchDecision, decide, description_key,
-    pending_counterparts, posted_counterparts,
-};
-use coffer_domain::rules::{self, Rule};
+use coffer_domain::rules::Rule;
 use coffer_domain::time::IanaZone;
-use coffer_domain::transactions::{Description, Memo, Payee, TransactionFlag, TransactionOrigin};
+use coffer_domain::transactions::{Description, Memo, Payee, TransactionFlag};
 use coffer_store::{
-    AccountRecord, Attribution, CandidateRow, ConnectionStatus, ImportedFields, NewSource,
-    NewTransaction, ProviderAccountRecord, SourceRecord, SourceUpdate, StoreTx, TransactionRecord,
+    AccountRecord, Attribution, ConnectionStatus, ImportedFields, NewSource, ProviderAccountRecord,
+    SourceRecord, SourceUpdate, StoreTx, TransactionRecord,
 };
+use jiff::Timestamp;
 use jiff::civil::Date;
-use jiff::{Span, Timestamp};
 
+use self::matching::Unplaced;
 use super::SyncError;
 use super::dating::{RecordDating, may_precede_window};
-use crate::canonical::{
-    apply_imported_fields, drop_candidate, drop_stale_candidates, fill_from_rules,
-};
+use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
+
+mod matching;
 
 /// The reason every sync change is attributed to.
 pub const SYNC_REASON: &str = "system:sync";
@@ -49,7 +47,6 @@ pub const RULES_REASON: &str = "system:rules";
 const CONNECTION_MISMATCH: &str = "the provider account belongs to another connection";
 const BINDING_MISMATCH: &str = "the account is not the provider account's binding";
 const RECORD_MOVED: &str = "a record moved to another provider account";
-const DATE_OUT_OF_RANGE: &str = "a posting date is out of range";
 
 /// The longest provider record id, in characters.
 pub const MAX_PROVIDER_ID_CHARS: usize = 255;
@@ -137,7 +134,8 @@ pub struct AccountBatch {
 pub struct ApplyReport {
     /// Transactions created.
     pub created: u32,
-    /// Of those, the ones flagged as possible duplicates.
+    /// Transactions flagged as possible duplicates: created ones, and ones
+    /// that took another amount.
     pub possible_duplicates: u32,
     /// Records attached to an existing transaction.
     pub attached: u32,
@@ -263,6 +261,18 @@ impl Record {
     }
 }
 
+/// `records` with each provider id once, as it was last reported, in an order
+/// of their own: by day, then by id.
+fn last_reported(records: Vec<Record>) -> Vec<Record> {
+    let by_id: BTreeMap<String, Record> = records
+        .into_iter()
+        .map(|record| (record.provider_id.clone(), record))
+        .collect();
+    let mut records: Vec<Record> = by_id.into_values().collect();
+    records.sort_by_key(|record| record.fields.posted_on);
+    records
+}
+
 /// The state of one apply.
 struct Apply<'a> {
     tx: &'a mut StoreTx,
@@ -377,11 +387,13 @@ pub(super) async fn apply_account_batch_beside(
     }
     apply.vanished = vanished.keys().copied().collect();
 
-    // 2. Match every incoming record.
-    for record in records {
-        match &batch.account {
-            Some(account) => apply.match_record(account, record).await?,
-            None => apply.hold(record).await?,
+    // 2. Match the incoming records, together.
+    let records = last_reported(records);
+    if let Some(account) = &batch.account {
+        apply.match_records(account, records).await?;
+    } else {
+        for record in records {
+            apply.hold(record).await?;
         }
     }
 
@@ -420,12 +432,13 @@ pub async fn apply_held(
         report: ApplyReport::default(),
         rules: None,
     };
-    for source in held {
-        let id = source.id;
-        apply
-            .place(&account, Record::from_held(source), Some(id))
-            .await?;
-    }
+    let held = held.into_iter().map(|source| Unplaced {
+        held: Some(source.id),
+        record: Record::from_held(source),
+    });
+    apply
+        .place_new(&account, held.collect(), Vec::new())
+        .await?;
     Ok(apply.report)
 }
 
@@ -571,234 +584,15 @@ impl Apply<'_> {
         Ok(source.id)
     }
 
-    /// Step 2 for one record of a bound provider account.
-    async fn match_record(
-        &mut self,
-        account: &AccountRecord,
-        mut record: Record,
-    ) -> Result<(), SyncError> {
-        // Same connection and provider id: the same transaction. Only a
-        // record whose reported fields changed changes it: among several
-        // records of one connection (as after a merge) it shows whichever
-        // one it last applied, and records re-reported unchanged never
-        // rewrite it. Another connection's record changes nothing at all.
-        if let Some(existing) = self
-            .tx
-            .find_source(self.connection, &record.provider_id)
-            .await?
-        {
-            if existing.provider_account != self.provider_account {
-                return Err(SyncError::Invalid(RECORD_MOVED));
-            }
-            record.keep_known_date(&existing);
-            self.tx
-                .update_source(existing.id, record.update(self.now))
-                .await?;
-            return match existing.transaction {
-                Some(_) if existing.fields == record.fields => Ok(()),
-                Some(transaction) => {
-                    let current = self.tx.get_transaction(transaction).await?;
-                    if self.owns_imported_fields(&current.sources).await? {
-                        self.update_imported_fields(&current, &record.fields)
-                            .await?;
-                    }
-                    if existing.fields.pending && !record.fields.pending {
-                        self.drop_stale_candidates(transaction).await?;
-                    }
-                    Ok(())
-                }
-                None => self.place(account, record, Some(existing.id)).await,
-            };
-        }
-        // A record naming the one it replaces joins that one's transaction.
-        if let Some(replaced) = &record.replaces
-            && let Some(source) = self.tx.find_source(self.connection, replaced).await?
-            && source.provider_account == self.provider_account
-            && let Some(transaction) = source.transaction
-        {
-            return self.attach(transaction, &record, None).await;
-        }
-        self.place(account, record, None).await
-    }
-
-    /// Matches `record` against the account's imported transactions:
-    /// attaches it, or creates a transaction (flagged when ambiguous).
-    /// `held` is its existing, held source record, if any.
-    async fn place(
-        &mut self,
-        account: &AccountRecord,
-        record: Record,
-        held: Option<SourceRecordId>,
-    ) -> Result<(), SyncError> {
-        let tolerance = Span::new().days(DATE_TOLERANCE_DAYS);
-        let posted_on = record.fields.posted_on;
-        let from = posted_on
-            .checked_sub(tolerance)
-            .map_err(|_| SyncError::Invalid(DATE_OUT_OF_RANGE))?;
-        let to = posted_on
-            .checked_add(tolerance)
-            .map_err(|_| SyncError::Invalid(DATE_OUT_OF_RANGE))?;
-        let rows = self.tx.match_candidates(account.id, from, to).await?;
-        let candidates: Vec<Candidate> = rows.iter().map(|row| self.candidate(row)).collect();
-        let incoming = Incoming {
-            posted_on,
-            amount_minor: record.fields.amount_minor,
-            description_key: description_key(record.fields.description.as_str()),
-        };
-        match decide(&incoming, &candidates) {
-            MatchDecision::Attach(transaction) => self.attach(transaction, &record, held).await,
-            MatchDecision::NewPossibleDuplicate(others) => {
-                self.create(account, &record, held, &others).await
-            }
-            MatchDecision::New => {
-                // A record beside its other form (pending beside posted, in
-                // either order) is flagged, never a silent second
-                // transaction.
-                let pending = record.fields.pending;
-                let others: Vec<Candidate> = rows
-                    .iter()
-                    .zip(&candidates)
-                    .filter(|(row, candidate)| {
-                        let mut live = row
-                            .sources
-                            .iter()
-                            .filter(|source| !self.is_vanished(&source.id))
-                            .peekable();
-                        candidate.live_source_from_same_connection
-                            && live.peek().is_some()
-                            && live.all(|source| source.fields.pending != pending)
-                    })
-                    .map(|(_, candidate)| candidate.clone())
-                    .collect();
-                let others = if pending {
-                    posted_counterparts(&incoming, &others)
-                } else {
-                    pending_counterparts(&incoming, &others)
-                };
-                self.create(account, &record, held, &others).await
-            }
-        }
-    }
-
-    fn candidate(&self, row: &CandidateRow) -> Candidate {
-        let live = |source: &&SourceRecord| !self.is_vanished(&source.id);
-        Candidate {
-            transaction: row.transaction,
-            posted_on: row.posted_on,
-            amount_minor: row.amount_minor,
-            description_key: description_key(row.description.as_str()),
-            live_source_from_same_connection: row
-                .sources
-                .iter()
-                .filter(live)
-                .any(|source| source.connection == self.connection),
-            only_vanished_pending: !row.sources.is_empty()
-                && row
-                    .sources
-                    .iter()
-                    .all(|source| source.fields.pending && self.is_vanished(&source.id)),
-        }
-    }
-
-    /// Creates an imported transaction for `record`, flagged as a possible
-    /// duplicate of `others` when there are any.
-    async fn create(
-        &mut self,
-        account: &AccountRecord,
-        record: &Record,
-        held: Option<SourceRecordId>,
-        others: &[TransactionId],
-    ) -> Result<(), SyncError> {
-        let fields = &record.fields;
-        let created = self
-            .tx
-            .insert_transaction(NewTransaction {
-                origin: TransactionOrigin::Imported,
-                account: account.id,
-                posted_on: fields.posted_on,
-                transacted_on: fields.transacted_on,
-                pending: fields.pending,
-                amount_minor: fields.amount_minor,
-                currency: account.currency,
-                raw_description: fields.description.clone(),
-                imported_payee: fields.payee.clone(),
-                memo: fields.memo.clone(),
-                notes: None,
-                created_at: self.now,
-            })
-            .await?;
-        let source = match held {
-            Some(source) => {
-                self.tx.attach_source(source, created.id).await?;
-                source
-            }
-            None => self.insert_source(record, Some(created.id)).await?,
-        };
-        let mut changes = AuditChanges::new()
-            .set("account", created.account)
-            .set("origin", created.origin.as_str())
-            .set("posted_on", created.posted_on)
-            .set("transacted_on", created.transacted_on)
-            .set("pending", created.pending)
-            .set("amount_minor", created.amount_minor)
-            .set("currency", created.currency.as_str())
-            .set("description", created.raw_description.as_str())
-            .set("payee", created.payee.as_ref().map(Payee::as_str))
-            .set("memo", created.memo.as_ref().map(Memo::as_str))
-            .set("source", source)
-            .set("provider_account", self.provider_account);
-        if !others.is_empty() {
-            self.tx
-                .set_flag(created.id, TransactionFlag::PossibleDuplicate, true)
-                .await?;
-            // `others` are matched within this account, so the store's
-            // same-account check cannot refuse them; if it ever did, the
-            // error rolls the whole sync back.
-            self.tx.add_duplicate_candidates(created.id, others).await?;
-            let listed: Vec<String> = others.iter().map(ToString::to_string).collect();
-            changes = changes
-                .set("possible_duplicate", true)
-                .set("duplicate_candidates", listed.join(","));
-            self.report.possible_duplicates += 1;
-        }
-        self.audit("transaction.import", created.id, changes)
-            .await?;
-        self.report.created += 1;
-        self.offer_to_rules(&created).await
-    }
-
-    /// Lets the rules fill what they can of a transaction just created.
-    async fn offer_to_rules(&mut self, created: &TransactionRecord) -> Result<(), SyncError> {
-        let rules = match &self.rules {
-            Some(rules) => rules,
-            None => self.rules.insert(self.tx.enabled_rules().await?),
-        };
-        let fills = rules::decide(rules, &created.rule_subject());
-        if fills.is_empty() {
-            return Ok(());
-        }
-        let actor = AuditActor::System {
-            reason: RULES_REASON.to_owned(),
-        };
-        let by = Attribution {
-            member: None,
-            agent: None,
-            system: Some(RULES_REASON.to_owned()),
-            rule: None,
-            at: self.now,
-        };
-        fill_from_rules(self.tx, self.now, &actor, &by, created, fills).await?;
-        Ok(())
-    }
-
     /// Attaches `record` to `transaction` (its held source when `held`),
-    /// applying its imported fields and clearing `SourceRemoved`.
+    /// applying its imported fields and clearing `SourceRemoved`. Returns the
+    /// amount the transaction had.
     async fn attach(
         &mut self,
         transaction: TransactionId,
         record: &Record,
         held: Option<SourceRecordId>,
-    ) -> Result<(), SyncError> {
+    ) -> Result<i64, SyncError> {
         let current = self.tx.get_transaction(transaction).await?;
         let source = match held {
             Some(source) => {
@@ -825,7 +619,8 @@ impl Apply<'_> {
         self.audit("transaction.attach_source", transaction, changes)
             .await?;
         self.report.attached += 1;
-        self.drop_stale_candidates(transaction).await
+        self.drop_stale_candidates(transaction).await?;
+        Ok(current.amount_minor)
     }
 
     /// Applies `fields` to `current`'s imported fields as an audited update

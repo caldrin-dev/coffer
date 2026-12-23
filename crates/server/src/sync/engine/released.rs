@@ -75,9 +75,15 @@ impl SyncService {
             ..ApplyReport::default()
         };
         let mut failing = 0_u32;
-        let batches = job
+        // Alone, a record can't leave a transaction to the one that names it, so
+        // those that name one go first.
+        let (naming, others): (Vec<_>, Vec<_>) = job
             .transactions
             .iter()
+            .partition(|transaction| transaction.replaces_provider_id.is_some());
+        let batches = naming
+            .into_iter()
+            .chain(others)
             .map(|transaction| (vec![transaction.clone()], Vec::new()))
             .chain(job.removed.iter().map(|id| (Vec::new(), vec![id.clone()])));
         for (transactions, removed) in batches {

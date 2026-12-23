@@ -98,12 +98,17 @@ pub struct SourceUpdate {
     pub transacted_in: Option<IanaZone>,
 }
 
+/// How many transactions' sources one query reads: a fetch may span years of
+/// them, and `SQLite` bounds the values a statement takes.
+const SOURCES_AT_ONCE: usize = 1_000;
+
 /// An imported transaction that may receive an incoming record, with its
 /// source records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CandidateRow {
     pub transaction: TransactionId,
     pub posted_on: Date,
+    pub pending: bool,
     pub amount_minor: i64,
     pub description: Description,
     pub sources: Vec<SourceRecord>,
@@ -125,15 +130,19 @@ fn zone_of(row: &SqliteRow, column: &str) -> Result<Option<IanaZone>, StoreError
         .transpose()
 }
 
-fn source_from_row(row: &SqliteRow) -> Result<SourceRecord, StoreError> {
-    let pending = match row
+fn is_pending(row: &SqliteRow) -> Result<bool, StoreError> {
+    match row
         .try_get::<i64, _>("pending")
         .map_err(StoreError::from_sqlx)?
     {
-        0 => false,
-        1 => true,
-        _ => return Err(corrupt("pending is neither 0 nor 1")),
-    };
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(corrupt("pending is neither 0 nor 1")),
+    }
+}
+
+fn source_from_row(row: &SqliteRow) -> Result<SourceRecord, StoreError> {
+    let pending = is_pending(row)?;
     let version: i64 = row
         .try_get("fingerprint_version")
         .map_err(StoreError::from_sqlx)?;
@@ -483,7 +492,7 @@ impl StoreTx {
         to: Date,
     ) -> Result<Vec<CandidateRow>, StoreError> {
         let rows = sqlx::query(
-            "SELECT id, posted_on, amount_minor, raw_description FROM transactions \
+            "SELECT id, posted_on, pending, amount_minor, raw_description FROM transactions \
              WHERE account_id = ? AND origin = 'imported' AND posted_on >= ? AND posted_on <= ? \
              ORDER BY posted_on, id",
         )
@@ -499,6 +508,7 @@ impl StoreTx {
                 Ok(CandidateRow {
                     transaction: parsed(row, "id")?,
                     posted_on: parsed(row, "posted_on")?,
+                    pending: is_pending(row)?,
                     amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,
                     description: Description::parse(&text(row, "raw_description")?)
                         .map_err(StoreError::backend)?,
@@ -506,10 +516,12 @@ impl StoreTx {
                 })
             })
             .collect::<Result<Vec<_>, StoreError>>()?;
-        let ids: Vec<_> = candidates.iter().map(|c| c.transaction).collect();
-        let mut sources = sources_by_transaction(&mut self.tx, &ids).await?;
-        for candidate in &mut candidates {
-            candidate.sources = sources.remove(&candidate.transaction).unwrap_or_default();
+        for some in candidates.chunks_mut(SOURCES_AT_ONCE) {
+            let ids: Vec<_> = some.iter().map(|c| c.transaction).collect();
+            let mut sources = sources_by_transaction(&mut self.tx, &ids).await?;
+            for candidate in some {
+                candidate.sources = sources.remove(&candidate.transaction).unwrap_or_default();
+            }
         }
         Ok(candidates)
     }

@@ -8,6 +8,7 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod exactly_once;
 mod ownership;
 mod pending;
 mod reimport;
