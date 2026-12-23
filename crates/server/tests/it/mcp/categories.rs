@@ -289,6 +289,31 @@ async fn a_bad_key_is_refused_as_the_headers_is_and_not_echoed() {
     assert_eq!(household.groups(&token).await, before);
 }
 
+/// An id it can't read is answered about the arguments, never a request body the caller
+/// didn't send, and named when it was given.
+#[tokio::test]
+async fn update_category_answers_about_the_id_it_cannot_read() {
+    let household = household().await;
+    let token = household.writer().await;
+    for (case, arguments, words) in [
+        (
+            "missing",
+            json!({"name": "Meals"}),
+            "the arguments are not valid for this tool",
+        ),
+        (
+            "malformed",
+            json!({"category_id": "food", "name": "Meals"}),
+            "category_id",
+        ),
+    ] {
+        let refused = problem(tool(&household.server, &token, "update_category", arguments).await);
+        assert_eq!(refused["code"], "invalid", "{case}");
+        let detail = refused["detail"].as_str().unwrap();
+        assert!(detail.contains(words), "{case}: {detail}");
+    }
+}
+
 /// A kind changes what past months count, so the tool leaves it to the web page and the API.
 #[tokio::test]
 async fn update_category_takes_no_kind_and_says_where_it_is_changed() {
@@ -334,6 +359,7 @@ async fn update_category_takes_no_kind_and_says_where_it_is_changed() {
     assert!(update["inputSchema"]["properties"].get("kind").is_none());
     let description = update["description"].as_str().unwrap();
     for words in [
+        "This tool refuses `kind`",
         "changed on the web page or through the API",
         "money in a `transfer` category leaves spending, past months included",
     ] {

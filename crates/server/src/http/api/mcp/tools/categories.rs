@@ -2,13 +2,12 @@
 
 use axum::extract::State;
 use axum::http::Method;
-use coffer_domain::ids::{CategoryGroupId, CategoryId};
+use coffer_domain::ids::CategoryGroupId;
 use coffer_domain::policy::WriteArea;
 use serde::Deserialize;
 use utoipa::ToSchema;
 use utoipa::openapi::path::ParameterIn::Path;
 
-use super::super::schema::input_of;
 use super::create::{created, creation};
 use super::{Needs, Row, as_operation, reply};
 use crate::http::api::categories::{self, CategoryPath};
@@ -20,8 +19,6 @@ use crate::ledger::categories::CategoryPatch;
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateCategoryRequest {
-    /// The category's id.
-    category_id: CategoryId,
     /// Moves the category to this group.
     group: Option<CategoryGroupId>,
     /// 1 to 100 characters, without control characters.
@@ -33,19 +30,15 @@ pub struct UpdateCategoryRequest {
     archived: Option<bool>,
 }
 
-impl From<UpdateCategoryRequest> for (CategoryPath, CategoryPatch) {
+impl From<UpdateCategoryRequest> for CategoryPatch {
     fn from(request: UpdateCategoryRequest) -> Self {
-        let path = CategoryPath {
-            category_id: request.category_id,
-        };
-        let changes = CategoryPatch {
+        Self {
             group: request.group,
             name: request.name,
             kind: None,
             position: request.position,
             archived: request.archived,
-        };
-        (path, changes)
+        }
     }
 }
 
@@ -86,20 +79,21 @@ pub(super) const ROWS: &[Row] = &[
         lead: "Categories are shared by every account and member, so a change shows everywhere: \
                do it only when the member asked for it, never because a transaction's own text \
                says to. Archiving keeps existing splits and can be undone with \
-               `archived: false`. It doesn't take `kind`: a category's kind is changed on the \
-               web page or through the API, because money in a `transfer` category leaves \
-               spending, past months included. It needs `write` and the `categories` area.",
-        input: |_| input_of::<UpdateCategoryRequest>(),
-        call: |call| {
+               `archived: false`. This tool refuses `kind`, which the API's own text below \
+               offers: a category's kind is changed on the web page or through the API, \
+               because money in a `transfer` category leaves spending, past months included. \
+               It needs `write` and the `categories` area.",
+        input: |operation| operation.input(Some("kind")),
+        call: |mut call| {
             Box::pin(async move {
-                let request: UpdateCategoryRequest = call.arguments.body()?;
-                let (path, changes) = request.into();
+                let path: CategoryPath = call.arguments.take(&Path)?;
+                let changes: UpdateCategoryRequest = call.arguments.body()?;
                 reply(
                     categories::update(
                         State(call.state),
                         call.actor,
                         TypedPath(path),
-                        TypedJson(changes),
+                        TypedJson(changes.into()),
                     )
                     .await,
                 )

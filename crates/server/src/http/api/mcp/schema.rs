@@ -62,8 +62,8 @@ impl Operation {
     }
 
     /// The tool's arguments: every path and query parameter as a property, beside the
-    /// body's own for an operation taking one. `omit` names parameters the tool fills in
-    /// itself.
+    /// body's own for an operation taking one. `omit` names a parameter the tool fills in
+    /// itself, or an optional member of the body, beside a parameter, that it doesn't take.
     pub(super) fn input(&self, omit: Option<&str>) -> Result<JsonObject, MissingFromDocument> {
         let mut properties = Map::new();
         let mut required = Vec::new();
@@ -104,6 +104,9 @@ impl Operation {
                 .clone(),
             None => body.clone(),
         };
+        if let (Some(name), Some(members)) = (omit, input["properties"].as_object_mut()) {
+            members.remove(name);
+        }
         for (name, schema) in properties {
             if input["properties"].get(&name).is_some() {
                 return Err(MissingFromDocument(format!(
