@@ -483,7 +483,8 @@ March?").
 An MCP server over streamable HTTP at `/mcp`, same bearer tokens and same
 authorization as the API. Tools mirror the high-value API operations (search
 transactions, review/categorize batch, accounts & balances, forecast &
-what-if, reports, plan items CRUD, sync trigger, set manual balance). Tool
+what-if, reports, plan items CRUD, sync trigger, set manual balance or take
+one back). Tool
 descriptions should teach the agent the domain (sign conventions, liquidity
 classes, what the forecast means). Read-only tokens see only read tools.
 
@@ -752,6 +753,12 @@ A refused report's records still apply and the cursor can move. The note is not
 age of the balance kept stays the only signal (`balance_stale`). A report not refused
 clears it, and so does a balance set by hand on or after the latest day. A balance a
 member or a token sets by hand is no report, and none of this limits it.
+
+A balance entered by hand has one limit of its own: a day after the household's today
+(§8.7) is refused, since it would be the latest balance and hide every report until then.
+It can be taken back, whatever its day, by whoever may record one. An imported balance
+can't. One that an entry replaced was overwritten, so it isn't restored: the day has none
+until the provider reports it again.
 
 ### 8.7 Household timezone
 

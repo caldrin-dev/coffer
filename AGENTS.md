@@ -86,7 +86,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   change and the forms that run it, take back what it filled, change and delete it; `change.rs`
   sends only the fields a person changed and refuses a stale form's change to a field changed
   meanwhile; `runs.rs` runs and takes back, answering 303 to a page of what it did); `browser_reports/`, the
-  unauthenticated endpoint that logs what browsers report); `ledger` (accounts and balances, categories,
+  unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `balances` (every balance entered by hand, an opening one included, goes
+  through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
   `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items`,
   `settlements` (one month of a planned item marked paid or skipped), the

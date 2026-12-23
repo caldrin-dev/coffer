@@ -5,6 +5,7 @@
 //! transaction as its change.
 
 pub mod accounts;
+mod balances;
 pub mod buckets;
 pub mod categories;
 pub mod duplicates;

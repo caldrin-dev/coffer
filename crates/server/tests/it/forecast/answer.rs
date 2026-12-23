@@ -555,7 +555,18 @@ async fn a_stored_budget_is_reduced_and_a_stored_bill_is_not() {
 async fn future_dated_snapshot_is_ignored() {
     let world = world().await;
     let checking = world.funded("Checking", 1_000).await;
-    world.balance(checking, "2026-12-01", 999_999).await;
+    // Straight to the store, as one entered before the API refused a day to come.
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.upsert_balance(coffer_store::BalanceSnapshot {
+        account: checking,
+        on: jiff::civil::date(2026, 12, 1),
+        balance_minor: 999_999,
+        source: coffer_domain::accounts::BalanceSource::Manual,
+        recorded_at: jiff::Timestamp::UNIX_EPOCH,
+    })
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
     world.emergency_fund(0).await;
 
     let forecast = world.forecast().await;

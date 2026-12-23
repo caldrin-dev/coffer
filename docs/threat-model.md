@@ -290,7 +290,7 @@
   a convenience: the handler is what refuses.
   - *Tools are few, and narrow.* No tool moves money, manages tokens, members, connections or
     secrets, merges, or deletes an account, transaction, planned item, category or rule (paid
-    and skipped marks can be removed, below). `review_transactions` takes only
+    and skipped marks and balances entered by hand can be removed, below). `review_transactions` takes only
     `review`, `assignee` and `splits`, not a payee or notes, which an injected instruction could
     use to plant text for the next reader.
     `set_emergency_fund` needs `admin` and `everything`. The four category tools create, rename,
@@ -300,8 +300,10 @@
     months included, so a kind is changed on the web page or through the API. The four plan tools
     create and change planned items and mark a month paid or skipped, or take that mark back, and
     need the `plan` area; none deletes a planned item. `set_account_balance` (`balances`) replaces
-    one day's balance: one dated in the future becomes the account's latest, a sync doesn't
-    replace it and no operation removes it, which is accepted for now, as on the API.
+    one day's balance, an imported one included, and refuses a day after the household's today,
+    which would hide what later syncs report. `remove_account_balance` (`balances`) takes back one
+    entered by hand, never an imported one. An imported balance replaced that way isn't restored
+    until a sync reports its day again; the audit log keeps its amount.
     `request_sync` (`sync`) queues a sync under the provider's limits. A create's `idempotency_key` argument is the header's key, kept by the same handler.
   - *What the plan tools let an injected instruction do.* This is accepted risk.
     `create_plan_item` and `update_plan_item` take a `name` and `notes` (up to 2000 characters),

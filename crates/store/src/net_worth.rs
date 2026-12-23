@@ -492,8 +492,9 @@ impl StoreTx {
         })
     }
 
-    /// A snapshot's value or source changed: rewrite its stretch, from its day to
-    /// the day before the next snapshot.
+    /// A snapshot's value or source changed, or it was removed: rewrite its stretch, from
+    /// its day to the day before the next snapshot. The stretch's rows go first, since
+    /// removing an account's first snapshot leaves those days with no value to write.
     pub(crate) async fn refresh_after_snapshot(
         &mut self,
         account: AccountId,
@@ -522,6 +523,15 @@ impl StoreTx {
             }
             None => filled,
         };
+        sqlx::query(
+            "DELETE FROM account_daily_values WHERE account_id = ? AND on_date BETWEEN ? AND ?",
+        )
+        .bind(account.to_string())
+        .bind(on.to_string())
+        .bind(through.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         self.refresh_account(account, on, through).await
     }
 

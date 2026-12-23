@@ -41,7 +41,7 @@ So adding plan tools to MCP today means handing out tokens that can also delete.
 | `review` | Categorize, split, assign, mark reviewed, edit payee and notes | `batchUpdateTransactions`, `updateTransaction` |
 | `categories` | Create, rename, regroup, reorder and archive categories and category groups | `createCategory`, `updateCategory`, `createCategoryGroup`, `updateCategoryGroup` |
 | `plan` | Create and change planned items, settle or unsettle a month | `createPlanItem`, `updatePlanItem`, `settlePlanItem`, `unsettlePlanItem` |
-| `balances` | Record a balance by hand | `setBalance` |
+| `balances` | Record a balance by hand, or take one back | `setBalance`, `removeBalance` |
 | `sync` | Ask for a sync | `syncConnection` |
 
 - **Reading needs no area.** Scope and grants decide it, as today.
@@ -88,14 +88,14 @@ New tools, each calling its operation's handler, listed only to tokens that can 
 | `create_category_group`, `update_category_group` | `categories` |
 | `create_plan_item`, `update_plan_item` | `plan` |
 | `settle_plan_item`, `unsettle_plan_item` | `plan` |
-| `set_account_balance` | `balances` |
+| `set_account_balance`, `remove_account_balance` | `balances` |
 | `request_sync` | `sync` |
 | `list_connections`, `list_sync_runs` | read |
 | `list_rules` | read |
 
 - `review_transactions` needs `review` and stays as narrow as it is: it can't edit a payee or notes.
 - `set_emergency_fund` keeps needing `admin`, and `everything`.
-- **Never tools, whatever the token:** deletes, merges, rule changes and runs, bank connections, tokens,
+- **Never tools, whatever the token:** deletes (but for taking back a balance entered by hand), merges, rule changes and runs, bank connections, tokens,
   members and secrets. A client that needs one uses the API with a token allowed to.
 - The create tools take an idempotency key as an argument, since a model retries and MCP has no header for
   it.

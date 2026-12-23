@@ -193,9 +193,9 @@ impl SyncService {
             beneficiary: input.beneficiary,
             opening_balance: None,
         })?;
-        let (record, _) = Ledger::insert_account(&mut tx, now, actor, valid).await?;
-        authorize_account(actor, &access, record.id, AccountLevel::Write)?;
         let today = self.time.today_seen_by(&mut tx).await?;
+        let (record, _) = Ledger::insert_account(&mut tx, now, today, actor, valid).await?;
+        authorize_account(actor, &access, record.id, AccountLevel::Write)?;
         let (bound, balance) = bind_in(
             &mut tx,
             now,

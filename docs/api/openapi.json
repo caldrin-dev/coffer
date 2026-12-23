@@ -641,7 +641,7 @@
           "accounts"
         ],
         "summary": "Records a manual balance.",
-        "description": "Records the account's balance at the end of `on`, replacing that day's balance whatever its source. A linked account's next sync replaces it in turn. Needs `write` on the account.",
+        "description": "Records the account's balance at the end of `on`, replacing that day's balance whatever its source. A linked account's next sync replaces it in turn. A day after the household's today is refused with 422 `invalid`. Needs `write` on the account.",
         "operationId": "setBalance",
         "parameters": [
           {
@@ -727,6 +727,125 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Takes back a manual balance.",
+        "description": "Takes back the balance entered by hand for `on`, one stored for a day to come included. An imported balance is refused. The day is left without a balance, and the one before it carries on. If the entry had replaced an imported balance, that one was overwritten and is not restored: the day has none until a sync reports that day again, and only the audit log keeps the amount. A day with no balance is a 404, so a mistyped day doesn't read as done. Needs `write` on the account.",
+        "operationId": "removeBalance",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "description": "The account's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AccountId"
+            }
+          },
+          {
+            "name": "on",
+            "in": "path",
+            "description": "The calendar day (ISO 8601).",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The balance is taken back."
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The balance is imported.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13178,7 +13297,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/OpeningBalance",
-                "description": "A manual balance snapshot to record with the account."
+                "description": "A manual balance snapshot to record with the account, on a day no later than the\nhousehold's today."
               },
               {
                 "type": "null"
