@@ -317,9 +317,11 @@ impl Browser {
             sent.push(("passkey_check", &answer));
             sent.extend(forged.map(|csrf| ("csrf", csrf)));
             let refused = self.post_form(path, &sent).await;
-            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}: {forged:?}");
+            // The path holds ids; its last part says which form.
+            let form = path.rsplit('/').next().unwrap_or_default();
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{form}: {forged:?}");
             let token_refused = refused.body.contains("the request could not be verified");
-            assert!(token_refused, "{path}: {forged:?}: refused for its token");
+            assert!(token_refused, "{form}: {forged:?}: refused for its token");
         }
     }
 
