@@ -49,16 +49,20 @@ impl Standing {
                 format!("the server key file {path} is missing, and this database needs it"),
                 "Restore",
             ),
+            // The other key is not overwritten: a newer copy of the database may need it.
             Self::Another => (
                 format!("the server key in {path} is not the one this database goes with"),
-                "Restore over it",
+                "Move that file aside and keep it, since it may belong to a newer copy of this \
+                 database. Then restore",
             ),
         };
         Some(CliError::Failed(format!(
             "{found}. {put} the secret.key that was in use when this database was last served, \
              or set COFFER_SECRET_KEY_FILE to where it is; it isn't part of a `coffer backup`. \
-             Nothing was changed and no key was made. Only if that key is lost for good, \
-             `coffer replace-server-key` says what stops working without it and how to go on"
+             No key was made. The database is already in this version's form, so going back to \
+             an older version needs a backup from before the update. Only if that key is lost \
+             for good, `coffer replace-server-key` says what stops working without it and how \
+             to go on"
         )))
     }
 }
@@ -146,8 +150,15 @@ fn opens(vault: &CredentialVault, connection: &ConnectionRecord) -> bool {
         .is_some_and(|sealed| vault.can_open(connection.id, &SealedCredentials::from(sealed)))
 }
 
-/// `coffer replace-server-key`: says what is lost with the old key and, once told it is lost
-/// for good, adopts the key file that is there or a new one, in one transaction.
+fn nothing_to_replace() -> CliError {
+    CliError::Failed(
+        "nothing to replace: this database works with the server key it has".to_owned(),
+    )
+}
+
+/// `coffer replace-server-key`: says which key file it looked at and what is lost with the old
+/// key and, once told it is lost for good, adopts the key file that is there or a new one, in
+/// one transaction.
 pub(super) async fn replace(
     store: &Store,
     path: &Path,
@@ -157,15 +168,24 @@ pub(super) async fn replace(
 ) -> Result<(), CliError> {
     let mut tx = store.begin().await?;
     let found = ServerKey::load(path)?;
-    if standing(&mut tx, found.as_ref())
-        .await?
-        .refusal(path)
-        .is_none()
-    {
-        return Err(CliError::Failed(
-            "nothing to replace: this database works with the server key it has".to_owned(),
-        ));
-    }
+    let standing = standing(&mut tx, found.as_ref()).await?;
+    // A database with no record and no bank credentials takes any key, one made just now by a
+    // replacement that didn't commit included: only the operator knows whether it is the old one.
+    let unproven = matches!(standing, Standing::Unclaimed)
+        && found.is_some()
+        && tx
+            .list_connections()
+            .await?
+            .iter()
+            .all(|connection| connection.credentials.is_none());
+    let state = match standing {
+        Standing::Missing => "it is missing",
+        Standing::Another => "it is not the one this database goes with",
+        Standing::Unclaimed if unproven => {
+            "it is there, but nothing in this database shows whether it is the old one"
+        }
+        Standing::Matches | Standing::Unclaimed => return Err(nothing_to_replace()),
+    };
     let made = found.is_none();
     let key = match found {
         Some(key) => key,
@@ -176,6 +196,22 @@ pub(super) async fn replace(
     let vault = CredentialVault::new(&key);
     let connections = lose_credentials(&mut tx, &vault, now).await?;
     let ended = tx.end_key_bound_access(now).await?;
+    if unproven && ended.agent_tokens + ended.sessions + ended.links == 0 {
+        return Err(nothing_to_replace());
+    }
+    // Which file, first: a `serve` that reads another one has not lost its key.
+    writeln!(
+        out,
+        "Looked at the server key file {}: {state}, so replacing {}.\n\
+         COFFER_SECRET_KEY_FILE must be set here as it is for `serve`. If `serve` reads its key \
+         from another file, the old key may not be lost.",
+        path.display(),
+        if made {
+            "makes a new key there"
+        } else {
+            "adopts the key there"
+        },
+    )?;
     writeln!(
         out,
         "Without the old server key these stop working for good:\n  \
@@ -188,9 +224,9 @@ pub(super) async fn replace(
     )?;
     if !old_key_is_lost {
         return Err(CliError::Failed(
-            "nothing was changed. If the old key can still be found, restore it instead: this \
-             can't be undone. If it is lost for good, stop coffer and run \
-             `coffer replace-server-key --old-key-is-lost`"
+            "nothing was replaced. If the old key can still be found, put it back instead, \
+             keeping any other key file aside: replacing can't be undone. If it is lost for \
+             good, stop coffer and run `coffer replace-server-key --old-key-is-lost`"
                 .to_owned(),
         ));
     }
@@ -212,7 +248,9 @@ pub(super) async fn replace(
     tx.record_server_key_check(key.check_value(), now).await?;
     // Last before the commit, so a failure above leaves no key file, and still ahead of it, so
     // the database never remembers a key that isn't on disk. If the commit fails, the file
-    // stays and running this again adopts it.
+    // stays and running this again with the flag adopts it. A database that had no record of
+    // its key must get that rerun before `serve`, which would record the file as a first use
+    // and leave what the old key made listed as live.
     if made {
         key.write_new(path)?;
     }

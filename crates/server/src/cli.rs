@@ -101,8 +101,9 @@ enum ConfiguredCommand {
     RebuildNetWorth,
     /// Go on without a server key that is lost for good.
     ///
-    /// Says how many bank connections, agent tokens, sessions and links stop
-    /// working and changes nothing, unless told that the old key is lost.
+    /// Says which key file it looked at and how many bank connections, agent
+    /// tokens, sessions and links stop working, and ends nothing unless told
+    /// that the old key is lost.
     /// Then it ends them and adopts the key file that is there, or a new one.
     /// Passkeys and all financial data stay. Stop the server first.
     ReplaceServerKey {

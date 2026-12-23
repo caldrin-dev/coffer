@@ -119,9 +119,19 @@ impl Household {
             assert_eq!(refused.code, ExitCode::from(1), "{case}: {args:?}");
             assert_eq!(refused.out, "", "{case}: {args:?}");
             let path = self.key_file().display().to_string();
-            for part in [path.as_str(), "estore", "replace-server-key"] {
+            for part in [
+                path.as_str(),
+                "estore",
+                "replace-server-key",
+                "backup from before the update",
+            ] {
                 assert!(refused.err.contains(part), "{case}: {args:?} says {part}");
             }
+            // The database was brought to this version's form before the key was looked at.
+            assert!(
+                !refused.err.contains("Nothing was changed"),
+                "{case}: {args:?} claims too much"
+            );
             let after = std::fs::read(self.key_file()).ok();
             assert!(after == before, "{case}: {args:?} touched the key file");
         }
@@ -158,6 +168,10 @@ async fn another_key_is_refused() {
     household.put_key(&[7; 32]);
 
     household.assert_refused("another").await;
+    // The other key may be the one a newer copy of the database goes with.
+    let refused = household.run(&["serve"]).await;
+    assert!(refused.err.contains("aside"), "it says to keep the file");
+    assert!(!refused.err.contains("over it"), "it says to overwrite");
 
     household.put_key(&key);
     assert!(household.starts().await, "the restored key starts it");
@@ -377,6 +391,130 @@ async fn replacing_the_key_ends_what_needed_the_old_one_and_keeps_passkeys() {
     // The old key no longer goes with it.
     household.put_key(&old);
     household.assert_refused("the old key").await;
+}
+
+/// Someone whose `serve` keeps its key elsewhere must see that this looked at another file,
+/// before giving up a key that isn't lost.
+#[tokio::test]
+async fn replacing_says_which_key_file_it_looked_at_before_the_counts() {
+    let household = Household::recorded().await;
+    with_everything(&household).await;
+    household.lose_key();
+    let path = household.key_file().display().to_string();
+
+    for (case, key, found, then) in [
+        ("missing", None, "is missing", "makes a new key there"),
+        (
+            "another",
+            Some([7; 32]),
+            "is not the one this database goes with",
+            "adopts the key there",
+        ),
+    ] {
+        if let Some(key) = key {
+            household.put_key(&key);
+        }
+        let asked = household.run(&["replace-server-key"]).await;
+        let before_counts = asked.out.split("connections:").next().unwrap().to_owned();
+        for part in [
+            path.as_str(),
+            found,
+            then,
+            "COFFER_SECRET_KEY_FILE",
+            "`serve`",
+        ] {
+            assert!(before_counts.contains(part), "{case}: it says {part}");
+        }
+    }
+
+    // With the flag, the same words come first.
+    let asked = household.run(&["replace-server-key"]).await;
+    let done = household.run(&["replace-server-key", LOST]).await;
+    assert_eq!(done.code, ExitCode::SUCCESS);
+    assert!(
+        done.out.starts_with(&asked.out),
+        "the flag says something else"
+    );
+}
+
+async fn agent_token(household: &Household) -> String {
+    let (_, token) = household
+        .server
+        .agent_tokens
+        .create(
+            &session_actor(household.alice),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("planner").unwrap(),
+                scope: Scope::Read,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+            },
+        )
+        .await
+        .unwrap();
+    token.expose_secret().to_owned()
+}
+
+/// A database of 0.4.0 with no bank credentials, beside a key that may be new: what a
+/// replacement that made the key and failed to commit leaves behind. Nothing tells whether
+/// it is the old key, so the operator's word does.
+#[tokio::test]
+async fn an_unrecorded_database_with_access_is_replaced_on_the_operators_word() {
+    let household = Household::new().await;
+    let token = agent_token(&household).await;
+    household.lose_key();
+    household.put_key(&[7; 32]);
+
+    let asked = household.run(&["replace-server-key"]).await;
+
+    assert_eq!(asked.code, ExitCode::from(1));
+    for part in [
+        "nothing in this database shows whether it is the old one",
+        "agent tokens: 1",
+    ] {
+        assert!(asked.out.contains(part), "it says {part}");
+    }
+    assert!(asked.err.contains(LOST), "it names the flag");
+    let kept = household.server.agent_tokens.resolve(&token).await;
+    assert!(kept.is_ok(), "asking ends nothing");
+    assert!(
+        household
+            .server
+            .store
+            .server_key_check()
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let done = household.run(&["replace-server-key", LOST]).await;
+
+    assert_eq!(done.code, ExitCode::SUCCESS);
+    assert_eq!(done.err, "");
+    assert!(std::fs::read(household.key_file()).unwrap() == [7; 32]);
+    let store = &household.server.store;
+    let tokens = store.list_agent_tokens(None).await.unwrap();
+    assert!(tokens.iter().all(|token| token.revoked_at.is_some()));
+    assert_eq!(household.audit("server_key.replace").await.len(), 1);
+    assert!(household.starts().await);
+    assert_eq!(household.audit("server_key.record").await.len(), 0);
+}
+
+/// A key that opens the bank credentials of a database is the one it used, recorded or not.
+#[tokio::test]
+async fn an_unrecorded_database_whose_key_opens_its_credentials_has_nothing_to_replace() {
+    let household = Household::new().await;
+    household.connect(ProviderKind::SimpleFin, "Bank").await;
+    let token = agent_token(&household).await;
+
+    let refused = household.run(&["replace-server-key", LOST]).await;
+
+    assert_eq!(refused.code, ExitCode::from(1));
+    assert!(refused.err.contains("nothing to replace"));
+    let kept = household.server.agent_tokens.resolve(&token).await;
+    assert!(kept.is_ok(), "its tokens still work");
 }
 
 /// A database whose key file was made anew by 0.4.0: that key is kept.

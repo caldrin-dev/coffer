@@ -344,17 +344,22 @@ afterwards.
 ### A missing or wrong server key
 
 coffer makes a key only for a database that never used one. Beside any other it refuses to
-start, changes nothing and makes no key. `backup`, `rebuild-net-worth` and `healthcheck` don't
-use the key and go on working.
+start and makes no key. `backup`, `rebuild-net-worth` and `healthcheck` don't use the key and go
+on working. By then the database has been brought to the new version's form, so going back to
+the version you updated from needs a backup taken before the update.
 
 Put back the `secret.key` that was in use when the database was last served, with mode 0600, at
-`COFFER_SECRET_KEY_FILE`. A database last served by 0.4.0 or before has no record of its key: the
+`COFFER_SECRET_KEY_FILE`. If another key file is there, move it aside and keep it: it may belong
+to a newer copy of the database. A database last served by 0.4.0 or before has no record of its key: the
 first start records the one it finds, unless the database holds provider credentials and that key
 opens none of them, which is refused as a wrong key.
 
-If the key is lost for good, stop coffer and run `coffer replace-server-key`. It says how many
-connections, agent tokens, sessions and links stop working, and changes nothing. With
-`--old-key-is-lost` it goes on, in one transaction, and can't be undone:
+If the key is lost for good, stop coffer and run `coffer replace-server-key`, with the same
+`COFFER_SECRET_KEY_FILE` as `serve`. It says which key file it looked at, whether it would make a
+new key or adopt the one there, and how many connections, agent tokens, sessions and links stop
+working, and ends nothing. Check that the file is the one `serve` reads: a key kept elsewhere is
+not lost. With `--old-key-is-lost` it goes on, in one transaction, and can't be undone. If it
+fails after making the key, run it again with the flag before starting coffer:
 
 - It adopts the key file that is there, or makes a new one. Back it up.
 - Every session, agent token and unused link ends. Sign in again with your passkey, which keeps
