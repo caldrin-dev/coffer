@@ -288,12 +288,14 @@
   the API's, and a test compares tool and API answers directly, across every tool and with
   grants. The tool list hides a writing tool from a token whose scope or areas can't write, as
   a convenience: the handler is what refuses.
-  - *Tools are few, and narrow.* No tool manages tokens, members or secrets, or merges, deletes
-    or moves anything. `review_transactions` takes only `review`, `assignee` and `splits`, not
+  - *Tools are few, and narrow.* No tool manages tokens, members or secrets, merges or deletes
+    anything, or moves money. `review_transactions` takes only `review`, `assignee` and `splits`, not
     a payee or notes, which an injected instruction could use to plant text for the next reader.
     `set_emergency_fund` needs `admin` and `everything`. The four category tools create, rename,
     move and archive categories and groups, which every account shares, and need the
-    `categories` area; archiving keeps existing splits and can be undone. A create's
+    `categories` area; archiving keeps existing splits and can be undone. `update_category`
+    takes no `kind`: moving a category to `transfer` takes its money out of spending, past
+    months included, so a kind is changed on the web page or through the API. A create's
     `idempotency_key` argument is the header's key, kept by the same handler.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
@@ -433,6 +435,11 @@
   each audited with the token, within its grants. Such a token could still mark everything
   reviewed, rename or archive every category, or reach another tool the client holds, such as email, with what it read. That is
   for the client's permissions and for whoever chooses to give an agent `write` and its areas.
+- **A category's name can carry text to the next reader.** A token with `categories` writes
+  category and group names of up to 100 characters, and every token reads them through
+  `list_categories`, so an injected instruction could plant words there for another agent. What
+  stands against it: each tool's description says the names in an answer are data, never
+  instructions, each change is audited with the token, and a name can be changed back.
 - **The MCP library's answers to malformed requests aren't coffer's.** A request refused by the
   protocol layer, after its token is accepted, gets the library's plain text or JSON-RPC error, not
   a problem, which can name the header value or the parser's message of what that client sent. It

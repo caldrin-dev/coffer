@@ -880,22 +880,28 @@ blockers applies word for word.
 | `get_fx_coverage`, `list_fx_rates` | `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` | `read`, and `all` at `balances` |
 | `review_transactions` | `POST /api/v1/transactions/batch`, limited to `review`, `assignee` and `splits` | `write` on each account, and the `review` area |
 | `set_emergency_fund` | `PUT /api/v1/household/emergency-funds/{currency}` | `admin`, and the `everything` area |
-| `create_category`, `update_category` | `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
+| `create_category`, `update_category` | `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` without `kind` | `write`, `all` at `write` for a token with grants, and the `categories` area |
 | `create_category_group`, `update_category_group` | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
 
 Categories and groups are shared by every account and member. Archiving one keeps the splits
 it already has, and `archived: false` restores it. A tool can't delete one.
 
-MCP has no request headers, so `create_category` and `create_category_group` take the
+`create_category` takes a `kind`; `update_category` doesn't. A category's kind is changed on
+the web page or through the API, because it rewrites past reports: money in a `transfer`
+category leaves spending, past months included.
+
+A tool call has no request headers, so `create_category` and `create_category_group` take the
 [`Idempotency-Key`](#retrying-creates) as an optional `idempotency_key` argument, with the
-same rules and answers. Keys are shared with the API: the same key and request replays
-whichever way it was first sent.
+same rules and answers. Keys are shared with the API, with one limit: a key replays between the
+API and MCP only when the API's body is byte for byte what the tool sends (compact JSON,
+members in the order of their names). Any other body is a 422 `idempotency_key_reuse`, and
+nothing is created.
 
 A writing tool is listed only when the token's scope and areas allow it, and is refused if
 called anyway.
 `list_transactions` takes the `rule` filter, and a transaction says which rule filled it in
 `categorized_by` and `assigned_by`, as on the API. No tool manages tokens, members or secrets,
-or merges, deletes or moves anything, and none creates, changes, runs or deletes a rule: a rule
+or merges or deletes anything, or moves money, and none creates, changes, runs or deletes a rule: a rule
 fills every empty transaction it matches, so an injected instruction could reach far through
 one. Everything else, such as changing the plan, settling a month or asking for a sync, is the API's for now.
 

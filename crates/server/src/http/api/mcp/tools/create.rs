@@ -10,6 +10,7 @@ use utoipa::ToSchema;
 
 use super::super::arguments::Arguments;
 use super::super::internal_problem;
+use super::super::schema::Operation;
 use crate::http::api::extract::TypedJsonBytes;
 use crate::http::idempotency::IdempotencyKey;
 use crate::http::problem::Problem;
@@ -21,15 +22,25 @@ pub(super) struct Creation<T> {
     pub body: TypedJsonBytes<T>,
 }
 
-/// The `POST` to `path` that `arguments` stand for. A key and a body are the same request
-/// here and over the API, so either replays the other.
+/// The `POST` of `operation` that `arguments` stand for. Keys are shared with the API, but a
+/// key replays between the two only when the API's body is byte for byte what the tool
+/// sends (compact JSON, members in the order of their names); any other body is refused
+/// as another request, and nothing is created.
+///
+/// The path, which keeps the keys of operations apart, is the document's. One with
+/// parameters is refused: unfilled, it would let one resource's key answer for another.
 pub(super) fn creation<T>(
     mut arguments: Arguments,
-    path: &'static str,
+    operation: &'static str,
 ) -> Result<Creation<T>, Problem>
 where
     T: DeserializeOwned + ToSchema,
 {
+    let path = Operation::find(operation)
+        .ok()
+        .map(|operation| operation.path())
+        .filter(|path| !path.contains('{'))
+        .ok_or_else(internal_problem)?;
     let key = arguments.take_key()?;
     Ok(Creation {
         uri: Uri::from_static(path),
