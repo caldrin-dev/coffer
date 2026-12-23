@@ -8,7 +8,7 @@ use coffer_domain::audit::{AuditActor, AuditChanges};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{RuleId, TransactionId};
 use coffer_domain::policy::{
-    AccountAccess, AccountLevel, AccountScope, Action, authorize, authorize_account,
+    AccountAccess, AccountLevel, AccountScope, Action, DenyReason, authorize, authorize_account,
     authorize_rule_change, rule_visible,
 };
 use coffer_domain::transactions::ReviewStatus;
@@ -43,7 +43,8 @@ impl Ledger {
     /// The accounts `actor` may undo `id`'s work on, as things stand now: every account with
     /// write on all of them, which also reaches an account the rule has since moved off, or
     /// otherwise the rule's own. A deleted rule's account isn't known, so it needs write on
-    /// all of them, and below that it answers as missing.
+    /// all of them, and below that it answers as missing, like a rule on a hidden account. An
+    /// actor with that access whose token's areas leave the change out is told so.
     async fn undo_scope(
         &self,
         actor: &Actor,
@@ -64,7 +65,16 @@ impl Ledger {
                 ))
             }
             Err(StoreError::NotFound) => {
-                authorize_rule_change(actor, access, None).map_err(|_| LedgerError::NotFound)?;
+                authorize_rule_change(actor, access, None).map_err(|denied| {
+                    match denied.reason {
+                        DenyReason::Area { .. }
+                            if access.sees_every_account(AccountLevel::Write) =>
+                        {
+                            LedgerError::Denied(denied)
+                        }
+                        _ => LedgerError::NotFound,
+                    }
+                })?;
                 Ok(AccountScope::All)
             }
             Err(other) => Err(other.into()),

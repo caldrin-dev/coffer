@@ -5,7 +5,7 @@
 mod operations;
 mod replacing;
 
-use coffer_domain::ids::{AgentTokenId, ConnectionId, MemberId, ProviderAccountId};
+use coffer_domain::ids::{AgentTokenId, ConnectionId, MemberId, ProviderAccountId, RuleId};
 use coffer_domain::policy::{TokenAreas, WriteArea};
 use coffer_server::http::api::openapi::document;
 
@@ -329,6 +329,28 @@ async fn me_reports_areas_and_mcp_lists_what_they_open() {
         assert_eq!(lists("review_transactions"), reviews, "{scope:?} {areas:?}");
         assert_eq!(lists("set_emergency_fund"), funds, "{scope:?} {areas:?}");
     }
+}
+
+/// Undoing a deleted rule needs every account: a token without them can't tell it from a rule
+/// on a hidden account, and one with them is told what its areas leave out.
+#[tokio::test]
+async fn undoing_an_unknown_rule_names_the_area_only_to_a_token_with_every_account() {
+    let world = world().await;
+    let seen = world.account("Seen").await;
+    let uri = format!("/api/v1/rules/{}/undo", RuleId::new());
+    let wide = world.token_with(all_but(None)).await;
+    let (_, narrow) = world
+        .token_for(
+            Scope::Write,
+            vec![on(seen, AccountLevel::Write)],
+            all_but(None),
+        )
+        .await;
+    let (status, body) = world.call(Method::POST, &uri, &wide, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.to_string().contains(refusal(None)), "{body}");
+    let (status, body) = world.call(Method::POST, &uri, &narrow, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 }
 
 /// A tool the list leaves out can still be named by a client that knows it.
