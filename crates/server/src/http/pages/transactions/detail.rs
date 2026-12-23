@@ -109,7 +109,7 @@ fn content(
         }
         (links::card(transaction, link, names, csrf))
         (duplicates::card(transaction, candidates, names, csrf))
-        @if writes && transaction.origin == TransactionOrigin::Manual {
+        @if writes && transaction.deletable_by_hand() {
             (delete_card(transaction, csrf))
         }
     }

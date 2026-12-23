@@ -420,9 +420,12 @@ pub(super) async fn update(
     path = "/api/v1/transactions/{transaction_id}",
     operation_id = "deleteTransaction",
     tag = tags::TRANSACTIONS,
-    description = "Deletes a manual transaction and its splits. Imported transactions are \
-                   never deleted by hand, and one in a transfer link stays until the link is \
-                   removed. Needs `write` on its account.",
+    description = "Deletes a manual transaction and its splits, or one entered by hand \
+                   (`entered_by_hand`) that holds no bank record any more, its `sources` \
+                   empty because the bank withdrew them. Other imported transactions are never \
+                   deleted by hand: one entered by hand that still holds a record is un-merged \
+                   first. One in a transfer link stays until the link is removed. Needs \
+                   `write` on its account.",
     security(("bearer" = [])),
     params(TransactionPath),
     responses(

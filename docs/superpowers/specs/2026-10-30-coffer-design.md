@@ -803,8 +803,9 @@ asks about each side left with its next nearest at once, in the same transaction
   entered, it would be out of their reach and the purchase would stand twice in silence.
 - Un-merging its last record or unbinding its account is a person's act: it is a manual transaction again,
   with the day, amount, description and memo that were entered, and what it was told apart from.
-- Its only record can be un-merged. It can't be deleted by hand while it is an imported one, whether or not
-  the bank took its record back.
+- Its only record can be un-merged. While it holds a record it can't be deleted by hand: it is un-merged
+  first. Once the bank has withdrawn them all, so that none is left, it is deleted like any entered one,
+  imported as it still is.
 - Unbound, it stays in its account; bound to another account, its record takes it along, as any
   transaction a person worked on.
 

@@ -1,12 +1,16 @@
 //! A bank that takes back the last record of a purchase someone entered by hand (spec §8.4,
 //! M9): it stays as any hold a person worked on does, so what the bank reports next finds it.
 
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
 use coffer_domain::transactions::{TransactionFlag, TransactionOrigin};
+use coffer_server::http::router;
 use coffer_server::ledger::transactions::NewManualTransactionInput;
 use coffer_store::TransactionRecord;
 use jiff::civil::date;
+use secrecy::ExposeSecret as _;
 use serde_json::json;
+use tower::ServiceExt as _;
 
 use super::{enter, take_back};
 use crate::duplicates::{
@@ -138,4 +142,35 @@ async fn it_stays_as_the_bank_last_showed_it_until_its_record_is_un_merged() {
     assert_eq!(typed.amount_minor, -1_250);
     assert_eq!(typed.posted_on, date(2026, 10, 2));
     assert_eq!(typed.raw_description.as_str(), "Lunch");
+}
+
+async fn delete(world: &World, id: TransactionId) -> StatusCode {
+    let request = Request::builder()
+        .method(Method::DELETE)
+        .uri(format!("/api/v1/transactions/{id}"))
+        .header(
+            header::AUTHORIZATION,
+            format!("Bearer {}", world.write.expose_secret()),
+        )
+        .body(Body::empty())
+        .unwrap();
+    let app = router(world.server.app_state());
+    app.oneshot(request).await.unwrap().status()
+}
+
+/// Left with no record of the bank's, it is deleted like any entered by hand. An imported one
+/// that a person only worked on isn't.
+#[tokio::test]
+async fn it_is_deleted_by_hand_once_no_record_is_left() {
+    for (case, entered_by_hand, answer, stand) in [
+        ("entered by hand", true, StatusCode::NO_CONTENT, 0),
+        ("imported, with a note", false, StatusCode::CONFLICT, 1),
+    ] {
+        let (world, link, kept) = withdrawn(entered_by_hand).await;
+
+        assert_eq!(delete(&world, kept).await, answer, "{case}");
+
+        let left = transactions(&world, link.account.id).await;
+        assert_eq!(left.len(), stand, "{case}");
+    }
 }

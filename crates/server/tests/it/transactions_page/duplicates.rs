@@ -15,7 +15,9 @@ use coffer_store::{AccountRecord, NewConnection, ProviderAccountRecord, Provider
 use jiff::civil::date;
 use serde_json::json;
 
-use super::{World, account, assert_redirect, assert_refused, detail, member, signed_in, world};
+use super::{
+    LIST, World, account, assert_redirect, assert_refused, detail, member, signed_in, world,
+};
 
 /// A connection whose provider account feeds "Checking".
 struct Feed {
@@ -82,6 +84,20 @@ fn record(id: &str, day: i8, pending: bool) -> NormalizedTransaction {
 }
 
 async fn apply(world: &World, feed: &Feed, transactions: Vec<NormalizedTransaction>) {
+    report(world, feed, transactions, Vec::new()).await;
+}
+
+/// The bank takes back the record `id`.
+async fn take_back(world: &World, feed: &Feed, id: &str) {
+    report(world, feed, Vec::new(), vec![id.into()]).await;
+}
+
+async fn report(
+    world: &World,
+    feed: &Feed,
+    transactions: Vec<NormalizedTransaction>,
+    removed: Vec<String>,
+) {
     let now = world.server.clock.now();
     let mut tx = world.server.store.begin().await.unwrap();
     apply_account_batch(
@@ -92,7 +108,7 @@ async fn apply(world: &World, feed: &Feed, transactions: Vec<NormalizedTransacti
             provider_account: feed.provider_account.clone(),
             account: Some(feed.account.clone()),
             transactions,
-            removed: Vec::new(),
+            removed,
             coverage: Coverage::Delta,
             unusable: Vec::new(),
         },
@@ -259,6 +275,51 @@ async fn deleting_the_one_entered_by_hand_says_to_keep_it() {
         .post(&format!("{}/merge", detail(entered)), &form)
         .await;
     assert_redirect(&reply, &detail(entered));
+}
+
+/// The page offers to delete one entered by hand again once the bank has taken back the only
+/// record it held, and not while it holds it.
+#[tokio::test]
+async fn one_entered_whose_record_the_bank_withdrew_is_deleted_from_its_page() {
+    let mut world = world().await;
+    let feed = feed(&world).await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.end_binding(feed.provider_account.id).await.unwrap();
+    tx.commit().await.unwrap();
+    let id = world
+        .manual_in(feed.account.id, -1_250, "Lunch", date(2026, 10, 10))
+        .await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.bind_provider_account(feed.provider_account.id, feed.account.id)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    apply(&world, &feed, vec![record("pending-1", 11, true)]).await;
+    let listed = world
+        .api(
+            "/api/v1/transactions?flag=possible_duplicate",
+            StatusCode::OK,
+        )
+        .await;
+    let imported = listed["items"][0]["id"].as_str().unwrap().to_owned();
+    let form = [("duplicate", imported.as_str())];
+    let reply = world.post(&format!("{}/merge", detail(id)), &form).await;
+    assert_redirect(&reply, &detail(id));
+    let page = world.page(&detail(id)).await;
+    assert!(
+        !page.body.contains("Delete this transaction"),
+        "it holds it"
+    );
+
+    take_back(&world, &feed, "pending-1").await;
+
+    let page = world.page(&detail(id)).await;
+    assert!(page.body.contains("Delete this transaction"));
+    let reply = world.post(&format!("{}/delete", detail(id)), &[]).await;
+    assert_redirect(&reply, LIST);
+    world
+        .api(&format!("/api/v1/transactions/{id}"), StatusCode::NOT_FOUND)
+        .await;
 }
 
 #[tokio::test]

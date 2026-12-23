@@ -294,6 +294,12 @@ impl TransactionView {
             updated_at: record.updated_at,
         }
     }
+
+    /// Whether a person may delete it: they entered it and it holds no bank's record, whether
+    /// none ever did or the bank took its last one back.
+    pub(crate) fn deletable_by_hand(&self) -> bool {
+        self.entered_by_hand && self.sources.is_empty()
+    }
 }
 
 /// One page of transactions, newest posting day first.
@@ -760,8 +766,9 @@ impl Ledger {
         Ok(view)
     }
 
-    /// Deletes a manual transaction. Imported ones are never deleted by
-    /// hand: a sync removes them when their source does.
+    /// Deletes a manual transaction, or one entered by hand that holds no bank's record any
+    /// more. Other imported ones are never deleted by hand: a sync removes them when their
+    /// source does, and one that holds a record is un-merged first.
     ///
     /// # Errors
     ///
@@ -779,7 +786,7 @@ impl Ledger {
         let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_transaction(id).await?;
         authorize_account(actor, &access, current.account, AccountLevel::Write)?;
-        if current.origin != TransactionOrigin::Manual {
+        if !TransactionView::new(&current).deletable_by_hand() {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, NOT_MANUAL));
         }
         if let Some(side) = &current.transfer_link {

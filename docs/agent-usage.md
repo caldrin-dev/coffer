@@ -436,7 +436,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   nothing and recategorizing keeps it; divided into other amounts it is gone,
   and the audit log says so. A patch that changes nothing records nothing.
 - `DELETE /api/v1/transactions/{transaction_id}` (`write`) deletes a manual
-  transaction (204); an imported one is a 409 `conflict`.
+  transaction (204), or one entered by hand whose bank records were all
+  withdrawn (`entered_by_hand` with empty `sources`); any other imported one is a
+  409 `conflict`, so one that still holds a record is un-merged first.
 - `POST /api/v1/transactions/batch` (`write`) applies
   `{"operations": [{"id": "<transaction id>", "patch": {...}}]}`: 1 to 200
   patches, each to a different transaction, in order and atomically. It
