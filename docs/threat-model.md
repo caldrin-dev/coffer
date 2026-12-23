@@ -408,8 +408,7 @@
   refuses; `same-origin` lets them send the real origin, and the rule stays
   strict (it never accepts `null`).
 - **Most pages hold financial data.** `/` shows net worth and its change this month,
-  `/accounts` balances, `/transactions` transactions and `/plan` planned amounts, each with its
-  account pages below it. `/forecast` shows the household's totals,
+  `/accounts` balances, `/transactions` transactions and `/plan` planned amounts, as do the pages below them. `/forecast` shows the household's totals,
   monthly figures and the names in its cautions (spec §6.4, §8.9 R14), and
   `/net-worth` shows what the accounts a member can see come to, period by period,
   with each account's name, balance and rate date (§8.10 N13). Each takes the session
