@@ -64,6 +64,8 @@
 //! hidden account already caused to be fetched has rates sooner (N2 says how much
 //! that tells).
 
+mod areas;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
@@ -72,6 +74,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::identity::{Actor, Role, Scope, Via, role_ceiling};
 use crate::ids::{AccountId, MemberId, ParseIdError};
+
+pub use areas::{AreaError, AreaSet, EVERYTHING, TokenAreas, WriteArea, validate_areas};
 
 /// How much of one account an actor may use. Ordered
 /// `Balances < Transactions < Write`; each level includes those below it.

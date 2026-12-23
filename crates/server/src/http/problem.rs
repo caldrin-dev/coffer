@@ -295,6 +295,7 @@ impl From<AuthError> for Problem {
             .with_detail(message),
             AuthError::Invalid(_)
             | AuthError::InvalidGrants(_)
+            | AuthError::InvalidAreas(_)
             | AuthError::UnknownGrantedAccount => Self::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 ProblemCode::Invalid,

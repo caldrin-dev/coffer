@@ -3,16 +3,20 @@
 
 use coffer_domain::identity::{Scope, TokenName};
 use coffer_domain::ids::{AgentTokenId, MemberId};
+use coffer_domain::policy::TokenAreas;
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteRow;
 
-use crate::convert::{parsed, text, time, time_opt};
+use crate::convert::{parsed, text, text_opt, time, time_opt};
 use crate::members::expect_one;
 use crate::{Store, StoreError, StoreTx};
 
+/// A token's areas come with it, in one read.
 macro_rules! columns {
     () => {
-        "id, member_id, name, scope, prefix, created_at, expires_at, last_used_at, revoked_at"
+        "id, member_id, name, scope, prefix, created_at, expires_at, last_used_at, revoked_at, \
+         (SELECT group_concat(area) FROM agent_token_areas \
+          WHERE token_id = agent_tokens.id) AS areas"
     };
 }
 
@@ -23,6 +27,9 @@ pub struct AgentTokenRecord {
     pub member: MemberId,
     pub name: TokenName,
     pub scope: Scope,
+    /// What it may change. None for a token that only reads, and for a writing one stored
+    /// without any, which is then refused every write.
+    pub areas: TokenAreas,
     pub prefix: String,
     pub created_at: Timestamp,
     pub expires_at: Option<Timestamp>,
@@ -36,6 +43,7 @@ pub struct NewAgentToken {
     pub member: MemberId,
     pub name: TokenName,
     pub scope: Scope,
+    pub areas: TokenAreas,
     pub token_hash: [u8; 32],
     pub prefix: String,
     pub created_at: Timestamp,
@@ -48,6 +56,10 @@ fn token_from_row(row: &SqliteRow) -> Result<AgentTokenRecord, StoreError> {
         member: parsed(row, "member_id")?,
         name: TokenName::parse(&text(row, "name")?).map_err(StoreError::backend)?,
         scope: parsed(row, "scope")?,
+        areas: text_opt(row, "areas")?
+            .unwrap_or_default()
+            .parse()
+            .map_err(StoreError::backend)?,
         prefix: text(row, "prefix")?,
         created_at: time(row, "created_at")?,
         expires_at: time_opt(row, "expires_at")?,
@@ -105,17 +117,45 @@ impl StoreTx {
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
+        self.replace_token_areas(id, new.areas).await?;
         Ok(AgentTokenRecord {
             id,
             member: new.member,
             name: new.name,
             scope: new.scope,
+            areas: new.areas,
             prefix: new.prefix,
             created_at: new.created_at,
             expires_at: new.expires_at,
             last_used_at: None,
             revoked_at: None,
         })
+    }
+
+    /// Replace the areas of `token` with `areas`. The caller has validated them.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including an unknown token.
+    pub async fn replace_token_areas(
+        &mut self,
+        token: AgentTokenId,
+        areas: TokenAreas,
+    ) -> Result<(), StoreError> {
+        sqlx::query("DELETE FROM agent_token_areas WHERE token_id = ?")
+            .bind(token.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        for area in areas.names() {
+            sqlx::query("INSERT INTO agent_token_areas (token_id, area) VALUES (?, ?)")
+                .bind(token.to_string())
+                .bind(area)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        }
+        Ok(())
     }
 
     /// Revoke one token.

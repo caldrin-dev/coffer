@@ -23,7 +23,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use coffer_domain::accounts::ConnectionLabel;
+use coffer_domain::identity::Scope;
 use coffer_domain::ids::{ConnectionId, MemberId};
+use coffer_domain::policy::TokenAreas;
 use coffer_domain::time::{Clock, ManualClock, SystemClock};
 pub use coffer_store::{
     INJECTED_BIND_RECORD_ID, INJECTED_FAILURE_LABEL, INJECTED_FAILURE_RECORD_ID,
@@ -53,6 +55,16 @@ pub use fake_provider::{CallGate, FakeFetch, FakeProvider, SCRIPTED_PANIC};
 pub use log_capture::{capture_logs, captured_log_text, event_signal, log_marker};
 pub use passkeys::{SoftAuthenticator, link_token};
 pub use upstream::{MockUpstream, RecordedRequest};
+
+/// The areas of a token of `scope` that isn't limited to any: everything, or none for one
+/// that only reads.
+#[must_use]
+pub fn unlimited_areas(scope: Scope) -> TokenAreas {
+    match scope {
+        Scope::Read => TokenAreas::NONE,
+        Scope::Write | Scope::Admin => TokenAreas::Everything,
+    }
+}
 
 /// Public URL (and `WebAuthn` origin) of the test server.
 pub const TEST_PUBLIC_URL: &str = "https://coffer.test";
