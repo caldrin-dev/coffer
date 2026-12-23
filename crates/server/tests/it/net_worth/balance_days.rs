@@ -161,7 +161,7 @@ async fn taking_back_the_only_one_leaves_no_balance_and_no_daily_row() {
         StatusCode::NO_CONTENT
     );
 
-    assert!(world.rows().await.is_empty());
+    assert_eq!(world.rows().await.len(), 0, "no day carries it");
     assert_eq!(world.latest(holder).await, Value::Null);
 }
 
