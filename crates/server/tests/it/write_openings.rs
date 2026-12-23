@@ -1,6 +1,8 @@
-//! Which writes don't check an actor. `append_audit` refuses an entry by an actor its
-//! transaction didn't check, but a write with no entry would slip past that, so every
-//! transaction opened without [`coffer_store::Store::begin_for`] is listed here.
+//! Which transactions don't check an actor. `append_audit` refuses an entry by an actor its
+//! transaction didn't check, but a write with no entry would slip past that, so every place
+//! the server or the store opens a transaction without [`coffer_store::Store::begin_for`] is
+//! listed here, with an exact count per file. What this can't see is a write added inside a
+//! listed transaction that records no entry.
 
 #![expect(
     clippy::unwrap_used,
@@ -9,8 +11,13 @@
 
 use std::path::Path;
 
-/// How often each source file of the server calls `needle`, the testkit and unit tests left out.
-fn calls_of(needle: &str) -> Vec<(String, usize)> {
+/// The sources of the server, and of the store it writes through.
+const SERVER: &str = "src";
+const STORE: &str = "../store/src";
+
+/// How often each source file under `sources` calls `needle`, the testkit and `tests.rs`
+/// files left out.
+fn calls_of(sources: &str, needle: &str) -> Vec<(String, usize)> {
     fn walk(dir: &Path, root: &Path, needle: &str, found: &mut Vec<(String, usize)>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -36,7 +43,7 @@ fn calls_of(needle: &str) -> Vec<(String, usize)> {
             }
         }
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(sources);
     let mut found = Vec::new();
     walk(&root, &root, needle, &mut found);
     found.sort();
@@ -55,7 +62,7 @@ fn known(files: &[(&str, usize)]) -> Vec<(String, usize)> {
 #[test]
 fn every_write_for_nobody_is_known() {
     assert_eq!(
-        calls_of(".begin()"),
+        calls_of(SERVER, ".begin()"),
         known(&[
             // When a token was last used: only a token not revoked is touched.
             ("auth/agent_tokens.rs", 1),
@@ -76,6 +83,57 @@ fn every_write_for_nobody_is_known() {
             ("sync/scheduler.rs", 1),
         ])
     );
+    // The same opening, written as a path or asked of a helper that is given no actor.
+    for needle in ["Store::begin(", "begin_by(None"] {
+        assert_eq!(calls_of(SERVER, needle), known(&[]), "{needle}");
+    }
+}
+
+/// The store's own openings. A method that writes for an actor takes the caller's `StoreTx`,
+/// so none of these may carry what a person or an agent asked for.
+#[test]
+fn every_transaction_the_store_opens_itself_is_known() {
+    assert_eq!(
+        calls_of(STORE, ".begin()"),
+        known(&[
+            // Its unit tests.
+            ("audit.rs", 2),
+            // Reads of one moment.
+            ("categories.rs", 1),
+            ("forecast.rs", 1),
+            ("forecast/months.rs", 2),
+            ("future.rs", 1),
+            ("fx.rs", 1),
+            ("fx/manual.rs", 1),
+            ("household.rs", 1),
+            // Its unit tests.
+            ("members.rs", 4),
+            // A read of one moment.
+            ("net_worth/reads.rs", 1),
+            // The rebuild of the daily net worth table, the server's own.
+            ("net_worth/runner.rs", 3),
+            // Reads of one moment.
+            ("plan_report.rs", 1),
+            ("planned_items.rs", 1),
+            ("rules.rs", 1),
+            ("spending.rs", 1),
+            ("transactions.rs", 2),
+        ])
+    );
+    // What `begin`, `begin_for` and `begin_ceremony` share, and its one statement that takes
+    // the write lock.
+    assert_eq!(
+        calls_of(STORE, ".begin_as("),
+        known(&[("lib.rs", 1), ("writer.rs", 2)])
+    );
+    assert_eq!(
+        calls_of(STORE, ".begin_with("),
+        // The two in `error.rs` are a unit test's.
+        known(&[("error.rs", 2), ("lib.rs", 1)])
+    );
+    for needle in ["Store::begin(", "Self::begin(", ".begin_ceremony("] {
+        assert_eq!(calls_of(STORE, needle), known(&[]), "{needle}");
+    }
 }
 
 /// Only what proves who a member is, or ends the session that asks, may record a member whose
@@ -83,7 +141,7 @@ fn every_write_for_nobody_is_known() {
 #[test]
 fn every_ceremony_is_known() {
     assert_eq!(
-        calls_of(".begin_ceremony("),
+        calls_of(SERVER, ".begin_ceremony("),
         known(&[
             // Finishing an enrollment and a sign-in.
             ("auth/identity.rs", 2),
