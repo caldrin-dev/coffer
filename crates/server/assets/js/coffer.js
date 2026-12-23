@@ -129,11 +129,16 @@
 
   // --- WebAuthn ---------------------------------------------------------------
 
+  // Leaves `options` as received, so a refused creation can be asked for again.
   const createCredential = async (options) => {
-    const publicKey = options.publicKey;
-    publicKey.challenge = fromB64u(publicKey.challenge);
-    publicKey.user.id = fromB64u(publicKey.user.id);
-    for (const cred of publicKey.excludeCredentials || []) cred.id = fromB64u(cred.id);
+    const received = options.publicKey;
+    const publicKey = {
+      ...received,
+      challenge: fromB64u(received.challenge),
+      user: { ...received.user, id: fromB64u(received.user.id) },
+      excludeCredentials: (received.excludeCredentials || [])
+        .map((excluded) => ({ ...excluded, id: fromB64u(excluded.id) })),
+    };
     const cred = await navigator.credentials.create({ publicKey });
     return {
       id: cred.id,
@@ -234,23 +239,82 @@
     });
   };
 
+  // How long the server keeps a begun ceremony and its check.
+  const CEREMONY_MILLISECONDS = 120000;
+
+  // Some browsers (Safari) open one passkey prompt per click, and refuse to create the new
+  // passkey right after the check. This offers one button that runs `create` from a fresh
+  // click, for as long as the check is good; after that `start` works again.
+  const offerCreate = (start, expiresAt, create) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = start.className;
+    button.textContent = 'Create the new passkey';
+    let timer = 0;
+    const withdraw = (message) => {
+      window.clearTimeout(timer);
+      button.remove();
+      start.disabled = false;
+      show(message, false);
+    };
+    const expire = () => {
+      // A prompt still open decides for itself: the server refuses a late answer.
+      if (button.disabled) return;
+      withdraw('That took too long. Press “Add a passkey” to start again.');
+    };
+    button.addEventListener('click', async () => {
+      if (Date.now() >= expiresAt) {
+        expire();
+        return;
+      }
+      button.disabled = true;
+      try {
+        await create();
+        window.clearTimeout(timer);
+      } catch (error) {
+        reportCeremony('add passkey', error);
+        if (error.name !== 'NotAllowedError') {
+          withdraw(error.message);
+          return;
+        }
+        button.disabled = false;
+        show('The passkey was not created. Press “Create the new passkey” to try again.', false);
+        if (Date.now() >= expiresAt) expire();
+      }
+    });
+    timer = window.setTimeout(expire, Math.max(0, expiresAt - Date.now()));
+    start.after(button);
+    show('Your passkey is confirmed. Press “Create the new passkey” to go on.', true);
+  };
+
   const setupAddPasskey = () => {
     const button = document.getElementById('add-passkey');
     if (!button) return;
     const csrf = button.dataset.csrf;
     guarded(button, 'add passkey', async () => {
       const label = value('passkey-label') || 'passkey';
+      const expiresAt = Date.now() + CEREMONY_MILLISECONDS;
       const begun = await post('/auth/passkeys/begin', { label }, csrf);
       show('First confirm with a passkey you already have…', true);
       const check = await answer(begun.check);
-      show('Now create the new passkey on this device…', true);
-      const credential = await createCredential(begun.options);
-      const done = await post(
-        '/auth/passkeys/finish',
-        { ceremony: begun.ceremony, label, credential, check },
-        csrf,
-      );
-      go(done);
+      const create = async () => {
+        show('Now create the new passkey on this device…', true);
+        const credential = await createCredential(begun.options);
+        const done = await post(
+          '/auth/passkeys/finish',
+          { ceremony: begun.ceremony, label, credential, check },
+          csrf,
+        );
+        go(done);
+      };
+      try {
+        await create();
+      } catch (error) {
+        // A refusal for want of a click looks like any other of the browser's.
+        if (error.name !== 'NotAllowedError') throw error;
+        reportCeremony('add passkey', error);
+        offerCreate(button, expiresAt, create);
+      }
     });
   };
 
