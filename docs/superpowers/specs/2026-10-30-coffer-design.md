@@ -246,9 +246,24 @@ coffer uses:
 - **Schedule:** periodic sync (default a few times per day, configurable, and
   bounded to respect SimpleFin limits), plus an on-demand trigger via API/MCP
   that is rate-limited the same way.
-- **Window:** each sync requests from (last successful sync − overlap, default
-  14 days) to now, so late-posting and pending→posted changes are caught. First
-  sync uses the maximum window SimpleFin allows.
+- **Window:** each sync requests from (the day up to which every account's history is
+  complete − overlap, default 14 days) to now, so late-posting and pending→posted
+  changes are caught. An account never covered, such as one added to a connection that
+  already syncs, needs the maximum window SimpleFin allows, as a first sync does. A sync
+  is one request, whatever its window.
+- **Coverage:** an answer completes an account's history only if it went back far enough
+  for that account and can be trusted about it. It can't be when the account is left out or
+  refused, when an error may be about its bank (one naming a bank coffer knows is about that
+  bank, any other is about every account), or when its balance is dated more than 4 days ago
+  and no transaction is newer than that balance.
+  What such an answer brings is applied, but it covers no day, and a pending record it leaves
+  out stays. An account without a trusted answer for longer than the maximum window no longer
+  widens the syncs; its first one makes the next sync ask for everything again.
+- **Missing days:** when an account is covered again and the days since its bank was last
+  reached lie further back than the maximum window, those days are named in the run, which
+  is then partial, on the provider account and on the Connections page. An old balance date
+  alone never leads to this, since an idle account has one too: it needs an error, a refusal,
+  an omission or no sync at all behind it. Several stretches are named as one.
 - **Upsert via the matching pipeline above.** Imported fields (amounts,
   dates, pending, raw description) update; user fields (payee if
   user-edited, splits, notes, review status, assignee, transfer link) are
@@ -852,7 +867,9 @@ in the fetch holds the saved cursor, and the next sync fetches them again; the
 apply step is idempotent, so the other accounts lose and repeat nothing. A
 currency coffer does not support cannot become storable by fetching again, and
 does not hold it; an account reported with no currency at all may get one, and
-does. A record that cannot be read is skipped and counted without failing its
+does. When an answer gives a bound account another currency than its own, a record in the
+account's own currency shows that the answer is wrong, and holds the cursor. A record in
+another currency than its bound account is skipped and counted, and holds nothing. A record that cannot be read is skipped and counted without failing its
 account.
 
 Balances are valuations, not ledger amounts, for every provider. One with more

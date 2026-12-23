@@ -2,7 +2,7 @@
 
 use coffer_domain::ids::ProviderAccountId;
 use coffer_domain::sync::SyncRunStatus;
-use coffer_store::ConnectionStatus;
+use coffer_store::{ConnectionStatus, MissingDays};
 
 use super::CONNECTION_REMOVED;
 use crate::sync::SyncError;
@@ -12,6 +12,9 @@ use crate::sync::provider::{MAX_PROVIDER_MESSAGE_CHARS, ProviderError, sanitize_
 /// How one provider account fared.
 pub(super) enum AccountOutcome {
     Applied(ApplyReport),
+    /// Applied, and its history is known to miss days further back than the
+    /// provider goes.
+    AppliedPastGap(ApplyReport, MissingDays),
     /// Nothing of it was applied. `refetch` says the fetch held records of
     /// it that a later fetch could still store; `passed` counts the records
     /// the cursor moves past because no later fetch could store them.
@@ -59,6 +62,8 @@ pub(super) struct Totals {
     /// The released accounts with records that fail, and how many: passed
     /// only if the cursor moves on.
     pub(super) released: Vec<(ProviderAccountId, u32)>,
+    /// The days this run found lost, over every account.
+    pub(super) missing: Option<MissingDays>,
 }
 
 impl Totals {
@@ -70,6 +75,13 @@ impl Totals {
         self.accounts += 1;
         match outcome {
             AccountOutcome::Applied(report) => self.report.absorb(report),
+            AccountOutcome::AppliedPastGap(report, missing) => {
+                self.report.absorb(report);
+                self.missing = Some(match self.missing {
+                    Some(known) => known.joined(*missing),
+                    None => *missing,
+                });
+            }
             AccountOutcome::Released {
                 account,
                 report,
@@ -110,6 +122,9 @@ impl Totals {
         if connection_errors {
             detail.push_str("; the provider reported errors");
         }
+        if let Some(MissingDays { from, until }) = self.missing {
+            return format!("{detail}; transactions from {from} to {until} may be missing");
+        }
         detail
     }
 }
@@ -131,7 +146,11 @@ pub(super) fn outcome(
                 format!("{detail}; {CONNECTION_REMOVED}"),
             )
         }
-    } else if connection_errors || totals.failed_accounts > 0 || totals.report.skipped > 0 {
+    } else if connection_errors
+        || totals.failed_accounts > 0
+        || totals.report.skipped > 0
+        || totals.missing.is_some()
+    {
         (SyncRunStatus::Partial, detail)
     } else {
         (SyncRunStatus::Succeeded, detail)

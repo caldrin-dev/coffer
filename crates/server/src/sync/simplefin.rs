@@ -35,7 +35,7 @@ use super::apply::Coverage;
 use super::bounded::bounded;
 use super::dating::RecordInstants;
 use super::provider::{
-    Capabilities, ConnectInput, FetchMode, FetchRequest, FetchResult, Provider,
+    Capabilities, ConnectInput, FetchMode, FetchRequest, FetchResult, LeftOut, Provider,
     ProviderAccountData, ProviderError, ProviderFuture, ProviderKind, ProviderTransaction,
 };
 use crate::egress::{Egress, EgressError, HostAllowList, OutboundRequest};
@@ -69,7 +69,8 @@ const ACCESS_URL_UNUSABLE: &str =
 const SUBSCRIPTION_INACTIVE: &str = "SimpleFin subscription inactive";
 const ANSWER_UNREADABLE: &str = "SimpleFin sent an answer coffer could not read";
 const ACCOUNT_UNREADABLE: &str = "SimpleFin sent this account in a form coffer could not read";
-const ACCOUNT_WITHOUT_ID: &str = "SimpleFin sent an account without a usable id";
+pub(super) const ACCOUNT_WITHOUT_ID: &str = "SimpleFin sent an account without a usable id";
+const ERRORS_LEFT_OUT: &str = "SimpleFin reported more errors than coffer keeps";
 const ERROR_WITHHELD: &str = "SimpleFin reported an error that coffer does not show";
 const TOO_MANY_ACCOUNTS: &str = "SimpleFin listed more accounts than one sync accepts";
 const TOO_MANY_TRANSACTIONS: &str = "SimpleFin sent more transactions than one sync accepts";
@@ -426,6 +427,10 @@ fn parse_account_set(
         .map(|raw| serde_json::from_str::<String>(raw.get()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| ProviderError::Invalid(ANSWER_UNREADABLE.into()))?;
+    if set.errors.len() > MAX_ERRORS {
+        // Those left out may be about any bank, which this one says by naming none.
+        connection_errors.push(ERRORS_LEFT_OUT.to_owned());
+    }
     let mut accounts = Vec::with_capacity(read.len());
     for (raw, parsed) in read {
         match account(raw.get(), parsed, request, start) {
@@ -489,13 +494,13 @@ fn convert_account(
         match serde_json::from_str::<RawTransaction>(record.get()) {
             Ok(parsed) => match transaction(&parsed, request) {
                 Some(converted) => transactions.push(converted),
-                None => unusable.push(Some(parsed.id)),
+                None => unusable.push(LeftOut::Unusable(Some(parsed.id))),
             },
-            Err(_) => unusable.push(
+            Err(_) => unusable.push(LeftOut::Unusable(
                 serde_json::from_str::<RecordId>(record.get())
                     .ok()
                     .map(|record| record.id),
-            ),
+            )),
         }
     }
     Some(ProviderAccountData {
@@ -620,7 +625,7 @@ mod tests {
         SimpleFin, claim_url, parse_account_set, withhold_credentials,
     };
     use crate::egress::{Egress, HostAllowList};
-    use crate::sync::provider::{ConnectInput, Provider as _, ProviderError};
+    use crate::sync::provider::{ConnectInput, LeftOut, Provider as _, ProviderError};
 
     fn request<'a>(credentials: &'a SecretString, timezone: &'a TimeZone) -> FetchRequest<'a> {
         FetchRequest {
@@ -714,13 +719,14 @@ mod tests {
         assert_eq!(account.transactions.len(), 1);
         assert_eq!(
             account.unusable,
-            vec![
+            [
                 Some("no-amount".to_owned()),
                 Some("bad-amount".to_owned()),
                 Some("bad-time".to_owned()),
                 None,
                 None,
             ]
+            .map(LeftOut::Unusable)
         );
     }
 

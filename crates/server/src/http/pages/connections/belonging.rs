@@ -59,6 +59,12 @@ pub(super) fn account_item(
                 @if let Some(note) = &account.old_balance_note {
                     span.item-meta { (note) }
                 }
+                @if let Some(days) = &account.missing_transactions {
+                    span.item-meta {
+                        "Transactions from " (days.from) " to " (days.until) " may be missing: "
+                        "the bank answered again too late to get them."
+                    }
+                }
             }
             @if account.account.is_some() {
                 span.chip {

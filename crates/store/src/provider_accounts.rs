@@ -17,7 +17,8 @@ macro_rules! columns {
         "id, connection_id, provider_account_id, name, institution, currency_raw, kind_hint, \
          account_id, last_balance_raw, last_balance_on, error, first_seen_at, last_seen_at, \
          last_applied_at, held_syncs, hold_released, released_records, release_withdrawn, \
-         held_records, old_balance_refused, dismissed_at"
+         held_records, old_balance_refused, dismissed_at, covered_to, last_answered_at, \
+         reached_to, missing_from, missing_until"
     };
 }
 
@@ -28,7 +29,8 @@ macro_rules! insert_provider_account {
         concat!(
             "INSERT INTO provider_accounts (id, connection_id, provider_account_id, name, \
              institution, currency_raw, kind_hint, last_balance_raw, last_balance_on, \
-             first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             first_seen_at, last_seen_at, last_answered_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (connection_id, provider_account_id) DO UPDATE SET ",
             $on_conflict,
             " RETURNING id"
@@ -45,6 +47,24 @@ pub struct RawBalance {
     /// a liability's amount owed is negative here even when the provider
     /// reports it as positive.
     pub amount_raw: String,
+}
+
+/// Days whose transactions may be missing, both included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingDays {
+    pub from: Date,
+    pub until: Date,
+}
+
+impl MissingDays {
+    /// The shortest stretch holding both, so that it never says less than either.
+    #[must_use]
+    pub fn joined(self, other: Self) -> Self {
+        Self {
+            from: self.from.min(other.from),
+            until: self.until.max(other.until),
+        }
+    }
 }
 
 /// A stored provider account.
@@ -89,6 +109,17 @@ pub struct ProviderAccountRecord {
     /// When a member dismissed it, leaving it unbound on purpose; `None` while it is not
     /// dismissed, and always for a bound one.
     pub dismissed_at: Option<Timestamp>,
+    /// Up to when its transactions are known to be complete, as far back as the provider
+    /// went; `None` until an answer covered all it needed, and for a cursor provider.
+    pub covered_to: Option<Timestamp>,
+    /// When a window provider last gave an answer about it that could be trusted, or when it
+    /// was first seen.
+    pub last_answered_at: Timestamp,
+    /// Up to when answers of a window provider reported nothing wrong with it, without a gap:
+    /// later than `covered_to` while only its balance date is old.
+    pub reached_to: Option<Timestamp>,
+    /// The days its provider could no longer give when it answered again.
+    pub missing: Option<MissingDays>,
 }
 
 /// A provider account as a fetch reports it: created the first time it is
@@ -118,6 +149,14 @@ pub(crate) fn provider_account_from_row(
         (None, None) => None,
         _ => return Err(corrupt("half a balance")),
     };
+    let missing = match (
+        parsed_opt::<Date>(row, "missing_from")?,
+        parsed_opt::<Date>(row, "missing_until")?,
+    ) {
+        (Some(from), Some(until)) => Some(MissingDays { from, until }),
+        (None, None) => None,
+        _ => return Err(corrupt("half a stretch of missing days")),
+    };
     Ok(ProviderAccountRecord {
         id: parsed(row, "id")?,
         connection: parsed(row, "connection_id")?,
@@ -142,6 +181,10 @@ pub(crate) fn provider_account_from_row(
             .map_err(|_| corrupt("a negative record count"))?,
         old_balance_refused: int(row, "old_balance_refused")? != 0,
         dismissed_at: time_opt(row, "dismissed_at")?,
+        covered_to: time_opt(row, "covered_to")?,
+        last_answered_at: time(row, "last_answered_at")?,
+        reached_to: time_opt(row, "reached_to")?,
+        missing,
     })
 }
 
@@ -252,6 +295,7 @@ impl StoreTx {
             .bind(balance_on)
             .bind(seen)
             .bind(seen)
+            .bind(seen)
             .fetch_one(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;
@@ -333,6 +377,76 @@ impl StoreTx {
              hold_released = 0, released_records = 0, release_withdrawn = 0, held_records = 0 WHERE id = ?",
         )
         .bind(at.as_millisecond())
+        .bind(id.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
+    }
+
+    /// Record that the provider gave an answer about the account at `at` that can be trusted.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the provider account does not exist.
+    pub async fn set_provider_account_answered(
+        &mut self,
+        id: ProviderAccountId,
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query("UPDATE provider_accounts SET last_answered_at = ? WHERE id = ?")
+            .bind(at.as_millisecond())
+            .bind(id.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
+    }
+
+    /// Record that answers up to `to` reported nothing wrong with the account, without a gap.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the provider account does not exist.
+    pub async fn set_provider_account_reached(
+        &mut self,
+        id: ProviderAccountId,
+        to: Timestamp,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query("UPDATE provider_accounts SET reached_to = ? WHERE id = ?")
+            .bind(to.as_millisecond())
+            .bind(id.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
+    }
+
+    /// Record that the account's transactions are complete up to `to`, but for the days
+    /// `missing`, which join those already known to be. Its bank was reached then too.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the provider account does not exist.
+    pub async fn set_provider_account_covered(
+        &mut self,
+        id: ProviderAccountId,
+        to: Timestamp,
+        missing: Option<MissingDays>,
+    ) -> Result<(), StoreError> {
+        let known = fetch_provider_account(&mut *self.tx, id).await?.missing;
+        let missing = match (known, missing) {
+            (Some(known), Some(more)) => Some(known.joined(more)),
+            (known, more) => known.or(more),
+        };
+        let result = sqlx::query(
+            "UPDATE provider_accounts SET covered_to = ?, reached_to = ?, missing_from = ?, \
+             missing_until = ? WHERE id = ?",
+        )
+        .bind(to.as_millisecond())
+        .bind(to.as_millisecond())
+        .bind(missing.map(|days| days.from.to_string()))
+        .bind(missing.map(|days| days.until.to_string()))
         .bind(id.to_string())
         .execute(&mut *self.tx)
         .await

@@ -14078,6 +14078,26 @@
         },
         "additionalProperties": false
       },
+      "MissingTransactionsView": {
+        "type": "object",
+        "description": "The days whose transactions may be missing, both included.",
+        "required": [
+          "from",
+          "until"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day (ISO 8601)."
+          },
+          "until": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day (ISO 8601)."
+          }
+        }
+      },
       "Money": {
         "type": "object",
         "description": "An amount: an integer number of minor units plus its ISO 4217 currency\ncode. `{\"minor_units\": -1234, \"currency\": \"USD\"}` is -12.34 USD; negative\nis money out of the account. Never a floating-point number.",
@@ -16000,6 +16020,7 @@
           "balance",
           "error",
           "old_balance_note",
+          "missing_transactions",
           "last_seen_at",
           "dismissed_at"
         ],
@@ -16071,6 +16092,17 @@
           "last_seen_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "missing_transactions": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MissingTransactionsView",
+                "description": "The days whose transactions may be missing for good, or `null`: when the bank answered\nagain after a long time without, they lay further back than the provider goes. Every sync\nsince is complete. What a statement shows for those days can be entered by hand."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string"

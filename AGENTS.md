@@ -129,7 +129,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `SimpleFin` provider and `sync::plaid` (`client.rs`, Plaid's API over
   `egress`; `provider.rs`, the `Provider` implementation; `kinds.rs`, what
   Plaid says an account is); connections, sync requests and their rate limits,
-  and provider account binding; the engine that performs sync runs; the
+  and provider account binding; the engine that performs sync runs
+  (`engine/coverage.rs` says which answers can be trusted and up to when an account's history is complete); the
   provider-agnostic apply step (`apply.rs`; `apply/matching.rs` carries out where
   `coffer_domain::matching::place` puts a whole fetch's new records, the one place the
   rules of spec §8.4 live);

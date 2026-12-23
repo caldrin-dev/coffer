@@ -1,8 +1,8 @@
 //! The sync engine (spec §6.2): performs a queued run of one connection.
 //!
 //! A run opens the connection's credentials only for the provider call,
-//! asks for a window computed from when each provider account was last
-//! applied and the household's `today`, then applies each provider account
+//! asks for a window computed from up to when each provider account's history
+//! is complete and the household's `today`, then applies each provider account
 //! in its own store transaction, so a failing account leaves nothing of
 //! itself behind, never blocks the others, and is fetched again from where
 //! it stopped. A cursor provider's cursor moves on only once every record it
@@ -41,6 +41,7 @@ use crate::vault::CredentialVault;
 
 mod accounts;
 mod convert;
+mod coverage;
 mod fetch;
 mod released;
 mod reported_balance;
@@ -280,7 +281,7 @@ impl SyncService {
             .list_provider_accounts(Some(connection.id))
             .await?
             .iter()
-            .map(|account| (account.last_seen_at, account.last_applied_at))
+            .map(|account| (account.last_answered_at, account.covered_to))
             .collect();
         // Only the window asked for. What is written is dated in the zone its own
         // transaction sees, since one can change during a fetch.

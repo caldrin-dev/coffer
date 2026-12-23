@@ -824,6 +824,13 @@ says so until a newer balance arrives, from a sync or set with `PUT`. It isn't a
 `error`, and it raises nothing in the forecast, where `balance_stale` is the only
 sign of an old balance. A balance you set with `PUT` may be dated any day up to today.
 
+A provider account's `missing_transactions` is `null`, or `{"from", "until"}`: days, both
+included, whose transactions may be missing for good. Its bank could not be reached for so
+long that the provider no longer goes back to them. The sync that finds this is `partial` and
+its `detail` says so; later syncs are complete. Several such stretches are given as one, so it
+may name days that are complete. Tell the member, who can enter what the bank's statement
+shows for those days by hand.
+
 - `GET /api/v1/connections` returns `{"items": [...]}`, the connections the
   token may see: each one's
   `status` (`active`, `error`, `reauth_required` or `removed`),

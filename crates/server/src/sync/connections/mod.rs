@@ -83,6 +83,15 @@ pub struct RawBalanceView {
     pub amount_raw: String,
 }
 
+/// The days whose transactions may be missing, both included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct MissingTransactionsView {
+    /// The first day (ISO 8601).
+    pub from: Date,
+    /// The last day (ISO 8601).
+    pub until: Date,
+}
+
 /// An account as a provider reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ProviderAccountView {
@@ -115,6 +124,11 @@ pub struct ProviderAccountView {
     /// balance clears it.
     #[schema(required)]
     pub old_balance_note: Option<String>,
+    /// The days whose transactions may be missing for good, or `null`: when the bank answered
+    /// again after a long time without, they lay further back than the provider goes. Every sync
+    /// since is complete. What a statement shows for those days can be entered by hand.
+    #[schema(required)]
+    pub missing_transactions: Option<MissingTransactionsView>,
     pub last_seen_at: Timestamp,
     /// When a member dismissed it, leaving it unbound on purpose: it raises no forecast caution
     /// and is not counted as waiting to be set up, and can still be bound. `null` unless
@@ -148,6 +162,10 @@ impl From<ProviderAccountRecord> for ProviderAccountView {
             old_balance_note: record
                 .old_balance_refused
                 .then(|| OLD_BALANCE_NOTE.to_owned()),
+            missing_transactions: record.missing.map(|days| MissingTransactionsView {
+                from: days.from,
+                until: days.until,
+            }),
             last_seen_at: record.last_seen_at,
             dismissed_at: record.dismissed_at,
         }

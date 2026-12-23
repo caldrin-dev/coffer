@@ -16,8 +16,8 @@ const FETCH_TOO_SLOW: &str = "the provider did not finish within the time one sy
 
 impl SyncService {
     /// Calls the provider with the connection's credentials, opened only
-    /// for the call, for at most [`super::FETCH_DEADLINE`]. `applied` is when each provider account it still
-    /// reports was last applied (see [`window_start`]).
+    /// for the call, for at most [`super::FETCH_DEADLINE`]. `accounts` is when each provider
+    /// account last answered well and up to when it is covered (see [`window_start`]).
     pub(super) async fn fetch(
         &self,
         connection: &ConnectionRecord,
@@ -116,20 +116,17 @@ impl SyncService {
     }
 }
 
-/// The first day to fetch, so that every provider account the provider
-/// reported within its maximum window gets the records it missed:
-/// `overlap_days` before the day its data was last applied, or the
-/// maximum window for one never applied; the earliest of those over
-/// `accounts` (each `(last seen, last applied)`). An account the provider
-/// left out of a few answers still counts, so its missing days are fetched
-/// when it returns; one not seen for longer than the window (a closed bank
-/// account) no longer holds every fetch at the maximum. Without any such
+/// The first day to fetch, so that every provider account that answered well
+/// within the provider's maximum window gets the records it missed: the
+/// earliest [`needed_start`] over `accounts` (each `(last answered well,
+/// covered to)`). An account the provider left out of a few answers, or whose
+/// bank it could not reach, still counts, so its missing days are fetched
+/// when it returns; one without a good answer for longer than the window (a
+/// closed bank account, a bank link nobody repairs) no longer holds every
+/// fetch at the maximum. If it does return, its first answer starts too late to
+/// cover it, and makes it count again. Without any such
 /// account (the first run, or a connection reporting none), the same rule
-/// on the connection's last success. Never more than `max_days` before
-/// `today`, however long ago that was. A time on a day after `today` came from
-/// a clock that ran ahead and counts as unknown, so it gives that same
-/// maximum window, which the bridge accepts, instead of one that skips records
-/// or starts in the future.
+/// on the connection's last success.
 #[must_use]
 pub(super) fn window_start(
     accounts: &[(Timestamp, Option<Timestamp>)],
@@ -140,19 +137,33 @@ pub(super) fn window_start(
     overlap_days: i64,
 ) -> Date {
     let earliest = days_before(today, max_days);
-    let day = |at: Timestamp| at.to_zoned_datetime(timezone.clone()).date();
-    let start = |at: Option<Timestamp>| match at {
-        None => earliest,
-        // A time later than today came from a clock that ran ahead: unknown.
-        Some(at) if day(at) > today => earliest,
-        Some(at) => days_before(day(at), overlap_days).max(earliest),
-    };
+    let start = |at| needed_start(at, today, timezone, max_days, overlap_days);
     accounts
         .iter()
-        .filter(|&&(seen, _)| day(seen) >= earliest)
-        .map(|&(_, applied)| start(applied))
+        .filter(|&&(answered, _)| answered.to_zoned_datetime(timezone.clone()).date() >= earliest)
+        .map(|&(_, covered)| start(covered))
         .min()
         .unwrap_or_else(|| start(last_success))
+}
+
+/// The first day still to fetch for what is complete up to `covered`: `overlap_days`
+/// before that day, or the maximum window when nothing is. Never more than `max_days`
+/// before `today`, however long ago that was. A time on a day after `today` came from
+/// a clock that ran ahead and counts as unknown, so it gives that same
+/// maximum window, which the bridge accepts, instead of one that skips records
+/// or starts in the future.
+pub(super) fn needed_start(
+    covered: Option<Timestamp>,
+    today: Date,
+    timezone: &TimeZone,
+    max_days: i64,
+    overlap_days: i64,
+) -> Date {
+    let earliest = days_before(today, max_days);
+    covered
+        .map(|at| at.to_zoned_datetime(timezone.clone()).date())
+        .filter(|day| *day <= today)
+        .map_or(earliest, |day| days_before(day, overlap_days).max(earliest))
 }
 
 /// `day` minus `days` (a negative count counts as none), saturating at the
