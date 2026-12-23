@@ -100,7 +100,7 @@ pub(super) struct Matching {
 }
 
 /// Whether `paid` is within the tolerance of `planned`, a positive amount.
-fn close_enough(paid: i128, planned: i128) -> bool {
+pub(super) fn close_enough(paid: i128, planned: i128) -> bool {
     (paid - planned).abs() * 100 <= planned * BILL_AMOUNT_TOLERANCE_PERCENT
 }
 

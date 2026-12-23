@@ -9,7 +9,7 @@
 //!            − what goals have set aside by today
 //! each day   = the day before
 //!            − outflows due that day, a later month's budgets all on its first day
-//!            + planned income due that day, whatever `include_income` says
+//!            + planned income due that day that hasn't arrived, whatever `include_income` says
 //!            − what goals set aside that day
 //! low point  = the earliest day of the lowest cash
 //! causes     = the largest of what the line lost since its last peak
@@ -29,6 +29,7 @@ use jiff::Span;
 use jiff::civil::Date;
 
 use super::free_money::{currency_blockers, has_number, set_aside, status};
+use super::income_arrived::due_soon;
 use super::lines::still_needed;
 use super::reduction::{self, ItemAdjustment, is_stored_budget};
 use super::{
@@ -48,10 +49,6 @@ pub use types::{CashProjection, CurrencyProjection, LowPoint, LowPointCause, Pro
 /// How many months the projection looks ahead.
 pub const PROJECTION_MONTHS: u8 = 3;
 
-/// How many days after today planned income may already have arrived, that day included: pay due
-/// on a weekend or a holiday comes a few days early.
-const INCOME_SOON_DAYS: i64 = 7;
-
 /// The days projected and what decides where an item falls in them.
 struct Days {
     as_of: Date,
@@ -60,8 +57,6 @@ struct Days {
     /// The first day after the last month touched: budgets count that whole month.
     budgets_until: Date,
     next_month: Date,
-    /// Where income stops being due soon, exclusive.
-    soon_until: Date,
     /// The accounts that count as cash: income expected anywhere else may never reach them.
     counted: BTreeSet<AccountId>,
     /// The currencies with an open cash account that counts: income in another, one held only on a
@@ -85,7 +80,7 @@ struct Line<'a> {
     claims: Vec<Claim<'a>>,
     /// The goals still setting money aside.
     goals: Vec<&'a ItemInput>,
-    /// A caution for each income due soon.
+    /// A caution for each income due soon that nothing says arrived.
     income_soon: Vec<Caution>,
 }
 
@@ -135,11 +130,17 @@ pub fn compute_cash_projection(input: &ForecastInput) -> Result<CashProjection, 
 
     let in_use = forecast.totals.iter().map(|totals| totals.currency);
     let blockers = currency_blockers(forecast.blockers, input, in_use);
-    // The low point says a dip, to the day.
+    // The low point says a dip, to the day, and each line says its own income due soon: the
+    // forecast counts some that no line does.
     let mut cautions: Vec<Caution> = forecast
         .cautions
         .into_iter()
-        .filter(|caution| !matches!(caution, Caution::CashDipsBelowEmergencyFund { .. }))
+        .filter(|caution| {
+            !matches!(
+                caution,
+                Caution::CashDipsBelowEmergencyFund { .. } | Caution::IncomeDueSoon { .. }
+            )
+        })
         .collect();
     let mut currencies = Vec::with_capacity(forecast.totals.len());
     for totals in &forecast.totals {
@@ -185,9 +186,6 @@ fn days(
         end_exclusive,
         budgets_until: months_on(through.first_of_month(), 1)?,
         next_month: months_on(as_of.first_of_month(), 1)?,
-        soon_until: as_of
-            .checked_add(Span::new().days(INCOME_SOON_DAYS + 1))
-            .map_err(|_| ForecastError::OutOfRange)?,
         counted,
         income_lands_in,
     })
@@ -316,15 +314,9 @@ fn add_income(
         if let Some(flows) = line.flows.get_mut(at) {
             flows.inflows += i128::from(item.amount.minor_units);
         }
-        if on < days.soon_until {
-            line.income_soon.push(Caution::IncomeDueSoon {
-                item: item.source,
-                name: item.name.clone(),
-                on,
-                amount: item.amount,
-            });
-        }
     }
+    line.income_soon
+        .extend(due_soon(item, adjustment, days.as_of));
     Ok(())
 }
 

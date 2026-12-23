@@ -96,8 +96,8 @@ pub(super) fn account_line(account: &AccountInput, book: &mut Book) -> AccountLi
 /// What an item's occurrences from `as_of` up to `until_exclusive` come to, and what they still
 /// need. The forecast and free money both read it, so the two can't count an item differently.
 pub(super) struct Need {
-    /// The dates that still count, in order: none settled, and none a payment already paid up
-    /// to a week early (spec §10.8), since either way it needs nothing.
+    /// The dates that still count, in order: none settled, and none a payment already paid or
+    /// income that already arrived, up to a week early (spec §10.8, §8.9 R9d).
     pub(super) dates: Vec<Date>,
     pub(super) occurrences: u32,
     /// What those dates come to, before this month's spending.

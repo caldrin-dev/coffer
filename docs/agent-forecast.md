@@ -577,6 +577,28 @@ good.
 | The transaction isn't that bill's | Recategorize it, or split it. |
 | It paid the bill but the bill still counts | Settle the month as `paid`. The transaction stops counting against a budget too. |
 
+### Income that already arrived
+
+A salary dated Monday and paid the Friday before is in the balance already, so it isn't added again on
+Monday. Each planned income dated up to 7 days after `as_of` is matched to a deposit, by one rule for the
+forecast, a what-if and the [cash projection](#cash-projection). One that arrived counts nowhere, not in
+`excluded_inflows` either, and its line's `payments` has an entry with the deposit in `paid_by`: say "your
+pay already came in". The entry stays until the planned date has passed. A deposit is the pay when:
+
+- it is under the item's category, in its currency, posted, and shown by the balance of an account that
+  counts as cash, and didn't only move between two of those;
+- it posted within 7 days of the date, before or after, and is nearer it than any other date of the
+  income: pay a few days late isn't taken for the next one;
+- it is at least 90% of the amount. More is still the pay, with a bonus, and `paid_by.difference` shows it.
+
+Each deposit is one pay at most, so with two salaries in a category, each waits for its own. A possible
+duplicate, a deposit its provider took back, and one cancelled by the same amount going out aren't
+taken. Whatever isn't matched still counts in full, and `income_due_soon` names it. A hypothetical income
+is never matched.
+
+If a deposit was taken for a pay it isn't, file it under another category: income can't be settled. Pay
+more than 7 days early isn't recognised, and counts twice with no caution.
+
 ### Status, blockers and cautions
 
 `status` says how far to trust the number:
@@ -727,7 +749,7 @@ and the fields shown:
 | `uncategorized_spending` (`currency`, `count`, `total`) | Uncategorized spending this month might have reduced a budget or paid a bill. What a [transfer link](agent-usage.md#transfer-links) between counted accounts says moved isn't in it. A leg linked anywhere else is, until it is filed. | Categorize it with the [review workflow](agent-usage.md#review-workflow), or link it if the money only moved between counted accounts. |
 | `possible_duplicates` (`count`) | Possible duplicates this month may inflate a category's spending, which could shrink a budget. One pays no bill until it is cleared. | Merge or dismiss them. |
 | `spending_newer_than_balance` (`currency`, `total`, `pending`) | Money went out that a balance may not show yet. | See below. |
-| `income_due_soon` (`item`, `name`, `on`, `amount`) | Only from the cash projection: planned income due within 7 days after today, which the line adds on `on`. Income isn't matched to what arrived, so if it came early it counts twice. | Look for it in `GET /transactions`. If it has arrived, say that the line is too high by `amount` from `on`, and that the low point may be too. |
+| `income_due_soon` (`item`, `name`, `on`, `amount`) | From the cash projection, and a forecast with `include_income` on: planned income due within 7 days after `as_of` that [no deposit was matched to](#income-that-already-arrived), so it still counts, on `on`. If it came some other way, it counts twice. | Look in `GET /transactions` for a deposit filed under another category or none, paid in parts, more than 10% below `amount`, marked as a possible duplicate, pending, or newer than its account's balance. Where balances are typed by hand, ask. If it is in the balance, say that the number is too high by `amount` from `on`, and that the low point may be too; filing a whole deposit under the item's category fixes it. |
 | `cash_dips_below_emergency_fund` (`month`, `currency`, `projected_cash`) | With `include_income` on, the first month whose cash at its end is below that currency's emergency fund. A later inflow cannot pay an earlier bill. | Report the month. The surplus nets all the income against all the outflows, and is optimistic. |
 
 For example, the two cautions the household below ends up with once a fuel
@@ -1072,11 +1094,11 @@ low point         = the earliest day of the lowest projected cash
   the caution `item_hint_not_counted`.
   So is income in a currency held only on a card, with no caution: it has no account to land in,
   and that currency's line can only go down. The forecast with `include_income` still counts it.
-- **Income that arrived early counts twice.** Bills are matched to what paid them; income isn't. A
-  salary dated Monday and paid the Friday before is in the balance and still added on Monday, so
-  the line is too high by it from then on. The caution `income_due_soon` names each planned income
-  due within 7 days after today, and makes the answer `provisional`: check whether it has arrived
-  before you report the line.
+- **Income that already arrived isn't added again**, up to 7 days early: see
+  [Income that already arrived](#income-that-already-arrived). The forecast's `payments` say which
+  deposit it was. The caution `income_due_soon` names each planned income due within 7 days after
+  today that no deposit was matched to, and makes the answer `provisional`: check whether it has
+  arrived before you report the line.
 - A bill paid (matched by a transaction, up to 7 days early), or settled for its month, needs
   nothing. An item changed from next month takes each month's own amount.
 - `low_point` has the day (`on`), its `projected` cash and its `causes`: what took the line down

@@ -20,6 +20,7 @@ mod book;
 mod buckets;
 mod cautions;
 mod free_money;
+mod income_arrived;
 mod item_input;
 mod lines;
 mod months;
@@ -51,7 +52,8 @@ pub use types::{
     FeedAlert, FeedProblem, FeedProblemReason, FeedStatus, Forecast, ForecastError, ForecastInput,
     ForecastStatus, GoalLine, HintEffect, ItemInput, ItemLine, LineSource, LooseEnds, MonthBucket,
     MonthCurrency, MonthItem, NewerSpending, NotCountedReason, OccurrencePayment, PaidBy,
-    RuleFiledTransfers, SettledBudget, SettledLine, SpentTransaction, UnboundAccount,
+    ReceivedTransaction, RuleFiledTransfers, SettledBudget, SettledLine, SpentTransaction,
+    UnboundAccount,
 };
 
 /// Computes the forecast for `input`, which the caller has validated.

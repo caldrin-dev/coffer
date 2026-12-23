@@ -70,6 +70,11 @@ pub struct ForecastQuery {
                    raises the need. `settled` lists it with its amount, so no number silently differs, \
                    and it doesn't make the status `provisional` of itself, since a person \
                    decided.\n\n\
+                   Planned income that already arrived, matched to a deposit up to 7 days early, \
+                   is in the balance and counts nowhere else: its line's `payments` says which \
+                   deposit it was. With `include_income`, `income_due_soon` names each income due \
+                   within 7 days after `as_of` that no deposit was matched to, which still \
+                   counts.\n\n\
                    Every number traces to its lines: `accounts` says which balances counted, \
                    `items` what each planned item added, `months` the same by calendar month. \
                    A stored budget counts its whole month: its occurrences earlier in `as_of`'s \

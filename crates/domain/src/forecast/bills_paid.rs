@@ -39,6 +39,7 @@ impl ForecastInput {
             items,
             category_spent,
             spent_transactions,
+            received_transactions: Vec::new(),
             loose_ends: Vec::new(),
             last_month_loose_ends: Vec::new(),
             earliest_transaction,

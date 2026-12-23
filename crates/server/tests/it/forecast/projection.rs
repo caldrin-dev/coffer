@@ -20,7 +20,7 @@ impl World {
     }
 
     /// The cash projection, which must answer 200.
-    async fn projection(&self) -> Value {
+    pub(super) async fn projection(&self) -> Value {
         let (status, text) = self.projection_as(&self.admin).await;
         assert_eq!(status, StatusCode::OK);
         serde_json::from_str(&text).unwrap()

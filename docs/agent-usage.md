@@ -671,7 +671,7 @@ short:
 - `GET /api/v1/free-money` answers how much cash is free today, and
   `GET /api/v1/cash-projection` where the cash is heading over the next 3 months, day by day,
   with its low point and what caused it. `days=false` leaves out the daily list. Income that
-  arrived before its date counts twice there: `income_due_soon` names what to check.
+  arrived up to 7 days early isn't added again; `income_due_soon` names what to check.
 - `GET /api/v1/buckets` answers, for this month or (`month=YYYY-MM`) one of the 36 before it,
   what each bill, budget and goal planned, spent and has left. See
   [Buckets](agent-forecast.md#buckets).

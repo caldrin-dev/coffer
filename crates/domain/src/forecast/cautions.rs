@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use jiff::Span;
 use jiff::civil::Date;
 
+use super::income_arrived::due_soon;
 use super::lines::{not_counted, read_by_number};
 use super::reduction::Reduction;
 use super::settled;
@@ -126,6 +127,16 @@ pub(super) fn cautions(
                 },
             }),
     );
+    if input.include_income {
+        cautions.extend(
+            input
+                .items
+                .iter()
+                .zip(&reduction.by_item)
+                .filter(|(item, _)| item.account_hint.is_none_or(|hint| counted.contains(&hint)))
+                .flat_map(|(item, adjustment)| due_soon(item, adjustment, input.as_of)),
+        );
+    }
     Ok(cautions)
 }
 

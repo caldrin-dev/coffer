@@ -327,9 +327,11 @@ pub(super) const ROWS: &[Row] = &[
                to chart it or to say what a given day holds: the low point and its causes come \
                either way, and three months of days are long. Never report a `provisional` \
                answer without its cautions, nor a line for a currency whose `low_point` is \
-               `null`: its `blockers` say why. For `income_due_soon`, look in \
-               `list_transactions` for that income: if it has already arrived, the line counts \
-               it twice and is too high by its amount from its date on. Go by each blocker's and \
+               `null`: its `blockers` say why. Income matched to a deposit that came early isn't \
+               added again. `income_due_soon` names income no deposit was matched to: look in \
+               `list_transactions` for one under another category or none, in parts, or smaller. \
+               If it has already arrived, the line counts it twice and is too high by its amount \
+               from its date on. Go by each blocker's and \
                caution's `kind`, as for `get_forecast`.",
         input: as_operation,
         call: |mut call| {
