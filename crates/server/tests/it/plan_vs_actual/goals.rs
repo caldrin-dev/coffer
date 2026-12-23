@@ -11,7 +11,7 @@ const KIND_IN_USE: &str =
 
 impl World {
     /// The one line of `report`'s goals.
-    fn goal_line(report: &Value) -> &Value {
+    pub(super) fn goal_line(report: &Value) -> &Value {
         let lines = report["goals"].as_array().unwrap();
         let [only] = lines.as_slice() else {
             panic!("expected exactly one goal line");

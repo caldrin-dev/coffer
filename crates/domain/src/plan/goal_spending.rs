@@ -9,10 +9,11 @@ use crate::money::{Currency, Money};
 /// What is linked to a goal, sorted by whether its target can count it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GoalSpending {
-    /// In the target's currency, in minor units.
+    /// In the target's currency, in minor units, negative when more came back than was spent: the
+    /// need takes that for nothing spent ([`goal_need`](crate::plan::goal_need)).
     pub counted_minor: i64,
-    /// In any other, one amount per currency that isn't 0, ordered by currency. It lowers nothing:
-    /// the goal needs too much rather than too little.
+    /// In any other, one amount per currency that isn't 0, ordered by currency, negative when more
+    /// came back than was spent. It lowers nothing: the goal needs too much rather than too little.
     pub other_currencies: Vec<Money>,
 }
 

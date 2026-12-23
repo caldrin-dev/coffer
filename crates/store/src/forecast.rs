@@ -299,12 +299,13 @@ macro_rules! goal_spending {
     };
 }
 
-/// Spending linked to each goal, positive for money spent: see [`goal_spending`]. By currency, as a
-/// goal may have been in another when some of it was bought, and nothing adds the two up.
+/// Spending linked to each goal, positive for money spent and negative when more came back: see
+/// [`goal_spending`]. By currency, as a goal may have been in another when some of it was bought,
+/// and nothing adds the two up. Only what lowers a need is floored at 0, where the need is computed.
 const GOAL_SPENT: &str = concat!(
-    "SELECT s.goal_id AS goal, t.currency AS currency, MAX(0, -SUM(",
+    "SELECT s.goal_id AS goal, t.currency AS currency, -SUM(",
     after_moved!("s.minor_units", both_counted),
-    ")) AS spent_minor ",
+    ") AS spent_minor ",
     goal_spending!(),
     " GROUP BY s.goal_id, t.currency ORDER BY s.goal_id, t.currency"
 );

@@ -243,8 +243,9 @@ async fn a_yearly_budget_covers_its_year() {
     assert_eq!(bucket(&april, "Wardrobe")["planned"], usd(120_000));
 }
 
-/// A goal planned in dollars until October and in yen from November. 10,000 yen of October are then
-/// linked to it: October, still planned in dollars, spent none, whether or not the link is taken.
+/// A goal planned in dollars until October and in yen from November. 10,000 yen of October are
+/// linked to it, as an earlier release took them: October, still planned in dollars, spent none and
+/// says the yen apart.
 #[tokio::test]
 async fn a_goals_past_month_never_reads_another_currency_as_its_own() {
     let world = world().await;
@@ -264,19 +265,17 @@ async fn a_goals_past_month_never_reads_another_currency_as_its_own() {
     let in_yen = json!({"amount": {"minor_units": 100_000, "currency": "JPY"}});
     let uri = format!("/api/v1/plan-items/{}", trip.as_str().unwrap());
     world.admin_send(Method::PATCH, &uri, &in_yen).await;
-    let ticket = world.manual(yen, "2026-10-20", -10_000).await;
-    let linked = json!({"splits": [{"category": travel, "minor_units": -10_000, "goal": trip}]});
-    let uri = format!("/api/v1/transactions/{}", ticket.as_str().unwrap());
-    let (status, _) = world
-        .send(Method::PATCH, &uri, &world.admin, Some(&linked))
+    world
+        .force_linked(yen, "2026-10-20", 10_000, travel, &trip)
         .await;
-    assert!(!status.is_server_error());
 
     let october = world.buckets("?month=2026-10").await;
 
     let goal = &october["goals"][0];
     assert_eq!(goal["target"], usd(73_000), "October's version");
     assert!(goal["spent"] == usd(0), "no dollars were spent");
+    let apart = json!([{"minor_units": 10_000, "currency": "JPY"}]);
+    assert!(goal["other_currencies"] == apart, "the yen are said");
     assert!(goal["remaining"] == usd(73_000), "all of it remains");
 }
 

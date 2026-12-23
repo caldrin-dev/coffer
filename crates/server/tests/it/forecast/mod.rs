@@ -17,7 +17,9 @@ mod charges;
 mod covers;
 mod free_money;
 mod goal_progress;
+mod goal_refunds;
 mod income_arrived;
+mod one_off_versions;
 mod projection;
 mod rule_numbers;
 pub(crate) mod settled;
@@ -34,6 +36,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
 use coffer_domain::ids::{AccountId, CategoryId};
 use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
+use coffer_domain::transactions::SplitInput;
 use coffer_server::http::router;
 use coffer_server::secrets::SecretToken;
 use coffer_server::testkit::TestServer;
@@ -42,6 +45,8 @@ use jiff::Timestamp;
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
+
+use crate::forced_links::force_splits;
 
 const FORECAST: &str = "/api/v1/forecast";
 const WHAT_IF: &str = "/api/v1/forecast/what-if";
@@ -245,7 +250,7 @@ impl World {
     }
 
     /// Sends `body` as alice's admin token, which must succeed; returns the answer.
-    async fn admin_send(&self, method: Method, uri: &str, body: &Value) -> Value {
+    pub(crate) async fn admin_send(&self, method: Method, uri: &str, body: &Value) -> Value {
         let (status, text) = self.send(method, uri, &self.admin, Some(body)).await;
         assert!(status.is_success(), "the setup must succeed: {status}");
         serde_json::from_str(&text).unwrap()
@@ -344,7 +349,7 @@ impl World {
 
     /// A manual transaction with one split of all of it, linked to `goal` if not null;
     /// returns its id.
-    async fn spend_linked(
+    pub(crate) async fn spend_linked(
         &self,
         account: AccountId,
         posted_on: &str,
@@ -362,6 +367,26 @@ impl World {
         )
         .await;
         id
+    }
+
+    /// As [`Self::spend_linked`], in a currency the goal didn't have in that month, which no request
+    /// may link today.
+    async fn force_linked(
+        &self,
+        account: AccountId,
+        posted_on: &str,
+        minor_units: i64,
+        category: CategoryId,
+        goal: &Value,
+    ) {
+        let id = self.manual(account, posted_on, -minor_units).await;
+        let split = SplitInput {
+            category,
+            minor_units: -minor_units,
+            goal: Some(goal.as_str().unwrap().parse().unwrap()),
+        };
+        let (member, id) = (self.alice.member, id.as_str().unwrap());
+        force_splits(&self.server, member, id, &[split]).await;
     }
 
     /// `minor_units` spent from `account` on `category`.

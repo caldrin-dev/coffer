@@ -53,7 +53,8 @@ const TYPE_CHANGED: &str = "a planned item's type never changes";
 const SPENDING_REFUSED: &str = "only a recurring outflow has a spending kind";
 const TOO_MANY: &str = "a household holds at most 500 planned items";
 const GOAL_LINKED: &str = "the goal has linked splits; mark it complete instead";
-const GOAL_LINKED_CURRENCY: &str = "the goal has linked splits, which hold it to its currency";
+const GOAL_LINKED_CURRENCY: &str = "the goal has linked splits in another currency: with links it \
+     can only change to the one currency they are all in";
 const SCHEDULE_TEXT_FAILED: &str = "schedule serialization failed";
 const NO_MONTH: &str = "today has no calendar month";
 
@@ -212,7 +213,7 @@ pub struct PlannedItemPatch {
     /// not archived, nor in an archived group.
     pub category: Option<CategoryId>,
     /// A positive magnitude, 1 to 10^15 minor units. A goal with linked splits
-    /// keeps its currency.
+    /// keeps its currency, unless the new one is the only one they are in.
     pub amount: Option<Money>,
     /// A goal must be an `outflow`.
     pub direction: Option<PlanDirection>,

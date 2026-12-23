@@ -84,6 +84,44 @@ async fn a_goal_linked_on_both_sides_in_another_currency_than_its_own_raises_not
     assert!(!kinds(&forecast, "cautions").contains(&"goal_linked_both_sides".to_owned()));
 }
 
+/// Two goals in dollars, one with dollars on Checking and yen on the held account, one the other way
+/// round. The yen lower no need, so neither was counted twice, whichever side they are on.
+#[tokio::test]
+async fn a_goal_linked_in_a_different_currency_on_each_side_raises_nothing() {
+    let (world, checking, category, first) = saving_for_a_goal().await;
+    let fund = world.college_fund().await;
+    let schedule = goal_schedule("2026-06-01", "2027-01-31");
+    let second = world
+        .item(&outflow("Second year", 100_000, category, &schedule))
+        .await;
+    let yen = world
+        .account_with("Yen", "checking", "JPY", json!({}))
+        .await;
+    let held_yen = world
+        .account_with("Yen fund", "education", "JPY", json!({}))
+        .await;
+    for (dollars, in_yen, goal) in [(checking, held_yen, &first), (fund, yen, &second)] {
+        world
+            .spend_linked(dollars, "2026-11-02", 50_000, category, goal)
+            .await;
+        world
+            .force_linked(in_yen, "2026-11-03", 50_000, category, goal)
+            .await;
+    }
+    world.balance(checking, BALANCE_ON, 250_000).await;
+    world.balance(yen, BALANCE_ON, 1_000_000).await;
+
+    let forecast = world.forecast().await;
+
+    for name in ["First year", "Second year"] {
+        let own = &line(&forecast, name)["goal"];
+        assert!(own["spent"] == usd(50_000), "{name}: the dollars");
+        let apart = json!([{"minor_units": 50_000, "currency": "JPY"}]);
+        assert!(own["other_currencies"] == apart, "{name}: the yen");
+    }
+    assert!(!kinds(&forecast, "cautions").contains(&"goal_linked_both_sides".to_owned()));
+}
+
 /// The contribution alone: 2,500.00 less the 500.00 the goal still needs.
 #[tokio::test]
 async fn a_goal_linked_to_the_contribution_alone_raises_nothing() {

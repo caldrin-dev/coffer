@@ -221,7 +221,8 @@ forecast raises `goal_one_off_overlap` when it sees the likely case.
 that isn't the household's, such as tuition from a 529, may have been funded by a
 contribution from checking. Linking both lowers its need twice for the same money, so
 the surplus reads too high, wherever on the household's accounts the contribution
-came from. Either link alone is fine. Linking both raises `goal_linked_both_sides`,
+came from. Either link alone is fine. Linking both in the goal's own currency raises
+`goal_linked_both_sides` (a link in another currency lowers no need, so it is no side),
 and the number stays `provisional` until one link goes. A charge counts as a side
 even after its refund, so it is removing a link that clears the caution, which errs
 toward holding more. The rule also covers one held account funding another, which the
@@ -241,8 +242,9 @@ the month the transaction posted (a purchase in another
 currency cannot be linked, which leaves that goal's need too high: the safe
 direction). So a goal planned in dollars until October and in yen since takes an October
 purchase in dollars, not one in yen. Where the goal is read in yen, those dollars are in
-`other_currencies`, one amount per currency: they are never in `spent`, never converted, and
-lower nothing. The split must be in an `expense` category (422 otherwise):
+`other_currencies`, one amount per currency, negative where more was refunded than spent: they
+are never in `spent`, never converted, and lower nothing. A goal with links can change currency
+only to the one they are all in (409 otherwise). The split must be in an `expense` category (422 otherwise):
 moving money into savings for a goal is not spending it, since the money is
 still cash. A split sent without a `goal` loses its link. A completed or
 inactive goal may still be named.
@@ -338,7 +340,8 @@ objects in its `settlements`, ordered by month.
   before, so sending this month's amount again can end next month's settlement when
   another amount was pending there. The occurrences count again until someone settles them again. The answer shows
   what is left, the `planned_item.update` audit entry says which went under
-  `settlements`, and earlier months stay as history. Any other change, such as a name
+  `settlements`, and earlier months stay as history, but for a one-off, whose new date removes
+  its settlements in every month. Any other change, such as a name
   or category, keeps them.
   Moving a one-off away and back doesn't bring a settlement back.
 - **Which months:** `YYYY-MM`, in the years 1970 to 2200, at most 12 calendar months
@@ -777,7 +780,7 @@ and the fields shown:
 | `cover_not_needed` (`cover`, `to`, `unused`) | The bucket `to` is no longer over by all this month's cover gave it, since a payment was changed, filed elsewhere or settled. It is a bill or a one-off, which needs its unpaid occurrences and no more, or a budget that repeats less often than monthly, over its period so far, in a month it has no occurrence in. Neither holds the rest, so `unused` isn't needed any more and may count as free money: it does if it was held for the cover's source, and not if that is such a longer budget itself. | Tell the owner before the month ends: until then `DELETE /covers/{cover_id}` gives the source its money back. After it the cover stays, this caution goes, and only a goal's `short` says what it is missing. |
 | `goal_one_off_overlap` (`goal`, `one_off`, `category`) | A goal and a one-off in the same category within a month of its due date may be the same expense, counted twice. A one-off settled for its month raises nothing. | Ask which it is; remove one or set it `active: false`. |
 | `goal_overdue` (`goal`, `due_on`) | A goal's due date has passed with money still to find. | Ask whether it is done (`completed: true`), moved (a new `due_on`), or still owed. |
-| `goal_linked_both_sides` (`goal`) | One goal has spending linked to it on both the household's accounts, counted or not, and an account that isn't the household's, such as a contribution from checking and the tuition it paid from a 529. If so, the same money lowers its need twice and the surplus is too high; the data can't tell, so the number stays. A finished goal raises nothing. | Link the payment or the contribution, never both. Ask which one, and remove the other's link. |
+| `goal_linked_both_sides` (`goal`) | One goal has spending linked to it, in the goal's own currency, on both the household's accounts, counted or not, and an account that isn't the household's, such as a contribution from checking and the tuition it paid from a 529. If so, the same money lowers its need twice and the surplus is too high; the data can't tell, so the number stays. A finished goal raises nothing. | Link the payment or the contribution, never both. Ask which one, and remove the other's link. |
 | `item_hint_not_counted` (`item`, `account`, `effect`) | An item is hinted at an account that is not counted (not the household's, excluded, closed or not cash). `effect` says what became of it. `still_needed`: an outflow counts anyway, since overstating the need is safe. `left_out`: an inflow into an account that doesn't count stays out of the number, since the money may never reach counted cash (an account that isn't the household's, or one left out of the forecast on purpose). The surplus can then read lower than the money you expect, and this says why. With `include_income` off, an inflow raises nothing. | For `still_needed`: fix the hint, or set the item `active: false` if that account really pays for it outside the household's cash. For `left_out`: the number is already right, so don't remove the hint just to clear the caution, since that adds the money to the number. If the money will reach counted cash, hint the item at a counted account instead. If the money isn't expected, set the item `active: false`. |
 | `transfer_leg_removed` (`link`) | A provider took back one leg of a [transfer link](agent-usage.md#transfer-links) between counted accounts, with a leg this month. Its money counts as filed again, spending included. | Read the link and its legs. Remove the link if it no longer holds, or merge the posted form into the leg. |
 | `transfer_link_rate_mismatch` (`link`, `outflow`, `inflow`, `expected_inflow`, `rate_on`, `manual_rate`) | A [transfer link](agent-usage.md#across-currencies) between counted accounts in two currencies, with a leg this month, has legs that differ by more than 5% after converting at the rate for the later posted day, such as -1,250.00 USD linked to +12.50 EUR. Both legs still count as moved, so spending may be missing from the number. | Ask a member whether an amount was mistyped or the legs aren't one transfer, then fix the transaction or remove the link. A link no rate could check raises nothing here: read its `rate_check`. |

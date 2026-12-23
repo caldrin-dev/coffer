@@ -1057,7 +1057,9 @@ overstates that goal's need: the safe direction. The goal's currency is that of 
 in force in the month the transaction posted. A goal with nothing linked may change currency,
 so a purchase of an earlier month can be linked later in the currency that month planned. Every
 answer sums what is linked by currency, counts only its own month's target's, and says the rest
-in `other_currencies`: it is never relabelled, converted or added, and lowers no need. Only a split in an `expense`
+in `other_currencies`, negative where more came back than was spent: it is never relabelled,
+converted or added, and lowers no need. A goal with links may change currency only to the one they
+are all in: earlier months keep theirs. Only a split in an `expense`
 category may be linked, and only those lower the need: moving money to savings for
 a goal is not spending it, since the money is still cash. Every split names a
 category, so uncategorized money has no split to link. A split linked to a goal the
@@ -1274,8 +1276,11 @@ month's, so a bill paid this month stays paid. Every settled month is compared w
 version in force in it before against the one after, so a change that replaces another pending
 from next month counts too. It does so in the same transaction and audit entry, and its answer shows what is left: nobody said 5,000.00 was paid
 when they settled a 100.00 bill, or four weekly payments when they settled one monthly one, and
-a one-off moved away and back doesn't bring one back. It errs toward counting, and the member
-can settle again. Earlier months stay as history. A change to anything else, such as a name or
+a one-off moved away and back doesn't bring one back: a one-off has one occurrence, so a new date
+removes its settlements in every month, earlier ones too. It errs toward counting, and the member
+can settle again. Earlier months of a recurring bill stay as history. A forecast reads a one-off at
+the version of the month it falls in, or of `as_of`'s month when that is later, so one asked from an
+earlier day never takes a settled expense for the income it was first planned as. A change to anything else, such as a name or
 category, keeps them, and a patch that changes nothing writes nothing.
 
 `PUT` and `DELETE /api/v1/plan-items/{id}/settlements/{month}` follow R3's rules for a plan
@@ -1763,11 +1768,12 @@ a tuition goal paid from a 529 does need less from counted cash (R10). It reduce
 pays no bill, since a forecast's spending is on counted accounts (R10), so a bill paid that way is
 settled (R9a).
 
-Link the payment or the contribution, never both. A goal linked on both the household's accounts,
-counted or not, and such an account may have its need lowered twice for the same money, once as the contribution and once as
+Link the payment or the contribution, never both. A goal linked, in its own currency, on both the
+household's accounts, counted or not, and such an account may have its need lowered twice for the same money, once as the contribution and once as
 the tuition it paid, and the data can't tell that from two separate payments. So the number doesn't
 change, and the caution `goal_linked_both_sides` names the goal and makes the forecast `provisional`.
-Each link alone raises nothing. A link newer than its balance is a side already, and a charge R10a
+Each link alone raises nothing, and nor does one in another currency than the goal's, which lowers no
+need (R8). A link newer than its balance is a side already, and a charge R10a
 leaves out is none. A charge counts as a side even after its refund, so removing a link is what
 clears the caution, which errs toward holding more. A finished goal raises nothing. The rule also
 covers one held account funding another, which the forecast can't see or warn about.

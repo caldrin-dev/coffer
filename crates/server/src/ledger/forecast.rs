@@ -615,8 +615,10 @@ fn by_goal(spent: Vec<(PlannedItemId, Money)>) -> BTreeMap<PlannedItemId, Vec<Mo
 /// The inputs of a stored item: one, but for a recurring item whose history reaches the
 /// look-back, which is one per version in force from last month on, each counting only the
 /// months it is in force for. A bill is matched to the amounts it held during a month as
-/// well as its own, so lowering one already paid doesn't make it unpaid. A one-off or a goal
-/// holds the values in force in `as_of`'s month, and a goal counts what was spent in their currency.
+/// well as its own, so lowering one already paid doesn't make it unpaid. A goal holds the values in
+/// force in `as_of`'s month and counts what was spent in their currency. A one-off holds those of
+/// its own month, which are what a settlement of it was made on, or of `as_of`'s when that is
+/// later: one still unpaid is owed at what the plan says since, not at what it once said.
 pub(super) fn stored_items(
     item: &PlannedItemRecord,
     as_of: Date,
@@ -638,7 +640,13 @@ pub(super) fn stored_items(
         let months = [first, first.next(), first.next().next()];
         return recurring_inputs(item, looked_at, &months, settled);
     }
-    let input = dated_once_input(item, this_month, settled);
+    let month = match item.schedule {
+        PlanSchedule::OneOff { on } => {
+            CalendarMonth::of(on).map_or(this_month, |its_month| its_month.max(this_month))
+        }
+        _ => this_month,
+    };
+    let input = dated_once_input(item, month, settled);
     let currency = input.amount.currency;
     let linked = goal_spent.get(&item.id).into_iter().flatten().copied();
     let spending = GoalSpending::sorted(currency, linked);

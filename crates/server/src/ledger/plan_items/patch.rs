@@ -138,8 +138,15 @@ impl CheckedPatch {
         )?;
         let tier = tier_left(self.tier, &base, direction, &schedule, spending)?;
         let amount = self.amount.unwrap_or(base.amount);
-        // A link promises the goal's currency is the transaction's.
-        if amount.currency != base.amount.currency && tx.goal_has_links(current.id).await? {
+        // A link promises the goal's currency is the transaction's in the month it posted. Earlier
+        // months keep theirs, so a change is safe when it is to the one every link is in.
+        if amount.currency != base.amount.currency
+            && tx
+                .goal_link_currencies(current.id)
+                .await?
+                .iter()
+                .any(|linked| *linked != amount.currency)
+        {
             return Err(LedgerError::Conflict(
                 ProblemCode::Conflict,
                 GOAL_LINKED_CURRENCY,
