@@ -395,7 +395,8 @@ impl StoreTx {
         expect_one(result.rows_affected())
     }
 
-    /// Link a source record to `transaction`.
+    /// Link a source record to `transaction`. One that was held forgets the transaction it
+    /// left when its provider account was unbound.
     ///
     /// # Errors
     ///
@@ -406,12 +407,15 @@ impl StoreTx {
         id: SourceRecordId,
         transaction: TransactionId,
     ) -> Result<(), StoreError> {
-        let result = sqlx::query("UPDATE transaction_sources SET transaction_id = ? WHERE id = ?")
-            .bind(transaction.to_string())
-            .bind(id.to_string())
-            .execute(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
+        let result = sqlx::query(
+            "UPDATE transaction_sources SET transaction_id = ?, left_transaction_id = NULL \
+             WHERE id = ?",
+        )
+        .bind(transaction.to_string())
+        .bind(id.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         expect_one(result.rows_affected())
     }
 

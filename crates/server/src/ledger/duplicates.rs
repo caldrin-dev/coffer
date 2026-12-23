@@ -185,6 +185,8 @@ async fn delete_into(
     for source in &duplicate.sources {
         tx.attach_source(source.id, target.id).await?;
     }
+    // So do the records held since their provider account was unbound from it.
+    tx.follow_merge(duplicate.id, target.id).await?;
     tx.take_on_hold(target.id, duplicate.id).await?;
     // Deleting it forgets every question it was in.
     tx.delete_transaction(duplicate.id).await?;

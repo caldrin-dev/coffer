@@ -273,7 +273,8 @@ async fn bind_in(
         match judge_reported(tx, account, reported_on, balance_minor, today).await? {
             Judged::Write(on) => {
                 if tx.balance_on(account, on).await?.is_none() {
-                    write_balance(tx, now, account, on, reported_on, balance_minor).await?;
+                    let fed = (provider_account, account);
+                    write_balance(tx, now, fed, on, reported_on, balance_minor).await?;
                 }
             }
             Judged::Known => {}

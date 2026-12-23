@@ -33,7 +33,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 
 pub(crate) use self::kept_apart::look_again;
-pub(super) use self::kept_apart::stop_waiting_for;
+pub(super) use self::kept_apart::{look_again_without, stop_waiting_for};
 use self::matching::Unplaced;
 use self::regrouping::Changed;
 use super::SyncError;
@@ -482,6 +482,29 @@ fn owner_of(live: &[&SourceRecord]) -> Option<ConnectionId> {
         .map(|source| source.connection)
 }
 
+/// The record whose fields a transaction shows from now on, if losing `gone` changed who
+/// owns them: of its `live` sources, the next owner's latest, a posted one first, which is
+/// what it would have applied.
+pub(super) fn handed_over<'s>(
+    live: &[&'s SourceRecord],
+    gone: &[&SourceRecord],
+) -> Option<&'s SourceRecord> {
+    let owner = owner_of(live)?;
+    let before: Vec<&SourceRecord> = live.iter().chain(gone).copied().collect();
+    if owner_of(&before) == Some(owner) {
+        return None;
+    }
+    let its = live.iter().filter(|source| source.connection == owner);
+    its.min_by_key(|source| {
+        (
+            source.fields.pending,
+            Reverse(source.first_seen_at),
+            Reverse(source.id),
+        )
+    })
+    .copied()
+}
+
 /// Who the sync's audit entries are attributed to.
 pub(crate) fn sync_actor() -> AuditActor {
     AuditActor::System {
@@ -691,26 +714,7 @@ impl Apply<'_> {
         remaining: &[SourceRecord],
     ) -> Result<(), SyncError> {
         let live = self.live_sources(remaining).await?;
-        let Some(owner) = owner_of(&live) else {
-            return Ok(());
-        };
-        let mut before = live.clone();
-        before.push(gone);
-        if owner_of(&before) == Some(owner) {
-            return Ok(());
-        }
-        // Its latest record, a posted one first: what it would have applied.
-        let latest = live
-            .iter()
-            .filter(|source| source.connection == owner)
-            .min_by_key(|source| {
-                (
-                    source.fields.pending,
-                    Reverse(source.first_seen_at),
-                    Reverse(source.id),
-                )
-            });
-        if let Some(latest) = latest {
+        if let Some(latest) = handed_over(&live, &[gone]) {
             let current = self.tx.get_transaction(transaction).await?;
             self.update_imported_fields(&current, &latest.fields)
                 .await?;

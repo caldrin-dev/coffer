@@ -1,0 +1,221 @@
+//! Unbinding a provider account through the service: its balances, who may, what is refused,
+//! a sync under way, and a failure. What becomes of its transactions is in
+//! `matching/unbinding.rs`.
+
+use std::sync::Arc;
+
+use coffer_domain::audit::AuditActor;
+use coffer_domain::identity::{Actor, Role, Scope, Via};
+use coffer_domain::ids::{AgentTokenId, ProviderAccountId};
+use coffer_domain::policy::{TokenAreas, WriteArea};
+use coffer_domain::sync::SyncTrigger;
+use coffer_server::sync::SyncError;
+use coffer_server::sync::connections::UnbindView;
+use coffer_server::sync::provider::FetchResult;
+use jiff::SignedDuration;
+
+use super::kept_balances::{FEED, balance_of};
+use super::{World, reported, txn, world};
+
+impl World {
+    async fn unbind_feed(&self) -> Result<UnbindView, SyncError> {
+        let feed = self.provider_account(FEED).await;
+        let sync = &self.server.sync;
+        let preview = sync.unbind_preview(&self.alice, feed.id).await?;
+        let done = sync
+            .unbind(&self.alice, feed.id, feed.account.unwrap())
+            .await?;
+        assert_eq!(preview, done, "the preview said something else");
+        Ok(done)
+    }
+}
+
+#[tokio::test]
+async fn balances_go_back_and_come_again() {
+    let world = world().await;
+    world.report(3, "10.00", "USD").await;
+    world.report(2, "11.00", "USD").await;
+    let target = world.account("Checking", "USD").await;
+    world.manual(target, world.day(9), 700).await;
+    world.bind_feed(target).await;
+    world.report(1, "12.00", "USD").await;
+    world.manual(target, world.day(1), 1250).await;
+    world.report(0, "13.00", "USD").await;
+    let bound = world.history(target).await;
+
+    let done = world.unbind_feed().await.unwrap();
+
+    let manual = |ago, minor| (world.day(ago).to_string(), minor, "manual".to_owned());
+    assert_eq!(
+        world.history(target).await,
+        [manual(1, 1250), manual(9, 700)]
+    );
+    let kept = |ago, minor| (world.day(ago).to_string(), minor);
+    assert_eq!(
+        world.kept(world.connection).await,
+        [kept(3, 1000), kept(2, 1100), kept(0, 1300)]
+    );
+    assert_eq!(done.balance_days_taken_back, 3);
+    assert_eq!(done.balance_days_unattributed, 0);
+    let entry = world.audit_actions("provider_account.unbind").await;
+    assert_eq!(entry.len(), 1);
+    let alice = AuditActor::Member {
+        member: world.alice.member,
+        agent: None,
+    };
+    assert_eq!(entry[0].actor, alice);
+
+    world.bind_feed(target).await;
+    assert!(world.history(target).await == bound, "not as it was");
+    assert_eq!(world.kept(world.connection).await, []);
+}
+
+#[tokio::test]
+async fn unbinding_forgets_a_refused_balance() {
+    let world = world().await;
+    world.report(1, "10.00", "USD").await;
+    let target = world.account("Checking", "USD").await;
+    world.bind_feed(target).await;
+    world.report(60, "99.00", "USD").await;
+    assert!(world.provider_account(FEED).await.old_balance_refused);
+
+    world.unbind_feed().await.unwrap();
+
+    assert!(!world.provider_account(FEED).await.old_balance_refused);
+}
+
+#[tokio::test]
+async fn what_can_not_be_unbound_is_refused() {
+    let world = world().await;
+    let sync = &world.server.sync;
+    let alice = &world.alice;
+    world.report(1, "10.00", "USD").await;
+    let feed = world.provider_account(FEED).await.id;
+    let target = world.account("Checking", "USD").await;
+    let elsewhere = world.account("Savings", "USD").await;
+
+    let unknown = ProviderAccountId::new();
+    let preview = sync.unbind_preview(alice, unknown).await;
+    assert!(matches!(preview, Err(SyncError::NotFound)), "unknown");
+    let done = sync.unbind(alice, unknown, target).await;
+    assert!(matches!(done, Err(SyncError::NotFound)), "unknown");
+    let preview = sync.unbind_preview(alice, feed).await;
+    assert!(matches!(preview, Err(SyncError::Conflict(_))), "not bound");
+    let done = sync.unbind(alice, feed, target).await;
+    assert!(matches!(done, Err(SyncError::Conflict(_))), "not bound");
+
+    world.bind_feed(target).await;
+    let done = sync.unbind(alice, feed, elsewhere).await;
+    assert!(matches!(done, Err(SyncError::Conflict(_))), "elsewhere");
+
+    sync.remove_connection(alice, world.connection)
+        .await
+        .unwrap();
+    let preview = sync.unbind_preview(alice, feed).await;
+    assert!(matches!(preview, Err(SyncError::Conflict(_))), "removed");
+    let done = sync.unbind(alice, feed, target).await;
+    assert!(matches!(done, Err(SyncError::Conflict(_))), "removed");
+    assert_eq!(world.provider_account(FEED).await.account, Some(target));
+}
+
+/// Refused before any lookup, so an unknown provider account answers the same.
+#[tokio::test]
+async fn only_who_may_bind_may_unbind() {
+    let world = world().await;
+    world.report(1, "10.00", "USD").await;
+    let target = world.account("Checking", "USD").await;
+    world.bind_feed(target).await;
+    let feed = world.provider_account(FEED).await.id;
+    let agent = |scope, areas| Actor {
+        member: world.alice.member,
+        role: Role::Admin,
+        via: Via::Agent {
+            token: AgentTokenId::new(),
+            scope,
+            areas,
+        },
+    };
+    let plan = TokenAreas::only([WriteArea::Plan]);
+    let refused = [
+        ("a reader", agent(Scope::Read, TokenAreas::Everything)),
+        ("a token of one area", agent(Scope::Write, plan)),
+    ];
+    let sync = &world.server.sync;
+    for (case, actor) in refused {
+        for of in [feed, ProviderAccountId::new()] {
+            let preview = sync.unbind_preview(&actor, of).await;
+            assert!(matches!(preview, Err(SyncError::Denied(_))), "{case}");
+            let done = sync.unbind(&actor, of, target).await;
+            assert!(matches!(done, Err(SyncError::Denied(_))), "{case}");
+        }
+    }
+    assert_eq!(world.provider_account(FEED).await.account, Some(target));
+}
+
+/// What a sync fetched before the unbind and applies after it is held.
+#[tokio::test]
+async fn an_unbind_during_a_sync_holds_what_it_brings() {
+    let world = world().await;
+    let mut first = balance_of(FEED, "USD", world.day(1), "10.00");
+    first.transactions = vec![txn("t-1", "-4.50")];
+    world.sync_once(vec![first]).await;
+    let target = world.account("Checking", "USD").await;
+    world.bind_feed(target).await;
+    assert_eq!(world.transactions(target).await.len(), 1);
+    world.server.clock.advance(SignedDuration::from_hours(25));
+    let gate = world.fake.hold_next_fetch();
+    let mut next = balance_of(FEED, "USD", world.day(0), "8.00");
+    next.transactions = vec![txn("t-1", "-4.50"), txn("t-2", "-2.00")];
+    world.fake.push(Ok(FetchResult {
+        accounts: vec![next],
+        connection_errors: Vec::new(),
+        skipped: 0,
+        cursor: None,
+    }));
+    let run = world
+        .server
+        .sync
+        .request_sync(Some(&world.alice), world.connection, SyncTrigger::Manual)
+        .await
+        .unwrap();
+    let sync = Arc::clone(&world.server.sync);
+    let running = tokio::spawn(async move { sync.run(run.id).await });
+
+    gate.entered().await;
+    let done = world.unbind_feed().await.unwrap();
+    gate.release();
+    running.await.unwrap().unwrap();
+
+    assert_eq!(done.transactions_deleted, 1);
+    assert!(world.transactions(target).await.is_empty(), "written to it");
+    assert_eq!(world.history(target).await, []);
+    assert_eq!(world.kept(world.connection).await.len(), 2);
+    let feed = world.provider_account(FEED).await;
+    let mut tx = world.server.store.begin_read().await.unwrap();
+    assert_eq!(tx.held_sources(feed.id).await.unwrap().len(), 2);
+}
+
+/// A failure at the unbind's last write undoes all of it.
+#[tokio::test]
+async fn an_unbind_that_fails_changes_nothing() {
+    let world = world().await;
+    let mut data = reported(FEED, "USD", None, vec![txn("t-1", "-4.50")]);
+    data.balance = balance_of(FEED, "USD", world.day(1), "10.00").balance;
+    world.sync_once(vec![data]).await;
+    let target = world.account("Checking", "USD").await;
+    world.bind_feed(target).await;
+    let transactions = world.transactions(target).await;
+    let history = world.history(target).await;
+    let store = &world.server.store;
+    store.inject_unbind_audit_failure_for_tests().await.unwrap();
+    let audited = world.audit().await.len();
+
+    let failed = world.unbind_feed().await;
+
+    assert!(matches!(failed, Err(SyncError::Store(_))));
+    assert_eq!(world.audit().await.len(), audited);
+    assert!(world.transactions(target).await == transactions);
+    assert_eq!(world.history(target).await, history);
+    assert_eq!(world.kept(world.connection).await, []);
+    assert_eq!(world.provider_account(FEED).await.account, Some(target));
+}

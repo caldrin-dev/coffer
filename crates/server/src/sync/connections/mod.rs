@@ -42,6 +42,9 @@ mod reconnect;
 mod remove;
 mod requests;
 mod setup;
+mod unbinding;
+
+pub use self::unbinding::UnbindView;
 
 const SERIALIZATION_FAILED: &str = "response serialization failed";
 const OLD_BALANCE_NOTE: &str = "The bank sent an old balance that doesn't match what coffer \

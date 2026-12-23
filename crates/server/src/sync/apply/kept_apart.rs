@@ -157,6 +157,28 @@ pub(crate) async fn look_again(
     .await
 }
 
+/// Looks again at the account `fed`, as it was bound, has just been unbound from: at
+/// `changed`, at what the answers that stood `before` and have ended kept from being asked,
+/// and at what waited for it since `latest`, the day of its latest record.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(in crate::sync) async fn look_again_without(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    fed: &ProviderAccountRecord,
+    (before, latest): (Vec<KeptApart>, Option<Date>),
+    changed: &[TransactionId],
+) -> Result<(), SyncError> {
+    flag_beside(tx, now, fed, |apply| {
+        apply.told = before;
+        apply.latest_before = latest;
+        apply.touched.extend(changed);
+    })
+    .await
+}
+
 /// M7 for the account `fed` feeds, without any record of it, for what `about` says.
 async fn flag_beside(
     tx: &mut StoreTx,

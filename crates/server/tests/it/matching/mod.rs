@@ -19,6 +19,7 @@ mod reimport;
 mod sequences;
 mod split_amounts;
 mod two_forms;
+mod unbinding;
 
 use coffer_domain::accounts::{AccountKind, ConnectionLabel};
 use coffer_domain::identity::{Actor, Role, Via};

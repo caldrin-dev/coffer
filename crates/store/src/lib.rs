@@ -38,6 +38,7 @@ mod token_grants;
 mod transactions;
 mod transfer_links;
 mod transfer_rates;
+mod unbinding;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -68,7 +69,7 @@ pub use household::HouseholdSettingsRecord;
 pub use idempotency::{IdempotencyOwner, Reservation};
 pub use invites::{Invite, InviteKind, NewInvite};
 pub use kept_apart::KeptApart;
-pub use kept_balances::{BroughtIn, KeptBalance};
+pub use kept_balances::{BroughtIn, KeptBalance, ReportedDays};
 pub use members::{Member, NewMember};
 pub use net_worth::{NetWorthData, NetWorthState, RebuildBatch, RunsThrough};
 pub use passkeys::{NewPasskey, PasskeyRecord};

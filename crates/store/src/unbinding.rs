@@ -1,0 +1,218 @@
+//! Undoing the binding of a provider account (spec §8.4): what it fed, its records held
+//! again, each remembering the transaction it left, and that transaction gone where nobody
+//! needs it. Its balances go back in [`crate::kept_balances`].
+
+use std::collections::HashMap;
+
+use coffer_domain::ids::{ProviderAccountId, SourceRecordId, TransactionId};
+use sqlx::{QueryBuilder, Sqlite};
+
+use crate::convert::parsed;
+use crate::transactions::{attach_children, columns, transaction_from_row};
+use crate::{ProviderAccountRecord, Store, StoreError, StoreTx, TransactionRecord};
+
+/// How many transactions one statement names: a provider account may have fed years of them,
+/// and `SQLite` bounds the values a statement takes.
+const AT_ONCE: usize = 1_000;
+
+/// Pushes `ids` and a closing parenthesis onto `query`, which ends in an opening one.
+fn push_ids(query: &mut QueryBuilder<Sqlite>, ids: &[TransactionId]) {
+    let mut listed = query.separated(", ");
+    for id in ids {
+        listed.push_bind(id.to_string());
+    }
+    query.push(")");
+}
+
+impl Store {
+    /// Start a transaction to read from: everything it reads is of one moment, and it
+    /// neither waits for the write lock nor makes a writer wait. Never write in it, since
+    /// that could fail where [`Store::begin`] would have waited its turn.
+    ///
+    /// # Errors
+    ///
+    /// Fails if no connection is available.
+    pub async fn begin_read(&self) -> Result<StoreTx, StoreError> {
+        let tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
+        Ok(StoreTx { tx })
+    }
+}
+
+impl StoreTx {
+    /// The transactions that hold a record of `provider_account`, each with everything it
+    /// holds, in id order.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn transactions_fed_by(
+        &mut self,
+        provider_account: ProviderAccountId,
+    ) -> Result<Vec<TransactionRecord>, StoreError> {
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM transactions WHERE id IN (SELECT transaction_id FROM transaction_sources \
+             WHERE provider_account_ref = ? AND transaction_id IS NOT NULL) ORDER BY id"
+        ))
+        .bind(provider_account.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let mut records = rows
+            .iter()
+            .map(transaction_from_row)
+            .collect::<Result<Vec<_>, _>>()?;
+        for some in records.chunks_mut(AT_ONCE) {
+            attach_children(&mut self.tx, some).await?;
+        }
+        Ok(records)
+    }
+
+    /// End the binding of `id` and hold every record of it again, each remembering the
+    /// transaction it was in. Any refused balance noted on it is forgotten: that was about
+    /// the account it fed.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the provider account does not exist; [`StoreError::Conflict`] if it is
+    /// not bound; backend failures.
+    pub async fn unbind_provider_account(
+        &mut self,
+        id: ProviderAccountId,
+    ) -> Result<ProviderAccountRecord, StoreError> {
+        if self.get_provider_account(id).await?.account.is_none() {
+            return Err(StoreError::Conflict("the provider account is not bound"));
+        }
+        sqlx::query(
+            "UPDATE provider_accounts SET account_id = NULL, old_balance_refused = 0 WHERE id = ?",
+        )
+        .bind(id.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        sqlx::query(
+            "UPDATE transaction_sources \
+             SET left_transaction_id = transaction_id, transaction_id = NULL \
+             WHERE provider_account_ref = ? AND transaction_id IS NOT NULL",
+        )
+        .bind(id.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        self.get_provider_account(id).await
+    }
+
+    /// Delete each of `ids` with its splits, and return the pairs `(transaction, candidate)`
+    /// that listed one of them as a possible duplicate and are gone with it, for those whose
+    /// `transaction` stays. A held record that left one of them forgets it.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if one does not exist; a backend failure if one still holds a record or is
+    /// a leg of a transfer link.
+    pub async fn delete_transactions(
+        &mut self,
+        ids: &[TransactionId],
+    ) -> Result<Vec<(TransactionId, TransactionId)>, StoreError> {
+        let mut listing = Vec::new();
+        for some in ids.chunks(AT_ONCE) {
+            let mut query = QueryBuilder::<Sqlite>::new(
+                "SELECT transaction_id, candidate_id FROM duplicate_candidates \
+                 WHERE candidate_id IN (",
+            );
+            push_ids(&mut query, some);
+            query.push(" ORDER BY transaction_id, candidate_id");
+            let rows = query
+                .build()
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+            for row in &rows {
+                listing.push((parsed(row, "transaction_id")?, parsed(row, "candidate_id")?));
+            }
+        }
+        for some in ids.chunks(AT_ONCE) {
+            let mut query = QueryBuilder::<Sqlite>::new("DELETE FROM transactions WHERE id IN (");
+            push_ids(&mut query, some);
+            let deleted = query
+                .build()
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?
+                .rows_affected();
+            if u64::try_from(some.len()).map_err(StoreError::backend)? != deleted {
+                return Err(StoreError::NotFound);
+            }
+        }
+        let gone: std::collections::HashSet<_> = ids.iter().copied().collect();
+        listing.retain(|(transaction, _)| !gone.contains(transaction));
+        Ok(listing)
+    }
+
+    /// The transaction each held record of `provider_account` left when it was unbound, for
+    /// those whose transaction is still there.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn left_transactions(
+        &mut self,
+        provider_account: ProviderAccountId,
+    ) -> Result<HashMap<SourceRecordId, TransactionId>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT id, left_transaction_id FROM transaction_sources \
+             WHERE provider_account_ref = ? AND left_transaction_id IS NOT NULL",
+        )
+        .bind(provider_account.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter()
+            .map(|row| Ok((parsed(row, "id")?, parsed(row, "left_transaction_id")?)))
+            .collect()
+    }
+
+    /// The held records that left `transaction` left `target` from now on: the one is about
+    /// to be merged into the other.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including a `target` that does not exist.
+    pub async fn follow_merge(
+        &mut self,
+        transaction: TransactionId,
+        target: TransactionId,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE transaction_sources SET left_transaction_id = ? WHERE left_transaction_id = ?",
+        )
+        .bind(target.to_string())
+        .bind(transaction.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "testkit")]
+impl Store {
+    /// Make every later `provider_account.unbind` audit entry fail to write: the last write
+    /// of an unbind, for a test that all of it rolls back.
+    ///
+    /// # Errors
+    ///
+    /// Fails if no connection is available or the trigger cannot be created.
+    pub async fn inject_unbind_audit_failure_for_tests(&self) -> Result<(), StoreError> {
+        sqlx::query(
+            "CREATE TRIGGER IF NOT EXISTS injected_unbind_audit_failure \
+             BEFORE INSERT ON audit_events WHEN NEW.action = 'provider_account.unbind' \
+             BEGIN SELECT RAISE(ABORT, 'injected failure'); END",
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        Ok(())
+    }
+}

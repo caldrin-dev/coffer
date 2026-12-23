@@ -520,7 +520,8 @@ fn every_snapshot_writer_is_known() {
     );
     assert_eq!(
         counts_of("delete from balance_snapshots"),
-        [known("balances.rs", 1)],
+        // The second is the unbind's.
+        [known("balances.rs", 1), known("kept_balances.rs", 1)],
         "a remover of snapshots must refresh the daily rows"
     );
     assert_eq!(counts_of("update balance_snapshots"), []);
