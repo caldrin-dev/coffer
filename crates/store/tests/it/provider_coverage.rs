@@ -106,7 +106,7 @@ async fn the_upgrade_reads_from_the_data_when_each_bank_was_heard_from() {
             Some(day) => ("'1.00'", format!("'{day}'")),
             None => ("NULL", "NULL".to_owned()),
         };
-        filled.push_str(&format!(
+        filled.extend([format!(
             "
 INSERT INTO connections (id, provider, label, owner_id, status, last_success_at, created_at)
     VALUES ('{connection}', '{provider}', 'Family bank', '{member}', 'active', 2000, 1);
@@ -115,17 +115,17 @@ INSERT INTO provider_accounts (id, connection_id, provider_account_id, name, cur
     VALUES ('{id}', '{connection}', 'ACT-1', 'Checking', 'USD', {raw}, {on},
         unixepoch('{}') * 1000, unixepoch('{LAST_SEEN}') * 1000, 2000);",
             case.first_seen
-        ));
+        )]);
         for day in case.posted {
             let source = SourceRecordId::new();
-            filled.push_str(&format!(
+            filled.extend([format!(
                 "
 INSERT INTO transaction_sources (id, provider_account_ref, connection_id, provider_txn_id,
         fingerprint, fingerprint_version, first_seen_at, last_seen_at, posted_on, amount_minor,
         amount_raw, description, pending)
     VALUES ('{source}', '{id}', '{connection}', '{day}', 'made-up', 1, 1, 2, '{day}', -100,
         '-1.00', 'Shop', 0);"
-            ));
+            )]);
         }
         added.push((case, connection, id));
     }

@@ -128,9 +128,13 @@ impl Totals {
             detail.push_str("; transactions of several periods may be missing");
         } else {
             for (from, until) in &self.missing {
-                detail.push_str(&format!(
-                    "; transactions from {from} to {until} may be missing"
-                ));
+                detail.extend([
+                    "; transactions from ",
+                    &from.to_string(),
+                    " to ",
+                    &until.to_string(),
+                    " may be missing",
+                ]);
             }
         }
         detail
