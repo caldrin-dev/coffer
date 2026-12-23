@@ -132,7 +132,8 @@ async fn a_removed_connections_account_goes_on_by_hand() {
         world.history(target).await,
     );
     let store = &world.server.store;
-    assert!(store.account_is_linked(target).await.unwrap());
+    let linked = store.account_is_linked(target).await.unwrap();
+    assert!(!linked, "a removed connection feeds nothing");
 
     let done = world.unbind_feed().await.unwrap();
 
