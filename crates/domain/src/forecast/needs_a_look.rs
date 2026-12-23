@@ -1,0 +1,446 @@
+//! What needs the household's attention this month (money redesign §4.6, §10.6). Nothing here is
+//! stored: it is read from this month's buckets and free money, so an entry leaves the list when
+//! what it speaks of is over.
+
+use std::collections::BTreeMap;
+
+use jiff::Span;
+use jiff::civil::Date;
+use serde::Serialize;
+
+use super::bills_paid::occurrences_paid;
+use super::lines::still_needed;
+use super::reduction::{Reduction, is_stored_budget, reduce};
+use super::{
+    Bucket, BucketKind, Buckets, Caution, ForecastError, ForecastInput, ForecastStatus, FreeMoney,
+    FreeMoneyCurrency, LineSource, money, months_after,
+};
+use crate::ids::{CoverId, PlannedItemId};
+use crate::money::{Currency, Money};
+use crate::plan::{
+    CalendarMonth, CoverRequest, CoverSource, MAX_PLAN_AMOUNT_MINOR, PlanError, Thresholds,
+};
+
+/// How much of the month must have gone by before a budget gets a heads-up, in thousandths.
+const HEADS_UP_FROM_PERMILLE: u16 = 250;
+
+/// Everything the list reads, gathered by the caller at one moment.
+#[derive(Debug, Clone, Copy)]
+pub struct NeedsALookInput<'a> {
+    /// What `buckets` and `free_money` were computed from, at the household's today.
+    pub forecast: &'a ForecastInput,
+    /// This month's, computed with `free_money`.
+    pub buckets: &'a Buckets,
+    pub free_money: &'a FreeMoney,
+    pub thresholds: &'a Thresholds,
+    /// How many transactions wait for a review, in the accounts the reader sees.
+    pub to_review: u64,
+}
+
+/// What needs a look in the current month.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NeedsALook {
+    pub month: CalendarMonth,
+    pub as_of: Date,
+    /// How far to trust the amounts: free money's own status, whose blockers and cautions say why.
+    pub status: ForecastStatus,
+    /// By kind, in the order [`LookEntry`] lists them, then by tier, name and item.
+    pub entries: Vec<LookEntry>,
+}
+
+/// One thing to look at.
+///
+/// An overspend is what its bucket is over by and no cover took, so each is in exactly one of
+/// `needs_a_source`, `covered_from_free_money` and `auto_covered`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LookEntry {
+    /// An overspend that free money doesn't absorb whole, so the emergency fund or a shortfall is
+    /// next.
+    NeedsASource {
+        item: PlannedItemId,
+        over: Money,
+        /// How much of `over` came out of free money. It goes to the smallest overspends first.
+        /// Null when free money has no number in this currency, so nobody can say.
+        #[cfg_attr(feature = "openapi", schema(required))]
+        free_money_covers: Option<Money>,
+        /// `over` less `free_money_covers`: what to find elsewhere.
+        rest: Money,
+        /// Who could cover it. Each entry offers all a source has, so two entries may offer the
+        /// same money: read the list again after a cover.
+        sources: Vec<CoverOption>,
+    },
+    /// An overspend that free money absorbed, above the auto-cover threshold.
+    CoveredFromFreeMoney { item: PlannedItemId, over: Money },
+    /// `unused` of a cover isn't needed any more. It can only be undone this month.
+    CoverNotNeeded {
+        cover: CoverId,
+        to: PlannedItemId,
+        unused: Money,
+    },
+    /// A budget with money left that runs out this month at its pace. Never before a quarter of the
+    /// month has gone by.
+    AheadOfPace {
+        item: PlannedItemId,
+        spent: Money,
+        planned: Money,
+        /// The last day its money reaches, today or later.
+        runs_out_on: Date,
+    },
+    /// An occurrence of a bill or a one-off paid at another amount than planned. When it cost more,
+    /// its bucket's overspend is listed too, and this says why.
+    BillDiffers {
+        item: PlannedItemId,
+        /// The day it was planned for.
+        on: Date,
+        planned: Money,
+        paid: Money,
+        /// `paid` less `planned`: negative when it cost less.
+        difference: Money,
+    },
+    /// Transactions waiting for a review.
+    TransactionsToCheck { count: u64 },
+    /// An overspend at or below the auto-cover threshold, which free money absorbed.
+    AutoCovered { item: PlannedItemId, over: Money },
+}
+
+/// Where the rest of an overspend could come from. A cover of `takes` from it is one
+/// [`Buckets::check_cover`] accepts, once confirmed if it must be.
+///
+/// Three sources it accepts aren't offered, since their money isn't there to take:
+///
+/// - a budget for which free money holds nothing this month, as for one that repeats less often than
+///   monthly outside the month of its occurrence;
+/// - a bucket with a `cover_not_needed` entry, which would give that part first, and it is free
+///   already: undo that cover and read the list again;
+/// - an emergency fund that paid for none of the overspends, or that nobody can say did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CoverOption {
+    pub from: CoverSource,
+    /// What a bucket has left, or less when free money holds less for it, so that what it gives
+    /// comes back; or what a goal has set aside. For the emergency fund, how much of this
+    /// month's uncovered overspends already came out of it: covering from it says so and moves
+    /// nothing.
+    pub available: Money,
+    /// What to take from it: the rest of the overspend, or all it has. An overspent bill that lent
+    /// money it has yet to pay gets that back first, so some of its overspend stays listed.
+    pub takes: Money,
+    /// Whether a person must say yes first: a goal or the emergency fund.
+    pub needs_confirmation: bool,
+    /// For a goal, its due date, by which it has evenly caught up whatever is taken. Null for
+    /// anything else.
+    #[cfg_attr(feature = "openapi", schema(required))]
+    pub goal_catches_up_by: Option<Date>,
+}
+
+/// Lists what needs a look this month.
+///
+/// # Errors
+/// [`ForecastError::IncompleteInput`] when `buckets` aren't the current month's or weren't given
+/// free money, or its parts aren't all of the household's today; [`ForecastError::OutOfRange`]
+/// when a total doesn't fit in `i64`.
+pub fn needs_a_look(input: &NeedsALookInput<'_>) -> Result<NeedsALook, ForecastError> {
+    let NeedsALookInput {
+        forecast,
+        buckets,
+        free_money,
+        ..
+    } = *input;
+    let today = forecast.today;
+    let same_day = [forecast.as_of, buckets.as_of, free_money.as_of] == [today; 3];
+    if !buckets.current || !same_day || buckets.emergency_funds.is_none() {
+        return Err(ForecastError::IncompleteInput);
+    }
+
+    let reduction = reduce(forecast, months_after(today, 1), today)?;
+    let held = held_for_budgets(forecast, &reduction, buckets.month)?;
+    let overspends = overspends(input, &held)?;
+    let mut entries = overspends.need_a_source;
+    entries.extend(overspends.covered);
+    entries.extend(covers_not_needed(buckets));
+    for bucket in &buckets.buckets {
+        entries.extend(ahead_of_pace(bucket, today)?);
+    }
+    entries.extend(bills_that_differ(forecast, &reduction, buckets));
+    if input.to_review > 0 {
+        entries.push(LookEntry::TransactionsToCheck {
+            count: input.to_review,
+        });
+    }
+    entries.extend(overspends.auto_covered);
+    Ok(NeedsALook {
+        month: buckets.month,
+        as_of: buckets.as_of,
+        status: free_money.status,
+        entries,
+    })
+}
+
+/// The month's overspends by what is asked of them.
+#[derive(Default)]
+struct Overspends {
+    need_a_source: Vec<LookEntry>,
+    covered: Vec<LookEntry>,
+    auto_covered: Vec<LookEntry>,
+}
+
+/// What one currency's uncovered overspends came out of.
+struct Paid {
+    /// Free money's part not yet given to an overspend.
+    free_money: i128,
+    emergency_fund: i128,
+}
+
+impl Paid {
+    /// What `row` says of overspends that add up to `over`, or `None` when it has no number: free
+    /// money and the emergency fund each paid what they would have more of without them.
+    fn of(row: &FreeMoneyCurrency, over: i128) -> Option<Self> {
+        let wide = |money: Money| i128::from(money.minor_units);
+        let (free, held) = (wide(row.free_money?), wide(row.emergency_fund_held?));
+        let target = wide(row.emergency_fund_target);
+        // What there is before the emergency fund: below 0 only when the other two are 0.
+        let before = free + held - wide(row.shortfall?);
+        let without = before + over;
+        Some(Self {
+            free_money: (without - target).max(0) - free,
+            emergency_fund: without.clamp(0, target.max(0)) - held,
+        })
+    }
+}
+
+/// Every bucket still over once covers are counted, each in its currency alone.
+fn overspends(input: &NeedsALookInput<'_>, held: &Held) -> Result<Overspends, ForecastError> {
+    let buckets = &input.buckets.buckets;
+    let mut over: Vec<&Bucket> = buckets
+        .iter()
+        .filter(|bucket| bucket.uncovered.minor_units > 0)
+        .collect();
+    let mut sums: BTreeMap<Currency, i128> = BTreeMap::new();
+    for bucket in &over {
+        let sum = sums.entry(bucket.uncovered.currency).or_default();
+        *sum += i128::from(bucket.uncovered.minor_units);
+    }
+    let mut paid: BTreeMap<Currency, Paid> = input
+        .free_money
+        .currencies
+        .iter()
+        .filter_map(|row| {
+            let sum = sums.get(&row.currency)?;
+            Some((row.currency, Paid::of(row, *sum)?))
+        })
+        .collect();
+
+    // Smallest first absorbs the most of them whole, so the fewest ask for a choice. Equal ones stay
+    // by tier, name and item, as the buckets are.
+    over.sort_by_key(|bucket| bucket.uncovered.minor_units);
+    let mut from_free: BTreeMap<PlannedItemId, i128> = BTreeMap::new();
+    for bucket in over {
+        if let Some(paid) = paid.get_mut(&bucket.uncovered.currency) {
+            let share = paid
+                .free_money
+                .min(i128::from(bucket.uncovered.minor_units));
+            paid.free_money -= share;
+            from_free.insert(bucket.item, share);
+        }
+    }
+
+    let mut found = Overspends::default();
+    for bucket in buckets.iter().filter(|one| one.uncovered.minor_units > 0) {
+        let (item, over) = (bucket.item, bucket.uncovered);
+        let currency = over.currency;
+        let share = from_free.get(&item).copied();
+        let rest = i128::from(over.minor_units) - share.unwrap_or_default();
+        if rest > 0 {
+            let rest = money(rest, currency)?;
+            let from_fund = paid.get(&currency).map_or(0, |paid| paid.emergency_fund);
+            found.need_a_source.push(LookEntry::NeedsASource {
+                item,
+                over,
+                free_money_covers: share.map(|share| money(share, currency)).transpose()?,
+                rest,
+                sources: sources(input.buckets, held, item, rest, money(from_fund, currency)?),
+            });
+        } else {
+            let set = input.thresholds.get(&currency).copied().unwrap_or_default();
+            if over.minor_units <= set.auto_cover(currency).minor_units {
+                found
+                    .auto_covered
+                    .push(LookEntry::AutoCovered { item, over });
+            } else {
+                found
+                    .covered
+                    .push(LookEntry::CoveredFromFreeMoney { item, over });
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Who may cover `rest` of what `to` is over by, as [`Buckets::check_cover`] decides: buckets, then
+/// goals, then the emergency fund, which already paid `from_fund`.
+fn sources(
+    buckets: &Buckets,
+    held: &Held,
+    to: PlannedItemId,
+    rest: Money,
+    from_fund: Money,
+) -> Vec<CoverOption> {
+    // Such a bucket gives first what it was given and doesn't need, which is free already.
+    let has_unneeded_cover = |bucket: &&Bucket| {
+        buckets.cautions.iter().any(
+            |caution| matches!(caution, Caution::CoverNotNeeded { to, .. } if *to == bucket.item),
+        )
+    };
+    let lending = buckets
+        .buckets
+        .iter()
+        .filter(|bucket| !has_unneeded_cover(bucket));
+    let lenders = lending.map(|bucket| {
+        let left = bucket.left;
+        let frees = held
+            .get(&bucket.item)
+            .map_or(left.minor_units, |&held| left.minor_units.min(held));
+        let available = Money {
+            minor_units: frees,
+            ..left
+        };
+        (CoverSource::Bucket(bucket.item), available, None)
+    });
+    let goals = buckets.goals.iter().map(|goal| {
+        let from = CoverSource::Bucket(goal.item);
+        (from, goal.set_aside, Some(goal.due_on))
+    });
+    let fund = (CoverSource::EmergencyFund, from_fund, None);
+    lenders
+        .chain(goals)
+        .chain([fund])
+        .filter_map(|(from, available, goal_catches_up_by)| {
+            let takes = Money {
+                minor_units: available
+                    .minor_units
+                    .min(rest.minor_units)
+                    .min(MAX_PLAN_AMOUNT_MINOR),
+                currency: available.currency,
+            };
+            let needs_confirmation = match buckets.check_cover(&CoverRequest {
+                from,
+                to,
+                amount: takes,
+                confirmed: false,
+            }) {
+                Ok(()) => false,
+                Err(PlanError::CoverNeedsConfirmation) => true,
+                Err(_) => return None,
+            };
+            Some(CoverOption {
+                from,
+                available,
+                takes,
+                needs_confirmation,
+                goal_catches_up_by,
+            })
+        })
+        .collect()
+}
+
+/// What free money holds this month for each stored budget, in minor units.
+type Held = BTreeMap<PlannedItemId, i64>;
+
+/// What a budget gives comes back to free money only if it was held for it. That isn't always
+/// what its bucket has left, which for one that repeats less often than monthly is read over its
+/// period: nothing is held for it in a month it has no occurrence in, and its spending then lowers
+/// what is held for another one of its category.
+fn held_for_budgets(
+    forecast: &ForecastInput,
+    reduction: &Reduction,
+    month: CalendarMonth,
+) -> Result<Held, ForecastError> {
+    let next_month = months_after(month.first_day(), 1);
+    let mut held = Held::new();
+    for (item, adjustment) in forecast.items.iter().zip(&reduction.by_item) {
+        let LineSource::PlannedItem { id } = item.source else {
+            continue;
+        };
+        if is_stored_budget(item) && item.in_force.contains_month(month) {
+            let need = still_needed(item, adjustment, forecast.as_of, next_month)?;
+            let needed = i64::try_from(need.needed).map_err(|_| ForecastError::OutOfRange)?;
+            held.insert(id, needed);
+        }
+    }
+    Ok(held)
+}
+
+fn covers_not_needed(buckets: &Buckets) -> impl Iterator<Item = LookEntry> {
+    buckets
+        .cautions
+        .iter()
+        .filter_map(|caution| match *caution {
+            Caution::CoverNotNeeded { cover, to, unused } => {
+                Some(LookEntry::CoverNotNeeded { cover, to, unused })
+            }
+            _ => None,
+        })
+}
+
+/// The heads-up for `bucket`, if it still has money and runs out this month at the pace it has.
+fn ahead_of_pace(bucket: &Bucket, today: Date) -> Result<Option<LookEntry>, ForecastError> {
+    let is_ahead = bucket
+        .pace
+        .is_some_and(|pace| pace.ahead && pace.elapsed_permille >= HEADS_UP_FROM_PERMILLE);
+    if !is_ahead || bucket.left.minor_units == 0 {
+        return Ok(None);
+    }
+    // Ahead of pace, it spent something.
+    let spent = i128::from(bucket.spent.minor_units);
+    let lasts = i128::from(bucket.planned.minor_units) * i128::from(today.day());
+    let days = (lasts + spent - 1) / spent;
+    let runs_out_on = i64::try_from(days - 1)
+        .ok()
+        .and_then(|days| Span::new().try_days(days).ok())
+        .and_then(|days| today.first_of_month().checked_add(days).ok())
+        .ok_or(ForecastError::OutOfRange)?;
+    Ok(Some(LookEntry::AheadOfPace {
+        item: bucket.item,
+        spent: bucket.spent,
+        planned: bucket.planned,
+        runs_out_on,
+    }))
+}
+
+/// Each occurrence of this month's bills and one-offs that a payment paid at another amount, by
+/// bucket and date. One a person settled is as they said it is.
+fn bills_that_differ(
+    forecast: &ForecastInput,
+    reduction: &Reduction,
+    buckets: &Buckets,
+) -> Vec<LookEntry> {
+    let mut by_item: BTreeMap<PlannedItemId, Vec<LookEntry>> = BTreeMap::new();
+    for (item, adjustment) in forecast.items.iter().zip(&reduction.by_item) {
+        let LineSource::PlannedItem { id } = item.source else {
+            continue;
+        };
+        for occurrence in occurrences_paid(item, adjustment, buckets.month) {
+            let (Some(paid), None) = (occurrence.paid, occurrence.settled) else {
+                continue;
+            };
+            if paid.difference.minor_units != 0 {
+                by_item.entry(id).or_default().push(LookEntry::BillDiffers {
+                    item: id,
+                    on: occurrence.on,
+                    planned: item.amount,
+                    paid: paid.amount,
+                    difference: paid.difference,
+                });
+            }
+        }
+    }
+    let bills = buckets.buckets.iter();
+    bills
+        .filter(|bucket| bucket.kind != BucketKind::Budget)
+        .filter_map(|bucket| by_item.remove(&bucket.item))
+        .flatten()
+        .collect()
+}

@@ -10,6 +10,8 @@ use crate::plan::{CalendarMonth, EmergencyFunds, SettlementKind};
 
 /// What paid one occurrence of a stored recurring bill or one-off outflow.
 pub(super) struct PaidOccurrence {
+    /// The day it is planned for.
+    pub(super) on: Date,
     /// `None` when no transaction matched it, or a person settled it.
     pub(super) paid: Option<PaidBy>,
     /// What a person said of its month.
@@ -68,6 +70,7 @@ pub(super) fn occurrences_paid(
     item.occurrences_in(month)
         .into_iter()
         .map(move |on| PaidOccurrence {
+            on,
             paid: adjustment
                 .payments
                 .iter()

@@ -209,7 +209,7 @@ fn many_budgets() -> impl Strategy<Value = ForecastInput> {
 
 /// The same with budgets that began up to `ago` months before, so that some longer ones have no
 /// occurrence in `as_of`'s month.
-fn budgets_from(ago: Range<i32>) -> impl Strategy<Value = ForecastInput> {
+pub(super) fn budgets_from(ago: Range<i32>) -> impl Strategy<Value = ForecastInput> {
     let remakes = collection::vec((0..4_u8, 1..29_i8, ago), 12);
     (input(), remakes, cover_picks()).prop_map(
         |(generated, remakes, picks): (_, _, Vec<CoverPick>)| {
@@ -245,7 +245,7 @@ fn dated_this_month(mut items: Vec<ItemInput>, as_of: Date) -> Vec<ItemInput> {
     items
 }
 
-fn buckets_of(input: &ForecastInput) -> Buckets {
+pub(super) fn buckets_of(input: &ForecastInput) -> Buckets {
     let in_month = month(input.as_of);
     let long = long_budgets(&input.items, in_month).unwrap();
     let from = long.iter().map(|one| month(one.period.from)).min();

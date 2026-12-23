@@ -38,7 +38,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `months/this_month.rs` keeping it in step with the forecast, and `buckets.rs` says what each
   bill, budget and goal planned, spent and has left in one month, from the same pieces again, with
   `buckets/period.rs` for a budget that repeats less often than monthly and `buckets/shares.rs`
-  for which budget of a category each purchase counts on, never two); `spending`,
+  for which budget of a category each purchase counts on, never two, and `needs_a_look.rs` lists
+  what needs attention this month from the buckets and free money, storing nothing); `spending`,
   the report of where money went over a period; `future`, net worth 25 years ahead in today's
   money, with a range, a target's dates and the monthly saving the data says; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in

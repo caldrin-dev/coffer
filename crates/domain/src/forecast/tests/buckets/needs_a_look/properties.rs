@@ -1,0 +1,320 @@
+//! Random households: every overspend is listed once, no source is offered or left out wrongly, and
+//! free money's share is what free money would have been.
+
+use std::collections::BTreeMap;
+
+use jiff::ToSpan;
+use jiff::civil::date;
+use proptest::prelude::{Strategy, any, prop_assert, prop_assert_eq};
+use proptest::strategy::ValueTree;
+use proptest::test_runner::TestRunner;
+use proptest::{collection, option, proptest};
+
+use super::super::super::properties::held;
+use super::super::super::{cash, fixed_fund, goal, monthly, usd, with_cover_months};
+use super::super::shares_agree::{buckets_of, budgets_from};
+use super::super::{TODAY, month};
+use super::{FIRST, at, flexible, id, look, spend};
+use crate::forecast::{
+    BucketKind, Buckets, Caution, CoverInput, CoverOption, ForecastInput, ItemInput, LookEntry,
+    compute_free_money,
+};
+use crate::ids::{CategoryId, CoverId, PlannedItemId};
+use crate::money::Money;
+use crate::plan::{CoverRequest, CoverSource, EmergencyFunds, PlanTier};
+
+/// One overspend as the list gives it.
+struct Overspend {
+    item: PlannedItemId,
+    over: Money,
+    /// What free money covers of it, if that is known.
+    from_free: Option<i64>,
+    rest: Money,
+    sources: Vec<CoverOption>,
+}
+
+fn overspends(entries: Vec<LookEntry>) -> Vec<Overspend> {
+    let of = |entry| match entry {
+        LookEntry::NeedsASource {
+            item,
+            over,
+            free_money_covers,
+            rest,
+            sources,
+        } => Some(Overspend {
+            item,
+            over,
+            from_free: free_money_covers.map(|money| money.minor_units),
+            rest,
+            sources,
+        }),
+        LookEntry::CoveredFromFreeMoney { item, over } | LookEntry::AutoCovered { item, over } => {
+            Some(Overspend {
+                item,
+                over,
+                from_free: Some(over.minor_units),
+                rest: Money {
+                    minor_units: 0,
+                    ..over
+                },
+                sources: Vec::new(),
+            })
+        }
+        _ => None,
+    };
+    entries.into_iter().filter_map(of).collect()
+}
+
+/// Every bucket and goal of `answer`, with what a cover may take from it.
+fn could_lend(answer: &Buckets) -> Vec<(CoverSource, Money)> {
+    let buckets = answer.buckets.iter().map(|one| (one.item, one.left));
+    let goals = answer.goals.iter().map(|one| (one.item, one.set_aside));
+    let items = buckets.chain(goals);
+    items
+        .map(|(item, has)| (CoverSource::Bucket(item), has))
+        .collect()
+}
+
+/// A plan of this month's budgets and paid bills, each in its own category.
+#[derive(Debug, Clone)]
+struct Month {
+    items: Vec<ItemInput>,
+    spent: Vec<i64>,
+    cash: i64,
+    fund: Option<i64>,
+}
+
+impl Month {
+    /// With all that was spent, or with each item's spending kept to its plan and the cash that
+    /// would still be there.
+    fn input(&self, without_overspends: bool) -> ForecastInput {
+        let mut rows = Vec::new();
+        let mut held = self.cash;
+        for (item, &spent) in self.items.iter().zip(&self.spent) {
+            let excess = (spent - item.amount.minor_units).max(0);
+            let removed = if without_overspends { excess } else { 0 };
+            held += removed;
+            rows.push(spend(item, usd(spent - removed)));
+        }
+        let mut input = at(TODAY, usd(0), &self.items, &rows);
+        input.accounts = vec![cash("Checking", usd(held))];
+        input.emergency_funds = self
+            .fund
+            .map_or_else(EmergencyFunds::new, |minor| fixed_fund(usd(minor)));
+        input
+    }
+}
+
+fn months() -> impl Strategy<Value = Month> {
+    // A bill is paid within a tenth of its amount, a budget spent up to three times over.
+    let item = (100..10_000_i64, 0..300_i64, -9..10_i64, any::<bool>());
+    (
+        collection::vec(item, 1..7),
+        -20_000..60_000_i64,
+        option::of(0..20_000_i64),
+    )
+        .prop_map(|(picks, cash, fund)| {
+            let (items, spent) = picks
+                .into_iter()
+                .map(|(planned, percent, differs, is_bill)| {
+                    let share = |percent| planned * percent / 100;
+                    if is_bill {
+                        let on = date(2026, 11, 5);
+                        let bill = monthly("Bill", usd(planned), on, CategoryId::new());
+                        (bill, share(100 + differs))
+                    } else {
+                        (flexible("Budget", usd(planned)), share(percent))
+                    }
+                })
+                .unzip();
+            Month {
+                items,
+                spent,
+                cash,
+                fund,
+            }
+        })
+}
+
+/// Many budgets, and a goal halfway to its due date: random ones seldom meet an overspend.
+fn with_a_goal() -> impl Strategy<Value = ForecastInput> {
+    budgets_from(0..3).prop_map(|mut input| {
+        let start_on = input.as_of.checked_sub(100.days()).unwrap();
+        let due_on = input.as_of.checked_add(100.days()).unwrap();
+        let trip = goal("Trip", usd(1_000_000), start_on, due_on, 0);
+        input.items.push(trip);
+        input
+    })
+}
+
+proptest! {
+    /// Take the overspends away and nothing else: free money is higher by exactly what the list
+    /// says it covered, and the emergency fund by what the list says it paid.
+    #[test]
+    fn free_money_covers_what_it_would_have_been(month in months()) {
+        let (with, without) = (month.input(false), month.input(true));
+        let row = |input: &ForecastInput| {
+            compute_free_money(input).unwrap().currencies.first().cloned()
+        };
+        let (Some(with_row), Some(without_row)) = (row(&with), row(&without)) else {
+            return Ok(());
+        };
+        let more = |of: &dyn Fn(_) -> Option<Money>| {
+            of(without_row.clone()).unwrap().minor_units - of(with_row.clone()).unwrap().minor_units
+        };
+        let found = overspends(look(&with));
+        let covered: i64 = found.iter().map(|one| one.from_free.unwrap()).sum();
+        prop_assert_eq!(covered, more(&|row| row.free_money), "free money's share");
+
+        let paid = more(&|row| row.emergency_fund_held);
+        for one in found.iter().filter(|one| one.rest.minor_units > 0) {
+            let fund = one.sources.iter().find(|source| source.from == CoverSource::EmergencyFund);
+            let available = fund.map_or(0, |fund| fund.available.minor_units);
+            prop_assert_eq!(available, paid, "the emergency fund's share");
+        }
+        prop_assert_eq!(overspends(look(&without)).len(), 0, "an overspend that isn't there");
+    }
+
+    #[test]
+    fn every_overspend_is_listed_once(input in budgets_from(0..3)) {
+        let answer = buckets_of(&input);
+        let listed = overspends(look(&input));
+        let uncovered = answer.buckets.iter().filter(|one| one.uncovered.minor_units > 0);
+        let wanted: BTreeMap<_, _> = uncovered.map(|one| (one.item, one.uncovered)).collect();
+        prop_assert_eq!(listed.len(), wanted.len(), "one is missing or listed twice");
+        let found: BTreeMap<_, _> = listed.iter().map(|one| (one.item, one.over)).collect();
+        prop_assert!(found == wanted, "an overspend's amount is another");
+        for one in &listed {
+            let from_free = one.from_free.unwrap_or_default();
+            prop_assert_eq!(from_free + one.rest.minor_units, one.over.minor_units, "its parts");
+        }
+    }
+
+    /// Each source offered is one a cover may take its `takes` from, which frees exactly that. Each
+    /// one a cover may take from frees no more than it is offered for, and so nothing if it isn't.
+    #[test]
+    fn sources_are_what_a_cover_accepts(input in with_a_goal()) {
+        let answer = buckets_of(&input);
+        let before = held(&input);
+        for one in overspends(look(&input)) {
+            if one.rest.minor_units == 0 {
+                continue;
+            }
+            let request = |from, takes, confirmed| CoverRequest {
+                from,
+                to: one.item,
+                amount: takes,
+                confirmed,
+            };
+            // What a cover of `takes` from `from` gives back to free money.
+            let freed = |from, takes| {
+                let mut covers = input.covers.clone();
+                covers.push(CoverInput {
+                    id: CoverId::new(),
+                    month: month(input.as_of),
+                    on: input.as_of,
+                    from,
+                    to: one.item,
+                    amount: takes,
+                });
+                let after = held(&with_cover_months(ForecastInput { covers, ..input.clone() }));
+                let of = |rows: &BTreeMap<_, (i128, i128)>| {
+                    rows.get(&one.over.currency).map_or(0, |(need, aside)| need + aside)
+                };
+                of(&before) - of(&after)
+            };
+            // A bill that lent money it has yet to pay needs that back, so it isn't freed.
+            let gets_back = answer.buckets.iter().find(|bucket| bucket.item == one.item);
+            let gets_back = gets_back
+                .filter(|bucket| bucket.kind != BucketKind::Budget && bucket.left.minor_units > 0)
+                .map_or(0, |bucket| bucket.covered_out.minor_units - bucket.covered_in.minor_units);
+            let gets_back = i128::from(gets_back.max(0));
+            for source in &one.sources {
+                let asked = request(source.from, source.takes, !source.needs_confirmation);
+                let is_accepted = answer.check_cover(&asked).is_ok();
+                prop_assert_eq!(is_accepted, !source.needs_confirmation, "the confirmation");
+                let asked = request(source.from, source.takes, true);
+                prop_assert_eq!(answer.check_cover(&asked), Ok(()), "a source refused");
+
+                let is_fund = source.from == CoverSource::EmergencyFund;
+                let wanted = if is_fund { 0 } else { i128::from(source.takes.minor_units) };
+                let freed = freed(source.from, source.takes);
+                prop_assert!(freed <= wanted, "a source frees more than it gives");
+                prop_assert!(freed >= wanted - gets_back, "a source frees less than it gives");
+            }
+            for (from, has) in could_lend(&answer) {
+                let takes = Money {
+                    minor_units: has.minor_units.min(one.rest.minor_units),
+                    ..has
+                };
+                if answer.check_cover(&request(from, takes, true)).is_err() {
+                    continue;
+                }
+                let listed = one.sources.iter().find(|source| source.from == from);
+                // It gives what it doesn't need first, which is free already.
+                let is_from = |to| from == CoverSource::Bucket(to);
+                let has_unneeded = answer.cautions.iter().any(
+                    |caution| matches!(caution, Caution::CoverNotNeeded { to, .. } if is_from(*to)),
+                );
+                if has_unneeded {
+                    prop_assert!(listed.is_none(), "money that is free already is offered");
+                    continue;
+                }
+                let offered = listed.map_or(0, |source| i128::from(source.takes.minor_units));
+                prop_assert!(freed(from, takes) <= offered, "a source could give more");
+            }
+        }
+    }
+}
+
+/// The overspends and sources these properties are for do happen.
+#[test]
+fn random_months_cover_the_cases() {
+    let mut runner = TestRunner::deterministic();
+    let (strategy, months) = (with_a_goal(), months());
+    let mut counts = BTreeMap::from([("bucket", 0), ("goal", 0), ("fund", 0), ("absorbed", 0)]);
+    for _ in 0..512 {
+        let month = months.new_tree(&mut runner).unwrap().current();
+        let in_month = overspends(look(&month.input(false)));
+        let input = strategy.new_tree(&mut runner).unwrap().current();
+        let found = overspends(look(&input));
+        let mut count = |name, happened| *counts.entry(name).or_insert(0) += usize::from(happened);
+        let is_absorbed = |one: &Overspend| one.rest.minor_units == 0;
+        count("absorbed", in_month.iter().any(is_absorbed));
+        let is_fund = |source: &CoverOption| source.from == CoverSource::EmergencyFund;
+        let mut in_month = in_month.iter().flat_map(|one| &one.sources);
+        count("fund", in_month.any(is_fund));
+        let sources = || found.iter().flat_map(|one| &one.sources);
+        count(
+            "goal",
+            sources().any(|source| source.goal_catches_up_by.is_some()),
+        );
+        count("bucket", sources().any(|source| !source.needs_confirmation));
+    }
+    for (name, count) in counts {
+        assert!(count >= 25, "{name}: {count} of 512");
+    }
+}
+
+/// Must pay is over by 50 with nothing free: only a goal or the fund may cover it.
+#[test]
+fn a_bucket_never_lends_to_must_pay() {
+    let rent = monthly("Rent", usd(1_000), date(2026, 11, 5), CategoryId::new());
+    let food = ItemInput {
+        tier: Some(PlanTier::Essentials),
+        ..flexible("Groceries", usd(500))
+    };
+    let items = [
+        rent.clone(),
+        food,
+        monthly("Power", usd(70), FIRST, CategoryId::new()),
+        flexible("Hobbies", usd(100)),
+    ];
+    let input = at(TODAY, usd(0), &items, &[spend(&rent, usd(1_050))]);
+    let found = overspends(look(&input));
+    let [one] = found.as_slice() else {
+        panic!("expected one overspend");
+    };
+    assert_eq!((one.item, one.rest), (id(&rent), usd(50)));
+    assert!(one.sources.is_empty(), "a bucket lends to must pay");
+}

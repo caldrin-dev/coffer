@@ -20,6 +20,7 @@ mod schedule;
 mod settings;
 mod settlement;
 pub mod strict_date;
+mod thresholds;
 mod tier;
 mod version;
 
@@ -34,6 +35,7 @@ pub use settlement::{
     MAX_ITEM_SETTLEMENTS, SETTLEMENT_WINDOW_MONTHS, occurrences_in, settlement_applies,
     validate_settlement_month,
 };
+pub use thresholds::{CurrencyThresholds, Thresholds, default_auto_cover, validate_threshold};
 pub use tier::{PlanTier, default_tier, resolved_tier};
 pub use version::{EffectiveFrom, MonthSpan, PlanValues, PlanVersion, PlanVersions, VersionSpan};
 
