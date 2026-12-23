@@ -15,6 +15,7 @@ mod fake_provider;
 mod faults;
 mod log_capture;
 mod passkeys;
+mod statement_hold;
 mod upstream;
 
 use std::collections::HashMap;
@@ -54,6 +55,7 @@ use crate::vault::CredentialVault;
 pub use fake_provider::{CallGate, FakeFetch, FakeProvider, SCRIPTED_PANIC};
 pub use log_capture::{capture_logs, captured_log_text, event_signal, log_marker};
 pub use passkeys::{SoftAuthenticator, link_token};
+pub use statement_hold::{StatementHold, hold_after_statements};
 pub use upstream::{MockUpstream, RecordedRequest};
 
 /// The areas of a token of `scope` that isn't limited to any: everything, or none for one
