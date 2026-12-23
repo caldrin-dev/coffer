@@ -18,8 +18,8 @@ use super::{TODAY, figures, month};
 use crate::forecast::reduction::{Reduction, is_stored_budget, pool_key, reduce};
 use crate::forecast::{
     Buckets, BucketsInput, CategorySpent, Caution, ForecastInput, ItemInput, LineSource,
-    MonthsInput, RefundsUndo, compute_buckets, compute_free_money, long_budgets, months_after,
-    record_months,
+    MonthsInput, MonthsRecord, RefundsUndo, compute_buckets, compute_free_money, long_budgets,
+    months_after, record_months,
 };
 use crate::ids::CategoryId;
 use crate::money::Money;
@@ -245,11 +245,12 @@ fn dated_this_month(mut items: Vec<ItemInput>, as_of: Date) -> Vec<ItemInput> {
     items
 }
 
-pub(super) fn buckets_of(input: &ForecastInput) -> Buckets {
+/// The months the buckets of `input` read.
+pub(super) fn months_of(input: &ForecastInput) -> MonthsRecord {
     let in_month = month(input.as_of);
     let long = long_budgets(&input.items, in_month).unwrap();
     let from = long.iter().map(|one| month(one.period.from)).min();
-    let months = record_months(MonthsInput {
+    record_months(MonthsInput {
         today: input.as_of,
         from: from.unwrap_or(in_month),
         through: in_month,
@@ -257,10 +258,14 @@ pub(super) fn buckets_of(input: &ForecastInput) -> Buckets {
         spent_transactions: input.spent_transactions.clone(),
         refunds: RefundsUndo::ItsMonth,
         this_month: Some(input.clone()),
-    });
+    })
+    .unwrap()
+}
+
+pub(super) fn buckets_of(input: &ForecastInput) -> Buckets {
     compute_buckets(&BucketsInput {
-        month: in_month,
-        months: Some(months.unwrap()),
+        month: month(input.as_of),
+        months: Some(months_of(input)),
         free_money: Some(compute_free_money(input).unwrap()),
         forecast: input.clone(),
         closed_since: BTreeSet::new(),

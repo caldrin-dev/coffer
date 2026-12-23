@@ -13,7 +13,7 @@ use super::lines::still_needed;
 use super::reduction::{Reduction, is_stored_budget, reduce};
 use super::{
     Bucket, BucketKind, Buckets, Caution, ForecastError, ForecastInput, ForecastStatus, FreeMoney,
-    FreeMoneyCurrency, LineSource, money, months_after,
+    FreeMoneyCurrency, LineSource, MonthsRecord, money, months_after,
 };
 use crate::ids::{CoverId, PlannedItemId};
 use crate::money::{Currency, Money};
@@ -35,6 +35,9 @@ pub struct NeedsALookInput<'a> {
     /// This month's, computed with `free_money`.
     pub buckets: &'a Buckets,
     pub free_money: &'a FreeMoney,
+    /// What `buckets` read of the months since the first period of a budget that repeats less
+    /// often than monthly starts, needed when there is one.
+    pub months: Option<&'a MonthsRecord>,
     pub thresholds: &'a Thresholds,
     /// How many transactions wait for a review, in the accounts the reader sees.
     pub to_review: u64,
@@ -55,7 +58,8 @@ pub struct NeedsALook {
 /// One thing to look at.
 ///
 /// An overspend is what its bucket is over by and no cover took, so each is in exactly one of
-/// `needs_a_source`, `covered_from_free_money` and `auto_covered`. A `name` is its planned item's,
+/// `needs_a_source`, `covered_from_free_money` and `auto_covered`. Of a budget that repeats less
+/// often than monthly it is only what this month added, not what it was already over by. A `name` is its planned item's,
 /// as its bucket gives it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -243,7 +247,7 @@ fn overspends(
     reduction: &Reduction,
     held: &Held,
 ) -> Result<Overspends, ForecastError> {
-    let overspent = overspent::overspent(input.forecast, reduction, input.buckets);
+    let overspent = overspent::overspent(input, reduction)?;
     let mut sums: BTreeMap<Currency, (i128, i128)> = BTreeMap::new();
     for one in &overspent {
         let (over, by_fund) = sums.entry(one.bucket.over.currency).or_default();

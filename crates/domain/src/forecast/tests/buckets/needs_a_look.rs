@@ -8,7 +8,7 @@ use super::super::{
     budget, cash, eur, every, fixed_fund, goal, household, monthly, paid_on, usd, with_cover_months,
 };
 use super::covers::{from_item, id};
-use super::shares_agree::buckets_of;
+use super::shares_agree::{buckets_of, months_of};
 use super::{TODAY, month, quarterly, spent_in};
 use crate::forecast::{
     CoverOption, ForecastError, ForecastInput, ForecastStatus, ItemInput, LookEntry, NeedsALook,
@@ -22,6 +22,7 @@ use crate::plan::{
 };
 
 mod following;
+mod longer_budgets;
 mod properties;
 
 const FIRST: Date = date(2026, 1, 1);
@@ -59,6 +60,7 @@ fn look_with(input: &ForecastInput, thresholds: &Thresholds, to_review: u64) -> 
         forecast: input,
         buckets: &buckets_of(input),
         free_money: &compute_free_money(input).unwrap(),
+        months: Some(&months_of(input)),
         thresholds,
         to_review,
     })
@@ -648,6 +650,7 @@ fn parts_of_another_day_are_refused() {
             forecast: input,
             buckets,
             free_money,
+            months: None,
             thresholds: &BTreeMap::new(),
             to_review: 0,
         });

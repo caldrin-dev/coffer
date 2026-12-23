@@ -47,6 +47,7 @@ fn listed(
         forecast: &input.forecast,
         buckets: &compute_buckets(input)?,
         free_money: free_money.ok_or(ForecastError::IncompleteInput)?,
+        months: input.months.as_ref(),
         thresholds,
         to_review,
     })

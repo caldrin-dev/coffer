@@ -26,7 +26,7 @@ use crate::plan::{CoverRequest, CoverSource, EmergencyFunds, PlanTier};
 /// One overspend as the list gives it.
 pub(super) struct Overspend {
     pub(super) item: PlannedItemId,
-    over: Money,
+    pub(super) over: Money,
     /// What free money covers of it, if that is known.
     from_free: Option<i64>,
     pub(super) rest: Money,
@@ -188,8 +188,34 @@ proptest! {
     fn every_overspend_is_listed_once(input in budgets_from(0..3)) {
         let answer = buckets_of(&input);
         let listed = overspends(look(&input));
-        let uncovered = answer.buckets.iter().filter(|one| one.uncovered.minor_units > 0);
-        let wanted: BTreeMap<_, _> = uncovered.map(|one| (one.item, one.uncovered)).collect();
+        // A longer budget is listed for what it is over by past what last month left.
+        let first = input.as_of.first_of_month();
+        let last_month = buckets_of(&ForecastInput {
+            category_spent: Vec::new(),
+            spent_transactions: input
+                .spent_transactions
+                .iter()
+                .filter(|row| row.posted_on < first)
+                .copied()
+                .collect(),
+            covers: input
+                .covers
+                .iter()
+                .filter(|cover| cover.month < month(first))
+                .copied()
+                .collect(),
+            ..input.clone()
+        });
+        let left_over = |item| {
+            let mut buckets = last_month.buckets.iter();
+            let bucket = buckets.find(|one| one.item == item && one.period.is_some());
+            bucket.map_or(0, |one| one.uncovered.minor_units)
+        };
+        let uncovered = answer.buckets.iter().map(|one| {
+            let minor_units = one.uncovered.minor_units - left_over(one.item);
+            (one.item, Money { minor_units, ..one.uncovered })
+        });
+        let wanted: BTreeMap<_, _> = uncovered.filter(|(_, over)| over.minor_units > 0).collect();
         prop_assert_eq!(listed.len(), wanted.len(), "one is missing or listed twice");
         let found: BTreeMap<_, _> = listed.iter().map(|one| (one.item, one.over)).collect();
         prop_assert!(found == wanted, "an overspend's amount is another");
