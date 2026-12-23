@@ -267,6 +267,8 @@ New or changed, each with OpenAPI entries, MCP tools and authorization like thei
   actual, building on `plan_report`; resolve #120's disagreement between plan vs actual and the
   forecast about what paid a bill in the same change, since Money depends on it).
 - Covers: create, list, undo.
+- `GET` what needs a look this month (§4.6, §10.6): `GET /api/v1/needs-a-look`, MCP
+  `get_needs_a_look`. Read-only, with the forecast's access.
 - Household settings: emergency fund target, auto-cover threshold, invest minimum.
 - Keep-or-invest suggestion and the 3-month low point (may be part of the free money response).
 - Later: Future projection, target, what-ifs.
@@ -350,9 +352,12 @@ change something above, this section wins.
    original reason for the floor blocker (`plan/settings.rs:61-63`) was not overstating what can
    be invested, and that is preserved. Remove the forecast's `FloorNotSet` blocker deliberately,
    with the reason in the commit, and turn it into that caution.
-6. **Needs a look is derived, not stored.** Covered overspends of the current month are listed
-   until the month ends; no acknowledgement table. Overspends needing a source stay until covered
-   or the month ends (then their excess has simply come from free money). "Not now" on the invest
+6. **Needs a look is derived, not stored.** An overspend of the current month that free money
+   absorbed is listed until the month ends or a cover takes it over; no acknowledgement table. One
+   needing a source stays until it is covered, free money can absorb it again or the month ends
+   (then its excess has simply come from free money). Free money goes to the smallest overspends
+   of each currency first. The list also holds covers no longer needed, budgets ahead of pace,
+   bills of this month paid at another amount and how many transactions wait for a review. "Not now" on the invest
    card is stored per household as the dismissed amount; the card returns when free money moves
    past it by more than the invest minimum.
 7. **Bills and overspend.** A Bill's "spent" is its matched payment. Matched within today's

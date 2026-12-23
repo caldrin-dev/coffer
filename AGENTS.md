@@ -63,7 +63,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
   (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its read,
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
-  which the domain's one rule for the saving (`future/saving.rs`) reads.
+  which the domain's one rule for the saving (`future/saving.rs`) reads, and `needs_a_look.rs`,
+  the one read transaction for what needs a look (buckets, thresholds and the review count).
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies, identity, sessions, agent tokens); `http` (router, request
@@ -111,7 +112,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
   input and access, `buckets` (a month's, from that input and access and, for budgets that repeat
   less often than monthly, the months of their periods, all from the store's one read in
-  `forecast/months.rs`), `future` (net worth's own report and a year of transactions handed to the
+  `forecast/months.rs`), `needs_a_look` (the domain's list from one store read, with the
+  forecast's access; it writes nothing), `future` (net worth's own report and a year of transactions handed to the
   domain's projection, with the forecast's access, and its settings, changed in the `plan` area),
   the `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
   what the actor sees at `balances`, and hands it to the domain's report),

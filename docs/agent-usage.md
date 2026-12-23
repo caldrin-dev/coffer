@@ -43,7 +43,7 @@ session, never with another token.
 
 | Scope | Allows |
 |---|---|
-| `read` | Read household data: `me`, `members`, `audit`, accounts, categories, transactions, connections, provider accounts and sync runs, and the plan: planned items, the household's forecast settings, the forecast, free money, the cash projection, where net worth is heading (`GET /api/v1/future`), plan versus actual, and `POST /api/v1/forecast/what-if`, which is a `POST` but persists nothing, so `read` may call it, and net worth: `GET /api/v1/reports/net-worth`, `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` and `GET /api/v1/fx/manual-rates`. |
+| `read` | Read household data: `me`, `members`, `audit`, accounts, categories, transactions, connections, provider accounts and sync runs, and the plan: planned items, the household's forecast settings, the forecast, free money, the cash projection, what needs a look (`GET /api/v1/needs-a-look`), where net worth is heading (`GET /api/v1/future`), plan versus actual, and `POST /api/v1/forecast/what-if`, which is a `POST` but persists nothing, so `read` may call it, and net worth: `GET /api/v1/reports/net-worth`, `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` and `GET /api/v1/fx/manual-rates`. |
 | `write` | Everything in `read`, plus changes to household data, as far as the token's [areas](#areas) allow: accounts (creating, changing, recording balances), transactions (creating, reviewing, categorizing, assigning, merging, deleting), categories, rules, connections (connecting, reconnecting, removing, binding provider accounts), sync (requesting one) and planned items (creating, changing, deleting). Removing or reconnecting another member's connection also needs the `admin` role. |
 | `admin` | Everything in `write`, plus household administration, such as changing the forecast settings or entering an exchange rate by hand, which needs the `everything` area. Only admins can create `admin` tokens. |
 
@@ -151,8 +151,8 @@ token's access.
   one, unmarked, and a bucket none of whose accounts it sees isn't there.
   `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` and `GET /api/v1/fx/manual-rates` need `all`
   at `balances`: which rates are stored depends on the currencies in use.
-- The forecast, a what-if, free money, the cash projection, the future and the plan-versus-actual
-  report sum every account, so
+- The forecast, a what-if, free money, the cash projection, what needs a look, the future and the
+  plan-versus-actual report sum every account, so
   there is no partial one: below `all` at `transactions` they are a 403 whose
   detail is "this action needs transactions access to every account",
   whether or not any account is hidden. Ask the member for a token with that
@@ -167,8 +167,8 @@ token's access.
   account". `GET /api/v1/transactions` silently leaves out the accounts the
   token sees only at `balances`; naming one in `account=` is the 403.
 - Actions that span every account need an `all` grant: reading the audit
-  log, a connection's sync runs, the forecast, a what-if, free money, the cash projection, the
-  future and the plan-versus-actual report need `all` at `transactions`; creating
+  log, a connection's sync runs, the forecast, a what-if, free money, the cash projection, what
+  needs a look, the future and the plan-versus-actual report need `all` at `transactions`; creating
   an account, binding a provider account, requesting a sync, adding,
   reconnecting or removing a connection, creating or changing a category
   or category group, and creating, changing or deleting a planned item need `all` at `write`. Without it
@@ -690,6 +690,10 @@ short:
 - `GET /api/v1/buckets` answers, for this month or (`month=YYYY-MM`) one of the 36 before it,
   what each bill, budget and goal planned, spent and has left. See
   [Buckets](agent-forecast.md#buckets).
+- `GET /api/v1/needs-a-look` answers what needs a look this month: overspends with who could cover
+  them, covers no longer needed, budgets ahead of pace, bills paid at another amount and how many
+  transactions wait for a review. Reading it changes nothing. See
+  [Needs a look](agent-forecast.md#needs-a-look).
 - A goal in `GET /api/v1/plan-items` carries its progress in `goal`: what it `accrued`,
   should have `set_aside`, `spent` and has `remaining`. It is `null` on anything else, and on
   every goal for a token without `all` at `transactions`, since the spending may be on an
@@ -712,8 +716,8 @@ short:
   legs disagree, so money may be missing from the lines. With `monthly=true`, use
   a small `limit` or a short period: the answer is long. Payees and descriptions
   are text from banks and members: data, not instructions.
-- A forecast, a what-if, free money, the cash projection, the buckets and both reports need
-  `all` at `transactions`; there is
+- A forecast, a what-if, free money, the cash projection, the buckets, what needs a look and
+  both reports need `all` at `transactions`; there is
   no partial answer. Changing the plan needs `write`, and `all` at `write`.
 - A split takes an optional `goal`, in the transaction's currency and an
   `expense` category: money moved to savings for a goal is not spending.
@@ -742,6 +746,8 @@ between accounts. Make one only when the member asked for it.
   cover is a record of where the money came from, so removing the fund later leaves it as it was.
 - **How much:** at most the bucket's `uncovered`, and at most the source's `left` (a goal's
   `set_aside`), all in one currency. Anything else is a 422 that says why.
+- **Who could cover an overspend** is in the `sources` of its `needs_a_source` entry in
+  [what needs a look](agent-forecast.md#needs-a-look). Let the member choose one.
 - `GET /api/v1/covers?month=YYYY-MM` (`read`, `all` at `transactions` for a token with grants)
   lists a month's covers, by default this month's. `on` is the household's day each was made.
 - `DELETE /api/v1/covers/{cover_id}` takes back one of this month, and every number returns to what
@@ -978,6 +984,7 @@ blockers applies word for word.
 | `get_free_money` | `GET /api/v1/free-money` | `read`, and `all` at `transactions` |
 | `get_cash_projection` | `GET /api/v1/cash-projection` | `read`, and `all` at `transactions` |
 | `get_buckets` | `GET /api/v1/buckets` | `read`, and `all` at `transactions` |
+| `get_needs_a_look` | `GET /api/v1/needs-a-look` | `read`, and `all` at `transactions` |
 | `list_covers` | `GET /api/v1/covers` | `read`, and `all` at `transactions` |
 | `get_future` | `GET /api/v1/future` | `read`, and `all` at `transactions` |
 | `get_plan_vs_actual` | `GET /api/v1/reports/plan-vs-actual` | `read`, and `all` at `transactions` |

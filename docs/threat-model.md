@@ -205,15 +205,19 @@
     the list names the currencies in use, and an answer what was set before. The other settings (whether income counts, the default
     horizon, when a balance is stale) read the same for every token: they say how
     a forecast is worked out, not what the household holds or plans.
-  - A forecast, a what-if and a plan-versus-actual report sum every account's
-    balances and category spending, so each needs `all` at `transactions` before
-    anything is read (spec §8.9 R2). There is no partial answer: a number over the
+  - A forecast, a what-if, the list of what needs a look and a plan-versus-actual
+    report sum every account's balances and category spending, so each needs `all` at
+    `transactions` before anything is read (spec §8.9 R2). There is no partial answer: a number over the
     visible accounts would be confidently wrong, and marking it partial would
     reveal that hidden accounts exist. The refusal is the same 403 whether or not
     any account is hidden, and a what-if, which carries items and settings of its
     own, is checked the same way, so it can't be used to probe an account. A
     what-if is a `POST` that persists nothing (no item, setting, audit entry or
-    idempotency key), so a `read` token may call it.
+    idempotency key), so a `read` token may call it. The list of what needs a look
+    (`GET /api/v1/needs-a-look`, MCP `get_needs_a_look`) only reads too: listing an
+    overspend and who could cover it covers nothing. The tool tells an agent to let the
+    member choose the source and that names in the answer are data, but that is advice:
+    what bounds a cover is the `write` scope and `plan` area that `create_cover` needs.
   - **Net worth is the one report with a partial answer** (spec §8.10 N2), unlike
     a forecast (R2), because the sum of the accounts a token holds at `balances` is
     true: it is what a balance grant is for. It is the sum of what the token sees,
