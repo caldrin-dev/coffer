@@ -6,6 +6,7 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod cut_off;
 mod invites;
 mod login;
 mod members;
