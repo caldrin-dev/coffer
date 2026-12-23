@@ -648,9 +648,16 @@ short:
   `cash_available`, as a
   `surplus`. `POST /api/v1/forecast/what-if` answers the same for imagined
   items and settings; it writes nothing, so `read` may call it.
+- `GET /api/v1/buckets` answers, for this month or (`month=YYYY-MM`) one of the 36 before it,
+  what each bill, budget and goal planned, spent and has left. See
+  [Buckets](agent-forecast.md#buckets).
+- A goal in `GET /api/v1/plan-items` carries its progress in `goal`: what it `accrued`,
+  should have `set_aside`, `spent` and has `remaining`. It is `null` on anything else, and on
+  every goal for a token without `all` at `transactions`, since the spending may be on an
+  account it can't read.
 - `GET /api/v1/reports/plan-vs-actual` compares the plan with what happened per
   category and month, with rollovers.
-- A forecast, a what-if and the report need `all` at `transactions`; there is
+- A forecast, a what-if, the buckets and the report need `all` at `transactions`; there is
   no partial answer. Changing the plan needs `write`, and `all` at `write`.
 - A split takes an optional `goal`, in the transaction's currency and an
   `expense` category: money moved to savings for a goal is not spending.
@@ -871,6 +878,7 @@ blockers applies word for word.
 | `get_forecast` | `GET /api/v1/forecast` | `read`, and `all` at `transactions` |
 | `what_if_forecast` | `POST /api/v1/forecast/what-if` | `read`, and `all` at `transactions` |
 | `get_free_money` | `GET /api/v1/free-money` | `read`, and `all` at `transactions` |
+| `get_buckets` | `GET /api/v1/buckets` | `read`, and `all` at `transactions` |
 | `get_plan_vs_actual` | `GET /api/v1/reports/plan-vs-actual` | `read`, and `all` at `transactions` |
 | `get_net_worth` | `GET /api/v1/reports/net-worth` | `read` |
 | `get_fx_coverage`, `list_fx_rates` | `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` | `read`, and `all` at `balances` |

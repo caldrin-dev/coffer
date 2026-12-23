@@ -1033,6 +1033,37 @@ shortfall  = −before, never below 0
 - Report it as "free money" and its parts as "still need", "set aside" and "emergency
   fund", in that order; never report a `provisional` answer without its cautions.
 
+## Buckets
+
+`GET /api/v1/buckets` (MCP `get_buckets`; `read`, and `all` at `transactions` for a token with
+grants) answers "how is each part of the plan doing this month?". `month` (`YYYY-MM`) is this
+month by default, or one of the 36 before it; any other is a 422. This month is worked out as
+of today and a past one as of its last day, with the plan in force that month.
+
+- Each planned outflow with an occurrence in the month is a bucket, with `planned`, `spent`,
+  `left` (what it still needs) and `over` (how far spending went past the plan). None is ever
+  below 0, and one bucket's `over` lowers no other's `left`.
+- **A bill or a one-off** is spent by the payment matched to it, as in
+  [What pays a bill](#what-pays-a-bill), even one posted early in the next month. Paid for
+  less than planned, settled or skipped, it has nothing left.
+- **A budget** is spent by its category's spending, less what bills took. Each purchase counts
+  on one budget. Those sharing a category are used up in date order, the ones that repeat
+  monthly or more often first, and the last carries what is past them all.
+- **A budget that repeats less often than monthly** answers for its `period`, in whole calendar
+  months (`until_exclusive` is the first day after it): `planned` is the whole period's and
+  `spent` what was spent since it began. Say which months it covers. `totals` adds it whole,
+  beside the other buckets' single month.
+- **`pace`**, on this month's other budgets, sets `elapsed_permille`, the share of the month
+  gone by, beside `spent_permille`, the share of the budget spent, both in thousandths. `ahead`
+  means it is being spent faster than the month goes by.
+- `goals` says what each goal has set aside, `spent` and `remaining`, as `goal` does on
+  `GET /plan-items`. Goals are not in `totals`.
+- `emergency_funds` and `free_money` in `totals` are this month's only, and `null` for a past
+  month.
+- Spending counts as far as the balances on `as_of` show it. `status` is `unavailable` when no
+  currency has a balance: the buckets are still listed, but don't report their `spent` or
+  `left`. Never report a `provisional` answer without its cautions, which are the forecast's.
+
 ## Plan versus actual
 
 `GET /api/v1/reports/plan-vs-actual` (`read`, and `all` at `transactions` for a

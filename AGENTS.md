@@ -87,7 +87,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `settlements` (one month of a planned item marked paid or skipped), the
   household forecast `settings`, `emergency_funds` (one currency's target set or removed by an
   admin, audited, and read only with the forecast's access), the `forecast` and its what-if,
-  `free_money` (the same read and input as the forecast, with its access), the
+  `free_money` (the same read and input as the forecast, with its access), `buckets` (a month's,
+  from that input and, for budgets that repeat less often than monthly, the months of their
+  periods, all from the store's one read in `forecast/months.rs`), the
   `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
   what the actor sees at `balances`, and hands it to the domain's report),
   `manual_rates` (exchange rates an admin enters: validated, audited and marked),
