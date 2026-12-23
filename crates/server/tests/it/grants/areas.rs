@@ -394,7 +394,7 @@ async fn a_writing_tool_is_listed_by_what_its_operation_needs() {
         })
         .collect();
     let tools = writing_tools(&world, TokenAreas::Everything).await;
-    assert!(!tools.is_empty());
+    assert_ne!(tools.len(), 0, "no writing tool was listed");
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
         let description = tool["description"].as_str().unwrap();
