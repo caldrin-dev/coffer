@@ -485,7 +485,9 @@ pub(super) async fn batch(
                    discarded values are recorded in the audit log. A transfer link is user \
                    state, and discarding it needs `write` on the other leg's account too. Its \
                    candidacies move \
-                   here, and `possible_duplicate` clears once no candidate is left. Two \
+                   here, and `possible_duplicate` clears once no candidate is left. So do \
+                   the answers that it is not a duplicate of others, until its record is \
+                   un-merged. Two \
                    transactions that each hold a posted record of the same connection are \
                    distinct purchases and are refused. Needs `write` on the account.",
     security(("bearer" = [])),
@@ -590,7 +592,9 @@ pub(super) async fn unmerge(
     tag = tags::TRANSACTIONS,
     description = "Clears the `possible_duplicate` flag and forgets the duplicate \
                    candidates: the transaction is not a duplicate of them, and a candidate \
-                   listing it back forgets it too. Dismissing a \
+                   listing it back forgets it too. The answer is remembered: no sync asks \
+                   about the pair again, unless a provider takes back what it reported of \
+                   one of the two. They can still be merged. Dismissing a \
                    transaction that is not flagged changes and records nothing. Needs \
                    `write` on the account.",
     security(("bearer" = [])),

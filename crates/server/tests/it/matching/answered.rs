@@ -14,7 +14,7 @@ use jiff::ToSpan as _;
 use jiff::civil::date;
 
 /// The sequences tried are spread evenly over the 300 that all held when this was written:
-/// each part takes every 76th, about ten seconds on a busy machine.
+/// each part takes every 76th, 3 to 4 seconds in a debug build at a load of about 9.
 const TRIED: u64 = 300;
 const APART: usize = 76;
 

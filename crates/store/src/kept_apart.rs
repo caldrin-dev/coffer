@@ -198,8 +198,8 @@ impl StoreTx {
             .collect()
     }
 
-    /// The day of the latest record of each connection that still reports `account`: one
-    /// removed, or bound to it no more, isn't there.
+    /// The day of the latest record of each connection that still reports `account`: a
+    /// removed one isn't there.
     ///
     /// # Errors
     ///

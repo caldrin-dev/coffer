@@ -179,7 +179,6 @@ async fn a_late_fare_is_still_asked_about_after_an_answer() {
         let shared = shared().await;
         shared.tell(0, vec![fare_after("extra", 0)]).await;
         assert_eq!(shared.daily_fares(0, 30).await, 1);
-        let before = shared.told_apart_from("extra").await;
         shared.tell(1, vec![fare_after("late", 30)]).await;
         let waits = "the first provider hasn't gone past its day";
         assert_eq!(shared.dismiss_all().await, 0, "{waits}");
@@ -203,9 +202,22 @@ async fn a_late_fare_is_still_asked_about_after_an_answer() {
         if last > 30 {
             let asked = shared.daily_fares(31, last).await;
             assert_eq!(asked, 1, "the late fare, once");
-            let late = shared.answers_about("late").await > 0;
-            let extra = shared.told_apart_from("extra").await != before;
-            assert!(late || extra, "the question is about one of the two");
+            // What is left over has moved on with each day's fares: one of each provider.
+            let all = transactions(&shared.world, shared.account).await;
+            let alone = |provider: usize| {
+                let link = shared.links[provider].connection;
+                let mut left = all.iter().filter(|one| {
+                    let mut records = one.sources.iter();
+                    records.all(|source| source.connection == link)
+                });
+                let one = left.next().unwrap();
+                assert!(left.next().is_none(), "one is left over of each provider");
+                records(one).concat()
+            };
+            let [first, second] = [alone(0), alone(1)];
+            let second = holding(&all, &second).id;
+            let told = shared.told_apart_from(&first).await;
+            assert!(told.contains(&second), "the question was about the two");
             continue;
         }
         // No other fare comes, only another purchase.
@@ -519,9 +531,9 @@ async fn an_unmerged_pair_stays_two_purchases() {
             let all = transactions(world, checking).await;
             assert_eq!(all.len(), 2, "un-merged purchases are two");
             let (one, other) = (holding(&all, "a"), holding(&all, "b-again"));
-            assert_ne!(one.id, other.id, "merged again");
+            assert!(one.id != other.id, "merged again");
             if joins {
-                assert_eq!(other.id, apart, "it is the one split off");
+                assert!(other.id == apart, "it is the one split off");
                 assert_none_flagged(&all);
             }
         }
@@ -546,7 +558,8 @@ async fn a_hold_beside_a_purchase_that_came_back_is_flagged() {
         note(world, noted, "for work").await;
         apply(world, link, Vec::new(), &[listed], Coverage::Delta).await;
         shared.tell(0, vec![fare("again", 5, false)]).await;
-        assert_eq!(only_transaction(world, shared.account).await.id, noted);
+        let back = only_transaction(world, shared.account).await.id;
+        assert!(back == noted, "it came back to the one written on");
 
         shared.tell(0, vec![fare("hold", 6, true)]).await;
         let all = transactions(world, shared.account).await;

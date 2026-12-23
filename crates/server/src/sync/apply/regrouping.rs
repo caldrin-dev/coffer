@@ -127,8 +127,13 @@ impl<'a> Alternatives<'a> {
         let asked = (connection, amount, record.posted_on);
         self.reached.entry(asked).or_insert_with(|| {
             let group = self.groups.entry((connection, amount)).or_insert_with(|| {
-                let of_amount = self.by_amount.get(&amount).into_iter().flatten();
-                Regrouping::new(of_amount.filter_map(|one| one.shared(connection)))
+                let of_amount = || self.by_amount.get(&amount).into_iter().flatten();
+                let answered = of_amount().map(|one| self.answers.about(one.row.transaction));
+                let answered = answered.max().unwrap_or(0);
+                Regrouping::new(
+                    of_amount().filter_map(|one| one.shared(connection)),
+                    answered,
+                )
             });
             group.reached_from(record.posted_on)
         })

@@ -70,6 +70,11 @@ pub(super) struct Answers {
 }
 
 impl Answers {
+    /// How many others `transaction` was told apart from.
+    pub(super) fn about(&self, transaction: TransactionId) -> usize {
+        self.pairs.of(transaction).count()
+    }
+
     /// Whether `one` and `other`, which no connection reports both of, are worth a
     /// question. A pair already answered isn't. When one of them was told apart from any
     /// other, it is known to be a purchase only some providers report, and each day's new

@@ -89,8 +89,9 @@ pub(super) fn card(
                     form method="post" action={ (detail_path(transaction.id)) "/dismiss-duplicate" } {
                         (csrf_field(csrf))
                         p.fine {
-                            "Saying it isn't a duplicate clears the mark and forgets these, here and "
-                            "on their side. Nothing else changes."
+                            "Saying it isn't a duplicate clears the mark, here and on their side, and "
+                            "is remembered: you aren't asked about these again unless a bank takes "
+                            "back a record of one."
                         }
                         button.btn type="submit" { "It isn't a duplicate" }
                     }

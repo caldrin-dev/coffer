@@ -747,14 +747,21 @@ pair yet, so a question about it is a new one.
   a record in its words. Any other record is placed as if nothing had been answered. A record in the
   words of a withdrawn transaction someone wrote on joins that one, and is then asked about.
 - A dismissed pair can still be merged by hand, which forgets it. The merged-away
-  transaction's other pairs become the target's: what it isn't, the target isn't. Where the target has a
-  question or an answer of its own about a transaction, that one stands. An un-merge gives
-  the new transaction one pair, with the one it left. Deleting a transaction forgets its pairs.
+  transaction's other pairs become the target's: what it isn't, the target isn't. While the target has
+  an open question of its own about a transaction, that one stands. Deleting a transaction forgets its pairs.
+- An un-merge keeps the two apart, and takes each answer, standing or lapsed, back to the record it was
+  about: each pair remembers which transactions it was given about, and each record the one it was merged
+  from (`merged_from`) and since when it is there (`joined_at`). So a merge undone at once leaves the
+  answers of before. An answer stays if a record it was about stays, goes with the record moved out if only
+  that one was, and otherwise lapses, as when its record has since come back under a new id: nobody gave it
+  about what is left, and an extra question beats a hidden second transaction. A question isn't given back.
 
 A transaction that is or was pending is remembered as having begun as a hold
 (`transactions.began_as_hold`). One it posted from has no other form left, so M6 doesn't flag a
 pending record beside it; a posted one that came back under a new id is flagged. Transactions posted before
-migration 0039 count as never having been a hold, which can only ask a question too many.
+migration 0039 count as never having been a hold, which can only ask a question too many. A merge keeps
+it if either was one; an un-merge that undoes a merge forgets it of the one kept.
+Answers given before migration 0039 aren't remembered: each such pair may be asked about once more.
 
 When a member lets the cursor pass failing records, the records of a delta are applied one
 by one, so M3 to M5 don't see the rest of the fetch. A record and the one it names are

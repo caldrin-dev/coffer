@@ -39,11 +39,16 @@ struct OfDay {
 #[derive(Debug, Default)]
 pub struct Regrouping {
     by_day: BTreeMap<i64, OfDay>,
+    /// How many transactions are kept of a day, and found for a record.
+    most: usize,
 }
 
 impl Regrouping {
+    /// `answered` is the most others that one of these transactions was told apart from:
+    /// as many more are found, so that they never crowd out one to ask about.
     #[must_use]
-    pub fn new(shared: impl IntoIterator<Item = Shared>) -> Self {
+    pub fn new(shared: impl IntoIterator<Item = Shared>, answered: usize) -> Self {
+        let most = MOST_CANDIDATES.saturating_add(answered);
         let mut by_day: BTreeMap<i64, OfDay> = BTreeMap::new();
         for one in shared {
             let days: BTreeSet<i64> = one.days.iter().map(|day| day_number(*day)).collect();
@@ -51,7 +56,7 @@ impl Regrouping {
                 let of_day = by_day.entry(day).or_default();
                 if one.own.is_empty() {
                     of_day.ends.insert(one.transaction);
-                    if of_day.ends.len() > MOST_CANDIDATES {
+                    if of_day.ends.len() > most {
                         of_day.ends.pop_last();
                     }
                 }
@@ -59,14 +64,15 @@ impl Regrouping {
                 of_day.onward.extend(own);
             }
         }
-        Self { by_day }
+        Self { by_day, most }
     }
 
     /// The transactions the connection doesn't report that would have a record of
     /// it if its record of `day` went elsewhere: to one of them, or to one it does
     /// report, whose own record then goes on in the same way, each within
     /// [`DATE_TOLERANCE_DAYS`] and none further than [`REGROUPED_DAYS`] from `day`.
-    /// The nearest to `day` first, then by id, at most [`MOST_CANDIDATES`].
+    /// The nearest to `day` first, then by id, at most [`MOST_CANDIDATES`] and as many as
+    /// were answered.
     #[must_use]
     pub fn reached_from(&self, day: Date) -> Vec<TransactionId> {
         let start = day_number(day);
@@ -95,7 +101,7 @@ impl Regrouping {
         let mut found: Vec<(i64, TransactionId)> =
             found.into_iter().map(|(one, apart)| (apart, one)).collect();
         found.sort_unstable();
-        found.truncate(MOST_CANDIDATES);
+        found.truncate(self.most);
         found.into_iter().map(|(_, one)| one).collect()
     }
 }
@@ -126,7 +132,7 @@ mod tests {
             shared(5, &[6]),
             shared(9, &[9]),
         ];
-        let group = Regrouping::new(alike);
+        let group = Regrouping::new(alike, 0);
         assert_eq!(
             group.reached_from(date(2026, 10, 13)),
             [first.transaction],
@@ -140,13 +146,13 @@ mod tests {
         let first = shared(8, &[]);
         let mut between = shared(9, &[9]);
         between.days.push(date(2026, 10, 13));
-        let group = Regrouping::new([first.clone(), between]);
+        let group = Regrouping::new([first.clone(), between], 0);
         assert_eq!(group.reached_from(date(2026, 10, 14)), [first.transaction]);
     }
 
     #[test]
     fn a_gap_of_more_than_four_days_ends_it() {
-        let group = Regrouping::new([shared(1, &[]), shared(6, &[6]), shared(7, &[7])]);
+        let group = Regrouping::new([shared(1, &[]), shared(6, &[6]), shared(7, &[7])], 0);
         assert_eq!(group.reached_from(date(2026, 10, 8)), []);
     }
 
@@ -166,7 +172,7 @@ mod tests {
                 days: vec![on(end)],
                 own: Vec::new(),
             };
-            let found = Regrouping::new(between.chain([last.clone()])).reached_from(start);
+            let found = Regrouping::new(between.chain([last.clone()]), 0).reached_from(start);
             found == [last.transaction]
         };
         assert!(reaches(REGROUPED_DAYS));
@@ -177,7 +183,7 @@ mod tests {
     fn the_nearest_are_kept() {
         let near = shared(10, &[]);
         let many = (0..100).map(|_| shared(9, &[]));
-        let group = Regrouping::new(many.chain([near.clone()]));
+        let group = Regrouping::new(many.chain([near.clone()]), 0);
         let found = group.reached_from(date(2026, 10, 11));
         assert_eq!(found.len(), MOST_CANDIDATES);
         assert_eq!(found[0], near.transaction);
