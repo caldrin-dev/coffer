@@ -207,29 +207,31 @@ fn of_case(id: &str, index: usize) -> NormalizedTransaction {
     record(id, 5, amount, &format!("SHOP OF {id}"), false)
 }
 
-/// The table of the design, a row per transaction, all in one account and one unbind.
-#[tokio::test]
-async fn each_transaction_goes_or_stays_as_what_was_done_with_it_says() {
-    let cases = [
-        ("untouched", Fate::Deleted),
-        ("filed by a rule", Fate::Deleted),
-        ("asked about", Fate::Deleted),
-        ("noted", Fate::Kept),
-        ("reviewed", Fate::Kept),
-        ("split", Fate::Kept),
-        ("category cleared", Fate::Kept),
-        ("assigned", Fate::Kept),
-        ("payee edited", Fate::Kept),
-        ("linked", Fate::Kept),
-        ("told apart", Fate::Kept),
-        ("posted form", Fate::Kept),
-        ("shared", Fate::LeftToAnother),
-        ("shared and noted", Fate::LeftToAnother),
-        ("shared, not its own words", Fate::LeftToAnother),
-    ];
-    let fed = fed(2).await;
-    let world = &fed.world;
-    let index = |case: &str| cases.iter().position(|(name, _)| *name == case).unwrap();
+/// The table of the design: a transaction per row, named after what was done with it.
+const CASES: [(&str, Fate); 15] = [
+    ("untouched", Fate::Deleted),
+    ("filed by a rule", Fate::Deleted),
+    ("asked about", Fate::Deleted),
+    ("noted", Fate::Kept),
+    ("reviewed", Fate::Kept),
+    ("split", Fate::Kept),
+    ("category cleared", Fate::Kept),
+    ("assigned", Fate::Kept),
+    ("payee edited", Fate::Kept),
+    ("linked", Fate::Kept),
+    ("told apart", Fate::Kept),
+    ("posted form", Fate::Kept),
+    ("shared", Fate::LeftToAnother),
+    ("shared and noted", Fate::LeftToAnother),
+    ("shared, not its own words", Fate::LeftToAnother),
+];
+
+fn index(case: &str) -> usize {
+    CASES.iter().position(|(name, _)| *name == case).unwrap()
+}
+
+/// Both providers report what the cases need.
+async fn report_cases(fed: &Fed) {
     let hold = NormalizedTransaction {
         pending: true,
         ..of_case("hold", index("posted form"))
@@ -241,7 +243,7 @@ async fn each_transaction_goes_or_stays_as_what_was_done_with_it_says() {
         ..of_case(shown_by_other, index(shown_by_other))
     };
     fed.tell(1, vec![first]).await;
-    let listed = cases.iter().enumerate().map(|(index, (name, _))| {
+    let listed = CASES.iter().enumerate().map(|(index, (name, _))| {
         let own = of_case(name, index);
         if *name == "posted form" {
             replacing(own, "hold")
@@ -262,7 +264,11 @@ async fn each_transaction_goes_or_stays_as_what_was_done_with_it_says() {
         of_case("b told", 101),
     ];
     fed.tell(1, others).await;
+}
 
+/// Does with each case's transaction what its name says.
+async fn touch_cases(fed: &Fed) {
+    let world = &fed.world;
     let amount = |case: &str| of_case(case, index(case)).amount_minor;
     let ruled = fed.id_of("filed by a rule").await;
     fed.file_by_rule(ruled, amount("filed by a rule")).await;
@@ -296,6 +302,16 @@ async fn each_transaction_goes_or_stays_as_what_was_done_with_it_says() {
         .await;
     fed.keep_apart(fed.id_of("told apart").await, fed.id_of("b told").await)
         .await;
+}
+
+/// All in one account and one unbind.
+#[tokio::test]
+async fn each_transaction_goes_or_stays_as_what_was_done_with_it_says() {
+    let cases = CASES;
+    let fed = fed(2).await;
+    let world = &fed.world;
+    report_cases(&fed).await;
+    touch_cases(&fed).await;
 
     let before = fed.all().await;
     let done = fed.unbind().await;

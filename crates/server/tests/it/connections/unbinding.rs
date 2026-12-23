@@ -214,7 +214,8 @@ async fn an_unbind_that_fails_changes_nothing() {
 
     assert!(matches!(failed, Err(SyncError::Store(_))));
     assert_eq!(world.audit().await.len(), audited);
-    assert!(world.transactions(target).await == transactions);
+    let after = world.transactions(target).await;
+    assert!(after == transactions, "a transaction changed");
     assert_eq!(world.history(target).await, history);
     assert_eq!(world.kept(world.connection).await, []);
     assert_eq!(world.provider_account(FEED).await.account, Some(target));
