@@ -72,8 +72,9 @@ transactions entered or deleted by hand, deleted planned items, exchange rates,
 emergency funds and household settings. It is chosen alone. **A change that no
 area above names needs `everything`**, even from a token holding all five areas.
 
-Over MCP, `review` shows `review_transactions`, and `categories` shows `create_category`,
-`update_category`, `create_category_group` and `update_category_group`
+Over MCP, `review` shows `review_transactions`, `categories` shows `create_category`,
+`update_category`, `create_category_group` and `update_category_group`, and `plan` shows
+`create_plan_item`, `update_plan_item`, `settle_plan_item` and `unsettle_plan_item`
 (see [Connecting over MCP](#connecting-over-mcp)).
 
 An area never widens what a token may do: its scope, its member's role and its
@@ -882,11 +883,18 @@ blockers applies word for word.
 | `set_emergency_fund` | `PUT /api/v1/household/emergency-funds/{currency}` | `admin`, and the `everything` area |
 | `create_category`, `update_category` | `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
 | `create_category_group`, `update_category_group` | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
+| `create_plan_item`, `update_plan_item` | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
+| `settle_plan_item`, `unsettle_plan_item` | `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
+
+A change to a planned item's amount, category, direction, spending or tier takes effect from
+`effective_from`, this month or next. Settling marks one month of an item paid or skipped and
+moves no money; `unsettle_plan_item` takes the mark back and answers `{}`.
 
 Categories and groups are shared by every account and member. Archiving one keeps the splits
 it already has, and `archived: false` restores it. A tool can't delete one.
 
-MCP has no request headers, so `create_category` and `create_category_group` take the
+MCP has no request headers, so `create_category`, `create_category_group` and
+`create_plan_item` take the
 [`Idempotency-Key`](#retrying-creates) as an optional `idempotency_key` argument, with the
 same rules and answers. Keys are shared with the API: the same key and request replays
 whichever way it was first sent.
@@ -894,10 +902,11 @@ whichever way it was first sent.
 A writing tool is listed only when the token's scope and areas allow it, and is refused if
 called anyway.
 `list_transactions` takes the `rule` filter, and a transaction says which rule filled it in
-`categorized_by` and `assigned_by`, as on the API. No tool manages tokens, members or secrets,
-or merges, deletes or moves anything, and none creates, changes, runs or deletes a rule: a rule
-fills every empty transaction it matches, so an injected instruction could reach far through
-one. Everything else, such as changing the plan, settling a month or asking for a sync, is the API's for now.
+`categorized_by` and `assigned_by`, as on the API. No tool moves money, manages tokens,
+members, connections or secrets, merges, or deletes anything the household keeps, and none
+creates, changes, runs or deletes a rule: a rule fills every empty transaction it matches, so
+an injected instruction could reach far through one. Everything else, such as recording a
+balance or asking for a sync, is the API's for now.
 
 **A refusal is a result, not a failure of the protocol.** It comes back with `isError` set
 and the API's problem as JSON text, with its `code` and `detail`, so a model can read it and

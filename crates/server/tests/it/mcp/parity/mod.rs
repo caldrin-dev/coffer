@@ -265,7 +265,54 @@ fn cases(household: &Household) -> Vec<Case> {
     ];
     cases.extend(forecast_cases());
     cases.extend(category_cases(household));
+    cases.extend(plan_cases(household));
     cases
+}
+
+/// The plan tools, settling a month before taking the settlement back.
+fn plan_cases(household: &Household) -> Vec<Case> {
+    let Household { category, item, .. } = household;
+    let new = json!({"name": "Water", "category": category,
+                     "amount": {"minor_units": 3_000, "currency": "USD"},
+                     "direction": "outflow",
+                     "schedule": {"type": "one_off", "on": "2026-11-05"}});
+    let change = json!({"name": "The rent"});
+    let mut changed = change.clone();
+    changed["item_id"] = json!(item);
+    let month = json!({"item_id": item, "month": "2026-10"});
+    let mut paid = month.clone();
+    paid["kind"] = json!("paid");
+    let settlement = format!("/api/v1/plan-items/{item}/settlements/2026-10");
+    vec![
+        Case {
+            tool: "create_plan_item",
+            arguments: new.clone(),
+            method: Method::POST,
+            uri: "/api/v1/plan-items".to_owned(),
+            body: Some(new),
+        },
+        Case {
+            tool: "update_plan_item",
+            arguments: changed,
+            method: Method::PATCH,
+            uri: format!("/api/v1/plan-items/{item}"),
+            body: Some(change),
+        },
+        Case {
+            tool: "settle_plan_item",
+            arguments: paid,
+            method: Method::PUT,
+            uri: settlement.clone(),
+            body: Some(json!({"kind": "paid"})),
+        },
+        Case {
+            tool: "unsettle_plan_item",
+            arguments: month,
+            method: Method::DELETE,
+            uri: settlement,
+            body: None,
+        },
+    ]
 }
 
 /// The category tools. A position is given, so two creates differ only in what
@@ -390,6 +437,12 @@ async fn every_tool_answers_as_its_operation_does() {
                 case.body.as_ref(),
             )
             .await;
+            // A tool always answers an object, empty where the API answers nothing.
+            let body = if status == StatusCode::NO_CONTENT {
+                json!({})
+            } else {
+                body
+            };
             let answer = tool(&household.server, token, case.tool, case.arguments.clone()).await;
             if token.expose_secret() == household.admin.expose_secret() {
                 assert!(matches!(answer, Answer::Value(_)), "{}", case.tool);

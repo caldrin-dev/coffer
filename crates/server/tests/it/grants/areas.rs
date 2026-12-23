@@ -443,6 +443,12 @@ async fn a_tool_called_without_its_area_is_refused_like_its_operation() {
             refusal(Some(WriteArea::Categories)),
         ),
         (
+            all_but(Some(WriteArea::Plan)),
+            "settle_plan_item",
+            json!({"item_id": PlannedItemId::new(), "month": "2026-10", "kind": "paid"}),
+            refusal(Some(WriteArea::Plan)),
+        ),
+        (
             all_but(Some(WriteArea::Review)),
             "review_transactions",
             json!({"operations": [{"id": transaction, "review": "reviewed"}]}),

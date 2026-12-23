@@ -4,13 +4,17 @@
 //! of its own and answers what the API answers.
 //!
 //! The rows are in [`read`], which changes nothing, and by what they change in
-//! [`write`](self::write) and [`categories`]. [`create`] holds what create tools share.
+//! [`write`](self::write), [`categories`] and [`plan`]. [`create`] holds what create tools
+//! share.
 //!
-//! Nothing here manages tokens, members or secrets, moves money or deletes anything. A
-//! tool that changes data is marked `Needs::Area` or `Needs::Household`, and the handler decides.
+//! Nothing here manages tokens, members, connections or secrets, moves money or deletes
+//! anything the household keeps (`unsettle_plan_item` takes back a mark). A tool that
+//! changes data is marked `Needs::Area` or `Needs::Household`, never `Needs::Read`, and the
+//! handler decides.
 
 mod categories;
 mod create;
+mod plan;
 mod read;
 mod write;
 
@@ -100,7 +104,7 @@ fn reply<T: Serialize>(answer: Result<Json<T>, Problem>) -> Result<Value, Proble
 
 /// Every row, in the order the tools are listed.
 fn rows() -> impl Iterator<Item = &'static Row> {
-    [read::ROWS, write::ROWS, categories::ROWS]
+    [read::ROWS, write::ROWS, categories::ROWS, plan::ROWS]
         .into_iter()
         .flatten()
 }

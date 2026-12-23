@@ -125,10 +125,14 @@ async fn a_read_token_is_shown_no_tool_that_writes_and_each_tool_says_which_it_i
     let all = [
         "create_category",
         "create_category_group",
+        "create_plan_item",
         "review_transactions",
         "set_emergency_fund",
+        "settle_plan_item",
+        "unsettle_plan_item",
         "update_category",
         "update_category_group",
+        "update_plan_item",
     ]
     .map(str::to_owned);
     assert_eq!(writing, BTreeSet::from(all));

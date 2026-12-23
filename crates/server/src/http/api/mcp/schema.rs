@@ -127,8 +127,16 @@ impl Operation {
         Ok(input)
     }
 
-    /// The schema of what the tool answers, the operation's `200` or `201`.
+    /// The schema of what the tool answers, the operation's `200` or `201`; an empty
+    /// object for a `204`.
     pub(super) fn output(&self) -> Result<JsonObject, MissingFromDocument> {
+        if !self.body["responses"]["204"].is_null() {
+            return standalone(json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false,
+            }));
+        }
         let status = if self.creates() { "201" } else { "200" };
         let schema = &self.body["responses"][status]["content"]["application/json"]["schema"];
         if schema.is_null() {

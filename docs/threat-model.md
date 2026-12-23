@@ -288,12 +288,14 @@
   the API's, and a test compares tool and API answers directly, across every tool and with
   grants. The tool list hides a writing tool from a token whose scope or areas can't write, as
   a convenience: the handler is what refuses.
-  - *Tools are few, and narrow.* No tool manages tokens, members or secrets, or merges, deletes
-    or moves anything. `review_transactions` takes only `review`, `assignee` and `splits`, not
+  - *Tools are few, and narrow.* No tool moves money, manages tokens, members, connections or
+    secrets, merges, or deletes anything the household keeps. `review_transactions` takes only `review`, `assignee` and `splits`, not
     a payee or notes, which an injected instruction could use to plant text for the next reader.
     `set_emergency_fund` needs `admin` and `everything`. The four category tools create, rename,
     move and archive categories and groups, which every account shares, and need the
-    `categories` area; archiving keeps existing splits and can be undone. A create's
+    `categories` area; archiving keeps existing splits and can be undone. The four plan tools
+    create and change planned items and mark a month paid or skipped, or take that mark back, and
+    need the `plan` area; none deletes a planned item. A create's
     `idempotency_key` argument is the header's key, kept by the same handler.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on

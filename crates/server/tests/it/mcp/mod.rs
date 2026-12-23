@@ -10,7 +10,9 @@
 mod categories;
 mod emergency_fund;
 mod parity;
+mod plan;
 mod transport;
+mod writer;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
