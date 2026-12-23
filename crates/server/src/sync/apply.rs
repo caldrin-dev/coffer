@@ -24,17 +24,17 @@ use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId, SourceRecordId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::rules::Rule;
-use coffer_domain::time::IanaZone;
-use coffer_domain::transactions::{Description, Memo, Payee, TransactionFlag};
+use coffer_domain::transactions::TransactionFlag;
 use coffer_store::{
     AccountRecord, Attribution, ConnectionStatus, ImportedFields, KeptApart, NewSource,
-    ProviderAccountRecord, SourceRecord, SourceUpdate, StoreTx, TransactionRecord,
+    ProviderAccountRecord, SourceRecord, StoreTx, TransactionRecord,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
 
 pub(crate) use self::kept_apart::look_again;
 pub(super) use self::kept_apart::{look_again_without, stop_waiting_for};
+use self::record::{Record, last_reported};
 use self::regrouping::Changed;
 pub use self::rejoining::apply_held;
 use super::SyncError;
@@ -43,6 +43,7 @@ use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candida
 
 mod kept_apart;
 mod matching;
+mod record;
 mod regrouping;
 mod rejoining;
 
@@ -182,117 +183,6 @@ impl ApplyReport {
         self.moved += other.moved;
         self.other_currency += other.other_currency;
     }
-}
-
-/// An incoming record with its texts sanitized.
-struct Record {
-    provider_id: String,
-    fields: ImportedFields,
-    /// See [`NormalizedTransaction::date_reported`].
-    date_reported: bool,
-    amount_raw: String,
-    replaces: Option<String>,
-    dating: Option<RecordDating>,
-    /// See [`SourceRecord::dated_in`].
-    dated_in: Option<IanaZone>,
-    /// See [`SourceRecord::transacted_in`].
-    transacted_in: Option<IanaZone>,
-    /// See [`SourceRecord::currency`].
-    currency: Option<Currency>,
-}
-
-impl Record {
-    /// The record, its amount in `currency`, its texts sanitized; `None` when its provider
-    /// id or raw amount is malformed.
-    fn new(normalized: NormalizedTransaction, currency: Option<Currency>) -> Option<Self> {
-        if !valid_provider_id(&normalized.provider_id) || !valid_amount_raw(&normalized.amount_raw)
-        {
-            return None;
-        }
-        Some(Self {
-            currency,
-            fields: ImportedFields {
-                posted_on: normalized.posted_on,
-                transacted_on: normalized.transacted_on,
-                pending: normalized.pending,
-                amount_minor: normalized.amount_minor,
-                description: Description::from_provider(&normalized.description),
-                payee: normalized.payee.as_deref().and_then(Payee::from_provider),
-                memo: normalized.memo.as_deref().and_then(Memo::from_provider),
-            },
-            provider_id: normalized.provider_id,
-            dated_in: normalized
-                .dating
-                .as_ref()
-                .and_then(|dating| dating.chosen.clone()),
-            transacted_in: normalized
-                .dating
-                .as_ref()
-                .and_then(|dating| dating.chosen.clone()),
-            dating: normalized.dating,
-            date_reported: normalized.date_reported,
-            amount_raw: normalized.amount_raw,
-            replaces: normalized.replaces_provider_id,
-        })
-    }
-
-    fn from_held(source: SourceRecord) -> Self {
-        Self {
-            provider_id: source.provider_txn_id,
-            fields: source.fields,
-            date_reported: true,
-            amount_raw: source.amount_raw,
-            replaces: None,
-            dating: None,
-            dated_in: source.dated_in,
-            transacted_in: source.transacted_in,
-            currency: source.currency,
-        }
-    }
-
-    /// A pending record re-reported without a date keeps the day its known
-    /// pending form was stored with, so it does not move every sync. Each day
-    /// whose instant still falls on it keeps it, so a change of the household's
-    /// zone doesn't move it.
-    fn keep_known_date(&mut self, known: &SourceRecord) {
-        if !self.date_reported && self.fields.pending && known.fields.pending {
-            self.fields.posted_on = known.fields.posted_on;
-        }
-        let Some(dating) = &self.dating else {
-            return;
-        };
-        if dating.keeps_dated_day(known) {
-            self.fields.posted_on = known.fields.posted_on;
-            self.dated_in.clone_from(&known.dated_in);
-        }
-        if dating.keeps_transacted_day(known) {
-            self.fields.transacted_on = known.fields.transacted_on;
-            self.transacted_in.clone_from(&known.transacted_in);
-        }
-    }
-
-    fn update(&self, now: Timestamp) -> SourceUpdate {
-        SourceUpdate {
-            fields: self.fields.clone(),
-            amount_raw: self.amount_raw.clone(),
-            seen_at: now,
-            dated_in: self.dated_in.clone(),
-            transacted_in: self.transacted_in.clone(),
-            currency: self.currency,
-        }
-    }
-}
-
-/// `records` with each provider id once, as it was last reported, in an order
-/// of their own: by day, then by id.
-fn last_reported(records: Vec<Record>) -> Vec<Record> {
-    let by_id: BTreeMap<String, Record> = records
-        .into_iter()
-        .map(|record| (record.provider_id.clone(), record))
-        .collect();
-    let mut records: Vec<Record> = by_id.into_values().collect();
-    records.sort_by_key(|record| record.fields.posted_on);
-    records
 }
 
 /// The state of one apply.

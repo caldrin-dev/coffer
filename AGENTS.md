@@ -130,7 +130,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `egress`; `provider.rs`, the `Provider` implementation; `kinds.rs`, what
   Plaid says an account is); connections, sync requests and their rate limits,
   and provider account binding; the engine that performs sync runs; the
-  provider-agnostic apply step (`apply.rs`; `apply/matching.rs` carries out where
+  provider-agnostic apply step (`apply.rs`; `apply/record.rs` checks and sanitizes an incoming
+  record; `apply/matching.rs` carries out where
   `coffer_domain::matching::place` puts a whole fetch's new records, the one place the
   rules of spec §8.4 live);
   the scheduler, whose worker performs queued runs and whose ticker queues
