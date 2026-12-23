@@ -71,6 +71,7 @@ fn look(input: &ForecastInput) -> Vec<LookEntry> {
 fn option(from: &ItemInput, available: Money, takes: Money) -> CoverOption {
     CoverOption {
         from: CoverSource::Bucket(id(from)),
+        name: Some(from.name.clone()),
         available,
         takes,
         needs_confirmation: false,
@@ -127,17 +128,19 @@ impl Evening {
             goal_catches_up_by: Some(date(2026, 11, 20)),
             ..option(&self.trip, d(500), d(460))
         };
+        // It held 1,000 before the restaurants, and holds 540.
+        let fund = CoverOption {
+            from: CoverSource::EmergencyFund,
+            name: None,
+            available: d(460),
+            goal_catches_up_by: None,
+            ..trip
+        };
         vec![
             option(&self.clothes, d(80), d(80)),
             option(&self.hobbies, d(100), d(100)),
             trip,
-            // It held 1,000 before the restaurants, and holds 540.
-            CoverOption {
-                from: CoverSource::EmergencyFund,
-                available: d(460),
-                goal_catches_up_by: None,
-                ..trip
-            },
+            fund,
         ]
     }
 }
@@ -147,6 +150,7 @@ fn free_money_covers_part_and_the_rest_needs_a_source() {
     let evening = Evening::new();
     let entry = LookEntry::NeedsASource {
         item: id(&evening.restaurants),
+        name: "Restaurants".to_owned(),
         over: d(640),
         free_money_covers: Some(d(180)),
         rest: d(460),
@@ -211,6 +215,7 @@ fn an_overspend_with_no_free_money_number_is_still_listed() {
     sources[2].takes = d(500);
     let entry = LookEntry::NeedsASource {
         item: id(&evening.restaurants),
+        name: "Restaurants".to_owned(),
         over: d(640),
         free_money_covers: None,
         rest: d(640),
@@ -325,7 +330,7 @@ fn the_threshold_is_inclusive() {
         let set = CurrencyThresholds { auto_cover_minor };
         Thresholds::from([(d(0).currency, set)])
     };
-    for (name, thresholds, over, is_auto) in [
+    for (case, thresholds, over, is_auto) in [
         ("at the default", Thresholds::new(), 10_000, true),
         ("past the default", Thresholds::new(), 10_001, false),
         ("back to the default", set(None), 10_000, true),
@@ -337,13 +342,14 @@ fn the_threshold_is_inclusive() {
         let rows = [spend(&restaurants, usd(30_000 + over))];
         let input = at(TODAY, d(5_000), std::slice::from_ref(&restaurants), &rows);
         let (item, over) = (id(&restaurants), usd(over));
+        let name = restaurants.name.clone();
         let entry = if is_auto {
-            LookEntry::AutoCovered { item, over }
+            LookEntry::AutoCovered { item, name, over }
         } else {
-            LookEntry::CoveredFromFreeMoney { item, over }
+            LookEntry::CoveredFromFreeMoney { item, name, over }
         };
         let answer = look_with(&input, &thresholds, 0);
-        assert_eq!(answer.entries, [entry], "{name}");
+        assert_eq!(answer.entries, [entry], "{case}");
     }
 }
 
@@ -362,6 +368,7 @@ fn free_money_goes_to_the_smallest_first() {
     let wanted = [
         LookEntry::NeedsASource {
             item: id(&big),
+            name: "Big".to_owned(),
             over: d(200),
             free_money_covers: Some(d(10)),
             rest: d(190),
@@ -369,10 +376,12 @@ fn free_money_goes_to_the_smallest_first() {
         },
         LookEntry::AutoCovered {
             item: id(&middle),
+            name: "Middle".to_owned(),
             over: d(50),
         },
         LookEntry::AutoCovered {
             item: id(&small),
+            name: "Small".to_owned(),
             over: d(30),
         },
     ];
@@ -394,6 +403,7 @@ fn a_currency_is_never_netted_with_another() {
     input.accounts.push(cash("Euros", eur(-5_000)));
     let entry = LookEntry::NeedsASource {
         item: id(&cafes),
+        name: "Cafes".to_owned(),
         over: eur(5_000),
         free_money_covers: Some(eur(0)),
         rest: eur(5_000),
@@ -425,12 +435,17 @@ fn bills_over_and_under_are_listed() {
     let item = id(&cleaner);
     let differs = |day, paid: i64| LookEntry::BillDiffers {
         item,
+        name: "Cleaner".to_owned(),
         on: date(2026, 11, day),
         planned: d(100),
         paid: d(paid),
         difference: d(paid - 100),
     };
-    let over = LookEntry::AutoCovered { item, over: d(8) };
+    let over = LookEntry::AutoCovered {
+        item,
+        name: "Cleaner".to_owned(),
+        over: d(8),
+    };
     assert_eq!(entries, [differs(2, 108), differs(9, 95), over]);
 }
 
@@ -452,6 +467,7 @@ fn no_heads_up_before_a_quarter_of_the_month() {
 fn runs_out(item: &ItemInput, spent: i64, planned: i64, day: i8) -> LookEntry {
     LookEntry::AheadOfPace {
         item: id(item),
+        name: item.name.clone(),
         spent: d(spent),
         planned: d(planned),
         runs_out_on: date(2026, 11, day),
@@ -517,6 +533,7 @@ fn a_covered_overspend_is_gone() {
     evening.input.covers = vec![cover(&evening, 46_000)];
     let entry = LookEntry::CoveredFromFreeMoney {
         item: id(&evening.restaurants),
+        name: "Restaurants".to_owned(),
         over: d(180),
     };
     assert_eq!(look(&evening.input), [entry], "the rest is covered");
@@ -570,6 +587,7 @@ fn the_order_is_fixed() {
     let wanted = [
         LookEntry::NeedsASource {
             item: id(&big),
+            name: "Big".to_owned(),
             over: d(1_000),
             free_money_covers: Some(d(140)),
             rest: d(860),
@@ -580,16 +598,19 @@ fn the_order_is_fixed() {
         },
         LookEntry::CoveredFromFreeMoney {
             item: id(&middle),
+            name: "Middle".to_owned(),
             over: d(150),
         },
         LookEntry::CoverNotNeeded {
             cover: cover.id,
             to: id(&insurance),
+            name: "Insurance".to_owned(),
             unused: d(60),
         },
         runs_out(&food, 150, 300, 20),
         LookEntry::BillDiffers {
             item: id(&insurance),
+            name: "Insurance".to_owned(),
             on: date(2026, 11, 5),
             planned: d(1_000),
             paid: d(1_040),
@@ -598,6 +619,7 @@ fn the_order_is_fixed() {
         LookEntry::TransactionsToCheck { count: 2 },
         LookEntry::AutoCovered {
             item: id(&small),
+            name: "Small".to_owned(),
             over: d(10),
         },
     ];

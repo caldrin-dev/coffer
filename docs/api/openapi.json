@@ -4935,7 +4935,7 @@
           "forecast"
         ],
         "summary": "What needs a look this month.",
-        "description": "What needs the household's attention this month, as of today. Nothing is stored or changed by reading it: an entry is gone from the next answer once what it speaks of is over. `entries` holds, in this order:\n\n- `needs_a_source`: a bucket is over its plan by `over`, less what covers took, and free money absorbs only `free_money_covers` of it, the smallest overspends first. `rest` is to be found elsewhere, and `sources` says where: each can be sent to `createCover` as it is, with `takes` as the amount and, when `needs_confirmation`, `confirmed: true` once a person said yes. **Two entries can offer the same money, so read the list again after each cover.** `free_money_covers` is `null` when free money has no number in this currency.\n- `covered_from_free_money`: an overspend free money absorbed whole, above the currency's `auto_cover` threshold (`listThresholds`).\n- `cover_not_needed`: `unused` of a cover pays for nothing any more. Take it back (`deleteCover`) before the month ends.\n- `ahead_of_pace`: a budget with money left that runs out on `runs_out_on` if it goes on being spent as it was. Never before a quarter of the month has gone by.\n- `bill_differs`: a bill or a one-off paid at another amount than planned, more or less. One that cost more is an overspend too, listed apart.\n- `transactions_to_check`: how many transactions wait for a review, as `countReviewQueue` counts them.\n- `auto_covered`: an overspend at or below the threshold, which free money absorbed. It needs no action.\n\nBuckets, bills and goals are named by their planned item; `getBuckets` and `listPlanItems` say which it is. `status` is free money's: `provisional` or `unavailable` when something is missing or in doubt, and `getFreeMoney` lists the blockers and cautions that say what.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "What needs the household's attention this month, as of today. Nothing is stored or changed by reading it: an entry is gone from the next answer once what it speaks of is over. `entries` holds, in this order:\n\n- `needs_a_source`: a bucket is over its plan by `over`, less what covers took, and free money absorbs only `free_money_covers` of it, the smallest overspends first. `rest` is to be found elsewhere, and `sources` says where: each can be sent to `createCover` as it is, with `takes` as the amount and, when `needs_confirmation`, `confirmed: true` once a person said yes. **Two entries can offer the same money, so read the list again after each cover.** `free_money_covers` is `null` when free money has no number in this currency.\n- `covered_from_free_money`: an overspend free money absorbed whole, above the currency's `auto_cover` threshold (`listThresholds`).\n- `cover_not_needed`: `unused` of a cover pays for nothing any more. Take it back (`deleteCover`) before the month ends.\n- `ahead_of_pace`: a budget with money left that runs out on `runs_out_on` if it goes on being spent as it was. Never before a quarter of the month has gone by.\n- `bill_differs`: a bill or a one-off paid at another amount than planned, more or less. One that cost more is an overspend too, listed apart.\n- `transactions_to_check`: how many transactions wait for a review, as `countReviewQueue` counts them.\n- `auto_covered`: an overspend at or below the threshold, which free money absorbed. It needs no action.\n\nAn entry's or a source's `name` is its planned item's, as `getBuckets` gives it (of a `cover_not_needed`, that of `to`; the emergency fund has none). `status` is free money's: `provisional` or `unavailable` when something is missing or in doubt, and `getFreeMoney` lists the blockers and cautions that say what.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getNeedsALook",
         "responses": {
           "200": {
@@ -11963,6 +11963,7 @@
         "description": "Where the rest of an overspend could come from. A cover of `takes` from it is one\n[`Buckets::check_cover`] accepts, once confirmed if it must be.\n\nThree sources it accepts aren't offered, since their money isn't there to take:\n\n- a budget for which free money holds nothing this month, as for one that repeats less often than\n  monthly outside the month of its occurrence;\n- a bucket with a `cover_not_needed` entry, which would give that part first, and it is free\n  already: undo that cover and read the list again;\n- an emergency fund that paid for none of the overspends, or that nobody can say did.",
         "required": [
           "from",
+          "name",
           "available",
           "takes",
           "needs_confirmation",
@@ -11983,6 +11984,13 @@
             ],
             "format": "date",
             "description": "For a goal, its due date, by which it has evenly caught up whatever is taken. Null for\nanything else."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bucket's or the goal's name. Null for the emergency fund."
           },
           "needs_confirmation": {
             "type": "boolean",
@@ -14175,6 +14183,7 @@
             "description": "An overspend that free money doesn't absorb whole, so the emergency fund or a shortfall is\nnext.",
             "required": [
               "item",
+              "name",
               "over",
               "free_money_covers",
               "rest",
@@ -14202,6 +14211,9 @@
                   "needs_a_source"
                 ]
               },
+              "name": {
+                "type": "string"
+              },
               "over": {
                 "$ref": "#/components/schemas/Money"
               },
@@ -14223,6 +14235,7 @@
             "description": "An overspend that free money absorbed, above the auto-cover threshold.",
             "required": [
               "item",
+              "name",
               "over",
               "kind"
             ],
@@ -14236,6 +14249,9 @@
                   "covered_from_free_money"
                 ]
               },
+              "name": {
+                "type": "string"
+              },
               "over": {
                 "$ref": "#/components/schemas/Money"
               }
@@ -14247,6 +14263,7 @@
             "required": [
               "cover",
               "to",
+              "name",
               "unused",
               "kind"
             ],
@@ -14259,6 +14276,10 @@
                 "enum": [
                   "cover_not_needed"
                 ]
+              },
+              "name": {
+                "type": "string",
+                "description": "The name of `to`."
               },
               "to": {
                 "$ref": "#/components/schemas/PlannedItemId"
@@ -14273,6 +14294,7 @@
             "description": "A budget with money left that runs out this month at its pace. Never before a quarter of the\nmonth has gone by.",
             "required": [
               "item",
+              "name",
               "spent",
               "planned",
               "runs_out_on",
@@ -14287,6 +14309,9 @@
                 "enum": [
                   "ahead_of_pace"
                 ]
+              },
+              "name": {
+                "type": "string"
               },
               "planned": {
                 "$ref": "#/components/schemas/Money"
@@ -14306,6 +14331,7 @@
             "description": "An occurrence of a bill or a one-off paid at another amount than planned. When it cost more,\nits bucket's overspend is listed too, and this says why.",
             "required": [
               "item",
+              "name",
               "on",
               "planned",
               "paid",
@@ -14325,6 +14351,9 @@
                 "enum": [
                   "bill_differs"
                 ]
+              },
+              "name": {
+                "type": "string"
               },
               "on": {
                 "type": "string",
@@ -14365,6 +14394,7 @@
             "description": "An overspend at or below the auto-cover threshold, which free money absorbed.",
             "required": [
               "item",
+              "name",
               "over",
               "kind"
             ],
@@ -14378,13 +14408,16 @@
                   "auto_covered"
                 ]
               },
+              "name": {
+                "type": "string"
+              },
               "over": {
                 "$ref": "#/components/schemas/Money"
               }
             }
           }
         ],
-        "description": "One thing to look at.\n\nAn overspend is what its bucket is over by and no cover took, so each is in exactly one of\n`needs_a_source`, `covered_from_free_money` and `auto_covered`."
+        "description": "One thing to look at.\n\nAn overspend is what its bucket is over by and no cover took, so each is in exactly one of\n`needs_a_source`, `covered_from_free_money` and `auto_covered`. A `name` is its planned item's,\nas its bucket gives it."
       },
       "LowPoint": {
         "type": "object",

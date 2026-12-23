@@ -112,15 +112,27 @@ async fn the_ledger_lists_one_of_everything() {
 
     let free = world.read(FREE_MONEY).await;
     let waiting = world.read("/api/v1/transactions/review-count").await;
-    let option = |from: Value, available: i64, takes: i64, asks: bool, by: Value| {
+    let option = |from: Value, name: Value, [available, takes]: [i64; 2], asks: bool, by: Value| {
         json!({
             "from": from,
+            "name": name,
             "available": usd(available),
             "takes": usd(takes),
             "needs_confirmation": asks,
             "goal_catches_up_by": by,
         })
     };
+    let bucket = |item: &Value, name: &str, has: i64| {
+        option(from(item), json!(name), [has; 2], false, Value::Null)
+    };
+    let (trip, due) = (from(&month.trip), json!("2027-07-15"));
+    let fund = json!({"kind": "emergency_fund"});
+    let sources = [
+        bucket(&month.fuel, "Fuel", 5_000),
+        bucket(&month.hobbies, "Hobbies", 8_000),
+        option(trip, json!("Trip"), [24_600; 2], true, due),
+        option(fund, Value::Null, [REST; 2], true, Value::Null),
+    ];
     let wanted = json!({
         "month": "2026-11",
         "as_of": "2026-11-15",
@@ -129,26 +141,29 @@ async fn the_ledger_lists_one_of_everything() {
             {
                 "kind": "needs_a_source",
                 "item": month.restaurants,
+                "name": "Restaurants",
                 "over": usd(64_000),
                 "free_money_covers": usd(64_000 - REST),
                 "rest": usd(REST),
-                "sources": [
-                    option(from(&month.fuel), 5_000, 5_000, false, Value::Null),
-                    option(from(&month.hobbies), 8_000, 8_000, false, Value::Null),
-                    option(from(&month.trip), 24_600, 24_600, true, json!("2027-07-15")),
-                    option(json!({"kind": "emergency_fund"}), REST, REST, true, Value::Null),
-                ],
+                "sources": sources,
             },
-            {"kind": "covered_from_free_money", "item": month.cafes, "over": usd(12_000)},
+            {
+                "kind": "covered_from_free_money",
+                "item": month.cafes,
+                "name": "Cafes",
+                "over": usd(12_000),
+            },
             {
                 "kind": "cover_not_needed",
                 "cover": month.unneeded,
                 "to": month.upkeep,
+                "name": "Upkeep",
                 "unused": usd(2_000),
             },
             {
                 "kind": "ahead_of_pace",
                 "item": month.fuel,
+                "name": "Fuel",
                 "spent": usd(15_000),
                 "planned": usd(20_000),
                 "runs_out_on": "2026-11-20",
@@ -156,13 +171,14 @@ async fn the_ledger_lists_one_of_everything() {
             {
                 "kind": "bill_differs",
                 "item": month.internet,
+                "name": "Internet",
                 "on": "2026-11-05",
                 "planned": usd(5_000),
                 "paid": usd(4_800),
                 "difference": usd(-200),
             },
             {"kind": "transactions_to_check", "count": waiting["unreviewed"]},
-            {"kind": "auto_covered", "item": month.books, "over": usd(6_400)},
+            {"kind": "auto_covered", "item": month.books, "name": "Books", "over": usd(6_400)},
         ],
     });
     assert!(waiting["unreviewed"].as_u64() > Some(0), "some wait");

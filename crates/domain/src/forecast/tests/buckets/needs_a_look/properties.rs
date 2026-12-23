@@ -41,6 +41,7 @@ fn overspends(entries: Vec<LookEntry>) -> Vec<Overspend> {
             free_money_covers,
             rest,
             sources,
+            ..
         } => Some(Overspend {
             item,
             over,
@@ -48,18 +49,17 @@ fn overspends(entries: Vec<LookEntry>) -> Vec<Overspend> {
             rest,
             sources,
         }),
-        LookEntry::CoveredFromFreeMoney { item, over } | LookEntry::AutoCovered { item, over } => {
-            Some(Overspend {
-                item,
-                over,
-                from_free: Some(over.minor_units),
-                rest: Money {
-                    minor_units: 0,
-                    ..over
-                },
-                sources: Vec::new(),
-            })
-        }
+        LookEntry::CoveredFromFreeMoney { item, over, .. }
+        | LookEntry::AutoCovered { item, over, .. } => Some(Overspend {
+            item,
+            over,
+            from_free: Some(over.minor_units),
+            rest: Money {
+                minor_units: 0,
+                ..over
+            },
+            sources: Vec::new(),
+        }),
         _ => None,
     };
     entries.into_iter().filter_map(of).collect()

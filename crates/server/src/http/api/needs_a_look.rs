@@ -39,8 +39,9 @@ use crate::http::problem::{CommonProblems, Problem};
                    `countReviewQueue` counts them.\n\
                    - `auto_covered`: an overspend at or below the threshold, which free money \
                    absorbed. It needs no action.\n\n\
-                   Buckets, bills and goals are named by their planned item; `getBuckets` and \
-                   `listPlanItems` say which it is. `status` is free money's: `provisional` or \
+                   An entry's or a source's `name` is its planned item's, as `getBuckets` gives \
+                   it (of a `cover_not_needed`, that of `to`; the emergency fund has none). \
+                   `status` is free money's: `provisional` or \
                    `unavailable` when something is missing or in doubt, and `getFreeMoney` lists \
                    the blockers and cautions that say what.\n\n\
                    Needs `read`; a token with account grants also needs `all` at `transactions`, \
