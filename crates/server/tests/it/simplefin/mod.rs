@@ -181,11 +181,14 @@ async fn world_with_env(vars: &[(&str, &str)]) -> World {
         .agent_tokens
         .create(
             &alice,
-            TokenName::parse("planner").unwrap(),
-            Scope::Write,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Write),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("planner").unwrap(),
+                scope: Scope::Write,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Write),
+            },
         )
         .await
         .unwrap();

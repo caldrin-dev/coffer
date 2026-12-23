@@ -111,21 +111,44 @@ async fn every_change_to_members_and_credentials_needs_a_live_session() {
             "add a passkey",
             gone(
                 &identity
-                    .finish_add_passkey(&actor, ceremony, label("kept"), credential)
+                    .finish_add_passkey(
+                        &actor,
+                        coffer_server::auth::Check::AssumedForTests,
+                        ceremony,
+                        label("kept"),
+                        credential,
+                    )
                     .await,
             ),
         ),
         (
             "remove a passkey",
-            gone(&identity.remove_passkey(&actor, passkey).await),
+            gone(
+                &identity
+                    .remove_passkey(&actor, coffer_server::auth::Check::AssumedForTests, passkey)
+                    .await,
+            ),
         ),
         (
             "invite",
-            gone(&identity.create_invite(&actor, Role::Admin, None).await),
+            gone(
+                &identity
+                    .create_invite(
+                        &actor,
+                        coffer_server::auth::Check::AssumedForTests,
+                        Role::Admin,
+                        None,
+                    )
+                    .await,
+            ),
         ),
         (
             "issue a re-enroll link",
-            gone(&identity.create_reenroll(&actor, bob).await),
+            gone(
+                &identity
+                    .create_reenroll(&actor, coffer_server::auth::Check::AssumedForTests, bob)
+                    .await,
+            ),
         ),
         (
             "revoke an invite",
@@ -133,7 +156,16 @@ async fn every_change_to_members_and_credentials_needs_a_live_session() {
         ),
         (
             "change a role",
-            gone(&identity.set_role(&actor, bob, Role::Admin).await),
+            gone(
+                &identity
+                    .set_role(
+                        &actor,
+                        coffer_server::auth::Check::AssumedForTests,
+                        bob,
+                        Role::Admin,
+                    )
+                    .await,
+            ),
         ),
         (
             "disable a member",
@@ -145,11 +177,14 @@ async fn every_change_to_members_and_credentials_needs_a_live_session() {
                 &tokens
                     .create(
                         &actor,
-                        label("kept"),
-                        Scope::Read,
-                        None,
-                        Vec::new(),
-                        TokenAreas::NONE,
+                        coffer_server::auth::Check::AssumedForTests,
+                        coffer_server::auth::NewToken {
+                            name: label("kept"),
+                            scope: Scope::Read,
+                            lifetime: None,
+                            grants: Vec::new(),
+                            areas: TokenAreas::NONE,
+                        },
                     )
                     .await,
             ),
@@ -158,7 +193,12 @@ async fn every_change_to_members_and_credentials_needs_a_live_session() {
             "change a token's grants",
             gone(
                 &tokens
-                    .replace_grants(&actor, AgentTokenId::new(), Vec::new())
+                    .replace_grants(
+                        &actor,
+                        coffer_server::auth::Check::AssumedForTests,
+                        AgentTokenId::new(),
+                        Vec::new(),
+                    )
                     .await,
             ),
         ),
@@ -166,7 +206,12 @@ async fn every_change_to_members_and_credentials_needs_a_live_session() {
             "change a token's areas",
             gone(
                 &tokens
-                    .replace_areas(&actor, AgentTokenId::new(), TokenAreas::Everything)
+                    .replace_areas(
+                        &actor,
+                        coffer_server::auth::Check::AssumedForTests,
+                        AgentTokenId::new(),
+                        TokenAreas::Everything,
+                    )
                     .await,
             ),
         ),
@@ -204,11 +249,14 @@ async fn a_held_revocation_of_a_token_leaves_it_working() {
         .agent_tokens
         .create(
             &actor,
-            label("agent"),
-            Scope::Read,
-            None,
-            Vec::new(),
-            TokenAreas::NONE,
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: label("agent"),
+                scope: Scope::Read,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: TokenAreas::NONE,
+            },
         )
         .await
         .unwrap();
@@ -230,7 +278,13 @@ async fn a_held_removal_leaves_the_owners_session() {
     let credential = server.authenticator().register(options).unwrap();
     let laptops = server
         .identity
-        .finish_add_passkey(&kept, ceremony, label("laptop"), credential)
+        .finish_add_passkey(
+            &kept,
+            coffer_server::auth::Check::AssumedForTests,
+            ceremony,
+            label("laptop"),
+            credential,
+        )
         .await
         .unwrap();
     let (_, on_phone) = phone.login_with_session("alice").await;
@@ -248,9 +302,18 @@ async fn a_held_removal_leaves_the_owners_session() {
         .find(|passkey| passkey.id != laptops)
         .unwrap()
         .id;
-    server.identity.remove_passkey(&kept, phones).await.unwrap();
+    server
+        .identity
+        .remove_passkey(&kept, coffer_server::auth::Check::AssumedForTests, phones)
+        .await
+        .unwrap();
 
-    assert!(gone(&server.identity.remove_passkey(&lost, laptops).await));
+    assert!(gone(
+        &server
+            .identity
+            .remove_passkey(&lost, coffer_server::auth::Check::AssumedForTests, laptops)
+            .await
+    ));
 
     let own = server
         .access
@@ -375,17 +438,35 @@ async fn an_admin_demoted_meanwhile_does_not_act_as_one() {
     let owner = session(alice, Role::Admin);
     server
         .identity
-        .set_role(&owner, bob, Role::Admin)
+        .set_role(
+            &owner,
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+            Role::Admin,
+        )
         .await
         .unwrap();
     let held = session(bob, Role::Admin);
     server
         .identity
-        .set_role(&owner, bob, Role::Member)
+        .set_role(
+            &owner,
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+            Role::Member,
+        )
         .await
         .unwrap();
 
-    let answer = server.identity.set_role(&held, bob, Role::Admin).await;
+    let answer = server
+        .identity
+        .set_role(
+            &held,
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+            Role::Admin,
+        )
+        .await;
 
     assert!(matches!(answer, Err(AuthError::Denied(_))));
     let stored = server.store.get_member(bob).await.unwrap();
@@ -419,11 +500,14 @@ async fn a_replay_held_until_its_token_is_revoked_answers_nothing() {
         .agent_tokens
         .create(
             &owner,
-            label("agent"),
-            Scope::Write,
-            None,
-            Vec::new(),
-            TokenAreas::Everything,
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: label("agent"),
+                scope: Scope::Write,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: TokenAreas::Everything,
+            },
         )
         .await
         .unwrap();
@@ -502,7 +586,7 @@ async fn a_sign_in_before_the_removal_is_ended_by_it() {
 
     server
         .identity
-        .remove_passkey(&actor, phones)
+        .remove_passkey(&actor, coffer_server::auth::Check::AssumedForTests, phones)
         .await
         .unwrap();
 
@@ -524,7 +608,7 @@ async fn a_sign_in_finished_after_the_removal_is_refused() {
     let assertion = phone.sign(options);
     server
         .identity
-        .remove_passkey(&actor, phones)
+        .remove_passkey(&actor, coffer_server::auth::Check::AssumedForTests, phones)
         .await
         .unwrap();
 
@@ -538,7 +622,13 @@ async fn add_laptop(server: &TestServer, actor: &Actor) {
     let credential = server.authenticator().register(options).unwrap();
     server
         .identity
-        .finish_add_passkey(actor, ceremony, label("laptop"), credential)
+        .finish_add_passkey(
+            actor,
+            coffer_server::auth::Check::AssumedForTests,
+            ceremony,
+            label("laptop"),
+            credential,
+        )
         .await
         .unwrap();
 }

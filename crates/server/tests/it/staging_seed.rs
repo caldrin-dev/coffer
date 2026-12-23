@@ -291,7 +291,12 @@ async fn a_member_promoted_after_trying_the_public_key_cannot_stop_the_server() 
     };
     let invite = server
         .identity
-        .create_invite(&admin, Role::Member, None)
+        .create_invite(
+            &admin,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let member_id = server.authenticator().enroll(&invite, "bob", "Bob").await;
@@ -306,6 +311,7 @@ async fn a_member_promoted_after_trying_the_public_key_cannot_stop_the_server() 
         .identity
         .finish_add_passkey(
             &member,
+            coffer_server::auth::Check::AssumedForTests,
             ceremony,
             TokenName::parse("public").unwrap(),
             credential(&options, STAGING_ADMIN_CREDENTIAL_ID, fixture_key("alex")),
@@ -314,7 +320,12 @@ async fn a_member_promoted_after_trying_the_public_key_cannot_stop_the_server() 
     assert!(matches!(refused, Err(AuthError::PasskeyPublic)));
     server
         .identity
-        .set_role(&admin, member_id, Role::Admin)
+        .set_role(
+            &admin,
+            coffer_server::auth::Check::AssumedForTests,
+            member_id,
+            Role::Admin,
+        )
         .await
         .unwrap();
 

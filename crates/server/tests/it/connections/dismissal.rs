@@ -157,14 +157,17 @@ async fn a_token_with_grants_is_refused_the_same_for_a_real_id_and_a_missing_one
         .agent_tokens
         .create(
             &world.alice,
-            TokenName::parse("narrow").unwrap(),
-            Scope::Write,
-            None,
-            vec![TokenGrant {
-                target: GrantTarget::Account(checking),
-                level: AccountLevel::Write,
-            }],
-            coffer_server::testkit::unlimited_areas(Scope::Write),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("narrow").unwrap(),
+                scope: Scope::Write,
+                lifetime: None,
+                grants: vec![TokenGrant {
+                    target: GrantTarget::Account(checking),
+                    level: AccountLevel::Write,
+                }],
+                areas: coffer_server::testkit::unlimited_areas(Scope::Write),
+            },
         )
         .await
         .unwrap();

@@ -45,7 +45,12 @@ async fn world() -> World {
     };
     let invite = server
         .identity
-        .create_invite(&alice, Role::Member, None)
+        .create_invite(
+            &alice,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let mut bob_auth = server.authenticator();
@@ -67,22 +72,21 @@ async fn mint(
     world: &World,
     actor: &Actor,
     scope: Scope,
-    expires_in: Option<SignedDuration>,
+    lifetime: Option<SignedDuration>,
 ) -> (AgentTokenRecord, SecretToken) {
-    let expires_at = expires_in.map(|by| {
-        use coffer_domain::time::Clock as _;
-        world.server.clock.now().checked_add(by).unwrap()
-    });
     world
         .server
         .agent_tokens
         .create(
             actor,
-            name("claude"),
-            scope,
-            expires_at,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(scope),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: name("claude"),
+                scope,
+                lifetime,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(scope),
+            },
         )
         .await
         .unwrap()
@@ -361,11 +365,14 @@ async fn agent_cannot_create_tokens() {
         .agent_tokens
         .create(
             &agent,
-            name("child"),
-            Scope::Read,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Read),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: name("child"),
+                scope: Scope::Read,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+            },
         )
         .await
         .unwrap_err();
@@ -386,11 +393,14 @@ async fn member_cannot_mint_admin_token() {
         .agent_tokens
         .create(
             &bob_actor(&world),
-            name("too much"),
-            Scope::Admin,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: name("too much"),
+                scope: Scope::Admin,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Admin),
+            },
         )
         .await
         .unwrap_err();
@@ -432,7 +442,12 @@ async fn role_change_applies_to_existing_token_at_once() {
     world
         .server
         .identity
-        .set_role(&world.alice, world.bob, Role::Admin)
+        .set_role(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            world.bob,
+            Role::Admin,
+        )
         .await
         .unwrap();
     let promoted = Actor {
@@ -450,7 +465,12 @@ async fn role_change_applies_to_existing_token_at_once() {
     world
         .server
         .identity
-        .set_role(&world.alice, world.bob, Role::Member)
+        .set_role(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            world.bob,
+            Role::Member,
+        )
         .await
         .unwrap();
     let after = world

@@ -225,14 +225,17 @@ async fn confirming_reauthorization_needs_write_on_every_account() {
         .agent_tokens
         .create(
             &world.alice,
-            TokenName::parse("narrow").unwrap(),
-            Scope::Admin,
-            None,
-            vec![TokenGrant {
-                target: GrantTarget::All,
-                level: AccountLevel::Transactions,
-            }],
-            coffer_server::testkit::unlimited_areas(Scope::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("narrow").unwrap(),
+                scope: Scope::Admin,
+                lifetime: None,
+                grants: vec![TokenGrant {
+                    target: GrantTarget::All,
+                    level: AccountLevel::Transactions,
+                }],
+                areas: coffer_server::testkit::unlimited_areas(Scope::Admin),
+            },
         )
         .await
         .unwrap();

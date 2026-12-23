@@ -32,7 +32,17 @@ async fn new_token(
     let name = TokenName::parse("limited").unwrap();
     server
         .agent_tokens
-        .create(actor, name, scope, None, Vec::new(), areas)
+        .create(
+            actor,
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name,
+                scope,
+                lifetime: None,
+                grants: Vec::new(),
+                areas,
+            },
+        )
         .await
         .unwrap()
         .0
@@ -48,7 +58,7 @@ async fn post(browser: &mut Browser, path: &str, fields: &[(&str, &str)]) -> Rep
     let csrf = browser.get("/account").await.csrf();
     let mut form = vec![("csrf", csrf.as_str())];
     form.extend_from_slice(fields);
-    browser.post_form(path, &form).await
+    browser.submit(path, &form).await
 }
 
 async fn areas_of(server: &TestServer, id: AgentTokenId) -> TokenAreas {
@@ -178,7 +188,7 @@ async fn refused_area_changes_leave_the_token_as_it_was() {
         vec![("area_plan", "yes")],
         vec![("csrf", "forged"), ("area_plan", "yes")],
     ] {
-        let refused = admin.post_form(&path(id), &fields).await;
+        let refused = admin.submit(&path(id), &fields).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "csrf is required");
     }
 

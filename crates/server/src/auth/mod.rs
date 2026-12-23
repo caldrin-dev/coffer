@@ -3,6 +3,8 @@
 
 pub mod access;
 pub mod agent_tokens;
+pub mod checks;
+mod credentials;
 pub mod identity;
 pub mod passkeys;
 pub mod sessions;
@@ -17,6 +19,7 @@ use webauthn_rs::prelude::WebauthnError;
 
 pub use access::AccessResolver;
 pub use agent_tokens::AgentTokens;
+pub use checks::{Check, Guarded, NewToken, PasskeyChecks};
 pub use identity::{Identity, InvitePreview};
 pub use passkeys::{CeremonyId, Passkeys};
 pub use sessions::{COOKIE_NAME, Sessions, SignedIn, clear_session_cookie, session_cookie};
@@ -94,6 +97,10 @@ pub enum AuthError {
     /// failed sign-in is reported as [`AuthError::LoginFailed`] instead.
     #[error("the passkey response could not be verified; try again")]
     PasskeyRejected(#[source] WebauthnError),
+    /// What was asked could outlive the session, so it needs the member's passkey again. The
+    /// pages' script asks for it.
+    #[error("this needs your passkey again; turn on JavaScript, reload the page and try again")]
+    PasskeyCheckRequired,
     /// The relying party configuration is unusable, or `WebAuthn` failed on
     /// the server's side.
     #[error("passkey verification failed")]

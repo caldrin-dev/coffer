@@ -270,6 +270,12 @@ impl From<AuthError> for Problem {
                 "Request not verified",
             )
             .with_detail(message),
+            AuthError::PasskeyCheckRequired => Self::new(
+                StatusCode::FORBIDDEN,
+                ProblemCode::Forbidden,
+                "Passkey needed",
+            )
+            .with_detail(message),
             AuthError::Unauthenticated | AuthError::LoginFailed => Self::unauthenticated(),
             AuthError::NotFound => Self::not_found(),
             AuthError::InviteInvalid | AuthError::InviteUsed => Self::new(

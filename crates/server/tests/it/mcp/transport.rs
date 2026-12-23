@@ -24,11 +24,14 @@ async fn server_and_token() -> (TestServer, Actor, SecretToken) {
         .agent_tokens
         .create(
             &alice,
-            TokenName::parse("claude").unwrap(),
-            Scope::Read,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Read),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("claude").unwrap(),
+                scope: Scope::Read,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+            },
         )
         .await
         .unwrap();

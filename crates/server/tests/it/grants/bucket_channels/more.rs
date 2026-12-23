@@ -33,11 +33,14 @@ impl World {
             .agent_tokens
             .create(
                 member,
-                TokenName::parse("bobs").unwrap(),
-                scope,
-                None,
-                grants,
-                coffer_server::testkit::unlimited_areas(scope),
+                coffer_server::auth::Check::AssumedForTests,
+                coffer_server::auth::NewToken {
+                    name: TokenName::parse("bobs").unwrap(),
+                    scope,
+                    lifetime: None,
+                    grants,
+                    areas: coffer_server::testkit::unlimited_areas(scope),
+                },
             )
             .await
             .unwrap();
@@ -123,7 +126,12 @@ async fn a_replayed_create_shows_no_label_once_the_grant_is_gone() {
         held.world
             .server
             .agent_tokens
-            .replace_grants(&held.world.alice, id, narrower)
+            .replace_grants(
+                &held.world.alice,
+                coffer_server::auth::Check::AssumedForTests,
+                id,
+                narrower,
+            )
             .await
             .unwrap();
         let (status, body) = create(&token).await;
@@ -179,6 +187,7 @@ async fn a_replayed_transaction_shows_nothing_once_its_account_is_hidden() {
         .agent_tokens
         .replace_grants(
             &held.world.alice,
+            coffer_server::auth::Check::AssumedForTests,
             id,
             vec![on(held.home(), AccountLevel::Write)],
         )

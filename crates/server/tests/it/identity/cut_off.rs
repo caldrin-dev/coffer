@@ -28,7 +28,13 @@ async fn with_second_passkey(server: &TestServer, member: MemberId) -> PasskeyId
     let credential = server.authenticator().register(options).unwrap();
     server
         .identity
-        .finish_add_passkey(&actor, ceremony, label("laptop"), credential)
+        .finish_add_passkey(
+            &actor,
+            coffer_server::auth::Check::AssumedForTests,
+            ceremony,
+            label("laptop"),
+            credential,
+        )
         .await
         .unwrap();
     first
@@ -68,7 +74,7 @@ async fn the_browser_that_removes_a_passkey_stays_signed_in() {
     );
 
     let answer = laptop
-        .post_form(
+        .submit(
             &format!("/account/passkeys/{removed}/remove"),
             &[("csrf", &account.csrf())],
         )
@@ -99,7 +105,11 @@ async fn the_pages_say_what_a_lost_device_may_have_left() {
     member.login(&mut phone, "bob").await;
     let link = server
         .identity
-        .create_reenroll(&session(alice, Role::Admin), bob)
+        .create_reenroll(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+        )
         .await
         .unwrap();
 
@@ -134,7 +144,11 @@ async fn a_refused_removal_ends_nothing() {
 
     let answer = server
         .identity
-        .remove_passkey(&session(alice, Role::Admin), only)
+        .remove_passkey(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            only,
+        )
         .await;
 
     assert!(matches!(answer, Err(AuthError::LastPasskey)));
@@ -159,7 +173,11 @@ async fn a_session_in_use_while_it_is_ended_stays_ended() {
     let (_, _, answer, _) = tokio::join!(
         server.sessions.resolve(on_phone.expose_secret()),
         server.sessions.resolve(on_phone.expose_secret()),
-        server.identity.remove_passkey(&actor, removed),
+        server.identity.remove_passkey(
+            &actor,
+            coffer_server::auth::Check::AssumedForTests,
+            removed
+        ),
         server.sessions.resolve(on_phone.expose_secret()),
     );
 
@@ -186,7 +204,11 @@ async fn a_sign_in_racing_the_removal_leaves_no_session() {
 
         let (signed_in, answer) = tokio::join!(
             server.identity.finish_login(ceremony, assertion),
-            server.identity.remove_passkey(&actor, removed),
+            server.identity.remove_passkey(
+                &actor,
+                coffer_server::auth::Check::AssumedForTests,
+                removed
+            ),
         );
 
         answer.unwrap();
@@ -213,11 +235,14 @@ async fn recovering_an_admin_keeps_the_new_session_and_agent_tokens() {
         .agent_tokens
         .create(
             &session(alice, Role::Admin),
-            label("agent"),
-            Scope::Read,
-            None,
-            Vec::new(),
-            TokenAreas::NONE,
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: label("agent"),
+                scope: Scope::Read,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: TokenAreas::NONE,
+            },
         )
         .await
         .unwrap();
@@ -278,7 +303,13 @@ async fn removing_a_passkey_ends_the_session_it_signed_in() {
     let credential = laptop.register(options).unwrap();
     server
         .identity
-        .finish_add_passkey(&actor, ceremony, label("laptop"), credential)
+        .finish_add_passkey(
+            &actor,
+            coffer_server::auth::Check::AssumedForTests,
+            ceremony,
+            label("laptop"),
+            credential,
+        )
         .await
         .unwrap();
     let (_, on_phone) = phone.login_with_session("alice").await;
@@ -289,7 +320,7 @@ async fn removing_a_passkey_ends_the_session_it_signed_in() {
 
     server
         .identity
-        .remove_passkey(&actor, phones)
+        .remove_passkey(&actor, coffer_server::auth::Check::AssumedForTests, phones)
         .await
         .unwrap();
 
@@ -307,7 +338,11 @@ async fn re_enrolling_ends_the_sessions_from_before() {
     let (_, on_lost) = lost.login_with_session("bob").await;
     let link = server
         .identity
-        .create_reenroll(&session(alice, Role::Admin), bob)
+        .create_reenroll(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            bob,
+        )
         .await
         .unwrap();
 

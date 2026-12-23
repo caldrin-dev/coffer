@@ -4,12 +4,9 @@ use super::bearer_status;
 use axum::http::{StatusCode, header};
 use coffer_domain::identity::{Role, Scope, TokenName};
 use coffer_server::auth::AuthError;
-use coffer_server::testkit::TEST_PUBLIC_URL;
 use coffer_server::testkit::browser::{Browser, Reply, with_admin};
 use secrecy::ExposeSecret as _;
-use serde_json::json;
 use url::Url;
-use webauthn_rs::prelude::CreationChallengeResponse;
 
 #[tokio::test]
 async fn passkeys_can_be_added_and_removed() {
@@ -18,32 +15,8 @@ async fn passkeys_can_be_added_and_removed() {
     let csrf = account.csrf();
 
     // Add a second passkey through the session-bound ceremony.
-    let begun = admin
-        .post_json_with(
-            "/auth/passkeys/begin",
-            Some(TEST_PUBLIC_URL),
-            Some(&csrf),
-            &json!({}),
-        )
-        .await;
-    assert_eq!(begun.status, StatusCode::OK, "`begun` status");
-    let begun = begun.json();
-    let options: CreationChallengeResponse =
-        serde_json::from_value(begun["options"].clone()).unwrap();
     let mut second = server.authenticator();
-    let credential = second.register(options).unwrap();
-    let done = admin
-        .post_json_with(
-            "/auth/passkeys/finish",
-            Some(TEST_PUBLIC_URL),
-            Some(&csrf),
-            &json!({
-                "ceremony": begun["ceremony"],
-                "label": "second key",
-                "credential": credential,
-            }),
-        )
-        .await;
+    let done = admin.add_passkey(&mut second, "second key").await;
     assert_eq!(done.status, StatusCode::OK, "`done` status");
 
     let listed = admin.get("/account").await;
@@ -56,7 +29,7 @@ async fn passkeys_can_be_added_and_removed() {
     };
     let id = after_label.between("action=\"/account/passkeys/", "/remove\"");
     let removed = admin
-        .post_form(
+        .submit(
             &format!("/account/passkeys/{id}/remove"),
             &[("csrf", &csrf)],
         )
@@ -72,7 +45,7 @@ async fn last_passkey_cannot_be_removed() {
     let id = account.between("action=\"/account/passkeys/", "/remove\"");
 
     let reply = admin
-        .post_form(
+        .submit(
             &format!("/account/passkeys/{id}/remove"),
             &[("csrf", &account.csrf())],
         )
@@ -94,6 +67,7 @@ async fn members_page_manages_members_and_reenroll_links() {
                 .resolve(admin.cookie.as_deref().unwrap())
                 .await
                 .unwrap(),
+            coffer_server::auth::Check::AssumedForTests,
             Role::Member,
             None,
         )
@@ -117,7 +91,7 @@ async fn members_page_manages_members_and_reenroll_links() {
     // A re-enroll link is issued and shown once; its page hides the name
     // fields because the member already exists.
     let issued = admin
-        .post_form(
+        .submit(
             &format!("/admin/members/{bob_id}/reenroll"),
             &[("csrf", &csrf)],
         )
@@ -131,7 +105,7 @@ async fn members_page_manages_members_and_reenroll_links() {
 
     // Promote and disable through the forms; disabling ends bob's session.
     let promoted = admin
-        .post_form(
+        .submit(
             &format!("/admin/members/{bob_id}/role"),
             &[("csrf", &csrf), ("role", "admin")],
         )
@@ -139,7 +113,7 @@ async fn members_page_manages_members_and_reenroll_links() {
     assert_eq!(promoted.status, StatusCode::SEE_OTHER);
     assert_eq!(bob.get("/admin/members").await.status, StatusCode::OK);
     let disabled = admin
-        .post_form(
+        .submit(
             &format!("/admin/members/{bob_id}/disable"),
             &[("csrf", &csrf)],
         )
@@ -154,13 +128,13 @@ async fn invites_page_lists_and_revokes_pending_invites() {
     let page = admin.get("/admin/invites").await;
     let csrf = page.csrf();
     admin
-        .post_form("/admin/invites", &[("csrf", &csrf), ("role", "member")])
+        .submit("/admin/invites", &[("csrf", &csrf), ("role", "member")])
         .await;
 
     let listed = admin.get("/admin/invites").await;
     let id = listed.between("action=\"/admin/invites/", "/revoke\"");
     let revoked = admin
-        .post_form(&format!("/admin/invites/{id}/revoke"), &[("csrf", &csrf)])
+        .submit(&format!("/admin/invites/{id}/revoke"), &[("csrf", &csrf)])
         .await;
 
     assert_eq!(revoked.status, StatusCode::SEE_OTHER);
@@ -194,7 +168,12 @@ async fn admin_sees_and_revokes_member_tokens() {
         .unwrap();
     let invite = server
         .identity
-        .create_invite(&alice, Role::Member, None)
+        .create_invite(
+            &alice,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let mut bob = Browser::new(&server);
@@ -212,11 +191,14 @@ async fn admin_sees_and_revokes_member_tokens() {
         .agent_tokens
         .create(
             &bob_actor,
-            TokenName::parse("bob-planner").unwrap(),
-            Scope::Read,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Read),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("bob-planner").unwrap(),
+                scope: Scope::Read,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+            },
         )
         .await
         .unwrap();
@@ -224,11 +206,14 @@ async fn admin_sees_and_revokes_member_tokens() {
         .agent_tokens
         .create(
             &alice,
-            TokenName::parse("alice-agent").unwrap(),
-            Scope::Read,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Read),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("alice-agent").unwrap(),
+                scope: Scope::Read,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+            },
         )
         .await
         .unwrap();
@@ -248,7 +233,7 @@ async fn admin_sees_and_revokes_member_tokens() {
     // A member may not use it, not even on another member's token.
     let bob_page = bob.get("/account").await;
     let denied = bob
-        .post_form(
+        .submit(
             &format!("/admin/tokens/{}/revoke", alice_token.id),
             &[("csrf", &bob_page.csrf())],
         )
@@ -260,7 +245,7 @@ async fn admin_sees_and_revokes_member_tokens() {
     );
 
     // Without the anti-forgery token, nothing happens.
-    let forged = admin.post_form(&revoke_path, &[]).await;
+    let forged = admin.submit(&revoke_path, &[]).await;
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
     assert_eq!(
         bearer_status(&mut admin, bob_secret.expose_secret()).await,
@@ -268,7 +253,7 @@ async fn admin_sees_and_revokes_member_tokens() {
     );
 
     let revoked = admin
-        .post_form(&revoke_path, &[("csrf", &members.csrf())])
+        .submit(&revoke_path, &[("csrf", &members.csrf())])
         .await;
     assert_eq!(revoked.status, StatusCode::SEE_OTHER);
     assert_eq!(revoked.header(header::LOCATION), "/admin/members");

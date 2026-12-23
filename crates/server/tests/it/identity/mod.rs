@@ -52,7 +52,12 @@ async fn with_admin() -> (TestServer, SoftAuthenticator, MemberId) {
 async fn with_bob(server: &TestServer, alice: MemberId) -> (SoftAuthenticator, MemberId) {
     let link = server
         .identity
-        .create_invite(&session(alice, Role::Admin), Role::Member, None)
+        .create_invite(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let mut auth = server.authenticator();

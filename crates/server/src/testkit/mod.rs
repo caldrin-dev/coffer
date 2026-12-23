@@ -340,6 +340,7 @@ impl TestServer {
             store.clone(),
             Arc::clone(&key),
             clock.clone(),
+            identity.checks(),
         ));
         let appearance = Arc::new(Appearance::new(store.clone(), clock.clone()));
         let vault = Arc::new(CredentialVault::new(&key));

@@ -7,10 +7,10 @@
 //! ceremony is single use, whether it then succeeds or fails) and verifies
 //! the response against it. Ceremonies live in memory only. Each kind has its
 //! own budget, so a flood of unauthenticated sign-in attempts can never
-//! starve enrollment or adding a passkey; and a member has at most
-//! [`MAX_LOGINS_PER_MEMBER`] sign-ins pending, the oldest being dropped for a
-//! new one. User verification is required for registration and
-//! authentication.
+//! starve enrollment, adding a passkey or a passkey check; and a member has at
+//! most [`MAX_LOGINS_PER_MEMBER`] sign-ins pending, and as many checks, the
+//! oldest being dropped for a new one. User verification is required for
+//! registration and authentication.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -21,7 +21,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use coffer_domain::identity::{DisplayName, Role, Username};
-use coffer_domain::ids::{InviteId, MemberId};
+use coffer_domain::ids::{InviteId, MemberId, PasskeyId, SessionId};
 use jiff::{SignedDuration, Timestamp};
 use url::Url;
 use webauthn_rs::prelude::{
@@ -31,15 +31,16 @@ use webauthn_rs::prelude::{
 };
 
 use super::AuthError;
+use super::checks::Guarded;
 
 /// How long a begun ceremony may be finished.
 pub const CEREMONY_TTL: SignedDuration = SignedDuration::from_secs(120);
 
-/// Sign-in ceremonies kept at once.
+/// Sign-in ceremonies kept at once, and passkey checks, each on its own.
 const MAX_LOGINS: usize = 64;
 
-/// Sign-in ceremonies kept at once for one member; a new one evicts that
-/// member's oldest.
+/// Sign-in ceremonies kept at once for one member, and passkey checks, each on
+/// its own; a new one evicts that member's oldest of the same kind.
 pub const MAX_LOGINS_PER_MEMBER: usize = 4;
 
 /// Enrollment ceremonies kept at once.
@@ -131,6 +132,15 @@ pub(crate) enum Ceremony {
         member: MemberId,
         state: Box<PasskeyAuthentication>,
     },
+    /// A signed-in member's passkey asked for again, for one action.
+    Check {
+        member: MemberId,
+        session: SessionId,
+        what: Box<Guarded>,
+        /// The credentials that may answer.
+        passkeys: Vec<(CredentialID, PasskeyId)>,
+        state: Box<PasskeyAuthentication>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -138,6 +148,7 @@ enum Kind {
     Enrollment,
     AddPasskey,
     Login,
+    Check,
 }
 
 impl Kind {
@@ -145,7 +156,7 @@ impl Kind {
         match self {
             Self::Enrollment => MAX_ENROLLMENTS,
             Self::AddPasskey => MAX_ADD_PASSKEYS,
-            Self::Login => MAX_LOGINS,
+            Self::Login | Self::Check => MAX_LOGINS,
         }
     }
 }
@@ -156,12 +167,15 @@ impl Ceremony {
             Self::Enrollment { .. } => Kind::Enrollment,
             Self::AddPasskey { .. } => Kind::AddPasskey,
             Self::Login { .. } => Kind::Login,
+            Self::Check { .. } => Kind::Check,
         }
     }
 
-    fn login_member(&self) -> Option<MemberId> {
+    /// Whose assertion this waits for, counted per kind so that sign-ins
+    /// begun by anyone never evict a signed-in member's check.
+    fn asserted_by(&self) -> Option<(Kind, MemberId)> {
         match self {
-            Self::Login { member, .. } => Some(*member),
+            Self::Login { member, .. } | Self::Check { member, .. } => Some((self.kind(), *member)),
             Self::Enrollment { .. } | Self::AddPasskey { .. } => None,
         }
     }
@@ -285,8 +299,8 @@ impl Passkeys {
     }
 
     /// Stores `ceremony` until `now + CEREMONY_TTL`. Expired ceremonies are
-    /// dropped first; a sign-in beyond [`MAX_LOGINS_PER_MEMBER`] evicts that
-    /// member's oldest pending sign-in.
+    /// dropped first; a sign-in or a check beyond [`MAX_LOGINS_PER_MEMBER`]
+    /// evicts that member's oldest pending one of its kind.
     pub(crate) fn insert(
         &self,
         ceremony: Ceremony,
@@ -299,11 +313,11 @@ impl Passkeys {
         let kind = ceremony.kind();
         let mut table = self.lock()?;
         table.pending.retain(|_, pending| pending.expires_at > now);
-        if let Some(member) = ceremony.login_member() {
+        if let Some(asserted_by) = ceremony.asserted_by() {
             let mut mine: Vec<(u64, CeremonyId)> = table
                 .pending
                 .iter()
-                .filter(|(_, pending)| pending.ceremony.login_member() == Some(member))
+                .filter(|(_, pending)| pending.ceremony.asserted_by() == Some(asserted_by))
                 .map(|(id, pending)| (pending.seq, id.clone()))
                 .collect();
             mine.sort_unstable_by_key(|(seq, _)| *seq);

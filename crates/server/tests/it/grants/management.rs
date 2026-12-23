@@ -32,11 +32,14 @@ async fn token_grants_are_validated() {
             .agent_tokens
             .create(
                 &world.alice,
-                TokenName::parse("claude").unwrap(),
-                scope,
-                None,
-                grants,
-                coffer_server::testkit::unlimited_areas(scope),
+                coffer_server::auth::Check::AssumedForTests,
+                coffer_server::auth::NewToken {
+                    name: TokenName::parse("claude").unwrap(),
+                    scope,
+                    lifetime: None,
+                    grants,
+                    areas: coffer_server::testkit::unlimited_areas(scope),
+                },
             )
             .await
     };
@@ -165,7 +168,12 @@ impl World {
         let invite = self
             .server
             .identity
-            .create_invite(&self.alice, Role::Member, None)
+            .create_invite(
+                &self.alice,
+                coffer_server::auth::Check::AssumedForTests,
+                Role::Member,
+                None,
+            )
             .await
             .unwrap();
         let member = self
@@ -234,6 +242,7 @@ async fn grants_change_audited_and_session_only() {
         .agent_tokens
         .replace_grants(
             &agent,
+            coffer_server::auth::Check::AssumedForTests,
             id,
             vec![grant(GrantTarget::All, AccountLevel::Write)],
         )
@@ -277,6 +286,7 @@ async fn grants_change_audited_and_session_only() {
         .agent_tokens
         .replace_grants(
             &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
             id,
             vec![on(b, AccountLevel::Write), on(a, AccountLevel::Balances)],
         )
@@ -315,6 +325,7 @@ async fn granting_a_uniform_token_records_no_before() {
         .agent_tokens
         .replace_grants(
             &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
             id,
             vec![grant(GrantTarget::All, AccountLevel::Balances)],
         )
@@ -345,7 +356,12 @@ async fn emptying_grants_is_refused_and_never_widens() {
     let refused = world
         .server
         .agent_tokens
-        .replace_grants(&world.alice, id, Vec::new())
+        .replace_grants(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            id,
+            Vec::new(),
+        )
         .await;
     assert!(
         matches!(refused, Err(AuthError::InvalidGrants(GrantError::Empty))),
@@ -366,6 +382,7 @@ async fn emptying_grants_is_refused_and_never_widens() {
         .agent_tokens
         .replace_grants(
             &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
             id,
             vec![grant(GrantTarget::All, AccountLevel::Write)],
         )
@@ -386,7 +403,12 @@ async fn replaced_grants_are_validated_like_new_ones() {
         world
             .server
             .agent_tokens
-            .replace_grants(&world.alice, id, grants)
+            .replace_grants(
+                &world.alice,
+                coffer_server::auth::Check::AssumedForTests,
+                id,
+                grants,
+            )
             .await
     };
 
@@ -435,11 +457,14 @@ async fn another_members_token_is_hidden_unless_managing_members() {
         .agent_tokens
         .create(
             &bob,
-            TokenName::parse("bobs").unwrap(),
-            Scope::Read,
-            None,
-            vec![on(a, AccountLevel::Balances)],
-            coffer_server::testkit::unlimited_areas(Scope::Read),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("bobs").unwrap(),
+                scope: Scope::Read,
+                lifetime: None,
+                grants: vec![on(a, AccountLevel::Balances)],
+                areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+            },
         )
         .await
         .map(|(record, secret)| (record.id, secret))
@@ -454,7 +479,12 @@ async fn another_members_token_is_hidden_unless_managing_members() {
                     world
                         .server
                         .agent_tokens
-                        .replace_grants(&bob, token, grants.clone())
+                        .replace_grants(
+                            &bob,
+                            coffer_server::auth::Check::AssumedForTests,
+                            token,
+                            grants.clone()
+                        )
                         .await,
                     Err(AuthError::NotFound)
                 ),
@@ -471,13 +501,23 @@ async fn another_members_token_is_hidden_unless_managing_members() {
     world
         .server
         .agent_tokens
-        .replace_grants(&bob, bob_token, vec![on(a, AccountLevel::Transactions)])
+        .replace_grants(
+            &bob,
+            coffer_server::auth::Check::AssumedForTests,
+            bob_token,
+            vec![on(a, AccountLevel::Transactions)],
+        )
         .await
         .unwrap();
     world
         .server
         .agent_tokens
-        .replace_grants(&world.alice, bob_token, wide.clone())
+        .replace_grants(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            bob_token,
+            wide.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -515,11 +555,16 @@ async fn revoked_and_expired_tokens_keep_their_grants() {
         .agent_tokens
         .create(
             &world.alice,
-            TokenName::parse("late").unwrap(),
-            Scope::Read,
-            Some(past),
-            vec![on(a, AccountLevel::Balances)],
-            coffer_server::testkit::unlimited_areas(Scope::Read),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("late").unwrap(),
+                scope: Scope::Read,
+                lifetime: Some(
+                    (past).duration_since(coffer_domain::time::Clock::now(&*world.server.clock)),
+                ),
+                grants: vec![on(a, AccountLevel::Balances)],
+                areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+            },
         )
         .await
         .unwrap();
@@ -538,7 +583,12 @@ async fn revoked_and_expired_tokens_keep_their_grants() {
                 world
                     .server
                     .agent_tokens
-                    .replace_grants(&world.alice, token, wide.clone())
+                    .replace_grants(
+                        &world.alice,
+                        coffer_server::auth::Check::AssumedForTests,
+                        token,
+                        wide.clone()
+                    )
                     .await,
                 Err(AuthError::TokenInactive)
             ),
@@ -570,6 +620,7 @@ async fn replacing_grants_with_the_same_ones_records_nothing() {
         .agent_tokens
         .replace_grants(
             &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
             id,
             vec![
                 grant(GrantTarget::All, AccountLevel::Balances),

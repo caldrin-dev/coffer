@@ -14,7 +14,12 @@ impl World {
     ) -> Result<(), AuthError> {
         self.server
             .agent_tokens
-            .replace_areas(actor, id, areas)
+            .replace_areas(
+                actor,
+                coffer_server::auth::Check::AssumedForTests,
+                id,
+                areas,
+            )
             .await
     }
 
@@ -38,7 +43,17 @@ async fn a_new_token_takes_areas_exactly_when_it_writes() {
         let made = world
             .server
             .agent_tokens
-            .create(&world.alice, name, scope, None, Vec::new(), areas)
+            .create(
+                &world.alice,
+                coffer_server::auth::Check::AssumedForTests,
+                coffer_server::auth::NewToken {
+                    name,
+                    scope,
+                    lifetime: None,
+                    grants: Vec::new(),
+                    areas,
+                },
+            )
             .await;
         assert!(
             matches!(made, Err(AuthError::InvalidAreas(err)) if err == refused),
@@ -117,11 +132,14 @@ async fn a_token_is_changed_only_by_its_member_or_an_admin_with_a_passkey() {
         .agent_tokens
         .create(
             &bob,
-            name,
-            Scope::Write,
-            None,
-            Vec::new(),
-            TokenAreas::Everything,
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name,
+                scope: Scope::Write,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: TokenAreas::Everything,
+            },
         )
         .await
         .unwrap();

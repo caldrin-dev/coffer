@@ -431,6 +431,7 @@ async fn a_narrowed_grant_hides_a_link_at_the_next_read() {
         .agent_tokens
         .replace_grants(
             &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
             id,
             vec![
                 on(visible, AccountLevel::Transactions),
@@ -761,7 +762,12 @@ async fn a_cursor_from_before_a_narrowed_grant_shows_only_what_it_sees_now() {
     world
         .server
         .agent_tokens
-        .replace_grants(&world.alice, id, vec![on(a, AccountLevel::Transactions)])
+        .replace_grants(
+            &world.alice,
+            coffer_server::auth::Check::AssumedForTests,
+            id,
+            vec![on(a, AccountLevel::Transactions)],
+        )
         .await
         .unwrap();
 

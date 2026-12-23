@@ -39,7 +39,12 @@ async fn household() -> (TestServer, MemberId, MemberId) {
         .await;
     let invite = server
         .identity
-        .create_invite(&session(alice, Role::Admin), Role::Member, None)
+        .create_invite(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let bob = server.authenticator().enroll(&invite, "bob", "Bob").await;
@@ -286,11 +291,14 @@ async fn write_token_changes_only_its_own_member() {
         .agent_tokens
         .create(
             &session(bob, Role::Member),
-            coffer_domain::identity::TokenName::parse("agent").unwrap(),
-            Scope::Write,
-            None,
-            Vec::new(),
-            coffer_domain::policy::TokenAreas::Everything,
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: coffer_domain::identity::TokenName::parse("agent").unwrap(),
+                scope: Scope::Write,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_domain::policy::TokenAreas::Everything,
+            },
         )
         .await
         .unwrap()
@@ -406,7 +414,12 @@ async fn browsers() -> (TestServer, Browser, Browser, MemberId) {
         .unwrap();
     let invite = server
         .identity
-        .create_invite(&actor, Role::Member, None)
+        .create_invite(
+            &actor,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let mut bob = Browser::new(&server);

@@ -155,11 +155,14 @@ async fn bearer_token_does_not_authenticate_pages() {
         .agent_tokens
         .create(
             &alice,
-            TokenName::parse("agent").unwrap(),
-            Scope::Admin,
-            None,
-            Vec::new(),
-            coffer_server::testkit::unlimited_areas(Scope::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("agent").unwrap(),
+                scope: Scope::Admin,
+                lifetime: None,
+                grants: Vec::new(),
+                areas: coffer_server::testkit::unlimited_areas(Scope::Admin),
+            },
         )
         .await
         .unwrap();

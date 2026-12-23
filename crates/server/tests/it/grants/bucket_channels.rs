@@ -399,7 +399,12 @@ async fn a_grant_change_applies_at_the_next_request() {
         held.world
             .server
             .agent_tokens
-            .replace_grants(&held.world.alice, id, grants.clone())
+            .replace_grants(
+                &held.world.alice,
+                coffer_server::auth::Check::AssumedForTests,
+                id,
+                grants.clone(),
+            )
             .await
             .unwrap();
         let (_, fresh) = held.world.token(Scope::Read, grants).await;

@@ -239,16 +239,77 @@
     if (!button) return;
     const csrf = button.dataset.csrf;
     guarded(button, 'add passkey', async () => {
-      const begun = await post('/auth/passkeys/begin', {}, csrf);
-      show('Create the passkey on this device…', true);
+      const label = value('passkey-label') || 'passkey';
+      const begun = await post('/auth/passkeys/begin', { label }, csrf);
+      show('First confirm with a passkey you already have…', true);
+      const check = await answer(begun.check);
+      show('Now create the new passkey on this device…', true);
       const credential = await createCredential(begun.options);
       const done = await post(
         '/auth/passkeys/finish',
-        { ceremony: begun.ceremony, label: value('passkey-label') || 'passkey', credential },
+        { ceremony: begun.ceremony, label, credential, check },
         csrf,
       );
       go(done);
     });
+  };
+
+  const answer = async (check) => ({
+    ceremony: check.ceremony,
+    credential: await getAssertion(check.options),
+  });
+
+  // Forms whose action needs the passkey again. The form is first sent as it stands with
+  // `passkey_check` set to `ask`, which changes nothing and answers a challenge for exactly
+  // that, or null when it needs none; then it is submitted with the answer. A form the
+  // server can't read is submitted as it is, for the page that says why.
+  const setupPasskeyChecks = () => {
+    for (const form of document.querySelectorAll('form[data-passkey-check]')) {
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const button = form.querySelector('button[type="submit"]');
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+          const fields = new URLSearchParams(new FormData(form));
+          fields.set('passkey_check', 'ask');
+          const response = await fetch(form.getAttribute('action'), {
+            method: 'POST',
+            credentials: 'same-origin',
+            body: fields,
+          });
+          const type = response.headers.get('Content-Type') || '';
+          let sent = '';
+          if (type.includes('json')) {
+            const asked = await response.json();
+            if (!response.ok) {
+              const refused = new Error(asked.detail || asked.title || `HTTP ${response.status}`);
+              refused.status = response.status;
+              throw refused;
+            }
+            if (asked.check) {
+              show('Confirm with your passkey…', true);
+              sent = JSON.stringify(await answer(asked.check));
+            }
+          }
+          let field = form.querySelector('input[name="passkey_check"]');
+          if (!field) {
+            field = document.createElement('input');
+            field.type = 'hidden';
+            field.name = 'passkey_check';
+            form.append(field);
+          }
+          field.value = sent;
+          form.submit();
+        } catch (error) {
+          show(error.message, false);
+          document.getElementById('result')?.scrollIntoView({ block: 'center' });
+          reportCeremony('passkey check', error);
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
   };
 
   const setupCopy = () => {
@@ -270,6 +331,7 @@
     setupEnrollment();
     setupLogin();
     setupAddPasskey();
+    setupPasskeyChecks();
     setupCopy();
   });
 })();

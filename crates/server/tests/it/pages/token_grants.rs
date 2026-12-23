@@ -65,11 +65,14 @@ pub(super) async fn grants_token(
         .agent_tokens
         .create(
             actor,
-            TokenName::parse("restricted").unwrap(),
-            scope,
-            None,
-            grants,
-            coffer_server::testkit::unlimited_areas(scope),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("restricted").unwrap(),
+                scope,
+                lifetime: None,
+                grants,
+                areas: coffer_server::testkit::unlimited_areas(scope),
+            },
         )
         .await
         .unwrap()
@@ -91,7 +94,7 @@ async fn post_token_form(
     if scope != "read" {
         form.push(("area_everything", "yes"));
     }
-    admin.post_form("/account/tokens", &form).await
+    admin.submit("/account/tokens", &form).await
 }
 
 /// The grants of the only token named `name`, by listing the store.
@@ -311,7 +314,7 @@ async fn account_level_equal_to_all_is_refused_when_editing() {
             "the help text says how to limit a token"
         );
         let refused = admin
-            .post_form(
+            .submit(
                 &path,
                 &[
                     ("csrf", &page.csrf()),
@@ -370,7 +373,7 @@ async fn bad_grant_fields_are_refused_and_never_echoed() {
         let mut form = vec![("csrf", csrf.as_str())];
         form.extend_from_slice(fields);
         let refused = admin
-            .post_form(&format!("/account/tokens/{id}/grants"), &form)
+            .submit(&format!("/account/tokens/{id}/grants"), &form)
             .await;
         assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "edit");
         assert!(!refused.body.contains(marker), "no echo from edit");
@@ -417,7 +420,7 @@ async fn grants_edit_requires_csrf() {
         vec![("all", "write")],
         vec![("csrf", "forged"), ("all", "write")],
     ] {
-        let refused = admin.post_form(&path, &fields).await;
+        let refused = admin.submit(&path, &fields).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN);
     }
     assert_eq!(server.store.token_grants(id).await.unwrap(), original);
@@ -430,14 +433,17 @@ async fn grants_edit_form_changes_access() {
         .agent_tokens
         .create(
             &alice,
-            TokenName::parse("editable").unwrap(),
-            Scope::Read,
-            None,
-            vec![TokenGrant {
-                target: GrantTarget::Account(checking),
-                level: AccountLevel::Transactions,
-            }],
-            coffer_server::testkit::unlimited_areas(Scope::Read),
+            coffer_server::auth::Check::AssumedForTests,
+            coffer_server::auth::NewToken {
+                name: TokenName::parse("editable").unwrap(),
+                scope: Scope::Read,
+                lifetime: None,
+                grants: vec![TokenGrant {
+                    target: GrantTarget::Account(checking),
+                    level: AccountLevel::Transactions,
+                }],
+                areas: coffer_server::testkit::unlimited_areas(Scope::Read),
+            },
         )
         .await
         .unwrap();
@@ -476,7 +482,7 @@ async fn grants_edit_form_changes_access() {
     let csrf = page.csrf();
     let savings_field = format!("account_{savings}");
     let moved = admin
-        .post_form(
+        .submit(
             &path,
             &[
                 ("csrf", &csrf),
@@ -500,7 +506,7 @@ async fn grants_edit_form_changes_access() {
 
     // An edit to nothing is refused, not read as no restriction at all.
     let refused = admin
-        .post_form(&path, &[("csrf", &csrf), ("all", "none")])
+        .submit(&path, &[("csrf", &csrf), ("all", "none")])
         .await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
@@ -511,7 +517,7 @@ async fn grants_edit_form_changes_access() {
 
     // Widening is an explicit `all`, kept as a grant.
     let widened = admin
-        .post_form(&path, &[("csrf", &csrf), ("all", "transactions")])
+        .submit(&path, &[("csrf", &csrf), ("all", "transactions")])
         .await;
     assert_eq!(widened.status, StatusCode::SEE_OTHER);
     assert_eq!(
@@ -529,7 +535,12 @@ async fn grants_edit_of_another_members_token_is_refused() {
     let (server, mut admin, alice, checking, _) = with_accounts().await;
     let invite = server
         .identity
-        .create_invite(&alice, Role::Member, None)
+        .create_invite(
+            &alice,
+            coffer_server::auth::Check::AssumedForTests,
+            Role::Member,
+            None,
+        )
         .await
         .unwrap();
     let mut bob = Browser::new(&server);
@@ -547,11 +558,11 @@ async fn grants_edit_of_another_members_token_is_refused() {
 
     let csrf = bob.get("/account").await.csrf();
     let refused = bob
-        .post_form(&path, &[("csrf", &csrf), ("all", "transactions")])
+        .submit(&path, &[("csrf", &csrf), ("all", "transactions")])
         .await;
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
     let missing = bob
-        .post_form(
+        .submit(
             &format!("/account/tokens/{}/grants", AgentTokenId::new()),
             &[("csrf", &csrf), ("all", "transactions")],
         )
@@ -565,7 +576,7 @@ async fn grants_edit_of_another_members_token_is_refused() {
 
     // Unparsable ids answer the same.
     let garbled = bob
-        .post_form(
+        .submit(
             "/account/tokens/not-an-id/grants",
             &[("csrf", &csrf), ("all", "transactions")],
         )
@@ -582,7 +593,7 @@ async fn grants_edit_of_another_members_token_is_refused() {
     let bob_token = grants_token(&server, &bob_actor, Scope::Read, original).await;
     let csrf = admin.get("/account").await.csrf();
     let changed = admin
-        .post_form(
+        .submit(
             &format!("/account/tokens/{bob_token}/grants"),
             &[("csrf", &csrf), ("all", "balances")],
         )
@@ -662,7 +673,7 @@ async fn revoked_tokens_offer_no_edit_and_refuse_one() {
     let page = admin.get("/account").await;
     assert!(!page.body.contains(&path), "no form for a revoked token");
     let refused = admin
-        .post_form(&path, &[("csrf", &page.csrf()), ("all", "balances")])
+        .submit(&path, &[("csrf", &page.csrf()), ("all", "balances")])
         .await;
     assert_eq!(refused.status, StatusCode::CONFLICT);
     assert_eq!(server.store.token_grants(id).await.unwrap(), original);
