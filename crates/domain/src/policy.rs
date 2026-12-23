@@ -8,6 +8,14 @@
 //! account no grant names is hidden. A token without grants, and every
 //! session, has uniform access at its scope.
 //!
+//! A writing token also carries [`TokenAreas`]: what it may change, never
+//! widening its scope or grants. A change is refused unless the token holds
+//! everything or the call names a [`WriteArea`] it holds
+//! ([`authorize_change`], [`authorize_account_change`],
+//! [`authorize_every_account_change`]). A call naming none needs everything. A
+//! hidden account is answered first, then scope, area and account level. A
+//! session is never limited by areas.
+//!
 //! Actions that touch more than one account, or accounts not yet granted,
 //! need an `all` grant ([`AccountAccess::sees_every_account`], checked by
 //! [`authorize_every_account`]):
