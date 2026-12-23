@@ -9,7 +9,7 @@ use super::{ITEMS, World, noon, one_off_on, outflow, usd, with, world};
 
 impl World {
     /// The three-month forecast from 15 October with planned income counted.
-    async fn from_october(&self) -> Value {
+    async fn seen_from_october(&self) -> Value {
         self.forecast_at("?as_of=2026-10-15&horizon_months=3&include_income=true")
             .await
     }
@@ -44,7 +44,7 @@ async fn a_settled_expense_is_never_counted_as_the_income_it_was_planned_as() {
     world.admin_send(Method::PATCH, &uri, &corrected).await;
     world.settle(&deposit, "2026-11", "paid").await;
 
-    let forecast = world.from_october().await;
+    let forecast = world.seen_from_october().await;
 
     assert!(
         forecast["surplus"] == usd(200_000),
@@ -66,7 +66,7 @@ async fn a_one_off_is_needed_at_the_amount_of_its_own_month() {
     let raised = json!({"amount": usd(50_000)});
     world.admin_send(Method::PATCH, &uri, &raised).await;
 
-    let forecast = world.from_october().await;
+    let forecast = world.seen_from_october().await;
 
     assert!(forecast["surplus"] == usd(150_000), "500.00 is needed");
 }

@@ -91,5 +91,5 @@ async fn a_net_refund_in_another_currency_is_said_with_its_sign() {
     let report = world.october().await;
 
     let line = World::goal_line(&report);
-    assert!(line["other_currencies"] == json!([yen(-2_000)]));
+    assert_eq!(line["other_currencies"], json!([yen(-2_000)]));
 }
