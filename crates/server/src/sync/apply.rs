@@ -120,10 +120,10 @@ pub enum Coverage {
     /// Every record posted on or after `start`: a pending record of that
     /// period that is absent has vanished.
     Window { start: Date },
-    /// The same, from a bank last heard of on the day that starts at `silent_from`, while
-    /// today starts at `today_from`: an absent pending record last reported between the two
-    /// has vanished only if a record of the fetch posts it, since the bank said nothing of
-    /// it since.
+    /// The same, from a bank known to have spoken only since what was last reported before
+    /// `silent_from`, while today starts at `today_from`: an absent pending record last
+    /// reported between the two has vanished only if a record of the fetch posts it, since
+    /// the bank said nothing of it since.
     HeardWindow {
         start: Date,
         silent_from: Timestamp,

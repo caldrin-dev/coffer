@@ -17,7 +17,7 @@ macro_rules! columns {
         "id, connection_id, provider_account_id, name, institution, currency_raw, kind_hint, \
          account_id, last_balance_raw, last_balance_on, error, first_seen_at, last_seen_at, \
          last_applied_at, held_syncs, hold_released, released_records, release_withdrawn, \
-         held_records, old_balance_refused, dismissed_at, heard_to, \
+         held_records, old_balance_refused, dismissed_at, heard_to, last_balance_told_at, \
          (SELECT group_concat(first_day || ' ' || last_day, ',' ORDER BY first_day) \
           FROM missing_days WHERE provider_account_id = provider_accounts.id) AS missing"
     };
@@ -30,7 +30,9 @@ macro_rules! insert_provider_account {
         concat!(
             "INSERT INTO provider_accounts (id, connection_id, provider_account_id, name, \
              institution, currency_raw, kind_hint, last_balance_raw, last_balance_on, \
-             first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             first_seen_at, last_seen_at, last_balance_told_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, \
+             CASE WHEN ?9 IS NOT NULL THEN ?10 END) \
              ON CONFLICT (connection_id, provider_account_id) DO UPDATE SET ",
             $on_conflict,
             " RETURNING id"
@@ -98,8 +100,10 @@ pub struct ProviderAccountRecord {
     /// When a member dismissed it, leaving it unbound on purpose; `None` while it is not
     /// dismissed, and always for a bound one.
     pub dismissed_at: Option<Timestamp>,
-    /// The latest day its bank is known to have spoken of; `None` until an answer is applied,
-    /// and for a cursor provider.
+    /// When the provider first gave the day of the last balance it reported.
+    pub last_balance_told_at: Option<Timestamp>,
+    /// The latest day its bank is known to have spoken of, from the first day of the first
+    /// window that listed it on; `None` for a cursor provider.
     pub heard_to: Option<Date>,
     /// The days its provider could no longer give when its bank spoke again, oldest first.
     pub missing: Vec<MissingDays>,
@@ -167,6 +171,7 @@ fn provider_account_from_row(row: &SqliteRow) -> Result<ProviderAccountRecord, S
             .map_err(|_| corrupt("a negative record count"))?,
         old_balance_refused: int(row, "old_balance_refused")? != 0,
         dismissed_at: time_opt(row, "dismissed_at")?,
+        last_balance_told_at: time_opt(row, "last_balance_told_at")?,
         heard_to: parsed_opt(row, "heard_to")?,
         missing,
     })
@@ -252,6 +257,10 @@ impl StoreTx {
                  WHEN excluded.last_balance_raw IS NOT NULL THEN excluded.last_balance_on \
                  WHEN excluded.currency_raw != currency_raw THEN NULL \
                  ELSE last_balance_on END, \
+             last_balance_told_at = CASE \
+                 WHEN excluded.last_balance_on IS NULL \
+                     OR excluded.last_balance_on = last_balance_on THEN last_balance_told_at \
+                 ELSE excluded.last_balance_told_at END, \
              last_seen_at = excluded.last_seen_at"
         );
         self.write_provider_account(SQL, upsert).await
@@ -292,7 +301,6 @@ impl StoreTx {
             .bind(upsert.kind_hint.map(AccountKind::as_str))
             .bind(balance_raw)
             .bind(balance_on)
-            .bind(seen)
             .bind(seen)
             .fetch_one(&mut *self.tx)
             .await
@@ -404,11 +412,11 @@ impl StoreTx {
         let Some(MissingDays { from, until }) = missing else {
             return Ok(());
         };
-        // One that goes on where the last one ended makes it longer, so a bank always as far
-        // behind as the provider goes adds no row a day.
+        // One that goes on where the last one ended, on its last day or the day after, makes it
+        // longer, so a bank always as far behind as the provider goes adds no row a day.
         let longer = sqlx::query(
-            "UPDATE missing_days SET last_day = ? \
-             WHERE provider_account_id = ? AND last_day = date(?, '-1 day')",
+            "UPDATE missing_days SET last_day = ?1 \
+             WHERE provider_account_id = ?2 AND last_day IN (?3, date(?3, '-1 day'))",
         )
         .bind(until.to_string())
         .bind(id.to_string())

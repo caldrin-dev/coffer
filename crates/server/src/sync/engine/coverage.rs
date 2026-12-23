@@ -1,5 +1,12 @@
 //! What an answer to a window of days says by what it holds and by what it leaves out (spec
 //! §6.2, "Last heard" and "Missing days"). Nothing here reads a provider's errors.
+//!
+//! An account's last heard day (`heard_to`) is the newest day that a balance or a transaction
+//! of an applied answer is dated, starting from the first day of the window of the first
+//! answer that lists the account, and never going back. A date a day ahead when coffer first
+//! got it counts as that earlier day once its own has come; one further ahead never counts.
+
+use std::cmp::Reverse;
 
 use coffer_store::{MissingDays, ProviderAccountRecord, StoreTx};
 use jiff::civil::Date;
@@ -19,85 +26,141 @@ pub(super) struct Answer<'a> {
     pub(super) start: Date,
     pub(super) balance_on: Option<Date>,
     pub(super) transactions: &'a [NormalizedTransaction],
+    pub(super) now: Timestamp,
     pub(super) today: Date,
     pub(super) zone: &'a TimeZone,
+}
+
+/// What a bank is known to have said by an answer.
+struct Words {
+    /// The newest day it spoke of.
+    latest: Option<Date>,
+    /// It spoke after anything last listed before this.
+    since: Timestamp,
+}
+
+/// Starts the history of an account that is listed for the first time, whatever becomes of
+/// what the answer says of it: it is owed every day from the first one of that window on.
+pub(super) async fn start_history(
+    tx: &mut StoreTx,
+    account: &mut ProviderAccountRecord,
+    coverage: Coverage,
+) -> Result<(), SyncError> {
+    if let (None, Coverage::Window { start }) = (account.heard_to, coverage) {
+        tx.set_provider_account_heard(account.id, start, None)
+            .await?;
+        account.heard_to = Some(start);
+    }
+    Ok(())
 }
 
 impl Answer<'_> {
     /// Records up to which day the bank behind `account` is now known to have spoken, and
     /// returns what the answer covers and the days it shows to be lost: from the last one
-    /// heard of, itself heard only in part, to the one before the whole window. An answer to
-    /// a shorter window can't tell that days are lost, so it leaves them to the next whole one.
+    /// heard of, itself heard only in part, to the new one or the last before the whole
+    /// window. An answer to a shorter window can't tell that days are lost, so it leaves them
+    /// to the next whole one.
     pub(super) async fn hear(
         &self,
         tx: &mut StoreTx,
         account: &ProviderAccountRecord,
     ) -> Result<(Coverage, Option<MissingDays>), SyncError> {
-        let newest = self.dated().map(|(day, _)| day).max();
-        let latest = self.balance_on.map(|day| day.min(self.today)).max(newest);
-        let (heard_to, missing) = match (account.heard_to, latest) {
-            // Nobody expects what is older than the first answer went back.
-            (None, latest) => (latest.map_or(self.start, |day| day.max(self.start)), None),
-            (Some(known), Some(latest)) if latest > known && latest >= self.start => {
-                let missing = lost_days(known, self.start);
-                if missing.is_some() && self.asked != Asked::Whole {
-                    (known, None)
-                } else {
-                    (latest, missing)
-                }
+        let words = self.words(tx, account).await?;
+        let known = account.heard_to.unwrap_or(self.start);
+        let can_tell = self.asked == Asked::Whole || known >= self.start;
+        let missing = match words.latest {
+            Some(latest) if latest > known && can_tell => {
+                let missing = lost_days(known, latest, self.start);
+                tx.set_provider_account_heard(account.id, latest, missing)
+                    .await?;
+                missing
             }
-            (Some(known), _) => (known, None),
+            _ => None,
         };
-        let silent_from = self.silent_from(tx, account, heard_to).await?;
-        if account.heard_to != Some(heard_to) {
-            tx.set_provider_account_heard(account.id, heard_to, missing)
-                .await?;
-        }
         let coverage = Coverage::HeardWindow {
             // What was still open before a shorter window is not listed in it either.
             start: match self.asked {
                 Asked::Whole => Date::MIN,
                 Asked::Recent | Asked::Changes => self.start,
             },
-            silent_from: self.midnight(silent_from)?,
+            silent_from: words.since,
             today_from: self.midnight(self.today)?,
         };
         Ok((coverage, missing))
     }
 
-    /// The first day since when the bank may have said nothing: the last one heard of, or the
-    /// day after a transaction coffer did not know. A bank that lists a new one spoke after it
-    /// was made, so also after a pending record last listed on that day or before. One that
-    /// can't be stored would be new on every sync, so it says nothing.
-    async fn silent_from(
+    /// What this answer says by itself, every day of it read in one zone: the stored last
+    /// heard day may have been read in another. A balance was said after everything listed on
+    /// the days before its own. A transaction was said after everything last listed on its day
+    /// or before, and before coffer first got it.
+    async fn words(
         &self,
         tx: &mut StoreTx,
         account: &ProviderAccountRecord,
-        heard_to: Date,
-    ) -> Result<Date, SyncError> {
-        let mut silent_from = heard_to;
-        for (day, transaction) in self.dated() {
-            if day >= silent_from
-                && is_well_formed(transaction)
-                && tx
-                    .find_source(account.connection, &transaction.provider_id)
-                    .await?
-                    .is_none()
-            {
-                silent_from = day
-                    .tomorrow()
-                    .map_err(|_| SyncError::Invalid(DAY_OUT_OF_RANGE))?;
+    ) -> Result<Words, SyncError> {
+        let balance_told_at = account.last_balance_told_at.unwrap_or(self.now);
+        let balance_on = self
+            .balance_on
+            .and_then(|day| self.spoken_on(day, balance_told_at));
+        let mut words = Words {
+            latest: balance_on,
+            since: match balance_on {
+                Some(day) => self.midnight(day)?,
+                None => Timestamp::MIN,
+            },
+        };
+        // One that can't be stored would be new on every sync, so it says nothing.
+        let mut dated: Vec<&NormalizedTransaction> = self
+            .transactions
+            .iter()
+            .filter(|one| one.date_reported && one.posted_on <= self.today && is_well_formed(one))
+            .collect();
+        dated.sort_by_key(|one| Reverse(one.posted_on));
+        for transaction in dated {
+            let day = transaction.posted_on;
+            let next = day
+                .tomorrow()
+                .map_err(|_| SyncError::Invalid(DAY_OUT_OF_RANGE))?;
+            let day_ends = self.midnight(next)?;
+            if words.latest >= Some(day) && words.since >= day_ends {
+                // Neither this one nor an older one says more.
+                break;
+            }
+            let told_at = self.told_at(tx, account, transaction).await?;
+            if let Some(day) = self.spoken_on(day, told_at) {
+                words.latest = words.latest.max(Some(day));
+                words.since = words.since.max(day_ends.min(told_at));
             }
         }
-        Ok(silent_from)
+        Ok(words)
     }
 
-    /// The transactions the provider dated, each with its day, or today for a later one.
-    fn dated(&self) -> impl Iterator<Item = (Date, &NormalizedTransaction)> {
-        self.transactions
-            .iter()
-            .filter(|transaction| transaction.date_reported)
-            .map(|transaction| (transaction.posted_on.min(self.today), transaction))
+    /// The day the bank spoke on, by the date `day` that coffer first got at `told_at`. A bank
+    /// ahead of the household's zone can date something tomorrow, which counts once that day
+    /// comes, as said on the day coffer got it. A later date says nothing, then or ever.
+    fn spoken_on(&self, day: Date, told_at: Timestamp) -> Option<Date> {
+        let told_on = told_at.to_zoned_datetime(self.zone.clone()).date();
+        let counts = day <= self.today && day <= told_on.tomorrow().unwrap_or(told_on);
+        counts.then_some(day.min(told_on))
+    }
+
+    /// When coffer first got `transaction` with the date it has: now for one it did not know,
+    /// or whose date moved.
+    async fn told_at(
+        &self,
+        tx: &mut StoreTx,
+        account: &ProviderAccountRecord,
+        transaction: &NormalizedTransaction,
+    ) -> Result<Timestamp, SyncError> {
+        let known = tx
+            .find_source(account.connection, &transaction.provider_id)
+            .await?;
+        Ok(known
+            .filter(|known| match &transaction.dating {
+                Some(dating) => dating.keeps_dated_day(known),
+                None => known.fields.posted_on == transaction.posted_on,
+            })
+            .map_or(self.now, |known| known.first_seen_at))
     }
 
     fn midnight(&self, day: Date) -> Result<Timestamp, SyncError> {
@@ -108,8 +171,8 @@ impl Answer<'_> {
     }
 }
 
-/// The days from `known` to the one before `start`.
-fn lost_days(known: Date, start: Date) -> Option<MissingDays> {
-    let until = start.checked_sub(Span::new().days(1)).ok()?;
+/// The days from `known` to `latest` that lie before `start`.
+fn lost_days(known: Date, latest: Date, start: Date) -> Option<MissingDays> {
+    let until = start.checked_sub(Span::new().days(1)).ok()?.min(latest);
     (known <= until).then_some(MissingDays { from: known, until })
 }

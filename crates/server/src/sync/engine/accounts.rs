@@ -13,7 +13,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 
 use super::convert::{AccountRefusal, Converted, check_account, convert};
-use super::coverage::Answer;
+use super::coverage::{Answer, start_history};
 use super::fetch::Asked;
 use super::results::{AccountOutcome, Totals, joined_errors, outcome};
 use super::{ReportedBalance, SyncService, record_balance, same_credentials, still_current};
@@ -402,6 +402,7 @@ impl SyncService {
             balance: None,
             seen_at: now,
         };
+        let coverage = data.coverage;
         match self
             .try_apply_account(upsert.clone(), data, (&records, release), asked)
             .await
@@ -409,7 +410,10 @@ impl SyncService {
             Ok(outcome) => outcome,
             Err(err) => {
                 tracing::warn!(connection = %connection, error = ?err, "provider account not applied");
-                match self.record_account_failure(upsert, &records).await {
+                match self
+                    .record_account_failure(upsert, &records, coverage)
+                    .await
+                {
                     Ok(outcome) => outcome,
                     Err(err) => {
                         tracing::error!(
@@ -466,11 +470,12 @@ impl SyncService {
         }
         // A report with an error or no currency says nothing about what the
         // account is, and the account is refused below.
-        let record = if data.error.is_some() || data.currency.is_empty() {
+        let mut record = if data.error.is_some() || data.currency.is_empty() {
             tx.upsert_failed_provider_account(upsert).await?
         } else {
             tx.upsert_provider_account(upsert).await?
         };
+        start_history(&mut tx, &mut record, data.coverage).await?;
 
         let (account, currency) = match check_account(&mut tx, &record, &data).await? {
             Ok(checked) => checked,
@@ -520,6 +525,7 @@ impl SyncService {
                 start,
                 balance_on,
                 transactions: &transactions,
+                now,
                 today,
                 zone: &zone,
             };
@@ -562,12 +568,14 @@ impl SyncService {
         &self,
         upsert: ProviderAccountUpsert,
         records: &Records,
-    ) -> Result<AccountOutcome, StoreError> {
+        coverage: Coverage,
+    ) -> Result<AccountOutcome, SyncError> {
         let mut tx = self.store.begin().await?;
         if tx.get_connection(upsert.connection).await?.status == ConnectionStatus::Removed {
             return Ok(AccountOutcome::ConnectionRemoved);
         }
-        let record = tx.upsert_failed_provider_account(upsert).await?;
+        let mut record = tx.upsert_failed_provider_account(upsert).await?;
+        start_history(&mut tx, &mut record, coverage).await?;
         tx.set_provider_account_error(record.id, Some(ACCOUNT_NOT_STORED.to_owned()))
             .await?;
         let hold = records.hold(&mut tx, &record).await?;

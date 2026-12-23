@@ -4,6 +4,7 @@
 use coffer_domain::accounts::AccountKind;
 use coffer_domain::ids::AccountId;
 use coffer_domain::sync::SyncRunStatus;
+use coffer_domain::time::IanaZone;
 use coffer_store::MissingDays;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -16,17 +17,32 @@ const NAMELESS: &str = "One of your connections may need attention";
 const LATE: &str = "ACT-LATE";
 
 impl Household {
-    fn hours_pass(&self, hours: i64) {
-        let clock = &self.world.server.clock;
-        clock.advance(SignedDuration::from_hours(hours));
+    pub(super) fn hours_pass(&self, hours: i64) {
+        self.seconds_pass(hours * 60 * 60);
     }
 
-    fn day(&self, days_ago: i64) -> Date {
+    pub(super) fn seconds_pass(&self, seconds: i64) {
+        let clock = &self.world.server.clock;
+        clock.advance(SignedDuration::from_secs(seconds));
+    }
+
+    /// The household moves to `zone`.
+    pub(super) async fn moves_to(&self, zone: &str) {
+        let zone = IanaZone::parse(zone).unwrap();
+        let mut tx = self.world.server.store.begin().await.unwrap();
+        // A day far ahead leaves the daily table alone.
+        tx.set_household_zone(Some(&zone), Date::constant(2099, 1, 1))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    pub(super) fn day(&self, days_ago: i64) -> Date {
         day_of(self.days_ago(days_ago))
     }
 
     /// An account at each of two banks, both synced once.
-    async fn two_banks() -> (Self, AccountId, AccountId) {
+    pub(super) async fn two_banks() -> (Self, AccountId, AccountId) {
         let home = Self::new().await;
         home.opens(CARD);
         home.opens_at(OAK_BANK, CHECKING);
@@ -262,9 +278,17 @@ async fn a_repeated_answer_is_never_the_bank_speaking() {
     });
 
     for day in 1..=5 {
+        if day == 2 {
+            // New since the hold was last listed, and from long before.
+            let oldest = home.purchase(40, "OLDEST", "-40.00");
+            home.change(CARD, |account| account.purchases.push(oldest));
+        }
         home.live_with(CHECKING, 1).await;
-        let shops = home.shops(card).await;
-        assert_eq!(shops, ["HOTEL (hold)", "OLDER", "SHOP"], "day {day}");
+        let mut shops = vec!["HOTEL (hold)", "OLDER", "OLDEST", "SHOP"];
+        if day == 1 {
+            shops.remove(2);
+        }
+        assert_eq!(home.shops(card).await, shops, "day {day}");
     }
 }
 
@@ -329,10 +353,10 @@ async fn a_charge_posts_its_hold_before_the_bank_says_more() {
     }
 }
 
-/// However often the schedule syncs, a day has at most two whole windows, and each sync is one
+/// However often the schedule syncs, a day has one whole window or two, and each sync is one
 /// request.
 #[tokio::test]
-async fn a_day_of_syncs_has_at_most_two_whole_windows() {
+async fn a_day_of_syncs_has_one_whole_window_or_two() {
     let (home, _, _) = Household::two_banks().await;
     for hours in [2, 6, 24] {
         let before = home.asked().1;
@@ -346,8 +370,11 @@ async fn a_day_of_syncs_has_at_most_two_whole_windows() {
         let asked = &bank.asked_from[before..];
         assert_eq!(i64::try_from(asked.len()).unwrap(), syncs, "{hours} hours");
         // Each went back 88 days from its own day, so before 80 days before the first.
-        let whole = asked.iter().filter(|&&from| from < start - 80 * 86_400);
-        assert!(whole.count() <= 8, "every {hours} hours");
+        for (day, asked) in asked.chunks(usize::try_from(24 / hours).unwrap()).enumerate() {
+            let whole = asked.iter().filter(|&&from| from < start - 80 * 86_400);
+            let whole = whole.count();
+            assert!((1..=2).contains(&whole), "every {hours} hours, day {day}");
+        }
     }
 }
 
@@ -372,18 +399,34 @@ async fn whatever_a_bank_listed_is_stored_or_named_beside_nameless_errors() {
     live_through([2, 4], NAMELESS).await;
 }
 
-/// Over timelines of breaks with and without errors, idle weeks, days with coffer off and an
+const ZONES: [&str; 3] = ["UTC", "America/Los_Angeles", "Pacific/Auckland"];
+
+/// Whether the day of `second`, as read in one of the zones the household `lived_in`, is
+/// named. A day heard of in one zone can be read as the one beside it in the next.
+fn is_named(second: i64, named: &[MissingDays], lived_in: &[&str]) -> bool {
+    let at = Timestamp::from_second(second).unwrap();
+    lived_in.iter().any(|zone| {
+        let day = at.to_zoned_datetime(TimeZone::get(zone).unwrap()).date();
+        named
+            .iter()
+            .any(|days| days.from <= day && day <= days.until)
+    })
+}
+
+/// Over timelines of breaks with and without errors, idle weeks, days with coffer off, days of
+/// refused answers, balances dated days ago, dates to come, moves to another zone and an
 /// account added late, whatever a bank listed is stored, or its day is named. A bank that
 /// always answered is never said to miss anything.
-async fn live_through(seeds: [u64; 2], error: &'static str) {
+async fn live_through(seeds: impl IntoIterator<Item = u64>, error: &'static str) {
     for seed in seeds {
         let mut dice = Dice(seed);
         let (home, _, _) = Household::two_banks().await;
-        let mut late_bought = home.day(0);
-        let mut late_first_asked = None;
-        let mut bought: Vec<(&'static str, &'static str, Date)> = Vec::new();
+        let (mut late_bought, mut late_from) = (0, 0);
+        let mut bought: Vec<(&'static str, &'static str, i64)> = Vec::new();
         let mut unheard = Vec::new();
         let (mut broken_for, mut idle_for, mut off_for) = (0, 0, 0);
+        let mut refused_for = 0;
+        let mut lived_in = vec!["UTC"];
         for step in 0..600 {
             home.hours_pass(8);
             if broken_for == 0 && dice.below(60) == 0 {
@@ -400,37 +443,69 @@ async fn live_through(seeds: [u64; 2], error: &'static str) {
             if off_for == 0 && dice.below(90) == 0 {
                 off_for = 1 + dice.below(120);
             }
+            if refused_for == 0 && dice.below(120) == 0 {
+                refused_for = 1 + dice.below(300);
+            }
+            let currency = if refused_for == 0 { "USD" } else { "EUR" };
+            home.change(CARD, |account| account.currency = currency);
+            if dice.below(120) == 0 {
+                let zone = ZONES[usize::try_from(dice.below(3)).unwrap()];
+                home.moves_to(zone).await;
+                lived_in.push(zone);
+            }
             if idle_for == 0 && dice.below(3) == 0 {
                 let shop: &'static str = Box::leak(format!("CARD {step}").into_boxed_str());
                 let amount = Box::leak(format!("-{step}.10").into_boxed_str());
-                bought.push((CARD, shop, home.day(0)));
+                bought.push((CARD, shop, home.days_ago(0)));
                 unheard.push(home.purchase(0, shop, amount));
             }
+            // A date that coffer first gets once it has come is like any other, so one to come
+            // is given only when coffer gets it at once.
+            let mut to_come = false;
             if broken_for == 0 {
                 home.errors(Vec::new());
                 home.learns(CARD, std::mem::take(&mut unheard));
+                let days = 1 + i64::try_from(dice.below(40)).unwrap();
+                to_come = off_for == 0 && refused_for == 0 && dice.below(40) == 0;
+                match (to_come, dice.below(3)) {
+                    (true, 0) => {
+                        let balance_at = home.days_ago(-days);
+                        home.change(CARD, |account| account.balance_at = balance_at);
+                    }
+                    (true, _) => {
+                        let shop: &'static str =
+                            Box::leak(format!("BOOKED {step}").into_boxed_str());
+                        bought.push((CARD, shop, home.days_ago(-days)));
+                        home.learns(CARD, vec![home.purchase(-days, shop, "-3.00")]);
+                    }
+                    (false, 0) => {
+                        let balance_at = home.days_ago(days);
+                        home.change(CARD, |account| account.balance_at = balance_at);
+                    }
+                    (false, _) => {}
+                }
             }
             home.learns(CHECKING, Vec::new());
             if step % 6 == 0 {
                 let shop: &'static str = Box::leak(format!("CHECKING {step}").into_boxed_str());
-                bought.push((CHECKING, shop, home.day(0)));
+                bought.push((CHECKING, shop, home.days_ago(0)));
                 home.learns(CHECKING, vec![home.purchase(0, shop, "-7.00")]);
             }
             if step == 300 {
                 home.opens(LATE);
-                late_bought = home.day(80);
+                late_bought = home.days_ago(80);
+                late_from = home.asked().1;
                 home.learns(LATE, vec![home.purchase(80, "LATE", "-1.00")]);
             }
-            if off_for == 0 && dice.below(2) == 0 {
+            if to_come || (off_for == 0 && dice.below(2) == 0) {
                 home.sync().await;
-                if step >= 300 && home.asked().0 > 80 {
-                    late_first_asked.get_or_insert(home.day(88));
-                }
             }
+            refused_for = refused_for.saturating_sub(1);
             broken_for = broken_for.saturating_sub(1);
             idle_for = idle_for.saturating_sub(1);
             off_for = off_for.saturating_sub(1);
         }
+        home.change(CARD, |account| account.currency = "USD");
         home.learns(CARD, unheard);
         home.day_passes();
         home.sync().await;
@@ -438,17 +513,19 @@ async fn live_through(seeds: [u64; 2], error: &'static str) {
         // With coffer off when the account came, its first window can start after the purchase,
         // as a new connection's can: nobody said that one would come.
         let late = home.world.bind(LATE, AccountKind::Savings).await;
-        let in_reach = late_first_asked.unwrap_or(home.day(88)) <= late_bought;
+        let in_reach = {
+            let asked = &home.bank.lock().unwrap().asked_from;
+            asked[late_from..].iter().any(|&from| from <= late_bought)
+        };
         let arrived = !home.shops(late).await.is_empty();
         assert_eq!(arrived, in_reach, "{LATE}, seed {seed}");
         assert_eq!(home.missing(CHECKING).await, [], "seed {seed}");
         let named = home.missing(CARD).await;
         let mut tx = home.world.server.store.begin().await.unwrap();
-        for (account, shop, day) in bought {
+        for (account, shop, second) in bought {
             let id = format!("{shop}-false");
             let known = tx.find_source(home.connection, &id).await.unwrap();
-            let lost = |days: &MissingDays| days.from <= day && day <= days.until;
-            let told = account == CARD && named.iter().any(lost);
+            let told = account == CARD && is_named(second, &named, &lived_in);
             assert!(known.is_some() || told, "{account}, seed {seed}");
         }
     }

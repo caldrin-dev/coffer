@@ -8,6 +8,7 @@ use coffer_server::ledger::settings::ForecastSettingsPatch;
 use coffer_server::ledger::transactions::Patch;
 use coffer_server::testkit::browser::Browser;
 use coffer_server::testkit::{INJECTED_FAILURE_RECORD_ID, TestServer};
+use coffer_store::MissingDays;
 use jiff::civil::date;
 use jiff::{SignedDuration, Span, Timestamp};
 use secrecy::ExposeSecret as _;
@@ -82,9 +83,17 @@ async fn a_failed_account_gets_the_next_whole_window() {
     fetch(&world, true);
     assert_eq!(world.sync().await.status, SyncRunStatus::Partial);
     world.server.clock.advance(day);
-    // Run 2: x is applied this time.
+    // Run 2: x is applied this time. It was owed the first day of run 1's window, which is out
+    // of reach by now, so that one day is named.
+    let owed = world.days_ago(89);
     fetch(&world, false);
-    assert_eq!(world.sync().await.status, SyncRunStatus::Succeeded);
+    assert_eq!(world.sync().await.status, SyncRunStatus::Partial);
+    let one_day = MissingDays {
+        from: owed,
+        until: owed,
+    };
+    assert_eq!(world.provider_account("acct-x").await.missing, [one_day]);
+    assert_eq!(world.provider_account("acct-y").await.missing, []);
     let x_applied = world.today();
     world.server.clock.advance(SignedDuration::from_mins(1));
     // Run 3: x fails again.

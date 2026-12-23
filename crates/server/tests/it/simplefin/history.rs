@@ -27,6 +27,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 mod breaks;
+mod heard;
 
 const CHECKING: &str = "ACT-CHECKING";
 const CARD: &str = "ACT-CARD";
@@ -605,11 +606,12 @@ async fn the_upgrade_keeps_a_merge_whose_hold_is_no_longer_listed() {
     home.sync().await;
     let checking = home.world.bind(CHECKING, AccountKind::Checking).await;
     home.merges(checking, "INN", "INN DEPOSIT").await;
+    home.live_with(CHECKING, 3).await;
     let merged = home.bought_at(checking, "INN").await;
+    assert_eq!(merged.sources.len(), 2, "the hold's record is still there");
     home.change(CHECKING, |account| {
         account.purchases.retain(|one| !one.pending);
     });
-    home.live_with(CHECKING, 3).await;
 
     home.upgrades().await;
     assert_eq!(home.sync().await, SyncRunStatus::Succeeded);
@@ -619,4 +621,5 @@ async fn the_upgrade_keeps_a_merge_whose_hold_is_no_longer_listed() {
     let after = home.bought_at(checking, "INN").await;
     let shown = |txn: &TransactionRecord| (txn.id, txn.posted_on, txn.amount_minor, txn.pending);
     assert!(shown(&after) == shown(&merged), "the charge changed");
+    assert_eq!(after.sources.len(), 1, "the whole window dropped its record");
 }
