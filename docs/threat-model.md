@@ -517,7 +517,8 @@
   transactions, and removing the connection stops further imports.
   Whether a bank has spoken rests on its word too, and no error text is read for it. A
   balance date or a new transaction it invents, dated no later than tomorrow (a later date
-  is ignored, and tomorrow counts as today), lets it drop pending records it leaves out, and hide lost days: the account looks
+  is ignored, and tomorrow counts as today), lets it drop pending records it leaves out,
+  and hide lost days: the account looks
   heard from, so days it never sent are not named. An answer over the size or count limits is
   refused, and the whole window, asked about once a day and after every failure to get one,
   is the largest: an account that outgrows the limits stops syncing with an error. This is

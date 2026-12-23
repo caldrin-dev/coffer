@@ -287,7 +287,8 @@ coffer uses:
   and no user state is deleted, one with user state is kept and flagged for
   review. SimpleFin never says a pending record was withdrawn, so leaving one out counts
   only if the answer shows that the bank has spoken since the day it was last listed: its
-  balance says so for a later day, or it lists a transaction dated on or after that day that coffer
+  balance says so for a later day, or it lists a transaction dated on or after that day that
+  coffer
   first got after the pending one was last listed, in this answer or a shorter one before
   (one that can't be stored is new every time, so it says nothing). The days compared are all
   read in the zone of that moment, so a change of zone removes none. A record last listed
