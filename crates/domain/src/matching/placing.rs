@@ -302,10 +302,10 @@ impl<'a> Fetch<'a> {
         let open = self.still_open();
         let forms = [Reported::Pending, Reported::Posted];
         let [pending, posted] = forms.map(|form| OtherForm::of(&self, form));
-        let mut brought: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut new_holds: HashMap<usize, Vec<usize>> = HashMap::new();
         for &record in self.by_id {
             if let Some(Placement::With(replacement)) = self.placed[record] {
-                brought.entry(replacement).or_default().push(record);
+                new_holds.entry(replacement).or_default().push(record);
             }
         }
         let place_of = |record: usize| {
@@ -318,7 +318,7 @@ impl<'a> Fetch<'a> {
                 *nearest = near.min(*nearest);
             };
             // A hold it replaces, new as well, may be one another provider holds.
-            let holds = brought.get(&record).into_iter().flatten();
+            let holds = new_holds.get(&record).into_iter().flatten();
             for &one in [record].iter().chain(holds) {
                 let bought = &self.bought[one];
                 for (apart, place) in

@@ -113,7 +113,7 @@ mod tests {
             [first.transaction],
             "13 to 9, 9 to 5, 6 to 2, 2 to 1"
         );
-        assert!(group.reached_from(date(2026, 10, 14)).is_empty());
+        assert_eq!(group.reached_from(date(2026, 10, 14)), []);
     }
 
     #[test]
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn a_gap_of_more_than_four_days_ends_it() {
         let group = Regrouping::new([shared(1, &[]), shared(6, &[6]), shared(7, &[7])]);
-        assert!(group.reached_from(date(2026, 10, 8)).is_empty());
+        assert_eq!(group.reached_from(date(2026, 10, 8)), []);
     }
 
     #[test]
