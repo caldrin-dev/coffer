@@ -94,6 +94,8 @@ impl StoreTx {
         sqlx::query(
             "UPDATE transaction_sources AS s \
              SET left_transaction_id = transaction_id, transaction_id = NULL, \
+                 left_began_as_hold = (SELECT began_as_hold FROM transactions t \
+                     WHERE t.id = s.transaction_id), \
                  left_shown = EXISTS (SELECT 1 FROM transactions t \
                      WHERE t.id = s.transaction_id AND t.posted_on = s.posted_on \
                      AND t.transacted_on IS s.transacted_on AND t.pending = s.pending \

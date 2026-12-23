@@ -86,8 +86,9 @@ impl StoreTx {
         replacement: SourceRecordId,
     ) -> Result<(), StoreError> {
         sqlx::query(
-            "UPDATE transaction_sources SET left_transaction_id = \
-             (SELECT left_transaction_id FROM transaction_sources WHERE id = ?) \
+            "UPDATE transaction_sources SET (left_transaction_id, left_began_as_hold) = \
+             (SELECT left_transaction_id, left_began_as_hold \
+              FROM transaction_sources WHERE id = ?) \
              WHERE id = ? AND transaction_id IS NULL",
         )
         .bind(source.to_string())
@@ -96,6 +97,30 @@ impl StoreTx {
         .await
         .map_err(StoreError::from_sqlx)?;
         self.show_when_back(replacement).await
+    }
+
+    /// `transaction` began as a hold if it had when a record of `provider_account` left it,
+    /// which is about to be put back.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if it does not exist. Otherwise backend failures.
+    pub async fn take_back_hold(
+        &mut self,
+        transaction: TransactionId,
+        provider_account: ProviderAccountId,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query(
+            "UPDATE transactions SET began_as_hold = MAX(began_as_hold, EXISTS ( \
+                 SELECT 1 FROM transaction_sources WHERE left_transaction_id = ?1 \
+                 AND provider_account_ref = ?2 AND left_began_as_hold = 1)) WHERE id = ?1",
+        )
+        .bind(transaction.to_string())
+        .bind(provider_account.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
     }
 
     /// The transactions that a held record of another provider account than

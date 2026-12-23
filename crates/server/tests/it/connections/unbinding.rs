@@ -197,6 +197,40 @@ async fn an_unbind_during_a_sync_holds_what_it_brings() {
     assert_eq!(tx.held_sources(feed.id).await.unwrap().len(), 2);
 }
 
+/// Bound to the wrong account, then to the right one, with a balance entered by hand in each.
+#[tokio::test]
+async fn the_daily_values_of_both_accounts_are_a_rebuilds_after_a_move() {
+    let world = world().await;
+    let store = &world.server.store;
+    world.report(5, "10.00", "USD").await;
+    let wrong = world.account("Checking", "USD").await;
+    let right = world.account("Savings", "USD").await;
+    world.manual(wrong, world.day(6), 700).await;
+    world.manual(right, world.day(4), 900).await;
+    store.rebuild_net_worth(world.today()).await.unwrap();
+    world.bind_feed(wrong).await;
+    world.report(3, "12.00", "USD").await;
+
+    world.unbind_feed().await.unwrap();
+    world.report(2, "13.00", "USD").await;
+    world.bind_feed(right).await;
+
+    let moved = store.daily_values_for_tests().await.unwrap();
+    store.rebuild_net_worth(world.today()).await.unwrap();
+    let rebuilt = store.daily_values_for_tests().await.unwrap();
+    assert!(!moved.is_empty(), "no values");
+    assert!(moved == rebuilt, "not what a rebuild writes");
+    let minor = |on, minor, source: &str| (world.day(on).to_string(), minor, source.to_owned());
+    assert_eq!(world.history(wrong).await, [minor(6, 700, "manual")]);
+    let there = [
+        minor(2, 1300, "sync"),
+        minor(3, 1200, "sync"),
+        minor(4, 900, "manual"),
+        minor(5, 1000, "sync"),
+    ];
+    assert_eq!(world.history(right).await, there);
+}
+
 /// The provider changes its account's currency after someone wrote on a transaction of it:
 /// no account of the new currency takes that transaction, and nothing is bound or created.
 #[tokio::test]

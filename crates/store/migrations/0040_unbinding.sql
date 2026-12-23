@@ -16,6 +16,12 @@ ALTER TABLE transaction_sources
     ADD COLUMN left_shown INTEGER NOT NULL DEFAULT 0
         CHECK (left_shown = 0 OR (left_shown = 1 AND transaction_id IS NULL));
 
+-- Whether that transaction was known to have begun as a hold when this record left it. Read
+-- only for a held record: where another provider's stays, the transaction forgets it.
+ALTER TABLE transaction_sources
+    ADD COLUMN left_began_as_hold INTEGER NOT NULL DEFAULT 0
+        CHECK (left_began_as_hold IN (0, 1));
+
 -- The transactions a provider took back its held record of: nothing points at them any more,
 -- and the next binding counts those that got no record back.
 CREATE TABLE transactions_left_behind (

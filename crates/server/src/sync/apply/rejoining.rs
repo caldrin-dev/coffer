@@ -234,6 +234,8 @@ impl Apply<'_> {
         records: &[SourceRecord],
         shown: &HashSet<SourceRecordId>,
     ) -> Result<Option<Repriced>, SyncError> {
+        let own = self.provider_account;
+        self.tx.take_back_hold(current.id, own).await?;
         for source in records {
             self.tx.attach_source(source.id, current.id).await?;
         }

@@ -281,6 +281,94 @@ async fn a_transaction_another_provider_still_reports_stays_with_it() {
     assert_eq!(records(&fed.of(&right).await[0]), ["a"]);
 }
 
+/// What a record left holds another posted purchase of its connection by now: it is no longer
+/// that record's, whose purchase gets a transaction of its own.
+#[tokio::test]
+async fn a_transaction_that_took_another_purchase_of_the_connection_is_not_rejoined() {
+    let mut fed = fed().await;
+    let wrong = fed.wrong.clone();
+    fed.tell(0, vec![wordless("a", -700), wordless("other", -900)], &[])
+        .await;
+    let id = fed.id_of("a").await;
+    note(&fed.world, id, "mine").await;
+    fed.unbind(0).await;
+    let own = fed.links[0].provider_account.id;
+    let mut tx = fed.world.server.store.begin().await.unwrap();
+    let held = tx.held_sources(own).await.unwrap();
+    let mut held = held.iter();
+    let other = held.find(|one| one.provider_txn_id == "other").unwrap();
+    tx.attach_source(other.id, id).await.unwrap();
+    tx.commit().await.unwrap();
+
+    fed.bind(0, &wrong).await;
+
+    let all = fed.of(&wrong).await;
+    assert_eq!(all.len(), 2, "two purchases in one");
+    assert_eq!(records(holding(&all, "a")), ["a"]);
+}
+
+/// Two alike purchases a person was asked about, one of which moves: a question is about two
+/// transactions of one account, so it is dropped from whichever asked, and audited.
+#[tokio::test]
+async fn a_question_left_across_two_accounts_is_dropped() {
+    for first in [0, 1] {
+        let mut fed = fed().await;
+        let right = fed.right.clone();
+        let bill = |id: &str, words: &str| record(id, 5, -4200, words, false);
+        let listed = [
+            vec![bill("a", "HARBOR TABLE")],
+            vec![bill("b", "CITY MARKET"), bill("next", "GREEN GROCER")],
+        ];
+        for provider in [first, 1 - first] {
+            fed.tell(provider, listed[provider].clone(), &[]).await;
+        }
+        note(&fed.world, fed.id_of("a").await, "mine").await;
+        let before = fed.all().await;
+        let mut asking = before.iter().filter(|one| flagged(one));
+        let asking = asking.next().expect("nobody was asked").id;
+
+        fed.unbind(0).await;
+        assert_eq!(fed.bind(0, &right).await, (0, 1, 0), "first {first}");
+
+        let all = fed.all().await;
+        assert_eq!(all.len(), 3, "first {first}");
+        for one in &all {
+            let open = flagged(one) || !one.duplicate_candidates.is_empty();
+            assert!(!open, "first {first}: still asked");
+        }
+        let actions = actions_for(&fed.world, asking).await;
+        let dropped = "transaction.candidate_removed".to_owned();
+        assert!(actions.contains(&dropped), "first {first}: not audited");
+    }
+}
+
+/// A shared purchase that one provider first reported as a hold: only that one's record says
+/// so, and it is known again once the record is back.
+#[tokio::test]
+async fn a_purchase_that_began_as_a_hold_is_known_as_one_once_its_record_is_back() {
+    let mut fed = fed().await;
+    let wrong = fed.wrong.clone();
+    let fare = |id: &str, pending| record(id, 5, -290, "METRO TRANSIT FARE", pending);
+    fed.tell(0, vec![fare("a", true)], &[]).await;
+    fed.tell(0, vec![fare("a", false)], &[]).await;
+    fed.tell(1, vec![fare("b", false)], &[]).await;
+    assert_eq!(fed.of(&wrong).await.len(), 1, "one purchase");
+    let store = fed.world.server.store.clone();
+    let began = async || {
+        let day = date(2026, 10, 5);
+        let mut tx = store.begin_read().await.unwrap();
+        let rows = tx.match_candidates(wrong.id, day, day).await.unwrap();
+        rows[0].began_as_hold
+    };
+    assert!(began().await, "before");
+
+    fed.unbind(0).await;
+    assert!(!began().await, "the other provider never said so");
+    assert_eq!(fed.bind(0, &wrong).await, (1, 0, 0));
+
+    assert!(began().await, "forgotten");
+}
+
 /// Two providers' records that a person merged, both providers unbound one after the other.
 #[tokio::test]
 async fn a_merge_survives_both_providers_being_unbound() {
