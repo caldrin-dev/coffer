@@ -2,14 +2,18 @@
 
 use axum::body::Body;
 use axum::http::{Method, Request, header};
-use coffer_domain::accounts::AccountKind;
+use coffer_domain::accounts::{AccountKind, ConnectionLabel};
 use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
+use coffer_domain::ids::MemberId;
 use coffer_domain::money::Currency;
 use coffer_domain::policy::{TokenAreas, WriteArea};
+use coffer_domain::time::Clock as _;
 use coffer_server::http::router;
 use coffer_server::ledger::accounts::NewAccountInput;
 use coffer_server::secrets::SecretToken;
+use coffer_server::sync::provider::ProviderKind;
 use coffer_server::testkit::TestServer;
+use coffer_store::NewConnection;
 use http_body_util::BodyExt as _;
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
@@ -105,6 +109,23 @@ impl Writers {
             .unwrap()
             .1
     }
+}
+
+/// The id of a new connection of `owner`'s, as if a bank had been connected.
+pub(super) async fn connection(server: &TestServer, owner: MemberId) -> Value {
+    let mut tx = server.store.begin().await.unwrap();
+    let connection = tx
+        .insert_connection(NewConnection {
+            provider: ProviderKind::SimpleFin.as_str(),
+            label: ConnectionLabel::parse("Family bank").unwrap(),
+            owner,
+            credentials: vec![1, 2, 3],
+            created_at: server.clock.now(),
+        })
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    json!(connection.id)
 }
 
 pub(super) fn value(answer: Answer) -> Value {

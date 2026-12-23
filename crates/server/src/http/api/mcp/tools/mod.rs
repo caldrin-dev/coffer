@@ -129,7 +129,8 @@ fn tool_of(row: &Row) -> Result<Tool, MissingFromDocument> {
         .read_only(row.needs == Needs::Read)
         // Replacing a value a person set isn't additive, which is what `false` promises.
         .destructive(row.needs != Needs::Read && !creates)
-        .idempotent(!creates)
+        // Asked again once its run is done, a queued operation queues another.
+        .idempotent(!creates && !operation.queues())
         .open_world(false);
     Ok(Tool::new(row.name, description, (row.input)(&operation)?)
         .with_title(row.title)

@@ -11,6 +11,7 @@ mod categories;
 mod emergency_fund;
 mod parity;
 mod plan;
+mod sync;
 mod transport;
 mod writer;
 

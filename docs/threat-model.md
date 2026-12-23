@@ -295,7 +295,9 @@
     move and archive categories and groups, which every account shares, and need the
     `categories` area; archiving keeps existing splits and can be undone. The four plan tools
     create and change planned items and mark a month paid or skipped, or take that mark back, and
-    need the `plan` area; none deletes a planned item. A create's
+    need the `plan` area; none deletes a planned item. `set_account_balance` (`balances`) replaces
+    one day's balance, and `request_sync` (`sync`) queues a sync under the provider's limits. A
+    create's
     `idempotency_key` argument is the header's key, kept by the same handler.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on

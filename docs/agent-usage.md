@@ -73,8 +73,9 @@ emergency funds and household settings. It is chosen alone. **A change that no
 area above names needs `everything`**, even from a token holding all five areas.
 
 Over MCP, `review` shows `review_transactions`, `categories` shows `create_category`,
-`update_category`, `create_category_group` and `update_category_group`, and `plan` shows
-`create_plan_item`, `update_plan_item`, `settle_plan_item` and `unsettle_plan_item`
+`update_category`, `create_category_group` and `update_category_group`, `plan` shows
+`create_plan_item`, `update_plan_item`, `settle_plan_item` and `unsettle_plan_item`,
+`balances` shows `set_account_balance`, and `sync` shows `request_sync`
 (see [Connecting over MCP](#connecting-over-mcp)).
 
 An area never widens what a token may do: its scope, its member's role and its
@@ -905,8 +906,7 @@ called anyway.
 `categorized_by` and `assigned_by`, as on the API. No tool moves money, manages tokens,
 members, connections or secrets, merges, or deletes anything the household keeps, and none
 creates, changes, runs or deletes a rule: a rule fills every empty transaction it matches, so
-an injected instruction could reach far through one. Everything else, such as recording a
-balance or asking for a sync, is the API's for now.
+an injected instruction could reach far through one. Everything else is the API's alone.
 
 **A refusal is a result, not a failure of the protocol.** It comes back with `isError` set
 and the API's problem as JSON text, with its `code` and `detail`, so a model can read it and

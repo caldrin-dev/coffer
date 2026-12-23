@@ -18,6 +18,7 @@ use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
+use super::writer::connection;
 use super::{Answer, as_answer, rpc, tool};
 
 /// What every tool must tell a model.
@@ -40,6 +41,7 @@ struct Household {
     category: String,
     transaction: String,
     item: String,
+    banks: [String; 2],
 }
 
 async fn token(server: &TestServer, alice: &Actor, scope: Scope) -> (AgentTokenId, SecretToken) {
@@ -133,7 +135,21 @@ async fn household() -> Household {
                             "anchor_on": "2026-01-05"}}),
     )
     .await;
+    create(
+        "/api/v1/rules",
+        json!({"match_kind": "contains", "pattern": "coffee", "category": category}),
+    )
+    .await;
+    let mut banks = [String::new(), String::new()];
+    for bank in &mut banks {
+        connection(&server, member)
+            .await
+            .as_str()
+            .unwrap()
+            .clone_into(bank);
+    }
     Household {
+        banks,
         member: member.to_string(),
         server,
         admin,
@@ -266,7 +282,42 @@ fn cases(household: &Household) -> Vec<Case> {
     cases.extend(forecast_cases());
     cases.extend(category_cases(household));
     cases.extend(plan_cases(household));
+    cases.extend(bank_cases(household));
     cases
+}
+
+/// The balance and sync tools and the reads beside them. The sync tool asks for the second
+/// connection and the API for the first, so each meets one with no run waiting.
+fn bank_cases(household: &Household) -> Vec<Case> {
+    let Household {
+        account,
+        banks: [first, second],
+        ..
+    } = household;
+    let balance = json!({"minor_units": 4_200});
+    vec![
+        get("list_connections", json!({}), "/api/v1/connections"),
+        get(
+            "list_sync_runs",
+            json!({"connection_id": first, "limit": 1}),
+            &format!("/api/v1/connections/{first}/sync-runs?limit=1"),
+        ),
+        get("list_rules", json!({}), "/api/v1/rules"),
+        Case {
+            tool: "set_account_balance",
+            arguments: json!({"account_id": account, "on": "2026-10-01", "minor_units": 4_200}),
+            method: Method::PUT,
+            uri: format!("/api/v1/accounts/{account}/balances/2026-10-01"),
+            body: Some(balance),
+        },
+        Case {
+            tool: "request_sync",
+            arguments: json!({"connection_id": second}),
+            method: Method::POST,
+            uri: format!("/api/v1/connections/{first}/sync"),
+            body: None,
+        },
+    ]
 }
 
 /// The plan tools, settling a month before taking the settlement back.
@@ -365,12 +416,13 @@ fn category_cases(household: &Household) -> Vec<Case> {
     ]
 }
 
-/// What two creates of the same thing don't share.
+/// What two creates of the same thing don't share, nor two runs of different connections.
 fn without_identity(answer: Answer) -> Answer {
     match answer {
         Answer::Value(mut value) => {
             if let Some(object) = value.as_object_mut() {
                 object.remove("id");
+                object.remove("connection");
             }
             Answer::Value(value)
         }
@@ -449,7 +501,7 @@ async fn every_tool_answers_as_its_operation_does() {
             }
             let mut over_the_api = as_answer(status, body);
             let mut answer = answer;
-            if case.tool.starts_with("create_") {
+            if case.tool.starts_with("create_") || case.tool == "request_sync" {
                 over_the_api = without_identity(over_the_api);
                 answer = without_identity(answer);
             }
