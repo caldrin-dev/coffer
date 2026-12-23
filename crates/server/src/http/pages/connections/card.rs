@@ -241,6 +241,11 @@ fn held_notice(
                     "instance one that cannot be read, nothing of it can be tried: while that "
                     "error lasts, all its records are passed for good untried."
                 }
+                p {
+                    "coffer goes by how many records fail, not by which. If the bank replaces one "
+                    "of them with another that fails for the same reason before that sync, the "
+                    "other is passed instead, without asking you again."
+                }
                 form method="post" action={ "/connections/" (connection.id) "/release-cursor" } {
                     (csrf_field(csrf))
                     input type="hidden" name="cursor" value=(held.shown.cursor);

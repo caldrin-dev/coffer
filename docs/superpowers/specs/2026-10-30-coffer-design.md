@@ -1037,6 +1037,7 @@ that cannot be read is skipped and counted without failing its account.
 After three syncs a member may let a held cursor pass the records that keep failing. What they
 approve is what the page showed: this cursor and, per provider account, the reason and the number
 of records. If any of it changed since, nothing is released and the page shows the hold as it is now.
+Which records they are is not compared, only how many, and the page says so.
 The same request sent again is recorded once, and never covers a later hold.
 
 Balances are valuations, not ledger amounts, for every provider. One with more

@@ -135,6 +135,11 @@ async fn a_held_cursor_names_its_accounts_and_says_what_a_release_loses() {
         "and what happens to a refused account's records"
     );
     assert!(
+        page.body
+            .contains("goes by how many records fail, not by which"),
+        "and that another record may take the place of one shown"
+    );
+    assert!(
         page.body.contains(r#"name="records" value="4""#),
         "the form carries the count the page showed"
     );
