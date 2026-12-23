@@ -425,6 +425,12 @@ async fn household_writes(world: &World, account: AccountId, category: CategoryI
             None,
         ),
         row(
+            "setCurrencyThresholds",
+            Everything,
+            "PUT household/thresholds/USD",
+            json!({"auto_cover": 5_000}),
+        ),
+        row(
             "updateHouseholdSettings",
             Everything,
             "PATCH household/settings",

@@ -485,6 +485,12 @@ async fn a_tool_called_without_its_area_is_refused_like_its_operation() {
             json!({"currency": "USD", "target": {"kind": "fixed", "minor_units": 100}}),
             refusal(None),
         ),
+        (
+            all_but(None),
+            "set_currency_thresholds",
+            json!({"currency": "USD", "auto_cover": 5_000}),
+            refusal(None),
+        ),
     ];
     for (areas, name, arguments, detail) in calls {
         let token = world.token_with(areas).await;

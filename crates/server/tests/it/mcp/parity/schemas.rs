@@ -159,6 +159,7 @@ async fn a_read_token_is_shown_no_tool_that_writes_and_each_tool_says_which_it_i
         "request_sync",
         "review_transactions",
         "set_account_balance",
+        "set_currency_thresholds",
         "set_emergency_fund",
         "set_future_settings",
         "settle_plan_item",
@@ -177,7 +178,7 @@ async fn a_read_token_is_shown_no_tool_that_writes_and_each_tool_says_which_it_i
         names(&admin).difference(&names(&write)).cloned().collect();
     assert_eq!(
         hidden_from_write,
-        BTreeSet::from(["set_emergency_fund".to_owned()])
+        BTreeSet::from(["set_currency_thresholds", "set_emergency_fund"].map(str::to_owned))
     );
     for tool in &read {
         assert_eq!(tool["annotations"]["destructiveHint"], false);

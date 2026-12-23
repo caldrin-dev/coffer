@@ -50,6 +50,7 @@ mod sessions;
 mod simplefin;
 mod staging_seed;
 mod sync_engine;
+mod thresholds;
 mod transactions_api;
 mod transactions_core;
 mod transactions_page;

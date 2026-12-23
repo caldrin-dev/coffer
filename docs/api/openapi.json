@@ -4519,6 +4519,222 @@
         ]
       }
     },
+    "/api/v1/household/thresholds": {
+      "get": {
+        "tags": [
+          "household"
+        ],
+        "summary": "The thresholds of every currency.",
+        "description": "The thresholds in force, one row per currency, sorted by currency: every currency `getFreeMoney` has a row for, and every other one with a threshold set. `auto_cover` is the most an overspend may be for free money to absorb it without asking, `is_default` while nobody set it: then it is 100 of the currency's major units, such as 100.00 USD or 100 JPY. `setCurrencyThresholds` changes them.\n\nTotals too large to represent are 422, as in `getFreeMoney`.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since which currencies are in use is a figure of the whole household. The refusal is the same whatever exists.",
+        "operationId": "listThresholds",
+        "responses": {
+          "200": {
+            "description": "Every currency's thresholds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThresholdList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/household/thresholds/{currency}": {
+      "put": {
+        "tags": [
+          "household"
+        ],
+        "summary": "Changes one currency's thresholds.",
+        "description": "Changes this currency's thresholds and answers those then in force. A field left out stays as it is, and `null` puts its default back. `auto_cover` is the most an overspend may be, in the currency's minor units, for free money to absorb it without asking: 0 to 10^15, where 0 always asks. A currency the household doesn't use yet may have one. Audited as `household.thresholds.set` with the old and new amount, `null` for the default; what changes nothing writes nothing. A threshold out of range is 422; an unknown code, or a code not written as three capital letters, is 400.\n\nNeeds `admin`; a token with account grants also needs `all` at `transactions`, since the answer holds what was set before. The refusal is the same whatever is set.",
+        "operationId": "setCurrencyThresholds",
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "path",
+            "description": "The currency, an ISO 4217 code.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThresholdsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The currency's thresholds as they now are.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThresholdsInForce"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "tags": [
@@ -17716,6 +17932,72 @@
             "$ref": "#/components/schemas/Money"
           }
         }
+      },
+      "Threshold": {
+        "type": "object",
+        "description": "A threshold in force.",
+        "required": [
+          "amount",
+          "is_default"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "is_default": {
+            "type": "boolean",
+            "description": "Whether nobody set it, so that the default applies."
+          }
+        }
+      },
+      "ThresholdList": {
+        "type": "object",
+        "description": "Every currency's thresholds.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThresholdsInForce"
+            }
+          }
+        }
+      },
+      "ThresholdsInForce": {
+        "type": "object",
+        "description": "One currency's thresholds in force.",
+        "required": [
+          "currency",
+          "auto_cover"
+        ],
+        "properties": {
+          "auto_cover": {
+            "$ref": "#/components/schemas/Threshold",
+            "description": "The most an overspend may be for free money to absorb it without asking. The default is\n100 of the currency's major units, such as 100.00 USD."
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          }
+        }
+      },
+      "ThresholdsPatch": {
+        "type": "object",
+        "description": "The thresholds of one currency to change. A field left out stays as it is.",
+        "properties": {
+          "auto_cover": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most an overspend may be for free money to absorb it without asking, in the\ncurrency's minor units: 0 to 10^15, where 0 always asks. `null` puts the default back.",
+            "maximum": 1000000000000000,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "TransactionFlag": {
         "type": "string",

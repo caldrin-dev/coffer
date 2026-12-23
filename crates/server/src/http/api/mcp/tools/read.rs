@@ -45,6 +45,21 @@ pub(super) const ROWS: &[Row] = &[
         },
     },
     Row {
+        name: "list_thresholds",
+        title: "Thresholds per currency",
+        operation: "listThresholds",
+        needs: Needs::Read,
+        lead: "The amount in each currency under which free money absorbs an overspend without \
+               asking the member.",
+        input: as_operation,
+        call: |call| {
+            Box::pin(async move {
+                call.arguments.finish()?;
+                reply(household::list_thresholds(State(call.state), call.actor).await)
+            })
+        },
+    },
+    Row {
         name: "list_members",
         title: "Members",
         operation: "listMembers",

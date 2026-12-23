@@ -126,6 +126,11 @@ fn sample(ids: &Ids) -> Vec<(&'static str, Value, String)> {
             json!({}),
             "/api/v1/household/settings".to_owned(),
         ),
+        (
+            "list_thresholds",
+            json!({}),
+            "/api/v1/household/thresholds".to_owned(),
+        ),
     ]
 }
 

@@ -33,6 +33,7 @@
 //! | Read a forecast or a what-if             | `Transactions`                |
 //! | Read plan versus actual                  | `Transactions`                |
 //! | Read the emergency funds                 | `Transactions`                |
+//! | Read or set a currency's thresholds      | `Transactions`                |
 //! | Create, change or delete a planned item  | `Write`                       |
 //! | Read FX rates and coverage               | `Balances`                    |
 //! | Change the display currency              | `Balances`                    |

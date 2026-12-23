@@ -55,6 +55,8 @@ fn routes() -> ApiRouter {
             household::set_emergency_fund,
             household::remove_emergency_fund
         ))
+        .op(routes!(household::list_thresholds))
+        .op(routes!(household::set_thresholds))
         .op(routes!(members::list))
         .op(routes!(audit::list))
         .op(routes!(accounts::list, accounts::create))
