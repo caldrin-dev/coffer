@@ -212,10 +212,15 @@ impl Ledger {
         Ok(checked)
     }
 
-    /// What a forecast or free money reads at `as_of`, in one read transaction.
-    pub(super) async fn forecast_data(&self, as_of: Date) -> Result<ForecastData, LedgerError> {
+    /// What a forecast or free money reads at `as_of`, in one read transaction, with spent
+    /// transactions through `payments_through`: `as_of` for both of them.
+    pub(super) async fn forecast_data(
+        &self,
+        as_of: Date,
+        payments_through: Date,
+    ) -> Result<ForecastData, LedgerError> {
         self.store
-            .forecast_data(as_of)
+            .forecast_data(as_of, payments_through)
             .await
             .map_err(|err| match err {
                 StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
@@ -233,7 +238,7 @@ impl Ledger {
         let today = self.today().await?;
         let as_of = options.as_of.unwrap_or(today);
         validate_as_of(as_of).map_err(plan_items::invalid)?;
-        let mut data = self.forecast_data(as_of).await?;
+        let mut data = self.forecast_data(as_of, as_of).await?;
         let chosen = ForecastSettings {
             include_income: options
                 .include_income

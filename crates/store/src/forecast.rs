@@ -61,8 +61,8 @@ pub struct ForecastData {
     /// The accounts with spending linked to a goal that `goal_spent` counts, ordered by id.
     pub goal_spending_accounts: Vec<AccountId>,
     pub category_spent: Vec<CategorySpentRow>,
-    /// The same spending per transaction and category, from [`payments_read_from`] up to `as_of`,
-    /// ordered by date and id: what can pay a bill.
+    /// The same spending per transaction and category, from [`payments_read_from`] up to
+    /// `payments_through`, ordered by date and id: what can pay a bill.
     pub spent_transactions: Vec<SpentTransactionRow>,
     pub loose_ends: Vec<LooseEndsRow>,
     /// The same for the month before `as_of`'s.
@@ -88,7 +88,8 @@ pub struct ForecastData {
     pub connections: Vec<ConnectionHealth>,
 }
 
-/// A category's spending in `as_of`'s month in one currency, positive for money out.
+/// A category's spending in one currency over the days read (`as_of`'s month for a forecast),
+/// positive for money out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CategorySpentRow {
     pub category: CategoryId,
@@ -147,8 +148,8 @@ macro_rules! latest_balance {
 }
 
 /// Transactions in `t` the balance of an account in the forecast already shows, in
-/// the window from the bound month start to the bound `as_of`. The inner join leaves
-/// out an account with no balance. A closed account is left out too, though a closed
+/// the window from the bound first day (`?2`) to the bound last day (`?1`), whose latest balance
+/// is the one taken. The inner join leaves out an account with no balance. A closed account is left out too, though a closed
 /// card still owing counts against cash, so its spending doesn't lower the need.
 macro_rules! shown_this_month {
     () => {
@@ -388,32 +389,38 @@ fn connection_health_from_row(row: &SqliteRow) -> Result<ConnectionHealth, Store
     })
 }
 
-/// What was spent up to `as_of`: per category in its month, and per transaction from `read_from`.
-async fn spending(
+/// [`CATEGORY_SPENT`] from the day `from` through the day `through`.
+async fn category_spending(
     conn: &mut SqliteConnection,
-    as_of: &str,
-    month_start: &str,
-    read_from: &str,
-) -> Result<(Vec<CategorySpentRow>, Vec<SpentTransactionRow>), StoreError> {
-    let by_category = sqlx::query(CATEGORY_SPENT)
-        .bind(as_of)
-        .bind(month_start)
-        .fetch_all(&mut *conn)
+    from: &str,
+    through: &str,
+) -> Result<Vec<CategorySpentRow>, StoreError> {
+    sqlx::query(CATEGORY_SPENT)
+        .bind(through)
+        .bind(from)
+        .fetch_all(conn)
         .await
         .map_err(StoreError::from_sqlx)?
         .iter()
         .map(category_spent_from_row)
-        .collect::<Result<_, _>>()?;
-    let by_transaction = sqlx::query(SPENT_TRANSACTIONS)
-        .bind(as_of)
-        .bind(read_from)
-        .fetch_all(&mut *conn)
+        .collect()
+}
+
+/// [`SPENT_TRANSACTIONS`] from the day `from` through the day `through`.
+async fn transaction_spending(
+    conn: &mut SqliteConnection,
+    from: &str,
+    through: &str,
+) -> Result<Vec<SpentTransactionRow>, StoreError> {
+    sqlx::query(SPENT_TRANSACTIONS)
+        .bind(through)
+        .bind(from)
+        .fetch_all(conn)
         .await
         .map_err(StoreError::from_sqlx)?
         .iter()
         .map(spent_transaction_from_row)
-        .collect::<Result<_, _>>()?;
-    Ok((by_category, by_transaction))
+        .collect()
 }
 
 /// What could yet change a category's spending: from `month_start` to `as_of`, and in the month
@@ -501,13 +508,20 @@ async fn accounts_with_balances(
 }
 
 impl Store {
-    /// Everything a forecast from `as_of` reads, seen at one moment.
+    /// Everything a forecast from `as_of` reads, seen at one moment. `payments_through` is the
+    /// last day [`ForecastData::spent_transactions`] are read for, each as far as the latest
+    /// balance by that day shows it: `as_of` for a forecast, later to find what paid a past
+    /// month's bill. Everything else is read as of `as_of`.
     ///
     /// # Errors
     ///
     /// [`StoreError::SumTooLarge`] for a sum too large for the database; backend
     /// failures, including a row that no longer parses.
-    pub async fn forecast_data(&self, as_of: Date) -> Result<ForecastData, StoreError> {
+    pub async fn forecast_data(
+        &self,
+        as_of: Date,
+        payments_through: Date,
+    ) -> Result<ForecastData, StoreError> {
         let day = as_of.to_string();
         let month_start = as_of.first_of_month().to_string();
         let looked_at_from = bills_looked_at_from(as_of).to_string();
@@ -544,8 +558,9 @@ impl Store {
             .iter()
             .map(|row| parsed(row, "account"))
             .collect::<Result<_, _>>()?;
-        let (category_spent, spent_transactions) =
-            spending(&mut tx, &day, &month_start, &read_from).await?;
+        let category_spent = category_spending(&mut tx, &month_start, &day).await?;
+        let spent_transactions =
+            transaction_spending(&mut tx, &read_from, &payments_through.to_string()).await?;
         let (loose_ends, last_month_loose_ends) =
             loose_ends(&mut tx, &day, &month_start, &looked_at_from).await?;
         let earliest_transaction = sqlx::query(EARLIEST_TRANSACTION)
@@ -590,5 +605,44 @@ impl Store {
             provider_accounts,
             connections,
         })
+    }
+
+    /// Each category's spending from `from` up to, not including, `until_exclusive`, by the
+    /// forecast's rules for a month's, netted and floored over the whole range.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::SumTooLarge`] for a sum too large for the database; backend
+    /// failures, including a row that no longer parses.
+    pub async fn category_spent_between(
+        &self,
+        from: Date,
+        until_exclusive: Date,
+    ) -> Result<Vec<CategorySpentRow>, StoreError> {
+        // No day comes before the calendar's first.
+        let Ok(through) = until_exclusive.yesterday() else {
+            return Ok(Vec::new());
+        };
+        let mut conn = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
+        category_spending(&mut conn, &from.to_string(), &through.to_string()).await
+    }
+
+    /// What each transaction spent in each category from `from` up to, not including,
+    /// `until_exclusive`, ordered by date and id, by the rules of what can pay a bill.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::SumTooLarge`] for a sum too large for the database; backend
+    /// failures, including a row that no longer parses.
+    pub async fn spent_transactions_between(
+        &self,
+        from: Date,
+        until_exclusive: Date,
+    ) -> Result<Vec<SpentTransactionRow>, StoreError> {
+        let Ok(through) = until_exclusive.yesterday() else {
+            return Ok(Vec::new());
+        };
+        let mut conn = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
+        transaction_spending(&mut conn, &from.to_string(), &through.to_string()).await
     }
 }

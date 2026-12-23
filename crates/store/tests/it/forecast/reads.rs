@@ -6,8 +6,8 @@ use coffer_domain::ids::{AccountId, CategoryId, MemberId, PlannedItemId};
 use coffer_domain::money::Currency;
 use coffer_domain::transactions::{CategoryKind, SplitInput};
 use coffer_store::{
-    AccountChanges, ConnectionHealth, ConnectionStatus, LooseEndsRow, NewAccount, NewConnection,
-    NewPlannedItem,
+    AccountChanges, ConnectionHealth, ConnectionStatus, ForecastData, LooseEndsRow, NewAccount,
+    NewConnection, NewPlannedItem,
 };
 use jiff::civil::{Date, date};
 
@@ -23,7 +23,7 @@ async fn balance_is_latest_on_or_before_as_of() {
     world.balance(world.account, date(2026, 11, 16), 300).await;
     world.balance(without, date(2026, 11, 16), 400).await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
 
     let balance_of = |account: AccountId| {
         data.accounts
@@ -59,7 +59,7 @@ async fn forecast_data_lists_closed_accounts() {
     .unwrap();
     tx.commit().await.unwrap();
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
 
     assert!(data.accounts.len() == 1, "closed ones are listed too");
 }
@@ -95,7 +95,7 @@ async fn spent_transactions_reach_back_a_month_one_by_one() {
         .spend(world.account, date(2026, 11, 11), -500_000)
         .await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
 
     let rows: Vec<(Date, i64, bool)> = data
         .spent_transactions
@@ -110,6 +110,92 @@ async fn spent_transactions_reach_back_a_month_one_by_one() {
             (date(2026, 11, 4), 40_000, true),
         ]
     );
+}
+
+/// Read as of 31 October with payments through 30 November, a November payment is there to pay an
+/// October bill, as far as the balance of that later day shows it. What the month spent and its
+/// balances stay as of 31 October.
+#[tokio::test]
+async fn spent_transactions_reach_through_payments_through() {
+    let world = world().await;
+    let as_of = date(2026, 10, 31);
+    let next_month_end = date(2026, 11, 30);
+    world.balance(world.account, as_of, 100).await;
+    world.balance(world.account, date(2026, 11, 10), 200).await;
+    world.spend(world.account, date(2026, 10, 30), -10).await;
+    world.spend(world.account, date(2026, 11, 3), -20).await;
+    world.spend(world.account, date(2026, 11, 12), -30).await;
+
+    let posted = |data: &ForecastData| -> Vec<(Date, i64)> {
+        data.spent_transactions
+            .iter()
+            .map(|row| (row.posted_on, row.spent_minor))
+            .collect()
+    };
+    let narrow = world.store.forecast_data(as_of, as_of).await.unwrap();
+    assert_eq!(posted(&narrow), [(date(2026, 10, 30), 10)]);
+
+    let wide = world
+        .store
+        .forecast_data(as_of, next_month_end)
+        .await
+        .unwrap();
+    assert_eq!(
+        posted(&wide),
+        [(date(2026, 10, 30), 10), (date(2026, 11, 3), 20)]
+    );
+    assert_eq!(wide.category_spent, narrow.category_spent);
+    assert_eq!(wide.accounts, narrow.accounts);
+}
+
+/// From the first day up to, not including, the last, and only what a balance by then shows.
+#[tokio::test]
+async fn spending_between_two_days_reads_that_range() {
+    let world = world().await;
+    world.balance(world.account, date(2026, 11, 13), 0).await;
+    world.balance(world.account, date(2026, 11, 30), 0).await;
+    world.spend(world.account, date(2026, 9, 30), -1).await;
+    world.spend(world.account, date(2026, 10, 1), -10).await;
+    world.spend(world.account, date(2026, 11, 13), -100).await;
+    world.spend(world.account, date(2026, 11, 15), -1_000).await;
+    let from = date(2026, 10, 1);
+    let world = &world;
+
+    let by_category = |until| async move {
+        world
+            .store
+            .category_spent_between(from, until)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.category, row.spent_minor))
+            .collect::<Vec<_>>()
+    };
+    let by_transaction = |until| async move {
+        world
+            .store
+            .spent_transactions_between(from, until)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.posted_on, row.spent_minor))
+            .collect::<Vec<_>>()
+    };
+
+    let until = date(2026, 11, 15);
+    assert_eq!(by_category(until).await, [(world.category, 110)]);
+    assert_eq!(
+        by_transaction(until).await,
+        [(date(2026, 10, 1), 10), (date(2026, 11, 13), 100)]
+    );
+    assert_eq!(
+        by_category(date(2026, 12, 1)).await,
+        [(world.category, 1_110)]
+    );
+    for empty in [from, Date::MIN] {
+        assert_eq!(by_category(empty).await, []);
+        assert_eq!(by_transaction(empty).await, []);
+    }
 }
 
 #[tokio::test]
@@ -184,7 +270,7 @@ async fn forecast_items_load_in_a_deterministic_order() {
     }
     tx.commit().await.unwrap();
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
 
     let ids: Vec<String> = data.items.iter().map(|item| item.id.to_string()).collect();
     assert_eq!(
@@ -205,7 +291,7 @@ async fn forecast_items_are_only_the_active_ones() {
         })
         .await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
 
     let ids: Vec<PlannedItemId> = data.items.iter().map(|item| item.id).collect();
     assert_eq!(ids, [active]);
@@ -247,7 +333,7 @@ async fn category_spent_leaves_out_what_does_not_count() {
     world.spend(excluded, on, -8).await;
     world.spend(invested, on, -16).await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
 
     assert_eq!(data.category_spent, []);
 }
@@ -289,7 +375,7 @@ async fn loose_ends_count_uncategorized_outflows_and_duplicates() {
     .await
     .unwrap();
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
 
     assert_eq!(
         data.loose_ends,
@@ -328,7 +414,7 @@ async fn forecast_data_reads_connections_with_their_status() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
 
     assert_eq!(
         data.connections,
@@ -399,7 +485,7 @@ async fn category_spent_applies_a_flag_split_by_split() {
         .await;
     world.flag(Flag::SplitMismatch, -300).await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
 
     let spent_in = |category: CategoryId| {
         data.category_spent
@@ -452,7 +538,7 @@ async fn a_split_across_categories_counts_in_each() {
         )
         .await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
 
     let spent_in = |category: CategoryId| {
         data.category_spent
@@ -488,7 +574,7 @@ async fn category_spent_groups_by_currency() {
         .split_transaction(euros, on, "EUR", &[split(-20)])
         .await;
 
-    let data = world.store.forecast_data(AS_OF).await.unwrap();
+    let data = world.store.forecast_data(AS_OF, AS_OF).await.unwrap();
 
     let rows: Vec<(&str, i64)> = data
         .category_spent

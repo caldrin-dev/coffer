@@ -24,7 +24,7 @@ impl Ledger {
         self.authorize_forecast(actor).await?;
         let today = self.today().await?;
         validate_as_of(today).map_err(plan_items::invalid)?;
-        let mut data = self.forecast_data(today).await?;
+        let mut data = self.forecast_data(today, today).await?;
         // Free money looks at its own window and never counts income, whatever these say.
         let settings = ForecastSettings {
             include_income: false,

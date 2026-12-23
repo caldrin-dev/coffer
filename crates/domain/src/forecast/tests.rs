@@ -22,6 +22,7 @@ use crate::plan::{
 
 mod account_cautions;
 mod bill_matching;
+mod bills_paid;
 mod blockers;
 mod budget_month;
 mod clamp_and_duplicates;

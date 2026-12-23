@@ -52,7 +52,7 @@ impl World {
 
     async fn rule_filed_transfers(&self) -> Vec<RuleFiledTransfers> {
         self.store
-            .forecast_data(AS_OF)
+            .forecast_data(AS_OF, AS_OF)
             .await
             .unwrap()
             .rule_filed_transfers

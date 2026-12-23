@@ -236,7 +236,7 @@ impl World {
 
     /// `AS_OF`'s spending newer than balances, as (currency, total, pending).
     async fn newer_spending(&self) -> Vec<(String, i64, i64)> {
-        let data = self.store.forecast_data(AS_OF).await.unwrap();
+        let data = self.store.forecast_data(AS_OF, AS_OF).await.unwrap();
         data.newer_spending
             .iter()
             .map(|row| {
@@ -272,7 +272,7 @@ impl World {
 
     /// What `AS_OF`'s forecast reads as spent in the world's category.
     async fn category_spent(&self) -> Vec<i64> {
-        let data = self.store.forecast_data(AS_OF).await.unwrap();
+        let data = self.store.forecast_data(AS_OF, AS_OF).await.unwrap();
         data.category_spent
             .iter()
             .map(|row| row.spent_minor)
@@ -280,7 +280,7 @@ impl World {
     }
 
     async fn goal_spent(&self, goal: PlannedItemId) -> i64 {
-        let data = self.store.forecast_data(AS_OF).await.unwrap();
+        let data = self.store.forecast_data(AS_OF, AS_OF).await.unwrap();
         data.goal_spent
             .iter()
             .find(|(found, _)| *found == goal)
