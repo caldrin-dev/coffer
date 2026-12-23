@@ -309,6 +309,12 @@ fn connection_writes(account: AccountId) -> Vec<Write> {
             json!({"account": account}),
         ),
         row(
+            "unbindProviderAccount",
+            Everything,
+            &format!("POST {provider_account}/unbind"),
+            json!({"account": account}),
+        ),
+        row(
             "createAccountForProviderAccount",
             Everything,
             &format!("POST {provider_account}/create-account"),

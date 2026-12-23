@@ -219,7 +219,7 @@ assert_no_debug!(NewLinkedAccountInput);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LinkedAccountView {
     pub account: AccountView,
-    pub provider_account: ProviderAccountView,
+    pub provider_account: BoundView,
 }
 
 /// A provider account just bound, and what its held records found of a binding undone before.

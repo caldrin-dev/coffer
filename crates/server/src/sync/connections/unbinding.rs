@@ -23,6 +23,7 @@ use coffer_store::{
     StoreTx, TransactionRecord,
 };
 use jiff::Timestamp;
+use jiff::civil::Date;
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -49,6 +50,10 @@ pub struct UnbindView {
     pub records_held: u32,
     /// Transactions only it reported and nobody touched, deleted.
     pub transactions_deleted: u32,
+    /// The day of the oldest of those, `null` when there is none: how far back the account's
+    /// history goes with them.
+    #[schema(required)]
+    pub oldest_deleted_on: Option<Date>,
     /// Transactions kept in the account and flagged `source_removed`: a person did something
     /// with them, or they held several of its records.
     pub transactions_kept: u32,
@@ -168,6 +173,7 @@ impl Plan {
             history_stays: self.history_stays,
             records_held: count(held.sum()),
             transactions_deleted: count(self.deleted.len()),
+            oldest_deleted_on: self.deleted.iter().map(|one| one.posted_on).min(),
             transactions_kept: count(self.kept.len()),
             transactions_left_to_another: count(self.left_to_another.len()),
             balance_days_taken_back: self.days.own,

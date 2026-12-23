@@ -214,7 +214,7 @@ impl SyncService {
         tracing::info!(provider_account = %provider_account, account = %record.id, "account created and bound");
         Ok(LinkedAccountView {
             account: AccountView::new(&record, balance.as_ref(), true),
-            provider_account: bound.provider_account,
+            provider_account: bound,
         })
     }
 }

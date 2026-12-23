@@ -112,6 +112,8 @@ fn routes() -> ApiRouter {
         .op(routes!(connections::list_runs))
         .op(routes!(provider_accounts::list))
         .op(routes!(provider_accounts::bind))
+        .op(routes!(provider_accounts::unbind_preview))
+        .op(routes!(provider_accounts::unbind))
         .op(routes!(provider_accounts::create_account))
         .op(routes!(provider_accounts::dismiss))
         .op(routes!(provider_accounts::restore))
