@@ -13,7 +13,7 @@ use super::super::month;
 use super::from_item;
 use super::properties::{Overspend, months, overspends, with_a_goal};
 use super::{Evening, TODAY, at, d, flexible, id, look, spend, usd};
-use crate::forecast::{CoverInput, ForecastInput, ItemInput, LookEntry};
+use crate::forecast::{CoverInput, ForecastInput, ItemInput, LookEntry, compute_free_money};
 use crate::ids::{CategoryId, CoverId, PlannedItemId};
 use crate::money::{Currency, Money};
 use crate::plan::{CoverSource, IntervalUnit, PlanTier};
@@ -88,6 +88,31 @@ fn a_cover_from_the_emergency_fund_leaves_the_other_overspend_absorbed() {
     // More than its share: what it paid past that is free money's again.
     let whole = from_the_fund(&input, &evening.restaurants, d(160));
     assert_eq!(look(&whole), [absorbed(&books, d(20))]);
+}
+
+/// Cash is 200 short of what is held: of the 660 over, the fund paid 460, all the restaurants'. A
+/// cover from the fund past that moves nothing, and nobody is asked for more for it.
+#[test]
+fn a_fund_cover_past_what_the_fund_paid_raises_nothing_when_cash_is_short() {
+    let evening = Evening::new();
+    let books = flexible("Books", d(50));
+    let input = beside(&evening, &books, d(70), d(-200));
+    let row = &compute_free_money(&input).unwrap().currencies[0];
+    assert_eq!(row.shortfall, Some(d(200)), "the case needs a shortfall");
+    let [restaurants, books] = [&evening.restaurants, &books].map(id);
+    let asks = |input: &ForecastInput| asked(&overspends(look(input)));
+    let both = BTreeMap::from([(restaurants, d(640)), (books, d(20))]);
+    assert_eq!(asks(&input), both);
+
+    let part = from_the_fund(&input, &evening.restaurants, d(500));
+    let less = BTreeMap::from([(restaurants, d(140)), (books, d(20))]);
+    assert_eq!(asks(&part), less);
+
+    let whole = from_the_fund(&input, &evening.restaurants, d(640));
+    assert_eq!(asks(&whole), BTreeMap::from([(books, d(20))]));
+    let offered = overspends(look(&whole));
+    let mut sources = offered.iter().flat_map(|one| &one.sources);
+    assert!(sources.all(|source| source.from != CoverSource::EmergencyFund));
 }
 
 /// The evening with `books` that spent `spent`, and `left` once all is held and spent.
