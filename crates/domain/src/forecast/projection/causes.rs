@@ -4,7 +4,8 @@ use std::cmp::Reverse;
 
 use jiff::civil::Date;
 
-use super::{Line, LowPointCause, ProjectedDay, set_aside_by};
+use super::{Line, LowPointCause, ProjectedDay};
+use crate::forecast::free_money::set_aside;
 use crate::forecast::{ForecastError, ItemInput, money};
 
 /// How many causes are named.
@@ -41,8 +42,9 @@ pub(super) fn causes(
         .map(|claim| (claim.amount, claim.on, claim.item))
         .collect();
     found.extend(line.goals.iter().map(|&goal| {
-        let before = peak.map_or(0, |(_, on)| set_aside_by(goal, on));
-        (set_aside_by(goal, lowest.on) - before, lowest.on, goal)
+        let by = |on| i128::from(set_aside(goal, on));
+        let before = peak.map_or(0, |(_, on)| by(on));
+        (by(lowest.on) - before, lowest.on, goal)
     }));
     found.retain(|&(amount, ..)| amount > 0);
     found.sort_by_key(|&(amount, on, item)| (Reverse(amount), on, item.name.as_str()));

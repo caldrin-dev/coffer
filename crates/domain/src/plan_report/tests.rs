@@ -6,8 +6,8 @@ use jiff::civil::{Date, date};
 use proptest::prelude::{ProptestConfig, proptest};
 
 use super::{
-    GoalMonth, MonthActual, MonthNotHousehold, MonthUncategorized, NotHouseholdRow, PlanReport,
-    PlanReportInput, PlanRow, ReportItem, plan_vs_actual, report_window,
+    GoalMonth, MonthActual, MonthNotHousehold, MonthPaid, MonthUncategorized, NotHouseholdRow,
+    PlanReport, PlanReportInput, PlanRow, ReportItem, plan_vs_actual, report_window,
 };
 use crate::fx::RateBook;
 use crate::ids::{CategoryId, PlannedItemId};
@@ -52,6 +52,7 @@ fn input(months: u8) -> PlanReportInput {
         today: date(2026, 12, 15),
         items: Vec::new(),
         actuals: Vec::new(),
+        bills_paid: Vec::new(),
         uncategorized: Vec::new(),
         not_household: Vec::new(),
         moved: Vec::new(),
@@ -155,6 +156,16 @@ fn actual(on: &str, category: CategoryId, kind: CategoryKind, net_minor: i64) ->
 
 fn spent(on: &str, category: CategoryId, minor_units: i64) -> MonthActual {
     actual(on, category, CategoryKind::Expense, -minor_units)
+}
+
+/// What paid a bill in `category`, posted in the month `on`.
+fn paid(on: &str, category: CategoryId, paid_minor: i64) -> MonthPaid {
+    MonthPaid {
+        month: month(on),
+        category,
+        currency: usd(),
+        paid_minor,
+    }
 }
 
 fn report(input: &PlanReportInput) -> PlanReport {

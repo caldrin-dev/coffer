@@ -334,10 +334,8 @@ async fn the_forecast_reads_them() {
     let mut tx = store.begin().await.unwrap();
     tx.put_emergency_fund(cur("EUR"), &months(2)).await.unwrap();
     tx.commit().await.unwrap();
-    let data = store
-        .forecast_data(jiff::civil::date(2026, 11, 15))
-        .await
-        .unwrap();
+    let as_of = jiff::civil::date(2026, 11, 15);
+    let data = store.forecast_data(as_of).await.unwrap();
     assert_eq!(
         data.emergency_funds,
         EmergencyFunds::from([(cur("EUR"), months(2))]),

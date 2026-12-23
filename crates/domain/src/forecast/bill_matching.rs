@@ -18,7 +18,7 @@ use jiff::Span;
 use jiff::civil::Date;
 
 use super::reduction::{PoolKey, is_stored_budget, pool_key};
-use super::types::{ForecastInput, SpentTransaction};
+use super::types::{ForecastInput, ItemInput, SpentTransaction};
 use crate::plan::{CalendarMonth, SettlementKind};
 
 /// How many calendar months before `as_of`'s a bill can still be unpaid from.
@@ -89,9 +89,12 @@ pub(super) struct Matching {
     pub(super) seen: Vec<Seen>,
     /// The transactions that come out of a budget's pool, and how much of each.
     pub(super) taken: BTreeMap<usize, i128>,
-    /// What occurrences settled as paid in `as_of`'s month take from their pool, where no
-    /// transaction fits them: the money was spent somehow, and may be in the pool.
-    pub(super) settled_charges: BTreeMap<PoolKey, i128>,
+    /// What each occurrence settled as paid takes from its pool, by its position in the bills,
+    /// where no transaction fits it: the money was spent somehow, and may be in the pool.
+    pub(super) settled_charges: BTreeMap<usize, i128>,
+    /// The transaction in `taken` that fits an occurrence settled as paid, by its position in the
+    /// bills.
+    pub(super) settled_payments: BTreeMap<usize, usize>,
     /// The refunds that undid no charge.
     pub(super) uncounted_refunds: Vec<usize>,
 }
@@ -113,20 +116,27 @@ struct Payment<'a> {
     amount: i128,
 }
 
+/// Whether a payment of `amount` is close enough to what `bill`, of one of `items`, is or held
+/// during its month.
+pub(super) fn fits(amount: i128, bill: &Bill, items: &[ItemInput]) -> bool {
+    close_enough(amount, bill.amount)
+        || items.get(bill.index).is_some_and(|item| {
+            item.also_matches_on(bill.on)
+                .any(|held| close_enough(amount, held))
+        })
+}
+
 impl Payment<'_> {
     /// Whether it could pay `bill`, leaving its budget aside.
     fn fits(self, bill: &Bill, input: &ForecastInput) -> bool {
-        let earliest = bill
-            .on
-            .checked_sub(Span::new().days(BILL_EARLY_PAYMENT_DAYS))
-            .unwrap_or(Date::MIN);
+        // The dates last: working them out costs the most, and most payments fit no amount.
         key_of(self.row) == bill.key
-            && earliest <= self.row.posted_on
-            && (close_enough(self.amount, bill.amount)
-                || input.items.get(bill.index).is_some_and(|item| {
-                    item.also_matches_on(bill.on)
-                        .any(|held| close_enough(self.amount, held))
-                }))
+            && fits(self.amount, bill, &input.items)
+            && bill
+                .on
+                .checked_sub(Span::new().days(BILL_EARLY_PAYMENT_DAYS))
+                .unwrap_or(Date::MIN)
+                <= self.row.posted_on
             && (self.row.posted_on >= bills_looked_at_from(input.as_of)
                 || self.is_closest_to(bill, input))
     }
@@ -159,8 +169,14 @@ fn undoes(refunded: i128, charge: i128) -> bool {
 /// What each outflow can still pay, and the refunds that left all of them standing. A refund undoes
 /// the newest charge it is the right size for, in its category and currency and on or before its
 /// own day, and that charge then pays nothing, the safe direction. Any other refund only lowers what
-/// its category spent, which a budget's pool reads.
-fn after_refunds(rows: &[SpentTransaction], order: &[usize]) -> (Vec<i128>, Vec<usize>) {
+/// its category spent, which a budget's pool reads. `reaches_from` is the first day whose charges a
+/// refund may undo: none before it is looked at, so that refunds over many years stay cheap where
+/// each only reaches its own month. `order` is the positions of `rows` by date.
+pub(super) fn after_refunds(
+    rows: &[SpentTransaction],
+    order: &[usize],
+    reaches_from: impl Fn(&SpentTransaction) -> Date,
+) -> (Vec<i128>, Vec<usize>) {
     let mut left: Vec<i128> = rows
         .iter()
         .map(|row| i128::from(row.spent_minor).max(0))
@@ -171,14 +187,17 @@ fn after_refunds(rows: &[SpentTransaction], order: &[usize]) -> (Vec<i128>, Vec<
             continue;
         };
         let refunded = -i128::from(refund.spent_minor);
-        let undone = order.iter().rev().copied().find(|&at| {
+        let count_while = |holds: &dyn Fn(Date) -> bool| {
+            order.partition_point(|&at| rows.get(at).is_some_and(|row| holds(row.posted_on)))
+        };
+        let first = reaches_from(refund);
+        let days = count_while(&|on| on < first)..count_while(&|on| on <= refund.posted_on);
+        let reached = order.get(days).unwrap_or_default();
+        let undone = reached.iter().rev().copied().find(|&at| {
             rows.get(at)
                 .zip(left.get(at))
                 .is_some_and(|(row, &amount)| {
-                    amount > 0
-                        && key_of(row) == key_of(refund)
-                        && row.posted_on <= refund.posted_on
-                        && undoes(refunded, amount)
+                    amount > 0 && key_of(row) == key_of(refund) && undoes(refunded, amount)
                 })
         });
         match undone.and_then(|at| left.get_mut(at)) {
@@ -190,17 +209,23 @@ fn after_refunds(rows: &[SpentTransaction], order: &[usize]) -> (Vec<i128>, Vec<
 }
 
 /// What a category's budgets plan for a calendar month.
-struct BudgetPlans<'a> {
-    input: &'a ForecastInput,
+pub(super) struct BudgetPlans<'a> {
+    items: &'a [ItemInput],
     known: BTreeMap<(PoolKey, CalendarMonth), i128>,
 }
 
-impl BudgetPlans<'_> {
+impl<'a> BudgetPlans<'a> {
+    pub(super) fn new(items: &'a [ItemInput]) -> Self {
+        Self {
+            items,
+            known: BTreeMap::new(),
+        }
+    }
+
     fn of(&mut self, key: PoolKey, month: CalendarMonth) -> i128 {
-        let input = self.input;
+        let items = self.items;
         *self.known.entry((key, month)).or_insert_with(|| {
-            input
-                .items
+            items
                 .iter()
                 .filter(|item| is_stored_budget(item) && pool_key(item) == Some(key))
                 .map(|item| {
@@ -212,16 +237,16 @@ impl BudgetPlans<'_> {
         })
     }
 
-    /// Whether `payment`, which fits `bill`, can be told from a budget's spending: it is the
-    /// bill's exact amount (or one it held during the month), or more than the category's budgets plan for its whole month.
-    fn tells_apart(&mut self, payment: Payment<'_>, bill: &Bill) -> bool {
-        payment.amount == bill.amount
-            || self.input.items.get(bill.index).is_some_and(|item| {
-                item.also_matches_on(bill.on)
-                    .any(|held| held == payment.amount)
-            })
-            || CalendarMonth::of(payment.row.posted_on)
-                .is_ok_and(|month| payment.amount > self.of(bill.key, month))
+    /// Whether a payment of `amount`, posted on `posted_on`, which fits `bill`, can be told from a
+    /// budget's spending: it is the bill's exact amount (or one it held during the month), or more
+    /// than the category's budgets plan for its whole month.
+    pub(super) fn tells_apart(&mut self, amount: i128, posted_on: Date, bill: &Bill) -> bool {
+        amount == bill.amount
+            || self
+                .items
+                .get(bill.index)
+                .is_some_and(|item| item.also_matches_on(bill.on).any(|held| held == amount))
+            || CalendarMonth::of(posted_on).is_ok_and(|month| amount > self.of(bill.key, month))
     }
 }
 
@@ -232,7 +257,7 @@ pub(super) fn match_bills(bills: &[Bill], input: &ForecastInput) -> Matching {
     let rows = &input.spent_transactions;
     let mut order: Vec<usize> = (0..rows.len()).collect();
     order.sort_by_key(|&at| rows.get(at).map(|row| (row.posted_on, row.transaction)));
-    let (left, uncounted_refunds) = after_refunds(rows, &order);
+    let (left, uncounted_refunds) = after_refunds(rows, &order, |_| Date::MIN);
     let payments: Vec<Payment<'_>> = order
         .into_iter()
         .filter_map(|at| {
@@ -247,14 +272,12 @@ pub(super) fn match_bills(bills: &[Bill], input: &ForecastInput) -> Matching {
         .as_of
         .checked_add(Span::new().days(BILL_EARLY_PAYMENT_DAYS))
         .unwrap_or(Date::MAX);
-    let mut plans = BudgetPlans {
-        input,
-        known: BTreeMap::new(),
-    };
+    let mut plans = BudgetPlans::new(&input.items);
     let mut matching = Matching {
         seen: vec![Seen::Nothing; bills.len()],
         taken: BTreeMap::new(),
         settled_charges: BTreeMap::new(),
+        settled_payments: BTreeMap::new(),
         uncounted_refunds,
     };
     for &payment in &payments {
@@ -267,7 +290,7 @@ pub(super) fn match_bills(bills: &[Bill], input: &ForecastInput) -> Matching {
                     && !bill.before_history
                     && bill.on <= payable_until
                     && payment.fits(bill, input)
-                    && plans.tells_apart(payment, bill)
+                    && plans.tells_apart(payment.amount, payment.row.posted_on, bill)
             })
             .min_by_key(|&(position, bill)| {
                 (bill.on, (payment.amount - bill.amount).abs(), position)
@@ -322,6 +345,7 @@ fn point_at_the_rest(
             // it matched.
             (Some(payment), Some(_)) => {
                 matching.taken.insert(payment.at, payment.amount);
+                matching.settled_payments.insert(position, payment.at);
             }
             // Paid some way nothing fits, such as in two parts: any of the category's money may
             // be how, so that much of it is no budget's. For last month's bill, that is what
@@ -334,7 +358,7 @@ fn point_at_the_rest(
                     *free -= covered;
                     charge -= covered;
                 }
-                *matching.settled_charges.entry(bill.key).or_default() += charge;
+                matching.settled_charges.insert(position, charge);
             }
             // It stays with the budget, but no more than the bill: were it the payment, what is
             // over isn't the budget's either, and the need would read below the truth.

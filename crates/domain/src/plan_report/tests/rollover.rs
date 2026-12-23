@@ -3,13 +3,13 @@
 use jiff::civil::date;
 
 use super::{
-    actual, bill, budget, dollars, every_months, input, item, report, spent, with_spending,
+    actual, bill, budget, dollars, every_months, input, item, paid, report, spent, with_spending,
 };
 use super::{eur, month, usd};
 use crate::ids::CategoryId;
 use crate::money::Money;
 use crate::plan::{IntervalUnit, PlanSchedule, PlanSpending, PlanVersions};
-use crate::plan_report::{MonthActual, ReportItem};
+use crate::plan_report::{MonthActual, MonthPaid, ReportItem};
 use crate::transactions::CategoryKind;
 
 /// A budget of 100 a month: 40 left in January, 30 overspent in February.
@@ -59,6 +59,7 @@ fn a_bill_in_the_category_takes_its_share_of_the_spending_first() {
     let mut asked = input(1);
     asked.items = vec![budget(house, 100), bill(house, 500)];
     asked.actuals = vec![spent("2026-01", house, 560)];
+    asked.bills_paid = vec![paid("2026-01", house, 500)];
 
     let row = report(&asked).rollovers[0];
 
@@ -67,14 +68,71 @@ fn a_bill_in_the_category_takes_its_share_of_the_spending_first() {
     assert_eq!(row.rollover, dollars(40));
 }
 
+/// The bill planned 1,000 and 1,080 paid it, so 320 of the 1,400 spent went on the budget.
 #[test]
-fn an_unpaid_bill_doesnt_add_to_the_budget() {
+fn rollover_takes_matched_payments_not_planned_amounts() {
+    let food = CategoryId::new();
+    let mut asked = input(1);
+    asked.items = vec![budget(food, 400), bill(food, 1_000)];
+    asked.actuals = vec![spent("2026-01", food, 1_400)];
+    asked.bills_paid = vec![paid("2026-01", food, 1_080)];
+
+    let row = report(&asked).rollovers[0];
+
+    assert_eq!(row.budgeted, dollars(400));
+    assert_eq!(row.spent, dollars(320));
+    assert_eq!(row.rollover, dollars(80));
+}
+
+/// Nothing paid the 500 bill, so the 60 spent was the budget's.
+#[test]
+fn an_unpaid_bill_takes_nothing_from_the_rollover() {
     let house = CategoryId::new();
     let mut asked = input(1);
     asked.items = vec![budget(house, 100), bill(house, 500)];
     asked.actuals = vec![spent("2026-01", house, 60)];
 
-    assert_eq!(report(&asked).rollovers[0].rollover, dollars(100));
+    let row = report(&asked).rollovers[0];
+
+    assert_eq!(row.spent, dollars(60));
+    assert_eq!(row.rollover, dollars(40));
+}
+
+/// Two payments in a category and month both come out; another month's, category's or
+/// currency's doesn't.
+#[test]
+fn only_the_months_payments_in_the_category_and_currency_come_out() {
+    let house = CategoryId::new();
+    let mut asked = input(2);
+    asked.items = vec![budget(house, 100)];
+    asked.actuals = vec![spent("2026-01", house, 350), spent("2026-02", house, 40)];
+    asked.bills_paid = vec![
+        paid("2026-01", house, 200),
+        paid("2026-01", house, 100),
+        paid("2026-01", CategoryId::new(), 7),
+        MonthPaid {
+            currency: eur(),
+            ..paid("2026-01", house, 9)
+        },
+        paid("2026-03", house, 11),
+    ];
+
+    assert_eq!(report(&asked).rollovers[0].spent, dollars(90));
+}
+
+/// 200 paid a bill and 50 of an earlier purchase came back: the refund is the budget's.
+#[test]
+fn a_refund_beside_a_paid_bill_lowers_the_budgets_spending() {
+    let house = CategoryId::new();
+    let mut asked = input(1);
+    asked.items = vec![budget(house, 100), bill(house, 200)];
+    asked.actuals = vec![spent("2026-01", house, 150)];
+    asked.bills_paid = vec![paid("2026-01", house, 200)];
+
+    let row = report(&asked).rollovers[0];
+
+    assert_eq!(row.spent, dollars(-50));
+    assert_eq!(row.rollover, dollars(150));
 }
 
 #[test]
@@ -106,42 +164,6 @@ fn a_month_yet_to_come_has_no_rollover() {
     // November and December, today's month; not January.
     assert_eq!(row.budgeted, dollars(200));
     assert_eq!(row.rollover, dollars(140));
-}
-
-/// R9: a bill dated later than today isn't paid yet, so today's month keeps what was spent
-/// on the budget until then.
-#[test]
-fn a_bill_dated_after_today_takes_no_share_of_the_spending() {
-    let house = CategoryId::new();
-    let mut asked = input(1);
-    asked.from = month("2026-12");
-    let mut due_tomorrow = bill(house, 500);
-    due_tomorrow.schedule = every_months(1, date(2025, 1, 16));
-    let mut due_before = bill(house, 7);
-    due_before.schedule = every_months(1, date(2025, 1, 14));
-    asked.items = vec![budget(house, 100), due_tomorrow, due_before];
-    asked.actuals = vec![spent("2026-12", house, 67)];
-
-    let row = report(&asked).rollovers[0];
-
-    assert_eq!(row.spent, dollars(60));
-}
-
-/// R9: spending today may be today's bill, so it isn't charged to the budget, as in the
-/// forecast.
-#[test]
-fn a_bill_dated_today_takes_its_share_of_the_spending() {
-    let house = CategoryId::new();
-    let mut asked = input(1);
-    asked.from = month("2026-12");
-    let mut due_today = bill(house, 50);
-    due_today.schedule = every_months(1, date(2025, 1, 15));
-    asked.items = vec![budget(house, 100), due_today];
-    asked.actuals = vec![spent("2026-12", house, 67)];
-
-    let row = report(&asked).rollovers[0];
-
-    assert_eq!(row.spent, dollars(17));
 }
 
 /// Spending from before a budget's first occurrence isn't charged to it.
@@ -354,6 +376,7 @@ fn a_bill_keeps_no_month_running() {
     );
     asked.items = vec![late, bill(house, 7)];
     asked.actuals = vec![spent("2026-01", house, 40), spent("2026-02", house, 7)];
+    asked.bills_paid = vec![paid("2026-02", house, 7)];
 
     assert_eq!(report(&asked).rollovers[0].spent, dollars(0));
 }

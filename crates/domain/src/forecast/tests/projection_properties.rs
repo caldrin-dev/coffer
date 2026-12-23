@@ -225,7 +225,8 @@ fn expected_causes(
     low: &LowPoint,
 ) -> Vec<LowPointCause> {
     let peak = peak(row, low);
-    let reduction = reduce(input, projection.through.tomorrow().unwrap()).unwrap();
+    let until = projection.through.tomorrow().unwrap();
+    let reduction = reduce(input, until, projection.as_of).unwrap();
     let mut found: Vec<LowPointCause> = input
         .items
         .iter()

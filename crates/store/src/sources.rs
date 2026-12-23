@@ -98,12 +98,21 @@ pub struct SourceUpdate {
     pub transacted_in: Option<IanaZone>,
 }
 
+/// How many transactions' sources one query reads: a fetch may span years of
+/// them, and `SQLite` bounds the values a statement takes.
+const SOURCES_AT_ONCE: usize = 1_000;
+
+/// How many amounts one query looks for, for the same reason.
+const AMOUNTS_AT_ONCE: usize = 1_000;
+
 /// An imported transaction that may receive an incoming record, with its
 /// source records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CandidateRow {
     pub transaction: TransactionId,
+    pub created_at: Timestamp,
     pub posted_on: Date,
+    pub pending: bool,
     pub amount_minor: i64,
     pub description: Description,
     pub sources: Vec<SourceRecord>,
@@ -125,15 +134,19 @@ fn zone_of(row: &SqliteRow, column: &str) -> Result<Option<IanaZone>, StoreError
         .transpose()
 }
 
-fn source_from_row(row: &SqliteRow) -> Result<SourceRecord, StoreError> {
-    let pending = match row
+fn is_pending(row: &SqliteRow) -> Result<bool, StoreError> {
+    match row
         .try_get::<i64, _>("pending")
         .map_err(StoreError::from_sqlx)?
     {
-        0 => false,
-        1 => true,
-        _ => return Err(corrupt("pending is neither 0 nor 1")),
-    };
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(corrupt("pending is neither 0 nor 1")),
+    }
+}
+
+fn source_from_row(row: &SqliteRow) -> Result<SourceRecord, StoreError> {
+    let pending = is_pending(row)?;
     let version: i64 = row
         .try_get("fingerprint_version")
         .map_err(StoreError::from_sqlx)?;
@@ -482,23 +495,95 @@ impl StoreTx {
         from: Date,
         to: Date,
     ) -> Result<Vec<CandidateRow>, StoreError> {
-        let rows = sqlx::query(
-            "SELECT id, posted_on, amount_minor, raw_description FROM transactions \
-             WHERE account_id = ? AND origin = 'imported' AND posted_on >= ? AND posted_on <= ? \
-             ORDER BY posted_on, id",
+        self.candidates(account, from, to, None).await
+    }
+
+    /// Those of [`StoreTx::match_candidates`] with one of `amounts`.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn match_candidates_of(
+        &mut self,
+        account: AccountId,
+        from: Date,
+        to: Date,
+        amounts: &[i64],
+    ) -> Result<Vec<CandidateRow>, StoreError> {
+        let mut found = Vec::new();
+        for some in amounts.chunks(AMOUNTS_AT_ONCE) {
+            found.extend(self.candidates(account, from, to, Some(some)).await?);
+        }
+        Ok(found)
+    }
+
+    /// Whether a connection other than `connection` has a record in an imported
+    /// transaction of `account` posted from `from` to `to` (both included).
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn reported_by_another(
+        &mut self,
+        account: AccountId,
+        from: Date,
+        to: Date,
+        connection: ConnectionId,
+    ) -> Result<bool, StoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM transactions t \
+             JOIN transaction_sources s ON s.transaction_id = t.id \
+             WHERE t.origin = 'imported' AND t.account_id = ? AND t.posted_on >= ? \
+             AND t.posted_on <= ? AND s.connection_id <> ?)",
         )
         .bind(account.to_string())
         .bind(from.to_string())
         .bind(to.to_string())
-        .fetch_all(&mut *self.tx)
+        .bind(connection.to_string())
+        .fetch_one(&mut *self.tx)
         .await
-        .map_err(StoreError::from_sqlx)?;
+        .map_err(StoreError::from_sqlx)
+    }
+
+    async fn candidates(
+        &mut self,
+        account: AccountId,
+        from: Date,
+        to: Date,
+        amounts: Option<&[i64]>,
+    ) -> Result<Vec<CandidateRow>, StoreError> {
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "SELECT id, posted_on, pending, amount_minor, raw_description, created_at \
+             FROM transactions WHERE origin = 'imported' AND account_id = ",
+        );
+        query
+            .push_bind(account.to_string())
+            .push(" AND posted_on >= ")
+            .push_bind(from.to_string())
+            .push(" AND posted_on <= ")
+            .push_bind(to.to_string());
+        if let Some(amounts) = amounts {
+            query.push(" AND amount_minor IN (");
+            let mut listed = query.separated(", ");
+            for amount in amounts {
+                listed.push_bind(*amount);
+            }
+            query.push(")");
+        }
+        let rows = query
+            .push(" ORDER BY posted_on, id")
+            .build()
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
         let mut candidates = rows
             .iter()
             .map(|row| {
                 Ok(CandidateRow {
                     transaction: parsed(row, "id")?,
+                    created_at: time(row, "created_at")?,
                     posted_on: parsed(row, "posted_on")?,
+                    pending: is_pending(row)?,
                     amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,
                     description: Description::parse(&text(row, "raw_description")?)
                         .map_err(StoreError::backend)?,
@@ -506,10 +591,12 @@ impl StoreTx {
                 })
             })
             .collect::<Result<Vec<_>, StoreError>>()?;
-        let ids: Vec<_> = candidates.iter().map(|c| c.transaction).collect();
-        let mut sources = sources_by_transaction(&mut self.tx, &ids).await?;
-        for candidate in &mut candidates {
-            candidate.sources = sources.remove(&candidate.transaction).unwrap_or_default();
+        for some in candidates.chunks_mut(SOURCES_AT_ONCE) {
+            let ids: Vec<_> = some.iter().map(|c| c.transaction).collect();
+            let mut sources = sources_by_transaction(&mut self.tx, &ids).await?;
+            for candidate in some {
+                candidate.sources = sources.remove(&candidate.transaction).unwrap_or_default();
+            }
         }
         Ok(candidates)
     }

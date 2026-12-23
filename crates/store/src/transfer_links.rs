@@ -61,9 +61,7 @@ pub(crate) use both_counted;
 
 /// As [`both_counted`], for a report, which says what happened: an account closed later was
 /// counted when its leg posted, so closing it says nothing about January, nor about the last sweep
-/// before it closed. A leg counts when `posted_on` is on or before the UTC date of `closed_at` plus
-/// one day. That isn't worked out in the household's zone: the extra day only covers a `posted_on`
-/// that is ahead of the UTC date. The flags and the class are still read at the time (§8.11 B6).
+/// before it closed: see [`open_on`]. The flags and the class are still read at the time (§8.11 B6).
 macro_rules! both_counted_when_posted {
     () => {
         concat!(
@@ -82,17 +80,31 @@ macro_rules! counted_when_posted {
             $a,
             ".include_in_forecast = 1 AND ",
             $a,
-            ".liquidity IN ('cash', 'short_term_liability') AND (",
+            ".liquidity IN ('cash', 'short_term_liability') AND ",
+            crate::transfer_links::open_on!($a, concat!($leg, ".posted_on"))
+        )
+    };
+}
+pub(crate) use counted_when_posted;
+
+/// Whether the account under the alias `$a` was open for what is dated `$day`: the one definition
+/// behind what a finished month counts and whether it had an account at all. It was until the UTC
+/// date of `closed_at` plus one day. That isn't worked out in the household's zone: the extra day
+/// only covers a `posted_on` that is ahead of the UTC date.
+macro_rules! open_on {
+    ($a:expr, $day:expr) => {
+        concat!(
+            "(",
             $a,
             ".closed_at IS NULL OR ",
-            $leg,
-            ".posted_on <= date(",
+            $day,
+            " <= date(",
             $a,
             ".closed_at / 1000, 'unixepoch', '+1 day'))"
         )
     };
 }
-pub(crate) use counted_when_posted;
+pub(crate) use open_on;
 
 /// Whether the link `l` is one movement, by `$counted`.
 macro_rules! one_movement {
