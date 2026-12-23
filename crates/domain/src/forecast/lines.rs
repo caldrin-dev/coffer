@@ -160,6 +160,7 @@ pub(super) fn dated_line(
         unpaid,
         ref payments,
         paid_ahead: _,
+        came_early: _,
     } = *adjustment;
     // Paid and past, so listed for what paid it, and nowhere else: not even its currency is in use.
     let only_shown = gross == 0 && unpaid == 0;

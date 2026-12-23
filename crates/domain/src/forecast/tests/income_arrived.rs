@@ -18,6 +18,7 @@ use crate::ids::{CategoryId, TransactionId};
 use crate::money::Money;
 use crate::plan::{CalendarMonth, IntervalUnit, MonthSpan};
 
+mod doubt;
 mod properties;
 
 const PAY: i64 = 400_000;

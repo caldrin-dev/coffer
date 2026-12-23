@@ -6,7 +6,8 @@
 //! bills (R9c), but reads amounts its own way. For a bill, taking a transaction for its payment
 //! raises the surplus, so a refund undoes it and a larger charge isn't it. For income it lowers the
 //! line, so a larger deposit is the pay, and only one taken back whole is not. What stays in doubt
-//! still counts, and [`due_soon`] says so.
+//! still counts, and [`due_soon`] says so: in the week ahead, and past it where a deposit no date
+//! took fits.
 
 use std::collections::BTreeSet;
 
@@ -21,7 +22,7 @@ use super::{
     ReceivedTransaction, money,
 };
 use crate::ids::AccountId;
-use crate::plan::PlanDirection;
+use crate::plan::{PlanDirection, PlanSchedule};
 
 /// How many days before its date planned income may arrive, and how many after a deposit is still
 /// an occurrence's: the week a bill may be paid early.
@@ -29,6 +30,10 @@ const INCOME_EARLY_DAYS: i64 = BILL_EARLY_PAYMENT_DAYS;
 
 /// How much of the amount planned, as a percentage, a deposit must be at least.
 const INCOME_FROM_PERCENT: i128 = 90;
+
+/// How many days before its date a deposit taken by no date still puts a recurring income in doubt.
+/// A one-off's date is often a guess, so any deposit read does for it.
+const RECURRING_DOUBT_DAYS: i64 = 14;
 
 /// One date of a stored income that a deposit may be.
 struct Expected<'a> {
@@ -42,6 +47,9 @@ struct Expected<'a> {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Pair {
     larger_than_planned: bool,
+    /// What a larger one has over the amount planned, 0 for one within the tolerance: a pay with
+    /// a bonus is the salary's, not a small income's that is nearer by date.
+    excess: i128,
     days_apart: i64,
     early: bool,
     amount_apart: i128,
@@ -61,11 +69,21 @@ fn early_until(as_of: Date) -> Date {
         .unwrap_or(Date::MAX)
 }
 
-/// The occurrences dated `input.as_of` or in the days after it that already arrived, each with its
-/// item's position in the input, by date.
-pub(super) fn arrived(
-    input: &ForecastInput,
-) -> Result<Vec<(usize, OccurrencePayment)>, ForecastError> {
+/// The first day past the week ahead: the days after `as_of`, as far as a week past today, since
+/// pay dated later than that isn't due to have come yet.
+fn week_ahead_until(as_of: Date, today: Date) -> Date {
+    early_until(as_of.min(today))
+}
+
+/// What the deposits say of the stored income, by each item's position in the input.
+pub(super) struct Arrivals {
+    /// The occurrences dated `input.as_of` or in the days after it that already arrived, by date.
+    pub(super) payments: Vec<(usize, OccurrencePayment)>,
+    /// The first date past the week ahead that a deposit no date took may be.
+    pub(super) in_doubt: Vec<(usize, Date)>,
+}
+
+pub(super) fn arrived(input: &ForecastInput) -> Result<Arrivals, ForecastError> {
     let expected = expected(input);
     let deposits = standing_deposits(input);
     let mut pairs = pairs(&expected, &deposits);
@@ -88,7 +106,69 @@ pub(super) fn arrived(
         }
     }
     arrived.sort_by_key(|(index, payment)| (payment.on, *index));
-    Ok(arrived)
+    let unused: Vec<&ReceivedTransaction> = deposits
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !used.contains(at))
+        .map(|(_, deposit)| *deposit)
+        .collect();
+    Ok(Arrivals {
+        payments: arrived,
+        in_doubt: in_doubt(input, &unused),
+    })
+}
+
+/// For each stored income, its first date past the week ahead if one of `unused` may be it.
+fn in_doubt(input: &ForecastInput, unused: &[&ReceivedTransaction]) -> Vec<(usize, Date)> {
+    let from =
+        week_ahead_until(input.as_of, input.today).max(input.as_of.tomorrow().unwrap_or(Date::MAX));
+    input
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| is_stored_income(item))
+        .filter_map(|(index, item)| {
+            let one_off = matches!(item.schedule, PlanSchedule::OneOff { .. });
+            // A recurring date any later has no deposit near enough, and the schedule is endless.
+            let until = if one_off {
+                Date::MAX
+            } else {
+                input
+                    .as_of
+                    .checked_add(Span::new().days(RECURRING_DOUBT_DAYS + 1))
+                    .unwrap_or(Date::MAX)
+            };
+            let on = *item.occurrences(from, until).first()?;
+            unused
+                .iter()
+                .any(|deposit| {
+                    fits(item, on, deposit)
+                        && (one_off
+                            || days_early(deposit, on)
+                                .is_some_and(|days| days <= RECURRING_DOUBT_DAYS))
+                })
+                .then_some((index, on))
+        })
+        .collect()
+}
+
+/// How long before `on` `deposit` came, below 0 when it came after.
+fn days_early(deposit: &ReceivedTransaction, on: Date) -> Option<i64> {
+    let span = deposit.posted_on.until(on).ok()?;
+    Some(i64::from(span.get_days()))
+}
+
+/// The amount planned on `on`, and each the item held during its month.
+fn held(item: &ItemInput, on: Date) -> impl Iterator<Item = i128> + '_ {
+    std::iter::once(i128::from(item.amount.minor_units)).chain(item.also_matches_on(on))
+}
+
+/// Whether `deposit` is in `item`'s category and currency, and enough of what it plans on `on`.
+fn fits(item: &ItemInput, on: Date, deposit: &ReceivedTransaction) -> bool {
+    let received = i128::from(deposit.received_minor);
+    item.category == Some(deposit.category)
+        && item.amount.currency == deposit.currency
+        && held(item, on).any(|amount| received * 100 >= amount * INCOME_FROM_PERCENT)
 }
 
 fn listed(
@@ -171,26 +251,18 @@ fn pairs(expected: &[Expected<'_>], deposits: &[&ReceivedTransaction]) -> Vec<Pa
         let received = i128::from(deposit.received_minor);
         for (expected_at, one) in expected.iter().enumerate() {
             let item = one.item;
-            if item.category != Some(deposit.category) || item.amount.currency != deposit.currency {
-                continue;
-            }
             // Positive when it came before its date.
-            let Ok(days_early) = deposit
-                .posted_on
-                .until(one.on)
-                .map(|span| i64::from(span.get_days()))
-            else {
+            let Some(days_early) = days_early(deposit, one.on) else {
                 continue;
             };
-            let planned = i128::from(item.amount.minor_units);
-            let held = || std::iter::once(planned).chain(item.also_matches_on(one.on));
-            if days_early.abs() > INCOME_EARLY_DAYS
-                || !held().any(|amount| received * 100 >= amount * INCOME_FROM_PERCENT)
-            {
+            if days_early.abs() > INCOME_EARLY_DAYS || !fits(item, one.on, deposit) {
                 continue;
             }
+            let planned = i128::from(item.amount.minor_units);
+            let larger = !held(item, one.on).any(|amount| close_enough(received, amount));
             pairs.push(Pair {
-                larger_than_planned: !held().any(|amount| close_enough(received, amount)),
+                larger_than_planned: larger,
+                excess: if larger { received - planned } else { 0 },
                 days_apart: days_early.abs(),
                 early: days_early > 0,
                 amount_apart: (received - planned).abs(),
@@ -202,23 +274,27 @@ fn pairs(expected: &[Expected<'_>], deposits: &[&ReceivedTransaction]) -> Vec<Pa
     pairs
 }
 
-/// A caution for each occurrence of `item`, stored income, in the days after `as_of` that
-/// `adjustment` doesn't say arrived: it still counts, and nothing here can rule out that it came
-/// some way no deposit was matched to.
+/// A caution for each occurrence of `item`, stored income, that counts and may have arrived all
+/// the same: in the week ahead each that `adjustment` doesn't say did, since nothing here can rule
+/// out that it came some way no deposit was matched to, and past it the one a deposit no date took
+/// may be. `end_exclusive` is where the caller stops counting income.
 pub(super) fn due_soon<'a>(
     item: &'a ItemInput,
     adjustment: &'a ItemAdjustment,
     as_of: Date,
+    today: Date,
+    end_exclusive: Date,
 ) -> impl Iterator<Item = Caution> + 'a {
     let dates = if is_stored_income(item) {
         let tomorrow = as_of.tomorrow().unwrap_or(Date::MAX);
-        item.occurrences(tomorrow, early_until(as_of))
+        item.occurrences(tomorrow, week_ahead_until(as_of, today))
     } else {
         Vec::new()
     };
     dates
         .into_iter()
         .filter(|on| adjustment.paid_ahead.binary_search(on).is_err())
+        .chain(adjustment.came_early.filter(move |on| *on < end_exclusive))
         .map(|on| Caution::IncomeDueSoon {
             item: item.source,
             name: item.name.clone(),

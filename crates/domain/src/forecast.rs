@@ -122,7 +122,14 @@ fn forecast_with(
     let no_surplus = blockers
         .iter()
         .any(|blocker| !matches!(blocker, Blocker::MixedCurrencies { .. }));
-    let mut cautions = cautions(input, &items, &reduction, fund_cautions, &counted)?;
+    let mut cautions = cautions(
+        input,
+        &items,
+        &reduction,
+        fund_cautions,
+        &counted,
+        income_end_exclusive,
+    )?;
     let (totals, months) = settle(book, &buckets, input, no_surplus, &mut cautions)?;
 
     let surplus = match (blockers.is_empty(), totals.as_slice()) {

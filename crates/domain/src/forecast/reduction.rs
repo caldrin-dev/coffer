@@ -66,6 +66,9 @@ pub(super) struct ItemAdjustment {
     /// The occurrences dated `as_of` or later that a payment already paid, or that already
     /// arrived, in date order: they count nowhere.
     pub(super) paid_ahead: Vec<Date>,
+    /// For income, the first date past the week ahead that a deposit no date took may be: it
+    /// counts, and may have arrived.
+    pub(super) came_early: Option<Date>,
 }
 
 #[derive(Default)]
@@ -204,10 +207,16 @@ pub(super) fn reduce_with(
         }
     }
 
-    for (index, payment) in income_arrived::arrived(input)? {
+    let arrivals = income_arrived::arrived(input)?;
+    for (index, payment) in arrivals.payments {
         if let Some(adjustment) = by_item.get_mut(index) {
             adjustment.paid_ahead.push(payment.on);
             adjustment.payments.push(payment);
+        }
+    }
+    for (index, on) in arrivals.in_doubt {
+        if let Some(adjustment) = by_item.get_mut(index) {
+            adjustment.came_early = Some(on);
         }
     }
 

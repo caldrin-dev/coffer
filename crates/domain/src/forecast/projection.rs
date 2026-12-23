@@ -52,6 +52,7 @@ pub const PROJECTION_MONTHS: u8 = 3;
 /// The days projected and what decides where an item falls in them.
 struct Days {
     as_of: Date,
+    today: Date,
     dates: Vec<Date>,
     end_exclusive: Date,
     /// The first day after the last month touched: budgets count that whole month.
@@ -125,7 +126,7 @@ pub fn compute_cash_projection(input: &ForecastInput) -> Result<CashProjection, 
         })
         .map(|account| account.currency)
         .collect();
-    let days = days(input.as_of, counted, income_lands_in)?;
+    let days = days(input.as_of, input.today, counted, income_lands_in)?;
     let lines = lines(input, &forecast.totals, &days)?;
 
     let in_use = forecast.totals.iter().map(|totals| totals.currency);
@@ -171,6 +172,7 @@ pub fn compute_cash_projection(input: &ForecastInput) -> Result<CashProjection, 
 /// The window from `as_of`.
 fn days(
     as_of: Date,
+    today: Date,
     counted: BTreeSet<AccountId>,
     income_lands_in: BTreeSet<Currency>,
 ) -> Result<Days, ForecastError> {
@@ -180,6 +182,7 @@ fn days(
         .map_err(|_| ForecastError::OutOfRange)?;
     Ok(Days {
         as_of,
+        today,
         dates: iter::successors(Some(as_of), |day| day.tomorrow().ok())
             .take_while(|&day| day < end_exclusive)
             .collect(),
@@ -315,8 +318,13 @@ fn add_income(
             flows.inflows += i128::from(item.amount.minor_units);
         }
     }
-    line.income_soon
-        .extend(due_soon(item, adjustment, days.as_of));
+    line.income_soon.extend(due_soon(
+        item,
+        adjustment,
+        days.as_of,
+        days.today,
+        days.end_exclusive,
+    ));
     Ok(())
 }
 

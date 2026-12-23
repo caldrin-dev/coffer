@@ -23,6 +23,7 @@ pub(super) fn cautions(
     reduction: &Reduction,
     fund_cautions: Vec<Caution>,
     counted: &BTreeSet<AccountId>,
+    income_end_exclusive: Date,
 ) -> Result<Vec<Caution>, ForecastError> {
     let mut cautions = Vec::new();
     if input.as_of != input.today {
@@ -128,23 +129,37 @@ pub(super) fn cautions(
             }),
     );
     if input.include_income {
-        cautions.extend(income_due_soon(input, reduction, counted));
+        cautions.extend(income_due_soon(
+            input,
+            reduction,
+            counted,
+            income_end_exclusive,
+        ));
     }
     Ok(cautions)
 }
 
-/// A caution for each planned income due soon that counts though nothing says it arrived.
+/// A caution for each planned income that counts and may have arrived all the same ([`due_soon`]).
 fn income_due_soon(
     input: &ForecastInput,
     reduction: &Reduction,
     counted: &BTreeSet<AccountId>,
+    income_end_exclusive: Date,
 ) -> Vec<Caution> {
     input
         .items
         .iter()
         .zip(&reduction.by_item)
         .filter(|(item, _)| item.account_hint.is_none_or(|hint| counted.contains(&hint)))
-        .flat_map(|(item, adjustment)| due_soon(item, adjustment, input.as_of))
+        .flat_map(|(item, adjustment)| {
+            due_soon(
+                item,
+                adjustment,
+                input.as_of,
+                input.today,
+                income_end_exclusive,
+            )
+        })
         .collect()
 }
 
