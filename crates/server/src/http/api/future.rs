@@ -37,19 +37,21 @@ use crate::ledger::future::FutureSettingsPatch;
                    their net in `inputs.house_left_out`. A car goes with it, while its loan \
                    stays. \
                    `history` is net worth at each month's end so far, by the same rule.\n\n\
-                   The monthly saving is the average, over the last 12 complete months, of \
-                   money in `income` categories less money in `expense` categories, money \
-                   spent on goals included, less outflows filed nowhere on the household's \
-                   cash and card accounts. Only months wholly after the first transaction \
-                   count (`inputs.saving_months`). Transfers aren't income or spending, but \
-                   what transfer links moved to accounts the lines don't start from is taken \
-                   from the saving too: `inputs.monthly_to_house`, such as mortgage payments \
-                   while the house is left out, and `inputs.monthly_to_uncounted`, to other \
-                   accounts net worth doesn't count. What a link says came from another of the \
-                   household's own accounts, such as a house sold or a loan drawn, is never \
-                   income or a refund. Deposits filed nowhere aren't income. A saving the \
-                   household set replaces the average, and `inputs.saving_source` says which \
-                   was used.\n\n\
+                   The monthly saving is what crosses the edge of the accounts the lines start \
+                   from, averaged over the last 12 complete months. A transfer link between two \
+                   of them only moved money, whatever it is filed as. One that leaves them is \
+                   gone: `inputs.monthly_to_house`, such as mortgage payments while the house is \
+                   left out, or `inputs.monthly_to_uncounted`, to other accounts net worth \
+                   doesn't count. Money from another of the household's own accounts, such as a \
+                   house sold or a loan drawn, is never income or a refund. What no link explains \
+                   goes by its category: on cash and cards, `income` less `expense`, refunds \
+                   lowering it, less outflows filed nowhere. Goals' spending and charges still \
+                   pending count. Interest filed as an expense on a loan, and expenses paid from \
+                   an investment account, are spending too, but nothing an investment or a loan \
+                   takes in is income: growth covers what investments earn. Deposits filed nowhere \
+                   aren't income. Only months wholly after the first transaction count \
+                   (`inputs.saving_months`). A saving the household set replaces the average, and \
+                   `inputs.saving_source` says which was used.\n\n\
                    `status` is `unavailable` with a blocker, and then there are no lines; \
                    `provisional` with any caution; `firm` otherwise. Go by each `kind`. \
                    Blockers: `no_display_currency`, and `no_net_worth_today` when an account \
@@ -58,13 +60,18 @@ use crate::ledger::future::FutureSettingsPatch;
                    that never had a balance, whose `first_on` is `null` there); \
                    `house_owes_more_than_its_worth`, a debt the lines don't show; and, only \
                    when the saving comes from the data, what may make it too high, with a \
-                   `monthly` amount: `loan_payments_counted_as_saved`, interest included; \
-                   `unlinked_transfers`, gone to nobody knows where; `spending_left_out`, \
-                   charges their provider removed or revised; `possible_duplicate_income`; and \
-                   `saved_outside_net_worth`. Also then `transfer_link_rate_mismatch`, a link \
-                   whose legs disagree, as `getSpending` says it; \
-                   `saving_from_fewer_months`; `no_saving_history`, which takes the saving as \
-                   zero; `saving_currency_not_converted`, money left out for want of a rate; \
+                   `monthly` amount: `loan_payments_counted_as_saved`, interest the loan doesn't \
+                   record included; `unlinked_transfers`, gone to nobody knows where; \
+                   `linked_transfers_differ`, legs of one currency that aren't equal; \
+                   `spending_left_out`, charges their provider removed or revised; and \
+                   `possible_duplicate_inflows`, income and refunds. Also then \
+                   `account_started_late`, a cash or card account whose transactions cover only \
+                   some of the months; `months_without_transactions`; \
+                   `transfer_link_rate_mismatch`, a link across currencies whose legs disagree, \
+                   and `transfer_link_rate_unchecked`, one no rate can check; \
+                   `saving_rate_stale`; `saving_from_fewer_months`; and `no_saving_history`, \
+                   which takes the saving as zero. Whatever the saving, \
+                   `saving_currency_not_converted`, money left out for want of a rate; \
                    and `target_in_other_currency` and `saving_in_other_currency`, a setting \
                    ignored since the display currency changed.\n\n\
                    Tax, inflation beyond real growth, and good and bad years aren't modelled. \

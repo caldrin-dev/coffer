@@ -286,9 +286,7 @@ impl Ledger {
             history: history(&report, &accounts)?,
             net_worth_provisional: report.status != NetWorthStatus::Firm
                 || report.accounts.iter().any(never_had_a_balance),
-            saving_months: data.saving_months,
-            flows: data.flows,
-            first_transaction: data.first_transaction,
+            saving: data.saving,
             rates: data.rates,
         })
     }

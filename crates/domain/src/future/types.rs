@@ -3,11 +3,10 @@
 use jiff::civil::Date;
 use serde::Serialize;
 
-use super::{MAX_FUTURE_AMOUNT_MINOR, MAX_GROWTH_BP, MIN_GROWTH_BP, SavingFlows};
+use super::{MAX_FUTURE_AMOUNT_MINOR, MAX_GROWTH_BP, MIN_GROWTH_BP, SavingLedger};
 use crate::fx::RateBook;
-use crate::ids::TransferLinkId;
+use crate::ids::{AccountId, TransferLinkId};
 use crate::money::{Currency, Money};
-use crate::plan::CalendarMonth;
 
 /// Why there is no answer. Messages are fixed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -88,13 +87,9 @@ pub struct FutureInput {
     /// Something stops the net worth behind `history` being firm, such as a stale balance or
     /// an account without one.
     pub net_worth_provisional: bool,
-    /// Rows outside [`super::saving_window`], or in a month that isn't complete, are ignored.
-    pub saving_months: Vec<SavingMonth>,
-    /// The transfers of the same months; the same rows are ignored.
-    pub flows: SavingFlows,
-    /// The day of the first transaction on the household's accounts.
-    pub first_transaction: Option<Date>,
-    /// The rates at `today` of the currencies of `saving_months`, `flows` and `display`.
+    /// Lines outside [`super::saving_window`], or in a month that isn't complete, are ignored.
+    pub saving: SavingLedger,
+    /// The rates at `today` of the currencies of `saving`'s lines and of `display`.
     pub rates: RateBook,
 }
 
@@ -107,25 +102,6 @@ pub struct HistoryPoint {
     /// How much of `total_minor` is in accounts [`super::is_house`] names, a mortgage as the
     /// negative it is.
     pub house_minor: i64,
-}
-
-/// What came in and what was spent in one month and currency, transfers left out. It counts
-/// what the spending report counts, a goal's money too, and the outflows filed nowhere, but
-/// nothing that came from another of the household's own accounts, whatever it is filed as.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SavingMonth {
-    pub month: CalendarMonth,
-    pub currency: Currency,
-    /// The net of `income` categories: positive for money in.
-    pub income_minor: i64,
-    /// The net of `expense` categories and the uncategorized outflows: positive for money
-    /// out.
-    pub spending_minor: i64,
-    /// The magnitude of the charges `spending_minor` leaves out because their provider
-    /// removed them or revised them away from their splits.
-    pub spending_left_out_minor: i64,
-    /// The magnitude of what `income_minor` holds from possible duplicates.
-    pub duplicate_income_minor: i64,
 }
 
 /// The answer. Every amount is in the display currency and in today's money.
@@ -199,16 +175,17 @@ pub struct FutureInputs {
     /// `monthly_to_uncounted`.
     pub monthly_saving: Money,
     pub saving_source: SavingSource,
-    /// The average month's income in the data, even when the saving was set. Money from
-    /// another of the household's own accounts is never in it. Rounded on its own, as each
-    /// monthly amount is, so they can differ by a few minor units.
+    /// The average month's income on the cash and cards the lines start from, even when the
+    /// saving was set. Money from another of the household's own accounts is never in it, nor is
+    /// what an investment earns. Rounded on its own, as each monthly amount is, so they can
+    /// differ by a few minor units.
     pub monthly_income: Money,
-    /// The average month's spending in the data, positive, even when the saving was set. Money
-    /// spent on a goal is in it, and so are outflows filed nowhere.
+    /// The average month's spending on the accounts the lines start from, positive, even when
+    /// the saving was set. Money spent on a goal is in it, and so are outflows filed nowhere. A
+    /// linked transfer never is, whatever it is filed as.
     pub monthly_spending: Money,
     /// What an average month's transfer links moved into the house while it is left out, such
-    /// as mortgage payments, but for what `monthly_spending` already holds. Zero when the
-    /// house counts.
+    /// as mortgage payments, whatever they are filed as. Zero when the house counts.
     pub monthly_to_house: Money,
     /// The same into the other accounts net worth doesn't count, such as a child's.
     pub monthly_to_uncounted: Money,
@@ -277,17 +254,39 @@ pub enum FutureCaution {
     HouseOwesMoreThanItsWorth { owed: Money },
     /// This much a month was paid into loans the lines count and is taken as saved. The part
     /// that repaid the loan is; the interest isn't, and coffer can't tell them apart.
+    /// Interest and fees the loan's own account records are spending, and not in here.
     LoanPaymentsCountedAsSaved { monthly: Money },
-    /// This much a month left cash and cards as transfers that no link says arrived, over what
-    /// came in the same way in the same month. It is taken as still there.
+    /// This much a month left the accounts the lines start from as transfers that no link says
+    /// arrived, over what came in the same way in the same month. What a loan grew by, filed
+    /// nowhere, is in it too. It is taken as still there.
     UnlinkedTransfers { monthly: Money },
+    /// The two legs of linked transfers in one currency differ by this much a month. Both are
+    /// taken as money that only moved, so spending may be missing.
+    LinkedTransfersDiffer { monthly: Money },
     /// This much a month of charges isn't in the spending, since their provider removed them
-    /// or revised them away from their splits.
+    /// or revised them away from their splits. A revised one is at its new amount.
     SpendingLeftOut { monthly: Money },
-    /// This much a month of the income is on transactions flagged as possible duplicates.
-    PossibleDuplicateIncome { monthly: Money },
-    /// This much a month of the saving stayed in accounts the lines don't start from.
-    SavedOutsideNetWorth { monthly: Money },
+    /// This much a month of the income and refunds is on transactions flagged as possible
+    /// duplicates.
+    PossibleDuplicateInflows { monthly: Money },
+    /// This cash or card account's own transactions cover only the last `months` of the months
+    /// averaged: what it took in and paid before isn't known, and the average is spread over
+    /// all of them.
+    AccountStartedLate { account: AccountId, months: u8 },
+    /// This many of the months averaged have nothing on any cash or card account.
+    MonthsWithoutTransactions { months: u8 },
+    /// The latest rate for this currency, or for the display currency, is more than 7 days old,
+    /// so what the saving holds in it may be worth something else today.
+    SavingRateStale { currency: Currency, rate_on: Date },
+    /// This transfer link is in two currencies, and there is no usable rate to compare its legs
+    /// at. It counts as moved money, so spending may be missing.
+    TransferLinkRateUnchecked {
+        link: TransferLinkId,
+        /// What left, negative.
+        outflow: Money,
+        /// What arrived.
+        inflow: Money,
+    },
     /// The legs of this transfer link in two currencies differ by more than the tolerance at
     /// the rate for the day they posted, such as for a slipped decimal point. It still counts
     /// as moved money, so spending may be missing.

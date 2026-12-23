@@ -48,20 +48,14 @@ const FOR_FORECAST: &str = cross_currency_links!(both_counted, "<=");
 /// For a report: both accounts counted when their legs posted, and a leg in `[?1, ?2)`.
 const FOR_REPORT: &str = cross_currency_links!(both_counted_when_posted, "<");
 
-/// Both accounts were counted cash when their legs posted, or net worth counts both: a saving
-/// takes what moved between either pair as still there.
-macro_rules! kept_when_moved {
+macro_rules! both_in_net_worth {
     () => {
-        concat!(
-            "((",
-            both_counted_when_posted!(),
-            ") OR (ao.include_in_net_worth = 1 AND ai.include_in_net_worth = 1))"
-        )
+        "ao.include_in_net_worth = 1 AND ai.include_in_net_worth = 1"
     };
 }
 
-/// For a monthly saving: [`FOR_REPORT`]'s links, and those to a brokerage or a loan.
-const FOR_SAVING: &str = cross_currency_links!(kept_when_moved, "<");
+/// For a monthly saving: net worth counts both accounts, so what moved may still be there.
+const FOR_SAVING: &str = cross_currency_links!(both_in_net_worth, "<");
 
 fn link_from_row(row: &SqliteRow) -> Result<CrossCurrencyLink, StoreError> {
     let money = |amount: &str, currency: &str| -> Result<Money, StoreError> {

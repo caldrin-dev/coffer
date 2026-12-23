@@ -1,5 +1,5 @@
-//! Future's settings, and the year of income and spending its projection reads: what counts is
-//! what the spending report counts, and money filed nowhere that left is spending too.
+//! Future's settings, and the year of transactions its projection reads: facts only, summed by
+//! what the calculation goes by. What they mean for the saving is checked in [`edge`].
 
 #![expect(
     clippy::unwrap_used,
@@ -7,7 +7,7 @@
 )]
 
 use coffer_domain::accounts::{AccountKind, AccountName, BelongsTo, LiquidityClass};
-use coffer_domain::future::{FutureSettings, SavingMonth};
+use coffer_domain::future::FutureSettings;
 use coffer_domain::fx::{Conversion, convert};
 use coffer_domain::identity::{DisplayName, Role, Username};
 use coffer_domain::ids::{AccountId, CategoryId, MemberId, PlannedItemId, TransactionId};
@@ -18,11 +18,13 @@ use coffer_domain::transactions::{
 };
 use coffer_store::{
     Attribution, NewAccount, NewCategory, NewCategoryGroup, NewMember, NewTransaction,
-    NewTransferLink,
+    NewTransferLink, StoreTx,
 };
 use jiff::civil::{Date, date};
 
 use super::plan::{World, at, world};
+
+mod edge;
 
 /// The window is 2026-01-01 to before 2027-01-01.
 const TODAY: Date = date(2027, 1, 15);
@@ -48,19 +50,20 @@ fn by(member: Option<MemberId>) -> Attribution {
     }
 }
 
+/// An account net worth counts only when `counted`.
 async fn account(
     world: &World,
     code: &str,
-    liquidity: LiquidityClass,
+    (kind, liquidity): (AccountKind, LiquidityClass),
     belongs_to: BelongsTo,
+    counted: bool,
 ) -> AccountId {
-    let counted = belongs_to == BelongsTo::Household;
     let mut tx = world.store.begin().await.unwrap();
     let record = tx
         .insert_account(NewAccount {
             id: AccountId::new(),
             name: AccountName::parse("Another").unwrap(),
-            kind: AccountKind::Checking,
+            kind,
             currency: cur(code),
             liquidity,
             liquidity_overridden: true,
@@ -77,11 +80,22 @@ async fn account(
     record.id
 }
 
+/// Another cash account of the household's, in `code`.
+async fn cash(world: &World, code: &str) -> AccountId {
+    let sort = (AccountKind::Checking, LiquidityClass::Cash);
+    account(world, code, sort, BelongsTo::Household, true).await
+}
+
+async fn sisters(world: &World) -> AccountId {
+    let sort = (AccountKind::Checking, LiquidityClass::Cash);
+    account(world, "USD", sort, BelongsTo::SomeoneElse, false).await
+}
+
 async fn category(world: &World, kind: CategoryKind) -> CategoryId {
     let mut tx = world.store.begin().await.unwrap();
     let group = tx
         .insert_category_group(NewCategoryGroup {
-            name: CategoryGroupName::parse("Other").unwrap(),
+            name: CategoryGroupName::parse(kind.as_str()).unwrap(),
             position: None,
             created_at: at(0),
         })
@@ -101,6 +115,22 @@ async fn category(world: &World, kind: CategoryKind) -> CategoryId {
     category.id
 }
 
+async fn member(world: &World) -> MemberId {
+    let mut tx = world.store.begin().await.unwrap();
+    let member = tx
+        .insert_member(NewMember {
+            id: MemberId::new(),
+            username: Username::parse("alice").unwrap(),
+            display_name: DisplayName::parse("Alice").unwrap(),
+            role: Role::Admin,
+            created_at: at(0),
+        })
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    member.id
+}
+
 /// What a transaction is filed as.
 #[derive(Clone, Copy)]
 enum Filed {
@@ -109,15 +139,14 @@ enum Filed {
     ForGoal(CategoryId, PlannedItemId),
 }
 
-async fn transaction(
-    world: &World,
+async fn insert(
+    tx: &mut StoreTx,
     (account, code): (AccountId, &str),
     posted_on: Date,
     minor_units: i64,
     filed: Filed,
     pending: bool,
 ) -> TransactionId {
-    let mut tx = world.store.begin().await.unwrap();
     let record = tx
         .insert_transaction(NewTransaction {
             origin: TransactionOrigin::Manual,
@@ -136,22 +165,33 @@ async fn transaction(
         .await
         .unwrap();
     let (category, goal) = match filed {
-        Filed::Nowhere => (None, None),
-        Filed::Under(category) => (Some(category), None),
-        Filed::ForGoal(category, goal) => (Some(category), Some(goal)),
+        Filed::Nowhere => return record.id,
+        Filed::Under(category) => (category, None),
+        Filed::ForGoal(category, goal) => (category, Some(goal)),
     };
-    if let Some(category) = category {
-        let split = SplitInput {
-            category,
-            minor_units,
-            goal,
-        };
-        tx.replace_splits(record.id, &[split], by(None))
-            .await
-            .unwrap();
-    }
-    tx.commit().await.unwrap();
+    let split = SplitInput {
+        category,
+        minor_units,
+        goal,
+    };
+    tx.replace_splits(record.id, &[split], by(None))
+        .await
+        .unwrap();
     record.id
+}
+
+async fn transaction(
+    world: &World,
+    on_account: (AccountId, &str),
+    posted_on: Date,
+    minor_units: i64,
+    filed: Filed,
+    pending: bool,
+) -> TransactionId {
+    let mut tx = world.store.begin().await.unwrap();
+    let id = insert(&mut tx, on_account, posted_on, minor_units, filed, pending).await;
+    tx.commit().await.unwrap();
+    id
 }
 
 /// A posted transaction on the world's USD checking account.
@@ -159,19 +199,16 @@ async fn posted(world: &World, on: Date, minor_units: i64, filed: Filed) -> Tran
     transaction(world, (world.account, "USD"), on, minor_units, filed, false).await
 }
 
-fn usd_month(month: &str, income_minor: i64, spending_minor: i64) -> SavingMonth {
-    SavingMonth {
-        month: month.parse().unwrap(),
-        currency: cur("USD"),
-        income_minor,
-        spending_minor,
-        spending_left_out_minor: 0,
-        duplicate_income_minor: 0,
-    }
+/// The month, the kind it is filed as and the amount of each line read.
+async fn lines(world: &World) -> Vec<(String, Option<CategoryKind>, i64)> {
+    let data = world.store.future_data(TODAY).await.unwrap();
+    (data.saving.lines.iter())
+        .map(|line| (line.month.to_string(), line.filed, line.minor))
+        .collect()
 }
 
-async fn months(world: &World) -> Vec<SavingMonth> {
-    world.store.future_data(TODAY).await.unwrap().saving_months
+fn in_may(filed: Option<CategoryKind>, minor: i64) -> (String, Option<CategoryKind>, i64) {
+    ("2026-05".into(), filed, minor)
 }
 
 async fn save(world: &World, settings: &FutureSettings) {
@@ -194,8 +231,9 @@ async fn fresh_settings_are_the_defaults() {
     );
     let data = world.store.future_data(TODAY).await.unwrap();
     assert_eq!(data.settings, FutureSettings::default());
-    assert_eq!(data.saving_months, [], "no transaction yet");
-    assert_eq!(data.first_transaction, None, "no transaction yet");
+    assert_eq!(data.saving.lines, [], "no transaction yet");
+    let about = data.saving.accounts[&world.account];
+    assert_eq!(about.first_on, None, "no transaction yet");
 }
 
 #[tokio::test]
@@ -259,148 +297,114 @@ async fn future_data_reads_twelve_complete_months() {
     posted(&world, date(2025, 12, 31), 1, salary).await;
     posted(&world, date(2026, 1, 1), 500_000, salary).await;
     posted(&world, date(2026, 1, 9), -400_000, food).await;
+    posted(&world, date(2026, 1, 10), -5_000, food).await;
     posted(&world, date(2026, 1, 9), 10_000, food).await;
     posted(&world, date(2026, 1, 9), -20_000, Filed::Nowhere).await;
     posted(&world, date(2026, 1, 9), 70_000, Filed::Nowhere).await;
     posted(&world, date(2026, 12, 31), -300, food).await;
     posted(&world, date(2027, 1, 1), 1, salary).await;
 
+    let january = |filed, minor| ("2026-01".to_owned(), filed, minor);
+    let expense = Some(CategoryKind::Expense);
     assert_eq!(
-        months(&world).await,
+        lines(&world).await,
         [
-            // A refund lowers spending, an uncategorized outflow raises it, and a deposit
-            // filed nowhere isn't income yet.
-            usd_month("2026-01", 500_000, 410_000),
-            usd_month("2026-12", 0, 300),
+            january(None, 70_000),
+            january(None, -20_000),
+            january(expense, 10_000),
+            january(expense, -405_000),
+            january(Some(CategoryKind::Income), 500_000),
+            ("2026-12".into(), expense, -300),
         ]
     );
 }
 
+/// An account net worth doesn't count changes nothing the projection starts from, and a
+/// deposit isn't there until it posts.
 #[tokio::test]
-async fn what_is_neither_income_nor_spending_is_not_read() {
+async fn what_changes_no_counted_account_is_not_read() {
     let world = world().await;
     let on = date(2026, 5, 5);
     let food = Filed::Under(world.category);
-    let sweep = Filed::Under(category(&world, CategoryKind::Transfer).await);
-    let spendable = LiquidityClass::Cash;
-    let sister = account(&world, "USD", spendable, BelongsTo::SomeoneElse).await;
-    let broker = account(
-        &world,
-        "USD",
-        LiquidityClass::Invested,
-        BelongsTo::Household,
-    )
-    .await;
+    let sort = (AccountKind::Checking, LiquidityClass::Cash);
+    let apart = account(&world, "USD", sort, BelongsTo::Household, false).await;
+    for holder in [sisters(&world).await, apart] {
+        for filed in [food, Filed::Nowhere] {
+            transaction(&world, (holder, "USD"), on, -500, filed, false).await;
+        }
+    }
+    transaction(&world, (world.account, "USD"), on, 500, food, true).await;
+    assert_eq!(lines(&world).await, []);
 
-    posted(&world, on, -500, sweep).await;
     transaction(&world, (world.account, "USD"), on, -500, food, true).await;
-    transaction(&world, (sister, "USD"), on, -500, food, false).await;
-    transaction(&world, (sister, "USD"), on, -500, Filed::Nowhere, false).await;
-    transaction(&world, (broker, "USD"), on, -500, Filed::Nowhere, false).await;
-
-    assert_eq!(months(&world).await, []);
+    let pending = in_may(Some(CategoryKind::Expense), -500);
+    assert_eq!(lines(&world).await, [pending], "a pending charge");
 }
 
+/// Two legs of a link that stands are read whole, with what they differ by on the outflow.
 #[tokio::test]
-async fn linked_money_only_moved() {
+async fn a_link_is_read_with_its_other_leg() {
     let world = world().await;
     let on = date(2026, 5, 5);
+    let savings = cash(&world, "USD").await;
     let food = Filed::Under(world.category);
-    let savings = account(&world, "USD", LiquidityClass::Cash, BelongsTo::Household).await;
     let outflow = posted(&world, on, -500, food).await;
-    let inflow = transaction(&world, (savings, "USD"), on, 500, Filed::Nowhere, false).await;
-    assert_eq!(months(&world).await, [usd_month("2026-05", 0, 500)]);
-
+    let inflow = transaction(&world, (savings, "USD"), on, 380, food, false).await;
+    let by = by(Some(member(&world).await));
     let mut tx = world.store.begin().await.unwrap();
-    let member = tx
-        .insert_member(NewMember {
-            id: MemberId::new(),
-            username: Username::parse("alice").unwrap(),
-            display_name: DisplayName::parse("Alice").unwrap(),
-            role: Role::Admin,
-            created_at: at(0),
-        })
-        .await
-        .unwrap();
     tx.insert_transfer_link(NewTransferLink {
         outflow,
         inflow,
-        by: by(Some(member.id)),
+        by,
     })
     .await
     .unwrap();
     tx.commit().await.unwrap();
 
-    assert_eq!(months(&world).await, [], "a movement isn't spending");
-}
-
-/// The charges a provider took back or revised aren't in the spending, and income that may be
-/// there twice is, so both are read beside them.
-#[tokio::test]
-async fn what_the_flags_make_doubtful_is_read() {
-    let world = world().await;
-    let salary = Filed::Under(category(&world, CategoryKind::Income).await);
-    let on = date(2026, 5, 5);
-    posted(&world, on, -500, Filed::Under(world.category)).await;
-    posted(&world, on, 800, salary).await;
-    let pool = world.pool().await;
-    for flags in [
-        "UPDATE transactions SET flag_source_removed = 1 WHERE amount_minor = -500",
-        "UPDATE transactions SET flag_possible_duplicate = 1 WHERE amount_minor = 800",
-    ] {
-        sqlx::query(flags).execute(&pool).await.unwrap();
-    }
-    pool.close().await;
-
-    let doubtful = SavingMonth {
-        spending_left_out_minor: 500,
-        duplicate_income_minor: 800,
-        ..usd_month("2026-05", 800, 0)
+    let legs = async || {
+        let data = world.store.future_data(TODAY).await.unwrap();
+        let mut legs: Vec<_> = (data.saving.lines.iter())
+            .map(|line| {
+                let leg = line.linked.unwrap();
+                let back = leg.account
+                    == if line.minor < 0 {
+                        savings
+                    } else {
+                        world.account
+                    };
+                (
+                    line.minor,
+                    line.filed,
+                    back,
+                    leg.stands,
+                    leg.difference_minor,
+                )
+            })
+            .collect();
+        legs.sort_unstable_by_key(|leg| leg.0);
+        legs
     };
-    assert_eq!(months(&world).await, [doubtful]);
-}
+    let whole = [(-500, None, true, true, 120), (380, None, true, true, 0)];
+    assert_eq!(legs().await, whole);
 
-/// Each account's part adds up to the income less the spending the saving is made of, and only
-/// a transfer from cash with no link is unexplained.
-#[tokio::test]
-async fn the_flows_agree_with_the_income_and_spending() {
-    let world = world().await;
-    let on = date(2026, 5, 5);
-    let salary = Filed::Under(category(&world, CategoryKind::Income).await);
-    let sweep = Filed::Under(category(&world, CategoryKind::Transfer).await);
-    let invested = LiquidityClass::Invested;
-    let broker = account(&world, "USD", invested, BelongsTo::Household).await;
-    posted(&world, on, 5_000, salary).await;
-    posted(&world, on, -700, Filed::Under(world.category)).await;
-    posted(&world, on, -30, Filed::Nowhere).await;
-    posted(&world, on, -400, sweep).await;
-    posted(&world, on, 150, sweep).await;
-    transaction(&world, (world.account, "USD"), on, -9, sweep, true).await;
-    transaction(&world, (broker, "USD"), on, 60, salary, false).await;
-    transaction(&world, (broker, "USD"), on, -90, sweep, false).await;
-
-    let data = world.store.future_data(TODAY).await.unwrap();
-    assert_eq!(data.saving_months, [usd_month("2026-05", 5_060, 730)]);
-    let mut nets: Vec<i64> = data
-        .flows
-        .accounts
-        .iter()
-        .map(|row| row.net_minor)
-        .collect();
-    nets.sort_unstable();
-    assert_eq!(nets, [60, 4_270], "5,060 - 730 in all");
-    let out: Vec<_> = (data.flows.out.iter())
-        .map(|row| (row.to, row.minor, row.unexplained_minor))
-        .collect();
-    assert_eq!(out, [(None, 400, 400)], "a brokerage's trades aren't read");
-    let back: Vec<i64> = data.flows.unlinked_in.iter().map(|row| row.minor).collect();
-    assert_eq!(back, [150]);
+    let pool = world.pool().await;
+    sqlx::query("UPDATE transactions SET flag_source_removed = 1 WHERE amount_minor < 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let expense = Some(CategoryKind::Expense);
+    let broken = [
+        (-500, expense, true, false, 0),
+        (380, expense, true, false, 0),
+    ];
+    assert_eq!(legs().await, broken, "a leg taken back");
 }
 
 /// As the spending report has it, not plan versus actual, where a goal's money is on the
 /// goal's own line: it left net worth.
 #[tokio::test]
-async fn money_spent_on_a_goal_is_spending() {
+async fn money_spent_on_a_goal_is_read() {
     let world = world().await;
     let goal = world
         .insert(world.new_item(PlanSchedule::Goal {
@@ -412,52 +416,36 @@ async fn money_spent_on_a_goal_is_spending() {
     let on = date(2026, 5, 5);
     posted(&world, on, -500, Filed::ForGoal(world.category, goal)).await;
     posted(&world, on, -20, Filed::Under(world.category)).await;
-
-    let read = months(&world).await;
-    assert_eq!(read, [usd_month("2026-05", 0, 520)]);
-
-    let june = date(2026, 6, 5);
-    let sister = account(&world, "USD", LiquidityClass::Cash, BelongsTo::SomeoneElse).await;
-    let for_goal = Filed::ForGoal(world.category, goal);
-    transaction(&world, (sister, "USD"), june, -70, for_goal, false).await;
-    assert_eq!(
-        months(&world).await,
-        read,
-        "money that isn't the household's was never in its net worth"
-    );
+    let spent = in_may(Some(CategoryKind::Expense), -520);
+    assert_eq!(lines(&world).await, [spent]);
 }
 
 #[tokio::test]
-async fn future_data_sees_the_first_transaction() {
+async fn future_data_sees_each_accounts_first_transaction() {
     let world = world().await;
-    let sister = account(&world, "USD", LiquidityClass::Cash, BelongsTo::SomeoneElse).await;
+    let sister = sisters(&world).await;
     let nowhere = Filed::Nowhere;
-    transaction(
-        &world,
-        (sister, "USD"),
-        date(2019, 1, 1),
-        -5,
-        nowhere,
-        false,
-    )
-    .await;
+    let long_ago = date(2019, 1, 1);
+    transaction(&world, (sister, "USD"), long_ago, -5, nowhere, false).await;
     let checking = (world.account, "USD");
     transaction(&world, checking, date(2020, 1, 1), -5, nowhere, true).await;
-    let first = async || {
+    let first = async |account| {
         let data = world.store.future_data(TODAY).await.unwrap();
-        data.first_transaction
+        data.saving.accounts[&account].first_on
     };
-    assert_eq!(first().await, None, "none posted on the household's");
+    assert_eq!(first(sister).await, Some(long_ago));
+    assert_eq!(first(world.account).await, None, "none posted");
 
     posted(&world, date(2026, 11, 3), -5, nowhere).await;
     posted(&world, date(2021, 6, 7), -5, nowhere).await;
-    assert_eq!(first().await, Some(date(2021, 6, 7)), "however old");
+    let first = first(world.account).await;
+    assert_eq!(first, Some(date(2021, 6, 7)), "however old");
 }
 
 #[tokio::test]
 async fn future_data_has_the_rates_to_convert_at_today() {
     let world = world().await;
-    let abroad = account(&world, "GBP", LiquidityClass::Cash, BelongsTo::Household).await;
+    let abroad = cash(&world, "GBP").await;
     let on = date(2026, 5, 5);
     transaction(&world, (abroad, "GBP"), on, -1_000, Filed::Nowhere, false).await;
     let mut tx = world.store.begin().await.unwrap();
@@ -475,7 +463,6 @@ async fn future_data_has_the_rates_to_convert_at_today() {
     tx.commit().await.unwrap();
 
     let data = world.store.future_data(TODAY).await.unwrap();
-    assert_eq!(data.saving_months.len(), 1);
     let converted = convert(1_000, cur("GBP"), cur("USD"), TODAY, &data.rates);
     assert!(
         matches!(converted, Conversion::Converted { minor: 1_500, .. }),
@@ -489,12 +476,12 @@ async fn sums_too_large_are_refused() {
     let food = Filed::Under(world.category);
     let on = date(2026, 5, 5);
     posted(&world, on, -i64::MAX, food).await;
-    posted(&world, on, -i64::MAX, Filed::Nowhere).await;
+    posted(&world, on, -i64::MAX, food).await;
     assert!(
         matches!(
             world.store.future_data(TODAY).await,
             Err(coffer_store::StoreError::SumTooLarge)
         ),
-        "categorized and uncategorized spending together"
+        "one line of two charges"
     );
 }

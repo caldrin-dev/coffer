@@ -312,7 +312,7 @@ fn settings_choose_the_growth() {
 #[test]
 fn a_saving_set_overrides_the_data() {
     let mut set = input(0);
-    set.saving_months = super::full_year(500_000, 420_000);
+    set.saving.lines = super::full_year(500_000, 420_000);
     set.settings.monthly_saving = Some(money(-1_000, "USD"));
     let future = answer(&set);
     let inputs = future.inputs.unwrap();

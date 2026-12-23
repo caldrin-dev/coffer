@@ -36,8 +36,9 @@
 - **Goal spending counts** as spending in the monthly saving, as `GET /reports/spending` counts it: the money left net worth.
 - **A partial first month is left out:** a month counts when it starts on or after the day of the first transaction.
 - **`net_worth_provisional`** is one more caution: the net worth report isn't firm, or a counted account never had a balance.
-- **Money moved out of the lines isn't saved:** linked transfers to the left-out house are `monthly_to_house`, and to other accounts net worth doesn't count `monthly_to_uncounted`. What a link says came from the household's own accounts is never income.
-- **More cautions:** `house_owes_more_than_its_worth`, and, unless the saving was set by hand, `loan_payments_counted_as_saved`, `unlinked_transfers` (netted month by month), `spending_left_out`, `possible_duplicate_income`, `saved_outside_net_worth` and `transfer_link_rate_mismatch`.
+- **One rule for the saving** replaces the category-first one: it is what crosses the edge of the accounts the lines start from. Linked between two of them, money only moved; linked out of them, it is `monthly_to_house` or `monthly_to_uncounted`; linked in from the household's own accounts, it is never income. Without a link, its category decides, on cash and cards. An investment's income isn't read, and accounts outside the lines aren't either. `docs/agent-future.md` has the whole rule and its limits.
+- **The store reads facts, the domain decides:** `saving_ledger.rs` sums a year by account, link, category and flag, and `future/saving.rs` alone says what a line means. The plan report's queries aren't used.
+- **More cautions:** `house_owes_more_than_its_worth`, and, unless the saving was set by hand, `loan_payments_counted_as_saved`, `unlinked_transfers` (netted month by month), `linked_transfers_differ`, `spending_left_out`, `possible_duplicate_inflows`, `account_started_late`, `months_without_transactions`, `transfer_link_rate_mismatch`, `transfer_link_rate_unchecked` and `saving_rate_stale`.
 - **A `property` is the house** whatever its liquidity class.
 - **The migration is `0034`.** Changing the settings names the write area `plan` and takes `all` at `write`, as a planned item does.
 

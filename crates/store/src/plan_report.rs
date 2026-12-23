@@ -10,7 +10,6 @@ use coffer_domain::plan_report::{
 };
 use coffer_domain::transfer_rate::CrossCurrencyLink;
 use jiff::civil::Date;
-use sqlx::SqliteConnection;
 use sqlx::sqlite::SqliteRow;
 
 use crate::convert::{parsed, text};
@@ -22,7 +21,7 @@ use crate::spending_sql::{
 };
 use crate::transfer_links::{
     after_moved, both_counted_when_posted, counted_when_posted, link_amount, link_legs,
-    link_stands, moved_for_saving, moved_minor,
+    link_stands, moved_minor,
 };
 use crate::transfer_rates;
 use crate::{PlannedItemRecord, SettlementRecord, Store, StoreError};
@@ -51,51 +50,38 @@ pub struct PlanReportData {
     pub rates: RateBook,
 }
 
-/// What each category came to by month: posted splits `s` in the window that `$which` keeps, on
-/// any of the household's accounts, counted or not, since it says what happened rather than
-/// what a balance shows.
-macro_rules! category_months {
-    ($which:literal, $counted:ident) => {
-        concat!(
-            "SELECT substr(t.posted_on, 1, 7) AS month, s.category_id AS category, \
-             c.kind AS kind, t.currency AS currency, \
-             COALESCE(SUM(",
-            after_moved!("s.minor_units", $counted),
-            ") FILTER (WHERE NOT ",
-            left_out_of_category!(),
-            "), 0) AS net_minor, \
-             COALESCE(ABS(SUM(",
-            after_moved!("s.minor_units", $counted),
-            ") FILTER (WHERE ",
-            left_out_of_category!(),
-            ")), 0) AS left_out_minor, \
-             COALESCE(ABS(SUM(",
-            after_moved!("s.minor_units", $counted),
-            ") FILTER (WHERE t.flag_possible_duplicate = 1 AND ",
-            adds_to_category!(),
-            " AND ",
-            splits_hold!(),
-            ")), 0) AS possible_duplicate_minor \
-             FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
-             JOIN transactions t ON t.id = s.transaction_id \
-             JOIN accounts a ON a.id = t.account_id \
-             WHERE ",
-            $which,
-            " AND t.pending = 0 AND t.posted_on >= ?1 AND t.posted_on < ?2 AND ",
-            the_households!(),
-            " GROUP BY month, s.category_id, c.kind, t.currency \
-             ORDER BY month, s.category_id, t.currency"
-        )
-    };
-}
-
-/// What a report takes as actual. A goal's are on its own line.
-const REPORT_ACTUALS: &str = category_months!("s.goal_id IS NULL", both_counted_when_posted);
-
-/// What a monthly saving takes as income and spending: [`REPORT_ACTUALS`] with what is linked
-/// to a goal in its category, as the spending report has it, and without what came from
-/// another of the household's own accounts ([`moved_for_saving`]).
-const SAVING_ACTUALS: &str = category_months!("TRUE", moved_for_saving);
+/// What a report takes as actual: posted splits in the window on any of the household's
+/// accounts, counted or not, since it says what happened rather than what a balance shows.
+/// A goal's are on its own line.
+const REPORT_ACTUALS: &str = concat!(
+    "SELECT substr(t.posted_on, 1, 7) AS month, s.category_id AS category, c.kind AS kind, \
+     t.currency AS currency, \
+     COALESCE(SUM(",
+    after_moved!("s.minor_units", both_counted_when_posted),
+    ") FILTER (WHERE NOT ",
+    left_out_of_category!(),
+    "), 0) AS net_minor, \
+     COALESCE(ABS(SUM(",
+    after_moved!("s.minor_units", both_counted_when_posted),
+    ") FILTER (WHERE ",
+    left_out_of_category!(),
+    ")), 0) AS left_out_minor, \
+     COALESCE(ABS(SUM(",
+    after_moved!("s.minor_units", both_counted_when_posted),
+    ") FILTER (WHERE t.flag_possible_duplicate = 1 AND ",
+    adds_to_category!(),
+    " AND ",
+    splits_hold!(),
+    ")), 0) AS possible_duplicate_minor \
+     FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
+     JOIN transactions t ON t.id = s.transaction_id \
+     JOIN accounts a ON a.id = t.account_id \
+     WHERE s.goal_id IS NULL AND t.pending = 0 AND t.posted_on >= ?1 AND t.posted_on < ?2 \
+     AND ",
+    the_households!(),
+    " GROUP BY month, s.category_id, c.kind, t.currency \
+     ORDER BY month, s.category_id, t.currency"
+);
 
 /// What [`REPORT_ACTUALS`] leaves out for being on an account that isn't the household's, by
 /// month: [`not_the_households`].
@@ -219,55 +205,6 @@ fn month_moved_from_row(row: &SqliteRow) -> Result<MonthMoved, StoreError> {
     })
 }
 
-/// What the actuals are read for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ActualsFor {
-    /// Plan versus actual, which has a goal's money on the goal's own line.
-    Report,
-    /// A monthly saving.
-    Saving,
-}
-
-/// What each category came to in `[from, to_exclusive)`: see [`REPORT_ACTUALS`] and
-/// [`SAVING_ACTUALS`].
-pub(crate) async fn month_actuals(
-    conn: &mut SqliteConnection,
-    from: Date,
-    to_exclusive: Date,
-    reader: ActualsFor,
-) -> Result<Vec<MonthActual>, StoreError> {
-    let sql = match reader {
-        ActualsFor::Report => REPORT_ACTUALS,
-        ActualsFor::Saving => SAVING_ACTUALS,
-    };
-    sqlx::query(sql)
-        .bind(from.to_string())
-        .bind(to_exclusive.to_string())
-        .fetch_all(conn)
-        .await
-        .map_err(StoreError::from_sqlx)?
-        .iter()
-        .map(month_actual_from_row)
-        .collect()
-}
-
-/// The outflows filed nowhere in `[from, to_exclusive)`: see [`REPORT_UNCATEGORIZED`].
-pub(crate) async fn month_uncategorized(
-    conn: &mut SqliteConnection,
-    from: Date,
-    to_exclusive: Date,
-) -> Result<Vec<MonthUncategorized>, StoreError> {
-    sqlx::query(REPORT_UNCATEGORIZED)
-        .bind(from.to_string())
-        .bind(to_exclusive.to_string())
-        .fetch_all(conn)
-        .await
-        .map_err(StoreError::from_sqlx)?
-        .iter()
-        .map(month_uncategorized_from_row)
-        .collect()
-}
-
 impl Store {
     /// Everything a plan versus actual report over `[from, to_exclusive)` reads, seen at
     /// one moment.
@@ -288,7 +225,15 @@ impl Store {
         let month = CalendarMonth::of(from_date).map_err(StoreError::backend)?;
         let items = read_planned_items(&mut tx, true, month).await?;
         let settlements = settlements::all(&mut tx).await?;
-        let actuals = month_actuals(&mut tx, from_date, to_date, ActualsFor::Report).await?;
+        let actuals = sqlx::query(REPORT_ACTUALS)
+            .bind(&from)
+            .bind(&to_exclusive)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(StoreError::from_sqlx)?
+            .iter()
+            .map(month_actual_from_row)
+            .collect::<Result<_, _>>()?;
         let goal_spent = sqlx::query(REPORT_GOAL_SPENT)
             .bind(&from)
             .bind(&to_exclusive)
@@ -298,7 +243,15 @@ impl Store {
             .iter()
             .map(goal_month_from_row)
             .collect::<Result<_, _>>()?;
-        let uncategorized = month_uncategorized(&mut tx, from_date, to_date).await?;
+        let uncategorized = sqlx::query(REPORT_UNCATEGORIZED)
+            .bind(&from)
+            .bind(&to_exclusive)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(StoreError::from_sqlx)?
+            .iter()
+            .map(month_uncategorized_from_row)
+            .collect::<Result<_, _>>()?;
         let not_household = sqlx::query(REPORT_NOT_HOUSEHOLD)
             .bind(&from)
             .bind(&to_exclusive)

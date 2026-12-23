@@ -12,7 +12,7 @@ use super::{TODAY, household, usd};
 impl World {
     /// One movement: `out_minor` leaves `from`, `in_minor` reaches `to`, both filed in
     /// `category`, and a member linked them.
-    async fn linked(
+    pub(super) async fn linked(
         &self,
         on: &str,
         (from, out_minor): (AccountId, i64),
@@ -26,27 +26,39 @@ impl World {
         .await;
     }
 
-    async fn link(&self, outflow: &str, inflow: &str) {
+    pub(super) async fn link(&self, outflow: &str, inflow: &str) {
         let legs = json!({"outflow": outflow, "inflow": inflow});
         self.admin_send(Method::POST, "/api/v1/transfer-links", &legs)
             .await;
     }
 
-    /// An account of `kind` with a balance today.
-    async fn worth(&self, name: &str, kind: &str, minor_units: i64) -> AccountId {
-        let made = self.holding_with(name, kind, "USD", json!({})).await;
+    /// An account of `kind` in USD with a balance today, there since before the year averaged.
+    pub(super) async fn worth(&self, name: &str, kind: &str, minor_units: i64) -> AccountId {
+        self.worth_in(name, kind, "USD", minor_units).await
+    }
+
+    /// As [`Self::worth`], in `currency`.
+    pub(super) async fn worth_in(
+        &self,
+        name: &str,
+        kind: &str,
+        currency: &str,
+        minor_units: i64,
+    ) -> AccountId {
+        let made = self.holding_with(name, kind, currency, json!({})).await;
         self.balance(made, TODAY, minor_units).await;
+        self.moved(made, "2025-12-20", 1, None).await;
         made
     }
 }
 
-fn each_month(day: u8) -> impl Iterator<Item = String> {
+pub(super) fn each_month(day: u8) -> impl Iterator<Item = String> {
     (1..=12).map(move |month| format!("2026-{month:02}-{day:02}"))
 }
 
 /// The monthly income, spending, what went to the house, what went to other accounts net worth
 /// doesn't count, and the saving.
-fn monthly(answer: &Value) -> [i64; 5] {
+pub(super) fn monthly(answer: &Value) -> [i64; 5] {
     [
         "monthly_income",
         "monthly_spending",
@@ -61,7 +73,7 @@ fn monthly(answer: &Value) -> [i64; 5] {
     })
 }
 
-fn says(answer: &Value, status: &str, cautions: &Value, case: &str) {
+pub(super) fn says(answer: &Value, status: &str, cautions: &Value, case: &str) {
     assert_eq!(answer["cautions"], *cautions, "{case}");
     assert_eq!(answer["status"], status, "{case}");
 }
@@ -92,9 +104,9 @@ async fn a_mortgage_payment_is_not_saved_when_the_house_is_left_out() {
     says(&answer, "firm", &json!([]), "a saving set by hand");
 }
 
-/// Filed as spending, or nowhere, the payment is in the spending already: never twice.
+/// Filed as spending on both sides, the link still says where it went: once, to the house.
 #[tokio::test]
-async fn a_mortgage_payment_already_spent_counts_once() {
+async fn a_mortgage_payment_filed_as_spending_counts_once() {
     let (world, checking) = household().await;
     let housing = world.category("Housing", "expense").await;
     let mortgage = world.worth("Second mortgage", "mortgage", 0).await;
@@ -104,7 +116,7 @@ async fn a_mortgage_payment_already_spent_counts_once() {
     }
     // The mortgage's own leg, filed as housing too, isn't a refund of it.
     let answer = world.future().await;
-    assert_eq!(monthly(&answer), [500_000, 620_000, 0, 0, -120_000]);
+    assert_eq!(monthly(&answer), [500_000, 420_000, 200_000, 0, -120_000]);
     says(&answer, "firm", &json!([]), "filed as spending");
 }
 
@@ -198,8 +210,8 @@ async fn what_a_link_does_not_explain_is_unlinked() {
             world.linked(&on, out, into, &transfer).await;
         }
     }
-    let unlinked = json!([{"kind": "unlinked_transfers", "monthly": usd(24_000)}]);
-    says(&world.future().await, "provisional", &unlinked, "two links");
+    let differ = json!([{"kind": "linked_transfers_differ", "monthly": usd(24_000)}]);
+    says(&world.future().await, "provisional", &differ, "two links");
 }
 
 /// The house sells for 400,000.00, filed as income: 33,333.33 a month nobody saved.
@@ -235,8 +247,7 @@ async fn a_disagreeing_transfer_across_currencies_is_said() {
         let rates = [("2026-06-10", "1.25"), ("2027-01-14", "1.25")];
         world.rates("USD", &rates).await;
         let transfer = world.category("Moves", "transfer").await;
-        let euros = world.holding_with("Euros", kind, "EUR", json!({})).await;
-        world.balance(euros, TODAY, 1_250).await;
+        let euros = world.worth_in("Euros", kind, "EUR", 1_250).await;
         let (out, into) = ((checking, 125_000), (euros, 1_250));
         world.linked("2026-06-10", out, into, &transfer).await;
 
@@ -273,9 +284,9 @@ async fn money_moved_out_of_net_worth_is_not_saved() {
 }
 
 /// 1,200.00 a month earned and 200.00 spent in an account that net worth leaves out: 1,000.00
-/// that never reaches the start.
+/// that never reaches the start, so none of it is in the saving.
 #[tokio::test]
-async fn money_saved_outside_net_worth_is_said() {
+async fn money_saved_outside_net_worth_is_not_read() {
     let (world, _) = household().await;
     let pay = world.category("Side pay", "income").await;
     let costs = world.category("Side costs", "expense").await;
@@ -286,9 +297,8 @@ async fn money_saved_outside_net_worth_is_said() {
         world.moved(side, &on, -20_000, Some(&costs)).await;
     }
     let answer = world.future().await;
-    assert_eq!(monthly(&answer), [620_000, 440_000, 0, 0, 180_000]);
-    let outside = json!([{"kind": "saved_outside_net_worth", "monthly": usd(100_000)}]);
-    says(&answer, "provisional", &outside, "an account left out");
+    assert_eq!(monthly(&answer), [500_000, 420_000, 0, 0, 80_000]);
+    says(&answer, "firm", &json!([]), "an account left out");
 }
 
 /// A mortgage with no home recorded: leaving it out hides 250,000.00 that is owed.

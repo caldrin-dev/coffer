@@ -47,9 +47,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
   with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
   (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its read,
-  which runs the plan versus actual report's own two queries, a goal's money counted as spending
-  and nothing from the household's own accounts as income, with `saving_flows.rs`, where a year's
-  transfers went by the sort of account they reached.
+  with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
+  which the domain's one rule for the saving (`future/saving.rs`) reads.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies, identity, sessions, agent tokens); `http` (router, request

@@ -1,16 +1,26 @@
 //! The monthly saving the last 12 complete months say, and what makes it doubtful.
+//!
+//! One rule: the saving is what crosses the edge of the accounts the lines start from, "the
+//! lines' accounts" here. Money between two of them is still there, so it is nothing, whatever
+//! it is filed as. Money that leaves them is gone. Money that reaches them is saved only when it
+//! is filed as new, as income or a refund. What can't be told is taken as still there, and a
+//! caution says how much.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::{Index, IndexMut};
 
 use jiff::Span;
 use jiff::civil::Date;
 
-use super::flows::Destination;
-use super::{AccountSort, FutureCaution, FutureError, FutureInput, div_half_away, money};
-use crate::fx::{Conversion, convert};
+use super::{
+    FutureCaution, FutureError, FutureInput, SavingAccount, SavingLine, div_half_away, money,
+};
+use crate::fx::{Conversion, RATE_STALE_AFTER_DAYS, convert};
+use crate::ids::{AccountId, TransferLinkId};
 use crate::money::{Currency, Money};
 use crate::plan::CalendarMonth;
-use crate::plan_report::{ReportCaution, rate_cautions};
+use crate::transactions::CategoryKind;
+use crate::transfer_rate::{RateCheck, check_rate};
 
 /// How many complete months the averages are over, when there are that many.
 const WINDOW_MONTHS: u8 = 12;
@@ -29,27 +39,58 @@ pub fn saving_window(today: Date) -> Result<(Date, Date), FutureError> {
 }
 
 /// What is added up over the months, each converted and averaged on its own.
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-struct Sums {
-    income: i128,
-    spending: i128,
-    to_house: i128,
-    to_uncounted: i128,
-    doubts: Doubts,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Income,
+    Spending,
+    ToHouse,
+    ToUncounted,
+    // From here on, what the saving may hold that nobody saved.
+    LoanPayments,
+    Unlinked,
+    LinksDiffer,
+    LeftOut,
+    Twice,
 }
 
-/// What a saving taken from the data may hold that nobody saved.
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-struct Doubts {
-    loan_payments: i128,
-    unlinked: i128,
-    left_out: i128,
-    twice: i128,
-    outside: i128,
+/// One sum for each [`Part`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Sums([i128; 9]);
+
+impl Index<Part> for Sums {
+    type Output = i128;
+
+    fn index(&self, part: Part) -> &i128 {
+        &self.0[part as usize]
+    }
+}
+
+impl IndexMut<Part> for Sums {
+    fn index_mut(&mut self, part: Part) -> &mut i128 {
+        &mut self.0[part as usize]
+    }
 }
 
 /// The caution that says a monthly average.
 type SayMonthly = fn(Money) -> FutureCaution;
+
+/// Each doubtful part with the caution that says it.
+const DOUBTS: [(Part, SayMonthly); 5] = {
+    use FutureCaution as C;
+    [
+        (Part::LoanPayments, |monthly| {
+            C::LoanPaymentsCountedAsSaved { monthly }
+        }),
+        (Part::Unlinked, |monthly| C::UnlinkedTransfers { monthly }),
+        (Part::LinksDiffer, |monthly| C::LinkedTransfersDiffer {
+            monthly,
+        }),
+        (Part::LeftOut, |monthly| C::SpendingLeftOut { monthly }),
+        (Part::Twice, |monthly| C::PossibleDuplicateInflows {
+            monthly,
+        }),
+    ]
+};
 
 /// Monthly averages in the display currency, each rounded on its own.
 pub(super) struct Averages {
@@ -60,220 +101,345 @@ pub(super) struct Averages {
     pub(super) to_house: i128,
     pub(super) to_uncounted: i128,
     pub(super) saving: i128,
-    /// What keeps `saving` from being firm; empty when it isn't used.
+    /// What keeps `saving` from being firm.
     pub(super) doubts: Vec<FutureCaution>,
     /// The currencies left out for want of a rate, in order.
     pub(super) not_converted: Vec<FutureCaution>,
 }
 
-/// The averages over the window's months that start on or after the first transaction. A month
-/// among them with nothing in it counts as one. `saving_used` says whether the lines take
-/// their saving from them: otherwise what makes it doubtful isn't said.
-pub(super) fn averages(
-    input: &FutureInput,
-    display: Currency,
-    saving_used: bool,
-) -> Result<Averages, FutureError> {
-    let (from, to_exclusive) = saving_window(input.today)?;
-    let counts = |first_day: Date| {
-        (from..to_exclusive).contains(&first_day)
-            && input
-                .first_transaction
-                .is_some_and(|first| first <= first_day)
-    };
-    let mut months = 0_u8;
-    for back in 1..=WINDOW_MONTHS {
-        let first_day = to_exclusive
-            .checked_sub(Span::new().months(back))
-            .map_err(|_| FutureError::OutOfRange)?;
-        months += u8::from(counts(first_day));
+/// The averages over the window's months that start on or after the household's first
+/// transaction. A month among them with nothing in it counts as one.
+pub(super) fn averages(input: &FutureInput, display: Currency) -> Result<Averages, FutureError> {
+    let months = counted_months(input)?;
+    let mut tally = Tally::new(input);
+    for line in &input.saving.lines {
+        if months.contains(&line.month) {
+            tally.take(line);
+        }
+    }
+
+    let mut doubts: Vec<_> = late_accounts(input, &months).collect();
+    let empty = months.difference(&tally.months_seen).count();
+    if empty > 0 {
+        doubts.push(FutureCaution::MonthsWithoutTransactions {
+            months: month_count(empty),
+        });
     }
 
     let mut total = Sums::default();
     let mut not_converted = Vec::new();
-    for (currency, mut sums) in by_currency(input, |month| counts(month.first_day())) {
-        if !saving_used {
-            sums.doubts = Doubts::default();
-        }
+    let mut stale = Vec::new();
+    for (currency, sums) in tally.by_currency() {
         if sums == Sums::default() {
             continue;
         }
-        if let Some(sums) = converted(&sums, currency, display, input)? {
-            total.add(&sums);
-        } else {
+        let Some((sums, rate_on)) = converted(&sums, currency, display, input)? else {
             not_converted.push(FutureCaution::SavingCurrencyNotConverted { currency });
+            continue;
+        };
+        for (total, sum) in total.0.iter_mut().zip(sums.0) {
+            *total += sum;
+        }
+        if let Some(rate_on) = rate_on.filter(|&rate_on| is_stale(rate_on, input.today)) {
+            stale.push(FutureCaution::SavingRateStale { currency, rate_on });
         }
     }
 
+    let count = month_count(months.len());
     // No month counted leaves nothing to divide.
-    let average = |total| div_half_away(total, i128::from(months.max(1)));
-    let mut doubts = Vec::new();
-    for (amount, caution) in total.doubts.cautions() {
-        if amount > 0 {
-            doubts.push(caution(money(average(amount), display)?));
+    let average = |total| div_half_away(total, i128::from(count.max(1)));
+    for (part, caution) in DOUBTS {
+        if total[part] > 0 {
+            doubts.push(caution(money(average(total[part]), display)?));
         }
     }
-    if saving_used {
-        doubts.extend(disagreeing_links(input));
-    }
+    doubts.extend(doubtful_links(input, &tally.moved_across));
+    doubts.extend(stale);
+    let saving = total[Part::Income]
+        - total[Part::Spending]
+        - total[Part::ToHouse]
+        - total[Part::ToUncounted];
     Ok(Averages {
-        months,
-        income: average(total.income),
-        spending: average(total.spending),
-        to_house: average(total.to_house),
-        to_uncounted: average(total.to_uncounted),
-        saving: average(total.income - total.spending - total.to_house - total.to_uncounted),
+        months: count,
+        income: average(total[Part::Income]),
+        spending: average(total[Part::Spending]),
+        to_house: average(total[Part::ToHouse]),
+        to_uncounted: average(total[Part::ToUncounted]),
+        saving: average(saving),
         doubts,
         not_converted,
     })
 }
 
-/// The sums of the months that count, in each currency.
-fn by_currency(
+/// How many of the window's months, never more than [`WINDOW_MONTHS`].
+fn month_count(months: usize) -> u8 {
+    u8::try_from(months).unwrap_or(WINDOW_MONTHS)
+}
+
+/// The window's months wholly after the first transaction on the household's accounts.
+fn counted_months(input: &FutureInput) -> Result<BTreeSet<CalendarMonth>, FutureError> {
+    let (_, to_exclusive) = saving_window(input.today)?;
+    let first = (input.saving.accounts.values())
+        .filter(|account| account.is_the_households())
+        .filter_map(|account| account.first_on)
+        .min();
+    let mut months = BTreeSet::new();
+    for back in 1..=WINDOW_MONTHS {
+        let first_day = to_exclusive
+            .checked_sub(Span::new().months(back))
+            .map_err(|_| FutureError::OutOfRange)?;
+        if first.is_some_and(|first| first <= first_day) {
+            months.insert(CalendarMonth::of(first_day).map_err(|_| FutureError::OutOfRange)?);
+        }
+    }
+    Ok(months)
+}
+
+/// The cash and cards whose own transactions start after the first of `months` does: what they
+/// took in and paid before isn't known, and the average spreads the rest over every month.
+fn late_accounts(
     input: &FutureInput,
-    counts: impl Fn(CalendarMonth) -> bool,
-) -> BTreeMap<Currency, Sums> {
+    months: &BTreeSet<CalendarMonth>,
+) -> impl Iterator<Item = FutureCaution> {
     let include_house = input.settings.include_house;
-    let mut totals: BTreeMap<Currency, Sums> = BTreeMap::new();
-    for row in input.saving_months.iter().filter(|row| counts(row.month)) {
-        let sums = totals.entry(row.currency).or_default();
-        sums.income += i128::from(row.income_minor);
-        sums.spending += i128::from(row.spending_minor);
-        sums.doubts.left_out += i128::from(row.spending_left_out_minor);
-        sums.doubts.twice += i128::from(row.duplicate_income_minor);
+    (input.saving.accounts.iter()).filter_map(move |(&account, about)| {
+        let first_on = about.first_on?;
+        let covered = months
+            .iter()
+            .filter(|month| month.first_day() >= first_on)
+            .count();
+        let late = about.is_in_the_lines(include_house)
+            && about.is_cash_or_card()
+            && covered < months.len();
+        late.then_some(FutureCaution::AccountStartedLate {
+            account,
+            months: month_count(covered),
+        })
+    })
+}
+
+/// The lines added up by what each means.
+struct Tally<'a> {
+    accounts: &'a BTreeMap<AccountId, SavingAccount>,
+    include_house: bool,
+    sums: BTreeMap<Currency, Sums>,
+    /// What left as a transfer to nobody knows where, less what came in from nobody knows where.
+    unlinked: BTreeMap<(Currency, CalendarMonth), i128>,
+    /// What was paid into each loan and taken as saved, less the interest and fees it records.
+    loans: BTreeMap<(Currency, AccountId), i128>,
+    /// The links across currencies whose legs were taken as one movement.
+    moved_across: BTreeSet<TransferLinkId>,
+    /// The months with anything on cash or a card.
+    months_seen: BTreeSet<CalendarMonth>,
+}
+
+impl<'a> Tally<'a> {
+    fn new(input: &'a FutureInput) -> Self {
+        Self {
+            accounts: &input.saving.accounts,
+            include_house: input.settings.include_house,
+            sums: BTreeMap::new(),
+            unlinked: BTreeMap::new(),
+            loans: BTreeMap::new(),
+            moved_across: BTreeSet::new(),
+            months_seen: BTreeSet::new(),
+        }
     }
 
-    // What went out to nobody knows where, less what came in from nobody knows where.
-    let mut unlinked: BTreeMap<(Currency, CalendarMonth), i128> = BTreeMap::new();
-    for row in input.flows.out.iter().filter(|row| counts(row.month)) {
-        if row.from.is_left_out(include_house) {
-            continue;
+    fn add(&mut self, line: &SavingLine, part: Part, minor: i128) {
+        self.sums.entry(line.currency).or_default()[part] += minor;
+    }
+
+    fn add_unlinked(&mut self, line: &SavingLine, out: i128) {
+        *(self.unlinked.entry((line.currency, line.month))).or_default() += out;
+    }
+
+    fn add_to_loan(&mut self, line: &SavingLine, loan: AccountId, paid: i128) {
+        *self.loans.entry((line.currency, loan)).or_default() += paid;
+    }
+
+    fn take(&mut self, line: &SavingLine) {
+        // What happens on any other account changes nothing the lines start from.
+        let Some(account) = (self.accounts.get(&line.account))
+            .filter(|account| account.is_in_the_lines(self.include_house))
+        else {
+            return;
+        };
+        if account.is_cash_or_card() {
+            self.months_seen.insert(line.month);
         }
-        let sums = totals.entry(row.currency).or_default();
-        let minor = i128::from(row.minor);
-        match row.to.map(|to| to.as_destination(include_house)) {
-            Some(Destination::House) => sums.to_house += minor,
-            Some(Destination::Uncounted) => sums.to_uncounted += minor,
-            // One loan paid off with another: what is owed only moved.
-            Some(Destination::Loan) if row.from.is_loan() => {}
-            Some(Destination::Loan) => sums.doubts.loan_payments += minor,
-            Some(Destination::Counted) | None => {
-                *unlinked.entry((row.currency, row.month)).or_default() +=
-                    i128::from(row.unexplained_minor);
+        if self.take_linked(line, account) {
+            return;
+        }
+        // What a provider took back or revised no longer says what it was. An outflow may have
+        // been spent, and an inflow isn't counted on. One filed nowhere never said anything.
+        if line.revised || (line.removed && line.filed.is_some()) {
+            if line.minor < 0 {
+                self.add(line, Part::LeftOut, i128::from(line.minor).abs());
+            }
+        } else if line.minor < 0 {
+            self.take_out(line, account);
+        } else {
+            self.take_in(line, account);
+        }
+    }
+
+    /// Goes by the link; `false` when it says nothing and what the line is filed as does.
+    fn take_linked(&mut self, line: &SavingLine, account: &SavingAccount) -> bool {
+        let Some(leg) = line.linked else {
+            return false;
+        };
+        let Some(other) = self.accounts.get(&leg.account) else {
+            return false;
+        };
+        let size = i128::from(line.minor).abs();
+        let goes_out = line.minor < 0;
+        if leg.stands && other.is_in_the_lines(self.include_house) {
+            // Both legs moved whole. What they differ by is no income, and may be spending.
+            self.add(line, Part::LinksDiffer, i128::from(leg.difference_minor));
+            self.moved_across.extend(leg.across);
+            // One loan paid off with another only moved what is owed.
+            if goes_out && other.is_loan() && !account.is_loan() {
+                self.add_to_loan(line, leg.account, size);
+            }
+            true
+        } else if goes_out {
+            if leg.stands {
+                let to_house = other.is_left_out_house(self.include_house);
+                let part = if to_house {
+                    Part::ToHouse
+                } else {
+                    Part::ToUncounted
+                };
+                self.add(line, part, size);
+            }
+            leg.stands
+        } else {
+            // The household's money before, as from a house sold, whatever became of that leg.
+            other.is_the_households()
+        }
+    }
+
+    fn take_out(&mut self, line: &SavingLine, account: &SavingAccount) {
+        let size = i128::from(line.minor).abs();
+        match line.filed {
+            Some(CategoryKind::Transfer) => self.add_unlinked(line, size),
+            // An investment's are its trades. A loan's are interest, or money drawn.
+            None if !account.is_cash_or_card() => {
+                if account.is_loan() {
+                    self.add_unlinked(line, size);
+                }
+            }
+            Some(CategoryKind::Expense) | None => {
+                self.add(line, Part::Spending, size);
+                if account.is_loan() {
+                    self.add_to_loan(line, line.account, -size);
+                }
+            }
+            Some(CategoryKind::Income) => {
+                if account.is_cash_or_card() || account.is_loan() {
+                    self.add(line, Part::Income, -size);
+                }
             }
         }
     }
-    for row in &input.flows.unlinked_in {
-        if let Some(out) = unlinked.get_mut(&(row.currency, row.month)) {
-            *out -= i128::from(row.minor);
+
+    fn take_in(&mut self, line: &SavingLine, account: &SavingAccount) {
+        let size = i128::from(line.minor);
+        if line.filed == Some(CategoryKind::Transfer) {
+            // It explains money that left only if it isn't there twice, nor from someone else's.
+            if !line.possible_duplicate && line.linked.is_none() {
+                self.add_unlinked(line, -size);
+            }
+            if account.is_loan() {
+                self.add_to_loan(line, line.account, size);
+            }
+            return;
         }
-    }
-    // Month by month: one large deposit explains nothing of the months around it.
-    for ((currency, _), out) in unlinked {
-        totals.entry(currency).or_default().doubts.unlinked += out.max(0);
+        // Growth covers what an investment earns, and money into a loan is a payment.
+        if !account.is_cash_or_card() || account.is_loan() {
+            return;
+        }
+        match line.filed {
+            Some(CategoryKind::Income) => self.add(line, Part::Income, size),
+            Some(CategoryKind::Expense) => self.add(line, Part::Spending, -size),
+            // A deposit filed nowhere isn't income until someone says so.
+            Some(CategoryKind::Transfer) | None => return,
+        }
+        if line.possible_duplicate {
+            self.add(line, Part::Twice, size);
+        }
     }
 
-    let mut outside: HashMap<(Currency, AccountSort), i128> = HashMap::new();
-    for row in input.flows.accounts.iter().filter(|row| counts(row.month)) {
-        if row.account.is_left_out(include_house) {
-            *outside.entry((row.currency, row.account)).or_default() += i128::from(row.net_minor);
+    fn by_currency(&self) -> BTreeMap<Currency, Sums> {
+        let mut sums = self.sums.clone();
+        // Month by month: one large deposit explains nothing of the months around it.
+        for (&(currency, _), out) in &self.unlinked {
+            sums.entry(currency).or_default()[Part::Unlinked] += out.max(&0);
         }
+        // Loan by loan: the interest one records says nothing of what another's payments held.
+        for (&(currency, _), paid) in &self.loans {
+            sums.entry(currency).or_default()[Part::LoanPayments] += paid.max(&0);
+        }
+        sums
     }
-    for ((currency, _), net) in outside {
-        totals.entry(currency).or_default().doubts.outside += net.max(0);
-    }
-    totals
 }
 
-/// `sums` in the display currency at today's rate; `None` without one.
+/// `sums` in the display currency at today's rate, with the day of the rate if one was used;
+/// `None` without one.
 fn converted(
     sums: &Sums,
     currency: Currency,
     display: Currency,
     input: &FutureInput,
-) -> Result<Option<Sums>, FutureError> {
-    let mut missing = false;
-    let mut in_display = |total: i128| -> Result<i128, FutureError> {
-        let minor = i64::try_from(total).map_err(|_| FutureError::OutOfRange)?;
-        match convert(minor, currency, display, input.today, &input.rates) {
-            Conversion::Same { minor } | Conversion::Converted { minor, .. } => {
-                Ok(i128::from(minor))
+) -> Result<Option<(Sums, Option<Date>)>, FutureError> {
+    let mut answer = Sums::default();
+    let mut used = None;
+    for (into, &sum) in answer.0.iter_mut().zip(&sums.0) {
+        let minor = i64::try_from(sum).map_err(|_| FutureError::OutOfRange)?;
+        *into = match convert(minor, currency, display, input.today, &input.rates) {
+            Conversion::Same { minor } => i128::from(minor),
+            Conversion::Converted { minor, rate_on, .. } => {
+                used = Some(rate_on);
+                i128::from(minor)
             }
-            Conversion::Missing { .. } => {
-                missing = true;
-                Ok(0)
-            }
-            Conversion::TooLarge => Err(FutureError::OutOfRange),
-        }
-    };
-    let sums = Sums {
-        income: in_display(sums.income)?,
-        spending: in_display(sums.spending)?,
-        to_house: in_display(sums.to_house)?,
-        to_uncounted: in_display(sums.to_uncounted)?,
-        doubts: Doubts {
-            loan_payments: in_display(sums.doubts.loan_payments)?,
-            unlinked: in_display(sums.doubts.unlinked)?,
-            left_out: in_display(sums.doubts.left_out)?,
-            twice: in_display(sums.doubts.twice)?,
-            outside: in_display(sums.doubts.outside)?,
-        },
-    };
-    Ok((!missing).then_some(sums))
-}
-
-impl Sums {
-    fn add(&mut self, other: &Self) {
-        self.income += other.income;
-        self.spending += other.spending;
-        self.to_house += other.to_house;
-        self.to_uncounted += other.to_uncounted;
-        self.doubts.loan_payments += other.doubts.loan_payments;
-        self.doubts.unlinked += other.doubts.unlinked;
-        self.doubts.left_out += other.doubts.left_out;
-        self.doubts.twice += other.doubts.twice;
-        self.doubts.outside += other.doubts.outside;
+            Conversion::Missing { .. } => return Ok(None),
+            Conversion::TooLarge => return Err(FutureError::OutOfRange),
+        };
     }
+    Ok(Some((answer, used)))
 }
 
-impl Doubts {
-    /// Each amount with the caution that says it, given its monthly average.
-    fn cautions(self) -> [(i128, SayMonthly); 5] {
-        use FutureCaution as C;
-        [
-            (self.loan_payments, |monthly| {
-                C::LoanPaymentsCountedAsSaved { monthly }
+fn is_stale(rate_on: Date, today: Date) -> bool {
+    rate_on
+        .until(today)
+        .is_ok_and(|span| span.get_days() > RATE_STALE_AFTER_DAYS)
+}
+
+/// The links among `moved` whose legs disagree at the rate for their day, or that no rate can
+/// check.
+fn doubtful_links(
+    input: &FutureInput,
+    moved: &BTreeSet<TransferLinkId>,
+) -> impl Iterator<Item = FutureCaution> {
+    (input.saving.cross_currency_links.iter())
+        .filter(|link| moved.contains(&link.link))
+        .filter_map(|link| match check_rate(link, &input.saving.link_rates) {
+            RateCheck::Agrees { .. } => None,
+            RateCheck::NotChecked => Some(FutureCaution::TransferLinkRateUnchecked {
+                link: link.link,
+                outflow: link.outflow,
+                inflow: link.inflow,
             }),
-            (self.unlinked, |monthly| C::UnlinkedTransfers { monthly }),
-            (self.left_out, |monthly| C::SpendingLeftOut { monthly }),
-            (self.twice, |monthly| C::PossibleDuplicateIncome { monthly }),
-            (self.outside, |monthly| C::SavedOutsideNetWorth { monthly }),
-        ]
-    }
-}
-
-/// What the spending report cautions about over the same months, for the links the saving
-/// rests on.
-fn disagreeing_links(input: &FutureInput) -> impl Iterator<Item = FutureCaution> {
-    rate_cautions(&input.flows.cross_currency_links, &input.flows.link_rates)
-        .into_iter()
-        .map(
-            |ReportCaution::TransferLinkRateMismatch {
-                 link,
-                 outflow,
-                 inflow,
-                 expected_inflow,
-                 rate_on,
-                 manual_rate,
-             }| FutureCaution::TransferLinkRateMismatch {
-                link,
-                outflow,
-                inflow,
-                expected_inflow,
-                rate_on,
-                manual_rate,
-            },
-        )
+            RateCheck::Mismatch(found) => Some(FutureCaution::TransferLinkRateMismatch {
+                link: link.link,
+                outflow: found.outflow,
+                inflow: found.inflow,
+                expected_inflow: found.expected_inflow,
+                rate_on: found.rate_on,
+                manual_rate: found.manual_rate,
+            }),
+        })
 }
 
 impl Averages {

@@ -14,25 +14,24 @@
 //! - The monthly saving is what the last 12 complete months say, or what the household set.
 //!   Only months wholly after the first transaction count: a month the data starts in the
 //!   middle of may hold a salary and none of the bills.
-//! - What is moved to an account the lines don't start from, such as the house's mortgage, left
-//!   the net worth they grow, so it isn't saved. What can't be told from a saving, such as the
-//!   interest in a loan payment, is a caution ([`SavingFlows`]).
+//! - The saving is what crosses the edge of the accounts the lines start from, one rule, in
+//!   `saving.rs`. What the data can't tell from a saving, such as the interest in a loan
+//!   payment, is a caution.
 //!
 //! It isn't a prediction. Tax, inflation beyond real growth, and good and bad years aren't
 //! modelled.
 
-mod flows;
+mod ledger;
 mod projection;
 mod saving;
 mod types;
 
-pub use flows::{AccountNet, AccountSort, SavingFlows, TransferOut, UnlinkedIn};
+pub use ledger::{LinkedLeg, SavingAccount, SavingLedger, SavingLine};
 pub use projection::{compute_future, grow};
 pub use saving::saving_window;
 pub use types::{
     Future, FutureBlocker, FutureCaution, FutureError, FutureInput, FutureInputs, FuturePoint,
-    FutureSettings, FutureSettingsError, FutureStatus, HistoryPoint, SavingMonth, SavingSource,
-    TargetReach,
+    FutureSettings, FutureSettingsError, FutureStatus, HistoryPoint, SavingSource, TargetReach,
 };
 
 use crate::accounts::{AccountKind, LiquidityClass};

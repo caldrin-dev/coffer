@@ -255,7 +255,7 @@ pub fn compute_future(input: &FutureInput) -> Result<Future, FutureError> {
         |currency| FutureCaution::TargetInOtherCurrency { currency },
         cautions,
     );
-    let averages = averages(input, display, set.is_none())?;
+    let averages = averages(input, display)?;
     let (monthly_saving, saving_source) = if let Some(set) = set {
         (set, SavingSource::Set)
     } else {
