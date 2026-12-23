@@ -56,7 +56,8 @@ pub struct UnbindView {
     #[schema(required)]
     pub oldest_deleted_on: Option<Date>,
     /// Transactions kept in the account and flagged `source_removed`: a person did something
-    /// with them, or they held several of its records.
+    /// with them, or they held several of its records. One entered by hand goes back to what
+    /// was entered instead, without the flag.
     pub transactions_kept: u32,
     /// Transactions another provider reports too, which stay with that one.
     pub transactions_left_to_another: u32,

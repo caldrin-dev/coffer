@@ -5,6 +5,7 @@ mod account_belonging;
 mod covers;
 mod duplicates;
 mod emergency_funds;
+mod entered_by_hand;
 mod forecast;
 mod foundation;
 mod future;

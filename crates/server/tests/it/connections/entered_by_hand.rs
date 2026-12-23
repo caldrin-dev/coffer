@@ -123,6 +123,9 @@ async fn an_unbound_record_leaves_the_purchase_to_the_person_and_comes_back_to_i
     assert_eq!(all[0].origin, TransactionOrigin::Imported, "bound again");
     assert_eq!(all[0].sources.len(), 1, "bound again");
     assert_ne!(all[0].raw_description.as_str(), "Coffee with Sam");
-    let notes = all[0].notes.as_ref().map(|notes| notes.as_str());
+    let notes = all[0]
+        .notes
+        .as_ref()
+        .map(coffer_domain::transactions::Notes::as_str);
     assert_eq!(notes, Some("from the shared pot"));
 }

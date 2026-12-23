@@ -19,6 +19,16 @@ const ENTERED_NEAR: &str = "SELECT id, posted_on, amount_minor, raw_description,
     FROM transactions WHERE origin = 'manual' AND account_id = ? AND posted_on >= ? \
     AND posted_on <= ? AND amount_minor IN (SELECT value FROM json_each(?))";
 
+const HAS_ENTERED: &str =
+    "SELECT EXISTS (SELECT 1 FROM transactions WHERE origin = 'manual' AND account_id = ?)";
+
+/// CROSS JOIN reads the few that changed, never the account they are in. One that a person
+/// entered and that holds a bank's record already had its question: it is on neither side.
+const SHOWN_NOW: &str = "SELECT t.id AS id, origin, posted_on, amount_minor, raw_description, payee \
+    FROM json_each(?) changed CROSS JOIN transactions t ON t.id = changed.value \
+    WHERE account_id = ? AND t.id NOT IN (SELECT transaction_id FROM entered_by_hand)";
+
+/// Without those a person entered, as in [`SHOWN_NOW`].
 const REPORTED_NEAR: &str = "SELECT id, posted_on, amount_minor, raw_description, payee \
     FROM transactions WHERE origin = 'imported' AND account_id = ? AND posted_on >= ? \
     AND posted_on <= ? AND amount_minor IN (SELECT value FROM json_each(?)) \
@@ -50,13 +60,39 @@ impl StoreTx {
     ///
     /// Backend failures.
     pub async fn has_entered_by_hand(&mut self, account: AccountId) -> Result<bool, StoreError> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM transactions WHERE origin = 'manual' AND account_id = ?)",
-        )
-        .bind(account.to_string())
-        .fetch_one(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)
+        sqlx::query_scalar(HAS_ENTERED)
+            .bind(account.to_string())
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)
+    }
+
+    /// The manual transactions of `account` if none of them was ever compared with what a bank
+    /// reports, because they were entered before coffer did that (migration 0043). It tells
+    /// once: from then on they were.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn take_unasked(
+        &mut self,
+        account: AccountId,
+    ) -> Result<Vec<TransactionId>, StoreError> {
+        let taken = sqlx::query("DELETE FROM entered_by_hand_unasked WHERE account_id = ?")
+            .bind(account.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        if taken.rows_affected() == 0 {
+            return Ok(Vec::new());
+        }
+        let rows =
+            sqlx::query("SELECT id FROM transactions WHERE origin = 'manual' AND account_id = ?")
+                .bind(account.to_string())
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| parsed(row, "id")).collect()
     }
 
     /// What those of `ids` in `account` show, each marked changed, with its origin.
@@ -70,17 +106,12 @@ impl StoreTx {
         ids: &[TransactionId],
     ) -> Result<Vec<(TransactionOrigin, Shown)>, StoreError> {
         let ids: Vec<String> = ids.iter().map(|id| format!("\"{id}\"")).collect();
-        // CROSS JOIN reads the few that changed, never the account they are in.
-        let rows = sqlx::query(
-            "SELECT t.id AS id, origin, posted_on, amount_minor, raw_description, payee \
-             FROM json_each(?) changed CROSS JOIN transactions t ON t.id = changed.value \
-             WHERE account_id = ? AND t.id NOT IN (SELECT transaction_id FROM entered_by_hand)",
-        )
-        .bind(format!("[{}]", ids.join(",")))
-        .bind(account.to_string())
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
+        let rows = sqlx::query(SHOWN_NOW)
+            .bind(format!("[{}]", ids.join(",")))
+            .bind(account.to_string())
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
         rows.iter()
             .map(|row| Ok((parsed(row, "origin")?, shown(row, true)?)))
             .collect()
@@ -224,7 +255,7 @@ impl StoreTx {
 mod tests {
     use sqlx::Row as _;
 
-    use super::{ENTERED_NEAR, QUESTIONS};
+    use super::{ENTERED_NEAR, HAS_ENTERED, QUESTIONS, REPORTED_NEAR, SHOWN_NOW};
     use crate::Store;
 
     /// What `SQLite` does to answer `statement`, one step a line.
@@ -240,7 +271,8 @@ mod tests {
         steps.collect::<Vec<_>>().join("\n")
     }
 
-    /// Both run at every sync with a new or changed record of an account that has one.
+    /// The first runs at every sync of an account, the others at one with a new or changed
+    /// record of an account that has one entered by hand.
     #[tokio::test]
     async fn what_was_entered_by_hand_is_found_without_reading_the_account() {
         let dir = tempfile::tempdir().unwrap();
@@ -257,5 +289,34 @@ mod tests {
         let through_it = questions.matches("transactions_manual_account_posted");
         assert_eq!(through_it.count(), 2, "the questions: {questions}");
         assert!(!questions.contains("SCAN d"), "the questions: {questions}");
+        let any = plan(&store, HAS_ENTERED, 1).await;
+        assert!(
+            any.contains("transactions_manual_account_posted (account_id=?)"),
+            "whether there is one: {any}"
+        );
+    }
+
+    /// What was reported is read by its days or its ids, and what a person entered of it by its
+    /// key, never as a whole.
+    #[tokio::test]
+    async fn what_was_reported_is_found_without_reading_the_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("plan.db")).await.unwrap();
+        let near = plan(&store, REPORTED_NEAR, 4).await;
+        assert!(
+            near.contains("(account_id=? AND posted_on>? AND posted_on<?)"),
+            "the near ones: {near}"
+        );
+        let now = plan(&store, SHOWN_NOW, 2).await;
+        assert!(
+            now.contains("SEARCH t USING INDEX sqlite_autoindex_transactions_1 (id=?)"),
+            "those that changed: {now}"
+        );
+        for read in [near, now] {
+            assert!(
+                !read.contains("SCAN entered_by_hand"),
+                "all entered: {read}"
+            );
+        }
     }
 }

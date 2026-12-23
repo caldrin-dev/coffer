@@ -11,8 +11,9 @@ use coffer_store::{AccountRecord, TransactionRecord};
 use jiff::civil::date;
 use serde_json::json;
 
+use super::transfer_links::{linked, the_other_side};
 use super::{
-    Link, World, account, apply, category, dismiss, get, holding, link, merge, patch, record,
+    Link, World, account, apply, category, dismiss, get, holding, link, merge, patch, record, send,
     transactions, unmerge, world,
 };
 
@@ -86,8 +87,6 @@ async fn a_new_record_and_a_new_amount_are_asked_about_once() {
     apply(&world, &link, vec![dinner(-4_000)]).await;
     let bistro = holding(&world, &link, "b").await.id;
     assert_eq!(questions(&world, &link, bistro).await, 0);
-    let (other_world, other_link, _, _) = lunch(false).await;
-    drop((other_world, other_link));
 
     // One whose amount becomes that of a purchase entered by hand.
     let world = super::world().await;
@@ -121,12 +120,148 @@ async fn entering_what_a_bank_reported_before_is_asked_about() {
 #[tokio::test]
 async fn what_is_no_duplicate_is_never_asked_again() {
     let (world, link, entered, imported) = lunch(false).await;
-    dismiss(&world, imported).await;
+    assert_eq!(questions(&world, &link, entered).await, 1, "asked");
+    let (status, _) = dismiss(&world, imported).await;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(questions(&world, &link, entered).await, 0, "dismissed");
 
     for text in ["CAFE 0042 SPRINGFIELD", "CORNER CAFE LUNCH"] {
         apply(&world, &link, vec![record("a", 3, -1_250, text, false)]).await;
         assert_eq!(questions(&world, &link, entered).await, 0, "reworded");
+    }
+}
+
+/// Those that stood twice before coffer asked: the next sync asks about them, even one that
+/// brings nothing, and the one after doesn't bring back what was answered.
+#[tokio::test]
+async fn what_stood_twice_before_the_upgrade_is_asked_about_once() {
+    let (world, link, entered, imported) = lunch(false).await;
+    for (sql, id) in [
+        (
+            "DELETE FROM duplicate_candidates WHERE transaction_id = ?",
+            imported.to_string(),
+        ),
+        (
+            "UPDATE transactions SET flag_possible_duplicate = 0 WHERE id = ?",
+            imported.to_string(),
+        ),
+        (
+            "INSERT INTO entered_by_hand_unasked (account_id) VALUES (?)",
+            link.account.id.to_string(),
+        ),
+    ] {
+        let store = &world.server.store;
+        store.execute_unchecked_for_tests(sql, &id).await.unwrap();
+    }
+    assert_eq!(questions(&world, &link, entered).await, 0, "in silence");
+
+    apply(&world, &link, Vec::new()).await;
+    assert_eq!(questions(&world, &link, entered).await, 1, "asked");
+    apply(&world, &link, Vec::new()).await;
+    assert_eq!(questions(&world, &link, entered).await, 1, "asked twice");
+
+    dismiss(&world, imported).await;
+    apply(&world, &link, Vec::new()).await;
+    assert_eq!(questions(&world, &link, entered).await, 0, "answered");
+}
+
+/// Two of one day and amount, entered in the other order than the bank reports them.
+#[tokio::test]
+async fn words_choose_between_purchases_of_one_day() {
+    let world = world().await;
+    let checking = account(&world, "Checking").await;
+    let mut entered = Vec::new();
+    for words in ["Bakery", "Flower stall"] {
+        let input = NewManualTransactionInput {
+            account: checking.id,
+            posted_on: date(2026, 10, 2),
+            minor_units: -1_250,
+            description: words.into(),
+            payee: None,
+            memo: None,
+            notes: None,
+        };
+        let ledger = &world.ledger;
+        let made = ledger.create_manual_transaction(&world.alice, input, None);
+        entered.push(made.await.unwrap().id);
+    }
+    let link = link(&world, &checking).await;
+    let reported = |id, words| record(id, 3, -1_250, words, false);
+    let both = vec![reported("a", "FLOWER STALL 7"), reported("b", "THE BAKERY")];
+    apply(&world, &link, both).await;
+
+    for (id, other) in [("a", entered[1]), ("b", entered[0])] {
+        let asked = holding(&world, &link, id).await.duplicate_candidates;
+        assert!(asked == [other], "{id} is asked about with the other one");
+    }
+}
+
+/// Worked on before the bank reports it, it is still asked about, and a merge either way keeps
+/// the work: its goal, category and assignee, or the transfer it is a leg of.
+#[tokio::test]
+async fn one_worked_on_is_asked_about_and_a_merge_keeps_the_work() {
+    for (case, leg, person_first) in [
+        ("split, into theirs", false, true),
+        ("split, into the bank's", false, false),
+        ("a leg, into theirs", true, true),
+        ("a leg, into the bank's", true, false),
+    ] {
+        let world = world().await;
+        let checking = account(&world, "Checking").await;
+        let entered = enter(&world, &checking, 2, -1_250).await;
+        if leg {
+            let inflow = the_other_side(&world, 1_250).await;
+            linked(&world, entered, inflow).await;
+        } else {
+            let (food, home) = (
+                category(&world, "Food").await,
+                category(&world, "Home").await,
+            );
+            let goal = json!({
+                "name": "Roof",
+                "category": home,
+                "amount": {"minor_units": 100_000, "currency": "USD"},
+                "direction": "outflow",
+                "schedule": {"type": "goal", "start_on": "2026-01-01", "due_on": "2027-01-01"},
+            });
+            let uri = "/api/v1/plan-items";
+            let (status, goal) = send(&world, &world.write, uri, Some(goal), None).await;
+            assert_eq!(status, StatusCode::CREATED, "{case}");
+            let part = |category, minor_units, goal| SplitInput {
+                category,
+                minor_units,
+                goal,
+            };
+            let goal = serde_json::from_value(goal["id"].clone()).unwrap();
+            let work = TransactionPatch {
+                assignee: Patch::Set(world.alice.member),
+                splits: Some(vec![part(food, -250, None), part(home, -1_000, Some(goal))]),
+                ..TransactionPatch::default()
+            };
+            patch(&world, entered, work).await;
+        }
+        let before = get(&world, entered).await;
+        let link = link(&world, &checking).await;
+        let reported = record("a", 3, -1_250, "CAFE 0042", false);
+        apply(&world, &link, vec![reported]).await;
+        let imported = holding(&world, &link, "a").await.id;
+        assert_eq!(questions(&world, &link, entered).await, 1, "{case}");
+
+        let (target, duplicate) = if person_first {
+            (entered, imported)
+        } else {
+            (imported, entered)
+        };
+        let (status, _) = merge(&world, target, json!({"duplicate": duplicate})).await;
+
+        assert_eq!(status, StatusCode::OK, "{case}");
+        let after = get(&world, entered).await;
+        assert_eq!(after.sources.len(), 1, "{case}: it holds the record");
+        assert!(after.splits == before.splits, "{case}: its parts");
+        assert!(after.assignee == before.assignee, "{case}: its assignee");
+        let transfer = |one: &TransactionRecord| one.transfer_link.map(|side| side.id);
+        assert!(transfer(&after) == transfer(&before), "{case}: its link");
+        assert_eq!(transfer(&after).is_some(), leg, "{case}");
     }
 }
 
@@ -179,9 +314,15 @@ async fn merging_either_way_keeps_the_persons_work_and_follows_the_bank() {
         assert_eq!(shown.splits[0].minor_units, -1_400, "{case}");
         assert_eq!(shown.splits[0].category, food, "{case}");
         assert_eq!(shown.review, ReviewStatus::Reviewed, "{case}");
-        let notes = shown.notes.as_ref().map(|notes| notes.as_str());
+        let notes = shown
+            .notes
+            .as_ref()
+            .map(coffer_domain::transactions::Notes::as_str);
         assert_eq!(notes, Some("with Sam"), "{case}");
-        let payee = shown.payee.as_ref().map(|payee| payee.as_str());
+        let payee = shown
+            .payee
+            .as_ref()
+            .map(coffer_domain::transactions::Payee::as_str);
         assert_eq!(payee, Some("Corner cafe"), "{case}");
 
         let deleted = world.ledger.delete_transaction(&world.alice, entered);
@@ -208,6 +349,10 @@ async fn work_on_both_sides_is_never_dropped_unasked() {
         let (status, problem) = merge(&world, target, body).await;
         assert_eq!(status, StatusCode::CONFLICT, "{case}");
         assert_eq!(problem["code"], "merge_conflict", "{case}");
+        let says = problem["detail"].as_str().unwrap();
+        assert!(says.contains("discard_duplicate_state"), "{case}");
+        let names_the_way = says.contains("merge into the one entered by hand");
+        assert_eq!(names_the_way, target == imported, "{case}: what works");
     }
     assert_eq!(transactions(&world, link.account.id).await.len(), 2);
     let body = json!({"duplicate": imported, "discard_duplicate_state": true});

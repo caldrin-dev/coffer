@@ -456,7 +456,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   count until it is answered: merge the two if they are one purchase, dismiss it if not. The one
   entered by hand is kept whichever you name as the target, so read the `id` in the answer. It keeps the
   member's work and follows the bank from then on. If the bank's one holds work too, only a merge into the
-  one entered by hand can discard it. When the bank's record leaves it, it is as it was entered.
+  one entered by hand, with `discard_duplicate_state`, can discard it: the other way round is always a 409.
+  When the bank's record leaves it, it is as it was entered. Those that already stood twice before coffer
+  asked are flagged at the next sync of their account, once.
 - `POST /api/v1/transactions/{transaction_id}/dismiss-duplicate`
   (`write`) clears `possible_duplicate` when the candidates are distinct
   purchases. The answer is remembered: no sync asks about the pair again, unless a
@@ -939,7 +941,9 @@ decides, since it rewrites the history of both accounts. It needs `write` and `e
 1. `GET /api/v1/provider-accounts/{provider_account_id}/unbind-preview` says what would happen and
    changes nothing. `transactions_deleted` leave the account, the oldest dated `oldest_deleted_on`,
    with the balances of `balance_days_taken_back` days. `transactions_kept` stay, flagged
-   `source_removed`: a person worked on them, merged them or told them apart from another.
+   `source_removed`: a person worked on them, merged them or told them apart from another. One a
+   member entered by hand before the bank's record was merged into it is counted there too, but goes
+   back to what they entered, as a `manual` one without that flag; bound again, it gets its record back.
    `transactions_left_to_another` stay too, since another provider reports them.
    `balance_days_unattributed` are balances from before coffer kept which provider account
    reported them: they stay, and only a person can correct them. `text` says it in words: show the
@@ -958,10 +962,11 @@ decides, since it rewrites the history of both accounts. It needs `write` and `e
    transactions that got their records back; `moved`, those that came over from the wrong account
    with their notes, splits, review and links; `left_behind`, those that got no record back and are
    still in the account they were in, where a purchase may now show twice; and
-   `records_other_currency`, records that stay held because they are in another currency.
-   `possible_duplicates` counts the transactions it flagged, such as purchases a member entered by hand
-   while the account wasn't linked: go through them with the member. Tell the
-   member about the last two when they aren't 0. A transaction whose transfer is linked with one in
+   `records_other_currency`, records that stay held because they are in another currency. Tell the
+   member about the last two when they aren't 0. `possible_duplicates` counts the transactions it
+   flagged, such as purchases a member entered by hand while the account wasn't linked and the bank
+   reports too: both of each pair count until it is answered, so list them with
+   `flag=possible_duplicate` and go through them with the member. A transaction whose transfer is linked with one in
    the right account can't move there: the bind is a 409 until a member unlinks them.
 
 Two accounts bound the wrong way round are **both unbound before either is bound**, whether or not

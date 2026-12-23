@@ -4,12 +4,15 @@
 
 use std::time::{Duration, Instant};
 
+use coffer_domain::time::Clock as _;
+use coffer_domain::transactions::{Description, TransactionOrigin};
 use coffer_server::sync::apply::NormalizedTransaction;
+use coffer_store::{AccountRecord, NewTransaction};
 use jiff::Span;
 use jiff::civil::date;
 
 use super::super::record;
-use super::fed;
+use super::{Fed, fed};
 
 const RECORDS: i32 = 10_000;
 
@@ -32,21 +35,48 @@ fn years(id: &str) -> Vec<NormalizedTransaction> {
     listed.collect()
 }
 
+/// A person entered every one of `purchases` in `account`, so each is asked about.
+async fn enter_all(fed: &Fed, account: &AccountRecord, purchases: Vec<NormalizedTransaction>) {
+    let mut tx = fed.world.server.store.begin().await.unwrap();
+    for one in purchases {
+        let entered = NewTransaction {
+            origin: TransactionOrigin::Manual,
+            account: account.id,
+            posted_on: one.posted_on,
+            transacted_on: None,
+            pending: false,
+            amount_minor: one.amount_minor,
+            currency: account.currency,
+            raw_description: Description::parse(&one.description).unwrap(),
+            imported_payee: None,
+            memo: None,
+            notes: None,
+            created_at: fed.world.server.clock.now(),
+        };
+        tx.insert_transaction(entered).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
 /// Beside the first sync of the same records, which holds the lock too.
 #[tokio::test]
 #[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
 #[expect(clippy::print_stdout, reason = "the times are what it is run for")]
 async fn ten_thousand_records_are_unbound_and_bound_in_time() {
     let mut slow = Vec::new();
-    for (case, others, noted) in [
-        ("untouched", Vec::new(), false),
-        ("noted", Vec::new(), true),
-        ("shared", years("b"), false),
+    for (case, others, noted, by_hand) in [
+        ("untouched", Vec::new(), false, false),
+        ("noted", Vec::new(), true, false),
+        ("shared", years("b"), false, false),
+        ("entered by hand too", Vec::new(), false, true),
     ] {
         for elsewhere in [false, true] {
             let mut fed = fed().await;
             let to = if elsewhere { &fed.right } else { &fed.wrong };
             let to = to.clone();
+            if by_hand {
+                enter_all(&fed, &to, years("m")).await;
+            }
             let listed = years("a");
             let started = Instant::now();
             fed.tell(0, listed, &[]).await;

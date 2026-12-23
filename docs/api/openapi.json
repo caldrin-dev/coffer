@@ -5674,7 +5674,7 @@
           "connections"
         ],
         "summary": "Binds a provider account to an account.",
-        "description": "Binds an unbound provider account to an open account in the same currency. The records synced while it was unbound become the account's transactions and the balances reported meanwhile its history, without replacing a balance it has for that day, and later syncs bring the rest. After `unbindProviderAccount`, each record goes back to the transaction it left (`rejoined`), and one kept in the account it was bound to before moves here with everything entered on it (`moved`). `left_behind` counts those that got no record back and stay where they are: tell the member, since a purchase may show twice. A moved transaction brings its notes and splits, so whoever reads this account can then read them, a token granted only this account included. Needs `write` on the account; a token with account grants also needs `all` at `write`.",
+        "description": "Binds an unbound provider account to an open account in the same currency. The records synced while it was unbound become the account's transactions and the balances reported meanwhile its history, without replacing a balance it has for that day, and later syncs bring the rest. After `unbindProviderAccount`, each record goes back to the transaction it left (`rejoined`), and one kept in the account it was bound to before moves here with everything entered on it (`moved`). `left_behind` counts those that got no record back and stay where they are: tell the member, since a purchase may show twice. `possible_duplicates` counts those flagged, such as a purchase a member entered by hand that the bank reports too: both count until the member says whether they are one, so list them with `flag=possible_duplicate` and ask, then `mergeTransactions` or `dismissDuplicate`. A moved transaction brings its notes and splits, so whoever reads this account can then read them, a token granted only this account included. Needs `write` on the account; a token with account grants also needs `all` at `write`.",
         "operationId": "bindProviderAccount",
         "parameters": [
           {
@@ -6166,7 +6166,7 @@
           "connections"
         ],
         "summary": "Unbinds a provider account from its account.",
-        "description": "Undoes a binding to the wrong account; `bindProviderAccount` then binds the right one. Transactions only this provider account reported and nobody touched leave the account, and so do the balances it reported. Those a person worked on stay, flagged `source_removed`, until a bind moves them. Its records are held, syncs go on holding what they bring, and binding it again brings them back, unless its connection is removed first. An account the bank gave a new id is not a wrong binding: unbinding the old id takes out its older history too, which the new one doesn't report. With two provider accounts bound the wrong way round, unbind both before binding either, on one connection or two: otherwise a purchase alike in both can take the other's note. With the same bank account under a new connection, remove the old connection, or bind the new one before unbinding the old: otherwise each purchase a person worked on comes twice, flagged. When the connection is removed only the binding ends, and the history stays (`history_stays`). Ask `previewUnbindProviderAccount` first. Audited. Needs `write` and every area; a token with account grants also needs `all` at `write`.",
+        "description": "Undoes a binding to the wrong account; `bindProviderAccount` then binds the right one. Transactions only this provider account reported and nobody touched leave the account, and so do the balances it reported. Those a person worked on stay, flagged `source_removed`, until a bind moves them. One entered by hand goes back to what was entered, unflagged, until then. Its records are held, syncs go on holding what they bring, and binding it again brings them back, unless its connection is removed first. An account the bank gave a new id is not a wrong binding: unbinding the old id takes out its older history too, which the new one doesn't report. With two provider accounts bound the wrong way round, unbind both before binding either, on one connection or two: otherwise a purchase alike in both can take the other's note. With the same bank account under a new connection, remove the old connection, or bind the new one before unbinding the old: otherwise each purchase a person worked on comes twice, flagged. When the connection is removed only the binding ends, and the history stays (`history_stays`). Ask `previewUnbindProviderAccount` first. Audited. Needs `write` and every area; a token with account grants also needs `all` at `write`.",
         "operationId": "unbindProviderAccount",
         "parameters": [
           {
@@ -8006,7 +8006,7 @@
           "transactions"
         ],
         "summary": "Creates a manual transaction.",
-        "description": "Creates a manual transaction, unreviewed and uncategorized, in an open account. Needs `write` on the account. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response instead of creating again.",
+        "description": "Creates a manual transaction, unreviewed and uncategorized, in an open account no bank feeds. If a bank reported the same amount within 4 days of it, while the account was linked, it comes back flagged `possible_duplicate`: ask the member whether the two are one purchase, then `mergeTransactions` or `dismissDuplicate`. Both count until then. Needs `write` on the account. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response instead of creating again.",
         "operationId": "createTransaction",
         "parameters": [
           {
@@ -8782,7 +8782,7 @@
           "transactions"
         ],
         "summary": "Merges a duplicate into a transaction.",
-        "description": "Merges `duplicate` into this transaction, both imported and of the same account: the duplicate's source records move here and the duplicate is deleted. This transaction keeps its notes, splits, review, assignee and payee, so choose the one holding them as the target; a pending target merged with a posted duplicate takes its posted fields. The duplicate's own user state is never combined: unless `discard_duplicate_state` is `true`, a duplicate that has any is refused with `merge_conflict`, and discarded values are recorded in the audit log. A transfer link is user state, and discarding it needs `write` on the other leg's account too. Its candidacies move here, and `possible_duplicate` clears once no candidate is left. So do the answers that it is not a duplicate of others, until its record is un-merged. Two transactions that each hold a posted record of the same connection are distinct purchases and are refused. Needs `write` on the account.",
+        "description": "Merges `duplicate` into this transaction, of the same account: the duplicate's source records move here and the duplicate is deleted. If one of the two was entered by hand (`entered_by_hand`), that one is kept whichever is named as the target, so read `id` in the answer. It keeps the member's work and shows what the bank says from then on. Two that hold no bank's record can't be merged. This transaction keeps its notes, splits, review, assignee and payee, so choose the one holding them as the target; a pending target merged with a posted duplicate takes its posted fields. The duplicate's own user state is never combined: unless `discard_duplicate_state` is `true`, a duplicate that has any is refused with `merge_conflict`, and discarded values are recorded in the audit log. A transfer link is user state, and discarding it needs `write` on the other leg's account too. Its candidacies move here, and `possible_duplicate` clears once no candidate is left. So do the answers that it is not a duplicate of others, until its record is un-merged. Two transactions that each hold a posted record of the same connection are distinct purchases and are refused. Needs `write` on the account.",
         "operationId": "mergeTransactions",
         "parameters": [
           {
@@ -8807,7 +8807,7 @@
         },
         "responses": {
           "200": {
-            "description": "The merged transaction as it now is.",
+            "description": "The transaction kept, as it now is.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8867,7 +8867,7 @@
             }
           },
           "409": {
-            "description": "`merge_conflict`: the duplicate has user state and `discard_duplicate_state` is not `true`.",
+            "description": "`merge_conflict`: the duplicate has user state and `discard_duplicate_state` is not `true`. Or the duplicate was entered by hand and this one has user state, which only a merge into the one entered by hand can discard, with `discard_duplicate_state`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9018,7 +9018,7 @@
           "transactions"
         ],
         "summary": "Moves a source record into a transaction of its own.",
-        "description": "Moves one of this transaction's source records into a new imported transaction of the same account, with the record's fields and no notes, splits, review or assignee. This transaction keeps its user state and shows the fields of its remaining records; a single split follows a new amount. Later syncs keep the two apart, unless a provider takes back a record of one or gives it a new id. Either may come back with `possible_duplicate` set about another transaction. Needs `write` on the account. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response.",
+        "description": "Moves one of this transaction's source records into a new imported transaction of the same account, with the record's fields and no notes, splits, review or assignee. This transaction keeps its user state and shows the fields of its remaining records; a single split follows a new amount. One entered by hand can lose its only record: it is a manual transaction again, with the day, amount, description and memo that were entered. Later syncs keep the two apart, unless a provider takes back a record of one or gives it a new id. Either may come back with `possible_duplicate` set about another transaction. Needs `write` on the account. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response.",
         "operationId": "unmergeTransaction",
         "parameters": [
           {
@@ -9115,7 +9115,7 @@
             }
           },
           "409": {
-            "description": "The record is the transaction's only one, or a request with this `Idempotency-Key` is still in progress.",
+            "description": "The record is the only one of a transaction that wasn't entered by hand, or a request with this `Idempotency-Key` is still in progress.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18587,7 +18587,7 @@
           "transactions_kept": {
             "type": "integer",
             "format": "int32",
-            "description": "Transactions kept in the account and flagged `source_removed`: a person did something\nwith them, or they held several of its records.",
+            "description": "Transactions kept in the account and flagged `source_removed`: a person did something\nwith them, or they held several of its records. One entered by hand goes back to what\nwas entered instead, without the flag.",
             "minimum": 0
           },
           "transactions_left_to_another": {

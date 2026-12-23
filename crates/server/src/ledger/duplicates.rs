@@ -1,11 +1,16 @@
-//! Resolving possible duplicates (spec §6.2, §8.4): merging two imported
-//! transactions of one account, un-merging a source record into a
-//! transaction of its own, and dismissing a `PossibleDuplicate` flag. Each
-//! needs `Write` on every account involved and is audited, attributed to
-//! the member and the agent token they act through.
+//! Resolving possible duplicates (spec §6.2, §8.4): merging two
+//! transactions of one account, of which one at least holds a provider's
+//! record, un-merging a source record into a transaction of its own, and
+//! dismissing a `PossibleDuplicate` flag. Each needs `Write` on every
+//! account involved and is audited, attributed to the member and the agent
+//! token they act through.
 //!
 //! Merge never loses data:
 //!
+//! - One entered by hand is the target whichever way the merge is asked (M9).
+//!   With its first record it becomes an imported transaction that shows
+//!   what the record says, and it goes back to what was entered when its
+//!   last one is un-merged; see [`crate::canonical::by_hand`].
 //! - The target keeps its own user state (payee, notes, review, assignee,
 //!   splits). The duplicate's user state is never combined with it: a merge
 //!   of a duplicate holding any is refused unless the caller discards it,
@@ -52,10 +57,10 @@ const MERGE_SELF: &str = "a transaction cannot be merged with itself";
 const MERGE_ACROSS_ACCOUNTS: &str = "only transactions of the same account can be merged";
 const MERGE_NOT_IMPORTED: &str =
     "neither transaction holds a bank's record: delete the one entered twice by hand";
-const MERGE_INTO_ENTERED: &str = "the transaction entered by hand is the one kept, and the other \
-                                  has work of its own that would be lost: merge into the one \
-                                  entered by hand, with discard_duplicate_state to discard the \
-                                  other's";
+/// A merge the wrong way round, where discarding the duplicate's own work would not do.
+pub(crate) const MERGE_INTO_ENTERED: &str = "the transaction entered by hand is the one kept, and the other has work of its own that \
+     would be lost: merge into the one entered by hand, with discard_duplicate_state to discard \
+     the other's";
 const MERGE_REPORTED_APART: &str =
     "both transactions hold a posted record of the same connection: they are distinct purchases";
 const MERGE_CONFLICT: &str = "the duplicate has notes, splits, a review, an assignee, an edited \
@@ -280,18 +285,20 @@ impl Ledger {
     /// Merges `duplicate` into `target`: the duplicate's source records
     /// move to the target and the duplicate is deleted (see the module
     /// documentation for what the target keeps). The target's
-    /// `PossibleDuplicate` flag clears when it has no candidate left.
+    /// `PossibleDuplicate` flag clears when it has no candidate left. The one
+    /// returned is the one kept: `duplicate` if only that one was entered by hand.
     ///
     /// # Errors
     ///
     /// [`LedgerError::NotFound`] when either transaction is unknown or in a
     /// hidden account; [`LedgerError::Denied`] without write access to
     /// either account; [`LedgerError::Invalid`] for the same transaction
-    /// twice, transactions of different accounts, a manual one, or two
+    /// twice, transactions of different accounts, two manual ones, or two
     /// that each hold a posted record of the same connection (distinct
     /// purchases);
     /// [`LedgerError::Conflict`] (`merge_conflict`) when the duplicate has
-    /// user state and `discard_duplicate_state` is false, or a transfer link
+    /// user state and `discard_duplicate_state` is false, when `target` has and
+    /// only `duplicate` was entered by hand, or a transfer link
     /// whose other leg the actor can't write; storage failures.
     pub async fn merge(
         &self,

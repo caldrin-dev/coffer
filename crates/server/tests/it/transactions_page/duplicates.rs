@@ -7,6 +7,7 @@ use coffer_domain::accounts::ConnectionLabel;
 use coffer_domain::ids::{ConnectionId, TransactionId};
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::TransactionFlag;
+use coffer_server::ledger::transactions::NewManualTransactionInput;
 use coffer_server::sync::apply::{
     AccountBatch, Coverage, NormalizedTransaction, apply_account_batch,
 };
@@ -198,6 +199,66 @@ async fn a_possible_duplicate_is_merged_and_its_record_moved_back_out() {
             .len(),
         1
     );
+}
+
+/// One entered by hand is the one kept: deleting it is refused in words that say what works,
+/// box ticked or not, and doing that works.
+#[tokio::test]
+async fn deleting_the_one_entered_by_hand_says_to_keep_it() {
+    let mut world = world().await;
+    let feed = feed(&world).await;
+    // Nothing is entered by hand in a linked account.
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.end_binding(feed.provider_account.id).await.unwrap();
+    tx.commit().await.unwrap();
+    let input = NewManualTransactionInput {
+        account: feed.account.id,
+        posted_on: date(2026, 10, 10),
+        minor_units: -1_250,
+        description: "Lunch".into(),
+        payee: None,
+        memo: None,
+        notes: None,
+    };
+    let entered = world
+        .server
+        .ledger
+        .create_manual_transaction(&world.alice, input, None);
+    let entered = entered.await.unwrap().id;
+    apply(&world, &feed, vec![record("posted-1", 11, false)]).await;
+    let listed = world
+        .api(
+            "/api/v1/transactions?flag=possible_duplicate",
+            StatusCode::OK,
+        )
+        .await;
+    let imported: TransactionId = serde_json::from_value(listed["items"][0]["id"].clone()).unwrap();
+    let noted = [("payee", ""), ("notes", "Mine too"), ("assignee", "")];
+    world
+        .post(&format!("{}/details", detail(imported)), &noted)
+        .await;
+
+    let theirs = entered.to_string();
+    let path = format!("{}/merge", detail(imported));
+    for form in [
+        vec![("duplicate", theirs.as_str())],
+        vec![("duplicate", theirs.as_str()), ("discard", "yes")],
+    ] {
+        let reply = world.post(&path, &form).await;
+        assert_refused(
+            &reply,
+            StatusCode::CONFLICT,
+            "keep the one entered by hand and tick the box",
+            "discard_duplicate_state",
+        );
+    }
+
+    let other = imported.to_string();
+    let form = [("duplicate", other.as_str()), ("discard", "yes")];
+    let reply = world
+        .post(&format!("{}/merge", detail(entered)), &form)
+        .await;
+    assert_redirect(&reply, &detail(entered));
 }
 
 #[tokio::test]

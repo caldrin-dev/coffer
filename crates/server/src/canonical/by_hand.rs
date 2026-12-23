@@ -52,7 +52,8 @@ async fn with_near(
 /// Asks about the transactions of `account` that a person entered by hand and that a bank may
 /// report too, where one of the two is among `changed`: the later one is flagged with the
 /// earlier. Neither is in another such question, nor in one that was answered about the two;
-/// the records `gone` count as deleted. Returns how many weren't flagged before.
+/// the records `gone` count as deleted. Those entered before coffer asked count as changed, the
+/// first time. Returns how many weren't flagged before.
 ///
 /// # Errors
 ///
@@ -65,10 +66,15 @@ pub(crate) async fn ask_about_entered(
     changed: &[TransactionId],
     gone: &[&HashSet<SourceRecordId>],
 ) -> Result<u32, StoreError> {
-    if changed.is_empty() || !tx.has_entered_by_hand(account).await? {
+    if !tx.has_entered_by_hand(account).await? {
         return Ok(0);
     }
-    let changed = tx.shown_now(account, changed).await?.into_iter();
+    let mut looked_at = tx.take_unasked(account).await?;
+    looked_at.extend(changed);
+    if looked_at.is_empty() {
+        return Ok(0);
+    }
+    let changed = tx.shown_now(account, &looked_at).await?.into_iter();
     let (entered, reported): (Vec<_>, Vec<_>) =
         changed.partition(|(origin, _)| *origin == TransactionOrigin::Manual);
     let entered: Vec<Shown> = entered.into_iter().map(|(_, shown)| shown).collect();
@@ -97,11 +103,11 @@ pub(crate) async fn ask_about_entered(
             flagged += 1;
         }
         tx.add_duplicate_candidates(later, &[earlier]).await?;
-        let changes = AuditChanges::new()
+        let asked_about = AuditChanges::new()
             .set("possible_duplicate", true)
             .set("duplicate_candidates", earlier);
         let action = "transaction.possible_duplicate";
-        record_audit(tx, now, actor, action, later, changes).await?;
+        record_audit(tx, now, actor, action, later, asked_about).await?;
     }
     Ok(flagged)
 }

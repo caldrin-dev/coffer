@@ -741,7 +741,9 @@ where one of the two is new or changed. As many pairs as there can be, then the 
 (description and payee) only choose between pairs as many days apart. The later of the two is flagged with
 the earlier. Each is in one such question at most: three coffees entered and three reported are three
 questions. Both count until someone answers, as with any possible duplicate, and a bind's answer counts
-what it flagged (`possible_duplicates`). A pair told apart isn't asked about again; either may be
+what it flagged (`possible_duplicates`). Those entered before coffer asked count as new at the first
+such look at their account after the upgrade, mostly its next sync, and never again
+(`entered_by_hand_unasked`, migration 0043). A pair told apart isn't asked about again; either may be
 asked about with another transaction that comes or changes later.
 - **Merging keeps the one entered by hand, whichever way it is asked,** with its category, splits, notes,
   review, assignee, goal, transfer link and payee. If the bank's side holds work of a person too, that is a 409
