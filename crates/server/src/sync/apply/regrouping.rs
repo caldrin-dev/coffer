@@ -130,12 +130,8 @@ impl<'a> Alternatives<'a> {
             }
             places.push(its);
         }
-        let connections = |id: &TransactionId| {
-            self.known
-                .get(id)
-                .map(Known::connections)
-                .unwrap_or_default()
-        };
+        let connections =
+            |id: &TransactionId| self.known.get(id).map_or_default(Known::connections);
         let here = one.connections();
         let reached = places.iter().flatten().copied();
         let whole: Vec<TransactionId> = reached
