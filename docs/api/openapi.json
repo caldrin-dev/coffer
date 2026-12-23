@@ -12819,6 +12819,8 @@
           "accrued",
           "set_aside",
           "spent",
+          "drawn",
+          "short",
           "remaining"
         ],
         "properties": {
@@ -12826,13 +12828,21 @@
             "$ref": "#/components/schemas/Money",
             "description": "The share of the target its schedule says should have been put aside by today, whatever\nwas spent."
           },
+          "drawn": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What covers took from it for overspent buckets, up to this month."
+          },
           "remaining": {
             "$ref": "#/components/schemas/Money",
-            "description": "The target less `spent`, never below 0."
+            "description": "The target less `spent`, never below 0. What was drawn bought nothing of it, so it is\nstill in here."
           },
           "set_aside": {
             "$ref": "#/components/schemas/Money",
-            "description": "What should be set aside today: `accrued` less `spent`, never below 0. 0 once the goal is\ncompleted."
+            "description": "What should be set aside today: `accrued` less `spent` and `short`, never below 0. 0 once\nthe goal is completed."
+          },
+          "short": {
+            "$ref": "#/components/schemas/Money",
+            "description": "How much less it has set aside than without those covers: 0 once it is completed."
           },
           "spent": {
             "$ref": "#/components/schemas/Money",
@@ -16405,7 +16415,7 @@
         "properties": {
           "amount": {
             "$ref": "#/components/schemas/Money",
-            "description": "What came off the budget's need: its `reduced_by`, a positive amount."
+            "description": "What spending took off the budget's need, covers counted: its `reduced_by` when no cover\nmoved it. A positive amount."
           },
           "category": {
             "oneOf": [
