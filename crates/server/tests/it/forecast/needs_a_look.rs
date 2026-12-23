@@ -140,6 +140,9 @@ async fn the_ledger_lists_one_of_everything() {
         "month": "2026-11",
         "as_of": "2026-11-15",
         "status": free["status"],
+        "blockers": free["blockers"],
+        "cautions": free["cautions"],
+        "cover_limit_reached": false,
         "entries": [
             {
                 "kind": "needs_a_source",
@@ -270,6 +273,9 @@ async fn without_a_number_nothing_is_said_to_be_covered() {
     assert_eq!(free["currencies"][0]["free_money"], Value::Null);
     assert_eq!(list["status"], free["status"]);
     assert_ne!(list["status"], "firm");
+    assert_ne!(free["blockers"], json!([]), "something is missing");
+    assert_eq!(list["blockers"], free["blockers"], "what is missing");
+    assert_eq!(list["cautions"], free["cautions"], "what is in doubt");
     assert_eq!(kinds(&list), ["needs_a_source", "transactions_to_check"]);
     let entry = &list["entries"][0];
     assert!(entry["item"] == over, "the one that is over");
@@ -348,6 +354,45 @@ async fn a_raised_threshold_asks_for_less() {
         let restaurants = Some(("needs_a_source", 64_000));
         assert_eq!(over_of(&list, &month.restaurants), restaurants, "{case}");
     }
+}
+
+/// 100.00 over since October, and 30.00 more in November: only those are this month's.
+#[tokio::test]
+async fn a_longer_budget_is_listed_for_what_this_month_added() {
+    let world = world().await;
+    let checking = world.funded("Checking", 1_000_000).await;
+    let house = world.expense("Upkeep").await;
+    let quarterly =
+        json!({"type": "recurring", "every": 3, "unit": "months", "anchor_on": "2026-10-01"});
+    let upkeep = outflow("Upkeep", 30_000, house, &quarterly);
+    let upkeep = world.item(&with(upkeep, "spending", json!("budget"))).await;
+    world.spend(checking, "2026-10-08", 40_000, house).await;
+    assert_eq!(over_of(&world.read(LIST).await, &upkeep), None);
+    world.spend(checking, "2026-11-06", 3_000, house).await;
+    let wanted = Some(("auto_covered", 3_000));
+    assert_eq!(over_of(&world.read(LIST).await, &upkeep), wanted);
+}
+
+/// A course paid at 108.00 of 100.00 had its 8.00 covered, and was then moved to December: this
+/// month has no bucket for it, and the list still answers.
+#[tokio::test]
+async fn a_covered_one_off_moved_to_next_month_fails_nothing() {
+    let world = world().await;
+    let checking = world.funded("Checking", 1_000_000).await;
+    let hobbies = world.spent_budget(checking, "Hobbies", 10_000, 0).await;
+    let home = world.expense("Course").await;
+    let on = |day: &str| json!({"type": "one_off", "on": day});
+    let course = outflow("Course", 10_000, home, &on("2026-11-05"));
+    let course = world.item(&with(course, "tier", json!("flexible"))).await;
+    world.spend(checking, "2026-11-05", 10_800, home).await;
+    world.cover(&cover(&from(&hobbies), &course, 800)).await;
+
+    let path = format!("{}/{}", super::ITEMS, course.as_str().unwrap());
+    let moved = json!({"schedule": on("2026-12-05")});
+    world.admin_send(Method::PATCH, &path, &moved).await;
+
+    let list = world.read(LIST).await;
+    assert_eq!(over_of(&list, &course), None, "it has no bucket this month");
 }
 
 /// The list sums every account, so a token that doesn't see them all gets one refusal, whatever

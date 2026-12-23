@@ -356,7 +356,10 @@ change something above, this section wins.
    absorbed is listed until the month ends or a cover takes it over; no acknowledgement table. One
    needing a source stays until it is covered, free money can absorb it again or the month ends
    (then its excess has simply come from free money). Free money goes to the smallest overspends
-   of each currency first. The list also holds covers no longer needed, budgets ahead of pace,
+   of each currency first, by their size before covers, and what the emergency fund covers is never
+   asked for again. A budget that repeats less often than monthly is listed only for the part of its
+   overspend that this month's spending caused: what it is over by now less what it was over by at the
+   end of last month, less this month's covers. The list also holds covers no longer needed, budgets ahead of pace,
    bills of this month paid at another amount and how many transactions wait for a review. "Not now" on the invest
    card is stored per household as the dismissed amount; the card returns when free money moves
    past it by more than the invest minimum.

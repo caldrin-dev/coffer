@@ -11960,7 +11960,7 @@
       },
       "CoverOption": {
         "type": "object",
-        "description": "Where the rest of an overspend could come from. A cover of `takes` from it is one\n[`Buckets::check_cover`] accepts, once confirmed if it must be.\n\nThree sources it accepts aren't offered, since their money isn't there to take:\n\n- a budget for which free money holds nothing this month, as for one that repeats less often than\n  monthly outside the month of its occurrence;\n- a bucket with a `cover_not_needed` entry, which would give that part first, and it is free\n  already: undo that cover and read the list again;\n- an emergency fund that paid for none of the overspends, or that nobody can say did.",
+        "description": "Where the rest of an overspend could come from. A cover of `takes` from it is one\n[`Buckets::check_cover`] accepts, once confirmed if it must be.\n\nFour sources it accepts aren't offered, since their money isn't there to take:\n\n- a budget for which free money holds nothing this month, as for one that repeats less often than\n  monthly outside the month of its occurrence;\n- a bucket with a `cover_not_needed` entry, which would give that part first, and it is free\n  already: undo that cover and read the list again;\n- a bill or a one-off that was covered this month, which would give that part first and be over\n  again;\n- an emergency fund that paid for none of the overspends, or that nobody can say did, or whose\n  part is covered from it already.",
         "required": [
           "from",
           "name",
@@ -14417,7 +14417,7 @@
             }
           }
         ],
-        "description": "One thing to look at.\n\nAn overspend is what its bucket is over by and no cover took, so each is in exactly one of\n`needs_a_source`, `covered_from_free_money` and `auto_covered`. A `name` is its planned item's,\nas its bucket gives it."
+        "description": "One thing to look at.\n\nAn overspend is what its bucket is over by and no cover took, so each is in exactly one of\n`needs_a_source`, `covered_from_free_money` and `auto_covered`. Of a budget that repeats less\noften than monthly it is only what this month added, not what it was already over by. A `name` is its planned item's,\nas its bucket gives it."
       },
       "LowPoint": {
         "type": "object",
@@ -14807,12 +14807,32 @@
           "month",
           "as_of",
           "status",
+          "blockers",
+          "cautions",
+          "cover_limit_reached",
           "entries"
         ],
         "properties": {
           "as_of": {
             "type": "string",
             "format": "date"
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Blocker"
+            },
+            "description": "Free money's, as the month's buckets give them."
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Caution"
+            }
+          },
+          "cover_limit_reached": {
+            "type": "boolean",
+            "description": "Whether the month already holds all the covers it may, so that a new one would be refused:\nno `sources` are offered until one is taken back."
           },
           "entries": {
             "type": "array",
@@ -14826,7 +14846,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/ForecastStatus",
-            "description": "How far to trust the amounts: free money's own status, whose blockers and cautions say why."
+            "description": "How far to trust the amounts: free money's own status. `blockers` and `cautions` say why."
           }
         }
       },

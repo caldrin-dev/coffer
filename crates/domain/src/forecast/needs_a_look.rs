@@ -15,6 +15,7 @@ use super::{
     Bucket, BucketKind, Buckets, Caution, ForecastError, ForecastInput, ForecastStatus, FreeMoney,
     FreeMoneyCurrency, LineSource, MonthsRecord, money, months_after,
 };
+use crate::forecast::Blocker;
 use crate::ids::{CoverId, PlannedItemId};
 use crate::money::{Currency, Money};
 use crate::plan::{
@@ -49,8 +50,14 @@ pub struct NeedsALookInput<'a> {
 pub struct NeedsALook {
     pub month: CalendarMonth,
     pub as_of: Date,
-    /// How far to trust the amounts: free money's own status, whose blockers and cautions say why.
+    /// How far to trust the amounts: free money's own status. `blockers` and `cautions` say why.
     pub status: ForecastStatus,
+    /// Free money's, as the month's buckets give them.
+    pub blockers: Vec<Blocker>,
+    pub cautions: Vec<Caution>,
+    /// Whether the month already holds all the covers it may, so that a new one would be refused:
+    /// no `sources` are offered until one is taken back.
+    pub cover_limit_reached: bool,
     /// By kind, in the order [`LookEntry`] lists them, then by tier, name and item.
     pub entries: Vec<LookEntry>,
 }
@@ -202,8 +209,17 @@ pub fn needs_a_look(input: &NeedsALookInput<'_>) -> Result<NeedsALook, ForecastE
         month: buckets.month,
         as_of: buckets.as_of,
         status: free_money.status,
+        blockers: free_money.blockers.clone(),
+        cautions: free_money.cautions.clone(),
+        cover_limit_reached: cover_limit_reached(input),
         entries,
     })
+}
+
+fn cover_limit_reached(input: &NeedsALookInput<'_>) -> bool {
+    let covers = input.forecast.covers.iter();
+    let of_month = covers.filter(|cover| cover.month == input.buckets.month);
+    of_month.count() >= CoverRequest::MAX_A_MONTH
 }
 
 /// The month's overspends by what is asked of them.
@@ -294,7 +310,14 @@ fn overspends(
                 over,
                 free_money_covers: share.map(|share| money(share, currency)).transpose()?,
                 rest,
-                sources: sources(input.buckets, held, item, rest, money(from_fund, currency)?),
+                sources: sources(
+                    cover_limit_reached(input),
+                    input.buckets,
+                    held,
+                    item,
+                    rest,
+                    money(from_fund, currency)?,
+                ),
             });
         } else {
             let set = input.thresholds.get(&currency).copied().unwrap_or_default();
@@ -313,14 +336,19 @@ fn overspends(
 }
 
 /// Who may cover `rest` of what `to` is over by, as [`Buckets::check_cover`] decides: buckets, then
-/// goals, then the emergency fund, which already paid `from_fund`.
+/// goals, then the emergency fund, which already paid `from_fund`. Nobody when the month `is_full`
+/// of covers.
 fn sources(
+    is_full: bool,
     buckets: &Buckets,
     held: &Held,
     to: PlannedItemId,
     rest: Money,
     from_fund: Money,
 ) -> Vec<CoverOption> {
+    if is_full {
+        return Vec::new();
+    }
     // Such a bucket gives first what it was given and doesn't need, which is free already.
     let has_unneeded_cover = |bucket: &&Bucket| {
         buckets.cautions.iter().any(

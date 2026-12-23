@@ -10,6 +10,7 @@ use proptest::{collection, proptest};
 
 use super::super::super::{every, fixed_fund, monthly, paid_on, with_cover_months};
 use super::super::month;
+use super::from_item;
 use super::properties::{Overspend, months, overspends, with_a_goal};
 use super::{Evening, TODAY, at, d, flexible, id, look, spend, usd};
 use crate::forecast::{CoverInput, ForecastInput, ItemInput, LookEntry};
@@ -144,6 +145,28 @@ fn a_bill_that_was_covered_is_no_source() {
     let from_hobbies = CoverSource::Bucket(id(&hobbies));
     let input = covered(&input, from_hobbies, id(&lessons), d(8));
     assert!(!lends(&input), "it would be asked about again");
+}
+
+/// A month holds 200 covers: past them every source would be refused, so none is offered.
+#[test]
+fn a_month_full_of_covers_offers_no_source() {
+    let evening = Evening::new();
+    for (made, is_full) in [(199, false), (200, true)] {
+        let one = from_item(&evening.hobbies, &evening.restaurants, 1);
+        let covers = (0..made).map(|_| CoverInput {
+            id: CoverId::new(),
+            ..one
+        });
+        let input = ForecastInput {
+            covers: covers.collect(),
+            ..evening.input.clone()
+        };
+        let answer = super::look_with(&input, &crate::plan::Thresholds::new(), 0);
+        assert_eq!(answer.cover_limit_reached, is_full, "after {made}");
+        let found = overspends(answer.entries);
+        assert_eq!(found.len(), 1, "it is still listed after {made}");
+        assert_eq!(found[0].sources.is_empty(), is_full, "after {made}");
+    }
 }
 
 /// What each overspend that needs a source asks for.
