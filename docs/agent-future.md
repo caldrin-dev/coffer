@@ -120,11 +120,14 @@ These can make the saving read too high:
 - **Interest on savings filed as income** counts as saved, and the growth assumes it again.
 - **A year that was unusual**, with a bonus or without the usual large bills, isn't what every year
   will be.
-- **An account with a balance and no transactions at all**: what it paid isn't known.
+- **An account with a balance and no transactions at all**, or none for some of the months: what
+  it paid then isn't known. `months_without_transactions` only counts the months when every cash
+  and card account was silent.
 - **An unlinked transfer in** hides one out of the same amount in the same month.
-- **A transfer between two currencies whose two sides are both still pending** gets no rate
-  caution. Nobody has checked that they agree, and what they differ by, which may be spending,
-  isn't counted.
+- **Money that leaves an investment account filed nowhere** is taken as a trade, so a bill it paid
+  isn't spending. File it as spending or link it.
+- **A transfer between two currencies whose two sides differ by up to 5%** at the day's rate counts
+  as moved whole. A fee that small isn't said.
 
 These make it read too low:
 
@@ -155,14 +158,15 @@ the data has.
 |---|---|
 | `net_worth_provisional` | Net worth isn't firm, so neither is the start: an old balance, an old or missing rate, or another caution of `get_net_worth` over the whole history. An account that never had a balance raises it too; there, its `first_on` is `null`. |
 | `house_owes_more_than_its_worth` (`owed`) | The house is left out, and more is owed on it than it is worth, or its value isn't recorded. The household owes this much beyond what the lines show. |
-| `loan_payments_counted_as_saved` (`monthly`) | Paid into loans the lines count, and taken as saved, less the interest and fees each loan's own account records. The part that repaid the loan is saved; interest that isn't recorded isn't, and coffer can't tell them apart. |
+| `loan_payments_counted_as_saved` (`monthly`) | Paid into loans the lines count, and taken as saved: the whole payments. The part that repaid the loan is saved; the interest isn't, and coffer can't tell them apart. What the loan's own account records as an expense, interest or a purchase, is spending already and isn't taken off this. |
+| `moved_to_closed_accounts` (`monthly`) | Went into accounts closed since and never left them, as far as the transactions say. Net worth stops counting a closed account, so this isn't in the lines, while the saving takes it as still there. Link the transfer that emptied the account, or file it as spending if it was. |
 | `unlinked_transfers` (`monthly`) | Left the accounts the lines start from filed as a transfer that no link says arrived, less what came in the same way in the same month. What a loan grew by, filed nowhere, is in it, and so are an investment account's trades when they are filed as transfers. Link the two sides, or file it as spending if it was. |
 | `linked_transfers_differ` (`monthly`) | The two sides of linked transfers in one currency aren't equal, by this much. Both count as moved, so a fee or a slip may be missing. |
 | `spending_left_out` (`monthly`) | Charges their provider removed, or revised away from their splits, so not in the spending. A revised one is at its new amount, which `get_spending`'s `left_out` isn't. |
 | `possible_duplicate_inflows` (`monthly`) | Income and refunds that may be counted twice. |
 | `account_started_late` (`account`, `months`) | This cash or card account's own transactions cover only the last `months` of the months averaged. What it took in and paid before isn't known, and the average is spread over all of them. |
 | `months_without_transactions` (`months`) | This many of the months averaged have nothing on any cash or card account, and count as zero. |
-| `transfer_link_rate_mismatch` | A transfer across currencies whose two sides disagree at the rate for its day, as `get_spending` says it, and here also for a brokerage or a loan. |
+| `transfer_link_rate_mismatch` | A transfer across currencies whose two sides disagree by more than 5% at the rate for its day, as `get_spending` says it, and here also for a brokerage or a loan. |
 | `transfer_link_rate_unchecked` (`link`, `outflow`, `inflow`) | A transfer across currencies with no usable rate for its day, so nobody checked that its sides agree. |
 | `saving_rate_stale` (`currency`, `rate_on`) | The latest rate for it, or for the display currency, is more than 7 days old. |
 | `saving_from_fewer_months` (`months`) | The average is over fewer than 12 months. |

@@ -48,8 +48,9 @@ use crate::ledger::future::FutureSettingsPatch;
                    lowering it, less outflows filed nowhere. Goals' spending and charges still \
                    pending count. Interest filed as an expense on a loan, and expenses paid from \
                    an investment account, are spending too, but nothing an investment or a loan \
-                   takes in is income: growth covers what investments earn. Deposits filed nowhere \
-                   aren't income. Only months wholly after the first transaction count \
+                   takes in is income: growth covers what investments earn. Money that leaves an \
+                   investment account filed nowhere is taken as a trade, with no caution. \
+                   Deposits filed nowhere aren't income. Only months wholly after the first transaction count \
                    (`inputs.saving_months`). A saving the household set replaces the average, and \
                    `inputs.saving_source` says which was used.\n\n\
                    `status` is `unavailable` with a blocker, and then there are no lines; \
@@ -60,14 +61,18 @@ use crate::ledger::future::FutureSettingsPatch;
                    that never had a balance, whose `first_on` is `null` there); \
                    `house_owes_more_than_its_worth`, a debt the lines don't show; and, only \
                    when the saving comes from the data, what may make it too high, with a \
-                   `monthly` amount: `loan_payments_counted_as_saved`, interest the loan doesn't \
-                   record included; `unlinked_transfers`, gone to nobody knows where; \
+                   `monthly` amount: `loan_payments_counted_as_saved`, whole payments, whose \
+                   interest wasn't saved; `moved_to_closed_accounts`, what went into accounts \
+                   closed since and never left them, which net worth no longer counts; \
+                   `unlinked_transfers`, gone to nobody knows where; \
                    `linked_transfers_differ`, legs of one currency that aren't equal; \
                    `spending_left_out`, charges their provider removed or revised; and \
                    `possible_duplicate_inflows`, income and refunds. Also then \
                    `account_started_late`, a cash or card account whose transactions cover only \
-                   some of the months; `months_without_transactions`; \
-                   `transfer_link_rate_mismatch`, a link across currencies whose legs disagree, \
+                   some of the months; `months_without_transactions`, those with nothing on any \
+                   cash or card account, so one account's silent months aren't said; \
+                   `transfer_link_rate_mismatch`, a link across currencies whose legs disagree \
+                   by more than 5%, and no caution says it below that; \
                    and `transfer_link_rate_unchecked`, one no rate can check; \
                    `saving_rate_stale`; `saving_from_fewer_months`; and `no_saving_history`, \
                    which takes the saving as zero. Whatever the saving, \
