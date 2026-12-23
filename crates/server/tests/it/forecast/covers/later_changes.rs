@@ -15,9 +15,9 @@ const NOVEMBER: &str = "/api/v1/buckets?month=2026-11";
 const UNUSED: &str = "cover_not_needed";
 
 impl World {
-    async fn change(&self, item: &Value, patch: &Value) -> Value {
+    async fn change(&self, item: &Value, fields: &Value) -> Value {
         let path = format!("{ITEMS}/{}", item.as_str().unwrap());
-        self.admin_send(Method::PATCH, &path, patch).await
+        self.admin_send(Method::PATCH, &path, fields).await
     }
 
     async fn settle_november(&self, item: &Value, kind: &str) {
