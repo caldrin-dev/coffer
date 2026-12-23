@@ -292,6 +292,22 @@ async fn a_repeated_answer_is_never_the_bank_speaking() {
     }
 }
 
+/// A hold listed for days after anything its bank dated: what the bridge then adds from before
+/// the hold was last listed is new to coffer, and still says nothing of the hold.
+#[tokio::test]
+async fn an_older_record_first_got_after_a_hold_was_last_listed_keeps_it() {
+    let (home, card, _) = Household::two_banks().await;
+    home.learns(CARD, vec![home.hold("HOTEL")]);
+    home.sync().await;
+    home.live_with(CHECKING, 3).await;
+    home.day_passes();
+    let late = home.purchase(2, "LATE", "-20.00");
+    home.change(CARD, |account| account.purchases = vec![late]);
+    home.sync().await;
+
+    assert_eq!(home.shops(card).await, ["HOTEL (hold)", "LATE"]);
+}
+
 /// The newest transaction coffer did not know says since when the bank spoke, whatever older
 /// one an answer lists after it.
 #[tokio::test]
