@@ -64,7 +64,7 @@ impl Sessions {
     ///
     /// # Errors
     ///
-    /// As [`start`].
+    /// A session lifetime out of range; storage failures.
     #[cfg(feature = "testkit")]
     pub async fn create(&self, member: MemberId) -> Result<SecretToken, AuthError> {
         let mut tx = self.store.begin().await?;
