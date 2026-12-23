@@ -751,6 +751,12 @@ the question or by un-merging them, is an answer about the provider records each
   again. What this fetch lost may come back in other words; one gone since an earlier fetch takes only
   a record in its words. Any other record is placed as if nothing had been answered. A record in the
   words of a withdrawn transaction someone wrote on joins that one, and is then asked about.
+- **Binding a provider account never undoes an answer.** Its held records are placed again, so one could
+  join another alike purchase and vanish into it. While it is bound, a record that left a transaction told
+  apart from any other joins nothing under M3 to M5, and no held record joins such a transaction that way,
+  whichever account the other one is in and whether or not the answer stands now. The two that would have
+  joined are flagged together instead, and nothing else takes that transaction, so a person is asked. A pair
+  already answered isn't. A record going back to the very transaction it left is not a guess and is unchanged.
 - A dismissed pair can still be merged by hand. While a transaction has an open question about another,
   no answer about the two stands: one a merge brought waits until the question is gone.
 
