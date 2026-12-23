@@ -22,27 +22,31 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId, SourceRecordId, TransactionId};
+use coffer_domain::money::Currency;
 use coffer_domain::rules::Rule;
-use coffer_domain::time::IanaZone;
-use coffer_domain::transactions::{Description, Memo, Payee, TransactionFlag};
+use coffer_domain::transactions::TransactionFlag;
 use coffer_store::{
     AccountRecord, Attribution, ConnectionStatus, ImportedFields, KeptApart, NewSource,
-    ProviderAccountRecord, SourceRecord, SourceUpdate, StoreTx, TransactionRecord,
+    ProviderAccountRecord, SourceRecord, StoreTx, TransactionRecord,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
 
 pub(crate) use self::kept_apart::look_again;
-pub(super) use self::kept_apart::stop_waiting_for;
-use self::matching::Unplaced;
+pub(super) use self::kept_apart::{look_again_without, stop_waiting_for};
+use self::record::{Record, last_reported};
 use self::regrouping::Changed;
+pub use self::rejoining::apply_held;
 use super::SyncError;
 use super::dating::{RecordDating, may_precede_window};
 use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
 
+mod holding;
 mod kept_apart;
 mod matching;
+mod record;
 mod regrouping;
+mod rejoining;
 
 /// The reason every sync change is attributed to.
 pub const SYNC_REASON: &str = "system:sync";
@@ -157,6 +161,12 @@ pub struct ApplyReport {
     /// provider id, an amount that is not a decimal text, or a record the
     /// caller could not use).
     pub skipped: u32,
+    /// Transactions that got back the records that had left them.
+    pub rejoined: u32,
+    /// Transactions that came from another account, with the records that had left them.
+    pub moved: u32,
+    /// Held records left held by a binding: they are in another currency than the account.
+    pub other_currency: u32,
 }
 
 impl ApplyReport {
@@ -170,113 +180,10 @@ impl ApplyReport {
         self.source_removed += other.source_removed;
         self.held += other.held;
         self.skipped += other.skipped;
+        self.rejoined += other.rejoined;
+        self.moved += other.moved;
+        self.other_currency += other.other_currency;
     }
-}
-
-/// An incoming record with its texts sanitized.
-struct Record {
-    provider_id: String,
-    fields: ImportedFields,
-    /// See [`NormalizedTransaction::date_reported`].
-    date_reported: bool,
-    amount_raw: String,
-    replaces: Option<String>,
-    dating: Option<RecordDating>,
-    /// See [`SourceRecord::dated_in`].
-    dated_in: Option<IanaZone>,
-    /// See [`SourceRecord::transacted_in`].
-    transacted_in: Option<IanaZone>,
-}
-
-impl Record {
-    /// The record, its texts sanitized; `None` when its provider id or raw
-    /// amount is malformed.
-    fn new(normalized: NormalizedTransaction) -> Option<Self> {
-        if !valid_provider_id(&normalized.provider_id) || !valid_amount_raw(&normalized.amount_raw)
-        {
-            return None;
-        }
-        Some(Self {
-            fields: ImportedFields {
-                posted_on: normalized.posted_on,
-                transacted_on: normalized.transacted_on,
-                pending: normalized.pending,
-                amount_minor: normalized.amount_minor,
-                description: Description::from_provider(&normalized.description),
-                payee: normalized.payee.as_deref().and_then(Payee::from_provider),
-                memo: normalized.memo.as_deref().and_then(Memo::from_provider),
-            },
-            provider_id: normalized.provider_id,
-            dated_in: normalized
-                .dating
-                .as_ref()
-                .and_then(|dating| dating.chosen.clone()),
-            transacted_in: normalized
-                .dating
-                .as_ref()
-                .and_then(|dating| dating.chosen.clone()),
-            dating: normalized.dating,
-            date_reported: normalized.date_reported,
-            amount_raw: normalized.amount_raw,
-            replaces: normalized.replaces_provider_id,
-        })
-    }
-
-    fn from_held(source: SourceRecord) -> Self {
-        Self {
-            provider_id: source.provider_txn_id,
-            fields: source.fields,
-            date_reported: true,
-            amount_raw: source.amount_raw,
-            replaces: None,
-            dating: None,
-            dated_in: source.dated_in,
-            transacted_in: source.transacted_in,
-        }
-    }
-
-    /// A pending record re-reported without a date keeps the day its known
-    /// pending form was stored with, so it does not move every sync. Each day
-    /// whose instant still falls on it keeps it, so a change of the household's
-    /// zone doesn't move it.
-    fn keep_known_date(&mut self, known: &SourceRecord) {
-        if !self.date_reported && self.fields.pending && known.fields.pending {
-            self.fields.posted_on = known.fields.posted_on;
-        }
-        let Some(dating) = &self.dating else {
-            return;
-        };
-        if dating.keeps_dated_day(known) {
-            self.fields.posted_on = known.fields.posted_on;
-            self.dated_in.clone_from(&known.dated_in);
-        }
-        if dating.keeps_transacted_day(known) {
-            self.fields.transacted_on = known.fields.transacted_on;
-            self.transacted_in.clone_from(&known.transacted_in);
-        }
-    }
-
-    fn update(&self, now: Timestamp) -> SourceUpdate {
-        SourceUpdate {
-            fields: self.fields.clone(),
-            amount_raw: self.amount_raw.clone(),
-            seen_at: now,
-            dated_in: self.dated_in.clone(),
-            transacted_in: self.transacted_in.clone(),
-        }
-    }
-}
-
-/// `records` with each provider id once, as it was last reported, in an order
-/// of their own: by day, then by id.
-fn last_reported(records: Vec<Record>) -> Vec<Record> {
-    let by_id: BTreeMap<String, Record> = records
-        .into_iter()
-        .map(|record| (record.provider_id.clone(), record))
-        .collect();
-    let mut records: Vec<Record> = by_id.into_values().collect();
-    records.sort_by_key(|record| record.fields.posted_on);
-    records
 }
 
 /// The state of one apply.
@@ -302,6 +209,9 @@ struct Apply<'a> {
     latest_before: Option<Date>,
     /// The answers about the account before this apply, those that no longer stood too.
     told: Vec<KeptApart>,
+    /// The transactions told apart from any other, while a provider account is being bound:
+    /// what looks like one of them is asked about, never joined. A sync has none.
+    ask_about: HashSet<TransactionId>,
 }
 
 impl<'a> Apply<'a> {
@@ -324,6 +234,7 @@ impl<'a> Apply<'a> {
             touched: BTreeSet::new(),
             latest_before: None,
             told: Vec::new(),
+            ask_about: HashSet::new(),
         }
     }
 }
@@ -375,10 +286,14 @@ pub(super) async fn apply_account_batch_beside(
         .cloned()
         .collect();
     let total = batch.transactions.len() + batch.unusable.len();
-    let records: Vec<Record> = batch
-        .transactions
-        .into_iter()
-        .filter_map(Record::new)
+    // Its account's, which the caller checked is what the provider gives now.
+    let currency = match &batch.account {
+        Some(account) => Some(account.currency),
+        None => Currency::parse(&provider_account.currency_raw).ok(),
+    };
+    let records = batch.transactions.into_iter();
+    let records: Vec<Record> = records
+        .filter_map(|one| Record::new(one, currency))
         .collect();
     let skipped = u32::try_from(total - records.len()).unwrap_or(u32::MAX);
     if skipped > 0 {
@@ -424,9 +339,7 @@ pub(super) async fn apply_account_batch_beside(
     if let Some(account) = &batch.account {
         apply.match_records(account, records).await?;
     } else {
-        for record in records {
-            apply.hold(record).await?;
-        }
+        apply.hold_all(records, &vanished).await?;
     }
 
     // 3. Remove the leftovers.
@@ -441,37 +354,6 @@ pub(super) async fn apply_account_batch_beside(
     Ok(apply.report)
 }
 
-/// Runs the held records of a provider account just bound to `account`
-/// through matching.
-///
-/// # Errors
-///
-/// [`SyncError::Invalid`] when `account` is not the provider account's
-/// binding or a posting date is out of range; storage failures.
-pub async fn apply_held(
-    tx: &mut StoreTx,
-    now: Timestamp,
-    provider_account: ProviderAccountRecord,
-    account: AccountRecord,
-) -> Result<ApplyReport, SyncError> {
-    if provider_account.account != Some(account.id) {
-        return Err(SyncError::Invalid(BINDING_MISMATCH));
-    }
-    let held = tx.held_sources(provider_account.id).await?;
-    let vanishing = HashSet::new();
-    let mut apply = Apply::new(tx, now, &provider_account, &vanishing);
-    apply.told = apply.tx.kept_apart(account.id, &[]).await?;
-    let held = held.into_iter().map(|source| Unplaced {
-        held: Some(source.id),
-        record: Record::from_held(source),
-    });
-    apply
-        .place_new(&account, held.collect(), Vec::new())
-        .await?;
-    apply.flag_regroupable(&account).await?;
-    Ok(apply.report)
-}
-
 /// The connection owning the imported fields of a transaction with these
 /// live sources (spec §8.4): that of the earliest posted record, or without
 /// one, of the earliest record. Earliest is by first sighting, the record id
@@ -480,6 +362,36 @@ fn owner_of(live: &[&SourceRecord]) -> Option<ConnectionId> {
     live.iter()
         .min_by_key(|source| (source.fields.pending, source.first_seen_at, source.id))
         .map(|source| source.connection)
+}
+
+/// The record whose fields a transaction shows from now on, if losing `gone` changed who
+/// owns them: of its `live` sources, the next owner's latest, a posted one first, which is
+/// what it would have applied.
+pub(super) fn handed_over<'s>(
+    live: &[&'s SourceRecord],
+    gone: &[&SourceRecord],
+) -> Option<&'s SourceRecord> {
+    let owner = owner_of(live)?;
+    let before: Vec<&SourceRecord> = live.iter().chain(gone).copied().collect();
+    if owner_of(&before) == Some(owner) {
+        return None;
+    }
+    latest_of_owner(live)
+}
+
+/// Of these `live` sources, the latest of the connection that owns the imported fields, a
+/// posted one first.
+fn latest_of_owner<'s>(live: &[&'s SourceRecord]) -> Option<&'s SourceRecord> {
+    let owner = owner_of(live)?;
+    let its = live.iter().filter(|source| source.connection == owner);
+    its.min_by_key(|source| {
+        (
+            source.fields.pending,
+            Reverse(source.first_seen_at),
+            Reverse(source.id),
+        )
+    })
+    .copied()
 }
 
 /// Who the sync's audit entries are attributed to.
@@ -573,28 +485,6 @@ impl Apply<'_> {
         Ok(())
     }
 
-    /// Keeps a record of an unbound provider account, without a
-    /// transaction.
-    async fn hold(&mut self, mut record: Record) -> Result<(), SyncError> {
-        let existing = self
-            .tx
-            .find_source(self.connection, &record.provider_id)
-            .await?;
-        if let Some(existing) = existing {
-            if existing.provider_account != self.provider_account {
-                return Err(SyncError::Invalid(RECORD_MOVED));
-            }
-            record.keep_known_date(&existing);
-            self.tx
-                .update_source(existing.id, record.update(self.now))
-                .await?;
-        } else {
-            self.insert_source(&record, None).await?;
-            self.report.held += 1;
-        }
-        Ok(())
-    }
-
     async fn insert_source(
         &mut self,
         record: &Record,
@@ -612,6 +502,7 @@ impl Apply<'_> {
                 seen_at: self.now,
                 dated_in: record.dated_in.clone(),
                 transacted_in: record.transacted_in.clone(),
+                currency: record.currency,
             })
             .await?;
         // What was said of the record it names is said of it: that is the same purchase.
@@ -691,26 +582,7 @@ impl Apply<'_> {
         remaining: &[SourceRecord],
     ) -> Result<(), SyncError> {
         let live = self.live_sources(remaining).await?;
-        let Some(owner) = owner_of(&live) else {
-            return Ok(());
-        };
-        let mut before = live.clone();
-        before.push(gone);
-        if owner_of(&before) == Some(owner) {
-            return Ok(());
-        }
-        // Its latest record, a posted one first: what it would have applied.
-        let latest = live
-            .iter()
-            .filter(|source| source.connection == owner)
-            .min_by_key(|source| {
-                (
-                    source.fields.pending,
-                    Reverse(source.first_seen_at),
-                    Reverse(source.id),
-                )
-            });
-        if let Some(latest) = latest {
+        if let Some(latest) = handed_over(&live, &[gone]) {
             let current = self.tx.get_transaction(transaction).await?;
             self.update_imported_fields(&current, &latest.fields)
                 .await?;
@@ -744,11 +616,18 @@ impl Apply<'_> {
     /// without records is deleted when it holds no user state, otherwise
     /// kept and flagged `SourceRemoved`.
     async fn remove(&mut self, source: SourceRecord) -> Result<(), SyncError> {
-        self.tx.delete_source(source.id).await?;
         let Some(transaction) = source.transaction else {
-            return Ok(());
+            return Ok(self.tx.delete_source(source.id).await?);
         };
-        let remaining = self.tx.sources_of(transaction).await?;
+        let mut remaining = self.tx.sources_of(transaction).await?;
+        remaining.retain(|one| one.id != source.id);
+        // What took its place is the same purchase, whether or not it names it.
+        for one in &remaining {
+            if one.provider_account == source.provider_account {
+                self.tx.parted_like(source.id, one.id).await?;
+            }
+        }
+        self.tx.delete_source(source.id).await?;
         if !remaining.is_empty() {
             self.touched.insert(transaction);
             let changes = AuditChanges::new().unset("source", source.id);

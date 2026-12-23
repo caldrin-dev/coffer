@@ -87,6 +87,9 @@ impl StoreTx {
             return Err(StoreError::Invalid("a transaction is one purchase"));
         }
         self.refuse_across_accounts(transaction, others).await?;
+        for other in others {
+            self.stay_parted(transaction, *other).await?;
+        }
         let known = self.kept_apart_from(transaction).await?;
         for other in others.iter().filter(|other| !known.contains(other)) {
             let answer = AnswerId::new();

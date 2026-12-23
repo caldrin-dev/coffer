@@ -26,7 +26,7 @@ async fn spent(world: &World, query: &str) -> Value {
     line["spent"].clone()
 }
 
-async fn record_balance(world: &World, account: AccountId, on: &str) {
+pub(super) async fn record_balance(world: &World, account: AccountId, on: &str) {
     world
         .admin_send(
             Method::PUT,

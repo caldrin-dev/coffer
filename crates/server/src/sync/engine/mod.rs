@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use coffer_domain::accounts::BalanceSource;
 use coffer_domain::audit::{AuditChanges, AuditEntry};
-use coffer_domain::ids::{AccountId, ConnectionId, SyncRunId};
+use coffer_domain::ids::{AccountId, ConnectionId, ProviderAccountId, SyncRunId};
 use coffer_domain::sync::{SyncRunStatus, SyncTrigger};
 use coffer_domain::time::Clock;
 use coffer_store::{
@@ -327,23 +327,25 @@ pub(super) async fn ensure_not_removed(
 /// Writes the day's `sync` snapshot of `account`, audited when it changes
 /// the day's value or source. The provider dated it `reported_on`, which the
 /// audit entry also gives when that isn't the day written, so the trail says what
-/// was reported.
+/// was reported. The snapshot remembers that `provider_account` wrote it, so that
+/// unbinding it can take the day back.
 pub(super) async fn write_balance(
     tx: &mut StoreTx,
     now: Timestamp,
-    account: AccountId,
+    (provider_account, account): (ProviderAccountId, AccountId),
     on: Date,
     reported_on: Date,
     balance_minor: i64,
 ) -> Result<(), SyncError> {
+    let snapshot = BalanceSnapshot {
+        account,
+        on,
+        balance_minor,
+        source: BalanceSource::Sync,
+        recorded_at: now,
+    };
     let previous = tx
-        .upsert_balance(BalanceSnapshot {
-            account,
-            on,
-            balance_minor,
-            source: BalanceSource::Sync,
-            recorded_at: now,
-        })
+        .upsert_reported_balance(snapshot, provider_account)
         .await?;
     let unchanged = previous.as_ref().is_some_and(|previous| {
         previous.balance_minor == balance_minor && previous.source == BalanceSource::Sync

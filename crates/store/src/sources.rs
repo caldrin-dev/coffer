@@ -9,6 +9,7 @@ use coffer_domain::ids::{
     AccountId, ConnectionId, ProviderAccountId, SourceRecordId, TransactionId,
 };
 use coffer_domain::matching::{FINGERPRINT_VERSION, fingerprint};
+use coffer_domain::money::Currency;
 use coffer_domain::time::IanaZone;
 use coffer_domain::transactions::{Description, Memo, Payee, TransactionFlag};
 use jiff::Timestamp;
@@ -25,7 +26,8 @@ macro_rules! columns {
     () => {
         "id, connection_id, provider_account_ref, provider_txn_id, transaction_id, posted_on, \
          transacted_on, amount_raw, amount_minor, description, payee, memo, pending, \
-         fingerprint, fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in"
+         fingerprint, fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in, \
+         currency, took_hold"
     };
 }
 
@@ -64,6 +66,10 @@ pub struct SourceRecord {
     pub dated_in: Option<IanaZone>,
     /// The same for `transacted_on`, which can be older than `posted_on`.
     pub transacted_in: Option<IanaZone>,
+    /// What `amount_minor` was converted in; `None` for one coffer doesn't know.
+    pub currency: Option<Currency>,
+    /// It posted a hold of its provider account, in a transaction an unbind took it out of.
+    pub took_hold: bool,
     pub fingerprint_version: u8,
     pub first_seen_at: Timestamp,
     pub last_seen_at: Timestamp,
@@ -84,6 +90,8 @@ pub struct NewSource {
     pub dated_in: Option<IanaZone>,
     /// See [`SourceRecord::transacted_in`].
     pub transacted_in: Option<IanaZone>,
+    /// See [`SourceRecord::currency`].
+    pub currency: Option<Currency>,
 }
 
 /// A source record's fields as the latest fetch reports them.
@@ -96,6 +104,8 @@ pub struct SourceUpdate {
     pub dated_in: Option<IanaZone>,
     /// See [`SourceRecord::transacted_in`].
     pub transacted_in: Option<IanaZone>,
+    /// See [`SourceRecord::currency`].
+    pub currency: Option<Currency>,
 }
 
 /// How many transactions' sources one query reads: a fetch may span years of
@@ -172,6 +182,8 @@ fn source_from_row(row: &SqliteRow) -> Result<SourceRecord, StoreError> {
         fingerprint: text(row, "fingerprint")?,
         dated_in: zone_of(row, "dated_in")?,
         transacted_in: zone_of(row, "transacted_in")?,
+        currency: text_opt(row, "currency")?.and_then(|code| Currency::parse(&code).ok()),
+        took_hold: row.try_get("took_hold").map_err(StoreError::from_sqlx)?,
         fingerprint_version: u8::try_from(version)
             .map_err(|_| corrupt("fingerprint version out of range"))?,
         first_seen_at: time(row, "first_seen_at")?,
@@ -305,8 +317,8 @@ impl StoreTx {
             "INSERT INTO transaction_sources (id, connection_id, provider_account_ref, \
              provider_txn_id, transaction_id, posted_on, transacted_on, amount_raw, \
              amount_minor, description, payee, memo, pending, fingerprint, \
-             fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in, currency) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.to_string())
         .bind(new.connection.to_string())
@@ -330,6 +342,7 @@ impl StoreTx {
         .bind(seen)
         .bind(new.dated_in.as_ref().map(IanaZone::name))
         .bind(new.transacted_in.as_ref().map(IanaZone::name))
+        .bind(new.currency.as_ref().map(Currency::as_str))
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
@@ -370,7 +383,7 @@ impl StoreTx {
             "UPDATE transaction_sources SET posted_on = ?, transacted_on = ?, amount_raw = ?, \
              amount_minor = ?, description = ?, payee = ?, memo = ?, pending = ?, \
              fingerprint = ?, fingerprint_version = ?, last_seen_at = ?, dated_in = ?, \
-             transacted_in = ? WHERE id = ?",
+             transacted_in = ?, currency = ? WHERE id = ?",
         )
         .bind(fields.posted_on.to_string())
         .bind(fields.transacted_on.map(|day| day.to_string()))
@@ -388,6 +401,7 @@ impl StoreTx {
         .bind(update.seen_at.as_millisecond())
         .bind(update.dated_in.as_ref().map(IanaZone::name))
         .bind(update.transacted_in.as_ref().map(IanaZone::name))
+        .bind(update.currency.as_ref().map(Currency::as_str))
         .bind(id.to_string())
         .execute(&mut *self.tx)
         .await
@@ -395,7 +409,8 @@ impl StoreTx {
         expect_one(result.rows_affected())
     }
 
-    /// Link a source record to `transaction`.
+    /// Link a source record to `transaction`. One that was held forgets the transaction it
+    /// left when its provider account was unbound.
     ///
     /// # Errors
     ///
@@ -406,21 +421,26 @@ impl StoreTx {
         id: SourceRecordId,
         transaction: TransactionId,
     ) -> Result<(), StoreError> {
-        let result = sqlx::query("UPDATE transaction_sources SET transaction_id = ? WHERE id = ?")
-            .bind(transaction.to_string())
-            .bind(id.to_string())
-            .execute(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
+        let result = sqlx::query(
+            "UPDATE transaction_sources SET transaction_id = ?, left_transaction_id = NULL, \
+             left_shown = 0 WHERE id = ?",
+        )
+        .bind(transaction.to_string())
+        .bind(id.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         expect_one(result.rows_affected())
     }
 
-    /// Delete a source record, detaching it from its transaction.
+    /// Delete a source record, detaching it from its transaction. One that was held leaves
+    /// the transaction it was in behind (see [`StoreTx::left_behind`]).
     ///
     /// # Errors
     ///
     /// `NotFound` if the record does not exist.
     pub async fn delete_source(&mut self, id: SourceRecordId) -> Result<(), StoreError> {
+        self.leave_behind(id).await?;
         let result = sqlx::query("DELETE FROM transaction_sources WHERE id = ?")
             .bind(id.to_string())
             .execute(&mut *self.tx)

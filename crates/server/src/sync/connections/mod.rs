@@ -42,6 +42,9 @@ mod reconnect;
 mod remove;
 mod requests;
 mod setup;
+mod unbinding;
+
+pub use self::unbinding::UnbindView;
 
 const SERIALIZATION_FAILED: &str = "response serialization failed";
 const OLD_BALANCE_NOTE: &str = "The bank sent an old balance that doesn't match what coffer \
@@ -216,7 +219,26 @@ assert_no_debug!(NewLinkedAccountInput);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LinkedAccountView {
     pub account: AccountView,
+    pub provider_account: BoundView,
+}
+
+/// A provider account just bound, and what its held records found of a binding undone before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct BoundView {
+    #[serde(flatten)]
     pub provider_account: ProviderAccountView,
+    /// Transactions of the account that got back the records that had left them.
+    pub rejoined: u32,
+    /// Transactions moved here from the account it was bound to before, with everything
+    /// entered on them.
+    pub moved: u32,
+    /// Transactions kept when it was unbound that got no record back, since the provider took
+    /// it back or they are in another currency than this account. They stay where they are,
+    /// flagged `source_removed`, and may show a purchase twice.
+    pub left_behind: u32,
+    /// Records the provider reported in another currency than this account's, before it
+    /// changed its own. An amount is never converted: they stay held, in no transaction.
+    pub records_other_currency: u32,
 }
 
 /// Whether an actor holding `access` may see `provider_account`: a bound
