@@ -58,20 +58,12 @@ pub(super) struct Side {
     pub(super) last_day: Date,
 }
 
-impl Side {
-    /// Every record it had is held, waiting to be bound again.
-    fn waits_for_its_records(&self) -> bool {
-        let mut reporters = self.reporters.iter();
-        reporters.all(|one| matches!(one, Reporter::Unbound(_)))
-    }
-}
-
 /// The answers that stand, and how far each connection has come since.
 #[derive(Debug)]
 pub(super) struct Answers {
     pairs: Pairs,
-    /// The pairs whose answer doesn't stand now.
-    lapsed: Pairs,
+    /// The pairs whose answer waits for held records.
+    waiting_for_records: Pairs,
     sides: Vec<KeptApart>,
     /// The day of the latest record of each connection that still reports the account.
     latest: HashMap<ConnectionId, Date>,
@@ -93,11 +85,10 @@ impl Answers {
     /// records that are all held stands again once they are back, unless its pair is asked
     /// about meanwhile, so it isn't.
     pub(super) fn leave_open(&self, one: &Side, other: &Side) -> bool {
-        if self.pairs.apart(one.transaction, other.transaction) {
-            return false;
-        }
-        if (one.waits_for_its_records() || other.waits_for_its_records())
-            && self.lapsed.apart(one.transaction, other.transaction)
+        let answered = [&self.pairs, &self.waiting_for_records];
+        if answered
+            .iter()
+            .any(|pairs| pairs.apart(one.transaction, other.transaction))
         {
             return false;
         }
@@ -223,14 +214,15 @@ impl Apply<'_> {
     }
 
     pub(super) async fn answers(&mut self, account: &AccountRecord) -> Result<Answers, SyncError> {
-        let (sides, lapsed) = self.sides(account).await?;
+        let (sides, mut waiting) = self.sides(account).await?;
+        waiting.retain(|side| side.waits);
         let standing: HashSet<_> = sides.iter().map(|side| side.answer).collect();
         let stood = self.told.iter().filter(|side| side.stands);
         let ended = stood.filter(|side| !standing.contains(&side.answer));
         Ok(Answers {
             ended: ended.map(|side| side.transaction).collect(),
             pairs: Pairs::new(&sides),
-            lapsed: Pairs::new(&lapsed),
+            waiting_for_records: Pairs::new(&waiting),
             latest: if sides.is_empty() {
                 HashMap::new()
             } else {

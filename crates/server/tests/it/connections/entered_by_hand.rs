@@ -9,6 +9,7 @@ use coffer_domain::identity::Scope;
 use coffer_domain::ids::{AccountId, TransactionId};
 use coffer_domain::transactions::{TransactionFlag, TransactionOrigin};
 use coffer_server::ledger::transactions::NewManualTransactionInput;
+use coffer_server::sync::provider::ProviderAccountData;
 use coffer_store::TransactionRecord;
 use jiff::civil::date;
 use serde_json::{Value, json};
@@ -91,6 +92,111 @@ async fn three_alike_are_three_questions_and_the_bind_counts_them() {
         .flat_map(|one| &one.duplicate_candidates)
         .collect();
     assert!(asked == entered.iter().collect(), "each about another one");
+}
+
+/// A coffee entered by hand and the same one reported, which a person said are two purchases.
+/// The later of the two asked: the reported one when the other was `entered_first`. Returns the
+/// account, the one entered and the one reported.
+async fn two_coffees(world: &World, entered_first: bool) -> [TransactionId; 2] {
+    let checking = world.account("Checking", "USD").await;
+    let entered = if entered_first {
+        let entered = world.enter(checking, -400).await;
+        world.hold(&[("a", "-4.00")]).await;
+        world.bind_answer(checking).await;
+        entered
+    } else {
+        world.hold(&[("a", "-4.00")]).await;
+        world.bind_answer(checking).await;
+        // An account a bank feeds takes nothing entered by hand.
+        let fed = world.provider_account("acct-1").await.id;
+        let mut tx = world.server.store.begin().await.unwrap();
+        tx.end_binding(fed).await.unwrap();
+        tx.commit().await.unwrap();
+        let entered = world.enter(checking, -400).await;
+        let mut tx = world.server.store.begin().await.unwrap();
+        tx.bind_provider_account(fed, checking).await.unwrap();
+        tx.commit().await.unwrap();
+        entered
+    };
+    let all = world.transactions(checking).await;
+    let reported = all.iter().find(|one| one.id != entered).unwrap().id;
+    let (asking, other) = if entered_first {
+        (reported, entered)
+    } else {
+        (entered, reported)
+    };
+    let ledger = &world.server.ledger;
+    ledger
+        .dismiss_duplicate(&world.alice, asking, &[other])
+        .await
+        .unwrap();
+    let all = world.transactions(checking).await;
+    assert!(!all.iter().any(flagged), "answered");
+    [entered, reported]
+}
+
+/// That they are two purchases is still known while the bank's record is held, and once it is
+/// back, whichever of the two asked.
+#[tokio::test]
+async fn an_answer_about_one_entered_by_hand_outlives_an_unbind_and_a_bind() {
+    for entered_first in [true, false] {
+        let case = format!("entered first: {entered_first}");
+        let world = world().await;
+        let [entered, reported] = two_coffees(&world, entered_first).await;
+        let store = &world.server.store;
+        let checking = store.get_transaction(entered).await.unwrap().account;
+        let fed = world.provider_account("acct-1").await.id;
+
+        let unbound = world.server.sync.unbind(&world.alice, fed, checking).await;
+        assert_eq!(unbound.unwrap().transactions_kept, 1, "{case}");
+        let all = world.transactions(checking).await;
+        assert_eq!(all.len(), 2, "unbound, {case}");
+        assert!(!all.iter().any(flagged), "asked by the unbind, {case}");
+        let ledger = &world.server.ledger;
+        let again = ledger
+            .dismiss_duplicate(&world.alice, entered, &[reported])
+            .await;
+        assert!(again.is_ok(), "the same answer is refused, {case}");
+
+        let (_, bound) = world.bind_answer(checking).await;
+        assert_eq!(bound["rejoined"], 1, "{case}");
+        assert_eq!(bound["possible_duplicates"], 0, "{case}");
+        world.hold(&[("a", "-4.00")]).await;
+        let all = world.transactions(checking).await;
+        assert_eq!(all.len(), 2, "bound again, {case}");
+        assert!(!all.iter().any(flagged), "asked once bound again, {case}");
+        let mut tx = store.begin_read().await.unwrap();
+        let apart = tx.kept_apart_from(entered).await.unwrap();
+        assert!(apart == [reported], "the answer is lost, {case}");
+    }
+}
+
+/// The answer was about the bank's record: once the bank takes that back, what stays for its
+/// note may be the purchase that was entered.
+#[tokio::test]
+async fn an_answer_about_one_entered_by_hand_ends_with_the_record() {
+    for entered_first in [true, false] {
+        let world = world().await;
+        let [entered, imported] = two_coffees(&world, entered_first).await;
+        let store = &world.server.store;
+        let checking = store.get_transaction(entered).await.unwrap().account;
+        let noted = "UPDATE transactions SET notes = 'mine' WHERE id = ?";
+        store
+            .execute_unchecked_for_tests(noted, &imported.to_string())
+            .await
+            .unwrap();
+        let withdrawn = ProviderAccountData {
+            removed: vec!["a".into()],
+            ..reported("acct-1", "USD", None, Vec::new())
+        };
+
+        world.sync_once(vec![withdrawn]).await;
+
+        let all = world.transactions(checking).await;
+        assert_eq!(all.len(), 2, "entered first: {entered_first}");
+        let asked = all.iter().filter(|one| flagged(one)).count();
+        assert_eq!(asked, 1, "entered first: {entered_first}");
+    }
 }
 
 /// Undoing a link gives back what the person entered, and linking again finds it.

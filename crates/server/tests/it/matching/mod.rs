@@ -33,7 +33,7 @@ use coffer_domain::transactions::{CategoryKind, SplitInput};
 use coffer_server::ledger::Ledger;
 use coffer_server::ledger::accounts::NewAccountInput;
 use coffer_server::ledger::categories::{CategoryGroupInput, CategoryInput};
-use coffer_server::ledger::transactions::TransactionPatch;
+use coffer_server::ledger::transactions::{NewManualTransactionInput, TransactionPatch};
 use coffer_server::sync::apply::{
     AccountBatch, ApplyReport, Coverage, NormalizedTransaction, apply_account_batch,
 };
@@ -140,6 +140,23 @@ async fn bind(world: &World, link: &mut Link, account: &AccountRecord) {
         .unwrap();
     tx.commit().await.unwrap();
     link.account = Some(account.clone());
+}
+
+/// What a person enters by hand in `account`, which no provider account is bound to.
+async fn enter(world: &World, account: &AccountRecord, day: i8, minor_units: i64) -> TransactionId {
+    let input = NewManualTransactionInput {
+        account: account.id,
+        posted_on: date(2026, 10, day),
+        minor_units,
+        description: "Lunch".into(),
+        payee: None,
+        memo: None,
+        notes: None,
+    };
+    let entered = world
+        .ledger
+        .create_manual_transaction(&world.alice, input, None);
+    entered.await.unwrap().id
 }
 
 /// A connection whose provider account is bound to `account`.

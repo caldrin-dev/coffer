@@ -183,7 +183,7 @@ async fn delete_into(
     duplicate: &TransactionRecord,
     mut changes: AuditChanges,
 ) -> Result<(AuditChanges, Vec<(TransactionId, bool)>), StoreError> {
-    let mut answered = tx.kept_apart_from(target.id).await?;
+    let mut answered = tx.told_apart_from(target.id).await?;
     let asking = tx.listed_as_candidate(target.id).await?;
     let listing = tx.listed_as_candidate(duplicate.id).await?;
     let mut never = answered.clone();
@@ -449,7 +449,7 @@ impl Ledger {
         if kept_fields.is_none() && !current.entered_by_hand {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, LAST_SOURCE));
         }
-        let apart = tx.kept_apart_from(current.id).await?;
+        let apart = tx.told_apart_from(current.id).await?;
 
         let fields = &moving.fields;
         let created = tx
@@ -552,7 +552,7 @@ impl Ledger {
         authorize_account(actor, &access, current.account, AccountLevel::Write)?;
         let named: BTreeSet<TransactionId> = answered.iter().copied().collect();
         if named != current.duplicate_candidates.iter().copied().collect() {
-            let apart = tx.kept_apart_from(current.id).await?;
+            let apart = tx.told_apart_from(current.id).await?;
             if named.is_empty() || !named.iter().all(|one| apart.contains(one)) {
                 return Err(LedgerError::Conflict(ProblemCode::Conflict, ASKED_ANEW));
             }

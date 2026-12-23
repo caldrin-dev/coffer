@@ -53,8 +53,8 @@ async fn with_near(
 
 /// Asks about the transactions of `account` that a person entered by hand and that a bank may
 /// report too, where one of the two is among `changed`: the later one is flagged with the
-/// earlier. Neither is in another such question, nor in one that was answered about the two;
-/// the records `gone` count as deleted. Those entered before coffer asked count as changed, the
+/// earlier. Neither is in another such question, nor in one that was answered about the two,
+/// even while the answer waits for held records; the records `gone` count as deleted. Those entered before coffer asked count as changed, the
 /// first time. Returns how many weren't flagged before.
 ///
 /// # Errors
@@ -90,7 +90,7 @@ pub(crate) async fn ask_about_entered(
         return Ok(0);
     }
     let answers = tx.kept_apart(account, gone).await?.into_iter();
-    let answers = answers.filter(|side| side.stands);
+    let answers = answers.filter(|side| side.stands || side.waits);
     let apart: HashSet<_> = answers.map(|side| (side.transaction, side.from)).collect();
     let pairs = pair_by_hand(&near_reported, &near_entered, |one, other| {
         apart.contains(&(one, other))
