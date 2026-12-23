@@ -118,6 +118,131 @@ async fn a_store_failure_is_no_removal_in_a_one_by_one_apply() {
     }
 }
 
+/// An unbind that commits between two records of a one-by-one apply: those before it were
+/// taken back, those after it are held, and binding again gives each its transaction. The two
+/// take turns, since the store has one connection left and gives it to whoever asked first.
+#[tokio::test]
+async fn an_unbind_between_two_records_of_a_one_by_one_apply_loses_none() {
+    use coffer_domain::accounts::AccountKind;
+    use coffer_domain::identity::{Actor, Role, Via};
+    use coffer_domain::money::Currency;
+    use coffer_domain::time::Clock as _;
+    use coffer_store::ProviderAccountUpsert;
+
+    use super::released::OneByOne;
+    use crate::ledger::accounts::NewAccountInput;
+    use crate::sync::apply::NormalizedTransaction;
+    use crate::sync::provider::ProviderKind;
+    use crate::testkit::TestServer;
+
+    /// The connections of the store's pool.
+    const CONNECTIONS: usize = 10;
+    const RECORDS: u32 = 6;
+
+    let server = TestServer::new().await;
+    let link = server.identity.bootstrap_link().await.unwrap().unwrap();
+    let member = server.authenticator().enroll(&link, "alice", "Alice").await;
+    let alice = Actor {
+        member,
+        role: Role::Admin,
+        via: Via::Session,
+    };
+    let checking = NewAccountInput {
+        name: "Checking".into(),
+        kind: AccountKind::Checking,
+        currency: Currency::parse("USD").unwrap(),
+        liquidity: None,
+        include_in_net_worth: Some(true),
+        include_in_forecast: Some(true),
+        belongs_to: None,
+        beneficiary: None,
+        opening_balance: None,
+    };
+    let ledger = server.app_state().ledger;
+    let account = ledger.create_account(&alice, checking, None).await;
+    let account = account.unwrap().id;
+    let connection = server
+        .seed_connection(ProviderKind::Plaid, "Plaid bank", member, "{}")
+        .await;
+    let now = server.clock.now();
+    let mut tx = server.store.begin().await.unwrap();
+    let feed = tx
+        .upsert_provider_account(ProviderAccountUpsert {
+            connection,
+            provider_account_id: "acct".into(),
+            name: "acct".into(),
+            institution: None,
+            currency_raw: "USD".into(),
+            kind_hint: None,
+            balance: None,
+            seen_at: now,
+        })
+        .await
+        .unwrap()
+        .id;
+    tx.commit().await.unwrap();
+    server.sync.bind(&alice, feed, account).await.unwrap();
+    let records = (1..=RECORDS).map(|index| NormalizedTransaction {
+        provider_id: format!("record {index}"),
+        posted_on: date(2026, 10, 5),
+        date_reported: true,
+        transacted_on: None,
+        amount_minor: -100 * i64::from(index),
+        amount_raw: format!("-{index}"),
+        description: format!("SHOP {index}"),
+        payee: None,
+        memo: None,
+        pending: false,
+        replaces_provider_id: None,
+        dating: None,
+    });
+    let job = OneByOne {
+        connection,
+        provider_account: feed,
+        transactions: records.collect(),
+        removed: Vec::new(),
+        skipped: 0,
+        balance: None,
+        now,
+    };
+    let mut others = Vec::new();
+    for _ in 1..CONNECTIONS {
+        others.push(server.store.begin_read().await.unwrap());
+    }
+
+    // Looking first takes the turn before the first record.
+    let looked_at_then_unbound = async {
+        server.sync.unbind_preview(&alice, feed).await?;
+        server.sync.unbind(&alice, feed, account).await
+    };
+    let (applied, unbound) = tokio::join!(
+        Box::pin(server.sync.apply_one_by_one(job)),
+        Box::pin(looked_at_then_unbound),
+    );
+
+    drop(others);
+    let AccountOutcome::Applied(report) = applied.unwrap() else {
+        panic!("a record failed");
+    };
+    let taken_back = unbound.unwrap().transactions_deleted;
+    assert!(report.created > 0, "the unbind came before every record");
+    assert!(report.held > 0, "the unbind came after every record");
+    assert_eq!(report.created + report.held, RECORDS);
+    assert_eq!(taken_back, report.created, "one it made stayed");
+    let mut tx = server.store.begin_read().await.unwrap();
+    let held = tx.held_sources(feed).await.unwrap();
+    assert_eq!(held.len(), RECORDS as usize, "a record is lost");
+    assert!(tx.transactions_fed_by(feed).await.unwrap().is_empty());
+    drop(tx);
+
+    server.sync.bind(&alice, feed, account).await.unwrap();
+
+    let mut tx = server.store.begin_read().await.unwrap();
+    assert!(tx.held_sources(feed).await.unwrap().is_empty());
+    let fed = tx.transactions_fed_by(feed).await.unwrap();
+    assert_eq!(fed.len(), RECORDS as usize, "one transaction each");
+}
+
 /// The bridge refuses a window of more than 90 days. In every time zone,
 /// at every moment of a day, the first window of `SimpleFin` starts less
 /// than 90 days before the request. The last second of a day is the worst
