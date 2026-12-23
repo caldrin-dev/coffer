@@ -179,12 +179,16 @@
   stolen session can't keep the member from removing a passkey in another; if the thief shares
   the member's own session, signing in again ends it. Sign-ins have a budget of their own, so
   anonymous ones can't crowd a check out. A refused check is not audited, as a failed sign-in
-  isn't. It is logged, once, with the member, the session, the kind of action and why (missing,
-  expired, replayed, other session, other action, rejected), never a name or a label; for both,
-  a signature counter that goes backwards is logged.
-  *What remains:* someone who holds the session *and* can pass the passkey prompt (an unlocked
-  device whose screen lock they know, or a passkey synced to them) can do all of the above. A
-  stolen session alone can still take access away: disable or demote a member, revoke tokens
+  isn't. One that is missing, or whose answer is read and refused, leaves a line in the log with
+  the member, the session, the kind of action and why (missing, expired, replayed, other session,
+  other action, rejected), never a name or a label; an answer that can't be read, or a change
+  refused whatever the check says, leaves none. For checks and sign-ins both, a signature counter
+  that goes backwards is logged.
+  *What remains:* the 64 places for pending checks and the 32 for new passkeys are shared by
+  everybody, so a member with many sessions of their own (16 for checks, 8 for new passkeys)
+  can fill them and keep the others waiting until those expire. Someone who holds the
+  session *and* can pass the passkey prompt (an unlocked device whose screen lock they know, or
+  a passkey synced to them) can do all of the above. A stolen session alone can still take access away: disable or demote a member, revoke tokens
   and invites, narrow a token. A stolen admin session can so disable every member but the last
   active admin, and nothing in coffer enables one again. It can also do everything else a session does, such as read and
   change the household's data, until it ends. Script running on coffer's own page could answer

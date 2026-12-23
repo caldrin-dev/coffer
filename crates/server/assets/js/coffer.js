@@ -197,10 +197,24 @@
 
   // A page the browser brings back can come as it was left, or loaded anew with its buttons
   // still disabled (Firefox): either way they work again.
+  // The event also ends a page's first load, which can come after a press: a button whose
+  // ceremony runs then stays disabled.
+  const running = new WeakSet();
   const usableWhenBack = (button) => {
-    window.addEventListener('pageshow', () => {
-      button.disabled = false;
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted || !running.has(button)) letGo(button);
     });
+  };
+
+  // Disables a button for as long as its ceremony runs.
+  const hold = (button) => {
+    running.add(button);
+    button.disabled = true;
+  };
+
+  const letGo = (button) => {
+    running.delete(button);
+    button.disabled = false;
   };
 
   // Runs `ceremony` behind a button: disables it from then on, but for an error, which it
@@ -208,12 +222,12 @@
   const guarded = (button, name, ceremony) => {
     usableWhenBack(button);
     button.addEventListener('click', async () => {
-      button.disabled = true;
+      hold(button);
       try {
         await ceremony();
       } catch (error) {
         show(said(error), false);
-        button.disabled = false;
+        letGo(button);
         reportCeremony(name, error);
       }
     });
@@ -274,7 +288,7 @@
     const withdraw = (message) => {
       window.clearTimeout(timer);
       button.remove();
-      start.disabled = false;
+      letGo(start);
       show(message, false);
     };
     const expire = () => {
@@ -354,7 +368,7 @@
         event.preventDefault();
         const button = form.querySelector('button[type="submit"]');
         if (button.disabled) return;
-        button.disabled = true;
+        hold(button);
         try {
           const fields = new URLSearchParams(new FormData(form));
           fields.set('passkey_check', 'ask');
@@ -392,7 +406,7 @@
           show(said(error), false);
           document.getElementById('result')?.scrollIntoView({ block: 'center' });
           reportCeremony('passkey check', error);
-          button.disabled = false;
+          letGo(button);
         }
       });
       usableWhenBack(form.querySelector('button[type="submit"]'));
