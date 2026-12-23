@@ -25,8 +25,14 @@ The answer has one entry per currency, never converted or added across currencie
   `months` when asked. Largest first, then by name and id.
 - `income`: the same shape, from `income` categories.
 - `uncategorized`: count and total of outflows with no splits. Never in `spending`.
-- `moved_between_counted_accounts`, `left_out`, `possible_duplicate`: as plan versus actual says them.
+- `uncategorized_inflows`: count and total of deposits with no splits. Never in `income`. Plan versus
+  actual has no such list.
+- `moved_between_counted_accounts`, `left_out`, `possible_duplicate`, `not_the_households`: as plan versus
+  actual says them. `not_the_households` ignores flags and leaves out goal splits.
 - `partial_months`: the months the period only partly covers, or that aren't over.
+
+Beside the currencies, `cautions` at the top level has plan versus actual's type and code
+`transfer_link_rate_mismatch`. No filter narrows it.
 
 **What counts is what plan versus actual counts,** from the fragments in `spending_sql.rs`: posted splits on
 the household's accounts, net of refunds, `transfer` categories and moved money left out. One difference:

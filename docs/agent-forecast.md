@@ -1129,6 +1129,8 @@ per list.)
   stays out of `actual`.
   Uncategorized outflows on an account that isn't the household's, a held cash
   account too, are left out of every list.
+  A deposit with no splits is in none either, though it may be income:
+  `GET /api/v1/reports/spending` has it in `uncategorized_inflows`.
 - `not_the_households` is categorized money on accounts that aren't the household's,
   per month and currency, net and negative for money out, and only the months
   reported, for example `{"month": "2026-10", "net": {"minor_units": -30000, "currency":
