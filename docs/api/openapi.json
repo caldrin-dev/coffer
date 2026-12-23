@@ -13675,7 +13675,7 @@
           },
           "spent_by_start": {
             "$ref": "#/components/schemas/Money",
-            "description": "The part of `spent` dated on or before the day the goal starts, which may be its own,\npaid early, or an earlier round's: the forecast's `goal_spent_by_start` caution says it.\n0 once the goal is completed."
+            "description": "Up to this much of `spent`, and never more than the goal's amount, is dated on or before\nthe day the goal starts (a refund since can make part of it later spending's). It may be\nthe goal's own, paid early, or an earlier round's: the forecast's `goal_spent_by_start`\ncaution says it. 0 once the goal is completed."
           }
         }
       },

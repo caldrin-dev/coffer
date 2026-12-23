@@ -70,7 +70,7 @@ pub(super) fn stored_items(
     vec![ItemInput {
         goal_spent_minor: spending.counted_minor,
         goal_spent_by_start_minor: spending
-            .spent_by_start(currency, linked.map(|one| one.by_start)),
+            .spent_by_start(input.amount, linked.map(|one| one.by_start)),
         goal_other_currencies: spending.other_currencies,
         goal_linked_both_sides: both_sides.contains(&(item.id, currency)),
         ..input

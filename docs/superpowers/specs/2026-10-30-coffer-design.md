@@ -1141,7 +1141,8 @@ changes, reopening it included. Only its own currency counts (R8), and a purchas
 balance doesn't show yet does not. Earlier dates, its name and its amount change as before.
 What is spent on or before a goal's start, that day included, and lowers what a goal not completed
 still needs, raises the caution `goal_spent_by_start` with the amount, never more than what is
-spent in all, and the goal's progress carries it as `spent_by_start`: it may be the goal's own,
+spent in all nor than the goal's amount, and said as "up to" since a refund after the start can
+make part of it later spending's. The goal's progress carries it as `spent_by_start`: it may be the goal's own,
 paid early, or an earlier round's, and the data can't tell, so the number stays. Only who reads
 every account is told. Two cases can't be told from a postponed goal and are accepted, not
 cautioned: a goal moved while unspent whose old payment posts

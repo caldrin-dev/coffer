@@ -18,18 +18,16 @@ pub struct GoalSpending {
 }
 
 impl GoalSpending {
-    /// How much of what counts was spent by the goal's start, given `early`, what of the linked
-    /// amounts is dated on or before it, and `currency`, the target's: never more than what
-    /// counts, so what came back since isn't said, and never below 0.
+    /// How much of what lowers the goal's need was spent by its start, given `early`, what of
+    /// the linked amounts is dated on or before it, and `target`, the goal's amount: never more
+    /// than what counts or than the target, and never below 0. A refund after the start may be
+    /// of either, so this is the most that can be early spending's.
     #[must_use]
-    pub fn spent_by_start(
-        &self,
-        currency: Currency,
-        early: impl IntoIterator<Item = Money>,
-    ) -> i64 {
-        Self::sorted(currency, early)
+    pub fn spent_by_start(&self, target: Money, early: impl IntoIterator<Item = Money>) -> i64 {
+        Self::sorted(target.currency, early)
             .counted_minor
             .min(self.counted_minor)
+            .min(target.minor_units)
             .max(0)
     }
 
@@ -90,7 +88,9 @@ mod tests {
     fn spent_by_start_is_within_what_counts_and_never_below_nothing() {
         let dollars = Currency::parse("USD").unwrap();
         let sorted = GoalSpending::sorted(dollars, [of("USD", 900)]);
-        let by_start = |early| sorted.spent_by_start(dollars, [early]);
+        let by_start = |early| sorted.spent_by_start(of("USD", 1_000), [early]);
+        let smaller = sorted.spent_by_start(of("USD", 500), [of("USD", 900)]);
+        assert_eq!(smaller, 500, "no more than lowers the need");
 
         assert_eq!(by_start(of("USD", 1_200)), 900, "part came back since");
         assert_eq!(by_start(of("USD", 400)), 400, "part was spent since");

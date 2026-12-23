@@ -262,6 +262,43 @@ async fn a_partly_spent_goal_moved_later_says_what_was_spent_by_its_start() {
     home.assert_said("completed", &goal, 0).await;
 }
 
+/// The caution's two ways out: a new goal for this round with this one completed, or, when the
+/// spending is this goal's own, a start before the first purchase. Before a later one is not enough.
+#[tokio::test]
+async fn following_either_advice_of_the_caution_clears_it() {
+    let home = household().await;
+    let spent = [("2027-01-10", 50_000), ("2027-01-20", 60_000)];
+
+    let earlier_round = home.goal(120_000, &spent).await;
+    home.allowed("moved", &earlier_round, &next_round()).await;
+    home.assert_said("moved", &earlier_round, 110_000).await;
+    let next = home.goal(120_000, &[]).await;
+    let done = goal_schedule("2027-02-01", "2028-02-02");
+    let done = json!({ "schedule": with(done, "completed", json!(true)) });
+    home.allowed("completed", &earlier_round, &done).await;
+    home.assert_said("new goal, old completed", &next, 0).await;
+
+    let own = home.goal(120_000, &spent).await;
+    home.allowed("moved", &own, &next_round()).await;
+    let before_the_last = moved("2027-01-19", "2028-02-02");
+    home.allowed("before the last", &own, &before_the_last)
+        .await;
+    home.assert_said("before the last purchase", &own, 50_000)
+        .await;
+    let before_the_first = moved("2027-01-09", "2028-02-02");
+    home.allowed("before the first", &own, &before_the_first)
+        .await;
+    home.assert_said("before the first purchase", &own, 0).await;
+}
+
+/// 1,500.00 went before the goal of 1,200.00 started: it lowers the need by 1,200.00 only.
+#[tokio::test]
+async fn what_is_said_is_never_more_than_the_goals_amount() {
+    let home = household().await;
+    let goal = home.goal(120_000, &[("2026-01-20", 150_000)]).await;
+    home.assert_said("overspent early", &goal, 120_000).await;
+}
+
 /// 300.00 of 1,200.00 came back after the new start: 900.00 of the early spending still counts.
 #[tokio::test]
 async fn a_refund_lowers_what_is_spent_and_what_is_said() {
