@@ -27,7 +27,7 @@ fn bind_of(id: ProviderAccountId) -> String {
 }
 
 /// A feed of three purchases and a balance bound to the wrong account, one of them noted there.
-struct Wrong {
+struct Misbound {
     world: World,
     feed: ProviderAccountId,
     wrong: AccountId,
@@ -35,7 +35,7 @@ struct Wrong {
     token: SecretToken,
 }
 
-async fn bound_wrong() -> Wrong {
+async fn bound_wrong() -> Misbound {
     let world = world().await;
     let mut data = balance_of(FEED, "USD", world.day(1), "10.00");
     data.transactions = vec![
@@ -58,7 +58,7 @@ async fn bound_wrong() -> Wrong {
     done.await.unwrap();
     let feed = world.provider_account(FEED).await.id;
     let token = world.token(Scope::Write).await;
-    Wrong {
+    Misbound {
         world,
         feed,
         wrong,
@@ -67,7 +67,7 @@ async fn bound_wrong() -> Wrong {
     }
 }
 
-impl Wrong {
+impl Misbound {
     async fn get(&self, uri: &str) -> (StatusCode, Value) {
         self.world.call(Method::GET, uri, &self.token, None).await
     }
