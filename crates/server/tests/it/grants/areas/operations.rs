@@ -66,22 +66,13 @@ async fn area_writes(
     category: CategoryId,
 ) -> Vec<Write> {
     use Needs::Area;
-    use WriteArea::{Balances, Categories, Plan, Review, Sync};
+    use WriteArea::{Balances, Categories, Review, Sync};
 
     let transaction = world.transaction(account, 1, "reviewed").await;
     let batch = json!({"operations": [{"id": transaction, "patch": {"review": "reviewed"}}]});
     let group = created(world, full, "category-groups", json!({"name": "Fun"})).await;
-    let due = world.server.clock.now().to_string()[..10].to_owned();
-    let month = &due[..7];
-    let bill = |name: &str| {
-        json!({"name": name, "category": category, "direction": "outflow",
-               "amount": {"minor_units": 100, "currency": "USD"},
-               "schedule": {"type": "one_off", "on": due}})
-    };
-    let item = created(world, full, "plan-items", bill("Water")).await;
-    let settlement = format!("plan-items/{item}/settlements/{month}");
     let connection = world.connection(&[("Bank", None)]).await;
-    vec![
+    let mut rows = vec![
         row(
             "updateTransaction",
             Area(Review),
@@ -119,6 +110,43 @@ async fn area_writes(
             json!({"name": "Renamed"}),
         ),
         row(
+            "setBalance",
+            Area(Balances),
+            &format!("PUT accounts/{account}/balances/2026-10-01"),
+            json!({"minor_units": 5}),
+        ),
+        row(
+            "removeBalance",
+            Area(Balances),
+            &format!("DELETE accounts/{account}/balances/2026-10-01"),
+            None,
+        ),
+        row(
+            "syncConnection",
+            Area(Sync),
+            &format!("POST connections/{connection}/sync"),
+            None,
+        ),
+    ];
+    rows.extend(plan_writes(world, full, category).await);
+    rows
+}
+
+async fn plan_writes(world: &World, full: &SecretToken, category: CategoryId) -> Vec<Write> {
+    use Needs::Area;
+    use WriteArea::Plan;
+
+    let due = world.server.clock.now().to_string()[..10].to_owned();
+    let month = &due[..7];
+    let bill = |name: &str| {
+        json!({"name": name, "category": category, "direction": "outflow",
+               "amount": {"minor_units": 100, "currency": "USD"},
+               "schedule": {"type": "one_off", "on": due}})
+    };
+    let item = created(world, full, "plan-items", bill("Water")).await;
+    let settlement = format!("plan-items/{item}/settlements/{month}");
+    vec![
+        row(
             "createPlanItem",
             Area(Plan),
             "POST plan-items",
@@ -147,24 +175,6 @@ async fn area_writes(
             Area(Plan),
             "PATCH future/settings",
             json!({"growth_bp": 300}),
-        ),
-        row(
-            "setBalance",
-            Area(Balances),
-            &format!("PUT accounts/{account}/balances/2026-10-01"),
-            json!({"minor_units": 5}),
-        ),
-        row(
-            "removeBalance",
-            Area(Balances),
-            &format!("DELETE accounts/{account}/balances/2026-10-01"),
-            None,
-        ),
-        row(
-            "syncConnection",
-            Area(Sync),
-            &format!("POST connections/{connection}/sync"),
-            None,
         ),
     ]
 }
