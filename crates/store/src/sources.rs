@@ -27,7 +27,7 @@ macro_rules! columns {
         "id, connection_id, provider_account_ref, provider_txn_id, transaction_id, posted_on, \
          transacted_on, amount_raw, amount_minor, description, payee, memo, pending, \
          fingerprint, fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in, \
-         currency"
+         currency, took_hold"
     };
 }
 
@@ -68,6 +68,8 @@ pub struct SourceRecord {
     pub transacted_in: Option<IanaZone>,
     /// What `amount_minor` was converted in; `None` for one coffer doesn't know.
     pub currency: Option<Currency>,
+    /// It posted a hold of its provider account, in a transaction an unbind took it out of.
+    pub took_hold: bool,
     pub fingerprint_version: u8,
     pub first_seen_at: Timestamp,
     pub last_seen_at: Timestamp,
@@ -181,6 +183,7 @@ fn source_from_row(row: &SqliteRow) -> Result<SourceRecord, StoreError> {
         dated_in: zone_of(row, "dated_in")?,
         transacted_in: zone_of(row, "transacted_in")?,
         currency: text_opt(row, "currency")?.and_then(|code| Currency::parse(&code).ok()),
+        took_hold: row.try_get("took_hold").map_err(StoreError::from_sqlx)?,
         fingerprint_version: u8::try_from(version)
             .map_err(|_| corrupt("fingerprint version out of range"))?,
         first_seen_at: time(row, "first_seen_at")?,

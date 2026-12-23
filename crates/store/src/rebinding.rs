@@ -86,9 +86,12 @@ impl StoreTx {
         replacement: SourceRecordId,
     ) -> Result<(), StoreError> {
         sqlx::query(
-            "UPDATE transaction_sources SET (left_transaction_id, left_began_as_hold) = \
-             (SELECT left_transaction_id, left_began_as_hold \
-              FROM transaction_sources WHERE id = ?) \
+            "UPDATE transaction_sources \
+             SET (left_transaction_id, left_began_as_hold, took_hold) = \
+             (SELECT left_transaction_id, left_began_as_hold, \
+                  left_began_as_hold = 1 AND NOT EXISTS (SELECT 1 FROM transaction_sources other \
+                      WHERE other.transaction_id = earlier.left_transaction_id) \
+              FROM transaction_sources earlier WHERE id = ?) \
              WHERE id = ? AND transaction_id IS NULL",
         )
         .bind(source.to_string())
@@ -117,6 +120,30 @@ impl StoreTx {
         )
         .bind(transaction.to_string())
         .bind(provider_account.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
+    }
+
+    /// `transaction`, just made from the held record `source`, began as a hold if the one that
+    /// record left had.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if it does not exist. Otherwise backend failures.
+    pub async fn begin_as_left(
+        &mut self,
+        transaction: TransactionId,
+        source: SourceRecordId,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query(
+            "UPDATE transactions SET began_as_hold = MAX(began_as_hold, EXISTS ( \
+                 SELECT 1 FROM transaction_sources WHERE id = ?2 \
+                 AND left_began_as_hold = 1)) WHERE id = ?1",
+        )
+        .bind(transaction.to_string())
+        .bind(source.to_string())
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;

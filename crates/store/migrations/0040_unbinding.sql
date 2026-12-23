@@ -22,6 +22,12 @@ ALTER TABLE transaction_sources
     ADD COLUMN left_began_as_hold INTEGER NOT NULL DEFAULT 0
         CHECK (left_began_as_hold IN (0, 1));
 
+-- Whether that transaction had been a hold of this provider account alone, and this record came
+-- after it: it posted the hold, which has no other form left. Kept once the record is attached:
+-- a transaction made again from it is younger than the record, so its age can't say so.
+ALTER TABLE transaction_sources
+    ADD COLUMN took_hold INTEGER NOT NULL DEFAULT 0 CHECK (took_hold IN (0, 1));
+
 -- The currency a record's amount was converted in. The provider can change its account's
 -- currency while the record is held, and its amount means nothing in another one: binding
 -- leaves it held. One stored before this was converted in the currency of the account it

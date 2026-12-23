@@ -310,7 +310,8 @@ async fn creating_an_account_for_a_dismissed_one_ends_the_dismissal() {
         .await
         .unwrap();
 
-    assert!(linked.provider_account.dismissed_at.is_none());
+    let bound = linked.provider_account.provider_account;
+    assert!(bound.dismissed_at.is_none());
 }
 
 #[tokio::test]

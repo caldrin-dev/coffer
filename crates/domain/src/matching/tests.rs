@@ -19,6 +19,7 @@ fn posted(id: &str, day: i8, amount_minor: i64, description: &str) -> Incoming {
         amount_minor,
         description_key: description_key(description),
         pending: false,
+        took_hold: false,
         replaces: None,
         apart: Vec::new(),
         by_looks: ByLooks::Joins,
@@ -399,6 +400,30 @@ fn m6_flags_a_record_beside_its_other_form() {
         [new()],
         "that one posted from a hold of its own"
     );
+    let took_hold = Incoming {
+        took_hold: true,
+        ..posted("again", 11, held.amount_minor, "BISTRO CENTRAL")
+    };
+    assert_eq!(
+        place(&[took_hold.clone(), held.clone()], &[]),
+        [new(), new()],
+        "placed together, after an unbind"
+    );
+    assert_eq!(
+        place(std::slice::from_ref(&took_hold), &[pending_there]),
+        [new()],
+        "its connection lists that hold too"
+    );
+    let elsewhere = Candidate {
+        own_form: Reported::Nothing,
+        reported: Reported::Pending,
+        ..both.clone()
+    };
+    assert_eq!(
+        place(&[took_hold], std::slice::from_ref(&elsewhere)),
+        [flagged(&[&elsewhere])],
+        "another provider's hold may be its other form"
+    );
 }
 
 /// A connection lists its hold, in a transaction another one posted, and its posted form.
@@ -649,6 +674,7 @@ fn fetch_of(drafts: Vec<Draft>, candidates: &[Candidate]) -> Vec<Incoming> {
                 amount_minor,
                 description_key: key,
                 pending,
+                took_hold: !pending && id % 2 == 1,
                 replaces: naming.and_then(|(by_record, index)| named(by_record, index)),
                 apart: Vec::new(),
                 by_looks,

@@ -83,6 +83,9 @@ pub struct Incoming {
     pub amount_minor: i64,
     pub description_key: String,
     pub pending: bool,
+    /// It posted a hold of its connection before its provider account was unbound: another
+    /// pending record of that connection is another purchase, as beside one that joins a hold.
+    pub took_hold: bool,
     /// The earlier record the provider says this one replaces.
     pub replaces: Option<Replaced>,
     /// The transactions someone said are another purchase than this record, which it neither

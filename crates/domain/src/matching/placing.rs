@@ -395,10 +395,13 @@ impl<'a> Fetch<'a> {
                 (&pending, Pending::Others)
             };
             let bought = &self.bought[record];
+            // One that posted a hold of the connection has no other form there.
+            let took_hold = self.records[record].took_hold;
             for (apart, place) in
                 form.candidates
                     .nearest(bought, looked_for, MOST_CANDIDATES, |place| {
-                        !self.told_apart(record, place)
+                        let elsewhere = self.candidates[place].own_form == Reported::Nothing;
+                        !self.told_apart(record, place) && (elsewhere || !took_hold)
                     })
             {
                 let transaction = self.candidates[place].transaction;
@@ -409,7 +412,7 @@ impl<'a> Fetch<'a> {
             }
             for (apart, place) in form
                 .records
-                .nearest(bought, looked_for, MOST_CANDIDATES, |_| true)
+                .nearest(bought, looked_for, MOST_CANDIDATES, |_| !took_hold)
             {
                 let (other, id) = match self.placed[place] {
                     Some(Placement::Join(transaction)) => {

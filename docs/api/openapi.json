@@ -5674,7 +5674,7 @@
           "connections"
         ],
         "summary": "Binds a provider account to an account.",
-        "description": "Binds an unbound provider account to an open account in the same currency. The records synced while it was unbound become the account's transactions and the balances reported meanwhile its history, without replacing a balance it has for that day, and later syncs bring the rest. Needs `write` on the account; a token with account grants also needs `all` at `write`.",
+        "description": "Binds an unbound provider account to an open account in the same currency. The records synced while it was unbound become the account's transactions and the balances reported meanwhile its history, without replacing a balance it has for that day, and later syncs bring the rest. After `unbindProviderAccount`, each record goes back to the transaction it left (`rejoined`), and one kept in the account it was bound to before moves here with everything entered on it (`moved`). `left_behind` counts those that got no record back and stay where they are: tell the member, since a purchase may show twice. Needs `write` on the account; a token with account grants also needs `all` at `write`.",
         "operationId": "bindProviderAccount",
         "parameters": [
           {
@@ -5699,11 +5699,11 @@
         },
         "responses": {
           "200": {
-            "description": "The provider account, now bound.",
+            "description": "The provider account, now bound, and what its held records found.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProviderAccountView"
+                  "$ref": "#/components/schemas/BoundView"
                 }
               }
             }
@@ -5759,7 +5759,7 @@
             }
           },
           "409": {
-            "description": "`currency_mismatch` when the currencies differ; `conflict` when the provider account is already bound, its connection is removed or the account is closed.",
+            "description": "`currency_mismatch` when the currencies differ; `conflict` when the provider account is already bound, its connection is removed, the account is closed, another provider account of the connection feeds it, or a transaction would move to the account its transfer's other leg is in.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6124,6 +6124,252 @@
           },
           "409": {
             "description": "`conflict` when the provider account is not dismissed or its connection is removed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/provider-accounts/{provider_account_id}/unbind": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Unbinds a provider account from its account.",
+        "description": "Undoes a binding to the wrong account; `bindProviderAccount` then binds the right one. Transactions only this provider account reported and nobody touched leave the account, and so do the balances it reported. Those a person worked on stay, flagged `source_removed`, until a bind moves them. Its records are held, syncs go on holding what they bring, and binding it again brings them back, unless its connection is removed first. An account the bank gave a new id is not a wrong binding: unbinding the old id takes out its older history too, which the new one doesn't report. When the connection is removed only the binding ends, and the history stays (`history_stays`). Ask `previewUnbindProviderAccount` first. Audited. Needs `write` and every area; a token with account grants also needs `all` at `write`.",
+        "operationId": "unbindProviderAccount",
+        "parameters": [
+          {
+            "name": "provider_account_id",
+            "in": "path",
+            "description": "The provider account's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ProviderAccountId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnbindRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What unbinding did.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnbindView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict` when the provider account is not bound, or bound to another account than `account`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/provider-accounts/{provider_account_id}/unbind-preview": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Says what unbinding a provider account would do.",
+        "description": "What `unbindProviderAccount` would do now, changing nothing: how much leaves the account and from which day on, how much stays because a person worked on it, and `text`, which says it in words. Show both to the member, and unbind only once they agree. Needs what unbinding needs: `write` and every area; a token with account grants also needs `all` at `write`.",
+        "operationId": "previewUnbindProviderAccount",
+        "parameters": [
+          {
+            "name": "provider_account_id",
+            "in": "path",
+            "description": "The provider account's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ProviderAccountId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What unbinding would do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnbindPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict` when the provider account is not bound.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10153,6 +10399,49 @@
         ],
         "description": "Why there is no number at all."
       },
+      "BoundView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProviderAccountView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rejoined",
+              "moved",
+              "left_behind",
+              "records_other_currency"
+            ],
+            "properties": {
+              "left_behind": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Transactions kept when it was unbound that got no record back, since the provider took\nit back or they are in another currency than this account. They stay where they are,\nflagged `source_removed`, and may show a purchase twice.",
+                "minimum": 0
+              },
+              "moved": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Transactions moved here from the account it was bound to before, with everything\nentered on them.",
+                "minimum": 0
+              },
+              "records_other_currency": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Records the provider reported in another currency than this account's, before it\nchanged its own. An amount is never converted: they stay held, in no transaction.",
+                "minimum": 0
+              },
+              "rejoined": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Transactions of the account that got back the records that had left them.",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "A provider account just bound, and what its held records found of a binding undone before."
+      },
       "Bucket": {
         "type": "object",
         "description": "One planned outflow in one month.",
@@ -13775,7 +14064,7 @@
             "$ref": "#/components/schemas/AccountView"
           },
           "provider_account": {
-            "$ref": "#/components/schemas/ProviderAccountView"
+            "$ref": "#/components/schemas/BoundView"
           }
         }
       },
@@ -18135,6 +18424,113 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "UnbindPreview": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UnbindView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "What leaves the account, what stays and how it comes back, in fixed words to show the\nmember before unbinding."
+              }
+            }
+          }
+        ],
+        "description": "What unbinding a provider account would do now."
+      },
+      "UnbindRequest": {
+        "type": "object",
+        "description": "The account to unbind a provider account from.",
+        "required": [
+          "account"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountId",
+            "description": "The account it is bound to now, as `previewUnbindProviderAccount` gave it: the unbind is\nrefused if it was bound to another one since."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UnbindView": {
+        "type": "object",
+        "description": "What unbinding a provider account does, or did.",
+        "required": [
+          "provider_account",
+          "account",
+          "history_stays",
+          "records_held",
+          "transactions_deleted",
+          "oldest_deleted_on",
+          "transactions_kept",
+          "transactions_left_to_another",
+          "balance_days_taken_back",
+          "balance_days_unattributed"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountId",
+            "description": "The account it feeds, or fed."
+          },
+          "balance_days_taken_back": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days whose balance it reported, taken back from the account.",
+            "minimum": 0
+          },
+          "balance_days_unattributed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days whose balance a provider reported before coffer remembered which one. They stay.",
+            "minimum": 0
+          },
+          "history_stays": {
+            "type": "boolean",
+            "description": "Its connection is removed, so nothing could bring its records back: every transaction\nand balance stays in the account as it is, the counts below are 0, and the account\ntakes transactions entered by hand again once no other provider feeds it."
+          },
+          "oldest_deleted_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day of the oldest of those, `null` when there is none: how far back the account's\nhistory goes with them."
+          },
+          "provider_account": {
+            "$ref": "#/components/schemas/ProviderAccountId"
+          },
+          "records_held": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its records, held again until it is bound.",
+            "minimum": 0
+          },
+          "transactions_deleted": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Transactions only it reported and nobody touched, deleted.",
+            "minimum": 0
+          },
+          "transactions_kept": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Transactions kept in the account and flagged `source_removed`: a person did something\nwith them, or they held several of its records.",
+            "minimum": 0
+          },
+          "transactions_left_to_another": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Transactions another provider reports too, which stay with that one.",
+            "minimum": 0
           }
         }
       },

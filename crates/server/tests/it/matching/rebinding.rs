@@ -249,6 +249,29 @@ async fn a_purchase_the_right_account_has_takes_what_moved_or_is_flagged() {
     }
 }
 
+/// A purchase posted from its hold isn't asked about beside another pending one (M6 of spec
+/// §8.4), and binding it to the right account doesn't change that.
+#[tokio::test]
+async fn a_purchase_made_again_is_still_known_to_have_begun_as_a_hold() {
+    let mut fed = fed().await;
+    let right = fed.right.clone();
+    let coffee = |id: &str, day, pending| record(id, day, -450, "COFFEE CORNER", pending);
+    fed.tell(0, vec![coffee("first hold", 5, true)], &[]).await;
+    let posted = coffee("first", 6, false);
+    fed.tell(0, vec![posted], &["first hold"]).await;
+    fed.tell(0, vec![coffee("second hold", 7, true)], &[]).await;
+    let before = fed.all().await;
+    assert_eq!(before.len(), 2);
+    assert!(!before.iter().any(flagged), "asked before the unbind");
+    fed.unbind(0).await;
+
+    fed.bind(0, &right).await;
+
+    let after = fed.of(&right).await;
+    assert_eq!(after.len(), 2);
+    assert!(!after.iter().any(flagged), "asked once bound right");
+}
+
 #[tokio::test]
 async fn a_transfer_with_its_other_leg_in_the_new_account_refuses_the_binding() {
     let mut fed = fed().await;

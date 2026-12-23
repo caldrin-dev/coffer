@@ -15,7 +15,9 @@ use crate::http::AppState;
 use crate::http::extract::ApiActor;
 use crate::http::problem::{CommonProblems, Problem, ProblemBody};
 use crate::ledger::accounts::assert_no_debug;
-use crate::sync::connections::{LinkedAccountView, NewLinkedAccountInput, ProviderAccountView};
+use crate::sync::connections::{
+    BoundView, LinkedAccountView, NewLinkedAccountInput, ProviderAccountView, UnbindView,
+};
 
 /// The provider accounts the token may see.
 #[derive(Debug, Serialize, ToSchema)]
@@ -47,6 +49,48 @@ pub struct ProviderAccountPath {
 pub struct BindRequest {
     /// An open account in the provider account's currency.
     pub account: AccountId,
+}
+
+/// The account to unbind a provider account from.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnbindRequest {
+    /// The account it is bound to now, as `previewUnbindProviderAccount` gave it: the unbind is
+    /// refused if it was bound to another one since.
+    pub account: AccountId,
+}
+
+/// What unbinding a provider account would do now.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UnbindPreview {
+    #[serde(flatten)]
+    pub counts: UnbindView,
+    /// What leaves the account, what stays and how it comes back, in fixed words to show the
+    /// member before unbinding.
+    pub text: &'static str,
+}
+
+const UNBIND_TEXT: &str = "Transactions only this bank account reported and nobody worked on \
+    leave the account, and so do the balances it reported. Transactions a person worked on stay, \
+    flagged source_removed, and so do those merged or told apart by hand and those another \
+    provider reports too. What leaves is held, and comes back when this bank \
+    account is bound again, to this account or to the right one, unless its connection is \
+    removed before that. If the bank only gave the \
+    account a new id, older history leaves too: the new id brings back only the days its \
+    provider still reports, and the rest comes back only when this one is bound again.";
+const HISTORY_STAYS_TEXT: &str = "The connection is removed, so nothing could bring this \
+    history back: every transaction and balance stays in the account. Only the link ends, and \
+    this bank account can't be bound again.";
+
+impl From<UnbindView> for UnbindPreview {
+    fn from(counts: UnbindView) -> Self {
+        let text = if counts.history_stays {
+            HISTORY_STAYS_TEXT
+        } else {
+            UNBIND_TEXT
+        };
+        Self { counts, text }
+    }
 }
 
 /// An account to create for a provider account.
@@ -116,17 +160,26 @@ pub(super) async fn list(
     description = "Binds an unbound provider account to an open account in the same currency. \
                    The records synced while it was unbound become the account's transactions \
                    and the balances reported meanwhile its history, without replacing a balance \
-                   it has for that day, and later syncs bring the rest. Needs `write` on the account; a token with \
+                   it has for that day, and later syncs bring the rest. After \
+                   `unbindProviderAccount`, each record goes back to the transaction it left \
+                   (`rejoined`), and one kept in the account it was bound to before moves here \
+                   with everything entered on it (`moved`). `left_behind` counts those that got \
+                   no record back and stay where they are: tell the member, since a purchase \
+                   may show twice. Needs `write` on the account; a token with \
                    account grants also needs `all` at `write`.",
     security(("bearer" = [])),
     params(ProviderAccountPath),
     request_body = BindRequest,
     responses(
-        (status = 200, description = "The provider account, now bound.",
-         body = ProviderAccountView),
+        (status = 200, description = "The provider account, now bound, and what its held \
+                                      records found.",
+         body = BoundView),
         (status = 409, description = "`currency_mismatch` when the currencies differ; \
                                       `conflict` when the provider account is already bound, \
-                                      its connection is removed or the account is closed.",
+                                      its connection is removed, the account is closed, another \
+                                      provider account of the connection feeds it, or a \
+                                      transaction would move to the account its transfer's \
+                                      other leg is in.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -136,12 +189,85 @@ pub(super) async fn bind(
     ApiActor(actor): ApiActor,
     TypedPath(path): TypedPath<ProviderAccountPath>,
     TypedJson(body): TypedJson<BindRequest>,
-) -> Result<Json<ProviderAccountView>, Problem> {
+) -> Result<Json<BoundView>, Problem> {
     let bound = state
         .sync
         .bind(&actor, path.provider_account_id, body.account)
         .await?;
-    Ok(Json(bound.provider_account))
+    Ok(Json(bound))
+}
+
+/// Says what unbinding a provider account would do.
+#[utoipa::path(
+    get,
+    path = "/api/v1/provider-accounts/{provider_account_id}/unbind-preview",
+    operation_id = "previewUnbindProviderAccount",
+    tag = tags::CONNECTIONS,
+    description = "What `unbindProviderAccount` would do now, changing nothing: how much leaves \
+                   the account and from which day on, how much stays because a person worked on \
+                   it, and `text`, which says it in words. Show both to the member, and unbind \
+                   only once they agree. Needs what unbinding needs: `write` and every area; a \
+                   token with account grants also needs `all` at `write`.",
+    security(("bearer" = [])),
+    params(ProviderAccountPath),
+    responses(
+        (status = 200, description = "What unbinding would do.", body = UnbindPreview),
+        (status = 409, description = "`conflict` when the provider account is not bound.",
+         body = ProblemBody, content_type = "application/problem+json"),
+        CommonProblems,
+    ),
+)]
+pub(super) async fn unbind_preview(
+    State(state): State<AppState>,
+    ApiActor(actor): ApiActor,
+    TypedPath(path): TypedPath<ProviderAccountPath>,
+) -> Result<Json<UnbindPreview>, Problem> {
+    let counts = state
+        .sync
+        .unbind_preview(&actor, path.provider_account_id)
+        .await?;
+    Ok(Json(counts.into()))
+}
+
+/// Unbinds a provider account from its account.
+#[utoipa::path(
+    post,
+    path = "/api/v1/provider-accounts/{provider_account_id}/unbind",
+    operation_id = "unbindProviderAccount",
+    tag = tags::CONNECTIONS,
+    description = "Undoes a binding to the wrong account; `bindProviderAccount` then binds the \
+                   right one. Transactions only this provider account reported and nobody \
+                   touched leave the account, and so do the balances it reported. Those a \
+                   person worked on stay, flagged `source_removed`, until a bind moves them. \
+                   Its records are held, syncs go on holding what they bring, and binding it \
+                   again brings them back, unless its connection is removed first. An account the bank gave a new \
+                   id is not a wrong binding: unbinding the old id takes out its older history \
+                   too, which the new one doesn't report. When the connection is removed only \
+                   the binding ends, and the history stays (`history_stays`). Ask \
+                   `previewUnbindProviderAccount` first. Audited. Needs `write` and every area; \
+                   a token with account grants also needs `all` at `write`.",
+    security(("bearer" = [])),
+    params(ProviderAccountPath),
+    request_body = UnbindRequest,
+    responses(
+        (status = 200, description = "What unbinding did.", body = UnbindView),
+        (status = 409, description = "`conflict` when the provider account is not bound, or \
+                                      bound to another account than `account`.",
+         body = ProblemBody, content_type = "application/problem+json"),
+        CommonProblems,
+    ),
+)]
+pub(super) async fn unbind(
+    State(state): State<AppState>,
+    ApiActor(actor): ApiActor,
+    TypedPath(path): TypedPath<ProviderAccountPath>,
+    TypedJson(body): TypedJson<UnbindRequest>,
+) -> Result<Json<UnbindView>, Problem> {
+    let done = state
+        .sync
+        .unbind(&actor, path.provider_account_id, body.account)
+        .await?;
+    Ok(Json(done))
 }
 
 /// Creates an account for a provider account and binds it.
