@@ -6,6 +6,7 @@ use coffer_domain::identity::{Scope, TokenName};
 use coffer_domain::ids::{AccountId, ProviderAccountId};
 use coffer_domain::policy::{AccountLevel, GrantTarget, TokenAreas, TokenGrant, WriteArea};
 use coffer_domain::transactions::Notes;
+use coffer_server::auth::{Check, NewToken};
 use coffer_server::ledger::transactions::{Patch, TransactionPatch};
 use coffer_server::secrets::{SecretToken, TokenKind, mint};
 use coffer_server::testkit::unlimited_areas;
@@ -264,9 +265,15 @@ async fn who_may_not_unbind_learns_nothing() {
         ),
     ];
     for (case, scope, grants, areas) in cases {
-        let name = TokenName::parse("claude").unwrap();
+        let new = NewToken {
+            name: TokenName::parse("claude").unwrap(),
+            scope,
+            lifetime: None,
+            grants,
+            areas,
+        };
         let tokens = &world.server.agent_tokens;
-        let made = tokens.create(&world.alice, name, scope, None, grants, areas);
+        let made = tokens.create(&world.alice, Check::AssumedForTests, new);
         let token = made.await.unwrap().1;
         let body = Some(json!({"account": set.wrong}));
         let ask = async |id| {
