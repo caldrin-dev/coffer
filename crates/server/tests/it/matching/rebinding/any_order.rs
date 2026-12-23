@@ -407,9 +407,10 @@ async fn live(seed: u64) -> Result<(), String> {
 /// `COFFER_SEQUENCES` names the seeds to live, for a change of the rules: `all` of the 300, or
 /// some, separated by commas. Without it, one in 50 and those that once went wrong.
 const TRIED: u64 = 300;
-const PARTS: usize = 5;
-const WENT_WRONG: [u64; 14] = [
-    26, 34, 61, 65, 89, 124, 154, 168, 185, 194, 215, 222, 268, 273,
+/// Enough that each part of `all` stays within a test's time limit on a loaded machine.
+const PARTS: usize = 10;
+const WENT_WRONG: [u64; 18] = [
+    26, 34, 61, 65, 71, 89, 90, 124, 154, 156, 168, 185, 194, 215, 222, 239, 268, 273,
 ];
 
 fn seeds() -> BTreeSet<u64> {
@@ -435,27 +436,25 @@ async fn a_part_holds(part: usize) {
     assert!(wrong.is_empty(), "{} go wrong:\n{all}", wrong.len());
 }
 
-#[tokio::test]
-async fn any_order_of_binding_keeps_everything_part_1() {
-    a_part_holds(0).await;
+/// One test for each part, so that they run side by side.
+macro_rules! parts {
+    ($($name:ident = $part:literal),+ $(,)?) => {$(
+        #[tokio::test]
+        async fn $name() {
+            a_part_holds($part).await;
+        }
+    )+};
 }
 
-#[tokio::test]
-async fn any_order_of_binding_keeps_everything_part_2() {
-    a_part_holds(1).await;
-}
-
-#[tokio::test]
-async fn any_order_of_binding_keeps_everything_part_3() {
-    a_part_holds(2).await;
-}
-
-#[tokio::test]
-async fn any_order_of_binding_keeps_everything_part_4() {
-    a_part_holds(3).await;
-}
-
-#[tokio::test]
-async fn any_order_of_binding_keeps_everything_part_5() {
-    a_part_holds(4).await;
+parts! {
+    any_order_of_binding_keeps_everything_part_1 = 0,
+    any_order_of_binding_keeps_everything_part_2 = 1,
+    any_order_of_binding_keeps_everything_part_3 = 2,
+    any_order_of_binding_keeps_everything_part_4 = 3,
+    any_order_of_binding_keeps_everything_part_5 = 4,
+    any_order_of_binding_keeps_everything_part_6 = 5,
+    any_order_of_binding_keeps_everything_part_7 = 6,
+    any_order_of_binding_keeps_everything_part_8 = 7,
+    any_order_of_binding_keeps_everything_part_9 = 8,
+    any_order_of_binding_keeps_everything_part_10 = 9,
 }
