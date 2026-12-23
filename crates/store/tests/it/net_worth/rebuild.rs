@@ -349,6 +349,17 @@ impl World {
         (count > 0).then(|| self.accounts[index % count])
     }
 
+    /// Removes one of the balances recorded so far, if there is any.
+    async fn take_back(&mut self, index: usize) {
+        let count = self.recorded.len();
+        if count > 0 {
+            let (account, on) = self.recorded.swap_remove(index % count);
+            let mut tx = self.store.begin().await.unwrap();
+            tx.remove_balance(account, on).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+    }
+
     async fn apply(&mut self, change: Op) {
         match change {
             Op::Create(code) => {
@@ -375,15 +386,7 @@ impl World {
                     self.recorded.push((account, day(on)));
                 }
             }
-            Op::Remove(index) => {
-                let count = self.recorded.len();
-                if count > 0 {
-                    let (account, on) = self.recorded.swap_remove(index % count);
-                    let mut tx = self.store.begin().await.unwrap();
-                    tx.remove_balance(account, on).await.unwrap();
-                    tx.commit().await.unwrap();
-                }
-            }
+            Op::Remove(index) => self.take_back(index).await,
             Op::Rates { currency, on, rate } => {
                 let mut tx = self.store.begin().await.unwrap();
                 tx.upsert_fx_rates(
