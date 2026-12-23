@@ -329,9 +329,7 @@ change something above, this section wins.
    a caution naming the cover and what of it is unused. The same caution names what a budget that
    repeats less often than monthly no longer needs over its period, in a month it has no
    occurrence in, since nothing is held for it then. A draw made before the goal's start date
-   counts for nothing, since a goal started again accrues from 0, and so does spending linked to
-   it and posted before that date: it bought the round before. A finished month that ended before
-   the new start reads all that was linked by its end, so that round stays readable. A finished month's covers are
+   counts for nothing, since a goal started again accrues from 0. A finished month's covers are
    history: they move their money whatever becomes of their items, and raise no caution. So this
    month reads the plan as it is now, and a finished month its covers as they were made. A cover
    that isn't needed must be taken back before its month ends: after it, money moved out of a goal

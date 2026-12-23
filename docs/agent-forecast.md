@@ -177,10 +177,7 @@ holds back at a date is what has accrued by then, less what was spent against
 it, never below 0 and never more than the target not yet spent. A cover that draws on a goal
 lowers that by what it drew, shrinking evenly to nothing by `due_on`: `goal` on
 `GET /plan-items` says how much was `drawn` and how much it is still `short`. One made before
-`start_on` no longer lowers it, since a goal started again sets money aside from 0. Nor does
-spending linked to it and posted before `start_on`: it bought the round before, so moving
-`start_on` past it makes the whole target remain again. `drawn` still tells every cover ever
-made. A past month from before the new start still shows what was spent by then.
+`start_on` no longer lowers it, since a goal started again sets money aside from 0.
 
 ```json
 {

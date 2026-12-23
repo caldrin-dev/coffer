@@ -509,9 +509,9 @@ impl Ledger {
             mut audited,
         } = patch.changes(&mut tx, &current, today).await?;
         let settlements = tx.settlements_of_item(id).await?;
+        // Whoever may change the plan reads every account, so the progress is theirs to see.
+        let used = tx.goals_used(today).await?;
         if audited.is_empty() {
-            // Whoever may change the plan reads every account, so the progress is theirs to see.
-            let used = tx.goals_used(today).await?;
             let goal = GoalProgress::of(&current, &used, today);
             return Ok(PlannedItemView::new(&current, views_of(&settlements), goal));
         }
@@ -538,8 +538,6 @@ impl Ledger {
             audited,
         )
         .await?;
-        // Read once the change is in: which spending counts depends on the goal's new start.
-        let used = tx.goals_used(today).await?;
         tx.commit().await?;
         let goal = GoalProgress::of(&record, &used, today);
         Ok(PlannedItemView::new(&record, views_of(&settlements), goal))

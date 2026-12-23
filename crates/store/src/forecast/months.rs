@@ -221,7 +221,7 @@ async fn read_buckets(
     today: Date,
     months: impl FnOnce(&ForecastData) -> Option<MonthsToRead> + Send,
 ) -> Result<BucketsData, StoreError> {
-    let forecast = read_forecast(&mut *conn, as_of, today).await?;
+    let forecast = read_forecast(&mut *conn, as_of).await?;
     let months = months(&forecast);
     let mut data = BucketsData {
         forecast,
@@ -260,7 +260,7 @@ async fn read_months(
 ) -> Result<(), StoreError> {
     data.spent_transactions = spent_transactions(&mut *conn, months.days, today).await?;
     if months.with_today && as_of != today {
-        data.today = Some(read_forecast(conn, today, today).await?);
+        data.today = Some(read_forecast(conn, today).await?);
     }
     Ok(())
 }
@@ -280,7 +280,7 @@ impl Store {
         months: impl FnOnce(&ForecastData) -> Option<MonthsToRead> + Send,
     ) -> Result<BucketsData, StoreError> {
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let forecast = read_forecast(&mut tx, as_of, today).await?;
+        let forecast = read_forecast(&mut tx, as_of).await?;
         let months = months(&forecast);
         let mut data = BucketsData {
             forecast,

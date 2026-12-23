@@ -60,9 +60,8 @@ pub struct ForecastData {
     pub settlements: Vec<SettlementRecord>,
     /// Every cover made for `as_of`'s month or an earlier one, ordered by month and id.
     pub covers: Vec<CoverRecord>,
-    /// Spending linked to each goal since its start, positive for money spent. A past `as_of` before
-    /// that start has all that was linked by then: what the round before it spent. One amount per
-    /// currency, whatever currency the goal is in, ordered by goal and currency.
+    /// Spending linked to each goal, positive for money spent: one amount per currency, whatever
+    /// currency the goal is in, ordered by goal and currency.
     pub goal_spent: Vec<(PlannedItemId, Money)>,
     /// The goals with spending linked, in the currency beside them, on both the household's
     /// accounts and an account that isn't the household's, ordered by both.
@@ -271,17 +270,8 @@ const EARLIEST_TRANSACTION: &str = concat!(
     the_households!()
 );
 
-/// Whether `t`, linked to the goal `g`, is of the round the goal is in: from its start on. A goal
-/// started again sets money aside from 0, so what the round before bought is no part of it. A past
-/// day (`?1`, before today, `?2`) from before the start is that earlier round's, and reads it all.
-macro_rules! of_the_goals_round {
-    () => {
-        "(t.posted_on >= g.goal_start_on OR (?1 < ?2 AND ?1 < g.goal_start_on))"
-    };
-}
-
-/// Spending linked to each goal in its round (see [`of_the_goals_round`]): `expense` splits only,
-/// since money moved to savings for a goal is still cash.
+/// Spending linked to each goal: `expense` splits only, since money moved to savings
+/// for a goal is still cash.
 ///
 /// The balance date limits an account switched in and of a spendable class, open or a
 /// closed card: spending newer than the balance isn't in it yet, an account with no
@@ -291,13 +281,11 @@ macro_rules! goal_spending {
     () => {
         concat!(
             "FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
-             JOIN planned_items g ON g.id = s.goal_id \
              JOIN transactions t ON t.id = s.transaction_id \
              JOIN accounts a ON a.id = t.account_id LEFT JOIN ",
             latest_balance!(),
-            " WHERE c.kind = 'expense' AND t.pending = 0 AND ",
-            of_the_goals_round!(),
-            " AND ",
+            " WHERE s.goal_id IS NOT NULL AND c.kind = 'expense' AND t.pending = 0 \
+               AND ",
             counts_against_goal!(),
             " AND t.posted_on <= ?1 AND ( \
                NOT (a.include_in_forecast = 1 AND ",
@@ -339,12 +327,10 @@ const GOAL_SPENDING_ACCOUNTS: &str = concat!(
 const GOALS_LINKED_BOTH_SIDES: &str = concat!(
     "SELECT s.goal_id AS goal, t.currency AS currency \
      FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
-     JOIN planned_items g ON g.id = s.goal_id \
      JOIN transactions t ON t.id = s.transaction_id \
      JOIN accounts a ON a.id = t.account_id \
-     WHERE c.kind = 'expense' AND t.pending = 0 AND ",
-    of_the_goals_round!(),
-    " AND ",
+     WHERE s.goal_id IS NOT NULL AND c.kind = 'expense' AND t.pending = 0 \
+     AND ",
     after_moved!("s.minor_units", both_counted),
     " < 0 AND ",
     counts_against_goal!(),
@@ -600,15 +586,13 @@ async fn accounts_with_balances(
         .collect()
 }
 
-/// [`GOAL_SPENT`] up to the day `through`, read on `today`.
+/// [`GOAL_SPENT`] up to the day `through`.
 async fn goal_spending(
     conn: &mut SqliteConnection,
     through: &str,
-    today: &str,
 ) -> Result<Vec<(PlannedItemId, Money)>, StoreError> {
     sqlx::query(GOAL_SPENT)
         .bind(through)
-        .bind(today)
         .fetch_all(conn)
         .await
         .map_err(StoreError::from_sqlx)?
@@ -628,14 +612,12 @@ fn currency_of(row: &SqliteRow) -> Result<Currency, StoreError> {
     Currency::parse(&text(row, "currency")?).map_err(StoreError::backend)
 }
 
-/// Everything a forecast from `as_of` reads on `today`, inside the read transaction `conn` is in.
+/// Everything a forecast from `as_of` reads, inside the read transaction `conn` is in.
 async fn read_forecast(
     conn: &mut SqliteConnection,
     as_of: Date,
-    today: Date,
 ) -> Result<ForecastData, StoreError> {
     let day = as_of.to_string();
-    let today = today.to_string();
     let month_start = as_of.first_of_month().to_string();
     let looked_at_from = bills_looked_at_from(as_of).to_string();
     let read_from = payments_read_from(as_of).to_string();
@@ -645,10 +627,9 @@ async fn read_forecast(
     let month = CalendarMonth::of(as_of).map_err(StoreError::backend)?;
     let items = read_planned_items(conn, false, month).await?;
     let settlements = settlements::all(conn).await?;
-    let goal_spent = goal_spending(conn, &day, &today).await?;
+    let goal_spent = goal_spending(conn, &day).await?;
     let goals_linked_both_sides = sqlx::query(GOALS_LINKED_BOTH_SIDES)
         .bind(&day)
-        .bind(&today)
         .fetch_all(&mut *conn)
         .await
         .map_err(StoreError::from_sqlx)?
@@ -657,7 +638,6 @@ async fn read_forecast(
         .collect::<Result<_, StoreError>>()?;
     let goal_spending_accounts = sqlx::query(GOAL_SPENDING_ACCOUNTS)
         .bind(&day)
-        .bind(&today)
         .fetch_all(&mut *conn)
         .await
         .map_err(StoreError::from_sqlx)?
@@ -703,15 +683,15 @@ async fn read_forecast(
 }
 
 impl Store {
-    /// What was taken from the goals, on every account, as a forecast from `today` reads it, seen
+    /// What was taken from the goals, on every account, as a forecast from `as_of` reads it, seen
     /// at one moment.
     ///
     /// # Errors
     ///
     /// As [`Self::forecast_data_with_months`].
-    pub async fn goals_used(&self, today: Date) -> Result<GoalsUsed, StoreError> {
+    pub async fn goals_used(&self, as_of: Date) -> Result<GoalsUsed, StoreError> {
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let used = read_goals_used(&mut tx, today).await?;
+        let used = read_goals_used(&mut tx, as_of).await?;
         tx.commit().await.map_err(StoreError::from_sqlx)?;
         Ok(used)
     }
@@ -723,16 +703,16 @@ impl StoreTx {
     /// # Errors
     ///
     /// As [`Store::forecast_data_with_months`].
-    pub async fn goals_used(&mut self, today: Date) -> Result<GoalsUsed, StoreError> {
-        read_goals_used(&mut self.tx, today).await
+    pub async fn goals_used(&mut self, as_of: Date) -> Result<GoalsUsed, StoreError> {
+        read_goals_used(&mut self.tx, as_of).await
     }
 }
 
 /// What lowers what goals have set aside.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GoalsUsed {
-    /// The spending linked to each goal that has any, since the goal's start, positive for money
-    /// spent: one amount per currency, ordered by goal and currency.
+    /// The spending linked to each goal that has any, positive for money spent: one amount per
+    /// currency, ordered by goal and currency.
     pub spent: Vec<(PlannedItemId, Money)>,
     /// Every cover made for the day's month or an earlier one, a goal its source or not.
     pub covers: Vec<CoverRecord>,
@@ -740,12 +720,11 @@ pub struct GoalsUsed {
 
 async fn read_goals_used(
     conn: &mut SqliteConnection,
-    today: Date,
+    as_of: Date,
 ) -> Result<GoalsUsed, StoreError> {
-    let month = CalendarMonth::of(today).map_err(StoreError::backend)?;
-    let day = today.to_string();
+    let month = CalendarMonth::of(as_of).map_err(StoreError::backend)?;
     Ok(GoalsUsed {
-        spent: goal_spending(&mut *conn, &day, &day).await?,
+        spent: goal_spending(&mut *conn, &as_of.to_string()).await?,
         covers: covers::through(conn, month).await?,
     })
 }
