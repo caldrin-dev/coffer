@@ -2,9 +2,9 @@
 //! for that one action, so a stolen signed-in browser alone can't take a member over.
 //!
 //! [`PasskeyChecks::begin`] binds a challenge to the member, the session and the whole action
-//! ([`Guarded`]). The service performing the action calls [`PasskeyChecks::pass`] with the
+//! ([`Guarded`]). The service performing the action calls `PasskeyChecks::pass` with the
 //! action it is about to perform, inside its own write transaction and before its first write.
-//! Both ask [`needs_check`], the one place that says which changes need none: those that only
+//! Both ask `needs_check`, the one place that says which changes need none: those that only
 //! take access away.
 
 use std::sync::Arc;

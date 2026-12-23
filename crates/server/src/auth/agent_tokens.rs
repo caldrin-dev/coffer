@@ -70,7 +70,7 @@ impl AgentTokens {
     /// of [`validate_areas`]; [`AuthError::InvalidGrants`] when the grants
     /// break a rule of [`validate_grants`];
     /// [`AuthError::UnknownGrantedAccount`] when one names an account that
-    /// does not exist; the refusals of [`PasskeyChecks::pass`]; storage
+    /// does not exist; the refusals of [`PasskeyChecks`]; storage
     /// failures.
     pub async fn create(
         &self,
@@ -147,7 +147,7 @@ impl AgentTokens {
     /// expired one; [`AuthError::InvalidGrants`] when `grants` break a rule
     /// of [`validate_grants`], an empty list included;
     /// [`AuthError::UnknownGrantedAccount`] when one names an account that
-    /// does not exist; the refusals of [`PasskeyChecks::pass`]; storage
+    /// does not exist; the refusals of [`PasskeyChecks`]; storage
     /// failures.
     pub async fn replace_grants(
         &self,
@@ -203,7 +203,7 @@ impl AgentTokens {
     /// [`AuthError::Denied`], [`AuthError::NotFound`] and
     /// [`AuthError::TokenInactive`] as [`Self::replace_grants`];
     /// [`AuthError::InvalidAreas`] when `areas` break a rule of
-    /// [`validate_areas`]; the refusals of [`PasskeyChecks::pass`]; storage
+    /// [`validate_areas`]; the refusals of [`PasskeyChecks`]; storage
     /// failures.
     pub async fn replace_areas(
         &self,

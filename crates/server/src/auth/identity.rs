@@ -155,7 +155,7 @@ impl Identity {
     /// # Errors
     ///
     /// [`AuthError::Denied`] without [`Action::IssueEnrollmentLink`] (agents
-    /// never have it); the refusals of [`PasskeyChecks::pass`]; storage
+    /// never have it); the refusals of [`PasskeyChecks`]; storage
     /// failures.
     pub async fn create_invite(
         &self,
@@ -194,7 +194,7 @@ impl Identity {
     ///
     /// [`AuthError::Denied`] without [`Action::IssueEnrollmentLink`] (agents
     /// never have it); [`AuthError::NotFound`]; [`AuthError::MemberDisabled`];
-    /// the refusals of [`PasskeyChecks::pass`]; storage failures.
+    /// the refusals of [`PasskeyChecks`]; storage failures.
     pub async fn create_reenroll(
         &self,
         actor: &Actor,
@@ -558,7 +558,7 @@ impl Identity {
     ///
     /// [`AuthError::Denied`] without [`Action::ManageMembers`];
     /// [`AuthError::NotFound`]; [`AuthError::LastAdmin`]; the refusals of
-    /// [`PasskeyChecks::pass`]; storage failures.
+    /// [`PasskeyChecks`]; storage failures.
     pub async fn set_role(
         &self,
         actor: &Actor,
