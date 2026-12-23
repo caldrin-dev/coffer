@@ -1,6 +1,8 @@
 //! What needs a look this month (money redesign §4.6, §10.6), of a household seeded through the API
-//! with one of everything: what the ledger lists and to whom.
+//! with one of everything: what the ledger lists and to whom, and what covers and thresholds change
+//! in it through the router.
 
+use axum::http::{Method, StatusCode};
 use coffer_domain::identity::{Actor, Role, Scope, Via};
 use coffer_domain::ids::AccountId;
 use coffer_domain::policy::AccountLevel::{Balances, Transactions, Write};
@@ -12,6 +14,7 @@ use serde_json::{Value, json};
 use super::covers::{cover, from};
 use super::{World, all, goal_schedule, monthly, on, outflow, usd, with, world};
 
+const LIST: &str = "/api/v1/needs-a-look";
 const FREE_MONEY: &str = "/api/v1/free-money";
 /// What is left to find for the restaurants once free money gave what it has.
 const REST: i64 = 32_000;
@@ -275,6 +278,104 @@ async fn without_a_number_nothing_is_said_to_be_covered() {
     let sources = entry["sources"].as_array().unwrap();
     assert_eq!(sources.len(), 1, "one source");
     assert!(sources[0]["from"] == from(&hobbies), "the other budget");
+}
+
+/// What `list` says `item` is over by, and in which kind of entry; `None` when it isn't listed.
+fn over_of<'a>(list: &'a Value, item: &Value) -> Option<(&'a str, i64)> {
+    let entries = list["entries"].as_array().unwrap();
+    let mut found = entries
+        .iter()
+        .filter(|entry| entry["item"] == *item && !entry["over"].is_null());
+    let entry = found.next()?;
+    assert!(found.next().is_none(), "an overspend is listed once");
+    let over = entry["over"]["minor_units"].as_i64().unwrap();
+    Some((entry["kind"].as_str().unwrap(), over))
+}
+
+/// Free money has 50.40 for the overspends in all: what the books no longer need goes to the
+/// restaurants.
+#[tokio::test]
+async fn a_cover_shrinks_its_entry_or_takes_it_off() {
+    let world = world().await;
+    let month = world.one_of_everything().await;
+    let list = world.read(LIST).await;
+    assert_eq!(over_of(&list, &month.books), Some(("auto_covered", 6_400)));
+    let wanted = Some(("needs_a_source", 64_000));
+    assert_eq!(over_of(&list, &month.restaurants), wanted);
+
+    let whole = cover(&from(&month.hobbies), &month.books, 6_400);
+    world.cover(&whole).await;
+    let list = world.read(LIST).await;
+    assert_eq!(over_of(&list, &month.books), None, "covered whole");
+
+    let part = cover(&from(&month.trip), &month.restaurants, 24_600);
+    world.cover(&with(part, "confirmed", json!(true))).await;
+    let list = world.read(LIST).await;
+    let wanted = Some(("needs_a_source", 39_400));
+    assert_eq!(over_of(&list, &month.restaurants), wanted, "covered partly");
+    let entry = &list["entries"][0];
+    assert_eq!(entry["rest"], usd(1_000), "what is left to find");
+    let sources = entry["sources"].as_array().unwrap();
+    let offers = |item: &Value| sources.iter().any(|source| source["from"] == from(item));
+    assert!(!offers(&month.trip), "the trip gave all it had");
+    assert!(offers(&month.hobbies), "the hobbies have some left");
+
+    let rest = cover(&from(&month.hobbies), &month.restaurants, 1_000);
+    world.cover(&rest).await;
+    let list = world.read(LIST).await;
+    let wanted = Some(("covered_from_free_money", 38_400));
+    assert_eq!(
+        over_of(&list, &month.restaurants),
+        wanted,
+        "no more to find"
+    );
+}
+
+#[tokio::test]
+async fn a_raised_threshold_asks_for_less() {
+    let world = world().await;
+    let month = world.one_of_everything().await;
+    let threshold = "/api/v1/household/thresholds/USD";
+    for (case, auto_cover, kind) in [
+        ("the default", Value::Null, "covered_from_free_money"),
+        ("just below", json!(11_999), "covered_from_free_money"),
+        ("raised to it", json!(12_000), "auto_covered"),
+    ] {
+        let body = json!({"auto_cover": auto_cover});
+        world.admin_send(Method::PUT, threshold, &body).await;
+        let list = world.read(LIST).await;
+        assert_eq!(over_of(&list, &month.cafes), Some((kind, 12_000)), "{case}");
+        let restaurants = Some(("needs_a_source", 64_000));
+        assert_eq!(over_of(&list, &month.restaurants), restaurants, "{case}");
+    }
+}
+
+/// The list sums every account, so a token that doesn't see them all gets one refusal, whatever
+/// there is.
+#[tokio::test]
+async fn a_partial_token_is_refused_the_same_whatever_there_is() {
+    let world = world().await;
+    let mine = world.funded("Mine", 1).await;
+    let mut refusals = Vec::new();
+    for (case, grants) in [
+        ("all at balances", vec![all(Balances)]),
+        ("one account at transactions", vec![on(mine, Transactions)]),
+    ] {
+        let token = world.token(Scope::Read, grants).await;
+        let answer = world.send(Method::GET, LIST, &token, None).await;
+        assert_eq!(answer.0, StatusCode::FORBIDDEN, "{case}");
+        refusals.push((case, token, answer));
+    }
+
+    world.one_of_everything().await;
+
+    for (case, token, before) in refusals {
+        let after = world.send(Method::GET, LIST, &token, None).await;
+        assert!(after == before, "{case}: the same refusal");
+    }
+    let token = world.token(Scope::Read, vec![all(Transactions)]).await;
+    let (status, _) = world.send(Method::GET, LIST, &token, None).await;
+    assert_eq!(status, StatusCode::OK, "all at transactions");
 }
 
 #[tokio::test]
