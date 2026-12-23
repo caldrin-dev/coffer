@@ -98,10 +98,7 @@ impl World {
                 &forecast["settled"][0]["amount"],
             ),
             ("October's bucket", &buckets["buckets"][0]["planned"]),
-            (
-                "the report's settled line",
-                &report["settled"][0]["amount"],
-            ),
+            ("the report's settled line", &report["settled"][0]["amount"]),
             ("the report's row", &report["rows"][0]["planned"]),
         ] {
             assert!(*read == usd(amount), "{case} reads another month");

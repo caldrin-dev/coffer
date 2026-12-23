@@ -259,8 +259,9 @@ pub struct GoalRow {
     /// Charges left out of `spent_against`: removed, revised or possibly duplicates.
     pub left_out: Money,
     /// What was linked to it in another currency than `currency`, the month's target's, one amount
-    /// per currency, net: it is in neither `spent_against` nor `left_out`. What `left_out` would
-    /// hold of it, were it in `currency`, is in here too.
+    /// per currency, net, negative where more was refunded than spent: it is in neither
+    /// `spent_against` nor `left_out`. What `left_out` would hold of it, were it in `currency`,
+    /// is in here too.
     pub other_currencies: Vec<Money>,
 }
 

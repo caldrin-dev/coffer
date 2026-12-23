@@ -297,6 +297,16 @@ async fn a_goal_shows_what_is_linked_to_it_in_another_currency() {
         shown.contains(&format!("Spent from it so far 0 JPY {apart}: 36.00 USD")),
         "the dollars are said beside what was spent"
     );
+
+    world
+        .spend_linked(checking, "2026-10-22", 5_600, travel, &trip)
+        .await;
+    let refunded = text_of(&admin.get(PAGE).await.body);
+
+    assert!(
+        refunded.contains(&format!("{apart}: 20.00 USD more refunded than spent")),
+        "a net refund isn't said as spending"
+    );
 }
 
 #[tokio::test]

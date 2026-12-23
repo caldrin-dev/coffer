@@ -29,8 +29,9 @@ pub struct GoalProgress {
     /// the goal's own, paid early, or an earlier round's: the forecast's `goal_spent_by_start`
     /// caution says it. 0 once the goal is completed.
     pub spent_by_start: Money,
-    /// What is linked to it in another currency than its target's, one amount per currency: it is
-    /// not in `spent` and changes no other number.
+    /// What is linked to it in another currency than its target's, one net amount per currency,
+    /// positive for spending and negative where more was refunded than spent: it is not in
+    /// `spent` and changes no other number.
     pub other_currencies: Vec<Money>,
     /// What covers took from it for overspent buckets, up to this month.
     pub drawn: Money,

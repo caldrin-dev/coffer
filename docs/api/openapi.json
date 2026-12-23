@@ -13919,7 +13919,7 @@
             "items": {
               "$ref": "#/components/schemas/Money"
             },
-            "description": "What is linked to it in another currency than `target`'s, which is `month`'s, one amount\nper currency: it is not in `spent` and changes no other number."
+            "description": "What is linked to it in another currency than `target`'s, which is `month`'s, one net\namount per currency, positive for spending and negative where more was refunded than\nspent: it is not in `spent` and changes no other number."
           },
           "remaining": {
             "$ref": "#/components/schemas/Money",
@@ -13975,7 +13975,7 @@
             "items": {
               "$ref": "#/components/schemas/Money"
             },
-            "description": "What is linked to it in another currency than `target`'s, one amount per currency: it is\nnot in `spent` and lowers no need."
+            "description": "What is linked to it in another currency than `target`'s, one net amount per currency,\npositive for spending and negative where more was refunded than spent: it is not in\n`spent` and lowers no need."
           },
           "spent": {
             "$ref": "#/components/schemas/Money"
@@ -14012,7 +14012,7 @@
             "items": {
               "$ref": "#/components/schemas/Money"
             },
-            "description": "What is linked to it in another currency than its target's, one amount per currency: it is\nnot in `spent` and changes no other number."
+            "description": "What is linked to it in another currency than its target's, one net amount per currency,\npositive for spending and negative where more was refunded than spent: it is not in\n`spent` and changes no other number."
           },
           "remaining": {
             "$ref": "#/components/schemas/Money",
@@ -14075,7 +14075,7 @@
             "items": {
               "$ref": "#/components/schemas/Money"
             },
-            "description": "What was linked to it in another currency than `currency`, the month's target's, one amount\nper currency, net: it is in neither `spent_against` nor `left_out`. What `left_out` would\nhold of it, were it in `currency`, is in here too."
+            "description": "What was linked to it in another currency than `currency`, the month's target's, one amount\nper currency, net, negative where more was refunded than spent: it is in neither\n`spent_against` nor `left_out`. What `left_out` would hold of it, were it in `currency`,\nis in here too."
           },
           "spent_against": {
             "$ref": "#/components/schemas/Money",

@@ -321,7 +321,12 @@ fn cover_months(
         today,
         from,
         through,
-        items: items_over(&now.items, months_read(from, through, today), today, &settled),
+        items: items_over(
+            &now.items,
+            months_read(from, through, today),
+            today,
+            &settled,
+        ),
         spent_transactions: read
             .spent_transactions
             .iter()
