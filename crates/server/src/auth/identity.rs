@@ -23,6 +23,7 @@ use webauthn_rs::prelude::{
 };
 
 use super::passkeys::{Ceremony, CeremonyId, EnrollTarget, Passkeys};
+use super::sessions::{self, SignedIn};
 use super::staging_fixture::{is_staging_fixture, on_localhost};
 use super::{AuthError, audit};
 use crate::config::Config;
@@ -396,8 +397,9 @@ impl Identity {
 
     /// Finishes an enrollment: in one transaction, creates the member (setup
     /// ⇒ admin, new-member ⇒ the invite's role) or picks the re-enroll
-    /// target, spends the invite, stores the passkey and audits it all, with
-    /// the enrolling member as the actor.
+    /// target, spends the invite, stores the passkey, ends every session the
+    /// member had, starts the new one and audits it all, with the enrolling
+    /// member as the actor. Earlier passkeys and agent tokens stay.
     ///
     /// # Errors
     ///
@@ -412,7 +414,7 @@ impl Identity {
         ceremony: CeremonyId,
         label: TokenName,
         cred: RegisterPublicKeyCredential,
-    ) -> Result<MemberId, AuthError> {
+    ) -> Result<SignedIn, AuthError> {
         let now = self.clock.now();
         let Ceremony::Enrollment {
             invite,
@@ -505,8 +507,11 @@ impl Identity {
             Some(invite),
         )
         .await?;
+        // A new member has none; a re-enrolling one may have lost the device they are on.
+        sessions::end_all_but(&mut tx, now, &member_actor(member), member, None).await?;
+        let cookie = sessions::start(&mut tx, &self.key, &self.config, now, member).await?;
         tx.commit().await?;
-        Ok(member)
+        Ok(SignedIn { member, cookie })
     }
 
     /// Starts registering another passkey for the actor.
@@ -574,7 +579,10 @@ impl Identity {
         Ok(id)
     }
 
-    /// Removes one of the actor's passkeys, never the last one.
+    /// Removes one of the actor's passkeys, never the last one, and, in the
+    /// same transaction, ends every session of the member but the actor's
+    /// own: whoever holds the passkey's device may be signed in on it. Agent
+    /// tokens stay.
     ///
     /// # Errors
     ///
@@ -599,6 +607,7 @@ impl Identity {
             AuditChanges::new().unset("label", removed.label),
         )
         .await?;
+        sessions::end_all_but(&mut tx, now, &actor.into(), actor.member, actor.session()).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -638,8 +647,9 @@ impl Identity {
         Ok((self.passkeys.insert(ceremony, now)?, options))
     }
 
-    /// Verifies a sign-in assertion, stores the credential's new state and
-    /// audits `session.login`.
+    /// Verifies a sign-in assertion and, in one transaction, stores the
+    /// credential's new state, starts the session and audits
+    /// `session.login`.
     ///
     /// # Errors
     ///
@@ -651,7 +661,7 @@ impl Identity {
         &self,
         ceremony: CeremonyId,
         cred: PublicKeyCredential,
-    ) -> Result<MemberId, AuthError> {
+    ) -> Result<SignedIn, AuthError> {
         let now = self.clock.now();
         let Ceremony::Login { member, state } = self.passkeys.take(&ceremony, now)? else {
             return Err(AuthError::CeremonyExpired);
@@ -702,8 +712,9 @@ impl Identity {
             AuditChanges::new().set("passkey", record.id),
         )
         .await?;
+        let cookie = sessions::start(&mut tx, &self.key, &self.config, now, member).await?;
         tx.commit().await?;
-        Ok(member)
+        Ok(SignedIn { member, cookie })
     }
 
     /// Changes `member`'s role, refusing to demote the last active admin.
@@ -770,7 +781,7 @@ impl Identity {
             return Err(AuthError::LastAdmin);
         }
         tx.set_member_disabled(member, now).await?;
-        tx.delete_sessions_for_member(member).await?;
+        tx.delete_sessions_for_member(member, None, now).await?;
         tx.revoke_tokens_for_member(member, now).await?;
         revoke_invites_created_by(&mut tx, now, &actor.into(), member).await?;
         audit(

@@ -50,12 +50,13 @@ async fn session_resolves_to_member_actor() {
         .await
         .unwrap();
 
+    let session = stored(&server, &cookie).await.id;
     assert_eq!(
         actor,
         Actor {
             member: alice,
             role: Role::Admin,
-            via: Via::Session
+            via: Via::Session(session)
         }
     );
 }
@@ -254,7 +255,7 @@ async fn resolve_uses_current_role_and_refuses_disabled_member() {
     let admin = Actor {
         member: alice,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_domain::ids::SessionId::new()),
     };
     let link = server
         .identity

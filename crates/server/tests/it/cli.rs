@@ -91,7 +91,7 @@ async fn recover_admin_prints_a_reenroll_link() {
             .unwrap()
             .id,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_domain::ids::SessionId::new()),
     };
     let invite = server
         .identity

@@ -99,18 +99,32 @@ impl StoreTx {
         expect_one(result.rows_affected())
     }
 
-    /// Delete every session of a member (zero is fine).
+    /// Delete every session of a member but `keep` (zero is fine), expired ones included.
+    /// Returns how many of those deleted were still live at `now`.
     ///
     /// # Errors
     ///
     /// Backend failures only.
-    pub async fn delete_sessions_for_member(&mut self, member: MemberId) -> Result<(), StoreError> {
-        sqlx::query("DELETE FROM sessions WHERE member_id = ?")
-            .bind(member.to_string())
-            .execute(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        Ok(())
+    pub async fn delete_sessions_for_member(
+        &mut self,
+        member: MemberId,
+        keep: Option<SessionId>,
+        now: Timestamp,
+    ) -> Result<u32, StoreError> {
+        // `IS NOT`: with nothing to keep it compares with NULL, which no id is.
+        let live: Vec<bool> = sqlx::query_scalar(
+            "DELETE FROM sessions WHERE member_id = ? AND id IS NOT ? \
+             RETURNING idle_expires_at > ? AND absolute_expires_at > ?",
+        )
+        .bind(member.to_string())
+        .bind(keep.map(|id| id.to_string()))
+        .bind(now.as_millisecond())
+        .bind(now.as_millisecond())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let live = live.into_iter().filter(|live| *live).count();
+        Ok(u32::try_from(live).unwrap_or(u32::MAX))
     }
 }
 
@@ -149,5 +163,30 @@ impl Store {
         .await
         .map_err(StoreError::from_sqlx)?;
         session_from_row(&row)
+    }
+
+    /// Whether `member`'s session `id` is still there and has neither idled out nor passed
+    /// its absolute lifetime.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures only.
+    pub async fn session_is_live(
+        &self,
+        member: MemberId,
+        id: SessionId,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ? AND member_id = ? \
+             AND idle_expires_at > ? AND absolute_expires_at > ?)",
+        )
+        .bind(id.to_string())
+        .bind(member.to_string())
+        .bind(now.as_millisecond())
+        .bind(now.as_millisecond())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(StoreError::from_sqlx)
     }
 }

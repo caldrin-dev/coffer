@@ -19,7 +19,7 @@ pub use access::AccessResolver;
 pub use agent_tokens::AgentTokens;
 pub use identity::{Identity, InvitePreview};
 pub use passkeys::{CeremonyId, Passkeys};
-pub use sessions::{COOKIE_NAME, Sessions, clear_session_cookie, session_cookie};
+pub use sessions::{COOKIE_NAME, Sessions, SignedIn, clear_session_cookie, session_cookie};
 
 /// Why an identity operation failed. Every message is safe to show the
 /// person who attempted it: none echoes input, tokens or internal detail.

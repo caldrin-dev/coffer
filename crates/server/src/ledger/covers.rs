@@ -195,7 +195,7 @@ impl Ledger {
             amount: new.amount,
             member: actor.member,
             agent: match actor.via {
-                Via::Session => None,
+                Via::Session(_) => None,
                 Via::Agent { token, .. } => Some(token),
             },
             created_at: now,

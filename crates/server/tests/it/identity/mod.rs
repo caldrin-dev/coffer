@@ -20,7 +20,7 @@ fn session(member: MemberId, role: Role) -> Actor {
     Actor {
         member,
         role,
-        via: Via::Session,
+        via: Via::Session(coffer_domain::ids::SessionId::new()),
     }
 }
 

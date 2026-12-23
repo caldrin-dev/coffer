@@ -49,7 +49,7 @@ async fn world() -> World {
         alice: Actor {
             member,
             role: Role::Admin,
-            via: Via::Session,
+            via: Via::Session(coffer_domain::ids::SessionId::new()),
         },
     }
 }

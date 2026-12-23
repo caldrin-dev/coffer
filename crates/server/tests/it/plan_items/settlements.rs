@@ -106,7 +106,7 @@ impl World {
         let actor = Actor {
             member: bob,
             role: Role::Member,
-            via: Via::Session,
+            via: Via::Session(coffer_domain::ids::SessionId::new()),
         };
         let (record, secret) = self
             .server

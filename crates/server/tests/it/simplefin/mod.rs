@@ -175,7 +175,7 @@ async fn world_with_env(vars: &[(&str, &str)]) -> World {
     let alice = Actor {
         member,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_domain::ids::SessionId::new()),
     };
     let (_, writer) = server
         .agent_tokens

@@ -239,6 +239,7 @@ async fn enroll_first_admin(
             credential(&options, id, key),
         )
         .await
+        .map(|signed_in| signed_in.member)
 }
 
 fn is_public_passkey(result: &Result<MemberId, AuthError>) -> bool {
@@ -286,7 +287,7 @@ async fn a_member_promoted_after_trying_the_public_key_cannot_stop_the_server() 
     let admin = Actor {
         member: admin_id,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_domain::ids::SessionId::new()),
     };
     let invite = server
         .identity
@@ -297,7 +298,7 @@ async fn a_member_promoted_after_trying_the_public_key_cannot_stop_the_server() 
     let member = Actor {
         member: member_id,
         role: Role::Member,
-        via: Via::Session,
+        via: Via::Session(coffer_domain::ids::SessionId::new()),
     };
 
     let (ceremony, options) = server.identity.begin_add_passkey(&member).await.unwrap();

@@ -213,6 +213,9 @@ fn passkeys_card(passkeys: &[PasskeyRecord], csrf: &str) -> Markup {
     html! {
         section.card {
             h2 { "Passkeys" }
+            p.item-meta {
+                "Removing a passkey signs you out everywhere but here. Agent tokens keep working: revoke them below."
+            }
             ul.items {
                 @for passkey in passkeys {
                     li.item {

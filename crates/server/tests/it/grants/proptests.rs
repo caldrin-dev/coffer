@@ -108,7 +108,10 @@ fn resolver_never_exceeds_the_scope_ceiling() {
                     }
                 }
             }
-            let session = Actor { via: Via::Session, ..actor };
+            let session = Actor {
+                via: Via::Session(coffer_domain::ids::SessionId::new()),
+                ..actor
+            };
             let uniform = world.server.access.resolve(&session).await.unwrap();
             proptest::prop_assert!(uniform.sees_every_account(grant_ceiling(session.effective_scope())));
             Ok(())

@@ -98,7 +98,7 @@ impl<'h> World<'h> {
         let actor = Actor {
             member,
             role: Role::Admin,
-            via: Via::Session,
+            via: Via::Session(coffer_domain::ids::SessionId::new()),
         };
         let token = token(&server, &actor, Scope::Admin).await;
         let fx = FxService::new(

@@ -41,7 +41,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json, Router};
 use coffer_domain::identity::Actor;
-use coffer_domain::ids::MemberId;
+
 use coffer_store::Member;
 use serde::de::DeserializeOwned;
 
@@ -50,7 +50,7 @@ use super::api;
 use super::browser_reports;
 use super::extract::session_cookie_value;
 use super::problem::{Problem, ProblemCode, set_retry_after};
-use crate::auth::{AuthError, session_cookie};
+use crate::auth::{AuthError, SignedIn, session_cookie};
 use crate::config::Config;
 use crate::ledger::LedgerError;
 use crate::themes::Look;
@@ -378,20 +378,19 @@ impl FromRequestParts<AppState> for PageSession {
     }
 }
 
-/// Starts a session for `member` after a successful ceremony: sets the
+/// Hands the browser the session a successful ceremony started: sets the
 /// cookie and tells the script where to go.
 /// A session already held by the browser is ended first, so signing in
 /// again never leaves the old one alive.
-async fn start_session(
+async fn hand_over_session(
     state: &AppState,
     headers: &HeaderMap,
-    member: MemberId,
+    signed_in: &SignedIn,
 ) -> Result<Response, AuthError> {
     if let Some(old) = session_cookie_value(headers) {
         state.sessions.logout(old).await?;
     }
-    let token = state.sessions.create(member).await?;
-    let cookie = session_cookie(&token, state.config.session_absolute);
+    let cookie = session_cookie(&signed_in.cookie, state.config.session_absolute);
     Ok((
         [(header::SET_COOKIE, cookie)],
         Json(serde_json::json!({ "redirect": "/" })),

@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentTokenId, MemberId};
+use crate::ids::{AgentTokenId, MemberId, SessionId};
 use crate::policy::TokenAreas;
 
 /// Why an identity value was rejected. Messages never echo the input.
@@ -310,7 +310,9 @@ label_type!(
 /// How an actor authenticated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Via {
-    Session,
+    /// A browser session, always named, so what ends a member's other sessions can keep
+    /// the one that asked.
+    Session(SessionId),
     Agent {
         token: AgentTokenId,
         scope: Scope,
@@ -334,7 +336,7 @@ impl Actor {
     pub fn effective_scope(&self) -> Scope {
         let ceiling = role_ceiling(self.role);
         match self.via {
-            Via::Session => ceiling,
+            Via::Session(_) => ceiling,
             Via::Agent { scope, .. } => ceiling.min(scope),
         }
     }
@@ -344,8 +346,17 @@ impl Actor {
     #[must_use]
     pub fn areas(&self) -> TokenAreas {
         match self.via {
-            Via::Session => TokenAreas::Everything,
+            Via::Session(_) => TokenAreas::Everything,
             Via::Agent { areas, .. } => areas,
+        }
+    }
+
+    /// The session this actor acts through; none for an agent.
+    #[must_use]
+    pub fn session(&self) -> Option<SessionId> {
+        match self.via {
+            Via::Session(session) => Some(session),
+            Via::Agent { .. } => None,
         }
     }
 }

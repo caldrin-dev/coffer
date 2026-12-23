@@ -399,7 +399,7 @@ async fn only_a_member_who_may_manage_the_connection_releases_it() {
     let outsider = Actor {
         member: coffer_domain::ids::MemberId::new(),
         role: Role::Member,
-        via: Via::Session,
+        via: Via::Session(coffer_domain::ids::SessionId::new()),
     };
 
     for (actor, why) in [

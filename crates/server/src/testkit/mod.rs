@@ -438,17 +438,13 @@ impl TestServer {
     /// A software passkey that verifies the user, as Face ID would.
     #[must_use]
     pub fn authenticator(&self) -> SoftAuthenticator {
-        SoftAuthenticator::new(Arc::clone(&self.identity), Arc::clone(&self.sessions), true)
+        SoftAuthenticator::new(Arc::clone(&self.identity), true)
     }
 
     /// A software passkey that cannot verify the user.
     #[must_use]
     pub fn authenticator_without_user_verification(&self) -> SoftAuthenticator {
-        SoftAuthenticator::new(
-            Arc::clone(&self.identity),
-            Arc::clone(&self.sessions),
-            false,
-        )
+        SoftAuthenticator::new(Arc::clone(&self.identity), false)
     }
 }
 

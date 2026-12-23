@@ -89,7 +89,7 @@ fn owner(actor: &Actor) -> IdempotencyOwner {
         member: actor.member,
         agent: match actor.via {
             Via::Agent { token, .. } => Some(token),
-            Via::Session => None,
+            Via::Session(_) => None,
         },
     }
 }

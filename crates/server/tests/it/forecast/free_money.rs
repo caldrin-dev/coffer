@@ -43,7 +43,7 @@ impl World {
                 .enroll(&invite, "bob", "Bob")
                 .await,
             role: Role::Member,
-            via: Via::Session,
+            via: Via::Session(coffer_domain::ids::SessionId::new()),
         };
         self.server
             .agent_tokens

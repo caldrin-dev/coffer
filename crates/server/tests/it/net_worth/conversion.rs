@@ -93,7 +93,7 @@ async fn reason_in_production(vars: &[(&str, &str)]) -> Value {
     let alice = Actor {
         member: MemberId::new(),
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_domain::ids::SessionId::new()),
     };
     let today = state
         .clock

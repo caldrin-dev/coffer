@@ -37,7 +37,7 @@ pub(super) async fn writers_over(server: TestServer) -> Writers {
     let alice = Actor {
         member,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_domain::ids::SessionId::new()),
     };
     Writers { server, alice }
 }

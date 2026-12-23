@@ -176,7 +176,7 @@ impl World {
         Actor {
             member,
             role: Role::Member,
-            via: Via::Session,
+            via: Via::Session(coffer_domain::ids::SessionId::new()),
         }
     }
 

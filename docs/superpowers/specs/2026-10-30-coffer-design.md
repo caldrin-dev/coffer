@@ -289,12 +289,15 @@ coffer uses:
   registers a passkey and creates the member. Admins can list and revoke
   pending invites.
 - **Passkey management:** members can add and remove passkeys; removing the
-  last passkey is refused. Admins can disable a member (kills sessions and
-  revokes their tokens).
+  last passkey is refused. Removing one ends every other session of the
+  member, in the same transaction and audited with the count; the session that
+  removed it stays, and so do agent tokens, which the page says. Admins can
+  disable a member (kills sessions and revokes their tokens).
 - **Recovery:** an admin can issue a "re-enroll" link for a member who lost all
   passkeys (same properties as an invite). If the only admin loses all
   passkeys, a CLI command on the host mints an admin re-enroll link (host
-  access is the root of trust).
+  access is the root of trust). Re-enrolling ends every session the member had
+  and starts a new one; earlier passkeys and agent tokens stay until removed.
 - **Sessions:** cookie-based, `HttpOnly`, `Secure`, `SameSite=Strict`, CSRF
   protection on forms, idle and absolute expiry. Sessions are only for the
   web pages; the JSON API and MCP accept agent tokens. (A future UI will call
@@ -2027,7 +2030,7 @@ most the oldest 20,000 open transactions, and `complete: false` says it stopped.
 transactions without the write lock, and fills 100 at a time, deciding again under the lock, since a person
 may have got there first. Each batch also asks again whether the actor may, reading the token, the member,
 the grants and the rule as they are now, so revoking a token or a grant, or disabling a member, stops a run
-at its next batch; a session is read through its member, since an actor doesn't name the session. Each batch commits its `transaction.rule_applied` entries and a `rule.apply`
+at its next batch, and so does ending the session it was started from. Each batch commits its `transaction.rule_applied` entries and a `rule.apply`
 entry with its counts, then rests 25 ms. Stopped partway, what is done stays done and audited, and running
 it again carries on. So one run may leave several `rule.apply` entries.
 

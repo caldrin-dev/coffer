@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use super::layout::{Frame, auth_card, key_icon, page};
-use super::{ApiJson, PageError, start_session};
+use super::{ApiJson, PageError, hand_over_session};
 use crate::auth::{AuthError, CeremonyId, InvitePreview};
 use crate::http::AppState;
 use crate::http::problem::Problem;
@@ -50,7 +50,10 @@ async fn link_page(
                 }
             }
             InvitePreview::Reenroll => {
-                p { "Add a new passkey to your existing account." }
+                p {
+                    "Add a new passkey to your existing account. This signs you out everywhere else. "
+                    "Your other passkeys and your agent tokens keep working: remove or revoke them on the Account page."
+                }
             }
         }
         label.field {
@@ -117,11 +120,11 @@ async fn finish(
 ) -> Result<Response, Problem> {
     let ceremony = CeremonyId::from_str(&body.ceremony)?;
     let label = TokenName::parse(&body.label).map_err(AuthError::Invalid)?;
-    let member = state
+    let signed_in = state
         .identity
         .finish_enrollment(ceremony, label, body.credential)
         .await?;
-    Ok(start_session(&state, &headers, member).await?)
+    Ok(hand_over_session(&state, &headers, &signed_in).await?)
 }
 
 fn non_empty(value: &str) -> Option<&str> {

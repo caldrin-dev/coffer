@@ -19,7 +19,7 @@ async fn a_read_token_lists_the_members_the_api_answers() {
     let alice = Actor {
         member: alice_id,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_domain::ids::SessionId::new()),
     };
     let invite = server
         .identity

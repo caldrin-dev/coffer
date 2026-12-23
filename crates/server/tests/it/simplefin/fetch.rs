@@ -115,7 +115,7 @@ async fn default_test_server_never_reaches_a_real_bridge() {
     let alice = Actor {
         member,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_domain::ids::SessionId::new()),
     };
     let refused = server
         .sync

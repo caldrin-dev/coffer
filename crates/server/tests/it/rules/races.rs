@@ -192,7 +192,7 @@ async fn a_member_disabled_midway_writes_nothing_more_and_a_new_role_applies() {
     let running = Actor {
         member: bob,
         role: Role::Admin,
-        via: Via::Session,
+        via: Via::Session(coffer_domain::ids::SessionId::new()),
     };
     world
         .server
@@ -202,6 +202,32 @@ async fn a_member_disabled_midway_writes_nothing_more_and_a_new_role_applies() {
         .unwrap();
 
     let answer = world.ledger.fill_rule_batch(&running, parsed, &[id]).await;
+
+    assert!(matches!(
+        answer,
+        Err(LedgerError::Auth(AuthError::Unauthenticated))
+    ));
+    assert_eq!(world.stored(id).await.splits.len(), 0);
+}
+
+#[tokio::test]
+async fn a_session_ended_midway_writes_nothing_more() {
+    let world = world().await;
+    let account = world.account("Everyday").await;
+    let feed = world.feed(&account).await;
+    let id = world.arrive(&feed, "a", -100, "SHOP").await;
+    let groceries = world.category("Groceries").await;
+    let rule = world.filing("SHOP", groceries).await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.delete_session(world.alice.session().unwrap())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let answer = world
+        .ledger
+        .fill_rule_batch(&world.alice, rule.parse().unwrap(), &[id])
+        .await;
 
     assert!(matches!(
         answer,
