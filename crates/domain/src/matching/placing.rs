@@ -1,11 +1,13 @@
 //! The rules of matching v2, over one fetch (spec §8.4). M1, records already
 //! known, is the caller's: only new ones come here.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::nearby::{Nearby, Purchase};
+use super::nearby::{Apart, Nearby, Pending, Purchase, day_number};
 use super::pairing::pair_by_day;
-use super::{Candidate, Incoming, Other, Placement, Replaced, Reported};
+use super::{
+    Candidate, DATE_TOLERANCE_DAYS, Incoming, MOST_CANDIDATES, Other, Placement, Replaced, Reported,
+};
 use crate::ids::TransactionId;
 
 /// Where each of `records` goes, in their order: the new records of one fetch
@@ -14,16 +16,22 @@ use crate::ids::TransactionId;
 ///
 /// No transaction is joined by two records, apart from a record and the one of
 /// the same fetch that replaces it. The order of either list changes nothing.
+/// A new one is flagged with [`MOST_CANDIDATES`] others at most.
 #[must_use]
 pub fn place(records: &[Incoming], candidates: &[Candidate]) -> Vec<Placement> {
     let bought: Vec<Purchase<'_>> = records.iter().map(Purchase::of_record).collect();
     let known: Vec<Purchase<'_>> = candidates.iter().map(Purchase::of_candidate).collect();
+    let mut by_id: Vec<usize> = (0..records.len()).collect();
+    by_id.sort_by_key(|&record| &records[record].id);
+    let mut by_transaction: Vec<usize> = (0..candidates.len()).collect();
+    by_transaction.sort_by_key(|&place| candidates[place].transaction);
     let mut fetch = Fetch {
-        near: Nearby::new(&known),
         records,
         candidates,
         bought: &bought,
         known: &known,
+        by_id: &by_id,
+        by_transaction: &by_transaction,
         placed: vec![None; records.len()],
         taken: HashMap::new(),
     };
@@ -35,31 +43,36 @@ pub fn place(records: &[Incoming], candidates: &[Candidate]) -> Vec<Placement> {
         });
         fetch.pair_alike(likeness, |candidate| &candidate.description_key);
     }
-    let unclear = fetch.pair_only_matches();
-    fetch.flag_the_rest(unclear)
+    fetch.pair_only_matches();
+    fetch.flag_the_rest()
 }
 
 /// The transactions that may be the same purchase as `record`, whose own
 /// transaction just took its amount: those near it of that amount that no
-/// record of its connection is in, unless they are holds of that connection.
-/// `candidates` leaves out the ones the fetch's records joined.
+/// record of its connection is in, unless they are holds of that connection; the
+/// nearest [`MOST_CANDIDATES`]. `candidates` leaves out the ones the fetch's
+/// records joined.
 #[must_use]
 pub fn same_amount_elsewhere<'a>(
     record: &Incoming,
     candidates: impl IntoIterator<Item = &'a Candidate>,
 ) -> Vec<TransactionId> {
-    let bought = Purchase::of_record(record);
-    candidates
-        .into_iter()
-        .filter(|candidate| {
-            let known = Purchase::of_candidate(candidate);
-            !candidate.live_source_from_same_connection
-                && !candidate.own_hold
-                && known.amount == bought.amount
-                && known.within_days(&bought)
-        })
-        .map(|candidate| candidate.transaction)
-        .collect()
+    let day = day_number(record.posted_on);
+    let mut nearest = BTreeSet::new();
+    for candidate in candidates {
+        let apart = (day_number(candidate.posted_on) - day).abs();
+        if candidate.amount_minor == record.amount_minor
+            && apart <= DATE_TOLERANCE_DAYS
+            && candidate.own_form == Reported::Nothing
+            && !candidate.own_hold
+        {
+            nearest.insert((apart, candidate.transaction));
+            if nearest.len() > MOST_CANDIDATES {
+                nearest.pop_last();
+            }
+        }
+    }
+    nearest.into_iter().map(|(_, one)| one).collect()
 }
 
 /// Which records and candidates of one amount and key M3 pairs, in this order.
@@ -102,13 +115,29 @@ impl Likeness {
     }
 }
 
+/// Whether the fetch's connection, or without a record of it here any other, still
+/// reports this transaction in `form`. What it lists itself says more: a new record
+/// beside it is another purchase or its other form, whatever others report. One it
+/// posted from a hold of its own has no other form left.
+fn shows(candidate: &Candidate, form: Reported) -> bool {
+    match candidate.own_form {
+        Reported::Nothing => candidate.reported == form || candidate.reported == Reported::Both,
+        own => own == form && !(form == Reported::Posted && candidate.own_hold_posted),
+    }
+}
+
+/// How near what a record may be is: its days and amount apart, then its id.
+type Nearness<'a> = (Apart, Option<TransactionId>, &'a str);
+
 /// A fetch being placed. Records and candidates are named by their places.
 struct Fetch<'a> {
     records: &'a [Incoming],
     candidates: &'a [Candidate],
     bought: &'a [Purchase<'a>],
     known: &'a [Purchase<'a>],
-    near: Nearby<'a>,
+    /// The places of the records in the order of their ids, and of the candidates.
+    by_id: &'a [usize],
+    by_transaction: &'a [usize],
     placed: Vec<Option<Placement>>,
     /// The transactions joined, and the record that did.
     taken: HashMap<TransactionId, usize>,
@@ -129,7 +158,7 @@ impl<'a> Fetch<'a> {
     /// Whether a new record may still join `candidate`.
     fn open(&self, candidate: usize) -> bool {
         let one = &self.candidates[candidate];
-        !one.live_source_from_same_connection && !self.taken.contains_key(&one.transaction)
+        one.own_form == Reported::Nothing && !self.taken.contains_key(&one.transaction)
     }
 
     /// M2: a record naming the one it replaces joins that one's transaction. One
@@ -203,7 +232,11 @@ impl<'a> Fetch<'a> {
         }
         for Alike { mut new, mut open } in alike.into_values() {
             new.sort_by(|&a, &b| self.rank(a).cmp(&self.rank(b)));
-            open.sort_by_key(|&place| (self.known[place].day, self.candidates[place].transaction));
+            // Of one day, what this fetch lost comes before what was gone already.
+            open.sort_by_key(|&place| {
+                let one = &self.candidates[place];
+                (self.known[place].day, one.orphaned, one.transaction)
+            });
             let days = |places: &[usize], of: &[Purchase<'_>]| -> Vec<i64> {
                 places.iter().map(|&place| of[place].day).collect()
             };
@@ -213,128 +246,170 @@ impl<'a> Fetch<'a> {
         }
     }
 
+    /// Whether M4 or M5 may pair a record with a candidate near it, of its amount or
+    /// a hold it may have posted from.
+    fn may_pair(&self, record: usize, place: usize) -> bool {
+        let (candidate, known) = (&self.candidates[place], &self.known[place]);
+        let bought = &self.bought[record];
+        if known.amount == bought.amount {
+            // M5. What this connection called it, or nobody reports any more, isn't
+            // another shop's purchase.
+            let told = candidate.own_hold || candidate.own_key.is_some() || candidate.orphaned;
+            !(told && known.differs_in_key(bought))
+        } else {
+            // M4. Another hold, for another amount, doesn't replace it, and one gone
+            // since an earlier fetch may have been given up.
+            candidate.own_hold && !candidate.orphaned && !self.records[record].pending
+        }
+    }
+
+    /// The candidates still open, by amount, and those that are holds by key.
+    fn still_open(&self) -> Nearby<'a> {
+        let open = self.by_transaction.iter().copied();
+        let open = open.filter(|&place| self.open(place));
+        Nearby::new(self.known, open, |place| self.candidates[place].own_hold)
+    }
+
     /// M4 and M5: a record and a candidate that may be one purchase, though the
     /// amount or the words differ, pair when each is the other's only such match.
-    /// Returns what each record left may be, by its place.
-    fn pair_only_matches(&mut self) -> BTreeMap<usize, BTreeSet<TransactionId>> {
-        let mut matches: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        let mut wanted: HashMap<usize, u32> = HashMap::new();
-        let mut unclear: BTreeMap<usize, BTreeSet<TransactionId>> = BTreeMap::new();
-        for (record, bought) in self.bought.iter().enumerate() {
-            if self.placed[record].is_some() {
-                continue;
-            }
-            for place in self.near.of(bought) {
-                if !self.open(place) {
-                    continue;
-                }
-                let (candidate, known) = (&self.candidates[place], &self.known[place]);
-                let hold = candidate.own_hold;
-                let pairs = if known.amount == bought.amount {
-                    // M5. One shop's hold isn't another shop's purchase.
-                    !(hold && known.differs_in_key(bought))
-                } else if hold && known.may_post_as(bought) {
-                    // M4. Another hold, for another amount, doesn't replace it, and
-                    // one gone since an earlier fetch may have been given up.
-                    !self.records[record].pending && !candidate.orphaned
-                } else {
-                    continue;
+    fn pair_only_matches(&mut self) {
+        let left = || {
+            let records = self.by_id.iter().copied();
+            records.filter(|&record| self.placed[record].is_none())
+        };
+        let open = self.still_open();
+        let records = Nearby::new(self.bought, left(), |record| !self.records[record].pending);
+        let only_matches: Vec<(usize, usize)> = left()
+            .filter_map(|record| {
+                let may_be = |place| self.may_pair(record, place);
+                let matches = open.nearest(&self.bought[record], Pending::Others, 2, may_be);
+                let [(_, only)] = matches[..] else {
+                    return None;
                 };
-                if pairs {
-                    matches.entry(record).or_default().push(place);
-                    *wanted.entry(place).or_default() += 1;
-                }
-                let may_be = unclear.entry(record).or_default();
-                may_be.insert(candidate.transaction);
-            }
+                let may_be = |record| self.may_pair(record, only);
+                let wanted = records.nearest(&self.known[only], Pending::Itself, 2, may_be);
+                (wanted.len() == 1).then_some((record, only))
+            })
+            .collect();
+        for (record, only) in only_matches {
+            self.join(record, self.candidates[only].transaction);
         }
-        for (record, places) in matches {
-            if let [only] = places[..]
-                && wanted.get(&only) == Some(&1)
-            {
-                self.join(record, self.candidates[only].transaction);
-                unclear.remove(&record);
-            }
-        }
-        // A hold passed over for one record may have gone to another.
-        for may_be in unclear.values_mut() {
-            may_be.retain(|transaction| !self.taken.contains_key(transaction));
-        }
-        unclear
     }
 
     /// M6: what is left becomes new, flagged with what it may be and with its
     /// other form (pending beside posted) wherever that is.
-    fn flag_the_rest(
-        self,
-        mut unclear: BTreeMap<usize, BTreeSet<TransactionId>>,
-    ) -> Vec<Placement> {
-        let others = Nearby::new(self.bought);
-        let reported: HashMap<TransactionId, Reported> = self
-            .candidates
-            .iter()
-            .map(|candidate| (candidate.transaction, candidate.reported))
-            .collect();
-        let mut placements = Vec::with_capacity(self.records.len());
-        for (record, placed) in self.placed.iter().enumerate() {
-            if let Some(placed) = placed {
-                placements.push(placed.clone());
-                continue;
+    fn flag_the_rest(self) -> Vec<Placement> {
+        let open = self.still_open();
+        let forms = [Reported::Pending, Reported::Posted];
+        let [pending, posted] = forms.map(|form| OtherForm::of(&self, form));
+        let mut brought: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &record in self.by_id {
+            if let Some(Placement::With(replacement)) = self.placed[record] {
+                brought.entry(replacement).or_default().push(record);
             }
-            let bought = &self.bought[record];
-            let pending = self.records[record].pending;
-            let may_be = unclear.remove(&record).unwrap_or_default();
-            let mut may_be: BTreeSet<Other> = may_be.into_iter().map(Other::Transaction).collect();
-            let other_form = if pending {
-                Reported::Posted
-            } else {
-                Reported::Pending
-            };
-            for place in self.near.of(bought) {
-                let candidate = &self.candidates[place];
-                if candidate.reported == other_form
-                    && !self.taken.contains_key(&candidate.transaction)
-                    && are_two_forms(bought, pending, &self.known[place])
-                {
-                    may_be.insert(Other::Transaction(candidate.transaction));
-                }
-            }
-            for place in others.of(bought) {
-                if self.records[place].pending == pending
-                    || !are_two_forms(bought, pending, &self.bought[place])
-                {
-                    continue;
-                }
-                match &self.placed[place] {
-                    // What it joined is of the other form if nothing else says
-                    // otherwise.
-                    Some(Placement::Join(transaction)) => {
-                        let before = reported.get(transaction);
-                        if before.is_none_or(|&was| was == other_form || was == Reported::Nothing) {
-                            may_be.insert(Other::Transaction(*transaction));
-                        }
-                    }
-                    // Of two new ones the posted one is flagged.
-                    None if !pending => {
-                        may_be.insert(Other::Record(place));
-                    }
-                    _ => {}
-                }
-            }
-            placements.push(Placement::New(may_be.into_iter().collect()));
         }
-        placements
+        let place_of = |record: usize| {
+            if let Some(placed) = &self.placed[record] {
+                return placed.clone();
+            }
+            let mut may_be: BTreeMap<Other, Nearness<'_>> = BTreeMap::new();
+            let mut add = |other: Other, near: Nearness<'a>| {
+                let nearest = may_be.entry(other).or_insert(near);
+                *nearest = near.min(*nearest);
+            };
+            // A hold it replaces, new as well, may be one another provider holds.
+            let holds = brought.get(&record).into_iter().flatten();
+            for &one in [record].iter().chain(holds) {
+                let bought = &self.bought[one];
+                for (apart, place) in
+                    open.nearest(bought, Pending::Others, MOST_CANDIDATES, |_| true)
+                {
+                    let transaction = self.candidates[place].transaction;
+                    add(
+                        Other::Transaction(transaction),
+                        (apart, Some(transaction), ""),
+                    );
+                }
+            }
+            let (form, looked_for) = if self.records[record].pending {
+                (&posted, Pending::Itself)
+            } else {
+                (&pending, Pending::Others)
+            };
+            let bought = &self.bought[record];
+            for (apart, place) in
+                form.candidates
+                    .nearest(bought, looked_for, MOST_CANDIDATES, |_| true)
+            {
+                let transaction = self.candidates[place].transaction;
+                add(
+                    Other::Transaction(transaction),
+                    (apart, Some(transaction), ""),
+                );
+            }
+            for (apart, place) in form
+                .records
+                .nearest(bought, looked_for, MOST_CANDIDATES, |_| true)
+            {
+                let (other, id) = match self.placed[place] {
+                    Some(Placement::Join(transaction)) => {
+                        (Other::Transaction(transaction), Some(transaction))
+                    }
+                    _ => (Other::Record(place), None),
+                };
+                add(other, (apart, id, &self.records[place].id));
+            }
+            let mut nearest: Vec<_> = may_be
+                .into_iter()
+                .map(|(other, near)| (near, other))
+                .collect();
+            nearest.sort_unstable();
+            nearest.truncate(MOST_CANDIDATES);
+            let mut others: Vec<Other> = nearest.into_iter().map(|(_, other)| other).collect();
+            others.sort_unstable();
+            Placement::New(others)
+        };
+        (0..self.records.len()).map(place_of).collect()
     }
 }
 
-/// Whether a record and another purchase, one of them pending and the other
-/// posted, may be the two forms of one: the same amount, or the same key and a
-/// posted amount near the pending one.
-fn are_two_forms(record: &Purchase<'_>, record_pending: bool, other: &Purchase<'_>) -> bool {
-    let (pending, posted) = if record_pending {
-        (record, other)
-    } else {
-        (other, record)
-    };
-    pending.amount == posted.amount || pending.may_post_as(posted)
+/// What a new record of the opposite form is flagged with.
+struct OtherForm<'a> {
+    /// The transactions no record of the fetch joined.
+    candidates: Nearby<'a>,
+    /// The fetch's records that joined one and, when pending, the new ones: of two
+    /// new ones the posted one is flagged.
+    records: Nearby<'a>,
+}
+
+impl<'a> OtherForm<'a> {
+    fn of(fetch: &Fetch<'a>, form: Reported) -> Self {
+        let candidates = fetch.by_transaction.iter().copied().filter(|&place| {
+            let candidate = &fetch.candidates[place];
+            !fetch.taken.contains_key(&candidate.transaction) && shows(candidate, form)
+        });
+        let pending = form == Reported::Pending;
+        let holds = fetch.candidates.iter();
+        let holds = holds.filter(|candidate| candidate.own_hold && !candidate.orphaned);
+        let holds: HashSet<TransactionId> = holds.map(|one| one.transaction).collect();
+        // A posted record that took a hold of its connection has no other form left.
+        let took_a_hold = |record: usize, transaction: TransactionId| {
+            holds.contains(&transaction)
+                || fetch.records[record].replaces == Some(Replaced::Transaction(transaction))
+        };
+        let records = fetch.by_id.iter().copied().filter(|&record| {
+            fetch.records[record].pending == pending
+                && match fetch.placed[record] {
+                    Some(Placement::Join(transaction)) => {
+                        pending || !took_a_hold(record, transaction)
+                    }
+                    None => pending,
+                    Some(_) => false,
+                }
+        });
+        Self {
+            candidates: Nearby::new(fetch.known, candidates, |_| true),
+            records: Nearby::new(fetch.bought, records, |_| true),
+        }
+    }
 }

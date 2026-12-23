@@ -14,6 +14,7 @@ mod pending;
 mod regrouping;
 mod reimport;
 mod split_amounts;
+mod two_forms;
 
 use coffer_domain::accounts::{AccountKind, ConnectionLabel};
 use coffer_domain::identity::{Actor, Role, Via};

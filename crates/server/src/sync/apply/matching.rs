@@ -43,8 +43,18 @@ pub(super) struct Repriced {
 
 /// The account's transactions around a fetch's records.
 struct Around {
-    rows: Vec<CandidateRow>,
+    rows: HashMap<TransactionId, CandidateRow>,
     candidates: Vec<Candidate>,
+}
+
+fn form_of<'s>(records: impl Iterator<Item = &'s SourceRecord>) -> Reported {
+    let (pending, posted): (Vec<_>, Vec<_>) = records.partition(|source| source.fields.pending);
+    match (pending.is_empty(), posted.is_empty()) {
+        (true, true) => Reported::Nothing,
+        (false, true) => Reported::Pending,
+        (true, false) => Reported::Posted,
+        (false, false) => Reported::Both,
+    }
 }
 
 fn incoming(record: &Record, replaces: Option<Replaced>) -> Incoming {
@@ -168,7 +178,7 @@ impl Apply<'_> {
             let mut sources = row.sources.iter();
             sources.any(|source| source.connection != self.connection)
         };
-        let shared = around.rows.iter().filter(elsewhere);
+        let shared = around.rows.values().filter(elsewhere);
         let shared: HashSet<i64> = shared.map(|row| row.amount_minor).collect();
         // The pending ones first: a posted one may be flagged with them.
         for pending in [true, false] {
@@ -275,6 +285,7 @@ impl Apply<'_> {
             .map_err(|_| SyncError::Invalid(DATE_OUT_OF_RANGE))?;
         let rows = self.tx.match_candidates(account.id, from, to).await?;
         let candidates = rows.iter().map(|row| self.candidate(row)).collect();
+        let rows = rows.into_iter().map(|row| (row.transaction, row)).collect();
         Ok(Around { rows, candidates })
     }
 
@@ -287,16 +298,14 @@ impl Apply<'_> {
             .iter()
             .filter(|source| own(source) && vanished(source))
             .max_by_key(|source| (source.first_seen_at, source.id));
-        let reported = match (
-            live().any(|source| source.fields.pending),
-            live().any(|source| !source.fields.pending),
-        ) {
-            (false, false) => Reported::Nothing,
-            (true, false) => Reported::Pending,
-            (false, true) => Reported::Posted,
-            (true, true) => Reported::Both,
-        };
-        let live_own = live().any(|source| own(&source));
+        let own_form = form_of(live().filter(own));
+        let live_own = own_form != Reported::Nothing;
+        // Every record it has came after it, so it was made for one that is gone.
+        let own_hold_posted = own_form == Reported::Posted
+            && row
+                .sources
+                .iter()
+                .all(|source| own(&source) && row.created_at < source.first_seen_at);
         Candidate {
             transaction: row.transaction,
             posted_on: row.posted_on,
@@ -305,13 +314,14 @@ impl Apply<'_> {
             own_key: last_own
                 .map(|source| description_key(source.fields.description.as_str()))
                 .filter(|key| !key.is_empty()),
-            live_source_from_same_connection: live_own,
+            own_form,
+            own_hold_posted,
             own_hold: !live_own
                 && row.pending
                 && row.sources.iter().all(|source| source.fields.pending)
                 && (last_own.is_some() || row.sources.is_empty()),
             orphaned: row.sources.is_empty(),
-            reported,
+            reported: form_of(live()),
         }
     }
 
@@ -320,9 +330,9 @@ impl Apply<'_> {
     async fn stays(
         &mut self,
         transaction: TransactionId,
-        rows: &[CandidateRow],
+        rows: &HashMap<TransactionId, CandidateRow>,
     ) -> Result<bool, SyncError> {
-        let row = rows.iter().find(|row| row.transaction == transaction);
+        let row = rows.get(&transaction);
         let kept = row.is_some_and(|row| {
             row.sources.is_empty() || !row.sources.iter().all(|one| self.is_vanished(&one.id))
         });
@@ -342,14 +352,6 @@ impl Apply<'_> {
         around: &Around,
         joined: &HashSet<TransactionId>,
     ) -> Result<(), SyncError> {
-        let open = around
-            .candidates
-            .iter()
-            .filter(|candidate| !joined.contains(&candidate.transaction));
-        let mut others = same_amount_elsewhere(&one.by, open);
-        if others.is_empty() {
-            return Ok(());
-        }
         let current = self.tx.get_transaction(one.transaction).await?;
         if current.amount_minor != one.by.amount_minor {
             return Ok(());
@@ -358,16 +360,16 @@ impl Apply<'_> {
         // One connection reports a purchase once: two it posted are two.
         let ignored = [&self.vanished, self.vanishing];
         let posted = posted_connections(&current.sources, &ignored);
-        others.retain(|other| {
-            let sources = around
-                .rows
-                .iter()
-                .find(|row| row.transaction == *other)
-                .map_or(&[][..], |row| &row.sources);
-            !listing.contains(other)
+        let open = around.candidates.iter().filter(|candidate| {
+            let other = &candidate.transaction;
+            let sources = around.rows.get(other).map_or(&[][..], |row| &row.sources);
+            candidate.amount_minor == one.by.amount_minor
+                && !joined.contains(other)
+                && !listing.contains(other)
                 && !current.duplicate_candidates.contains(other)
                 && posted_connections(sources, &ignored).is_disjoint(&posted)
         });
+        let others = same_amount_elsewhere(&one.by, open);
         if others.is_empty() {
             return Ok(());
         }

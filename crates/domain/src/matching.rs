@@ -116,9 +116,12 @@ pub struct Candidate {
     /// The key of the vanished record of the fetch's own connection, when it
     /// has one: that provider's own words, whoever's the transaction shows.
     pub own_key: Option<String>,
-    /// It has a source from the fetch's connection that the fetch still
-    /// reports (vanished sources do not count): no new record joins it.
-    pub live_source_from_same_connection: bool,
+    /// What the records the fetch's own connection still reports say of it
+    /// (vanished ones do not count). With any, no new record joins it.
+    pub own_form: Reported,
+    /// It was a hold of the fetch's connection, and no other's, before that
+    /// connection reported it posted.
+    pub own_hold_posted: bool,
     /// It is pending, and so is every source, one of them a vanished record of
     /// the fetch's connection; or it is pending and has no source left. What
     /// posts instead of it is this provider's to say.

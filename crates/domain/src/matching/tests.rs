@@ -5,8 +5,8 @@ use proptest::prelude::{Just, Strategy, any, prop_oneof};
 use proptest::sample::Index;
 
 use super::{
-    Candidate, DATE_TOLERANCE_DAYS, Incoming, Other, Placement, Replaced, Reported,
-    description_key, fingerprint, place, same_amount_elsewhere,
+    Candidate, DATE_TOLERANCE_DAYS, Incoming, MOST_CANDIDATES, Other, Placement, Replaced,
+    Reported, description_key, fingerprint, place, same_amount_elsewhere,
 };
 use crate::ids::TransactionId;
 
@@ -36,7 +36,8 @@ fn known(day: i8, amount_minor: i64, description: &str) -> Candidate {
         amount_minor,
         description_key: description_key(description),
         own_key: None,
-        live_source_from_same_connection: false,
+        own_form: Reported::Nothing,
+        own_hold_posted: false,
         own_hold: false,
         orphaned: false,
         reported: Reported::Posted,
@@ -208,7 +209,8 @@ fn m3_posts_the_connections_own_hold_first() {
     ];
     assert_eq!(
         place(&records, std::slice::from_ref(&gone)),
-        [join(&gone), flagged(&[&gone])]
+        [join(&gone), new()],
+        "a provider that lists what became of its hold and another one lists two"
     );
     let done = known(7, -290, "METRO FARE");
     let both = [done.clone(), gone.clone()];
@@ -234,7 +236,7 @@ fn m3_reads_the_providers_own_words_too() {
 #[test]
 fn a_live_record_of_the_connection_keeps_others_out() {
     let mut sibling = known(10, -500, "BLUE BOTTLE");
-    sibling.live_source_from_same_connection = true;
+    sibling.own_form = Reported::Posted;
     let record = posted("a", 10, -500, "BLUE BOTTLE");
     assert_eq!(place(&[record], &[sibling]), [new()]);
 }
@@ -366,11 +368,123 @@ fn m6_flags_a_record_beside_its_other_form() {
         reported: Reported::Both,
         ..shown
     };
+    let place_beside =
+        |candidate: &Candidate| place(std::slice::from_ref(&held), std::slice::from_ref(candidate));
     assert_eq!(
-        place(&[held], &[both]),
-        [new()],
-        "its pending form is there"
+        place_beside(&both),
+        [flagged(&[&both])],
+        "two others report its two forms, and it may be the same purchase"
     );
+    let listed = |own_form, own_hold_posted| Candidate {
+        own_form,
+        own_hold_posted,
+        ..both.clone()
+    };
+    let pending_there = listed(Reported::Pending, false);
+    assert_eq!(
+        place_beside(&pending_there),
+        [new()],
+        "its connection's pending form is there"
+    );
+    let posted_there = listed(Reported::Posted, false);
+    assert_eq!(place_beside(&posted_there), [flagged(&[&posted_there])]);
+    assert_eq!(
+        place_beside(&listed(Reported::Posted, true)),
+        [new()],
+        "that one posted from a hold of its own"
+    );
+}
+
+/// A connection lists its hold, in a transaction another one posted, and its posted form.
+#[test]
+fn m6_reads_the_connections_own_form_first() {
+    let shown = Candidate {
+        own_form: Reported::Pending,
+        reported: Reported::Both,
+        ..known(5, -500, "BISTRO CENTRAL")
+    };
+    let record = posted("a", 6, -500, "BISTRO CENTRAL");
+    assert_eq!(
+        place(&[record], std::slice::from_ref(&shown)),
+        [flagged(&[&shown])]
+    );
+}
+
+/// What a connection called a purchase that is gone, posted or not, isn't what it calls
+/// another; nor is one nobody reports any more.
+#[test]
+fn m5_what_is_gone_is_not_another_shops_purchase() {
+    let record = posted("a", 6, -500, "BREAKROOM VENDING");
+    let shared = Candidate {
+        own_key: Some(description_key("CITY PARKING")),
+        ..known(5, -500, "Parking, city")
+    };
+    let orphan = Candidate {
+        orphaned: true,
+        reported: Reported::Nothing,
+        ..known(5, -500, "CITY PARKING")
+    };
+    for gone in [shared, orphan] {
+        assert_eq!(
+            place(std::slice::from_ref(&record), std::slice::from_ref(&gone)),
+            [flagged(&[&gone])]
+        );
+    }
+}
+
+/// Of one day, the hold this fetch lost goes before one that stayed for its notes.
+#[test]
+fn m3_takes_the_hold_just_gone_before_an_older_one() {
+    let older = Candidate {
+        orphaned: true,
+        own_key: None,
+        ..hold(5, -290, "METRO FARE")
+    };
+    let gone = hold(5, -290, "METRO FARE");
+    let record = pending("a", 5, -290, "METRO FARE");
+    assert_eq!(place(&[record], &[older, gone.clone()]), [join(&gone)]);
+}
+
+/// Thousands alike, nothing else known of them: each is flagged with the nearest few.
+#[test]
+fn a_flood_is_flagged_with_the_nearest_few() {
+    let records: Vec<Incoming> = (0..10_000)
+        .map(|id| {
+            let day = 5 + i8::try_from(id % 3).unwrap();
+            let id = format!("{id:05}");
+            if id.ends_with(['0', '2', '4', '6', '8']) {
+                pending(&id, day, -500, "12")
+            } else {
+                posted(&id, day, -500, "12")
+            }
+        })
+        .collect();
+    let candidates: Vec<Candidate> = (0..10_000).map(|_| known(7, -500, "12")).collect();
+    let of = |placement: &Placement| match placement {
+        Placement::New(others) => others.len(),
+        _ => 0,
+    };
+    for some in [&candidates[..0], &candidates[..]] {
+        let placements = place(&records, some);
+        for (record, placement) in records.iter().zip(&placements) {
+            let wanted = if record.pending && some.is_empty() {
+                0
+            } else {
+                MOST_CANDIDATES
+            };
+            assert_eq!(of(placement), wanted);
+        }
+        let Placement::New(others) = &placements[1] else {
+            panic!("a new one");
+        };
+        if some.is_empty() {
+            let same_day = |other: &Other| match other {
+                Other::Record(place) => records[*place].posted_on == records[1].posted_on,
+                Other::Transaction(_) => false,
+            };
+            assert!(others.iter().all(same_day), "nearer ones were left out");
+        }
+    }
 }
 
 #[test]
@@ -379,7 +493,7 @@ fn an_amount_just_taken_is_looked_for_elsewhere() {
     let twin = known(6, -5_900, "TST* HARBOR");
     let far = known(12, -5_900, "TST* HARBOR");
     let mut mine = known(7, -5_900, "HARBOR TABLE");
-    mine.live_source_from_same_connection = true;
+    mine.own_form = Reported::Posted;
     let candidates = [
         twin,
         far,
@@ -430,7 +544,8 @@ fn a_candidate() -> impl Strategy<Value = Candidate> {
                 amount_minor,
                 description_key: key,
                 own_key: own_key.filter(|key| !key.is_empty()),
-                live_source_from_same_connection: live,
+                own_form: if live { reported } else { Reported::Nothing },
+                own_hold_posted: false,
                 own_hold: own_hold && !live,
                 orphaned: own_hold && !live && reported == Reported::Nothing,
                 reported,
@@ -455,8 +570,7 @@ fn fetch_of(drafts: Vec<Draft>, candidates: &[Candidate]) -> Vec<Incoming> {
             None
         } else {
             let one = index.get(candidates);
-            (!one.live_source_from_same_connection)
-                .then_some(Replaced::Transaction(one.transaction))
+            (one.own_form == Reported::Nothing).then_some(Replaced::Transaction(one.transaction))
         }
     };
     drafts
@@ -529,7 +643,7 @@ proptest::proptest! {
                 Placement::Join(transaction) => {
                     proptest::prop_assert!(joined.insert(*transaction), "joined twice");
                     let one = candidates.iter().find(|c| c.transaction == *transaction).unwrap();
-                    proptest::prop_assert!(!one.live_source_from_same_connection);
+                    proptest::prop_assert!(one.own_form == Reported::Nothing);
                     let apart = i64::from((one.posted_on - record.posted_on).get_days()).abs();
                     proptest::prop_assert!(
                         apart <= DATE_TOLERANCE_DAYS || record.replaces.is_some()
