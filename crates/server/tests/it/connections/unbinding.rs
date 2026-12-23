@@ -11,7 +11,7 @@ use coffer_domain::ids::{AgentTokenId, ProviderAccountId};
 use coffer_domain::money::Currency;
 use coffer_domain::policy::{TokenAreas, WriteArea};
 use coffer_domain::sync::SyncTrigger;
-use coffer_server::ledger::transactions::{Patch, TransactionPatch};
+use coffer_server::ledger::transactions::{NewManualTransactionInput, Patch, TransactionPatch};
 use coffer_server::sync::SyncError;
 use coffer_server::sync::connections::{NewLinkedAccountInput, UnbindView};
 use coffer_server::sync::provider::FetchResult;
@@ -146,6 +146,19 @@ async fn a_removed_connections_account_goes_on_by_hand() {
     assert!(!linked, "still refuses what is entered by hand");
     let entries = world.audit_actions("provider_account.unbind").await;
     assert_eq!(entries.len(), 1);
+    let coffee = NewManualTransactionInput {
+        account: target,
+        posted_on: world.day(0),
+        minor_units: -350,
+        description: "COFFEE".into(),
+        payee: None,
+        memo: None,
+        notes: None,
+    };
+    let ledger = world.server.app_state().ledger;
+    let entered = ledger.create_manual_transaction(&world.alice, coffee, None);
+    entered.await.unwrap();
+    assert_eq!(world.transactions(target).await.len(), before.len() + 1);
 
     let feed = world.provider_account(FEED).await.id;
     let again = sync.bind(&world.alice, feed, target).await;
