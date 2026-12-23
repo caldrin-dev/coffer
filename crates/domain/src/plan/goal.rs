@@ -72,7 +72,8 @@ pub struct GoalDraw {
 /// short of, never below 0. What was drawn was used elsewhere, so the goal still needs its whole
 /// target by its due date: each draw lowers it by its amount on its day, and by evenly less
 /// each day until the due date, when nothing is missing. It never falls as time passes, but on the
-/// day of a draw.
+/// day of a draw. A draw made before `start_on` counts for nothing: what was set aside then was for
+/// an earlier round of the goal, and this one started from 0.
 #[must_use]
 pub fn goal_set_aside(
     target_minor: i64,
@@ -83,7 +84,8 @@ pub fn goal_set_aside(
     at: Date,
 ) -> i64 {
     let need = goal_need(target_minor, spent_minor, start_on, due_on, at);
-    let short = draws.iter().fold(0, |short: i64, draw| {
+    let of_this_round = draws.iter().filter(|draw| draw.on >= start_on);
+    let short = of_this_round.fold(0, |short: i64, draw| {
         short.saturating_add(still_short(draw, due_on, at))
     });
     need.saturating_sub(short).max(0)
@@ -309,6 +311,14 @@ mod tests {
         assert_eq!(at(160, 40), 160, "a later due date: 250 accrued, less 90");
         assert_eq!(at(160, 100), 580, "and 45 of the 90 still to catch up");
         assert_eq!(at(30, 40), 1_000, "due before the draw: nothing is missing");
+    }
+
+    #[test]
+    fn a_goal_started_again_is_not_short_of_what_was_drawn_before() {
+        let at = |start, on| goal_set_aside(1_000, 0, &[draw(40, 90)], day(start), day(200), on);
+        assert_eq!(at(100, day(150)), 500, "started after the draw");
+        // 90 x 50 / 160 rounds down to 28.
+        assert_eq!(at(40, day(150)), 688 - 28, "started on the day of the draw");
     }
 
     #[test]
