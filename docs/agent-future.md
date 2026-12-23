@@ -122,6 +122,9 @@ These can make the saving read too high:
   will be.
 - **An account with a balance and no transactions at all**: what it paid isn't known.
 - **An unlinked transfer in** hides one out of the same amount in the same month.
+- **A transfer between two currencies whose two sides are both still pending** gets no rate
+  caution. Nobody has checked that they agree, and what they differ by, which may be spending,
+  isn't counted.
 
 These make it read too low:
 
