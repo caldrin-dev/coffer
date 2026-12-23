@@ -1252,21 +1252,27 @@ come in the order below, and each has a `kind`.
   fund), `available`, `takes` (the `rest`, or all the source has), `needs_confirmation` and, for a
   goal, `goal_catches_up_by`. Send `from` to `POST /api/v1/covers` with `takes` as the `amount`,
   and `confirmed: true` only once the member said yes to a source that `needs_confirmation`.
-  `sources` can be empty.
+  `sources` can be empty. A person can then take back a cover this item gave
+  (`GET /api/v1/covers`, `DELETE /api/v1/covers/{cover_id}`; this month only), which gives it that
+  money back and leaves as much uncovered in the bucket it covered, or leave the overspend: taking
+  back 50 to clear an overspend of 8 leaves 50 to cover elsewhere.
 - **Read the list again after each cover.** Each entry offers all a source has, so two entries can
   offer the same money.
 - **Not offered**, though a cover would be accepted: a budget for which free money holds nothing
   this month (one that repeats less often than monthly, outside the month of its occurrence), a
-  bucket holding a cover it doesn't need (undo that cover first), a bill or a one-off that is over
-  or was given more by this month's covers than it lent, and an emergency fund that paid for none of
+  bucket holding a cover it doesn't need (undo that cover first), a bill or a one-off that was
+  given more by this month's covers than it lent, and an emergency fund that paid for none of
   the overspends. The emergency fund's `available` is what already came out of it:
   covering from it records that and moves nothing.
 - **A source once taken is never asked for again.** The overspend is listed for exactly `takes`
   less, and no other entry asks for more, so following the offers in any order ends.
 - **An overspent bill or one-off that lent more than it was given** gets back first what it still
   had to pay or had saved, which lowers no overspend. Buckets and goals are offered to it only for
-  what is past that. Lessons of 100 a week that lent 50 and paid 108 for one week are over by 8 with
-  no bucket or goal offered: undo the cover they gave.
+  what it lent and no longer had, and for none when it lent no more than that money, even if its
+  payments put it over too. Lessons of 100 a week that lent 50 and paid 108 for one week are over by
+  8 with no bucket or goal offered: undo the cover they gave.
+- **A bill or a one-off that is over lends what it has left**, for what that takes off another
+  overspend. Its own stays listed, with sources until it lends and without them for what it lent.
 - **The heads-up** (`ahead_of_pace`) comes only once a quarter of the month has gone by, and never
   for a budget that repeats less often than monthly or one with nothing left.
 - **A bill a person settled** as paid or skipped is never listed as differing.

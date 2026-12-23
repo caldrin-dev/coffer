@@ -359,8 +359,9 @@ change something above, this section wins.
    (then its excess has simply come from free money). Free money goes to the smallest overspends
    of each currency first, by their size before covers, and what the emergency fund covers is never
    asked for again. A source is offered only for what it takes off the overspend, so none is offered
-   for what a bill lent out of money it has yet to pay or saved, which comes back to it first; and a
-   bill that is over, or was given more than it lent, lends nothing. A budget that repeats less often than monthly is listed only for the part of its
+   for what a bill lent out of money it has yet to pay or saved, which comes back to it first. A
+   bill that is over lends what it has left, its own overspend stays listed, and once it lent, what
+   it lent is not asked for again. A bill given more than it lent lends nothing. A budget that repeats less often than monthly is listed only for the part of its
    overspend that this month's spending caused: what it is over by now less what it was over by at the
    end of last month, both at today's plan, less this month's covers. The list also holds covers no longer needed, budgets ahead of pace,
    bills of this month paid at another amount and how many transactions wait for a review. "Not now" on the invest

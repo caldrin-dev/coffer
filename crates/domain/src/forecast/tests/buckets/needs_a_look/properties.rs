@@ -157,6 +157,12 @@ pub(super) fn with_a_goal() -> impl Strategy<Value = ForecastInput> {
     })
 }
 
+/// What `item`'s bucket is over by and no cover took, 0 for a goal.
+fn uncovered(buckets: &Buckets, item: PlannedItemId) -> i128 {
+    let bucket = buckets.buckets.iter().find(|one| one.item == item);
+    bucket.map_or(0, |one| one.uncovered.minor_units.into())
+}
+
 proptest! {
     /// Take the overspends away and nothing else: free money is higher by exactly what the list
     /// says it covered, and the emergency fund by what the list says it paid.
@@ -242,8 +248,8 @@ proptest! {
                 amount: takes,
                 confirmed,
             };
-            // What a cover of `takes` from `from` gives back to free money.
-            let freed = |from, takes| {
+            // The household once a cover of `takes` from `from` is made.
+            let with = |from, takes| {
                 let mut covers = input.covers.clone();
                 covers.push(CoverInput {
                     id: CoverId::new(),
@@ -253,11 +259,14 @@ proptest! {
                     to: one.item,
                     amount: takes,
                 });
-                let after = held(&with_cover_months(ForecastInput { covers, ..input.clone() }));
+                with_cover_months(ForecastInput { covers, ..input.clone() })
+            };
+            // What that cover gives back to free money.
+            let freed = |from, takes| {
                 let of = |rows: &BTreeMap<_, (i128, i128)>| {
                     rows.get(&one.over.currency).map_or(0, |(need, aside)| need + aside)
                 };
-                of(&before) - of(&after)
+                of(&before) - of(&held(&with(from, takes)))
             };
             for source in &one.sources {
                 let asked = request(source.from, source.takes, !source.needs_confirmation);
@@ -271,16 +280,13 @@ proptest! {
                 let freed = freed(source.from, source.takes);
                 prop_assert_eq!(freed, wanted, "a source frees another amount than it gives");
             }
-            // A bill that lent more than it was given gets that back first, so it may be offered
-            // less than a cover may take: `follow` says that what it is offered comes off.
+            // A bill that lent more than it was given gets that back first, which frees money and
+            // lowers no overspend of its own: what counts for it is what comes off that.
             let lent = answer.buckets.iter().any(|bucket| {
                 bucket.item == one.item
                     && bucket.kind != BucketKind::Budget
                     && bucket.covered_out.minor_units > bucket.covered_in.minor_units
             });
-            if lent {
-                continue;
-            }
             for (from, has) in could_lend(&answer) {
                 let takes = Money {
                     minor_units: has.minor_units.min(one.rest.minor_units),
@@ -299,19 +305,33 @@ proptest! {
                     prop_assert!(listed.is_none(), "money that is free already is offered");
                     continue;
                 }
-                // It gives what covered it first, and is over again; or it is over already.
-                let is_bill_in_need = answer.buckets.iter().any(|one| {
-                    is_from(one.item)
-                        && one.kind != BucketKind::Budget
-                        && (one.over.minor_units > 0
-                            || one.covered_in.minor_units > one.covered_out.minor_units)
-                });
-                if is_bill_in_need {
+                let after = buckets_of(&with(from, takes));
+                // A bill that gives what covered it is over again.
+                let is_over_again = |id| {
+                    uncovered(&after, id) > uncovered(&answer, id)
+                        && answer.buckets.iter().any(|one| {
+                            one.item == id && one.kind != BucketKind::Budget
+                        })
+                };
+                if matches!(from, CoverSource::Bucket(id) if is_over_again(id)) {
                     prop_assert!(listed.is_none(), "money that a bill needs is offered");
                     continue;
                 }
                 let offered = listed.map_or(0, |source| i128::from(source.takes.minor_units));
-                prop_assert!(freed(from, takes) <= offered, "a source could give more");
+                if !lent {
+                    prop_assert!(freed(from, takes) <= offered, "a source could give more");
+                    continue;
+                }
+                // Past what it is offered for, not all that it gives comes off.
+                if offered < i128::from(takes.minor_units) {
+                    let minor_units = i64::try_from(offered).unwrap() + 1;
+                    let more = Money { minor_units, ..takes };
+                    let after = buckets_of(&with(from, more));
+                    let lowered = uncovered(&answer, one.item) - uncovered(&after, one.item);
+                    // A budget free money holds nothing for has nothing to give.
+                    let is_there = freed(from, more) > offered;
+                    prop_assert!(!is_there || lowered <= offered, "a source could give more");
+                }
             }
         }
     }

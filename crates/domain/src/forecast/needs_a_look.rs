@@ -139,7 +139,9 @@ pub enum LookEntry {
 ///
 /// An overspent bill or one-off that lent more than it was given gets back first what it had left
 /// to pay or had saved, which lowers no overspend. So a bucket or a goal is offered to it only for
-/// the part of `rest` past that, if any.
+/// what it lent and no longer had, and for none when it lent no more than that money. An overspent
+/// bill is a source itself while it has money left, and once it lent, its own overspend stays
+/// listed with that money no longer asked for.
 ///
 /// Four sources it accepts aren't offered, since their money isn't there to take:
 ///
@@ -147,8 +149,8 @@ pub enum LookEntry {
 ///   monthly outside the month of its occurrence;
 /// - a bucket with a `cover_not_needed` entry, which would give that part first, and it is free
 ///   already: undo that cover and read the list again;
-/// - a bill or a one-off that is over, or that was covered this month for more than it lent, which
-///   would give that part first and be over again;
+/// - a bill or a one-off that was covered this month for more than it lent, which would give that
+///   part first and be over again;
 /// - an emergency fund that paid for none of the overspends, or that nobody can say did, or whose
 ///   part is covered from it already.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -369,18 +371,15 @@ fn sources(
             |caution| matches!(caution, Caution::CoverNotNeeded { to, .. } if *to == bucket.item),
         )
     };
-    // What a bill gives comes first out of what covered it, so it would be over again. One that is
-    // over needs its money back before anything covers it, so the same money would be asked for
-    // again.
-    let is_bill_in_need = |bucket: &&Bucket| {
+    // What a bill gives comes first out of what covered it, so it would be over again.
+    let is_covered_bill = |bucket: &&Bucket| {
         bucket.kind != BucketKind::Budget
-            && (bucket.over.minor_units > 0
-                || bucket.covered_in.minor_units > bucket.covered_out.minor_units)
+            && bucket.covered_in.minor_units > bucket.covered_out.minor_units
     };
     let lending = buckets
         .buckets
         .iter()
-        .filter(|bucket| !has_unneeded_cover(bucket) && !is_bill_in_need(bucket));
+        .filter(|bucket| !has_unneeded_cover(bucket) && !is_covered_bill(bucket));
     let lenders = lending.map(|bucket| {
         let left = bucket.left;
         let frees = held

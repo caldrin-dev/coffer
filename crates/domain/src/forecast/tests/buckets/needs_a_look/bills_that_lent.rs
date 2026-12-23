@@ -1,21 +1,24 @@
-//! A bill with weeks left to pay may lend their money. What it is given goes back there first, so
-//! no source is offered for money that would not come off its overspend, and one that is over
-//! lends nothing.
+//! A bill with weeks left to pay may lend their money, one that is over too. What it is given goes
+//! back there first, so no source is offered for money that would not come off its overspend.
 
 use std::collections::BTreeMap;
 
+use jiff::ToSpan;
 use jiff::civil::{Date, date};
 use proptest::prelude::{Strategy, any};
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 use proptest::{collection, option};
 
-use super::super::super::{every, fixed_fund, monthly, paid_on, with_cover_months};
+use super::super::super::{
+    cash, eur, every, fixed_fund, goal, monthly, paid_on, with_cover_months,
+};
 use super::super::shares_agree::buckets_of;
 use super::properties::{Overspend, overspends};
 use super::{TODAY, at, d, flexible, from_item, id, look, spend, usd};
-use crate::forecast::{BucketKind, ForecastInput, ItemInput, SpentTransaction};
+use crate::forecast::{BucketKind, CoverInput, ForecastInput, ItemInput, SpentTransaction};
 use crate::ids::CategoryId;
+use crate::money::Money;
 use crate::plan::{CoverSource, IntervalUnit, PlanSchedule, PlanTier};
 
 const FIRST_MONDAY: Date = date(2026, 11, 2);
@@ -32,7 +35,11 @@ fn lessons() -> ItemInput {
 /// The payment of the Monday that is `week` weeks after the first.
 fn paid(lessons: &ItemInput, week: i8, minor: i64) -> SpentTransaction {
     let on = date(2026, 11, 2 + 7 * week);
-    paid_on(lessons.category.unwrap(), usd(minor), on)
+    let amount = Money {
+        minor_units: minor,
+        ..lessons.amount
+    };
+    paid_on(lessons.category.unwrap(), amount, on)
 }
 
 /// Restaurants over by 640, hobbies with 300 left and lessons, with nothing free.
@@ -81,12 +88,37 @@ fn lends(input: &ForecastInput, from: &ItemInput, to: &ItemInput) -> bool {
     sources.any(|source| source.from == CoverSource::Bucket(id(from)))
 }
 
-/// They have 400 to pay and are over by 8. What they lent would come back before the 8, and the
-/// same 8 be asked for again.
+/// They have 400 to pay and are over by 8. They lend what comes off the restaurants' overspend,
+/// 340 of the 400 once the hobbies gave 300. Their own 8 stay listed, and nobody is asked for them
+/// once they lent: what they were given would go back to what they lent.
 #[test]
-fn a_bill_that_is_over_lends_nothing() {
+fn a_bill_that_is_over_lends_what_it_has_left() {
     let term = Term::new(lessons(), &[108]);
-    assert!(!lends(&term.input, &term.lessons, &term.restaurants));
+    let hobbies = (&term.hobbies, &term.restaurants, 300);
+    let input = term.with_covers(&[hobbies]);
+    let asked = of(&input, &term.restaurants);
+    assert_eq!(asked.rest, d(340));
+    let from_lessons = CoverSource::Bucket(id(&term.lessons));
+    let offered: Vec<_> = asked
+        .sources
+        .iter()
+        .filter(|source| source.from == from_lessons)
+        .map(|source| (source.available, source.takes))
+        .collect();
+    assert_eq!(offered, [(d(400), d(340))]);
+
+    let input = term.with_covers(&[hobbies, (&term.lessons, &term.restaurants, 340)]);
+    let mut buckets = buckets_of(&input).buckets.into_iter();
+    let lent = buckets
+        .find(|bucket| bucket.item == id(&term.lessons))
+        .unwrap();
+    assert_eq!((lent.left, lent.over), (d(60), d(8)));
+    let found = overspends(look(&input));
+    let [own] = found.as_slice() else {
+        panic!("expected the lessons alone");
+    };
+    assert_eq!((own.item, own.rest), (id(&term.lessons), d(8)));
+    assert!(own.sources.is_empty(), "the 8 would be asked for again");
 }
 
 /// They lent 50 before they were over, so whatever they are given goes to the 50 first.
@@ -139,8 +171,8 @@ fn a_bill_that_lent_more_than_it_was_given_is_still_a_source() {
     assert!(!lends(&input, &term.lessons, &term.restaurants));
 }
 
-/// A month of weekly bills and budgets that may lend to each other and did, some paid at another
-/// amount.
+/// A month of weekly bills and budgets of every tier that may lend to each other and did, some
+/// paid at another amount, in two currencies, and often a goal.
 pub(super) fn terms() -> impl Strategy<Value = ForecastInput> {
     let item = (
         any::<bool>(),
@@ -148,25 +180,39 @@ pub(super) fn terms() -> impl Strategy<Value = ForecastInput> {
         collection::vec(option::weighted(0.8, -9..10_i64), 2),
         0..200_i64,
         any::<bool>(),
+        0..8_usize,
+        proptest::bool::weighted(0.15),
     );
     (
         collection::vec(item, 2..6),
-        collection::vec((any::<u8>(), any::<u8>(), 1..20_000_i64), 0..4),
+        collection::vec((any::<u8>(), any::<u8>(), 1..20_000_i64), 0..10),
         -30_000..60_000_i64,
         option::of(0..20_000_i64),
+        option::of(1_000..100_000_i64),
     )
-        .prop_map(|(picks, covers, cash, fund)| {
+        .prop_map(|(picks, covers, cash_held, fund, trip)| {
             let mut rows = Vec::new();
             let mut items = Vec::new();
-            for (is_bill, planned, weeks, percent, ends) in picks {
+            for (is_bill, planned, weeks, percent, ends, tier, is_euro) in picks {
+                // Mostly the tier that lends to the most.
+                let tier = match tier {
+                    0 => PlanTier::MustPay,
+                    1 => PlanTier::Essentials,
+                    _ => PlanTier::Flexible,
+                };
+                let money = if is_euro { eur } else { usd };
                 if !is_bill {
-                    let item = flexible("Budget", usd(planned));
-                    rows.push(spend(&item, usd(planned * percent / 100)));
+                    let item = ItemInput {
+                        tier: Some(tier),
+                        ..flexible("Budget", money(planned))
+                    };
+                    rows.push(spend(&item, money(planned * percent / 100)));
                     items.push(item);
                     continue;
                 }
                 let item = ItemInput {
-                    amount: usd(planned),
+                    amount: money(planned),
+                    tier: Some(tier),
                     schedule: PlanSchedule::Recurring {
                         every: 1,
                         unit: IntervalUnit::Weeks,
@@ -182,13 +228,26 @@ pub(super) fn terms() -> impl Strategy<Value = ForecastInput> {
                 }
                 items.push(item);
             }
+            if let Some(minor) = trip {
+                let day = |from_today: i64| TODAY.checked_add(from_today.days()).unwrap();
+                items.push(goal("Trip", usd(minor), day(-100), day(100), 0));
+            }
             let pick = |index: u8| &items[usize::from(index) % items.len()];
+            let is_goal = |item: &ItemInput| matches!(item.schedule, PlanSchedule::Goal { .. });
             let covers = covers
                 .into_iter()
-                .filter(|&(from, to, _)| id(pick(from)) != id(pick(to)))
-                .map(|(from, to, minor)| from_item(pick(from), pick(to), minor))
+                .filter(|&(from, to, _)| id(pick(from)) != id(pick(to)) && !is_goal(pick(to)))
+                .filter(|&(from, to, _)| pick(from).amount.currency == pick(to).amount.currency)
+                .map(|(from, to, minor)| CoverInput {
+                    amount: Money {
+                        minor_units: minor,
+                        ..pick(to).amount
+                    },
+                    ..from_item(pick(from), pick(to), minor)
+                })
                 .collect();
-            let mut input = at(TODAY, usd(cash), &items, &rows);
+            let mut input = at(TODAY, usd(cash_held), &items, &rows);
+            input.accounts.push(cash("Euros", eur(cash_held / 2)));
             if let Some(minor) = fund {
                 input.emergency_funds = fixed_fund(usd(minor));
             }

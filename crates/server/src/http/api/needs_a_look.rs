@@ -25,7 +25,11 @@ use crate::http::problem::{CommonProblems, Problem};
                    when `needs_confirmation`, `confirmed: true` once a person said yes. **Two \
                    entries can offer the same money, so read the list again after each cover.** \
                    `free_money_covers` is `null` when free money has no number in this \
-                   currency.\n\
+                   currency. `sources` can be empty: a person can then take back a cover this \
+                   item gave (`listCovers`, `deleteCover`; this month only), which gives it that \
+                   money back and leaves as much uncovered in the bucket it covered, or \
+                   leave the overspend. Taking back 50 to clear an overspend of 8 leaves 50 to \
+                   cover elsewhere.\n\
                    - `covered_from_free_money`: an overspend free money absorbed whole, above \
                    the currency's `auto_cover` threshold (`listThresholds`).\n\
                    - `cover_not_needed`: `unused` of a cover pays for nothing any more. Take it \

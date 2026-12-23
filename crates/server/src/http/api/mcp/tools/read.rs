@@ -345,7 +345,12 @@ pub(super) const ROWS: &[Row] = &[
                they choose to `create_cover` with its `takes` as the amount, and \
                `confirmed: true` only once they said yes to a source that `needs_confirmation`. \
                Then read the list again before the next cover: two entries can offer the same \
-               source. A cover from the `emergency_fund` moves no money: the next read lists that \
+               source. When `sources` is empty, say what a person can do: take back a cover this \
+               item gave (`list_covers`, `delete_cover`; this month only), which gives it that \
+               money back and leaves as much uncovered in the bucket it covered, or leave the \
+               overspend. Taking back 50 to clear an overspend of 8 leaves 50 to cover \
+               elsewhere. Never take one back unasked. \
+               A cover from the `emergency_fund` moves no money: the next read lists that \
                overspend for that much less, or not at all. With `cover_limit_reached` the month \
                takes no new cover and no `sources` are offered. Of a budget that repeats less \
                often than monthly only what this month added is listed. Never report a \
