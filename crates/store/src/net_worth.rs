@@ -35,6 +35,7 @@ mod reads;
 mod runner;
 
 pub use reads::NetWorthData;
+pub(crate) use reads::fetch_net_worth;
 pub use runner::RunsThrough;
 
 /// Rows per `INSERT`: eleven binds each stay far below `SQLite`'s limit.

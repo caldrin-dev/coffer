@@ -73,6 +73,7 @@ fn report_of(data: NetWorthData, from: Date, to: Date) -> NetWorthReport {
         accounts,
         rows: data.rows,
         first_on: data.first_on,
+        with_balance: data.with_balance,
         coverage: data
             .coverage
             .iter()

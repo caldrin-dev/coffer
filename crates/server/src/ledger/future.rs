@@ -12,31 +12,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::future::{
     Future, FutureInput, FutureSettings, FutureSettingsError, HistoryPoint, compute_future,
-    is_house,
+    history_range, is_house,
 };
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::AccountId;
 use coffer_domain::money::{Currency, Money};
-use coffer_domain::net_worth::{
-    AccountSeries, MIN_VALUE_DATE, NetWorthInterval, NetWorthReport, NetWorthStatus,
-};
+use coffer_domain::net_worth::{NetWorthReport, NetWorthStatus};
 use coffer_domain::policy::WriteArea;
 use coffer_store::{AccountRecord, StoreError};
-use jiff::ToSpan as _;
 use jiff::civil::Date;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::net_worth::NetWorthQuery;
+use super::net_worth::ReportRange;
 use super::transactions::Patch;
 use super::{Ledger, LedgerError, audit};
 
 /// The audit entity of a change to Future's settings, the household's.
 const ENTITY: &str = "household";
-
-/// How many months before this one the history goes back: with this one, as many points as a
-/// net worth report may answer.
-const HISTORY_MONTHS: i64 = 999;
 
 const TOO_LARGE: &str = "the projection is too large to represent";
 const NO_DISPLAY_CURRENCY: &str = "set a display currency first";
@@ -62,9 +55,11 @@ pub struct FutureSettingsPatch {
     #[serde(default)]
     #[schema(value_type = Option<Money>)]
     pub monthly_saving: Patch<Money>,
-    /// Whether hard-to-sell accounts and mortgages count; `null` leaves it.
+    /// Whether hard-to-sell accounts and mortgages count. `null` returns to the default,
+    /// `false`.
     #[serde(default)]
-    pub include_house: Option<bool>,
+    #[schema(value_type = Option<bool>)]
+    pub include_house: Patch<bool>,
 }
 
 impl FutureSettingsPatch {
@@ -74,7 +69,8 @@ impl FutureSettingsPatch {
             target: patched(self.target, current.target),
             growth_bp: patched(self.growth_bp, current.growth_bp),
             monthly_saving: patched(self.monthly_saving, current.monthly_saving),
-            include_house: self.include_house.unwrap_or(current.include_house),
+            include_house: patched(self.include_house, Some(current.include_house))
+                .unwrap_or(FutureSettings::default().include_house),
         }
     }
 
@@ -157,17 +153,21 @@ fn settings_changes(current: FutureSettings, next: FutureSettings) -> AuditChang
     changes
 }
 
-/// Net worth at each of `report`'s points with how much of it is the house, `accounts` being
-/// what the report was made from. A bucket's accounts are in neither.
-fn history(
-    report: &NetWorthReport,
-    accounts: &[AccountRecord],
-) -> Result<Vec<HistoryPoint>, LedgerError> {
-    let house: BTreeSet<AccountId> = accounts
+/// Which of `accounts` are the house.
+fn house_accounts(accounts: &[AccountRecord]) -> BTreeSet<AccountId> {
+    accounts
         .iter()
         .filter(|record| is_house(record.liquidity, record.kind))
         .map(|record| record.id)
-        .collect();
+        .collect()
+}
+
+/// Net worth at each of `report`'s points with how much of it is the accounts of `house`. A
+/// bucket's accounts are in neither.
+fn history(
+    report: &NetWorthReport,
+    house: &BTreeSet<AccountId>,
+) -> Result<Vec<HistoryPoint>, LedgerError> {
     let mut by_day: BTreeMap<Date, i128> = BTreeMap::new();
     for series in &report.accounts {
         if !house.contains(&series.account) {
@@ -194,12 +194,6 @@ fn history(
         .collect()
 }
 
-/// Whether net worth counts this account and has never had a balance for it: the total is
-/// without it, which the report itself has no caution for.
-fn never_had_a_balance(series: &AccountSeries) -> bool {
-    series.counted && series.first_on.is_none() && series.closed_on.is_none()
-}
-
 impl Ledger {
     /// Net worth 25 years ahead in today's money, with a range, and when it reaches the
     /// household's target.
@@ -210,7 +204,7 @@ impl Ledger {
     /// amounts too large to represent; a failure to resolve access; storage failures.
     pub async fn future(&self, actor: &Actor) -> Result<Future, LedgerError> {
         self.authorize_forecast(actor).await?;
-        projected(&self.future_input(actor).await?)
+        projected(&self.future_input().await?)
     }
 
     /// Changes what the household chose for its projection, and answers the projection those
@@ -230,7 +224,7 @@ impl Ledger {
     ) -> Result<Future, LedgerError> {
         self.authorize_shared_change(actor, WriteArea::Plan).await?;
         // Read before the write lock is taken, which holds up every other writer.
-        let mut input = self.future_input(actor).await?;
+        let mut input = self.future_input().await?;
         let now = self.clock.now();
         let mut tx = self.store.begin().await?;
         let current = tx.future_settings().await?;
@@ -257,20 +251,11 @@ impl Ledger {
         Ok(answer)
     }
 
-    /// What the projection is made from, for an actor who may have all of it.
-    async fn future_input(&self, actor: &Actor) -> Result<FutureInput, LedgerError> {
-        let (today, report, accounts) = self
-            .net_worth_and_accounts(actor, |today| NetWorthQuery {
-                from: Some(
-                    today
-                        .checked_sub(HISTORY_MONTHS.months())
-                        .map_or(MIN_VALUE_DATE, |from| from.max(MIN_VALUE_DATE)),
-                ),
-                to: Some(today),
-                interval: Some(NetWorthInterval::Month),
-                account_points: Some(true),
-            })
-            .await?;
+    /// What the projection is made from, all of it from one read. It sums every account, so
+    /// the caller has already decided that its actor may read them all.
+    async fn future_input(&self) -> Result<FutureInput, LedgerError> {
+        let zone = self.timezone().await?;
+        let today = self.time.today_in(&zone);
         let data = self
             .store
             .future_data(today)
@@ -279,13 +264,21 @@ impl Ledger {
                 StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
                 other => other.into(),
             })?;
+        let house = house_accounts(&data.net_worth.accounts);
+        let range = history_range(today);
+        let asked = ReportRange {
+            from: range.from,
+            to: range.to,
+            interval: range.interval,
+            account_points: true,
+        };
+        let report = self.report_from(data.net_worth, asked, today, &zone)?;
         Ok(FutureInput {
             today,
             display: report.display_currency,
             settings: data.settings,
-            history: history(&report, &accounts)?,
-            net_worth_provisional: report.status != NetWorthStatus::Firm
-                || report.accounts.iter().any(never_had_a_balance),
+            history: history(&report, &house)?,
+            net_worth_provisional: report.status != NetWorthStatus::Firm,
             saving: data.saving,
             rates: data.rates,
         })

@@ -100,7 +100,9 @@ pub(super) async fn plan_vs_actual(
                    when one of them has no amount: `unconverted` names the accounts, and a caution \
                    says why. A `by_liquidity` line is `null` the same way. `by_currency` is the \
                    native sum per currency, with no rate involved, so nothing is omitted; only an \
-                   account with no value that day can't be in it.\n\n\
+                   account with no value that day can't be in it. An account that never had a \
+                   balance is in neither `unconverted` nor a `null` total: every sum is without \
+                   it, and `balance_missing` names it.\n\n\
                    In `accounts`, each account that is the household's says whether it counts, its \
                    `first_on` (a jump that \
                    day is an account arriving, not money) and its `closed_on` (a closed account \
@@ -123,6 +125,7 @@ pub(super) async fn plan_vs_actual(
                    an old balance on the latest point; `to_date_not_yet_filled`, later days not \
                    answered yet; `daily_value_missing`, an account with no value on a day after \
                    its first, which is a hole and not money leaving; \
+                   `balance_missing`, an open account that counts and never had a balance; \
                    `nothing_counted_after_last_point`, so the last point isn't the value now; \
                    `liability_balance_positive`, perhaps a wrong sign, added as it stands; and \
                    `closed_account_owing`, a debt still counting.\n\n\
