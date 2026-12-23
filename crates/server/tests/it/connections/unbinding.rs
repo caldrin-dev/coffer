@@ -145,6 +145,8 @@ async fn a_removed_connections_account_goes_on_by_hand() {
     assert_eq!(world.history(target).await, history);
     let linked = store.account_is_linked(target).await.unwrap();
     assert!(!linked, "still refuses what is entered by hand");
+    let bound_to = world.provider_account(FEED).await.account;
+    assert_eq!(bound_to, None, "still bound");
     let entries = world.audit_actions("provider_account.unbind").await;
     assert_eq!(entries.len(), 1);
     let coffee = NewManualTransactionInput {
