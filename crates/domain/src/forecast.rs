@@ -10,13 +10,14 @@ use jiff::civil::Date;
 use crate::ids::AccountId;
 use crate::money::{Currency, Money};
 use crate::plan::{EmergencyFund, EmergencyFundTarget, PlanSchedule, PlanTier};
-use book::{Book, Bucket, Window, buckets};
+use book::{Book, Window, buckets};
 use cautions::cautions;
 use lines::{account_line, dated_line, goal_line, not_counted};
 
 mod bill_matching;
 mod bills_paid;
 mod book;
+mod buckets;
 mod cautions;
 mod free_money;
 mod item_input;
@@ -31,6 +32,10 @@ pub use bill_matching::{
     REFUND_UNDOES_FROM_PERCENT, REFUND_UNDOES_TO_PERCENT, bills_looked_at_from, payments_read_from,
 };
 pub use bills_paid::{PaidOccurrence, TakenByBills, bills_paid_in, taken_by_bills};
+pub use buckets::{
+    Bucket, BucketKind, BucketPeriod, BucketTotals, Buckets, BucketsInput, EmergencyFundBucket,
+    GoalBucket, LongBudget, Pace, PeriodSpent, compute_buckets, long_budgets,
+};
 pub use free_money::{FreeMoney, FreeMoneyCurrency, MUST_PAY_DAYS, StillNeed, compute_free_money};
 pub use lines::{CountingFacts, left_out_of_forecast};
 pub use types::{
@@ -292,7 +297,7 @@ fn blockers(input: &ForecastInput, accounts: &[AccountLine], book: &Book) -> Vec
 /// than mixed currencies leaves every row without a surplus.
 fn settle(
     book: Book,
-    buckets: &[Bucket],
+    buckets: &[book::Bucket],
     input: &ForecastInput,
     no_surplus: bool,
     cautions: &mut Vec<Caution>,

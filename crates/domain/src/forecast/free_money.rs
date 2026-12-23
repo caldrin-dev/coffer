@@ -94,16 +94,6 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
         }
     }
 
-    let unblocked = |currency: Currency| {
-        !forecast.blockers.iter().any(|blocker| match blocker {
-            Blocker::NoCountedAccounts => true,
-            Blocker::BalanceMissing { account, .. } => input
-                .accounts
-                .iter()
-                .any(|found| found.id == *account && found.currency == currency),
-            Blocker::MixedCurrencies { .. } => false,
-        })
-    };
     let in_forecast: BTreeSet<Currency> = forecast.totals.iter().map(|row| row.currency).collect();
     // With income off, the forecast raises nothing about income, so each of its cautions
     // speaks to free money too.
@@ -120,30 +110,74 @@ pub fn compute_free_money(input: &ForecastInput) -> Result<FreeMoney, ForecastEr
             currency,
             &row,
             fund.minor_units,
-            unblocked(currency),
+            has_number(input, &forecast.blockers, currency),
         )?);
     }
 
-    let blockers: Vec<Blocker> = forecast
-        .blockers
-        .into_iter()
-        .filter(|blocker| !matches!(blocker, Blocker::MixedCurrencies { .. }))
-        .collect();
-    let status = if currencies.iter().all(|row| row.free_money.is_none()) {
+    let blockers = blockers_apart(forecast.blockers);
+    let any_number = currencies.iter().any(|row| row.free_money.is_some());
+    Ok(FreeMoney {
+        as_of: today,
+        must_pay_through,
+        status: status(any_number, &blockers, &cautions),
+        currencies,
+        blockers,
+        cautions,
+    })
+}
+
+/// Whether `blockers`, a forecast's from `input`, leave `currency` a number of its own.
+pub(super) fn has_number(input: &ForecastInput, blockers: &[Blocker], currency: Currency) -> bool {
+    !blockers.iter().any(|blocker| match blocker {
+        Blocker::NoCountedAccounts => true,
+        Blocker::BalanceMissing { account, .. } => input
+            .accounts
+            .iter()
+            .any(|found| found.id == *account && found.currency == currency),
+        Blocker::MixedCurrencies { .. } => false,
+    })
+}
+
+/// A forecast's `blockers`, for an answer with a number per currency: having several is no blocker.
+pub(super) fn blockers_apart(mut blockers: Vec<Blocker>) -> Vec<Blocker> {
+    blockers.retain(|blocker| !matches!(blocker, Blocker::MixedCurrencies { .. }));
+    blockers
+}
+
+/// How far to trust an answer with a number per currency, `any_number` when one has its own.
+pub(super) fn status(
+    any_number: bool,
+    blockers: &[Blocker],
+    cautions: &[Caution],
+) -> ForecastStatus {
+    if !any_number {
         ForecastStatus::Unavailable
     } else if blockers.is_empty() && cautions.is_empty() {
         ForecastStatus::Firm
     } else {
         ForecastStatus::Provisional
-    };
-    Ok(FreeMoney {
-        as_of: today,
-        must_pay_through,
-        status,
-        currencies,
-        blockers,
-        cautions,
-    })
+    }
+}
+
+/// What `item` has set aside by `at`, in minor units: what a goal accrued less what was spent from
+/// it, and nothing for a finished goal or anything else.
+pub(super) fn set_aside(item: &ItemInput, at: Date) -> i64 {
+    match item.schedule {
+        PlanSchedule::Goal {
+            start_on,
+            due_on,
+            completed: false,
+        } => goal_need(
+            item.amount.minor_units,
+            item.goal_spent_minor,
+            start_on,
+            due_on,
+            at,
+        ),
+        PlanSchedule::Goal { .. }
+        | PlanSchedule::Recurring { .. }
+        | PlanSchedule::OneOff { .. } => 0,
+    }
 }
 
 /// What `item` claims of its currency's cash today. A goal claims what it has set aside, a
@@ -158,20 +192,7 @@ fn claim(
 ) -> Result<Row, ForecastError> {
     let mut claim = Row::default();
     match item.schedule {
-        PlanSchedule::Goal {
-            completed: true, ..
-        } => {}
-        PlanSchedule::Goal {
-            start_on, due_on, ..
-        } => {
-            claim.set_aside = i128::from(goal_need(
-                item.amount.minor_units,
-                item.goal_spent_minor,
-                start_on,
-                due_on,
-                today,
-            ));
-        }
+        PlanSchedule::Goal { .. } => claim.set_aside = i128::from(set_aside(item, today)),
         PlanSchedule::Recurring { .. } | PlanSchedule::OneOff { .. }
             if item.direction == PlanDirection::Inflow => {}
         PlanSchedule::Recurring { .. } | PlanSchedule::OneOff { .. } => {

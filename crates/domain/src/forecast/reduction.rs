@@ -53,6 +53,9 @@ struct Occurrence {
 pub(super) struct ItemAdjustment {
     /// What comes off a budget's occurrences this month.
     pub(super) reduced_by: i128,
+    /// What the month spent past every budget sharing the pool, on the last of them by date: it is
+    /// the one that ran out. It lowers no need.
+    pub(super) beyond_plan: i128,
     /// What a recurring bill or one-off dated before `as_of` still needs.
     pub(super) unpaid: i128,
     /// What the transactions say of each occurrence the look-back reaches, and of each later one
@@ -479,13 +482,17 @@ fn record(
 }
 
 /// Spends each pool on its budgets, earliest first and in input order on the same
-/// day. A pool below 0 is empty.
+/// day. A pool below 0 is empty. What a pool still holds after its last budget is beyond the plan.
 fn reduce_budgets(
     mut budgets: Vec<Occurrence>,
     mut pools: BTreeMap<PoolKey, i128>,
     by_item: &mut [ItemAdjustment],
 ) {
     budgets.sort_by_key(|budget| budget.on);
+    let last_of: BTreeMap<PoolKey, usize> = budgets
+        .iter()
+        .map(|budget| (budget.key, budget.index))
+        .collect();
     for budget in budgets {
         let (Some(pool), Some(item)) = (pools.get_mut(&budget.key), by_item.get_mut(budget.index))
         else {
@@ -494,5 +501,10 @@ fn reduce_budgets(
         let taken = budget.amount.min((*pool).max(0));
         *pool -= taken;
         item.reduced_by += taken;
+    }
+    for (key, index) in last_of {
+        if let (Some(&pool), Some(item)) = (pools.get(&key), by_item.get_mut(index)) {
+            item.beyond_plan = pool.max(0);
+        }
     }
 }

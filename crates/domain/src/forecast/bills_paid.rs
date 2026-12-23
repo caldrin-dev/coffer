@@ -189,7 +189,8 @@ fn is_stored_bill(item: &ItemInput) -> bool {
         && item.spending != Some(PlanSpending::Budget)
 }
 
-fn occurrences_paid(
+/// Each occurrence of `item`, a stored bill or one-off, in `month`, and what paid it.
+pub(super) fn occurrences_paid(
     item: &ItemInput,
     adjustment: &ItemAdjustment,
     month: CalendarMonth,

@@ -159,6 +159,7 @@ pub(super) fn dated_line(
         reduced_by,
         unpaid,
         ref payments,
+        beyond_plan: _,
         paid_ahead: _,
     } = *adjustment;
     // Paid and past, so listed for what paid it, and nowhere else: not even its currency is in use.
