@@ -11,7 +11,7 @@ use secrecy::SecretString;
 
 use super::{CONNECTION_CHANGED, audit};
 use crate::sync::SyncError;
-use crate::sync::apply::stop_waiting_for;
+use crate::sync::apply::retire;
 use crate::sync::engine::{CONNECTION_REMOVED, SyncService, ensure_not_removed};
 use crate::sync::provider::{Provider, ProviderError, ProviderKind};
 use crate::vault::{SealedCredentials, VaultError};
@@ -22,7 +22,10 @@ const CANNOT_GIVE_UP: &str = "the provider keeps billing this connection until i
 impl SyncService {
     /// Gives up the connection's credentials at the provider, then erases
     /// them and marks the connection `removed`. Its provider accounts,
-    /// accounts, transactions and bindings stay, and the balances kept for
+    /// accounts, bindings and what posted stay. Its open holds go as if the
+    /// provider had withdrawn them, since nothing can report them again: a
+    /// transaction only they fed is deleted, or kept and flagged
+    /// `SourceRemoved` when a person did something with it. The balances kept for
     /// its unbound provider accounts go, since they can no longer be bound;
     /// no sync writes anything for it once the removal commits. Credentials that cannot be opened,
     /// a provider this server no longer offers, or a provider that already
@@ -112,7 +115,7 @@ impl SyncService {
             ),
         )
         .await?;
-        stop_waiting_for(&mut tx, now, id).await?;
+        retire(&mut tx, now, id).await?;
         tx.commit().await?;
         tracing::info!(connection = %id, "connection removed");
         Ok(())

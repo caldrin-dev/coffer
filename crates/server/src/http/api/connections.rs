@@ -324,8 +324,11 @@ pub(super) async fn list_runs(
     operation_id = "removeConnection",
     tag = tags::CONNECTIONS,
     description = "Gives up the connection's access at the provider, erases its credentials \
-                   and marks it `removed`. Its accounts, transactions and provider accounts \
-                   stay; it is never synced again. Needs `write`; removing another member's \
+                   and marks it `removed`. Its accounts, posted transactions and provider \
+                   accounts stay; it is never synced again. Nothing can report its pending \
+                   transactions again, so they go, unless another connection reports them \
+                   too: one a person did something with stays, flagged `source_removed`. \
+                   Needs `write`; removing another member's \
                    connection needs `admin`; a token with account grants also needs `all` at \
                    `write`.",
     security(("bearer" = [])),
