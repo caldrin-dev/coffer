@@ -417,6 +417,41 @@ fn is_named(second: i64, named: &[MissingDays], lived_in: &[&str]) -> bool {
     })
 }
 
+/// What a bank that answers gets to the bridge: the card's purchases it had not, and now and
+/// then a balance of days ago or a date to come. A date that coffer first gets once it has
+/// come is like any other, so one to come is given only when coffer gets it `at_once`, and
+/// then this returns true.
+fn bank_answers(
+    home: &Household,
+    dice: &mut Dice,
+    step: u64,
+    at_once: bool,
+    unheard: &mut Vec<Purchase>,
+    bought: &mut Vec<(&'static str, &'static str, i64)>,
+) -> bool {
+    home.errors(Vec::new());
+    home.learns(CARD, std::mem::take(unheard));
+    let days = 1 + i64::try_from(dice.below(40)).unwrap();
+    let to_come = at_once && dice.below(40) == 0;
+    match (to_come, dice.below(3)) {
+        (true, 0) => {
+            let balance_at = home.days_ago(-days);
+            home.change(CARD, |account| account.balance_at = balance_at);
+        }
+        (true, _) => {
+            let shop: &'static str = Box::leak(format!("BOOKED {step}").into_boxed_str());
+            bought.push((CARD, shop, home.days_ago(-days)));
+            home.learns(CARD, vec![home.purchase(-days, shop, "-3.00")]);
+        }
+        (false, 0) => {
+            let balance_at = home.days_ago(days);
+            home.change(CARD, |account| account.balance_at = balance_at);
+        }
+        (false, _) => {}
+    }
+    to_come
+}
+
 /// Over timelines of breaks with and without errors, idle weeks, days with coffer off, days of
 /// refused answers, balances dated days ago, dates to come, moves to another zone and an
 /// account added late, whatever a bank listed is stored, or its day is named. A bank that
@@ -463,32 +498,9 @@ async fn live_through(seeds: impl IntoIterator<Item = u64>, error: &'static str)
                 bought.push((CARD, shop, home.days_ago(0)));
                 unheard.push(home.purchase(0, shop, amount));
             }
-            // A date that coffer first gets once it has come is like any other, so one to come
-            // is given only when coffer gets it at once.
-            let mut to_come = false;
-            if broken_for == 0 {
-                home.errors(Vec::new());
-                home.learns(CARD, std::mem::take(&mut unheard));
-                let days = 1 + i64::try_from(dice.below(40)).unwrap();
-                to_come = off_for == 0 && refused_for == 0 && dice.below(40) == 0;
-                match (to_come, dice.below(3)) {
-                    (true, 0) => {
-                        let balance_at = home.days_ago(-days);
-                        home.change(CARD, |account| account.balance_at = balance_at);
-                    }
-                    (true, _) => {
-                        let shop: &'static str =
-                            Box::leak(format!("BOOKED {step}").into_boxed_str());
-                        bought.push((CARD, shop, home.days_ago(-days)));
-                        home.learns(CARD, vec![home.purchase(-days, shop, "-3.00")]);
-                    }
-                    (false, 0) => {
-                        let balance_at = home.days_ago(days);
-                        home.change(CARD, |account| account.balance_at = balance_at);
-                    }
-                    (false, _) => {}
-                }
-            }
+            let at_once = off_for == 0 && refused_for == 0;
+            let to_come = broken_for == 0
+                && bank_answers(&home, &mut dice, step, at_once, &mut unheard, &mut bought);
             home.learns(CHECKING, Vec::new());
             if step % 6 == 0 {
                 let shop: &'static str = Box::leak(format!("CHECKING {step}").into_boxed_str());
