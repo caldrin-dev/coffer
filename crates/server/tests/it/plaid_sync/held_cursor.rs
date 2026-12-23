@@ -83,6 +83,7 @@ impl World {
                 scope,
                 None,
                 grants,
+                coffer_server::testkit::unlimited_areas(scope),
             )
             .await
             .unwrap();
@@ -92,6 +93,7 @@ impl World {
             via: Via::Agent {
                 token: view.id,
                 scope,
+                areas: coffer_domain::policy::TokenAreas::Everything,
             },
         };
         (actor, secret.expose_secret().to_owned())

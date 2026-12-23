@@ -59,6 +59,7 @@ async fn token(world: &World, scope: Scope) -> (AgentTokenId, SecretToken) {
             scope,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(scope),
         )
         .await
         .unwrap();

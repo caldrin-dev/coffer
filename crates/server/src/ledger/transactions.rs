@@ -12,7 +12,10 @@ use coffer_domain::ids::{
 };
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::{CalendarMonth, PlanItemType};
-use coffer_domain::policy::{AccountAccess, AccountLevel, authorize_account, plan_item_visible};
+use coffer_domain::policy::{
+    AccountAccess, AccountLevel, WriteArea, authorize_account, authorize_account_change,
+    plan_item_visible,
+};
 use coffer_domain::transactions::{
     CategoryKind, Description, Memo, Notes, Payee, ReviewStatus, SplitError, SplitInput,
     TransactionFlag, TransactionOrigin, validate_splits,
@@ -537,7 +540,7 @@ async fn apply_patch(
     patch: TransactionPatch,
 ) -> Result<TransactionRecord, LedgerError> {
     let current = tx.get_transaction(id).await?;
-    authorize_account(actor, access, current.account, AccountLevel::Write)?;
+    authorize_account_change(actor, access, current.account, WriteArea::Review)?;
     let new_payee = match &patch.payee {
         Patch::Absent => Patch::Absent,
         Patch::Clear => Patch::Clear,

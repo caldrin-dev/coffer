@@ -150,6 +150,16 @@
   slow, and neither a description nor a pattern is logged. A dry run reads only what its
   caller can read, in its list and its counts, and stops at 20,000 open transactions, since
   `read` may ask for one. A run or an undo asks again at each batch whether its caller still may.
+- **Areas narrow what an agent token changes.** A writing token names the areas it may change
+  (review, categories, plan, balances, sync) or `everything`. An area never widens scope, role
+  or grants. The default is refusal: a write that names no area needs `everything`, so a new
+  call site nobody looked at refuses a narrowed token, and a test walks a table of every API
+  operation that isn't a `GET` and fails for one missing from it. A hidden account answers as
+  missing before areas are looked at. Areas are read with the token on every request. A
+  stored value that doesn't read fails the request, and a writing token with none stored is
+  refused every write. They change only from a passkey session, by the token's member or an
+  admin, can't be left empty, and each change is audited with the areas before and after.
+  Writing tokens made before areas existed keep `everything`, and both token lists mark them.
 - **Account grants narrow an agent token.** A token may carry grants: a
   level (`balances`, `transactions`, `write`) on chosen accounts, or on
   `all` accounts including ones created later. Its level on an account is
@@ -274,13 +284,14 @@
 - **`/mcp` is the API by another door** (spec §6.12). It takes the same bearer tokens and
   never the session cookie. Each tool calls the handler of its API operation with the
   arguments read into the handler's own types, so there is no second authorization path:
-  scopes, grants, what a hidden account looks like, refusals and audit attribution are the
-  API's, and a test compares tool and API answers directly, across every tool and with
-  grants. The tool list hides the writing tool from a token whose scope can't write, as a
-  convenience: the handler is what refuses.
+  scopes, areas, grants, what a hidden account looks like, refusals and audit attribution are
+  the API's, and a test compares tool and API answers directly, across every tool and with
+  grants. The tool list hides a writing tool from a token whose scope or areas can't write, as
+  a convenience: the handler is what refuses.
   - *Tools are few, and narrow.* No tool manages tokens, members or secrets, or merges, deletes
     or moves anything. `review_transactions` takes only `review`, `assignee` and `splits`, not
     a payee or notes, which an injected instruction could use to plant text for the next reader.
+    The other writing tool, `set_emergency_fund`, needs `admin` and `everything`.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and
@@ -400,8 +411,8 @@
   `transactions` on any account, so that a token can always read a rule that could fill a transaction it
   sees, as with a planned item without a hint. A rule for one account stays with that account.
 - **One narrow writer can use up the limit of 200 rules.** The limit is the household's, since it bounds
-  the work a sync does, so a token with write on one account can fill it and refuse everyone else's, and
-  reaching it tells that token that many exist. Each create is audited, and an admin can delete them.
+  the work a sync does, so a token holding `everything`, with write on one account, can fill it and
+  refuse everyone else's, and reaching it tells that token that many exist. Each create is audited, and an admin can delete them.
 - **A rule outlives the token that made it.** It stays until someone deletes it, as a category does.
   It can only fill what's empty on the accounts it is for, which for a rule of every account includes
   accounts created later, it is audited, and it names itself on each change. A run by hand is different:
@@ -413,10 +424,11 @@
   anyone who can send a payment chooses some of those words. coffer can't tell an instruction
   from a description. What it does: every tool's description and the server's instructions say this
   text is data; a `read` token can change nothing, so what an injection can reach is what the
-  client does with what it read; and a `write` token's tool can only categorize, assign and mark
-  reviewed, each audited with the token, within its grants. Such a token could still mark
-  everything reviewed, or reach another tool the client holds, such as email, with what it read.
-  That is for the client's permissions and for whoever chooses to give an agent `write`.
+  client does with what it read; and a writing token's tools can only categorize, assign and mark
+  reviewed, with the `review` area, and set an emergency fund, with `admin` and `everything`,
+  each audited with the token, within its grants. Such a token could still mark everything
+  reviewed, or reach another tool the client holds, such as email, with what it read. That is
+  for the client's permissions and for whoever chooses to give an agent `write` and its areas.
 - **The MCP library's answers to malformed requests aren't coffer's.** A request refused by the
   protocol layer, after its token is accepted, gets the library's plain text or JSON-RPC error, not
   a problem, which can name the header value or the parser's message of what that client sent. It
@@ -637,8 +649,8 @@
   page.
 - **A member can re-widen their own token.** Grants narrow what an agent
   can do, not what its member can do: from a passkey session the member (or
-  an admin) can grant their token `all` again. The change needs a passkey,
-  never a token, and the audit log records the grants before and after.
+  an admin) can grant their token `all` again, or widen its areas. Either change needs a
+  passkey, never a token, and the audit log records what it was before and after.
 - **A restricted token still sees household-wide data.** Grants limit
   accounts, not the rest of the household: a token with grants still reads
   members, categories and connections (label, status, owner). Its changes
@@ -660,8 +672,8 @@
   so in a quiet household it can stay longer. Both are in a backup, like everything else
   in the database.
 - **A restricted `write` token can move its account out of or into net worth.** With
-  `write` on one account a token can change that account's `belongs_to` or `kind`, and
-  so the household's number that every other reader sees, and its whole history, as it
+  `write` on one account and the `everything` area a token can change that account's
+  `belongs_to` or `kind`, and so the household's number that every other reader sees, and its whole history, as it
   already could with `include_in_net_worth`. It is audited with the values before and
   after, and it reaches no other account. **Moving an account back is not an undo.** It
   returns with both flags on unless the patch names them, so one the household had
@@ -763,7 +775,8 @@
   the at most two days a change can leave past today, however large the table.
 - **A back-dated balance adds history for good.** A manual balance may be dated as
   far back as 1970, and the daily values then hold a row for every day since for that
-  account. Only a `write` token can set one, and it is audited. It costs disk and
+  account. Only a `write` token with the `balances` area or `everything` can set one, and it
+  is audited. It costs disk and
   rebuild time, not availability: a rebuild takes the write lock one batch of about
   25,000 rows at a time, so other writers aren't held near the store's 15 s busy
   timeout, and until it ends reports say `rebuilding` instead of giving a number. With

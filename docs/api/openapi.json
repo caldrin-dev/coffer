@@ -8628,9 +8628,20 @@
         "required": [
           "id",
           "name",
-          "scope"
+          "scope",
+          "areas"
         ],
         "properties": {
+          "areas": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "What it may change, as far as its scope and access allow: `[\"everything\"]`, or some\nof `review`, `categories`, `plan`, `balances` and `sync`, in that order. `null` for a\n`read` token, which changes nothing."
+          },
           "id": {
             "$ref": "#/components/schemas/AgentTokenId"
           },

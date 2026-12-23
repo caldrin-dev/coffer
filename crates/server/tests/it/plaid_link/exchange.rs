@@ -30,6 +30,7 @@ async fn exchange_requires_session_and_csrf() {
             Scope::Admin,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Admin),
         )
         .await
         .unwrap();

@@ -69,6 +69,7 @@ pub(super) async fn grants_token(
             scope,
             None,
             grants,
+            coffer_server::testkit::unlimited_areas(scope),
         )
         .await
         .unwrap()
@@ -76,7 +77,8 @@ pub(super) async fn grants_token(
         .id
 }
 
-/// Posts the token form with `name`, `scope` and the grant `fields`.
+/// Posts the token form with `name`, `scope` and the grant `fields`, choosing everything for
+/// a scope that writes.
 async fn post_token_form(
     admin: &mut Browser,
     name: &str,
@@ -86,6 +88,9 @@ async fn post_token_form(
     let csrf = admin.get("/account").await.csrf();
     let mut form = vec![("csrf", csrf.as_str()), ("name", name), ("scope", scope)];
     form.extend_from_slice(fields);
+    if scope != "read" {
+        form.push(("area_everything", "yes"));
+    }
     admin.post_form("/account/tokens", &form).await
 }
 
@@ -432,6 +437,7 @@ async fn grants_edit_form_changes_access() {
                 target: GrantTarget::Account(checking),
                 level: AccountLevel::Transactions,
             }],
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();

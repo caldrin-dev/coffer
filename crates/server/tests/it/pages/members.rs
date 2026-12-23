@@ -216,6 +216,7 @@ async fn admin_sees_and_revokes_member_tokens() {
             Scope::Read,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();
@@ -227,6 +228,7 @@ async fn admin_sees_and_revokes_member_tokens() {
             Scope::Read,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();

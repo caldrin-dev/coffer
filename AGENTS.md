@@ -67,7 +67,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `categories/forms.rs`), whose `plan.rs` is the plan page (planned items listed by tier, added,
   changed, paused and deleted after a page that asks, in `plan/edit.rs`, `plan/delete.rs`,
   the shared form in `plan/form.rs` and its words in `plan/words.rs`), whose `net_worth.rs` is the read-only net worth page
-  and its `chart.rs`, an SVG drawn in integers, whose `accounts/` is the accounts list and each
+  and its `chart.rs`, an SVG drawn in integers, whose `areas.rs` is what a token may change
+  (the area choices, the form and its route), whose `accounts/` is the accounts list and each
   account's page with its balances, with forms to create, change, close and reopen an account and
   record a balance (`fields.rs` holds the words and fields every account form uses, Connections'
   too), whose `transactions/` is the transactions list and
@@ -243,6 +244,11 @@ a throwaway server and seed. What holds it together:
   `impl From<Denied> for Problem`. Whether a planned item exists for an actor
   is decided only by `plan_item_visible`, whose hidden answer is the missing one, and
   whether a connection does only by `connection_visible`.
+- A write an area opens names its `WriteArea` through `authorize_change`,
+  `authorize_account_change` or `authorize_every_account_change`. One that names none
+  needs a token holding `everything`, so leaving it out is the safe default. Every API
+  operation that isn't a `GET` is listed with what it needs in
+  `tests/it/grants/areas/operations.rs`, and a test fails for one missing from it.
 - A rule only fills what nobody has set, decided only by `coffer_domain::rules::decide`, and
   never reviews. What only a rule chose isn't user state (spec §8.13 U5, U7).
 - **An account that isn't the household's is out of every count through its flags,

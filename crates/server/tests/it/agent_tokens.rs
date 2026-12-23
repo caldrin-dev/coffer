@@ -76,7 +76,14 @@ async fn mint(
     world
         .server
         .agent_tokens
-        .create(actor, name("claude"), scope, expires_at, Vec::new())
+        .create(
+            actor,
+            name("claude"),
+            scope,
+            expires_at,
+            Vec::new(),
+            coffer_server::testkit::unlimited_areas(scope),
+        )
         .await
         .unwrap()
 }
@@ -335,7 +342,8 @@ async fn agent_cannot_create_tokens() {
         agent.via,
         Via::Agent {
             token: record.id,
-            scope: Scope::Admin
+            scope: Scope::Admin,
+            areas: coffer_domain::policy::TokenAreas::Everything
         }
     );
 
@@ -351,7 +359,14 @@ async fn agent_cannot_create_tokens() {
     let err = world
         .server
         .agent_tokens
-        .create(&agent, name("child"), Scope::Read, None, Vec::new())
+        .create(
+            &agent,
+            name("child"),
+            Scope::Read,
+            None,
+            Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Read),
+        )
         .await
         .unwrap_err();
 
@@ -375,6 +390,7 @@ async fn member_cannot_mint_admin_token() {
             Scope::Admin,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Admin),
         )
         .await
         .unwrap_err();
@@ -578,6 +594,7 @@ async fn token_lifecycle_is_audited_without_secrets() {
         .set("member", record.member)
         .set("name", "claude")
         .set("scope", "write")
+        .set("areas", "everything")
         .set("expires_at", record.expires_at);
     assert_eq!(create.changes, recorded);
     let revoke = events.iter().find(|e| e.action == "token.revoke").unwrap();

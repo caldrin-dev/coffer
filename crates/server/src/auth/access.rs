@@ -50,6 +50,7 @@ impl AccessResolver {
                 Via::Agent {
                     token,
                     scope: record.scope,
+                    areas: record.areas,
                 }
             }
         };

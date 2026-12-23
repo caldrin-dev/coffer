@@ -16,6 +16,7 @@ mod net_worth;
 mod rendering;
 mod security;
 mod sign_in;
+mod token_areas;
 mod token_grants;
 
 use axum::body::Body;

@@ -159,6 +159,7 @@ async fn bearer_token_does_not_authenticate_pages() {
             Scope::Admin,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Admin),
         )
         .await
         .unwrap();

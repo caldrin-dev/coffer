@@ -335,4 +335,6 @@ must be recreated, and provider credentials (sealed under a key derived from
 it) cannot be opened, so every provider connection must be reconnected, while
 passkeys keep working. An older version refuses to start on a database a newer one has
 migrated (v0.3.0 on one migrated by a later version, for example), so rolling back needs a
-backup taken before the upgrade.
+backup taken before the upgrade. Restoring an older backup brings back agent tokens,
+their grants, areas and revocations as they were then, so check them on `/admin/members`
+afterwards.

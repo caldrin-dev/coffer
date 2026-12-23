@@ -8,6 +8,7 @@ use axum::Router;
 use axum::extract::{Path, State};
 use axum::response::Redirect;
 use axum::routing::post;
+use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, AgentTokenId};
 use coffer_domain::policy::{
     AccountLevel, Action, GrantTarget, TokenGrant, authorize, grant_ceiling,
@@ -39,10 +40,10 @@ pub(super) const LIMIT_HELP: &str = "Which accounts it may use. All accounts cov
 const BACK_FIELD: &str = "back";
 
 /// What the edit form says to an admin, who edits a token that is not theirs.
-const ADMIN_HELP: &str = "The member can widen this token again from their own account page. \
-                          Every change is recorded in the audit log.";
+pub(super) const ADMIN_HELP: &str = "The member can widen this token again from their own account \
+                                     page. Every change is recorded in the audit log.";
 
-/// The page a saved grants form returns to. It is named, never a URL, so a
+/// The page a saved token form returns to. It is named, never a URL, so a
 /// forged form cannot redirect anywhere else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Back {
@@ -72,6 +73,26 @@ impl Back {
             Self::Account => "/account",
             Self::Members => "/admin/members",
         }
+    }
+
+    /// The hidden field naming this page; the account page needs none.
+    pub(super) fn field(self) -> Markup {
+        html! {
+            @if self == Self::Members {
+                input type="hidden" name=(BACK_FIELD) value=(self.as_str());
+            }
+        }
+    }
+
+    /// Where a saved form that named `value` goes. The members page is
+    /// returned to only by someone who may use it.
+    pub(super) fn redirect(actor: &Actor, value: &str) -> Redirect {
+        let back = if authorize(actor, Action::ManageMembers).is_ok() {
+            Self::parse(value)
+        } else {
+            Self::Account
+        };
+        Redirect::to(back.path())
     }
 }
 
@@ -161,9 +182,7 @@ pub(super) fn grants_editor(
             summary { "Change account access" }
             form method="post" action={ "/account/tokens/" (token.id) "/grants" } {
                 (csrf_field(csrf))
-                @if back == Back::Members {
-                    input type="hidden" name=(BACK_FIELD) value=(Back::Members.as_str());
-                }
+                (back.field())
                 p.item-meta { (LIMIT_HELP) }
                 @if back == Back::Members {
                     p.item-meta { (ADMIN_HELP) }
@@ -258,8 +277,7 @@ struct GrantsForm {
 }
 
 /// Replaces a token's grants. Every level `none` is refused, by the service:
-/// a token is widened only by an explicit All accounts level. The members
-/// page is returned to only by someone who may use it.
+/// a token is widened only by an explicit All accounts level.
 async fn set_token_grants(
     State(state): State<AppState>,
     session: PageSession,
@@ -273,10 +291,5 @@ async fn set_token_grants(
         .agent_tokens
         .replace_grants(&actor, id, grants)
         .await?;
-    let back = if authorize(&actor, Action::ManageMembers).is_ok() {
-        Back::parse(&form.back)
-    } else {
-        Back::Account
-    };
-    Ok(Redirect::to(back.path()))
+    Ok(Back::redirect(&actor, &form.back))
 }

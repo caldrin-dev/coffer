@@ -4,8 +4,8 @@ Agents call the JSON API at `/api/v1` with a bearer token that a household
 member creates. The API is described by an OpenAPI 3.1 document served
 without a token at `GET /api/v1/openapi.json` (a copy is committed at
 `docs/api/openapi.json`); generate a client from it or read it for every
-operation, parameter and schema. The reads and review actions are also tools over
-[MCP](#connecting-over-mcp), with the same token.
+operation, parameter and schema. The reads, the review actions and setting an
+emergency fund are also tools over [MCP](#connecting-over-mcp), with the same token.
 
 ## Create a token
 
@@ -14,7 +14,8 @@ operation, parameter and schema. The reads and review actions are also tools ove
    first start, or `coffer bootstrap-link` prints (see
    [Commands](configuration.md#commands)).
 2. Create an agent token: give it a name (for example `claude`), choose a
-   scope and, preferably, an expiry.
+   scope and, preferably, an expiry. For a `write` or `admin` token, also choose
+   what it may change (see [Areas](#areas)); nothing is chosen for you.
 3. To limit it to chosen accounts, set the levels on the same form. It lists
    one level select per open account (a closed account can't be granted
    through the form), so a household with no accounts yet has
@@ -31,8 +32,8 @@ operation, parameter and schema. The reads and review actions are also tools ove
    coffer keeps only a keyed hash. The form's `POST` answers with `/account/tokens`
    showing it, so copy it from that page: reloading it loses it. Revoke it from
    the same page if it leaks;
-   an admin can also see, revoke and change the account access of every
-   member's tokens from `/admin/members`.
+   an admin can also see and revoke every member's tokens, and change their
+   account access and areas, from `/admin/members`.
 
 Tokens act as you: whatever the agent does is attributed to your member and
 to that token in the audit log. You can create tokens only from a passkey
@@ -43,14 +44,60 @@ session, never with another token.
 | Scope | Allows |
 |---|---|
 | `read` | Read household data: `me`, `members`, `audit`, accounts, categories, transactions, connections, provider accounts and sync runs, and the plan: planned items, the household's forecast settings, the forecast, free money, plan versus actual, and `POST /api/v1/forecast/what-if`, which is a `POST` but persists nothing, so `read` may call it, and net worth: `GET /api/v1/reports/net-worth`, `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` and `GET /api/v1/fx/manual-rates`. |
-| `write` | Everything in `read`, plus changes to household data: accounts (creating, changing, recording balances), transactions (creating, reviewing, categorizing, assigning, merging, deleting), categories, rules, connections (connecting, reconnecting, removing, binding provider accounts), sync (requesting one) and planned items (creating, changing, deleting). Removing or reconnecting another member's connection also needs the `admin` role. |
-| `admin` | Everything in `write`, plus household administration, such as changing the forecast settings or entering an exchange rate by hand. Only admins can create `admin` tokens. |
+| `write` | Everything in `read`, plus changes to household data, as far as the token's [areas](#areas) allow: accounts (creating, changing, recording balances), transactions (creating, reviewing, categorizing, assigning, merging, deleting), categories, rules, connections (connecting, reconnecting, removing, binding provider accounts), sync (requesting one) and planned items (creating, changing, deleting). Removing or reconnecting another member's connection also needs the `admin` role. |
+| `admin` | Everything in `write`, plus household administration, such as changing the forecast settings or entering an exchange rate by hand, which needs the `everything` area. Only admins can create `admin` tokens. |
 
 A token never exceeds its member's role: if the member is demoted or
 disabled the token loses power at the next request. Tokens can never create,
 list or revoke tokens, nor issue enrollment links; those need a passkey
 session. The API has no route for them, so a token asking for one gets a 404
 `not_found`.
+
+## Areas
+
+A `write` or `admin` token names what it may change: one or more areas, or
+`everything`. A `read` token changes nothing and takes none.
+
+| Area | On the pages | Operations |
+|---|---|---|
+| `review` | Review transactions | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee and notes), `POST /api/v1/transactions/batch` |
+| `categories` | Change categories | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}`, `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` |
+| `plan` | Change the plan | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}`, `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}`. Not deleting a planned item. |
+| `balances` | Record balances | `PUT /api/v1/accounts/{account_id}/balances/{on}` |
+| `sync` | Ask for a sync | `POST /api/v1/connections/{connection_id}/sync` |
+
+`everything` covers those and every other change the token's scope allows:
+accounts, bank connections, rules, transfer links, merged duplicates,
+transactions entered or deleted by hand, deleted planned items, exchange rates,
+emergency funds and household settings. It is chosen alone. **A change that no
+area above names needs `everything`**, even from a token holding all five areas.
+
+An area never widens what a token may do: its scope, its member's role and its
+[account grants](#account-grants) still apply. A change outside the token's
+areas is a 403 `forbidden`, on the API and over MCP, with one of these details:
+
+| Needed | `detail` |
+|---|---|
+| `review` | "this token isn't allowed to review transactions" |
+| `categories` | "this token isn't allowed to change categories" |
+| `plan` | "this token isn't allowed to change the plan" |
+| `balances` | "this token isn't allowed to record balances" |
+| `sync` | "this token isn't allowed to ask for a sync" |
+| `everything` | "this token isn't allowed to do this" |
+
+An account the token can't see answers 404 `not_found` whatever its scope and
+areas, also when a `read` token names it in a new rule.
+
+`GET /api/v1/me` reports `agent.areas`: `["everything"]`, or the areas in the
+order above, and `null` for a `read` token.
+
+Areas are changed under the token's "Change permissions" on `/account`, or by
+an admin on `/admin/members` (a passkey session only, never a token). A change
+applies at the token's next request and is audited as `token.areas` with the
+areas before and after. A working token can't be left with none, and one that is
+revoked or expired takes no new areas (409). Writing tokens created before areas
+existed hold `everything`, and both lists mark every such token: narrow the ones
+that don't need it.
 
 ## Account grants
 
@@ -141,7 +188,7 @@ curl -H "Authorization: Bearer $COFFER_TOKEN" https://coffer.example/api/v1/me
 ```json
 {
   "member": {"id": "...", "username": "alice", "display_name": "Alice", "role": "admin", "disabled_at": null},
-  "agent": {"id": "...", "name": "claude", "scope": "read"},
+  "agent": {"id": "...", "name": "claude", "scope": "read", "areas": null},
   "access": {"ceiling": "transactions", "all": null, "accounts": [{"account": "...", "level": "balances"}]}
 }
 ```
@@ -797,11 +844,13 @@ private network and TLS proxy as the API, with the same token:
 
 How a client names these settings varies, so check its documentation. Keep the token
 out of any file you commit: read it from the environment or from a secrets manager. Give a client
-the least it needs: a `read` token, limited to chosen accounts if that's what it is for.
+the least it needs: a `read` token, limited to chosen accounts if that's what it is for,
+or, to write, a token holding only the [areas](#areas) it uses.
 There is no OAuth, so a hosted client that insists on it can't connect.
 
 **A tool is its API operation.** Each one calls the same handler with the same token,
-so scopes, [account grants](#account-grants), refusals and the audit log can't differ:
+so scopes, [areas](#areas), [account grants](#account-grants), refusals and the audit log
+can't differ:
 an account the token can't see answers `not_found` here as it does there. A tool's
 schemas are read from the OpenAPI document and it answers the same values, in
 `structuredContent` and as JSON text. Everything above about money, `status`, cautions and
@@ -821,12 +870,15 @@ blockers applies word for word.
 | `list_plan_items`, `get_plan_item` | `GET /api/v1/plan-items`, `GET /api/v1/plan-items/{item_id}` | `read` |
 | `get_forecast` | `GET /api/v1/forecast` | `read`, and `all` at `transactions` |
 | `what_if_forecast` | `POST /api/v1/forecast/what-if` | `read`, and `all` at `transactions` |
+| `get_free_money` | `GET /api/v1/free-money` | `read`, and `all` at `transactions` |
 | `get_plan_vs_actual` | `GET /api/v1/reports/plan-vs-actual` | `read`, and `all` at `transactions` |
 | `get_net_worth` | `GET /api/v1/reports/net-worth` | `read` |
 | `get_fx_coverage`, `list_fx_rates` | `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` | `read`, and `all` at `balances` |
-| `review_transactions` | `POST /api/v1/transactions/batch`, limited to `review`, `assignee` and `splits` | `write` on each account |
+| `review_transactions` | `POST /api/v1/transactions/batch`, limited to `review`, `assignee` and `splits` | `write` on each account, and the `review` area |
+| `set_emergency_fund` | `PUT /api/v1/household/emergency-funds/{currency}` | `admin`, and the `everything` area |
 
-A `read` token isn't listed `review_transactions`, and is refused if it calls it anyway.
+A writing tool is listed only when the token's scope and areas allow it, and is refused if
+called anyway.
 `list_transactions` takes the `rule` filter, and a transaction says which rule filled it in
 `categorized_by` and `assigned_by`, as on the API. No tool manages tokens, members or secrets,
 or merges, deletes or moves anything, and none creates, changes, runs or deletes a rule: a rule
@@ -840,8 +892,9 @@ act on it. A tool that doesn't exist is a JSON-RPC error.
 **What a bank or a person wrote is data.** A transaction's description, a payee, a note or an
 account's name can say anything, including words written to steer whoever reads them. Each
 tool's description says so. If you build on these tools, keep a person in the loop for
-`review_transactions`, and don't give an unattended agent a `write` token it reads bank text
-with. coffer can't tell an instruction from a description.
+`review_transactions` and `set_emergency_fund`, and don't give an unattended agent a `write`
+token it reads bank text with. Whatever writing token you give, name only the areas it needs.
+coffer can't tell an instruction from a description.
 
 **Limits.** One request and one answer: `POST` only, with no session and no stream (`GET` and
 `DELETE` answer 405), for the protocol's revision `2026-07-28` and the older ones. A body is limited

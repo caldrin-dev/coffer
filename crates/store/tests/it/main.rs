@@ -18,3 +18,4 @@ mod provider_dismissal;
 mod review_count;
 mod rules;
 mod sync;
+mod token_areas;

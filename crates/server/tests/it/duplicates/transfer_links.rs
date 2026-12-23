@@ -130,6 +130,7 @@ async fn a_merge_cant_discard_a_link_the_token_cant_touch() {
                 target: GrantTarget::Account(checking.id),
                 level: AccountLevel::Write,
             }],
+            coffer_server::testkit::unlimited_areas(Scope::Write),
         )
         .await
         .unwrap();

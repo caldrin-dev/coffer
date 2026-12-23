@@ -530,6 +530,7 @@ async fn a_suggestion_is_neither_logged_nor_audited() {
             Scope::Read,
             None,
             Vec::new(),
+            coffer_server::testkit::unlimited_areas(Scope::Read),
         )
         .await
         .unwrap();

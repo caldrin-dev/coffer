@@ -201,6 +201,7 @@ fn summary_reports_the_levels_really_held() {
         via: Via::Agent {
             token: AgentTokenId::new(),
             scope: Scope::Read,
+            areas: crate::policy::TokenAreas::NONE,
         },
     };
     let summary = account_access_with_grants(

@@ -13,6 +13,7 @@ mod account;
 mod accounts;
 mod admin;
 mod amounts;
+mod areas;
 mod categories;
 mod connections;
 mod forecast;
@@ -76,6 +77,7 @@ pub fn router(config: &Config) -> Router<AppState> {
         .merge(login::routes())
         .merge(account::routes())
         .merge(accounts::routes())
+        .merge(areas::routes())
         .merge(grants::routes())
         .merge(admin::routes())
         .merge(connections::routes())
