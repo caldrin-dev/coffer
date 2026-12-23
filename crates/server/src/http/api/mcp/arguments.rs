@@ -8,9 +8,13 @@ use serde_json::Value;
 use utoipa::openapi::path::ParameterIn;
 use utoipa::{IntoParams, ToSchema};
 
-use crate::http::api::extract::{documented, loggable_path, named, parse_json};
+use super::schema::IDEMPOTENCY_KEY;
+use crate::http::api::extract::{TypedJsonBytes, documented, loggable_path, named, parse_json};
+use crate::http::idempotency::IdempotencyKey;
 use crate::http::problem::Problem;
 
+const KEY_INVALID: &str =
+    "the `idempotency_key` argument must be 1 to 128 visible ASCII characters";
 const NOT_RECOGNISED: &str = "an argument is not recognised";
 const NOT_VALID: &str = "the arguments are not valid for this tool";
 
@@ -56,9 +60,33 @@ impl Arguments {
 
     /// Reads all the arguments as `T`, an operation's request body.
     pub(super) fn body<T: DeserializeOwned + ToSchema>(self) -> Result<T, Problem> {
+        Ok(self.body_bytes()?.value)
+    }
+
+    /// As [`Self::body`], with the bytes an `Idempotency-Key` is held to. Members are
+    /// written in the order of their names, so a retry that reorders them is the same
+    /// request.
+    pub(super) fn body_bytes<T: DeserializeOwned + ToSchema>(
+        self,
+    ) -> Result<TypedJsonBytes<T>, Problem> {
         let bytes = serde_json::to_vec(&Value::Object(self.0))
             .map_err(|_| Problem::invalid_request(NOT_VALID))?;
-        parse_json(&bytes)
+        Ok(TypedJsonBytes {
+            value: parse_json(&bytes)?,
+            bytes: bytes.into(),
+        })
+    }
+
+    /// Takes the [`IDEMPOTENCY_KEY`] argument, under the header's rules; `null` is no key.
+    pub(super) fn take_key(&mut self) -> Result<Option<IdempotencyKey>, Problem> {
+        let invalid = || Problem::invalid_request(KEY_INVALID);
+        match self.0.remove(IDEMPOTENCY_KEY) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(key)) => IdempotencyKey::parse(key.as_bytes())
+                .map(Some)
+                .ok_or_else(invalid),
+            Some(_) => Err(invalid()),
+        }
     }
 
     /// Whether `name` was given.

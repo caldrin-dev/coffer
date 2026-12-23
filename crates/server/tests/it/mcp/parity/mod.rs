@@ -36,6 +36,7 @@ struct Household {
     read: SecretToken,
     member: String,
     account: String,
+    group: String,
     category: String,
     transaction: String,
     item: String,
@@ -140,6 +141,7 @@ async fn household() -> Household {
         write,
         read,
         account,
+        group,
         category,
         transaction,
         item,
@@ -267,7 +269,71 @@ fn cases(household: &Household) -> Vec<Case> {
         },
     ];
     cases.extend(forecast_cases());
+    cases.extend(category_cases(household));
     cases
+}
+
+/// The category tools. A position is given, so two creates differ only in what
+/// [`without_identity`] drops.
+fn category_cases(household: &Household) -> Vec<Case> {
+    let Household {
+        group, category, ..
+    } = household;
+    let change = |tool, id: (&str, &str), path: &str, body: Value| {
+        let mut arguments = body.clone();
+        arguments[id.0] = json!(id.1);
+        Case {
+            tool,
+            arguments,
+            method: Method::PATCH,
+            uri: format!("/api/v1/{path}/{}", id.1),
+            body: Some(body),
+        }
+    };
+    let create = |tool, path: &str, body: Value| Case {
+        tool,
+        arguments: body.clone(),
+        method: Method::POST,
+        uri: format!("/api/v1/{path}"),
+        body: Some(body),
+    };
+    vec![
+        create(
+            "create_category_group",
+            "category-groups",
+            json!({"name": "Fun", "position": 7}),
+        ),
+        create(
+            "create_category",
+            "categories",
+            json!({"group": group, "name": "Games", "kind": "expense", "position": 7}),
+        ),
+        change(
+            "update_category_group",
+            ("group_id", group),
+            "category-groups",
+            json!({"name": "House"}),
+        ),
+        change(
+            "update_category",
+            ("category_id", category),
+            "categories",
+            json!({"name": "Utilities"}),
+        ),
+    ]
+}
+
+/// What two creates of the same thing don't share.
+fn without_identity(answer: Answer) -> Answer {
+    match answer {
+        Answer::Value(mut value) => {
+            if let Some(object) = value.as_object_mut() {
+                object.remove("id");
+            }
+            Answer::Value(value)
+        }
+        refused @ Answer::Problem(_) => refused,
+    }
 }
 
 /// The forecast's tools, its what-if's and free money's.
@@ -333,7 +399,13 @@ async fn every_tool_answers_as_its_operation_does() {
             if token.expose_secret() == household.admin.expose_secret() {
                 assert!(matches!(answer, Answer::Value(_)), "{}", case.tool);
             }
-            assert_eq!(answer, as_answer(status, body), "{}", case.tool);
+            let mut over_the_api = as_answer(status, body);
+            let mut answer = answer;
+            if case.tool.starts_with("create_") {
+                over_the_api = without_identity(over_the_api);
+                answer = without_identity(answer);
+            }
+            assert_eq!(answer, over_the_api, "{}", case.tool);
         }
     }
 }
