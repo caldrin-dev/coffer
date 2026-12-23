@@ -231,6 +231,15 @@ async fn a_goal_spent_by_its_start_is_said_by_the_tools_as_by_the_api() {
 
     let early = json!({"minor_units": 50_000, "currency": "USD"});
     let item = format!("/api/v1/plan-items/{}", goal.as_str().unwrap());
+    for start_on in ["2026-10-19", "2026-10-25"] {
+        let schedule = json!({"type": "goal", "start_on": start_on, "due_on": "2027-12-01"});
+        let moved = json!({"item_id": goal, "schedule": schedule});
+        let changed = value(tool(&world.server, &world.admin, "update_plan_item", moved).await);
+        let read = json!({"item_id": goal});
+        let read = value(tool(&world.server, &world.admin, "get_plan_item", read).await);
+        assert!(changed == read, "{start_on}: must answer as a read does");
+    }
+
     for (name, arguments, uri) in [
         ("get_plan_item", json!({"item_id": goal}), item.as_str()),
         ("get_forecast", json!({}), "/api/v1/forecast"),

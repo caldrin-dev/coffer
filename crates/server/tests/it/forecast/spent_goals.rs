@@ -63,8 +63,10 @@ impl Household {
     }
 
     async fn allowed(&self, case: &str, goal: &Value, body: &Value) {
-        let (status, _) = self.patch(goal, body).await;
+        let (status, answered) = self.patch(goal, body).await;
         assert_eq!(status, StatusCode::OK, "{case}: must be allowed");
+        let read = self.item(goal).await;
+        assert!(answered == read, "{case}: must answer as a read does");
     }
 
     async fn refused(&self, case: &str, goal: &Value, body: &Value) {
