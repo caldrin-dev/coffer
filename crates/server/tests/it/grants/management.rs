@@ -181,7 +181,7 @@ impl World {
     }
 
     /// The audit events of `token` with `action`, newest first.
-    async fn token_events(&self, token: AgentTokenId, action: &str) -> Vec<AuditEvent> {
+    pub(super) async fn token_events(&self, token: AgentTokenId, action: &str) -> Vec<AuditEvent> {
         self.server
             .store
             .list_audit(

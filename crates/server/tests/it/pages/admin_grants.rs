@@ -18,7 +18,7 @@ use coffer_store::{AuditEvent, AuditFilter, PageRequest};
 use jiff::SignedDuration;
 
 /// A signed-in member "bob", enrolled by invite from `admin`.
-async fn enrolled_member(server: &TestServer, admin: &Actor) -> (Browser, Actor) {
+pub(super) async fn enrolled_member(server: &TestServer, admin: &Actor) -> (Browser, Actor) {
     let invite = server
         .identity
         .create_invite(admin, Role::Member, None)

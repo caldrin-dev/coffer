@@ -1,30 +1,16 @@
 //! What a token's areas let it change, through the real router. Every operation of the
-//! OpenAPI document that isn't a `GET` is in one table with its area, so a new one can't be
-//! added without deciding.
+//! OpenAPI document that isn't a `GET` is in one table with its area (`operations.rs`), so a
+//! new one can't be added without deciding.
 
-use std::collections::BTreeSet;
+mod operations;
+mod replacing;
 
 use coffer_domain::ids::{AgentTokenId, ConnectionId, MemberId, ProviderAccountId};
 use coffer_domain::policy::{TokenAreas, WriteArea};
 use coffer_server::http::api::openapi::document;
 
 use super::*;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Needs {
-    Area(WriteArea),
-    Everything,
-    /// It answers a question and stores nothing.
-    PersistsNothing,
-}
-
-struct Write {
-    operation: &'static str,
-    needs: Needs,
-    method: Method,
-    uri: String,
-    body: Option<Value>,
-}
+use operations::{Needs, writes};
 
 impl World {
     async fn token_for(
@@ -68,401 +54,89 @@ fn refusal(area: Option<WriteArea>) -> &'static str {
     }
 }
 
-/// Every write of the API, on things that exist where the server looks them up before it
-/// decides.
-#[expect(clippy::too_many_lines, reason = "one table, one row per operation")]
-async fn writes(world: &World) -> Vec<Write> {
-    use Needs::{Area, Everything, PersistsNothing};
-    use WriteArea::{Balances, Categories, Plan, Review, Sync};
-
-    let full = world.token_with(TokenAreas::Everything).await;
-    let (account, other) = (world.account("One").await, world.account("Two").await);
-    let first = world.transaction(account, 1, "first").await;
-    let second = world.transaction(account, 2, "second").await;
-    let category = world.expense_category().await;
-    let item = world.planned_item("Holiday", None, category, 100).await;
-    let created = async |uri: &str, body: Value| {
-        let (status, made) = world.call(Method::POST, uri, &full, Some(body)).await;
-        assert_eq!(status, StatusCode::CREATED, "{uri}: {made}");
-        made["id"].as_str().unwrap().to_owned()
-    };
-    let group = created("/api/v1/category-groups", json!({"name": "Fun"})).await;
-    let entry = |account: AccountId, amount: i64| {
-        json!({"account": account, "posted_on": "2026-10-03", "minor_units": amount,
-               "description": "moved"})
-    };
-    let out = created("/api/v1/transactions", entry(account, -500)).await;
-    let into = created("/api/v1/transactions", entry(other, 500)).await;
-    let link = created(
-        "/api/v1/transfer-links",
-        json!({"outflow": out, "inflow": into}),
-    )
-    .await;
-    let rule_body = json!({"match_kind": "contains", "pattern": "shop", "category": category});
-    let rule = created("/api/v1/rules", rule_body.clone()).await;
-
-    let (connection, provider_account) = (ConnectionId::new(), ProviderAccountId::new());
-    let row = |operation, needs, method, uri: String, body| Write {
-        operation,
-        needs,
-        method,
-        uri: format!("/api/v1/{uri}"),
-        body,
-    };
-    let (post, put) = (|| Method::POST, || Method::PUT);
-    let (patch, delete) = (|| Method::PATCH, || Method::DELETE);
-    let new_account = json!({"name": "New", "kind": "savings", "currency": "EUR"});
-    let new_item = json!({"name": "Rent", "category": category, "direction": "outflow",
-        "amount": {"minor_units": 100, "currency": "USD"},
-        "schedule": {"type": "one_off", "on": "2027-03-01"}});
-    let setup = json!({"label": "Bank", "setup_token": "made-up"});
-    let batch = json!({"operations": [{"id": first, "patch": {"review": "reviewed"}}]});
-    vec![
-        row(
-            "updateTransaction",
-            Area(Review),
-            patch(),
-            format!("transactions/{first}"),
-            Some(json!({"notes": "seen"})),
-        ),
-        row(
-            "batchUpdateTransactions",
-            Area(Review),
-            post(),
-            "transactions/batch".into(),
-            Some(batch),
-        ),
-        row(
-            "createCategoryGroup",
-            Area(Categories),
-            post(),
-            "category-groups".into(),
-            Some(json!({"name": "More"})),
-        ),
-        row(
-            "updateCategoryGroup",
-            Area(Categories),
-            patch(),
-            format!("category-groups/{group}"),
-            Some(json!({"name": "Less"})),
-        ),
-        row(
-            "createCategory",
-            Area(Categories),
-            post(),
-            "categories".into(),
-            Some(json!({"group": group, "name": "Games", "kind": "expense"})),
-        ),
-        row(
-            "updateCategory",
-            Area(Categories),
-            patch(),
-            format!("categories/{category}"),
-            Some(json!({"name": "Renamed"})),
-        ),
-        row(
-            "createPlanItem",
-            Area(Plan),
-            post(),
-            "plan-items".into(),
-            Some(new_item),
-        ),
-        row(
-            "updatePlanItem",
-            Area(Plan),
-            patch(),
-            format!("plan-items/{item}"),
-            Some(json!({"name": "Trip"})),
-        ),
-        row(
-            "settlePlanItem",
-            Area(Plan),
-            put(),
-            format!("plan-items/{item}/settlements/2026-10"),
-            Some(json!({"kind": "paid"})),
-        ),
-        row(
-            "unsettlePlanItem",
-            Area(Plan),
-            delete(),
-            format!("plan-items/{item}/settlements/2026-10"),
-            None,
-        ),
-        row(
-            "setBalance",
-            Area(Balances),
-            put(),
-            format!("accounts/{account}/balances/2026-10-01"),
-            Some(json!({"minor_units": 5})),
-        ),
-        row(
-            "syncConnection",
-            Area(Sync),
-            post(),
-            format!("connections/{connection}/sync"),
-            None,
-        ),
-        row(
-            "whatIfForecast",
-            PersistsNothing,
-            post(),
-            "forecast/what-if".into(),
-            Some(json!({})),
-        ),
-        row(
-            "createAccount",
-            Everything,
-            post(),
-            "accounts".into(),
-            Some(new_account),
-        ),
-        row(
-            "updateAccount",
-            Everything,
-            patch(),
-            format!("accounts/{account}"),
-            Some(json!({"name": "Renamed"})),
-        ),
-        row(
-            "createSimpleFinConnection",
-            Everything,
-            post(),
-            "connections/simplefin".into(),
-            Some(setup),
-        ),
-        row(
-            "reconnectSimpleFin",
-            Everything,
-            post(),
-            format!("connections/{connection}/simplefin/reconnect"),
-            Some(json!({"setup_token": "made-up"})),
-        ),
-        row(
-            "removeConnection",
-            Everything,
-            delete(),
-            format!("connections/{connection}"),
-            None,
-        ),
-        row(
-            "setManualRate",
-            Everything,
-            put(),
-            "fx/manual-rates/USD/2026-10-01".into(),
-            Some(json!({"rate": "1.1"})),
-        ),
-        row(
-            "removeManualRate",
-            Everything,
-            delete(),
-            "fx/manual-rates/USD/2026-10-01".into(),
-            None,
-        ),
-        row(
-            "setEmergencyFund",
-            Everything,
-            put(),
-            "household/emergency-funds/USD".into(),
-            Some(json!({"minor_units": 100})),
-        ),
-        row(
-            "removeEmergencyFund",
-            Everything,
-            delete(),
-            "household/emergency-funds/USD".into(),
-            None,
-        ),
-        row(
-            "updateHouseholdSettings",
-            Everything,
-            patch(),
-            "household/settings".into(),
-            Some(json!({"default_horizon_months": 6})),
-        ),
-        row(
-            "bindProviderAccount",
-            Everything,
-            post(),
-            format!("provider-accounts/{provider_account}/bind"),
-            Some(json!({"account": account})),
-        ),
-        row(
-            "createAccountForProviderAccount",
-            Everything,
-            post(),
-            format!("provider-accounts/{provider_account}/create-account"),
-            Some(json!({})),
-        ),
-        row(
-            "dismissProviderAccount",
-            Everything,
-            post(),
-            format!("provider-accounts/{provider_account}/dismiss"),
-            None,
-        ),
-        row(
-            "restoreProviderAccount",
-            Everything,
-            post(),
-            format!("provider-accounts/{provider_account}/restore"),
-            None,
-        ),
-        row(
-            "createRule",
-            Everything,
-            post(),
-            "rules".into(),
-            Some(rule_body),
-        ),
-        row(
-            "updateRule",
-            Everything,
-            patch(),
-            format!("rules/{rule}"),
-            Some(json!({"pattern": "store"})),
-        ),
-        row(
-            "applyRule",
-            Everything,
-            post(),
-            format!("rules/{rule}/apply"),
-            None,
-        ),
-        row(
-            "undoRule",
-            Everything,
-            post(),
-            format!("rules/{rule}/undo"),
-            None,
-        ),
-        row(
-            "deleteRule",
-            Everything,
-            delete(),
-            format!("rules/{rule}"),
-            None,
-        ),
-        row(
-            "createTransaction",
-            Everything,
-            post(),
-            "transactions".into(),
-            Some(entry(account, -7)),
-        ),
-        row(
-            "dismissDuplicate",
-            Everything,
-            post(),
-            format!("transactions/{first}/dismiss-duplicate"),
-            None,
-        ),
-        row(
-            "mergeTransactions",
-            Everything,
-            post(),
-            format!("transactions/{first}/merge"),
-            Some(json!({"duplicate": second})),
-        ),
-        row(
-            "unmergeTransaction",
-            Everything,
-            post(),
-            format!("transactions/{first}/unmerge"),
-            Some(json!({"source": MemberId::new()})),
-        ),
-        row(
-            "createTransferLink",
-            Everything,
-            post(),
-            "transfer-links".into(),
-            Some(json!({"outflow": first, "inflow": into})),
-        ),
-        row(
-            "removeTransferLink",
-            Everything,
-            delete(),
-            format!("transfer-links/{link}"),
-            None,
-        ),
-        row(
-            "deletePlanItem",
-            Everything,
-            delete(),
-            format!("plan-items/{item}"),
-            None,
-        ),
-        row(
-            "deleteTransaction",
-            Everything,
-            delete(),
-            format!("transactions/{second}"),
-            None,
-        ),
-    ]
-}
-
 #[tokio::test]
-async fn every_write_needs_the_area_it_is_listed_with() {
+async fn every_write_is_listed_with_its_area() {
     let world = world().await;
-    let writes = writes(&world).await;
-
     let document = serde_json::to_value(document()).unwrap();
-    let declared: BTreeSet<String> = document["paths"]
+    let mut declared: Vec<&str> = document["paths"]
         .as_object()
         .unwrap()
         .values()
         .flat_map(|item| item.as_object().unwrap())
         .filter(|(method, _)| ["post", "put", "patch", "delete"].contains(&method.as_str()))
-        .map(|(_, operation)| operation["operationId"].as_str().unwrap().to_owned())
+        .map(|(_, operation)| operation["operationId"].as_str().unwrap())
         .collect();
-    let listed: BTreeSet<String> = writes.iter().map(|row| row.operation.to_owned()).collect();
-    assert_eq!(listed, declared, "list a new write here with its area");
+    declared.sort_unstable();
+    let writes = writes(&world).await;
+    let mut listed: Vec<&str> = writes.iter().map(|row| row.operation).collect();
+    listed.sort_unstable();
+    assert_eq!(
+        listed, declared,
+        "list a new write in operations.rs, once, with its area"
+    );
+}
+
+#[tokio::test]
+async fn a_write_is_refused_to_a_token_holding_every_other_area() {
+    let world = world().await;
+    let writes = writes(&world).await;
+    let mut tokens = Vec::new();
+    for row in &writes {
+        tokens.push(
+            world
+                .token_with(match row.needs {
+                    Needs::Area(area) => all_but(Some(area)),
+                    Needs::Everything | Needs::PersistsNothing => all_but(None),
+                })
+                .await,
+        );
+    }
 
     let before = world.audit_count().await;
     let mut wrong = Vec::new();
-    for row in &writes {
+    for (row, token) in writes.iter().zip(&tokens) {
+        let (status, body) = world
+            .call(row.method.clone(), &row.uri, token, row.body.clone())
+            .await;
         let area = match row.needs {
             Needs::Area(area) => Some(area),
             Needs::Everything => None,
             Needs::PersistsNothing => {
-                let token = world.token_with(all_but(None)).await;
-                let (status, _) = world
-                    .call(row.method.clone(), &row.uri, &token, row.body.clone())
-                    .await;
-                assert_eq!(status, StatusCode::OK, "{}", row.operation);
+                assert_eq!(status, StatusCode::OK, "{}: {body}", row.operation);
                 continue;
             }
         };
-        let token = world.token_with(all_but(area)).await;
-        let (status, body) = world
-            .call(row.method.clone(), &row.uri, &token, row.body.clone())
-            .await;
-        if status != StatusCode::FORBIDDEN
-            || !body["detail"]
+        // A batch names the failing operation before the reason.
+        let refused = status == StatusCode::FORBIDDEN
+            && body["detail"]
                 .as_str()
-                .is_some_and(|detail| detail.ends_with(refusal(area)))
-        {
+                .is_some_and(|detail| detail.ends_with(refusal(area)));
+        if !refused {
             wrong.push(format!("{} not refused: {status} {body}", row.operation));
         }
     }
-    let tokens_made = writes.len();
     assert_eq!(wrong, Vec::<String>::new());
-    assert_eq!(
-        world.audit_count().await,
-        before + tokens_made,
-        "only the tokens' own creations are audited"
-    );
+    assert_eq!(world.audit_count().await, before, "nothing was changed");
+}
 
-    for row in &writes {
+#[tokio::test]
+async fn a_write_is_allowed_by_its_area_alone_or_by_everything() {
+    let world = world().await;
+    let mut wrong = Vec::new();
+    for row in writes(&world).await {
         let areas = match row.needs {
             Needs::Area(area) => TokenAreas::only([area]),
             Needs::Everything | Needs::PersistsNothing => TokenAreas::Everything,
         };
         let token = world.token_with(areas).await;
-        let (status, body) = world
-            .call(row.method.clone(), &row.uri, &token, row.body.clone())
-            .await;
-        if status == StatusCode::FORBIDDEN || status.is_server_error() {
+        let (status, body) = world.call(row.method, &row.uri, &token, row.body).await;
+        // Those needing everything may still fail on what the table made up, such as a
+        // connection that doesn't exist: that is past the refusal.
+        let allowed = match row.needs {
+            Needs::Area(_) | Needs::PersistsNothing => status.is_success(),
+            Needs::Everything => status != StatusCode::FORBIDDEN && !status.is_server_error(),
+        };
+        if !allowed {
             wrong.push(format!("{} not allowed: {status} {body}", row.operation));
         }
     }
@@ -470,19 +144,25 @@ async fn every_write_needs_the_area_it_is_listed_with() {
 }
 
 #[tokio::test]
-async fn a_hidden_account_is_missing_whatever_the_areas() {
+async fn a_hidden_account_is_missing_whatever_the_scope_and_areas() {
     let world = world().await;
     let (seen, hidden) = (world.account("Seen").await, world.account("Hidden").await);
     let transaction = world.transaction(hidden, 1, "secret").await;
-    for areas in [
-        TokenAreas::Everything,
-        all_but(None),
-        TokenAreas::only([WriteArea::Sync]),
+    let category = world.expense_category().await;
+    for (scope, areas) in [
+        (Scope::Read, TokenAreas::NONE),
+        (Scope::Write, TokenAreas::Everything),
+        (Scope::Write, all_but(None)),
+        (Scope::Write, TokenAreas::only([WriteArea::Sync])),
     ] {
-        let (_, token) = world
-            .token_for(Scope::Write, vec![on(seen, AccountLevel::Write)], areas)
-            .await;
-        let rule = json!({"match_kind": "contains", "pattern": "x", "account": hidden});
+        let level = if scope == Scope::Read {
+            AccountLevel::Transactions
+        } else {
+            AccountLevel::Write
+        };
+        let (_, token) = world.token_for(scope, vec![on(seen, level)], areas).await;
+        let rule = json!({"match_kind": "contains", "pattern": "x", "account": hidden,
+                          "category": category});
         for (method, uri, body) in [
             (
                 Method::PATCH,
@@ -502,10 +182,14 @@ async fn a_hidden_account_is_missing_whatever_the_areas() {
             ),
             (Method::POST, "rules".to_owned(), Some(rule)),
         ] {
-            let (status, _) = world
+            let (status, body) = world
                 .call(method, &format!("/api/v1/{uri}"), &token, body)
                 .await;
-            assert_eq!(status, StatusCode::NOT_FOUND, "{uri} {areas:?}");
+            assert_eq!(
+                status,
+                StatusCode::NOT_FOUND,
+                "{uri} {scope:?} {areas:?} {body}"
+            );
         }
     }
 }
@@ -578,13 +262,38 @@ async fn replaced_areas_apply_at_the_next_request_and_to_a_replay() {
 
     let (_, me) = world.get("/api/v1/me", &token).await;
     assert_eq!(me["agent"]["areas"], json!(["plan"]));
+}
 
-    let empty = world
-        .server
-        .agent_tokens
-        .replace_areas(&world.alice, id, TokenAreas::NONE)
+/// Losing its rows must never widen a token: it still reads, and changes nothing.
+#[tokio::test]
+async fn a_writing_token_without_areas_is_refused_every_write() {
+    let world = world().await;
+    let writes = writes(&world).await;
+    let (id, token) = world
+        .token_for(Scope::Admin, Vec::new(), TokenAreas::Everything)
         .await;
-    assert!(empty.is_err(), "areas can't be emptied");
+    world
+        .server
+        .store
+        .execute_unchecked_for_tests(
+            "DELETE FROM agent_token_areas WHERE token_id = ?",
+            &id.to_string(),
+        )
+        .await
+        .unwrap();
+
+    let before = world.audit_count().await;
+    for row in writes {
+        if row.needs == Needs::PersistsNothing {
+            continue;
+        }
+        let (status, body) = world.call(row.method, &row.uri, &token, row.body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{}: {body}", row.operation);
+    }
+    assert_eq!(world.audit_count().await, before);
+    let (status, me) = world.get("/api/v1/me", &token).await;
+    assert_eq!(status, StatusCode::OK, "it still reads");
+    assert_eq!(me["agent"]["areas"], json!([]));
 }
 
 #[tokio::test]
@@ -619,5 +328,36 @@ async fn me_reports_areas_and_mcp_lists_what_they_open() {
         let lists = |name: &str| tools.iter().any(|tool| tool["name"] == name);
         assert_eq!(lists("review_transactions"), reviews, "{scope:?} {areas:?}");
         assert_eq!(lists("set_emergency_fund"), funds, "{scope:?} {areas:?}");
+    }
+}
+
+/// A tool the list leaves out can still be named by a client that knows it.
+#[tokio::test]
+async fn a_tool_called_without_its_area_is_refused_like_its_operation() {
+    let world = world().await;
+    let account = world.account("One").await;
+    let transaction = world.transaction(account, 1, "x").await;
+    let calls = [
+        (
+            all_but(Some(WriteArea::Review)),
+            "review_transactions",
+            json!({"operations": [{"id": transaction, "review": "reviewed"}]}),
+            refusal(Some(WriteArea::Review)),
+        ),
+        (
+            all_but(None),
+            "set_emergency_fund",
+            json!({"currency": "USD", "target": {"kind": "fixed", "minor_units": 100}}),
+            refusal(None),
+        ),
+    ];
+    for (areas, name, arguments, detail) in calls {
+        let token = world.token_with(areas).await;
+        let before = world.audit_count().await;
+        let call = json!({"name": name, "arguments": arguments});
+        let answer = crate::mcp::rpc(&world.server, &token, "tools/call", call).await;
+        assert_eq!(answer["result"]["isError"], true, "{answer}");
+        assert!(answer.to_string().contains(detail), "{answer}");
+        assert_eq!(world.audit_count().await, before, "nothing was changed");
     }
 }
