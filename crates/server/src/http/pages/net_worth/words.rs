@@ -165,6 +165,8 @@ struct CautionWords {
     all_closed: &'static str,
     from_before: &'static str,
     out_of_date: &'static str,
+    /// What clears a missing balance.
+    settle_missing: &'static str,
 }
 
 const IN_NET_WORTH: CautionWords = CautionWords {
@@ -176,6 +178,8 @@ const IN_NET_WORTH: CautionWords = CautionWords {
     all_closed: "every account counted by then has closed",
     from_before: "The number here is",
     out_of_date: "the total",
+    settle_missing: "Record a balance (0 when there is none), or, if it shouldn't count, take it \
+                     out of net worth or close it.",
 };
 
 const IN_A_BUCKET: CautionWords = CautionWords {
@@ -187,6 +191,7 @@ const IN_A_BUCKET: CautionWords = CautionWords {
     all_closed: "every account in it had closed by then",
     from_before: "The number here is",
     out_of_date: "the total",
+    settle_missing: "Record a balance (0 when there is none) or close it.",
 };
 
 const IN_A_BUCKET_WITH_NO_TOTAL: CautionWords = CautionWords {
@@ -272,8 +277,9 @@ fn worded_caution(caution: &NetWorthCaution, names: &Names<'_>, words: &CautionW
             stretch(*first_on, *last_on),
         ),
         NetWorthCaution::BalanceMissing { account } => format!(
-            "{} has no balance yet, so it could hold or owe anything. Nothing here includes it.",
+            "{} has no balance yet, so it could hold or owe anything. Nothing here includes it. {}",
             names.account_first(*account),
+            words.settle_missing,
         ),
         NetWorthCaution::NothingCountedAfterLastPoint { from, to } => format!(
             "{} {}, since {}. {} from before that, not the value now.",
@@ -447,6 +453,22 @@ mod tests {
             NetWorthBlocker::Rebuilding,
             NetWorthBlocker::NoCountedAccounts,
         ]
+    }
+
+    /// What clears it: a balance, or the account not being one that counts. Money outside the
+    /// household's is in no net worth to be taken out of.
+    #[test]
+    fn a_missing_balance_says_how_to_settle_it() {
+        let caution = NetWorthCaution::BalanceMissing {
+            account: AccountId::new(),
+        };
+        let names = Names::of_accounts(&[], None);
+        let household = caution_sentence(&caution, &names);
+        assert!(household.contains("Record a balance (0 when there is none)"));
+        assert!(household.contains("take it out of net worth or close it"));
+        let bucket = bucket_caution_sentence(&caution, &names, true);
+        assert!(bucket.contains("Record a balance (0 when there is none) or close it."));
+        assert!(!bucket.contains("take it out"));
     }
 
     /// A new caution fails the build at `caution_sentence`'s `match`, and then fails here
