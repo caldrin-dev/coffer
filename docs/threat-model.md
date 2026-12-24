@@ -733,9 +733,13 @@
   Connections page; as with `last_error`, only an actor who sees every account
   gets it. The way out is a button on the page: the connection's owner or an
   admin, signed in with a passkey, lets the next sync move the cursor past the
-  records that still fail. The form carries the provider accounts and the
-  record count the page showed, and a release is refused if the accounts
-  holding the cursor or their count are no longer exactly those. The sync then
+  records that still fail. The page shows each account's count
+  and error, and the form carries the provider accounts, each with that count
+  and a hash of that error, and a hash of the held cursor. A release is refused,
+  with nothing changed and the hold as it is now on the page, if any of them is no
+  longer exactly that: an old page can't approve a loss with another
+  reason or count, nor one already carried out approve a later hold. Sent again while it waits, it is
+  recorded once. The sync then
   applies those accounts' records one by one and gives up only the ones that
   fail twice; the others are stored. An account that is itself refused (for
   instance one that cannot be read) is different: if the refusal is the one
@@ -756,7 +760,8 @@
   completed fetch without an account ends that account's hold and release. A
   waiting request never covers more records than the member agreed to. It is
   checked by count: a fetch of the same size or smaller may hold a record the
-  member did not see, when others in the delta were netted away. The request
+  member did not see, when others in the delta were netted away or the bank
+  replaced one, and the page says so before the member releases. The request
   needs the anti-forgery token, write access to every account and leaves an
   audit entry with the record count and each account's recorded error,
   naming the provider accounts. An agent token cannot do it, whatever its

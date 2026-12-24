@@ -12,7 +12,7 @@ use super::{belonging, bind, forget};
 use crate::http::pages::layout::csrf_field;
 use crate::ledger::accounts::AccountView;
 use crate::sync::connections::{
-    ConnectionState, ConnectionView, HeldCursorView, ProviderAccountView,
+    ConnectionState, ConnectionView, HeldAccount, HeldCursorView, ProviderAccountView,
 };
 use crate::sync::provider::ProviderKind;
 
@@ -171,6 +171,13 @@ fn reconnect_section(id: ConnectionId, plaid: bool, plaid_offered: bool, csrf: &
     }
 }
 
+/// `part` of each account holding the cursor, comma-separated: the release
+/// form names what the page showed, so it answers that and nothing else.
+fn listed(held: &HeldCursorView, part: impl Fn(&HeldAccount) -> String) -> String {
+    let parts: Vec<String> = held.shown.accounts.iter().map(part).collect();
+    parts.join(",")
+}
+
 /// The notice of a held sync cursor: why, what letting it move on loses and,
 /// for who may, the form that does.
 fn held_notice(
@@ -179,19 +186,24 @@ fn held_notice(
     may_release: bool,
     csrf: &str,
 ) -> Markup {
-    let accounts = held
-        .provider_accounts
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
+    let holding = held.shown.accounts.iter().filter_map(|holding| {
+        let account = connection
+            .accounts
+            .iter()
+            .find(|account| account.id == holding.id)?;
+        Some((account, holding.records))
+    });
     html! {
         div.once.held-cursor {
             h3 { "Sync cursor held" }
             p { (held.text) }
             ul {
-                @for account in connection.accounts.iter().filter(|account| held.provider_accounts.contains(&account.id)) {
-                    li { (account.name) }
+                @for (account, records) in holding {
+                    li {
+                        (account.name) ": " (records)
+                        @if records == 1 { " record" } @else { " records" }
+                        @if let Some(error) = &account.error { ". " (error) }
+                    }
                 }
             }
             @if held.release_withdrawn {
@@ -225,14 +237,21 @@ fn held_notice(
                     "your request waits."
                 }
                 p {
-                    "If an account's own error (shown beside it) is what holds the cursor, for "
+                    "If an account's own error (shown above) is what holds the cursor, for "
                     "instance one that cannot be read, nothing of it can be tried: while that "
                     "error lasts, all its records are passed for good untried."
                 }
+                p {
+                    "coffer goes by how many records fail, not by which. If the bank replaces one "
+                    "of them with another that fails for the same reason before that sync, the "
+                    "other is passed instead, without asking you again."
+                }
                 form method="post" action={ "/connections/" (connection.id) "/release-cursor" } {
                     (csrf_field(csrf))
-                    input type="hidden" name="accounts" value=(accounts);
-                    input type="hidden" name="records" value=(held.records);
+                    input type="hidden" name="cursor" value=(held.shown.cursor);
+                    input type="hidden" name="accounts" value=(listed(held, |account| account.id.to_string()));
+                    input type="hidden" name="records" value=(listed(held, |account| account.records.to_string()));
+                    input type="hidden" name="reasons" value=(listed(held, |account| account.reason.to_string()));
                     button.btn type="submit" { "Pass the failing records for good" }
                 }
             }
