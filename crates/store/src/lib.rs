@@ -146,6 +146,10 @@ const DEFAULT_PAGE_LIMIT: u32 = 50;
 const MAX_PAGE_LIMIT: u32 = 200;
 
 /// Handle to the database. Cheap to clone.
+///
+/// A store is for one continuously running async runtime: what rolls back an abandoned
+/// transaction is a task on the runtime that opened it. At shutdown an unfinished clean-up is
+/// dropped with its connection, which `SQLite` rolls back.
 #[derive(Debug, Clone)]
 pub struct Store {
     pub(crate) pool: SqlitePool,

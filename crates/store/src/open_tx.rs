@@ -10,11 +10,18 @@
 //!
 //! It isn't `sqlx::Transaction`, which rolls back without saying when that is done or whether
 //! it worked, and keeps its connection to itself.
+//!
+//! The rollback's task runs on the runtime that opened the transaction, so that runtime has to
+//! keep running: a store is for one continuously running runtime, as the server's is for its
+//! whole life. A clean-up unfinished when the runtime shuts down is dropped with its
+//! connection, and `SQLite` rolls back what that still has open.
 
 use std::ops::{Deref, DerefMut};
 
+use futures_util::{Stream, TryStreamExt as _};
 use sqlx::pool::PoolConnection;
-use sqlx::{Sqlite, SqliteConnection};
+use sqlx::sqlite::SqliteQueryResult;
+use sqlx::{Either, Executor as _, Sqlite, SqliteConnection};
 use tokio::runtime::Handle;
 
 use crate::StoreError;
@@ -107,6 +114,41 @@ impl Drop for OpenTx {
     }
 }
 
+/// A part of an open transaction, kept or undone as one. One never ended goes the way of the
+/// transaction.
+pub(crate) struct Part<'a>(&'a mut SqliteConnection);
+
+impl<'a> Part<'a> {
+    /// A part of the transaction `connection` has open, not started yet.
+    pub(crate) fn of(connection: &'a mut SqliteConnection) -> Self {
+        Self(connection)
+    }
+
+    pub(crate) async fn begin(self) -> Result<Self, StoreError> {
+        run(self.0, "SAVEPOINT part")
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        Ok(self)
+    }
+
+    /// The connection, to write the part on.
+    pub(crate) fn connection(&mut self) -> &mut SqliteConnection {
+        self.0
+    }
+
+    /// Ends the part, keeping what was written in it only if `keep`.
+    pub(crate) async fn end(self, keep: bool) -> Result<(), StoreError> {
+        if !keep {
+            run(self.0, "ROLLBACK TO part")
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        }
+        run(self.0, "RELEASE part")
+            .await
+            .map_err(StoreError::from_sqlx)
+    }
+}
+
 /// Rolls back what `connection` was left with, and only then lets `turn` go. A connection that
 /// can't be rolled back is closed, which ends its transaction, instead of going back.
 async fn clean_up(mut connection: PoolConnection<Sqlite>, turn: Option<Turn>) {
@@ -128,8 +170,25 @@ async fn roll_back(connection: &mut SqliteConnection) -> sqlx::Result<()> {
     run(connection, "ROLLBACK").await
 }
 
+/// Runs one statement, and is `Ok` only once `SQLite` says it has run.
 async fn run(connection: &mut SqliteConnection, statement: &'static str) -> sqlx::Result<()> {
-    sqlx::query(statement).execute(connection).await.map(|_| ())
+    completed(connection.fetch_many(sqlx::query(statement))).await
+}
+
+/// `Ok` only if `steps` holds the result a statement ends with. A connection whose thread died
+/// leaves a stream that just ends, which `sqlx`'s `execute` takes for success.
+async fn completed<Row>(
+    mut steps: impl Stream<Item = sqlx::Result<Either<SqliteQueryResult, Row>>> + Unpin,
+) -> sqlx::Result<()> {
+    let mut done = false;
+    while let Some(step) = steps.try_next().await? {
+        done |= step.is_left();
+    }
+    if done {
+        Ok(())
+    } else {
+        Err(sqlx::Error::WorkerCrashed)
+    }
 }
 
 #[cfg(test)]

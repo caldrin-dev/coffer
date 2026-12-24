@@ -7,11 +7,13 @@ use std::pin::pin;
 use std::task::Poll;
 use std::time::Duration;
 
-use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{ConnectOptions as _, Connection as _};
+use futures_util::stream;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteQueryResult, SqliteRow};
+use sqlx::{ConnectOptions as _, Connection as _, Either};
 use tempfile::TempDir;
 use tokio::time::timeout;
 
+use super::{Part, completed, run};
 use crate::write_line::Turn;
 use crate::writer::Writer;
 use crate::{Store, StoreTx};
@@ -208,5 +210,106 @@ fn a_transaction_that_outlives_the_runtime_is_dropped_quietly() {
         };
         let freed = timeout(SOON, free).await;
         freed.expect("the lock was never freed");
+    });
+}
+
+#[tokio::test]
+async fn every_statement_of_a_transaction_says_that_it_ran() {
+    let world = World::new().await;
+    let mut connection = world.store.pool.acquire().await.unwrap();
+
+    for statement in [
+        "BEGIN",
+        "COMMIT",
+        "BEGIN IMMEDIATE",
+        "SAVEPOINT part",
+        "ROLLBACK TO part",
+        "RELEASE part",
+        "COMMIT",
+        "BEGIN",
+        "ROLLBACK",
+    ] {
+        let ran = run(&mut connection, statement).await;
+        assert!(ran.is_ok(), "{statement} gave no result");
+    }
+}
+
+#[tokio::test]
+async fn a_part_of_a_transaction_is_kept_or_undone_as_one() {
+    let world = World::new().await;
+    let mut tx = world.transaction().await;
+
+    for (table, keep) in [("kept", true), ("undone", false)] {
+        let mut part = Part::of(&mut tx.tx).begin().await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE TABLE {table} (x)")))
+            .execute(part.connection())
+            .await
+            .unwrap();
+        part.end(keep).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    let written: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM sqlite_master WHERE name IN ('kept', 'undone')")
+            .fetch_all(&world.store.pool)
+            .await
+            .unwrap();
+    assert_eq!(written, ["kept"]);
+}
+
+/// What a connection's thread leaves when it dies after it took a statement.
+#[tokio::test]
+async fn a_statement_with_no_result_is_a_crashed_worker() {
+    let nothing = stream::empty::<sqlx::Result<Either<SqliteQueryResult, SqliteRow>>>();
+
+    let ran = completed(nothing).await;
+
+    assert!(matches!(ran, Err(sqlx::Error::WorkerCrashed)));
+}
+
+#[test]
+fn a_clean_up_unfinished_at_shutdown_leaves_nothing_written() {
+    let start = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    };
+    let runtime = start();
+    let world = runtime.block_on(async {
+        let world = World::new().await;
+        let mut tx = world.transaction().await;
+        sqlx::raw_sql("CREATE TABLE unfinished (x)")
+            .execute(&mut *tx.tx)
+            .await
+            .unwrap();
+        start_a_long_statement(&mut tx).await;
+        drop(tx);
+        // The clean-up starts, and waits behind the long statement.
+        tokio::task::yield_now().await;
+        assert!(!done_at_once(world.store.write_line.turn()).await);
+        world
+    });
+
+    drop(runtime);
+
+    start().block_on(async {
+        let free = async {
+            while !world.lock_is_free().await {
+                tokio::task::yield_now().await;
+            }
+        };
+        timeout(SOON, free).await.expect("the lock was never freed");
+        let mut other = SqliteConnectOptions::new()
+            .filename(&world.path)
+            .connect()
+            .await
+            .unwrap();
+        let written = sqlx::query("SELECT 1 FROM sqlite_master WHERE name = 'unfinished'")
+            .fetch_optional(&mut other)
+            .await
+            .unwrap();
+        assert!(written.is_none(), "the unfinished write was kept");
+        other.close().await.unwrap();
     });
 }
