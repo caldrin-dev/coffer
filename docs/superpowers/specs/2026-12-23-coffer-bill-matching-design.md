@@ -1,0 +1,422 @@
+# coffer — which payment paid which bill
+
+Status: approved 2026-12-23, being built in the steps of §14. Once built it replaces R9a, R9b and R9c of the
+[main design](2026-10-30-coffer-design.md) and leaves R9d (planned income) as it is.
+
+## 1. The problem
+
+coffer says what is still owed and how much money is free. For both it has to know which planned bills
+were paid. Today it works that out again on every read, from amount, day and category, looks back
+one month, and forgets what is older. So:
+
+- An unpaid bill leaves the totals when its month leaves the look-back, whether or not anyone was told.
+- A purchase of about a bill's amount, in its category, passes for its payment.
+- The forecast and the record of closed months read the same payments by different rules, so the answer can
+  change on the 1st with nothing having happened.
+
+On made-up households (§9) 80 % of the bills that were never paid went silent within two months, and
+93 % within the year. Amount, day and category can't tell a payment from a purchase. Who was paid can, and
+so can a person. coffer has the first and doesn't read it, and has no place to keep the second.
+
+## 2. The rules, on one page
+
+**A bill** is one due date of a recurring bill or of a one-off: item and date.
+
+1. **Only a link or somebody's word closes a bill.** A link says that this transaction paid this much of this
+   bill. It is stored, and made by a member, by an agent, or by coffer as rule 4 says.
+2. **What is left of an open bill is held for 60 days from its date.** After that it is held only if somebody
+   said it is still owed, or if a later date of the item was paid under a confirmed name: then coffer does see
+   this biller's payments, and this one is missing.
+3. **An open bill is said from the 5th day after its date until it is closed,** held or not, in one caution for
+   each item. One answer can close all its dates.
+4. **coffer links a posted payment by itself in two cases,** to the nearest open date of the item, from 7 days
+   before that date to 60 days after. A day early counts as two days late.
+   - *Confirmed name.* The bank's text has a name that a member confirmed for the item (§4). 90 % of the bill or
+     more closes it. Less pays a part, and the rest stays open until it is paid or somebody says "that was all".
+     More than twice the bill, or over a tenth more than the rest of one paid in part, is asked about. With no
+     open date in those days, it pays the oldest open one.
+   - *Exact amount.* The item has no confirmed name, the payment is in its category or not filed yet, it is the
+     bill's amount to the cent, and no other bill it could be has that amount.
+   - *Two kinds of name do less.* If the biller also sells other things, only a payment within 10 % and in those days
+     is linked. If several items have the name, only the exact amount of one of them.
+5. **Otherwise coffer asks.** The bill stays open, shown with the payments that may be its own.
+6. **A member's word stands above an agent's, and an agent's above coffer's.** None is replaced by a lower one.
+7. **A payment in question takes no more off a budget than the bill it may be still holds,** the smallest if it
+   may be one of several. Once none of them is held, it is spending.
+
+A payment **may be** a bill's when it is linked to nothing, was not refused for the item, was posted from 7 days
+before the bill's date on, however late, and either has the item's name, at any amount, or is in the bill's category
+or not filed, at half to double its amount. The five closest in amount are shown, each with why it wasn't linked:
+`amount_differs`, `several_bills`, `also_sells`, `out_of_days` or `no_name`. How many others of the category were left
+out is said too, and any payment can be linked by hand.
+
+Rule 7 makes a question safe. Take a budget of 500, a bill of 450 and a payment of 480 that may be either. If it
+was the bill's, 500 are needed. If it was spending, 450 + 20 = 470. coffer holds the bill's 450 and lets the
+payment take 450 off the budget: 500, never under any reading's need.
+
+## 3. Why these signals
+
+- **Payee.** The strongest signal, and unused. A shop's payment isn't the electricity bill, however near the amount.
+- **A name must be confirmed, not guessed.** A guess depends on the order in which records arrive, and nobody can
+  look it up.
+- **"It can be nothing else"** is out: linking the only near payment to the only bill of a category without a
+  budget silences 7 to 18 % of missed bills as soon as such categories hold purchases.
+
+**The other ways.** Repairing today's rule leaves 85 % of missed bills silent. Only people linking means about 80
+answers a year. Working these rules out on each read lets a late record change who paid what months ago.
+
+## 4. Names
+
+**A name is one or more words that a member confirmed for an item,** such as "edf", with the answer to one
+question: does this biller also sell you other things? An item may have several, since a bank may change its texts.
+
+**It fits a payment** when each of its words is a whole word of the payee or the description *as the bank sent
+them* (`imported_payee`, `raw_description`). A payee that somebody edited is never read, since editing one needs no
+access to the plan. Case and accents are folded, for every script, and words with a digit are left out. A name
+needs a word of three letters or more.
+
+**Set up once, for all bills:**
+
+- `GET /api/v1/bill-names` lists every bill with its names and, to help fill the form, the most common words among
+  the payments of the last 12 months that may be its own: in how many of them each word is, and in how many of the
+  household's other payments.
+- `PUT /api/v1/bill-names` takes them all in one request. From a member they are confirmed. From an agent they are
+  kept as proposed, do nothing, and wait for a member.
+- The plan page gets one form, "Who your bills pay": a line for each bill with an agent's proposal if there is one,
+  those words, a tick for "also sells other things", and one button.
+
+When a member links a payment, the same answer can confirm its name.
+
+**Before anyone confirms,** bills of a fixed amount link by the cent. Variable bills, and those whose price rose,
+are asked about, held for 60 days and then only said.
+
+## 5. What is stored
+
+```sql
+-- This transaction paid this much of that bill.
+CREATE TABLE bill_payments (
+    transaction_id TEXT NOT NULL REFERENCES transactions (id) ON DELETE CASCADE,
+    item_id        TEXT NOT NULL REFERENCES planned_items (id) ON DELETE CASCADE,
+    due_on         TEXT NOT NULL,
+    minor_units    INTEGER NOT NULL CHECK (minor_units > 0),
+    basis          TEXT NOT NULL CHECK (basis IN ('member', 'agent', 'name', 'exact')),
+    made_by_member TEXT REFERENCES members (id),
+    made_by_agent  TEXT REFERENCES agent_tokens (id),
+    created_at     INTEGER NOT NULL,
+    PRIMARY KEY (transaction_id, item_id, due_on),
+    CHECK ((basis IN ('member', 'agent')) = (made_by_member IS NOT NULL)),
+    CHECK ((basis = 'agent') = (made_by_agent IS NOT NULL))
+) STRICT;
+```
+
+| Table or column | Holds |
+|---|---|
+| `bill_answers (item_id, due_on)` | What was said of a bill: `paid_in_full`, `paid_another_way`, `skipped`, `still_owed`; by whom and when |
+| `bill_refusals (transaction_id, item_id)` | "This payment isn't that bill's", by whom and when |
+| `bill_names (item_id, words)` | A name, `sells_more`, `proposed` or `confirmed`, by whom and when |
+| `cover_dates (cover_id, due_on, minor_units)` | What a cover takes from each date of a bill (§8) |
+| `planned_items.paid_outside_from` | From this date on, coffer can't see this item's payments (§6) |
+| `planned_items.owed_from` | Bills before it are history and owe nothing. Replaces `before_history` and `bill_history_missing` |
+| `planned_item_schedules` | The schedule by month, append-only like `planned_item_versions`, so that a new day or rhythm doesn't rewrite past dates |
+| `budget_openings (item_id, month)` | What a budget carried into the first month of the new rules (§12) |
+| `bills_to_match` | Items and transactions a write touched, and since when an item's matching fails |
+
+`owed_from` is the first of the month before the item is created, or of that month when the household had no
+transaction before it.
+
+A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
+can be linked: one debit for two policies is two links. The links of a transaction never add up to more than it. Links
+made by hand close a bill at 90 % too.
+
+**Who writes.** One function in the server, `bills::match_touched`, the only caller of the domain's
+`match_payments`. `StoreTx` notes in `bills_to_match` every transaction, link, item, name and answer its methods
+change, and the matching works that off, item by item, in the same transaction.
+
+**When matching an item fails,** the write still commits and every other item is matched. The failing item's links
+stay, its open bills are held however old, and a payment with its name waits. The caution `bill_matching_failed` names
+the item and since when, and a job tries again. The forecast is always given, and holds too much for that item until
+the cause is mended.
+
+## 6. Answers
+
+| Answer to one date or several | What it does | Agent with the `plan` area |
+|---|---|---|
+| Paid by this payment | Links it, whole or in part. The same answer can make its amount the planned one from that month on | Yes |
+| That was all of it | Closes a bill paid in part | Yes, reported for 30 days |
+| Not this payment | It is never offered for this item again | Yes |
+| Paid another way | Closes it | Yes, reported for 30 days |
+| Skipped | Closes it | Yes, reported for 30 days |
+| Still owed | Holds it until paid, and coffer doesn't ask about it again | Yes |
+| **Of the item, once:** it ended on this day | No bill from that day on. The gym cancelled in June is one answer in October | Yes, reported for 30 days: an agent can already end an item |
+| Always paid where coffer can't see | From that date on its bills count until their day, and are never held after it or asked about | Waits for a member |
+| This name pays it | §4 | Waits for a member |
+
+An answer for the whole group closes only the dates that were asked about, never one that somebody said is
+still owed. Two bills of one biller at 40 and 42, and a payment of 41: coffer asks which, and the answer can say
+that this bill now costs 41.
+
+**An agent has less weight, on purpose.** Agents read texts that a bank or a shop wrote. So:
+
+- An agent's link counts for what the payment paid and no more, and teaches no name.
+- Whatever an agent closes beyond that is reported for 30 days in one caution, `bill_closed_by_agent`, with the
+  way to undo it.
+- What works by itself on payments or bills to come waits for a member.
+- An agent can't change or take back a member's answer: 409 `answered_by_member`.
+- Bank text that coffer reads by itself closes at most one bill for each payment, by at least 90 % of what is left of
+  it, and only under a name a member confirmed.
+
+**API.** All of it asks for the forecast's access to read, and with it the `plan` area to write, so nobody can link
+a transaction they can't read. A token that doesn't see every account can no longer settle a month, as it already
+can't read the forecast.
+
+- `GET /api/v1/bills?state=open&item=&from=&to=`: the bills, paged, each item with a `revision`.
+- `PUT /api/v1/plan-items/{item}/bills`: answers for one item, all or nothing. It may name the `revision` it was
+  decided on, and an agent must. If the bills have changed since, it is a 409 `conflict` and nothing is written.
+- "Paid another way" while payments may be its own is a 409 that names them, until each is refused.
+- `DELETE /api/v1/plan-items/{item}/bills/{date}` takes back what was said, and coffer matches again.
+
+**MCP:** `list_bills`, `answer_bills`, `undo_bill_answer`, `list_bill_names` and `propose_bill_names`, each calling
+its operation's handler. The two settlement tools stay until the forecast reads the new answers (§14).
+
+**Pages:** none new. The forecast page's caution gets the buttons above. The plan page gets the form for names. A
+transaction's page says which bill it paid and on what basis, with "Not this bill".
+
+Each write is audited with member and agent, and coffer's own links as `system:bills`.
+
+## 7. When things change
+
+| What happens | What becomes of the link |
+|---|---|
+| A pending charge posts | Nothing pays while pending, as the balance doesn't show it. It is matched once posted |
+| A record comes back under a new id and joins its transaction (§8.4 of the main design), or its account closes | Stays |
+| The bank withdraws the transaction | coffer's link goes and the bill is open again. One made by hand counts for nothing until a record is back |
+| A linked transaction is deleted by hand | Its link goes, the bill is open again, and the page that asks and the API's answer say so. An agent is refused when the link is a member's |
+| A merge | The one kept keeps its link, or takes the other's. If both have one by hand, `merge_conflict` |
+| An un-merge | The link stays with the transaction that keeps its id. The new one is matched |
+| It may be a duplicate | coffer doesn't link it, and coffer's own link counts for nothing while flagged |
+| Its splits or category change | A link by name or by hand stays. One by exact amount is judged again |
+| The bank changes the amount | A link by hand stays, for at most the new amount. coffer's is judged again |
+| It becomes a transfer between counted accounts | The link counts for nothing while that stands (T6) |
+| The bill's amount, currency or category changes | It counts from a month on. coffer's links from that month on are judged again |
+| The schedule changes | Earlier months keep their dates. In the first month of the new one, links, answers and covers move by order, the first to the first. What has no date left ends, its payment is matched again, and the answer to the `PATCH` lists it |
+| A name is confirmed | What is linked stays. Open bills are matched again |
+| A name, or its "also sells", is changed or removed | coffer's links by name of that item are judged again. The answer lists the bills this opens |
+| The item is paused | It owes nothing. Its links and names stay, so its payments aren't taken for another's. Resuming moves `owed_from` to that month |
+| The item is deleted | Allowed. Its links, answers and names go with it, and its payments are spending again. The page and the API first say how many, and that ending it keeps them. An agent is refused when a member answered for it |
+| A refund | Raises `refund_beside_paid_bill`, as now. The bill stays closed until somebody says it is owed |
+
+coffer's own link changes for one of these and nothing else. A better payment that arrives later doesn't move it.
+
+## 8. One answer everywhere
+
+`Bills`, a domain type built once per request, holds for each bill its state (`to_come`, `open`, `paid`, `skipped`),
+amount, what it holds, its payments and those that may be its own. The forecast, free money, the projection, the
+buckets, closed months, rollovers, the plan report and what needs a look read it and match nothing themselves.
+
+- **Months.** A bill's plan, payments and overspend sit in the bucket of the month of its date, whenever it was
+  paid. What a payment paid is in no budget's spending. An open bill of an earlier month that is still held is also
+  in this month's needs, on a line that names its month.
+- **Projection.** An open bill past its date is due on the first day, as now. One no longer held is on no day.
+- **A what-if** uses the stored links and answers. An item that exists only in the what-if has none, and owes from
+  today.
+- **Another `as_of`** counts the payments posted and shown by the balance on that day, the bills due by it and their
+  60 days up to it, with today's answers.
+- **Planned income** (R9d) borrows its look-back from the matching that goes. The constant moves to
+  `income_arrived.rs`, unchanged.
+
+**Covers.** A cover from a weekly bill says how much it takes from each date, the latest open date first, and never
+more than the date still holds. That is chosen when it is made, and the upgrade divides existing covers the same way.
+
+- *The date is paid, skipped, or its 60 days are over:* the cover stays. "Still owed" then holds what is left of the
+  bill, less its cover.
+- *The date ends,* by "it ended on this day" or by a schedule that no longer has it, *or its amount falls:* the cover
+  shrinks to what the date still holds. The freed part goes back, so the bucket it had covered is over again by that
+  much, and the answer lists it. Example: the cleaner's 80 on 28 October lent 30 to groceries, and the cleaner ended on
+  the 20th. The 80 are no longer owed, 30 of them pay for the groceries, and 50 are newly free.
+
+**One caution.** `bill_unpaid` is one for each item: the number of open dates, the first of them, the amount, how
+much of it is held, how much no longer is, and `may_be_paid_by`. For example "Cleaner: 10 dates since 3 October, 600.
+540 are held, 60 no longer". It replaces `bill_not_seen`, `bill_unpaid_last_month`, `last_month_loose_ends`,
+`bill_history_missing` and `settled_budgets`. A payment in question can hide part of a budget's overspend, by as much
+as it is above what the bill holds. Until it is answered only this caution says so.
+
+**What always holds,** as property tests:
+
+- **I1. Nothing goes in silence.** On every day each bill from `owed_from` on is closed by a link or by somebody's
+  word, held, or named in its item's caution. For the first 5 days it is held without a word. One thing is lost: when a
+  link closes a bill at 90 % or more, the missing tenth is shown on the bill and in no caution.
+- **I2. The turn of a month changes nothing.** Between two days with no write, a bill changes only because its date
+  came, its 60 days are over, or a newer balance now shows its payment.
+- **I3. One owner.** A transaction's links never add up to more than it, and what is linked is in no budget's
+  spending.
+- **I4. One answer.** For one day, every endpoint reports the same state and amount for every bill.
+- **I5. While a bill is held, no answer that it was paid, was skipped, ended or isn't this payment's raises the need,**
+  covers included. Before an answer the need is at least that of every reading in which one payment pays one bill.
+- **I6. A member's word lasts.** After any sync, matching or write of an agent, their links, answers, refusals and
+  names are as they were, or what ended one is in the table of §7 and in the audit log.
+- **I7. Matching again changes nothing,** and a failure for one item changes no other item's bills.
+
+I5 was tried on its arithmetic, with covers, part payments and dates that end: 400,000 random categories, up to six
+answers in a row each. None failed. Four things can raise the need, because they bring something new: "still owed"
+after the 60 days, any other answer about a bill no longer held, a part payment while another payment is in question
+for the same bill, and a payment or name that shows an older date of the item was missed (rule 2).
+
+## 9. Measured
+
+800 made-up households over 12 months, the same ones and the same check for all three designs, five looks a month
+over the whole year, every owed bill however old. About 85 bills a household and year. In each household some of:
+
+- rent, phone, internet, a bill every two months, a yearly one, a weekly one, and two bills of one biller;
+- electricity that swings by up to 10, 20 or 40 %; price rises of 5 to 30 % that nobody puts in the plan;
+- a subscription at a shop that also sells other things; a bill paid in two parts, the first anywhere from 20 to 90 %;
+- a cleaner paid in cash each week; a gym cancelled during the year and not in coffer;
+- 0 to 2 purchases a month in each category without a budget and 3 to 7 in the one with;
+- 8 % of payments filed by nobody and 4 % at random, half of them put right within three weeks.
+
+3 % of bills are never paid. 6 % are late, by 8 to 45 days and one in six of those by 61 to 110. Of the fixed bills
+paid at once, 2 % are paid short, by 50 to 97 %, and the rest never comes. A bill is silent when on some day it is owed
+and neither held nor named, or over a tenth of it more is owed than is said. Names are *clear* (each biller has its
+own), *mixed* (65 % have, 20 % share a text with purchases, 15 % have none) or absent. All of these shares are assumed.
+
+Per household and year, and for what is held, a day:
+
+| | Never paid, silent (of 2.5) | Late, silent while unpaid (of 17) | Paid short, the rest silent (of 1.2) | Linked to a purchase / another bill | Days with a needless warning | Answers given | Held too much | Held too little |
+|---|---|---|---|---|---|---|---|---|
+| **Nobody answers** | | | | | | | | |
+| Main | 2.33 (93 %) | 2.05 | 1.02 | 3.8 / 3.4 | 45 % | 0 | 253 | 208 |
+| Patched branch | 2.15 (85 %) | 1.32 | 1.01 | 3.7 / 1.8 | 50 % | 0 | 255 | 207 |
+| **New,** nothing confirmed | **0.01 (0.6 %)** | 0.06 | 0.14 | 0.3 / 0.1 | **61 %** | 0 | **358** | 174 |
+| **New,** names confirmed once, clear | 0.04 (1.5 %) | 0.07 | 0.04 | 0.1 / 0.0 | 34 % | 0 | 203 | 6 |
+| **New,** the same, mixed | 0.04 (1.5 %) | 0.07 | 0.07 | 0.2 / 0.0 | 44 % | 0 | 260 | 69 |
+| **Answered within a week** | | | | | | | | |
+| Main | 2.50 (100 %) | 2.62 | 1.02 | 2.5 / 2.5 | 26 % | 31 | 91 | 256 |
+| Patched branch | 2.47 (98 %) | 1.80 | 1.02 | 2.4 / 1.2 | 26 % | 35 | 93 | 247 |
+| **New,** a member, clear names | **0.03 (1.3 %)** | 0.06 | 0.03 | 0.0 / 0.0 | **5 %** | **15** | **6** | 4 |
+| **New,** a member, mixed names | 0.04 (1.6 %) | 0.07 | 0.05 | 0.1 / 0.0 | 12 % | 21 | 30 | 4 |
+| **New,** a member, no names | 0.04 (1.8 %) | 0.11 | 0.11 | 0.2 / 0.0 | 24 % | 33 | 78 | 4 |
+| **New,** only an agent, no name confirmed | 0.04 (1.8 %) | 0.10 | 0.11 | 0.2 / 0.1 | 31 % | 40 | 107 | 3 |
+| **Answered after 45 days** | | | | | | | | |
+| Main | 2.49 (99 %) | 2.24 | 1.02 | 3.1 / 3.0 | 40 % | 12 | 189 | 223 |
+| **New,** mixed names | 0.06 (2.3 %) | 0.09 | 0.08 | 0.1 / 0.1 | 30 % | 17 | 106 | 4 |
+| **One answer in ten wrong** | | | | | | | | |
+| Main | 2.50 (100 %) | 2.80 | 1.02 | 2.5 / 2.4 | 26 % | 30 | 89 | 262 |
+| **New,** mixed names | 0.32 (13 %) | 0.53 | 0.17 | 0.1 / 0.0 | 12 % | 20 | 28 | 43 |
+
+**How far to trust it.** The new design's rows are its best case: a name is always spelled one way, and the people and
+the agent who answer always find the right payment. Real texts and real agents will link more to the wrong bill, hold
+too little more often and ask more. The comparison with main rests on the same households. The exact figures don't
+carry over.
+
+**Where the new design does worse:**
+
+- With nothing confirmed and nobody answering, it warns on more days than main (61 against 45 %) and holds more than
+  is owed (358 against 253 a day), because it doesn't forget the cleaner and the electricity. It holds 174 a day too
+  little, against main's 208.
+- A bill paid at 90 % or more closes, and the missing tenth is in no caution: 0.2 bills a household and year.
+- A wrong "paid another way" hides a bill, and nothing can catch that: with one wrong answer in ten, 13 % of the bills
+  never paid.
+- Paying the oldest open date closes a missed bill a little more often: 1.3 % silent instead of 1.0.
+
+**What decided the rules** (clear names, answered within a week, unless it says otherwise):
+
+| Question | Result |
+|---|---|
+| From what share a confirmed name closes a bill | 75 %: 13 answers, 3 % needless days, and one short payment in three loses its rest in silence. 90 %: 15, 5 %, and one in forty, plus one in six that loses a tenth or less. 95 %: 17 and 8 %. 100 %: 20 and 11 % |
+| Upper limit | With none, unrelated later payments close what is left of a bill: 0.13 short bills silent instead of 0.03. Twice the bill costs no answer, but no payment here is above 140 %, so the figure is a choice |
+| Linking parts | Without, unanswered: 486 a day held too much instead of 203 |
+| Does the biller sell other things | Not asked: 4.4 % silent. Counted by coffer from past payments: 2.3 %. Told by the member: 1.3 % |
+| Holding after 60 days, unanswered | 60 days for all: 151 too much and 229 too little. **Also while a later date was paid under a name: 203 and 6.** Without needing a name, nothing confirmed: 805 too much instead of 358 |
+| Holding for ever instead of 60 days, nothing confirmed, unanswered | 1,792 too much instead of 358 |
+
+**Not in the measurement:** real descriptions and the words of §4, refunds, duplicates, currencies, paused items, edits,
+merges, matching that fails, and the budgets' own spending. The names are the assumption to doubt first.
+
+**Awkward shapes,** walked through with nobody answering:
+
+| Shape | The new design |
+|---|---|
+| Rent of 1,000 on the 1st, with a name. September missed, October and November paid | September stays held, because October was paid |
+| – then 1,000 more on 15 November | No open date is near: it pays September. Nothing is open |
+| – or 1,000 more on 26 November | It pays 1 December, which is near. September stays held, and December's own payment closes it. If none comes, 1,000 are owed and 1,000 held, under September's name |
+| – or November not paid yet, 1,000 on 15 and on 20 November | The first pays November, the second September |
+| Without a name: September missed, paid on 5 October and 5 November | September's is held to 30 October, then said |
+| Loan 950, rent and roof 1,000, no names, three payments of 1,000 | All held, 4,900, and asks. Far too much until answered |
+
+So a payment may close the wrong month of one item, but as many months stay open as are owed.
+
+## 10. What can never be known
+
+Without a name, coffer links a purchase to the cent of the bill's amount in its category, about once in three
+household years. The link is listed with its basis and undone in one call. A bill paid where coffer can't see stays
+open until someone says so, once for the item.
+
+## 11. What becomes of the unmerged branch
+
+Don't merge it. Its generator, its oracle over every reading (the test of I5) and its example households are kept. From
+main go `bill_matching.rs`, `months/pairing.rs`, `months/this_month.rs`, `settled_pools.rs`, `settled_budgets.rs` and
+part of `months.rs`, about 1,000 lines. An estimate of what is added, without tests: 2,000 lines.
+
+## 12. Upgrade
+
+- Every settlement becomes an answer on each date its item has in that month, with its who and when.
+- **Bills before the upgrade.** `owed_from` is the first of the month before it, for every item. Older bills are history:
+  not held, not said, not asked about, even if one was never paid.
+- **No past month changes a budget of today.** What each budget carried into the month of the upgrade is worked out once
+  more by the old rule and kept in `budget_openings`. Earlier months are shown by the new reading and marked as such.
+- The first matching reads the last 12 months in a job of short transactions, like the net worth rebuild. Until it
+  reaches an item, that item reads as one whose matching failed: open, held and said.
+- The household then sees one question for each item with a bill open in the last two months, and the form for names.
+- Downgrading needs the backup taken before.
+
+## 13. Later, not in this design
+
+- **coffer proposing names itself:** leaving out the words that many payments share, ticking the best ones, guessing
+  "also sells". The form shows the plain counts, and a member or an agent chooses.
+- **Refunds linked to the bill they undo.** Until then today's caution says so.
+- **One name on several bills** linked by nearness of amount. Until then coffer asks.
+- Links for planned income, and raising a planned amount without being asked.
+
+## 14. Plan
+
+Each step is one pull request. Main may release after every step but 8, which waits for 9.
+
+| Step | What changes for a person |
+|---|---|
+| 0. **Look at real data,** read-only, on a copy, with the owner's consent (§15). Counts only: for each bill the share of past payments with a word of its own and the share filed by the day they posted, how far amounts swing, and each budget's rollover by the old and the new rule. If fewer than half of the bills get a name, return to §4 | Nothing |
+| 1. **The rules, pure:** `coffer-domain::bills` with names, `match_payments`, `Bills` and rule 7; I3, I5 and I7; the households of §9 with a ceiling on silent bills | Nothing |
+| 2. **The schedule by month** | A new day no longer rewrites past dates |
+| 3. **Tables and migration.** Settlements are copied, and a settlement now writes the old row and the answer | Nothing, but going back needs the backup |
+| 4. **Matching on every write,** item by item, through `bills_to_match` | Nothing: nobody reads a link |
+| 5. **The first matching,** as a job, and the openings of budgets | Nothing |
+| 6. **Names:** API, the agent's proposals and the form. Security review. The new bills can now be compared with today's answers on a real household, which is a gate | The form, which says that names count from a later version |
+| 7. **Every reader reads `Bills`,** still built by today's rules: forecast, free money, projection, buckets, needs a look, closed months, rollovers, plan report | Nothing: every existing test passes unchanged |
+| 8. **Answers:** the bills API. Security review. **No release** | Answers that the forecast doesn't read yet |
+| 9. **The builder is swapped:** `Bills` comes from links and answers, with covers by date. The cautions and the forecast page change (a breaking API change), and the new MCP tools replace the settlement tools. I1, I2, I4 and I6 run over the whole | The new rules |
+| 10. **Clean up.** The old matching, the settlement endpoints and their table go, R9a to R9c are rewritten, the agent guide says how to answer | The old endpoints are gone |
+
+## 15. The owner's decisions
+
+1. **Who may confirm a name.** Recommended: only a member, once for all bills, on the plan page. Example: an agent finds
+   that "edf" is the electricity. Until the owner presses the button, that name does nothing. The cost while they haven't:
+   about 40 answers a year for the agent instead of 15, and a needless warning on 31 % of days instead of 5 %. Letting
+   agents confirm saves that visit, but a shop's text that misleads an agent once can then close a bill every month.
+2. **From what share a payment closes a bill.** Recommended: 90 %. Example: of a rent of 1,000, 800 are paid: 200 stay
+   held and said until paid or "that was all". If 920 are paid, the bill closes, and the missing 80 are shown on it but in
+   no caution. Asking for every cent loses almost nothing and costs about 5 more answers a year.
+3. **How long an unanswered bill is held.** Recommended: 60 days, then only said, unless someone answers "still owed" or a
+   later date was paid under a confirmed name. Example: a gym of 40 a month, cancelled in June and never ended in coffer,
+   holds 80 in October and not 160, and the caution still names all four. A rent missed in September stays held, because
+   October's was paid. The cost: a bill without a name that really is owed leaves free money after 60 days, though not
+   the list.
+4. **An agent's "paid another way" and "skipped".** Recommended: they count at once and are reported for 30 days.
+   Example: an agent marks September's gym as skipped, free money rises by 40, and the forecast names it for 30 days. The
+   stricter choice holds the bill until a member agrees: safer, and one more visit for each such answer.
+5. **Consent to look at the household's real bank texts** before building. Recommended: yes, on a copy that stays on the
+   owner's machine, reporting only counts, such as "14 of 19 bills have a word of their own". Without it a poor fit shows
+   only at the gate of step 6, after most of the work.
+6. **Bills before the upgrade.** Recommended: only those of the month of the upgrade and the month before are judged.
+   Example: upgrading in March, a rent missed in January is never brought up, and one missed in February is. Going back a
+   year would find it, and would ask at once about every variable bill of that year.
+7. **An answer is for a date, not a month.** Example: of four weeks of the cleaner, three can be paid and one still owed.
+   One button still answers for all that is open.
+8. **The unmerged branch isn't merged,** so today's rules stay until step 9.
