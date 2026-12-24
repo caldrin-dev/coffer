@@ -15,8 +15,8 @@ use crate::http::problem::ProblemCode;
 use crate::ledger::transfer_links::refuse_deleting_leg;
 use crate::ledger::{Ledger, LedgerError, audit};
 
-const NOT_MANUAL: &str = "only manual transactions can be deleted, and those entered by hand \
-                          once the bank has withdrawn every record they held";
+const NOT_MANUAL: &str = "only manual transactions can be deleted, and others once no \
+                          bank's record explains them any more";
 const RECORD_HELD: &str = "a bank's record of this transaction is held and returns to it when its \
                            provider account is bound again: it can be deleted once the bank \
                            withdraws that record or its connection is removed";
