@@ -33,19 +33,19 @@ mod speed;
 mod told_apart;
 mod waiting;
 
-/// Two providers, first bound to `wrong`, and the account they belong to.
+/// Two providers or more, first bound to `wrong`, and the account they belong to.
 struct Fed {
     world: World,
     wrong: AccountRecord,
     right: AccountRecord,
-    links: [Link; 2],
+    links: Vec<Link>,
 }
 
 async fn fed() -> Fed {
     let world = world().await;
     let wrong = account(&world).await;
     let right = account(&world).await;
-    let links = [
+    let links = vec![
         bound_link(&world, &wrong).await,
         bound_link(&world, &wrong).await,
     ];

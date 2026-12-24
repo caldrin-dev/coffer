@@ -16,7 +16,7 @@ async fn fed_after_entering(day: i8, amount_minor: i64) -> (Fed, TransactionId) 
     let wrong = account(&world).await;
     let right = account(&world).await;
     let entered = enter(&world, &wrong, day, amount_minor).await;
-    let links = [
+    let links = vec![
         bound_link(&world, &wrong).await,
         bound_link(&world, &wrong).await,
     ];
@@ -165,6 +165,37 @@ async fn an_answer_that_waits_stays_with_the_purchase_returned_to_the_person() {
     fed.bind(1, &wrong).await;
     assert!(!fed.all().await.iter().any(flagged), "asked by the bind");
     assert!(fed.told_apart(entered).await == [other], "forgotten");
+}
+
+/// The purchase told apart from the one entered by hand moves to another account while the
+/// record it was told by is held. An answer is about one account, so it stays behind, and the
+/// bank of the one entered can still be unbound.
+#[tokio::test]
+async fn an_answer_about_a_purchase_that_moved_away_stops_no_unbind() {
+    let (mut fed, entered) = fed_after_entering(5, -290).await;
+    let (wrong, right) = (fed.wrong.clone(), fed.right.clone());
+    fed.links.push(bound_link(&fed.world, &wrong).await);
+    fed.tell(2, vec![lunch("a", 5, "CITY MARKET")], &[]).await;
+    fed.merge(entered, fed.id_of("a").await).await;
+    fed.tell(0, vec![lunch("x", 6, "CITY MARKET")], &[]).await;
+    fed.unmerge("x").await;
+    let other = fed.id_of("x").await;
+    fed.tell(1, vec![lunch("y", 6, "CITY MARKET")], &[]).await;
+    assert!(fed.id_of("y").await == other, "not with the one told apart");
+
+    fed.unbind(0).await;
+    fed.unbind(1).await;
+    fed.bind(1, &right).await;
+    let moved = fed.of(&right).await;
+    assert!(moved.iter().any(|one| one.id == other), "it didn't move");
+    fed.unbind(1).await;
+
+    fed.unbind(2).await;
+
+    let here = fed.of(&wrong).await;
+    let own = here.iter().find(|one| one.id == entered).unwrap();
+    assert_eq!(own.origin, TransactionOrigin::Manual, "not returned");
+    assert!(fed.told_apart(entered).await.is_empty(), "across accounts");
 }
 
 /// While unbound: a bank takes the bill back and lists it under a new id, which names the hold

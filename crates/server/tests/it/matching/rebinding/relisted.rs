@@ -96,7 +96,8 @@ impl Purchase {
         Self {
             records: records(one).into_iter().map(ToOwned::to_owned).collect(),
             mine: notes(one) == Some("mine"),
-            asked: flagged(one) || listing.any(|other| other.duplicate_candidates.contains(&one.id)),
+            asked: flagged(one)
+                || listing.any(|other| other.duplicate_candidates.contains(&one.id)),
             withdrawn: one.flags.contains(&TransactionFlag::SourceRemoved),
         }
     }
@@ -130,7 +131,10 @@ async fn the_holds_own_bill_takes_no_answer_about_another() {
             // withdrawn.
             let live = seen.iter().filter(|one| !one.withdrawn).count();
             assert_eq!(live, 1, "{when:?}: not the hold's");
-            assert!(when.unbound || seen.len() == 1, "{when:?}: the bill's stays");
+            assert!(
+                when.unbound || seen.len() == 1,
+                "{when:?}: the bill's stays"
+            );
         }
     }
 }
