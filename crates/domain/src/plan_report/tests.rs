@@ -13,8 +13,8 @@ use crate::fx::RateBook;
 use crate::ids::{CategoryId, PlannedItemId};
 use crate::money::{Currency, Money};
 use crate::plan::{
-    CalendarMonth, IntervalUnit, PlanDirection, PlanSchedule, PlanSpending, PlanTier, PlanValues,
-    PlanVersion, PlanVersions,
+    CalendarMonth, IntervalUnit, PlanDirection, PlanSchedule, PlanSchedules, PlanSpending,
+    PlanTier, PlanValues, PlanVersion, PlanVersions,
 };
 use crate::transactions::CategoryKind;
 
@@ -75,7 +75,7 @@ fn item(category: CategoryId, minor_units: i64, schedule: PlanSchedule) -> Repor
         id: PlannedItemId::new(),
         name: "Item".into(),
         versions: versions(&[(None, category, minor_units, None)]),
-        schedule,
+        schedules: PlanSchedules::always(schedule),
         active: true,
         goal_spent: Vec::new(),
         settled: BTreeMap::new(),
@@ -221,7 +221,7 @@ fn bi_monthly_bill_is_not_amortized() {
     let water = CategoryId::new();
     let mut asked = input(3);
     asked.items = vec![bill(water, 600)];
-    asked.items[0].schedule = every_months(2, date(2026, 1, 5));
+    asked.items[0].schedules = PlanSchedules::always(every_months(2, date(2026, 1, 5)));
 
     assert_eq!(
         figures(&report(&asked)),

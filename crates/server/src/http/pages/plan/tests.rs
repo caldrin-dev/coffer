@@ -37,6 +37,7 @@ fn budget(name: &str, tier: PlanTier) -> PlannedItemView {
         tier: Some(tier),
         settlements: Vec::new(),
         versions: Vec::new(),
+        schedules: Vec::new(),
         goal: None,
         created_at: Timestamp::UNIX_EPOCH,
         updated_at: Timestamp::UNIX_EPOCH,

@@ -19,7 +19,7 @@ use crate::forecast::{
 use crate::fx::RateBook;
 use crate::ids::{CategoryId, PlannedItemId};
 use crate::money::Currency;
-use crate::plan::{PlanDirection, PlanValues, PlanVersion, PlanVersions};
+use crate::plan::{PlanDirection, PlanSchedules, PlanValues, PlanVersion, PlanVersions};
 use crate::plan_report::{MonthActual, MonthPaid, PlanReportInput, ReportItem, plan_vs_actual};
 use crate::transactions::CategoryKind;
 
@@ -105,7 +105,7 @@ fn reported(item: &ItemInput) -> ReportItem {
             },
         }])
         .unwrap(),
-        schedule: item.schedule,
+        schedules: PlanSchedules::always(item.schedule),
         active: true,
         goal_spent: Vec::new(),
         settled: BTreeMap::new(),

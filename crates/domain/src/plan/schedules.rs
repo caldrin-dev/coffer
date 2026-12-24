@@ -78,6 +78,29 @@ impl PlanSchedules {
         super::occurrences_in(&self.in_force(month), month)
     }
 
+    /// Whether the item recurs over `month`, whether or not a date falls there
+    /// ([`PlanSchedule::runs_in`]). After a change to a schedule that repeats less often than
+    /// monthly, it does from that one's first date, or at once while a longer period is under way,
+    /// as a budget's buckets say.
+    #[must_use]
+    pub fn runs_in(&self, month: CalendarMonth) -> bool {
+        let schedule = self.in_force(month);
+        let Some(earlier) = self
+            .before(month)
+            .filter(|_| schedule.repeats_less_than_monthly())
+        else {
+            return schedule.runs_in(month);
+        };
+        let ended = matches!(schedule, PlanSchedule::Recurring { end_on: Some(end), .. }
+            if end < month.first_day());
+        let started = || {
+            schedule
+                .last_before(month.next().first_day())
+                .is_some_and(|on| on >= earlier.until.first_day())
+        };
+        !ended && (earlier.less_than_monthly || started())
+    }
+
     /// What came before the schedule that says the dates of `month`: `None` for the first.
     #[must_use]
     pub fn before(&self, month: CalendarMonth) -> Option<EarlierSchedule> {

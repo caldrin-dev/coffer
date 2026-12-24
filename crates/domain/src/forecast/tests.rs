@@ -175,6 +175,7 @@ fn stored(name: &str, amount: Money, schedule: PlanSchedule) -> ItemInput {
         direction,
         account_hint: None,
         schedule,
+        earlier: None,
         spending: spending_applies(direction, &schedule).then_some(PlanSpending::Bill),
         tier: default_tier(
             direction,
