@@ -440,6 +440,11 @@ async fn a_failure_at_any_write_leaves_nothing() {
         };
         assert_eq!(counts(&done), expected);
         assert!(writes >= 10, "{writes} writes");
+        // The last write is the audit entry: had its failure been passed over, it would be missing.
+        let id = done.receipt.id.to_string();
+        let held = contents(&world).await.into_iter();
+        let audited = held.filter(|line| line.starts_with("audit") && line.contains(&id));
+        assert_eq!(audited.count(), 1);
         store.fail_a_write_for_tests(None).await.unwrap();
         let account = done.receipt.account;
         into = Target::Account(account);

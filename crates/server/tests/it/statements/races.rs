@@ -225,12 +225,12 @@ async fn a_retry_answers_its_receipt_though_the_account_was_closed() {
     let refused = send(&world, &world.imports, &other).await;
     assert_eq!(conflict(refused), "the account is closed");
     let refund = file(&[REFUND]);
-    let reused = ImportRequest {
+    let another_file = ImportRequest {
         content: refund.as_bytes(),
         ..again
     };
-    let reused = send(&world, &world.imports, &reused).await;
-    assert!(matches!(reused, Err(ImportError::OperationReused)));
+    let answer = send(&world, &world.imports, &another_file).await;
+    assert!(matches!(answer, Err(ImportError::OperationReused)));
 }
 
 #[tokio::test]
@@ -331,7 +331,13 @@ async fn an_import_given_up_leaves_nothing() {
         };
         match answer {
             Some(done) => break done.unwrap(),
-            None => assert!(contents(&world).await == before, "given up at {given_up}"),
+            None if contents(&world).await == before => {}
+            // Given up while it was being committed: all of it is there, and asking again says so.
+            None => {
+                let retry = send(&world, &world.imports, &request).await.unwrap();
+                assert!(retry.known, "given up at {given_up}");
+                break retry;
+            }
         }
         given_up += 1;
         assert!(given_up < 2_000, "an import that never ends");

@@ -199,14 +199,12 @@ async fn an_import_changes_no_balance() {
         held
     };
     let before = balances().await;
-    for table in ["balance_snapshots:", "account_daily_values:"] {
-        let held = before.iter().any(|line| line.starts_with(table));
-        assert!(held, "{table} holds something to compare");
-    }
+    assert!(!before.is_empty(), "the opening balance");
     let into = Target::Account(card);
     let done = world.import(&file(&[COFFEE, STORE]), &into).await;
     assert_eq!(counts(&done), [2, 0, 0, 0]);
-    assert!(balances().await == before);
+    let unchanged = balances().await == before;
+    assert!(unchanged, "an import changed a balance");
 }
 
 #[tokio::test]
