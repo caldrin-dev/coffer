@@ -218,6 +218,17 @@ async fn record_pass(
     Ok(())
 }
 
+/// The provider account `upsert` is about, as it is before that is written.
+async fn as_known(
+    tx: &mut StoreTx,
+    upsert: &ProviderAccountUpsert,
+) -> Result<Option<ProviderAccountRecord>, StoreError> {
+    let known = tx.provider_accounts_of(upsert.connection).await?;
+    Ok(known
+        .into_iter()
+        .find(|known| known.provider_account_id == upsert.provider_account_id))
+}
+
 /// The reported balance in minor units of `currency`, and what to note on the
 /// provider account. A balance is a valuation: rounded to fit, and if it still
 /// cannot be stored the account's records apply without it. `before` is the provider
@@ -492,10 +503,7 @@ impl SyncService {
         if tx.get_connection(connection).await?.status == ConnectionStatus::Removed {
             return Ok(AccountOutcome::ConnectionRemoved);
         }
-        let before = tx.provider_accounts_of(connection).await?;
-        let before = before
-            .into_iter()
-            .find(|known| known.provider_account_id == upsert.provider_account_id);
+        let before = as_known(&mut tx, &upsert).await?;
         // A report with an error or no currency says nothing about what the
         // account is, and the account is refused below.
         let mut record = if data.error.is_some() || data.currency.is_empty() {
