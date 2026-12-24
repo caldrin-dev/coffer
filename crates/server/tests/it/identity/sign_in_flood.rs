@@ -6,6 +6,7 @@ use coffer_server::auth::AuthError;
 use coffer_server::testkit::browser::{Browser, Reply, with_admin as browsing_admin};
 use coffer_server::testkit::{SoftAuthenticator, TestServer};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use super::{username, with_admin};
 
@@ -50,15 +51,51 @@ async fn a_prompt_is_good_after_a_thousand_others_for_the_same_username() {
     assert_eq!(again.json()["code"], "ceremony_expired");
 }
 
+/// Sign-ins a flood going on has had answered, for what runs beside it to wait on.
+struct Flooding(watch::Receiver<usize>);
+
+impl Flooding {
+    /// Returns once the flood has had more answered, so that what runs before this call
+    /// and what runs after it both have the flood around them.
+    async fn goes_on(&mut self) {
+        let from = *self.0.borrow_and_update();
+        let more = self.0.wait_for(|answered| *answered >= from + 50).await;
+        assert!(more.is_ok(), "the flood goes on");
+    }
+}
+
+/// Runs `member` while a stranger begins sign-ins for `name` without a pause, in turns with
+/// it, until `member` is done.
+async fn during_a_flood(server: &TestServer, name: &str, member: impl AsyncFnOnce(Flooding)) {
+    let (answered, seen) = watch::channel(0);
+    let flood = async {
+        let mut stranger = Browser::new(server);
+        loop {
+            let begun = begin(&mut stranger, name).await;
+            assert_eq!(begun.status, StatusCode::OK, "a sign-in begun in the flood");
+            answered.send_modify(|count| *count += 1);
+        }
+    };
+    tokio::select! {
+        () = flood => {}
+        () = member(Flooding(seen)) => {}
+    }
+}
+
 #[tokio::test]
 async fn a_member_begins_and_finishes_a_sign_in_during_a_flood() {
     let (server, _, mut key) = browsing_admin().await;
 
-    flood(&server, "alice").await;
-
-    let mut member = Browser::new(&server);
-    let signed_in = member.login(&mut key, "alice").await;
-    assert_eq!(signed_in.status, StatusCode::OK);
+    during_a_flood(&server, "alice", async |mut flood| {
+        let mut member = Browser::new(&server);
+        flood.goes_on().await;
+        let begun = begin(&mut member, "alice").await;
+        flood.goes_on().await;
+        let body = answered(&mut key, &begun);
+        let signed_in = member.post_json("/auth/login/finish", &body).await;
+        assert_eq!(signed_in.status, StatusCode::OK);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -67,11 +104,13 @@ async fn an_unknown_username_is_answered_the_same_during_a_flood() {
     let mut stranger = Browser::new(&server);
     let before = begin(&mut stranger, "nobody").await;
 
-    flood(&server, "alice").await;
-
-    let during = begin(&mut stranger, "nobody").await;
-    assert_eq!(during.status, before.status);
-    assert_eq!(during.bytes, before.bytes);
+    during_a_flood(&server, "alice", async |mut flood| {
+        flood.goes_on().await;
+        let during = begin(&mut stranger, "nobody").await;
+        assert_eq!(during.status, before.status);
+        assert_eq!(during.bytes, before.bytes);
+    })
+    .await;
 }
 
 #[tokio::test]

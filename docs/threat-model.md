@@ -637,22 +637,37 @@
 - **Usernames are not secret.** Anyone on the network can learn whether a
   username exists by calling login begin. Sign-in itself reveals nothing
   further and fails identically for unknown users and bad assertions.
-- **Only a flood of thousands can cancel a pending sign-in.** The server keeps
-  16,384 pending sign-ins for everybody together, holding at most 65,536
-  passkeys between them, and drops the oldest for a new one past either bound.
-  - A prompt is lost only if that many are begun while the member answers it:
-    137 a second for the whole 120 seconds, over 1,600 a second for a prompt
-    answered in 10. Nothing limits that rate yet. It is a nuisance, not a
-    bypass: the member retries, and the network boundary is the mitigation.
-    When one member has more than 4 passkeys, fewer sign-ins for their username
-    fill the second bound (655 with 100 passkeys).
+- **Only a flood can cancel a pending sign-in.** The server keeps pending
+  sign-ins for everybody together under two limits, and drops the oldest for a
+  new one past either: **16,384 sign-ins**, and **65,536 passkeys** held between
+  them (each sign-in holds its member's).
+  - A prompt is lost only if a limit's worth is begun while the member answers
+    it. For the first that is 137 a second for the whole 120 seconds, over 1,600
+    a second for a prompt answered in 10. Nothing limits that rate yet. It is a
+    nuisance, not a bypass: the member retries, and the network boundary is the
+    mitigation.
+  - When members have many passkeys, the second limit is reached first and fewer
+    sign-ins fit, so a smaller flood does it: with more than 4 passkeys each,
+    fewer than 16,384 (655 sign-ins for a member with 100).
+  - The second bound holds but for one such sign-in: a member holding more than
+    65,536 passkeys is still let in, and their sign-in is then the only one held.
+    Only a signed-in member can register that many, and they must still get in.
+    Anyone who then begins a sign-in for that username drops everybody else's.
   - Refusing new sign-ins when full was the alternative. It would let 137
     requests a second keep everybody out for as long as they last.
-  - One pending sign-in was measured at about 1.6 KB plus 0.4 KB for each
-    passkey, so a flood holds about 32 MB when members have one passkey, 50 MB
-    at both bounds, and about 120 MB if every passkey had the longest id
-    allowed. Expired ones are freed when the next sign-in begins or a passkey
-    prompt is answered.
+  - The memory figures are estimates, from the growth of a debug test server's
+    memory on macOS with software passkeys: about 1.6 KB a pending sign-in plus
+    0.4 KB for each passkey. So a flood holds about 32 MB when members have one
+    passkey and 50 MB at both limits. About 120 MB, if every passkey had the
+    longest id allowed, is arithmetic. Linux and real authenticators weren't
+    measured.
+  - A sign-in expires 120 seconds after it began and is refused from then on.
+    Its memory is freed later: when the next sign-in begins or a passkey
+    ceremony is finished. With no such request, it stays.
+  - Expiry goes by the server's clock. Set back, it lets a pending sign-in be
+    answered for that much longer. An expired one that began after one still
+    live is refused, but stays in memory, and counts against the limits, until
+    the older one goes.
 - **The bootstrap link appears in the server logs once.** When no admin
   exists, `coffer serve` logs a single-use setup link at startup (and
   `coffer bootstrap-link` prints one); it expires after the invite TTL and

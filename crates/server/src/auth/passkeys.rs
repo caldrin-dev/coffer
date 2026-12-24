@@ -338,7 +338,12 @@ impl Passkeys {
         let place = ceremony.place();
         let kind = match place {
             Place::SignIns { passkeys } => {
-                return self.lock_sign_ins()?.insert(ceremony, passkeys, now);
+                // Declared first, so what left is destroyed once the lock is free.
+                let mut removed = Vec::new();
+                let id = self
+                    .lock_sign_ins()?
+                    .insert(ceremony, passkeys, now, &mut removed);
+                return id;
             }
             Place::Table(kind) => kind,
         };
@@ -385,7 +390,9 @@ impl Passkeys {
     /// Removes ceremony `id` (it is single use) and returns it if it has not
     /// expired at `now`.
     pub(crate) fn take(&self, id: &CeremonyId, now: Timestamp) -> Result<Ceremony, AuthError> {
-        let sign_in = self.lock_sign_ins()?.take(id, now);
+        // As in `insert`.
+        let mut removed = Vec::new();
+        let sign_in = self.lock_sign_ins()?.take(id, now, &mut removed);
         if let Some(sign_in) = sign_in {
             return Ok(sign_in);
         }
