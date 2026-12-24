@@ -171,7 +171,10 @@ async fn roll_back(connection: &mut SqliteConnection) -> sqlx::Result<()> {
 }
 
 /// Runs one statement, and is `Ok` only once `SQLite` says it has run.
-async fn run(connection: &mut SqliteConnection, statement: &'static str) -> sqlx::Result<()> {
+pub(crate) async fn run(
+    connection: &mut SqliteConnection,
+    statement: &'static str,
+) -> sqlx::Result<()> {
     completed(connection.fetch_many(sqlx::query(statement))).await
 }
 

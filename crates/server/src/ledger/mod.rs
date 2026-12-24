@@ -85,6 +85,9 @@ impl Ledger {
         timezone: TimeZone,
         fx_provider: FxProviderKind,
     ) -> Self {
+        // Every clone of the store shares it, so a sync's writes are matched like the ledger's.
+        let matcher = crate::bills::Matcher::new(Arc::clone(&clock), timezone.clone());
+        store.match_bills_with(Arc::new(matcher));
         Self {
             time: HouseholdTime::new(store.clone(), Arc::clone(&clock), timezone),
             store,
@@ -204,6 +207,26 @@ pub(crate) fn is_digest(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
+/// What a change of plan would part from its bill, the one of `on`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PartedBill {
+    #[error(
+        "a member or an agent linked payment {transaction} to the bill of {on}, which would have no \
+         date any more, or whose date another bill would take: unlink that payment first, or make \
+         the change from a later month"
+    )]
+    Payment {
+        transaction: TransactionId,
+        on: Date,
+    },
+    #[error(
+        "a member or an agent answered for a bill whose date another bill would take, which that \
+         answer isn't about: choose another day for the bill of {on}, or make the change from a \
+         later month"
+    )]
+    Answer { on: Date },
+}
+
 /// Why a ledger operation failed. Every message is safe to show the
 /// requester: none echoes input.
 #[derive(Debug, thiserror::Error)]
@@ -231,6 +254,10 @@ pub enum LedgerError {
     /// The change conflicts with the current state.
     #[error("{1}")]
     Conflict(ProblemCode, &'static str),
+    /// A change of plan would part what somebody said of a bill from that bill. Whoever may change
+    /// the plan reads every account, so it names the payment.
+    #[error("{0}")]
+    PartsBill(PartedBill),
     /// The caller decided on a version of this transaction that is no longer what it would
     /// read. Named only to a caller who may write to it.
     #[error(
@@ -336,7 +363,7 @@ impl From<LedgerError> for Problem {
             LedgerError::Conflict(code, _) => {
                 Self::new(StatusCode::CONFLICT, code, "Conflict").with_detail(message)
             }
-            LedgerError::ChangedSince(_) => {
+            LedgerError::ChangedSince(_) | LedgerError::PartsBill(_) => {
                 Self::new(StatusCode::CONFLICT, ProblemCode::Conflict, "Conflict")
                     .with_detail(message)
             }

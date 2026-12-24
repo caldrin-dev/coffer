@@ -157,6 +157,14 @@ records, whoever holds them.
 An earlier version let a line replace the purchase it seemed to correct, after a choice before the tap. Every serious fault
 of four reviews came from that choice, so it is gone.
 
+**Bills.** A line pays a planned bill by the rules for any payment
+([bill matching](2026-12-23-coffer-bill-matching-design.md) §2), in the import that adds it. One that waits on the list of
+possible duplicates pays nothing until it is dismissed or merged. A correction does to a link what a bank's does (§7 there),
+once it is merged: rent of 12.00 paid by its exact amount is open again at 14.40, and a member's link stays. If somebody
+said which bill the purchase merged away paid, the amount that has to hold it is the one shown after the merge.
+5,000 lines beside 100 bills, into a card with 20,000 purchases, took 0.7 s, as without bills, and 4.4 s when every line
+has the one name of all 100 bills (a debug build on a busy machine, most of it under the write lock).
+
 ### 5.1 When a file shows that a merge was wrong
 
 Two purchases of 12.00, café and bakery, came in two files, and someone merged them. A third file lists both: they are two,

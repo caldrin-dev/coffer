@@ -7,6 +7,7 @@ use coffer_domain::bills::{BillAnswer, BillId, BillSaid};
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::{CalendarMonth, PlanTerms};
 use jiff::Timestamp;
+use jiff::civil::Date;
 use sqlx::SqliteConnection;
 
 use super::{BillAnswerRecord, SaidBy};
@@ -100,6 +101,38 @@ pub(crate) async fn write(
         dates += 1;
     }
     Ok(dates)
+}
+
+impl StoreTx {
+    /// Whether settling a month whose bills of `item` are due on `dates` would write over what a
+    /// member said of one themselves. What settling never says stays, whoever said it.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn settling_replaces_a_members_answer(
+        &mut self,
+        item: PlannedItemId,
+        dates: &[Date],
+    ) -> Result<bool, StoreError> {
+        for on in dates {
+            let is_said: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM bill_answers WHERE item_id = ? AND due_on = ? \
+                 AND said_by_agent IS NULL AND said NOT IN (?, ?))",
+            )
+            .bind(item.to_string())
+            .bind(on.to_string())
+            .bind(BillSaid::StillOwed.as_str())
+            .bind(BillSaid::PaidInFull.as_str())
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+            if is_said {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
 /// Writes one answer of a settled month, unless somebody said of that very bill what settling

@@ -615,6 +615,24 @@ async fn every_settlement_becomes_answers_and_no_row_is_lost() {
     assert_eq!(marked, 0, "no bill is approximate until somebody says so");
 }
 
+/// Months of payments are matched by a job, not in the first edit after the upgrade.
+#[tokio::test]
+async fn every_item_of_before_the_upgrade_waits_for_the_first_matching() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coffer.db");
+    seeded(&path).await.close().await;
+
+    drop(started(&path).await);
+
+    let left_out: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM planned_items WHERE id NOT IN (SELECT item_id FROM bills_first_matching)",
+    )
+    .fetch_all(&pool(&path).await)
+    .await
+    .unwrap();
+    assert_eq!(left_out, Vec::<String>::new());
+}
+
 /// Stopped after the migration and before the copy, the next opening makes it, once.
 #[tokio::test]
 async fn an_upgrade_stopped_half_way_goes_on_at_the_next_opening() {

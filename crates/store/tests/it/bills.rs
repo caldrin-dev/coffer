@@ -24,6 +24,7 @@ use jiff::civil::{Date, date};
 
 use crate::plan::{World, at, one_off, read_month, world};
 
+mod touched;
 mod upgrade;
 
 const DUE: Date = date(2027, 3, 15);

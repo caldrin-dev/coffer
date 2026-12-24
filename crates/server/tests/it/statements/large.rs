@@ -91,6 +91,11 @@ pub(super) async fn plant_the_most(world: &World, account: AccountId) {
     plant(world, account, RIDES).await;
 }
 
+/// Fills an account up with 20,000 purchases that no ride resembles.
+pub(super) async fn plant_older(world: &World, account: AccountId) {
+    plant(world, account, OLDER).await;
+}
+
 /// The first `many` rides, with a buyer.
 pub(super) fn rides(many: i64) -> Vec<String> {
     let row = |i: i64| {

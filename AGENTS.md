@@ -34,7 +34,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   that repeats less often than monthly),
   `settled_pools.rs` says what a settled bill leaves its category's budgets, and `projection.rs` the cash
   projection, day by day over 3 months with its low point and, in `projection/causes.rs`, what caused it, so the three can't disagree;
-  `bills_paid.rs` says what paid each occurrence of a bill, `income_arrived.rs` which planned
+  `todays_bills.rs` is the one builder of `bills::Bills` by today's rules, which everything here that asks
+  what became of a bill reads, `bills_paid.rs` says from it what paid each occurrence of a bill, `income_arrived.rs` which planned
   income already arrived and which may have (spec R9d),
   `months.rs` keeps the one record of closed months (spec R9c) that past buckets, long budgets and
   `plan_report/rollover.rs` read, with `months/pairing.rs` matching its payments once and
@@ -50,14 +51,19 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
   periods and the report; `bills`, which payment paid which bill by links and answers
-  (`docs/superpowers/specs/2026-12-23-coffer-bill-matching-design.md`), read by nothing yet: `types.rs`
+  (`docs/superpowers/specs/2026-12-23-coffer-bill-matching-design.md`), whose `Bills` the forecast's readers read, still built by today's rules (`forecast/todays_bills.rs`)
+  until step 9 of the design: `types.rs`
   what it is given, `names.rs` a biller's name and which payments it fits, `book.rs` what is paid of
   each bill and whether it is closed, `matching.rs` with `match_payments`, the only place that links a
   payment by itself, `may_be.rs` the payments offered for an open bill and why they weren't linked,
-  `state.rs` with `Bills`, each bill's state and what it holds, `caution.rs` the one caution of an item,
+  `state.rs` with `Bills`, each bill's state and what it holds, `todays.rs` what it holds only for today's rules, `caution.rs` the one caution of an item,
   `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name);
   `orders`, the orders a purchase paid for, read by nothing yet: `address.rs` what an order's text
   may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps. No I/O.
+  Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
+  store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
+  read, `bills/kept.rs` what a change of plan leaves of paid bills, `bills/said.rs` what people said of a payment merged
+  or deleted). A migration that rebuilds a table with such a trigger makes it again.
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds

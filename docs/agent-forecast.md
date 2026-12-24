@@ -393,6 +393,8 @@ objects in its `settlements`, ordered by month.
   and answers with what is there, its original who and when included. Another `kind`
   replaces it. `DELETE` answers 204 whether or not the month was settled, and may
   clear any month of those years, however far from today.
+- **A member's own word stays:** an agent can't replace or remove what a member settled signed in, nor settle over an
+  answer they gave: 409 `conflict`. Ask the member to.
 - **Limit:** an item holds at most 60 settlements; another month is a 409 `conflict`
   until one is deleted.
 - **Tokens:** as for any other plan write, `write` and `all` at `write`, decided

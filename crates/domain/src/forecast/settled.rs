@@ -1,21 +1,23 @@
 //! What a person settled (spec §8.9 R9a): one item's occurrences in one calendar month, paid
 //! some way the forecast can't see, or skipped. They count as nothing: no gross, no gap, and
 //! nothing for a caution to say. One settled as paid may keep money off a budget, in
-//! [`reduction`](super::reduction). An emergency fund of some months keeps
+//! [`settled_pools`](super::settled_pools). An emergency fund of some months keeps
 //! them, since it says how much to hold rather than what is owed. The answer lists them, so
 //! no number silently differs, and they raise no caution of their own, since a person
 //! decided.
+//!
+//! Only what builds [`Bills`](crate::bills::Bills) asks an item for its settlements.
 
 use jiff::civil::Date;
 
 use super::bill_matching::bills_looked_at_from;
+use super::reduction::ItemAdjustment;
 use super::{ForecastError, ForecastInput, ItemInput, SettledLine, count, money};
 use crate::plan::{CalendarMonth, SettlementKind};
 
 /// Whether `item`'s occurrence on `on` is in a settled month.
 pub(super) fn is_settled(item: &ItemInput, on: Date) -> bool {
-    !item.settled.is_empty()
-        && CalendarMonth::of(on).is_ok_and(|month| item.settled.contains_key(&month))
+    settlement_of(item, on).is_some()
 }
 
 /// What a person said of `item`'s occurrence on `on`, if anything.
@@ -29,21 +31,31 @@ pub(super) fn settlement_of(item: &ItemInput, on: Date) -> Option<SettlementKind
 
 /// The lines of what was settled and would have counted: occurrences from the first day the
 /// look-back reaches, since one passed before `as_of` would owe a gap or take a payment, up to
-/// the window's end.
+/// the window's end. `by_item` holds the bills of each item, in input order.
 pub(super) fn settled_lines(
     input: &ForecastInput,
+    by_item: &[ItemAdjustment],
     end_exclusive: Date,
 ) -> Result<Vec<SettledLine>, ForecastError> {
-    let looked_at_from = bills_looked_at_from(input.as_of);
+    let window = bills_looked_at_from(input.as_of)..end_exclusive;
     let mut lines = Vec::new();
-    for item in &input.items {
-        for (&month, &kind) in &item.settled {
-            let mut dates = item.occurrences_in(month);
-            dates.retain(|on| (looked_at_from..end_exclusive).contains(on));
-            let occurrences = count(&dates)?;
-            if occurrences == 0 {
+    for (item, adjustment) in input.items.iter().zip(by_item) {
+        // By date, so that a month's are side by side.
+        let settled: Vec<(CalendarMonth, SettlementKind, Date)> = adjustment
+            .bills
+            .iter()
+            .filter(|bill| window.contains(&bill.id.on))
+            .filter_map(|bill| {
+                let month = CalendarMonth::of(bill.id.on).ok()?;
+                Some((month, bill.closed_by_word()?, bill.id.on))
+            })
+            .collect();
+        for of_month in settled.chunk_by(|one, other| (one.0, one.1) == (other.0, other.1)) {
+            let Some(&(month, kind, _)) = of_month.first() else {
                 continue;
-            }
+            };
+            let dates: Vec<Date> = of_month.iter().map(|&(_, _, on)| on).collect();
+            let occurrences = count(&dates)?;
             lines.push(SettledLine {
                 source: item.source,
                 name: item.name.clone(),

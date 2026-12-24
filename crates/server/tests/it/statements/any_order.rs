@@ -6,7 +6,9 @@
 //! - every purchase that the files showed is there once, or the person has been told;
 //! - nothing a person did, and no buyer, has moved to another purchase;
 //! - a line is asked about with all it resembles, and only an answer or a file ends a question;
-//! - a card costs what its lines say, but for purchases that coffer asked about.
+//! - a card costs what its lines say, but for purchases that coffer asked about;
+//! - the household's few bills are paid by what matching everything again would find, and an
+//!   import takes no payment off a bill.
 //!
 //! Of several equal purchases, the person may merge a correction with the wrong one, and dismiss
 //! or never see again what is left. Coffer can't know, so a purchase it asked about may count twice.
@@ -31,6 +33,7 @@ use super::kept::{category, part};
 use super::{LAYOUT, STORE, World, counts, file, new_card, world};
 
 mod bank;
+mod plan;
 mod questions;
 
 const STEPS: usize = 18;
@@ -103,6 +106,7 @@ struct Happened {
     parted: usize,
     told: usize,
     stale: usize,
+    paid: usize,
 }
 
 struct Story<'w> {
@@ -158,6 +162,7 @@ impl Story<'_> {
             into: Target::Account(self.cards[card].account),
         };
         let world = self.world;
+        let paid = plan::links(world).await;
         let done = world.imports.import(&world.alice, &LAYOUT, &request).await;
         let done = match done {
             Err(ImportError::PlanChanged) => return false,
@@ -168,6 +173,8 @@ impl Story<'_> {
             }
             done => done.unwrap(),
         };
+        let pays = plan::links(world).await;
+        assert!(pays.is_superset(&paid), "an import takes a payment off");
         let after = self.all(card).await;
         assert!(self.all(1 - card).await == others, "another card changed");
         for (id, old) in &before {
@@ -502,6 +509,7 @@ impl Story<'_> {
             }
         }
         self.check(card).await;
+        self.happened.paid += plan::check(self.world).await;
     }
 }
 
@@ -521,11 +529,13 @@ async fn live(seed: u64) -> Happened {
         card(&world, &mut chance, "FIRST").await,
         card(&world, &mut chance, "SECOND").await,
     ];
+    let food = category(&world, "Food").await;
+    plan::owe(&world, food).await;
     let mut story = Story {
         world: &world,
         cards,
         bank: bank_account(&world).await,
-        category: category(&world, "Food").await,
+        category: food,
         notes: BTreeMap::new(),
         entered: BTreeMap::new(),
         asked: BTreeSet::new(),
@@ -581,6 +591,7 @@ async fn whatever_the_order_each_purchase_lands_once_with_its_notes() {
         all.parted += one.parted;
         all.told += one.told;
         all.stale += one.stale;
+        all.paid += one.paid;
     }
     assert!(failed.is_empty(), "seeds {failed:?}");
     let seen = [
@@ -591,6 +602,7 @@ async fn whatever_the_order_each_purchase_lands_once_with_its_notes() {
         all.parted,
         all.told,
         all.stale,
+        all.paid,
     ];
     let each = seen.iter().all(|count| *count > 0);
     assert!(each, "a kind of step never happened: {all:?}");
