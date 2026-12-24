@@ -1,7 +1,9 @@
 //! How the plan page words a planned item: what kind of item it is, its tier and when it
 //! falls due.
 
-use coffer_domain::plan::{IntervalUnit, PlanDirection, PlanSchedule, PlanSpending, PlanTier};
+use coffer_domain::plan::{
+    CalendarMonth, IntervalUnit, PlanDirection, PlanSchedule, PlanSpending, PlanTier,
+};
 
 use crate::http::pages::amounts::day;
 
@@ -73,6 +75,11 @@ pub(super) fn unit_word(unit: IntervalUnit, plural: bool) -> &'static str {
         (IntervalUnit::Years, false) => "year",
         (IntervalUnit::Years, true) => "years",
     }
+}
+
+/// A month's name and year.
+pub(super) fn month(month: CalendarMonth) -> String {
+    month.first_day().strftime("%B %Y").to_string()
 }
 
 /// When it falls due, in words.

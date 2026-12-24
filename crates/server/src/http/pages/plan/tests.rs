@@ -53,6 +53,7 @@ fn a_viewer_sees_tiers_but_no_form() {
     let names = Names {
         categories: HashMap::new(),
         accounts: HashMap::new(),
+        this_month: "2026-11".parse().expect("a month"),
     };
     let choices = Choices {
         groups: &[],
