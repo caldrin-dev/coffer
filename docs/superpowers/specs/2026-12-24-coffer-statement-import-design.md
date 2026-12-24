@@ -146,6 +146,9 @@ the old file adds nothing when it comes again, and un-merging takes the two apar
 only with the purchases its file doesn't list, so one line may have a single candidate and another line several. If a person
 merges the second line with the first one's only candidate, the last old 1.00 leaves the list and still counts. They had
 been told, but coffer doesn't tell them again: they delete it or merge it by hand if no file shows the two are apart.
+The same happens when they merge with the wrong one of two that said the same once, then dismiss what is left. What coffer
+owes is that each import asks about every such pair, 8 at most for a line, and that a question ends only when a person
+answers it or one file lists both.
 
 **Which purchases a file lists.** A merged purchase keeps the records of what it showed before. So a line stands first for
 a purchase that shows it, and only without one for a purchase that did. What an import lists (§3) stays the lowest-numbered
