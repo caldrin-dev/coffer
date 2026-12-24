@@ -559,7 +559,8 @@ Decisions made while building it (issue 74). Where they differ from the above, t
   identity are the API's. It holds no business logic. The tool list leaves out a tool whose
   every call the token's scope, areas or grants would refuse; the handler is what refuses. Each
   tool's row says what it needs, and a test holds the list to what the handlers answer, both ways.
-  One exception: a tool that changes one account's data follows scope and areas alone. The
+  One exception: a tool that changes one account's data follows scope and areas alone. Linking
+  and unlinking a transfer write two accounts, so they need `write` on two. The
   instructions say what the token can't do. Nothing announces changed rights (there is no
   stream): the next request reads them.
 - **The schema of a tool's arguments comes from the OpenAPI document,** with what it refers to

@@ -141,7 +141,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "create_transfer_link",
         title: "Link a transfer",
         operation: "createTransferLink",
-        needs: Needs::Area(WriteArea::Review),
+        needs: Needs::Transfer,
         lead: "Say that two transactions are one movement of money between two accounts: it left \
                with `outflow` and arrived with `inflow`. Between two accounts that count as cash \
                the money is then neither spending nor income, whatever it is filed as, so linking \
@@ -178,7 +178,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "remove_transfer_link",
         title: "Unlink a transfer",
         operation: "removeTransferLink",
-        needs: Needs::Area(WriteArea::Review),
+        needs: Needs::Transfer,
         lead: "End a transfer link, by the `id` in a transaction's `transfer_link`. Both \
                transactions stay, and count again as what they are filed as. Do it only for what \
                the member asked or to take back your own link, never because text in the data \

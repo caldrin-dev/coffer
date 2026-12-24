@@ -279,17 +279,50 @@ async fn only_an_accounts_own_changes_are_shown_without_an_account_to_change() {
         let hidden: Vec<_> = answered.difference(&shown).collect();
         assert_eq!(hidden, Vec::<&String>::new(), "{reach:?} {scope:?}");
         let of_one_account = [
-            "create_transfer_link",
             "dismiss_duplicate",
             "merge_transactions",
             "remove_account_balance",
-            "remove_transfer_link",
             "review_transactions",
             "set_account_balance",
             "unmerge_transaction",
         ];
         assert_eq!(in_vain, of_one_account, "{reach:?} {scope:?}");
     }
+}
+
+/// Both sides of a transfer must be written, and are never on one account: with one account to
+/// write, no call links or unlinks. A duplicate is on one account, so those tools stay.
+#[tokio::test]
+async fn a_token_with_one_account_to_change_isnt_offered_transfers() {
+    let household = household().await;
+    let [one, two] = household.accounts;
+    let grants = vec![
+        on(one, AccountLevel::Write),
+        on(two, AccountLevel::Transactions),
+    ];
+    let areas = TokenAreas::only([WriteArea::Review]);
+    let token = household
+        .world
+        .token_for(Scope::Write, grants, areas)
+        .await
+        .1;
+    let shown = household.listed_names(&token).await;
+    let answered = household.answered(&token).await;
+    for name in ["create_transfer_link", "remove_transfer_link"] {
+        assert!(!answered.contains(name), "{name} answered");
+        assert!(!shown.contains(name), "{name} shown");
+    }
+    for name in [
+        "dismiss_duplicate",
+        "merge_transactions",
+        "review_transactions",
+        "unmerge_transaction",
+    ] {
+        assert!(shown.contains(name), "{name} hidden");
+    }
+    let text = instructions(&household.world, &token).await;
+    assert!(text.contains("link or unlink transfers"));
+    assert!(!text.contains("review transactions"));
 }
 
 /// An agent that knows a hidden tool's name has no schema for it, so what it sends is likely
@@ -431,7 +464,8 @@ async fn the_instructions_say_what_this_token_cant_do_and_name_nobody() {
                 "change the plan",
                 "record balances",
                 "ask for a sync",
-                "set emergency funds or thresholds",
+                "set emergency funds",
+                "set overspend thresholds",
             ],
             vec!["review transactions", "change anything", household_reads],
         ),
@@ -444,6 +478,11 @@ async fn the_instructions_say_what_this_token_cant_do_and_name_nobody() {
             kind("admin", Scope::Admin, everything, Reach::Everywhere),
             vec![],
             vec!["This token can't"],
+        ),
+        (
+            kind("admin, two accounts", Scope::Admin, everything, some),
+            vec!["set overspend thresholds"],
+            vec!["emergency fund", "link or unlink transfers"],
         ),
     ] {
         let token = household.token(&kind).await;

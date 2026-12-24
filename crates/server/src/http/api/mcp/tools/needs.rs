@@ -7,6 +7,7 @@ use coffer_domain::identity::Actor;
 use coffer_domain::policy::{
     AccountAccess, AccountLevel, Action, Denied, WriteArea, authorize, authorize_change,
     authorize_every_account, authorize_every_account_change, authorize_some_account,
+    authorize_two_accounts,
 };
 
 /// What every call of a tool needs. A read that answers a token with less, if only with an
@@ -22,6 +23,9 @@ pub(super) enum Needs {
     /// Replaces values a person may have set, in this area, recorded in the audit log. The
     /// area says which accounts it needs: [`Self::accounts`].
     Area(WriteArea),
+    /// Links or unlinks the two sides of a transfer, in the `review` area. Both accounts are
+    /// written and are never one, so it needs two.
+    Transfer,
     /// Changes the household's settings, recorded in the audit log.
     Household,
     /// As [`Self::Household`], and needs this level on every account.
@@ -33,6 +37,7 @@ pub(super) enum Needs {
 enum Accounts {
     Any,
     One(AccountLevel),
+    Two(AccountLevel),
     Every(AccountLevel),
 }
 
@@ -52,6 +57,7 @@ impl Needs {
             Self::Area(WriteArea::Categories | WriteArea::Plan | WriteArea::Sync) => {
                 Accounts::Every(AccountLevel::Write)
             }
+            Self::Transfer => Accounts::Two(AccountLevel::Write),
         }
     }
 
@@ -65,6 +71,7 @@ impl Needs {
         match (self, self.accounts()) {
             (_, Accounts::Any) => Ok(()),
             (_, Accounts::One(level)) => authorize_some_account(access, level),
+            (_, Accounts::Two(level)) => authorize_two_accounts(access, level),
             (Self::Area(area), Accounts::Every(_)) => {
                 authorize_every_account_change(actor, access, area)
             }
@@ -79,6 +86,7 @@ impl Needs {
                 authorize(actor, Action::ReadHousehold)
             }
             Self::Area(area) => authorize_change(actor, Action::WriteHousehold, area),
+            Self::Transfer => authorize_change(actor, Action::WriteHousehold, WriteArea::Review),
             Self::Household | Self::HouseholdEvery(_) => authorize(actor, Action::ManageHousehold),
         }
     }
@@ -105,7 +113,9 @@ impl Needs {
                 Some("read the forecast, budgets or spending of the whole household")
             }
             Self::Area(area) => Some(crate::auth::area_words(area)),
-            Self::Household | Self::HouseholdEvery(_) => Some("set emergency funds or thresholds"),
+            Self::Transfer => Some("link or unlink transfers"),
+            Self::Household => Some("set emergency funds"),
+            Self::HouseholdEvery(_) => Some("set overspend thresholds"),
         }
     }
 }

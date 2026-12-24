@@ -187,6 +187,23 @@ impl AccountAccess {
         }
     }
 
+    /// Whether two different accounts can be granted at least `at_least`: `all` covers any
+    /// two, and otherwise two must be granted by name.
+    #[must_use]
+    pub fn two_accounts_at(&self, at_least: AccountLevel) -> bool {
+        match self {
+            Self::Uniform(level) => *level >= at_least,
+            Self::Granted { accounts, .. } => {
+                self.sees_every_account(at_least)
+                    || accounts
+                        .keys()
+                        .filter(|account| self.level_for(**account) >= Some(at_least))
+                        .nth(1)
+                        .is_some()
+            }
+        }
+    }
+
     /// The accounts granted at least `at_least`, for filtering queries.
     #[must_use]
     pub fn scope(&self, at_least: AccountLevel) -> AccountScope {
@@ -624,7 +641,20 @@ fn decide_account(
 /// # Errors
 /// Returns [`Denied`] with [`DenyReason::AccountLevel`] when no account is granted `needed`.
 pub fn authorize_some_account(access: &AccountAccess, needed: AccountLevel) -> Result<(), Denied> {
-    if access.some_account_at(needed) {
+    allowed_at(access.some_account_at(needed), needed)
+}
+
+/// As [`authorize_some_account`], for what takes two different accounts at `needed` at once.
+///
+/// # Errors
+/// Returns [`Denied`] with [`DenyReason::AccountLevel`] when fewer than two can be granted it.
+pub fn authorize_two_accounts(access: &AccountAccess, needed: AccountLevel) -> Result<(), Denied> {
+    allowed_at(access.two_accounts_at(needed), needed)
+}
+
+/// `Ok` if `granted`, and otherwise the refusal of an account not granted `needed`.
+fn allowed_at(granted: bool, needed: AccountLevel) -> Result<(), Denied> {
+    if granted {
         return Ok(());
     }
     Err(Denied {

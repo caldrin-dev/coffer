@@ -226,3 +226,21 @@ pub(super) fn prepare(
 fn about_the_call(problem: &Problem) -> bool {
     [StatusCode::BAD_REQUEST, StatusCode::UNPROCESSABLE_ENTITY].contains(&problem.status)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::rows;
+
+    /// The instructions say each words once, so words shared by two needs would tell a token
+    /// it can't do what one of them lets it do.
+    #[test]
+    fn each_need_has_its_own_words() {
+        for one in rows() {
+            for other in rows().filter(|other| other.needs != one.needs) {
+                if let Some(words) = one.needs.words() {
+                    assert_ne!(Some(words), other.needs.words(), "{}", other.name);
+                }
+            }
+        }
+    }
+}

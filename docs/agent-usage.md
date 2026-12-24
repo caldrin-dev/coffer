@@ -1276,8 +1276,9 @@ nothing is created.
 scope, [areas](#areas) or [account grants](#account-grants) would refuse its every call: a
 `read` token sees no writing tool, and one limited to some accounts sees neither the forecast nor
 the other tools that need `all`. A tool that would answer with less, or with an empty list, is
-shown. So are the tools of the `review` and `balances` areas to a token that holds the area but
-can write no account yet. Leaving a tool out protects nothing: calling it anyway is refused as the
+shown. So are the `review` and `balances` tools that change one account's data, to a token that
+holds the area but can write no account yet. Linking and unlinking a transfer write both its
+accounts, so those two tools need `write` on two. Leaving a tool out protects nothing: calling it anyway is refused as the
 API refuses it, and arguments that can't be read get that refusal too, since the agent never saw
 what the tool takes. The server's instructions end with what this token can't do, for the agent to
 tell the person who asks.
