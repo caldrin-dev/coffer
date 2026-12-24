@@ -15914,7 +15914,7 @@
         "properties": {
           "discard_duplicate_state": {
             "type": "boolean",
-            "description": "Merge even though the duplicate has notes, splits, a review, an\nassignee, an edited payee or a transfer link, or what somebody said of its\nbills that the one kept can't hold, discarding them (default `false`)."
+            "description": "Merge even though the duplicate has notes, splits, a review, an\nassignee, an edited payee, a transfer link or a bill link, discarding them\n(default `false`)."
           },
           "duplicate": {
             "$ref": "#/components/schemas/TransactionId",
