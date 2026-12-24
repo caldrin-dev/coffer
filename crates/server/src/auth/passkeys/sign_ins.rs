@@ -6,7 +6,9 @@
 //! when members have one passkey and 43 MB when they have three. A member may have any number
 //! of passkeys, so [`MAX_PASSKEYS`] bounds those too: about 50 MB when both are reached, and
 //! about 120 MB if every passkey also had the longest id the standard allows. These are
-//! estimates, from the growth of a test server's memory on macOS.
+//! estimates, from the growth of a test server's memory on macOS. A phone app's pending
+//! approval also holds the page it approves, about 0.5 KB by arithmetic and not measured:
+//! about 8 MB more if every place held one.
 //!
 //! When there is no room the oldest makes some, and a new one is never refused. Refusing would
 //! let 137 requests a second (the bound over the lifetime) stop everybody from signing in for

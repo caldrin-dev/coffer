@@ -11,15 +11,13 @@ use coffer_domain::ids::AgentTokenId;
 use coffer_domain::policy::{Action, GrantTarget, TokenAreas, TokenGrant, authorize};
 use coffer_domain::time::Clock;
 use coffer_store::{AgentTokenRecord, Member, NewAgentToken, Store, StoreError, StoreTx};
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use secrecy::ExposeSecret as _;
 
 use super::checks::{Check, Guarded, NewToken, PasskeyChecks};
+use super::sessions::use_is_due;
 use super::{AuthError, TOUCH_WAIT};
 use crate::secrets::{SecretToken, ServerKey, TokenKind, agent_token_prefix, mint};
-
-/// `last_used_at` is recorded at most this often per token.
-const TOUCH_INTERVAL: SignedDuration = SignedDuration::from_mins(1);
 
 /// The agent token service.
 pub struct AgentTokens {
@@ -313,10 +311,7 @@ impl AgentTokens {
         let now = self.clock.now();
         let hash = self.key.hash(TokenKind::Agent, bearer);
         let (mut token, mut member) = self.live(&hash, now).await?;
-        let stale = token
-            .last_used_at
-            .is_none_or(|last| now.duration_since(last) >= TOUCH_INTERVAL);
-        if stale {
+        if use_is_due(token.last_used_at, now) {
             tracing::debug!(token = %token.id, "recording token use");
             match self.touch(token.id, now).await {
                 // Revoked while this request was in flight.
@@ -365,6 +360,9 @@ impl AgentTokens {
             return Ok(());
         };
         let mut tx = turn.begin().await?;
+        if !use_is_due(tx.agent_token_last_used(id).await?, now) {
+            return Ok(());
+        }
         tx.touch_agent_token(id, now).await?;
         tx.commit().await
     }

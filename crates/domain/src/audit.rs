@@ -7,7 +7,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{Actor, Via};
-use crate::ids::{AgentTokenId, MemberId};
+use crate::ids::{AgentTokenId, AppSessionId, MemberId};
 
 /// Who performed an audited change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +16,11 @@ pub enum AuditActor {
         member: MemberId,
         agent: Option<AgentTokenId>,
     },
+    /// A member in the phone app.
+    App {
+        member: MemberId,
+        app: AppSessionId,
+    },
     System {
         reason: String,
     },
@@ -23,13 +28,17 @@ pub enum AuditActor {
 
 impl From<&Actor> for AuditActor {
     fn from(actor: &Actor) -> Self {
-        let agent = match actor.via {
-            Via::Session(_) => None,
-            Via::Agent { token, .. } => Some(token),
-        };
-        Self::Member {
-            member: actor.member,
-            agent,
+        let member = actor.member;
+        match actor.via {
+            Via::Session(_) => Self::Member {
+                member,
+                agent: None,
+            },
+            Via::App(app) => Self::App { member, app },
+            Via::Agent { token, .. } => Self::Member {
+                member,
+                agent: Some(token),
+            },
         }
     }
 }

@@ -15,6 +15,7 @@ use jiff::Timestamp;
 
 use super::CliError;
 use crate::auth::audit;
+use crate::auth::sessions::audit_ended_apps;
 use crate::secrets::ServerKey;
 use crate::sync::provider::ProviderKind;
 use crate::vault::{CredentialVault, SealedCredentials};
@@ -196,9 +197,11 @@ pub(super) async fn replace(
     let vault = CredentialVault::new(&key);
     let connections = lose_credentials(&mut tx, &vault, now).await?;
     let ended = tx.end_key_bound_access(now).await?;
-    if unproven && ended.agent_tokens + ended.sessions + ended.links == 0 {
+    let apps = ended.app_sessions.len();
+    if unproven && ended.agent_tokens + ended.sessions + apps + ended.links == 0 {
         return Err(nothing_to_replace());
     }
+    audit_ended_apps(&mut tx, now, &lost_key(), &ended.app_sessions).await?;
     // Which file, first: a `serve` that reads another one has not lost its key.
     writeln!(
         out,
@@ -218,6 +221,7 @@ pub(super) async fn replace(
          bank connections: {connections} (each must be connected again)\n  \
          agent tokens: {} (create new ones)\n  \
          sessions: {} (everyone signs in again; passkeys keep working)\n  \
+         phone apps: {apps} (sign in again in each)\n  \
          unused setup, invite and recovery links: {} (create new ones)\n\
          Accounts, transactions, balances and the plan stay.",
         ended.agent_tokens, ended.sessions, ended.links,
@@ -242,6 +246,7 @@ pub(super) async fn replace(
             .set("connections_lost", count(connections))
             .set("agent_tokens_revoked", count(ended.agent_tokens))
             .set("sessions_ended", count(ended.sessions))
+            .set("app_sessions_ended", count(apps))
             .set("links_revoked", count(ended.links)),
     )
     .await?;

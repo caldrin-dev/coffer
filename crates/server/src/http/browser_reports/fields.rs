@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use coffer_domain::text::is_blank_looking;
 use serde::Deserialize;
 use serde::de::{Deserializer, Error, Visitor};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
@@ -24,10 +25,6 @@ const WITHHELD: &str = "[withheld]";
 const URL_WORD: &str = "[url]";
 /// Stands for a word shaped like a credential, which log alerts look for.
 const TOKEN_WORD: &str = "[token]";
-
-/// Letters and symbols that show nothing: the Hangul fillers and the blank
-/// Braille pattern.
-const BLANK_LOOKING: [char; 5] = ['\u{115f}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{ffa0}'];
 
 const CONNECTIONS: &str = "/connections";
 const LINK_NEW: &str = "/connections/plaid/new";
@@ -378,7 +375,7 @@ fn is_printable(c: char) -> bool {
             | GeneralCategoryGroup::Number
             | GeneralCategoryGroup::Punctuation
             | GeneralCategoryGroup::Symbol
-    ) && !BLANK_LOOKING.contains(&c)
+    ) && !is_blank_looking(c)
 }
 
 /// A JSON Web Token's start and dots, or a key file's header.

@@ -1,9 +1,9 @@
 //! Idempotency keys: a create made with a key happens once, and a retry
 //! with the same key and request gets the first response back.
 //!
-//! A key belongs to the credential that sent it ([`IdempotencyOwner`]):
-//! two tokens of one member may see different accounts, so neither ever
-//! replays the other's response.
+//! A key belongs to one agent token or to the member themselves
+//! ([`IdempotencyOwner`]): two tokens of one member may see different
+//! accounts, so neither ever replays the other's response.
 //!
 //! A key is reserved (`pending`) in its own transaction, then completed in
 //! the transaction that creates the resource, so the record and the
@@ -24,12 +24,12 @@ const KEY_LIFETIME: SignedDuration = SignedDuration::from_hours(24);
 /// committed with it), so another request may take the key over.
 pub const PENDING_LIFETIME: SignedDuration = SignedDuration::from_mins(5);
 
-/// The credential a key belongs to: a member's session, or one of their
-/// agent tokens.
+/// Whom a key belongs to: a member themselves, in a browser session or the
+/// phone app, or one of their agent tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdempotencyOwner {
     pub member: MemberId,
-    /// The agent token; `None` for the member's session.
+    /// The agent token; `None` for the member themselves.
     pub agent: Option<AgentTokenId>,
 }
 

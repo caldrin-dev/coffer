@@ -19,6 +19,8 @@ pub struct WaitingWriters {
 pub(crate) struct Seen {
     pub(super) in_line: Place,
     pub(crate) beginning: Place,
+    /// Turns asked of the line so far, whether they came or not.
+    pub(super) asked: Arc<AtomicUsize>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -45,6 +47,13 @@ impl Drop for Here {
 }
 
 impl Store {
+    /// How many turns to write this process has asked for, ever: what tells one wait in the
+    /// line from the next.
+    #[must_use]
+    pub fn turns_asked_for_tests(&self) -> usize {
+        self.write_line.seen.asked.load(Ordering::SeqCst)
+    }
+
     /// The writers of this process that wait right now.
     #[must_use]
     pub fn waiting_writers_for_tests(&self) -> WaitingWriters {
