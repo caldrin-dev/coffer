@@ -113,7 +113,8 @@ pub struct TransactionQuery {
     uncategorized: Option<bool>,
     /// `true`: only transactions with a split in a `transfer` category and in no transfer
     /// link, which is what is left to match. `false` does not filter. A transaction linked to
-    /// one the token can't see stays out, since it has a link.
+    /// one the token can't see is listed, since to the token it reads `transfer_link: null`;
+    /// linking it is refused.
     unmatched_transfer: Option<bool>,
     /// Only what this rule filled and nobody has changed since, category or assignee. A rule
     /// since deleted still counts.
@@ -271,7 +272,11 @@ pub struct TransactionList {
     tag = tags::TRANSACTIONS,
     description = "The transactions of every account the token may see, newest posting day \
                    first (ties newest first), each with its splits. Every filter given must \
-                   hold. Needs `read`. Pages with the opaque `next` cursor.",
+                   hold. Needs `read`. Pages with the opaque `next` cursor. Pages are read one \
+                   by one from what is there then: a sync can change a posting day between two, \
+                   which moves a transaction between pages, so that it shows twice or on none. \
+                   So end a review pass by reading the queue (`review=unreviewed`) again from \
+                   the first page.",
     security(("bearer" = [])),
     params(TransactionQuery),
     responses(
@@ -501,7 +506,9 @@ pub(super) async fn delete(
                    atomically: all of them or none. Each is authorized, recorded and \
                    attributed like `PATCH /api/v1/transactions/{transaction_id}`. When one \
                    fails, the problem has its status and code, and its `detail` starts with \
-                   `operations[<index>]: `. Each patch takes the `expected_revision` of its own \
+                   `operations[<index>]: `, also for one that can't be read (a wrong type or \
+                   value, an unknown field) and for one naming a transaction a second time. \
+                   Each patch takes the `expected_revision` of its own \
                    transaction. Needs `write` on every account involved.",
     security(("bearer" = [])),
     request_body = BatchRequest,

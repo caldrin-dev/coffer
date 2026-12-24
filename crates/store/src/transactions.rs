@@ -184,8 +184,8 @@ pub struct TransactionFilter {
     pub categories: Vec<CategoryId>,
     /// Only transactions without splits; `false` does not filter.
     pub uncategorized: bool,
-    /// Only transactions with a split in a `transfer` category and in no transfer link;
-    /// `false` does not filter.
+    /// Only transactions with a split in a `transfer` category and in no transfer link whose
+    /// sides are both in `scope`; `false` does not filter.
     pub unmatched_transfer: bool,
     /// Filled by this rule, category or assignee, and not changed by anyone since.
     pub rule: Option<RuleId>,
@@ -253,6 +253,22 @@ pub(crate) fn push_in<T: std::fmt::Display>(
     separated.push_unseparated(")");
 }
 
+/// Appends the condition that the transaction is in no link `scope` sees: a link with a side
+/// outside it counts as none, so that a listing doesn't tell of it (spec §8.12 T3).
+fn push_no_link_in(query: &mut QueryBuilder<Sqlite>, scope: &AccountScope) {
+    query.push(
+        " AND NOT EXISTS (SELECT 1 FROM transfer_links l \
+         CROSS JOIN transactions o CROSS JOIN transactions i \
+         WHERE (l.outflow_id = transactions.id OR l.inflow_id = transactions.id) \
+         AND o.id = l.outflow_id AND i.id = l.inflow_id",
+    );
+    if let AccountScope::Only(ids) = scope {
+        push_in(query, "o.account_id", ids);
+        push_in(query, "i.account_id", ids);
+    }
+    query.push(")");
+}
+
 /// Appends the conditions of `filter` to `query`.
 fn push_filter(query: &mut QueryBuilder<Sqlite>, filter: &TransactionFilter) {
     if let AccountScope::Only(ids) = &filter.scope {
@@ -307,10 +323,9 @@ fn push_filter(query: &mut QueryBuilder<Sqlite>, filter: &TransactionFilter) {
         query.push(
             " AND EXISTS (SELECT 1 FROM transaction_splits s \
              JOIN categories c ON c.id = s.category_id \
-             WHERE s.transaction_id = transactions.id AND c.kind = 'transfer') \
-             AND NOT EXISTS (SELECT 1 FROM transfer_links l \
-             WHERE l.outflow_id = transactions.id OR l.inflow_id = transactions.id)",
+             WHERE s.transaction_id = transactions.id AND c.kind = 'transfer')",
         );
+        push_no_link_in(query, &filter.scope);
     }
     if let Some(pending) = filter.pending {
         query.push(" AND pending = ").push_bind(pending);

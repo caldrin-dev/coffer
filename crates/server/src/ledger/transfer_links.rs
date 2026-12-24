@@ -328,12 +328,11 @@ fn hidden_is_missing(access: &AccountAccess, accounts: [AccountId; 2]) -> Result
     }
 }
 
-/// Whether `candidate` could be linked with `record`, an unlinked transaction of at most one
-/// split, its account and currency apart. See the filter it comes from for the rest.
+/// Whether `candidate` could be linked with `record`, a transaction of at most one split, its
+/// account, currency and link apart. See the filter it comes from for the rest.
 fn could_be_other_leg(record: &TransactionRecord, candidate: &TransactionRecord) -> bool {
     candidate.account != record.account
         && candidate.currency == record.currency
-        && candidate.transfer_link.is_none()
         && candidate.splits.len() <= 1
 }
 
@@ -492,10 +491,12 @@ impl Ledger {
         let access = self.access.resolve(actor).await?;
         let record = self.store.get_transaction(transaction).await?;
         authorize_account(actor, &access, record.account, AccountLevel::Transactions)?;
+        // Linked or not as the actor reads it: a link with a hidden side is none (T3).
+        let linked = self.view(&access, &record).await?.transfer_link.is_some();
         let opposite = record.amount_minor.checked_neg();
-        let (Some(opposite), None, true) = (
+        let (Some(opposite), false, true) = (
             opposite.filter(|amount| *amount != 0),
-            &record.transfer_link,
+            linked,
             record.splits.len() <= 1,
         ) else {
             return Ok(TransferCandidates { items: Vec::new() });
@@ -536,8 +537,8 @@ impl Ledger {
             let apart = (candidate.posted_on - record.posted_on).get_days().abs();
             (apart, Reverse(candidate.posted_on), Reverse(candidate.id))
         });
-        Ok(TransferCandidates {
-            items: self.views(&access, &found).await?,
-        })
+        let mut items = self.views(&access, &found).await?;
+        items.retain(|candidate| candidate.transfer_link.is_none());
+        Ok(TransferCandidates { items })
     }
 }

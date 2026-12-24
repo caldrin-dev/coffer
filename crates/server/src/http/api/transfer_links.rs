@@ -193,7 +193,7 @@ pub(super) async fn remove(
     description = "What might be the other leg of this transaction, for a person or agent to \
                    confirm with `createTransferLink`: the same amount the other way, in the same \
                    currency, on another account the token can read, posted within 5 days, in no \
-                   link and with at most one split, nearest first. Empty for a transaction that \
+                   link the token sees and with at most one split, nearest first. Empty for a transaction that \
                    can't be linked itself. A leg of another amount or currency is never suggested, \
                    and may still be linked. It changes nothing. Needs `read`.",
     security(("bearer" = [])),

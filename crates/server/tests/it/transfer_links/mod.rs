@@ -8,6 +8,7 @@
 
 mod access;
 mod candidates;
+mod hidden_in_lists;
 mod legs;
 mod links;
 mod rates;

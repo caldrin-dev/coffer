@@ -686,8 +686,12 @@ impl Ledger {
             return Err(LedgerError::Invalid(BATCH_SIZE_INVALID));
         }
         let mut seen = HashSet::new();
-        if !operations.iter().all(|operation| seen.insert(operation.id)) {
-            return Err(LedgerError::Invalid(BATCH_REPEATED));
+        if let Some(index) = operations
+            .iter()
+            .position(|operation| !seen.insert(operation.id))
+        {
+            let repeated = LedgerError::Invalid(BATCH_REPEATED);
+            return Err(LedgerError::operation(index, repeated));
         }
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
