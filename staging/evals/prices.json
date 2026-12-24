@@ -1,0 +1,33 @@
+{
+  "about": "API list prices for the standard tier, in US dollars per million tokens. The runs use subscriptions, so these give a yardstick and not a bill. A cost is worked out only for a model whose exact id is here. To change one, read the source again and set its date.",
+  "models": {
+    "claude-opus-5-6": {
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "read": "2026-12-23",
+      "input": 4, "cached": 0.2, "writes": { "5m": 5, "1h": 8 }, "output": 20
+    },
+    "claude-sonnet-5-6": {
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "read": "2026-12-23",
+      "input": 2, "cached": 0.1, "writes": { "5m": 2.5, "1h": 4 }, "output": 10
+    },
+    "gpt-6.2-sol": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "read": "2026-12-23",
+      "input": 2, "cached": 0.1, "writes": { "30m": 2.5 }, "output": 10,
+      "long": { "over": 272000, "input": 4, "cached": 0.2, "writes": { "30m": 5 }, "output": 15 }
+    },
+    "gpt-6.1-terra": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "read": "2026-12-23",
+      "input": 1, "cached": 0.05, "writes": { "30m": 1.25 }, "output": 5,
+      "long": { "over": 272000, "input": 2, "cached": 0.1, "writes": { "30m": 2.5 }, "output": 7.5 }
+    },
+    "gpt-6-luna": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "read": "2026-12-23",
+      "input": 0.1, "cached": 0.01, "writes": { "30m": 0.125 }, "output": 0.5,
+      "long": { "over": 272000, "input": 0.2, "cached": 0.02, "writes": { "30m": 0.25 }, "output": 0.75 }
+    }
+  }
+}
