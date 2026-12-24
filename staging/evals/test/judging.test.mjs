@@ -6,6 +6,7 @@ import { judge } from '../endstate.mjs';
 import { readOptions, whyStop } from '../options.mjs';
 import { scorecard } from '../scorecard.mjs';
 import { scrub } from '../scrub.mjs';
+import { unexplained } from '../tables.mjs';
 import { carLoan } from '../tasks/car-loan.mjs';
 import { filePurchases, filePurchasesInstruction, mondayOf, purchasedOn } from '../tasks/file-purchases.mjs';
 import { TASKS } from '../tasks/index.mjs';
@@ -121,4 +122,13 @@ test('a batch with a token limit stops at the limit, and at a run that says no c
   assert.equal(whyStop({ maxMinutes: 5 }, [run(undefined)], now), undefined);
   assert.match(whyStop({ maxMinutes: 5 }, [{ ...run(1), limited: true }], now), /usage or rate limit/);
   assert.match(whyStop({ maxMinutes: 5 }, [], { ...now, timeUp: true }), /5 minutes/);
+});
+
+test('a dismissal explains the answer kept about each side, and nothing else about them', () => {
+  const dismissal = change('aa-1', { duplicate_candidates: { before: 'bb-2,cc-3', after: null } }, 'transaction.dismiss_duplicate');
+  const left = (table, id, events = [dismissal]) => unexplained([{ table, row: `["${id}"]` }], events).length;
+  for (const id of ['aa-1', 'bb-2', 'cc-3']) assert.equal(left('kept_apart_records', id), 0, id);
+  assert.equal(left('kept_apart_records', 'dd-4'), 1);
+  assert.equal(left('transactions', 'bb-2'), 1);
+  assert.equal(left('kept_apart_records', 'bb-2', [{ ...dismissal, action: 'transaction.update' }]), 1);
 });

@@ -16,13 +16,15 @@ pub struct NeedsALookData {
     pub buckets: BucketsData,
     /// As set; a currency missing is at its defaults.
     pub thresholds: Thresholds,
-    /// How many transactions the filter given matches.
+    /// How many transactions the filter given for it matches.
     pub to_review: u64,
+    /// How many transactions the filter given for it matches.
+    pub possible_duplicates: u64,
 }
 
 impl Store {
     /// What the buckets of `today`'s month read, as [`Store::buckets_data`], with the thresholds
-    /// and how many transactions match `to_review`, seen at one moment.
+    /// and how many transactions match `to_review` and `possible_duplicates`, seen at one moment.
     ///
     /// # Errors
     ///
@@ -32,6 +34,7 @@ impl Store {
         today: Date,
         months: impl FnOnce(&ForecastData) -> Option<MonthsToRead> + Send,
         to_review: &TransactionFilter,
+        possible_duplicates: &TransactionFilter,
     ) -> Result<NeedsALookData, StoreError> {
         // One read transaction: a change committing midway can't make the parts disagree.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
@@ -39,6 +42,7 @@ impl Store {
             buckets: read_buckets(&mut tx, today, today, months).await?,
             thresholds: fetch_thresholds(&mut *tx).await?,
             to_review: count_matching(&mut *tx, to_review).await?,
+            possible_duplicates: count_matching(&mut *tx, possible_duplicates).await?,
         };
         tx.commit().await.map_err(StoreError::from_sqlx)?;
         Ok(data)

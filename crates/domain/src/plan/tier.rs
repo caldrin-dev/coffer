@@ -9,8 +9,8 @@ use crate::plan::{PlanDirection, PlanError, PlanSchedule, PlanSpending};
 use crate::transactions::string_enum;
 
 string_enum!(
-    /// Which bucket a planned outflow's money is set in, deciding what may cover an
-    /// overspend: never from must pay, and from saving toward only when a person chooses.
+    /// A planned outflow's bucket, deciding what may cover an overspend: never must pay, and
+    /// saving toward only when a person chooses.
     PlanTier, PlanError::UnknownTier,
     {
         MustPay => "must_pay",

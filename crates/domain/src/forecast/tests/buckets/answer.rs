@@ -293,6 +293,7 @@ fn json_shape_is_stable() {
             "covered_by_emergency_fund": money(0),
             "uncovered": money(0),
             "covers": [],
+            "payments": [],
             "period": null,
             "pace": {"elapsed_permille": 333, "spent_permille": 500, "ahead": true},
         })

@@ -67,9 +67,8 @@ const VIEW_OF_A_BATCH: &str = "How much to answer of each transaction changed: `
 pub(super) fn page_view() -> Object {
     view_schema(
         "full",
-        "How much of each transaction to answer: `full` is all of it, and `compact` what filing \
-         it needs, about half as long. A compact page's `left_out` says what is missing and how \
-         to get it.",
+        "`full` answers all of each transaction, and `compact` what filing it needs, about half \
+         as long: `left_out` says what is missing and how to get it.",
     )
 }
 

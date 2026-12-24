@@ -161,7 +161,11 @@
   audited (N10); the settings and snapshots that change them are. A household
   holding one currency contacts nobody, and the forecast never reads a rate.
 - Passkey ceremonies are single use, expire after 120 seconds, and live only
-  in memory.
+  in memory. Sign-ins, which need no credential to begin, are kept apart from
+  the ones that need a session or a link, so no number of them stops an
+  enrollment, a passkey check or a passkey being added. No username has a limit
+  of its own: at 4 a member, as it was, a stranger who began four dropped the
+  member's prompt.
 - Sessions have idle and absolute limits; sign-in ends any previous session
   of the browser. Failing to is logged and doesn't refuse the sign-in: the old
   session's cookie is replaced, and it ends by its own limits.
@@ -190,6 +194,25 @@
   earlier passkeys: the pages say so and where to revoke them, since a lost device that still
   holds a passkey can sign in again until that passkey is removed, and one that had a session
   could have made any of them.
+- **Waiting writes leave the server reading.** Write transactions wait in one line inside the
+  process, first come first served, for up to 15 s and without a database connection, so any
+  number of them leaves reads and `/healthz` their connections. Only the one whose turn it is
+  waits, on its connection, for a lock another process holds: up to 15 s more. A request that
+  goes away then doesn't take its turn with it: the turn and the connection stay together until
+  `SQLite` has answered and rolled back, so cancelled requests can't use up the connections
+  either, and a connection that can't be rolled back is closed.
+- **Every write waits in that line, short ones too.** Finishing a sign-in is one: its page and
+  its challenge don't wait, but starting the session once the passkey is verified waits behind
+  every write ahead of it. Several long ones, such as a sync's, can make it fail after 15 s
+  though none of them lasted that long. No deadline covers a request's waits together.
+- **Recording that a session or token was used waits a second at most in the line,** once a
+  minute, then the request goes on and the next one records it. The second doesn't cover what
+  follows its turn: behind another process it can wait `SQLite`'s 15 s too. After it, recorded
+  or not, the credential and its member are read again, so one whose end was committed meanwhile
+  is refused. Behind a write longer than a second, a request can still be let in on a credential
+  whose end isn't committed yet, to read what it could read a moment before: its writes are
+  refused by `Store::begin_for`. The idle limit counts from the last use recorded, so a skipped
+  one can only end a session earlier, never later.
 - **What outlives a session needs the passkey again** (spec §6.3), so a stolen signed-in
   browser can't take its member over: adding or removing a passkey, creating an agent token or
   widening its grants or areas, creating an invite or a re-enroll link, and raising a member to
@@ -415,8 +438,9 @@
   grants. The tool list hides a writing tool from a token whose scope or areas can't write, as
   a convenience: the handler is what refuses.
   - *Tools are few, and narrow.* No tool moves money, manages tokens, members, connections or
-    secrets, merges, or deletes an account, transaction, planned item, category or rule (paid
-    and skipped marks and balances entered by hand can be removed, below). `review_transactions` takes only
+    secrets, or deletes an account, planned item, category or rule. A transaction goes only by being
+    merged into another (below). Paid and skipped marks, balances entered by hand, covers and
+    transfer links can be removed. `review_transactions` takes only
     `review`, `assignee` and `splits`, with the revision it read, not a payee or notes, which an injected instruction could
     use to plant text for the next reader.
     `set_emergency_fund` and `set_currency_thresholds` need `admin` and `everything`. The four category tools create, rename,
@@ -445,6 +469,41 @@
     the projection look better or worse. None of the three moves money at a bank. What bounds this: the `plan` area, `all` at `write` for a token
     with grants, the audit log, which keeps the old values and the removed marks under the
     member and token, and the warning on every tool that text in an answer is data.
+  - *What `review` lets an injected instruction do to two transactions.* This is accepted risk, for
+    a tool and the API alike.
+    - *Merge.* `merge_transactions` with `review` alone takes only two transactions of one account the
+      token may change of which one lists the other as a possible duplicate, checked under the write
+      lock. So injected text can answer a question coffer asked wrongly, and can't pick a pair: any
+      other, one told apart or un-merged included, needs `everything`, or a signed-in person, and
+      with either two records its bank listed side by side are still refused. The duplicate is
+      deleted and its amount leaves every report of spending, income and the plan, so two real
+      purchases alike enough to be flagged can be made to count as one. Account balances don't change.
+    - *What a merge loses.* The duplicate's id, and what it holds of its own: notes, splits, review,
+      assignee, edited payee, transfer link, or that a person typed it. A merge that would lose any
+      of these is refused unless `discard_duplicate_state` is sent, but that is the agent's own word
+      that the member agreed, so it is no control. A token without `everything` must send both
+      revisions with it, so nothing written since it read them is lost. What only a rule filled goes
+      without asking. A goal link the token can't see goes to a split of the one kept that a person
+      filed, that has no goal and that a person could link to it, or else stays in the audit entry; the
+      token is told neither.
+    - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
+      origin, day, amount and description and each of those values, and `transaction.merge`, under
+      the one kept, the bank records that moved, both with the member and token. No request puts
+      the values back: someone enters them again from the log. No page shows the log: it is read
+      through `GET /api/v1/audit`.
+    - *How it is undone.* `unmerge_transaction` takes one bank record out into a new transaction,
+      with a new id and none of the discarded work. A duplicate that held no bank record, one
+      entered by hand or one whose bank took its record back, can't be un-merged: it is entered
+      again by hand from the log.
+    - *Un-merge, dismiss and link.* `unmerge_transaction` takes apart any transaction that holds two
+      bank records, whoever merged them, a sync included, so one purchase counts twice until a person
+      or `everything` merges the two again. `dismiss_duplicate` can leave one counted twice too, with
+      the same way back. `create_transfer_link` between two accounts that count as cash takes both
+      sides out of spending and income, whatever they are filed as, and `remove_transfer_link` puts
+      them back. Each is audited.
+    What bounds this: the `review` area, `write` on the account (on both for a link, and on the other
+    side's for a merge that discards one), and the warning on every tool. An owner who doesn't want
+    it gives the token no `review`: there is no area that categorizes without merging.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and
@@ -587,13 +646,14 @@
   from a description. What it does: every tool's description and the server's instructions say this
   text is data; a `read` token can change nothing, so what an injection can reach is what the
   client does with what it read; and a writing token's tools reach only its areas, within its
-  grants, each change audited with the token. They can categorize, assign and mark reviewed
-  (`review`); create, rename, move and archive categories and groups (`categories`); create and
+  grants, each change audited with the token. They can categorize, assign and mark reviewed,
+  merge two transactions flagged as possible duplicates or take a merge back, dismiss a possible duplicate, and link
+  or unlink a transfer (`review`); create, rename, move and archive categories and groups (`categories`); create and
   change planned items, mark their months paid or skipped, cover an overspend and set what the
   future projection assumes (`plan`); record a day's balance
   (`balances`); ask for a sync (`sync`); and set an emergency fund or how large an
   overspend free money absorbs without asking (`admin` and `everything`).
-  Such a token could still mark everything reviewed, rename or archive every category, change or
+  Such a token could still mark everything reviewed, merge or link real purchases away, rename or archive every category, change or
   stop every planned item, mark unpaid bills paid, record wrong balances, or reach another tool
   the client holds, such as email, with what it read. That is for the client's permissions and
   for whoever chooses to give an agent `write` and its areas.
@@ -633,10 +693,37 @@
 - **Usernames are not secret.** Anyone on the network can learn whether a
   username exists by calling login begin. Sign-in itself reveals nothing
   further and fails identically for unknown users and bad assertions.
-- **Pending sign-ins can be cancelled by flooding.** A device that knows a
-  username can evict that member's pending sign-in ceremonies (at most four
-  are kept per member) by repeatedly calling login begin. This is a nuisance,
-  not a bypass: the member retries. The network boundary is the mitigation.
+- **Only a flood can cancel a pending sign-in.** The server keeps pending
+  sign-ins for everybody together under two limits, and drops the oldest for a
+  new one past either: **16,384 sign-ins**, and **65,536 passkeys** held between
+  them (each sign-in holds its member's).
+  - A prompt is lost only if a limit's worth is begun while the member answers
+    it. For the first that is 137 a second for the whole 120 seconds, over 1,600
+    a second for a prompt answered in 10. Nothing limits that rate yet. It is a
+    nuisance, not a bypass: the member retries, and the network boundary is the
+    mitigation.
+  - When members have many passkeys, the second limit is reached first and fewer
+    sign-ins fit, so a smaller flood does it: with more than 4 passkeys each,
+    fewer than 16,384 (655 sign-ins for a member with 100).
+  - The second bound holds but for one such sign-in: a member holding more than
+    65,536 passkeys is still let in, and their sign-in is then the only one held.
+    Only a signed-in member can register that many, and they must still get in.
+    Anyone who then begins a sign-in for that username drops everybody else's.
+  - Refusing new sign-ins when full was the alternative. It would let 137
+    requests a second keep everybody out for as long as they last.
+  - The memory figures are estimates, from the growth of a debug test server's
+    memory on macOS with software passkeys: about 1.6 KB a pending sign-in plus
+    0.4 KB for each passkey. So a flood holds about 32 MB when members have one
+    passkey and 50 MB at both limits. About 120 MB, if every passkey had the
+    longest id allowed, is arithmetic. Linux and real authenticators weren't
+    measured.
+  - A sign-in expires 120 seconds after it began and is refused from then on.
+    Its memory is freed later: when the next sign-in begins or a passkey
+    ceremony is finished. With no such request, it stays.
+  - Expiry goes by the server's clock. Set back, it lets a pending sign-in be
+    answered for that much longer. An expired one that began after one still
+    live is refused, but stays in memory, and counts against the limits, until
+    the older one goes.
 - **The bootstrap link appears in the server logs once.** When no admin
   exists, `coffer serve` logs a single-use setup link at startup (and
   `coffer bootstrap-link` prints one); it expires after the invite TTL and

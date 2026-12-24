@@ -86,6 +86,12 @@ pub const TEST_PUBLIC_URL: &str = "https://coffer.test";
 /// Time the test clock starts at, Unix seconds.
 pub const TEST_START: i64 = 1_800_000_000;
 
+/// The environment variable that, when set, gives every test server a single database
+/// connection. A request that needs two at once then fails, so running tests with it shows
+/// which do. Tests that hold a transaction open while they ask for something fail too: they
+/// are the second user of the connection, not the request.
+pub const ONE_CONNECTION: &str = "COFFER_TEST_ONE_CONNECTION";
+
 /// A server's state in a temporary directory, with a clock that only moves
 /// when told to.
 pub struct TestServer {
@@ -309,9 +315,13 @@ impl TestServer {
         ]);
         vars.extend(extra.iter().map(|&(name, value)| (name, value.to_owned())));
         let config = Config::from_env(|name| vars.get(name).cloned()).expect("test config");
-        let store = Store::open(&config.database_path())
-            .await
-            .expect("open store");
+        let path = config.database_path();
+        let store = if std::env::var_os(ONE_CONNECTION).is_some() {
+            Store::open_with_one_connection_for_tests(&path).await
+        } else {
+            Store::open(&path).await
+        }
+        .expect("open store");
         store
             .plant_sessions_for_tests()
             .await

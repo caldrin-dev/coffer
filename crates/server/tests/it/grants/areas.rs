@@ -3,6 +3,7 @@
 //! new one can't be added without deciding.
 
 mod operations;
+mod pairs;
 mod replacing;
 
 use coffer_domain::ids::{AgentTokenId, ConnectionId, MemberId, ProviderAccountId, RuleId};

@@ -157,6 +157,21 @@ fn every_transaction_the_store_opens_itself_is_known() {
     }
 }
 
+/// A turn that may not come is only for a write the server can leave out, never for one that
+/// was asked for: it opens as the server's own work, too.
+#[test]
+fn every_write_that_may_be_left_out_is_known() {
+    assert_eq!(
+        calls_of(SERVER, ".write_turn_within("),
+        known(&[
+            // When a token and a session were last used.
+            ("auth/agent_tokens.rs", 1),
+            ("auth/sessions.rs", 1),
+        ])
+    );
+    assert_eq!(calls_of(STORE, ".write_turn_within("), known(&[]));
+}
+
 /// Only what proves who a member is, or ends the session that asks, may record a member whose
 /// session wasn't checked.
 #[test]

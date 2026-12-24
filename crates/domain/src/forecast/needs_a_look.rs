@@ -16,7 +16,7 @@ use super::{
     FreeMoneyCurrency, LineSource, MonthsRecord, money, months_after,
 };
 use crate::forecast::Blocker;
-use crate::ids::{CoverId, PlannedItemId};
+use crate::ids::{CoverId, PlannedItemId, TransactionId};
 use crate::money::{Currency, Money};
 use crate::plan::{
     CalendarMonth, CoverRequest, CoverSource, MAX_PLAN_AMOUNT_MINOR, PlanError, Thresholds,
@@ -42,6 +42,8 @@ pub struct NeedsALookInput<'a> {
     pub thresholds: &'a Thresholds,
     /// How many transactions wait for a review, in the accounts the reader sees.
     pub to_review: u64,
+    /// How many transactions are flagged as possible duplicates, in the same accounts.
+    pub possible_duplicates: u64,
 }
 
 /// What needs a look in the current month.
@@ -126,9 +128,14 @@ pub enum LookEntry {
         paid: Money,
         /// `paid` less `planned`: negative when it cost less.
         difference: Money,
+        /// The transaction that paid it.
+        transaction: TransactionId,
     },
     /// Transactions waiting for a review.
     TransactionsToCheck { count: u64 },
+    /// Transactions flagged `possible_duplicate`, of any date, reviewed or not. One purchase may
+    /// count twice until it is merged or told apart.
+    PossibleDuplicates { count: u64 },
     /// An overspend at or below the auto-cover threshold, which free money absorbed.
     AutoCovered {
         item: PlannedItemId,
@@ -211,6 +218,11 @@ pub fn needs_a_look(input: &NeedsALookInput<'_>) -> Result<NeedsALook, ForecastE
     if input.to_review > 0 {
         entries.push(LookEntry::TransactionsToCheck {
             count: input.to_review,
+        });
+    }
+    if input.possible_duplicates > 0 {
+        entries.push(LookEntry::PossibleDuplicates {
+            count: input.possible_duplicates,
         });
     }
     entries.extend(overspends.auto_covered);
@@ -536,6 +548,7 @@ fn bills_that_differ(
                     planned: item.amount,
                     paid: paid.amount,
                     difference: paid.difference,
+                    transaction: paid.transaction,
                 });
             }
         }

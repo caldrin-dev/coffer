@@ -189,7 +189,7 @@ fn a_month_full_of_covers_offers_no_source() {
             covers: covers.collect(),
             ..evening.input.clone()
         };
-        let answer = super::look_with(&input, &crate::plan::Thresholds::new(), 0);
+        let answer = super::look_with(&input, &crate::plan::Thresholds::new(), (0, 0));
         assert_eq!(answer.cover_limit_reached, is_full, "after {made}");
         let found = overspends(answer.entries);
         assert_eq!(found.len(), 1, "it is still listed after {made}");

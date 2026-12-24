@@ -17,6 +17,7 @@ use sqlx::{QueryBuilder, Row, Sqlite};
 
 use super::{BillPaymentRecord, BillRecords, bill, payment_from_row, records};
 use crate::convert::{int, parsed, parsed_opt, text, text_opt};
+use crate::open_tx;
 use crate::planned_items::{self, PlannedItemRecord};
 use crate::spending_sql::the_households;
 use crate::transfer_links::{
@@ -553,11 +554,9 @@ impl StoreTx {
     }
 
     async fn savepoint(&mut self, sql: &'static str) -> Result<(), StoreError> {
-        sqlx::query(sql)
-            .execute(&mut *self.tx)
+        open_tx::run(&mut self.tx, sql)
             .await
-            .map_err(StoreError::from_sqlx)?;
-        Ok(())
+            .map_err(StoreError::from_sqlx)
     }
 }
 
