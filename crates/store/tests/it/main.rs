@@ -2,6 +2,7 @@
 //! single test binary so a change relinks one program instead of one per file.
 
 mod account_belonging;
+mod bills;
 mod covers;
 mod duplicates;
 mod earlier_zone;

@@ -207,7 +207,7 @@ async fn columns_of(pool: &SqlitePool, table: &str) -> Vec<String> {
 }
 
 /// Every named column of every row, each as an SQL literal so a type change shows too.
-async fn dump(pool: &SqlitePool, table: &str, columns: &[String]) -> Vec<String> {
+pub(crate) async fn dump(pool: &SqlitePool, table: &str, columns: &[String]) -> Vec<String> {
     let quoted: Vec<String> = columns.iter().map(|c| format!("quote(\"{c}\")")).collect();
     strings(
         pool,
@@ -252,7 +252,7 @@ async fn planned_items_with_first_versions(pool: &SqlitePool, columns: &[String]
 }
 
 /// Every table and its columns and rows, but for the migrator's own.
-async fn dump_all(pool: &SqlitePool) -> BTreeMap<String, (Vec<String>, Vec<String>)> {
+pub(crate) async fn dump_all(pool: &SqlitePool) -> BTreeMap<String, (Vec<String>, Vec<String>)> {
     let tables = strings(
         pool,
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \

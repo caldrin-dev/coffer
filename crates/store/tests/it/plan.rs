@@ -511,7 +511,8 @@ async fn check_refuses_mixed_schedule_columns() {
         format!(
             "INSERT INTO planned_items (id, name, active, item_type, every, unit, anchor_on, \
              end_on, one_off_on, goal_start_on, goal_due_on, goal_completed, created_at, \
-             updated_at) VALUES ('{id}', 'Water bill', 1, '{item_type}', {schedule}, 0, 0)",
+             updated_at, owed_from) VALUES ('{id}', 'Water bill', 1, '{item_type}', {schedule}, \
+             0, 0, '2027-01-01')",
             id = PlannedItemId::new(),
         )
     };
