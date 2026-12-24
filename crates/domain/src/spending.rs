@@ -88,6 +88,9 @@ pub struct SpendingSplit {
     pub left_out_minor: i64,
     /// The magnitude of what `net_minor` holds from a possible duplicate.
     pub possible_duplicate_minor: i64,
+    /// The magnitude by which a possible duplicate, such as a refund, lowers what `net_minor`
+    /// comes to for its kind.
+    pub possible_duplicate_lowering_minor: i64,
 }
 
 /// Posted splits in `expense` and `income` categories, linked to no goal, on accounts that
@@ -224,6 +227,9 @@ pub struct SpendingLine {
     pub left_out: Money,
     /// How much of `amount` is on transactions flagged as possible duplicates.
     pub possible_duplicate: Money,
+    /// How much `amount` is lowered by transactions flagged as possible duplicates, such as a
+    /// refund in an `expense` category: if they are copies, `amount` would be higher by this much.
+    pub possible_duplicate_lowering: Money,
     /// The months with something to say, when asked for.
     pub months: Option<Vec<SpendingMonth>>,
 }
@@ -237,6 +243,7 @@ pub struct SpendingSums {
     pub for_goals: Money,
     pub left_out: Money,
     pub possible_duplicate: Money,
+    pub possible_duplicate_lowering: Money,
     pub months: Option<Vec<SpendingMonth>>,
 }
 
@@ -251,6 +258,7 @@ pub struct SpendingOther {
     pub for_goals: Money,
     pub left_out: Money,
     pub possible_duplicate: Money,
+    pub possible_duplicate_lowering: Money,
     pub months: Option<Vec<SpendingMonth>>,
 }
 
@@ -264,6 +272,7 @@ pub struct SpendingMonth {
     pub for_goals: Money,
     pub left_out: Money,
     pub possible_duplicate: Money,
+    pub possible_duplicate_lowering: Money,
 }
 
 /// Computes the report for `input`, which the caller has validated.
@@ -332,6 +341,7 @@ struct Amounts {
     for_goals: i128,
     left_out: i128,
     possible_duplicate: i128,
+    possible_duplicate_lowering: i128,
 }
 
 impl Amounts {
@@ -341,6 +351,7 @@ impl Amounts {
         self.for_goals += other.for_goals;
         self.left_out += other.left_out;
         self.possible_duplicate += other.possible_duplicate;
+        self.possible_duplicate_lowering += other.possible_duplicate_lowering;
     }
 
     fn count(&self) -> Result<u32, ForecastError> {
@@ -379,6 +390,7 @@ fn add_split<'a>(
         amount: sign * net,
         left_out: i128::from(split.left_out_minor),
         possible_duplicate: i128::from(split.possible_duplicate_minor),
+        possible_duplicate_lowering: i128::from(split.possible_duplicate_lowering_minor),
         ..Amounts::default()
     };
     if net != 0 {
@@ -508,6 +520,7 @@ fn list(
                     for_goals: sums.for_goals,
                     left_out: sums.left_out,
                     possible_duplicate: sums.possible_duplicate,
+                    possible_duplicate_lowering: sums.possible_duplicate_lowering,
                     months: sums.months,
                 })
             })
@@ -519,6 +532,7 @@ fn list(
             for_goals: other.for_goals,
             left_out: other.left_out,
             possible_duplicate: other.possible_duplicate,
+            possible_duplicate_lowering: other.possible_duplicate_lowering,
             months: other.months,
         },
     })
@@ -533,6 +547,7 @@ fn sums(monthly: bool, currency: Currency, sums: &Sums) -> Result<SpendingSums, 
             for_goals: money(amounts.for_goals, currency)?,
             left_out: money(amounts.left_out, currency)?,
             possible_duplicate: money(amounts.possible_duplicate, currency)?,
+            possible_duplicate_lowering: money(amounts.possible_duplicate_lowering, currency)?,
         })
     };
     Ok(SpendingSums {
@@ -541,6 +556,7 @@ fn sums(monthly: bool, currency: Currency, sums: &Sums) -> Result<SpendingSums, 
         for_goals: money(sums.all.for_goals, currency)?,
         left_out: money(sums.all.left_out, currency)?,
         possible_duplicate: money(sums.all.possible_duplicate, currency)?,
+        possible_duplicate_lowering: money(sums.all.possible_duplicate_lowering, currency)?,
         months: monthly
             .then(|| {
                 sums.months

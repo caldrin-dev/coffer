@@ -143,6 +143,17 @@ commits.
 - Changes touching auth, sessions, tokens, policy, secrets or outbound HTTP
   need a security review recorded in the PR.
 
+## Releases
+
+A release is a signed `vX.Y.Z` tag on `main` whose version is the one in `Cargo.toml`.
+
+A patch release never migrates the database, so anyone running coffer can take patches
+without that risk. Any change under `crates/store/migrations` goes in a minor release
+(`vX.Y.0`), and a fix that needs one makes the release a minor. The release workflow
+refuses a patch tag whose migrations differ from those of `vX.Y.0`, or when there is no
+`vX.Y.0` tag, before it builds anything. A published version never moves to another image:
+running every job of a release again fails at the last step, so release a new version.
+
 ## Commit style
 
 Use [conventional commits](https://www.conventionalcommits.org), for example

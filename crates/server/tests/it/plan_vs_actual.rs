@@ -9,6 +9,7 @@
 mod access;
 mod belonging;
 mod bills_paid;
+mod duplicate_refunds;
 mod flagged;
 mod goal_currency;
 mod goals;
@@ -389,6 +390,7 @@ async fn report_matches_seeded_month() {
             "rolling_average": usd(figures[3]),
             "left_out": usd(0),
             "possible_duplicate": usd(0),
+            "possible_duplicate_lowering": usd(0),
             "settled": usd(0),
         })
     };

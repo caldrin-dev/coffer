@@ -90,7 +90,9 @@ impl From<SpendingQuery> for SpendingRequest {
                    of `amount` that is. A charge, or a deposit in an `income` category, whose \
                    provider removed it or revised it away from its splits stays out of \
                    `amount`, with the figure in `left_out`. A possible duplicate stays in \
-                   `amount`, with the figure in `possible_duplicate`.\n\n\
+                   `amount`, with what it adds there in `possible_duplicate` and what it takes \
+                   off, such as a refund, in `possible_duplicate_lowering`: if those are copies, \
+                   `amount` is too low by that much.\n\n\
                    Beside the lines: `uncategorized` counts the outflows with no splits on the \
                    household's spendable accounts, which are never spending, and \
                    `uncategorized_inflows` the deposits with none there, which are never in \

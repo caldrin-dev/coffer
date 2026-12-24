@@ -189,8 +189,10 @@ pub enum Caution {
         /// An admin entered a rate used.
         manual_rate: bool,
     },
-    /// Possible duplicates this month might be inflating a category's spending, which
-    /// could shrink a reduction. One pays no bill until a person says it isn't a duplicate.
+    /// Possible duplicates this month might be moving a category's spending: a charge that is a
+    /// copy inflates it, which could shrink a reduction, and a refund that is a copy lowers it,
+    /// which could show more left of a budget than there is. One pays no bill until a person says
+    /// it isn't a duplicate.
     PossibleDuplicates { count: u32 },
     /// Money out of counted accounts that their balances may not show yet: `total` posted
     /// after a balance's date, and separately `pending`, not yet posted, whatever that

@@ -9,7 +9,12 @@ Releases through `v0.4.0` used `ghcr.io/pecheriere/coffer` and the
 New releases (a `vX.Y.Z` tag on `main`) publish the image as
 `ghcr.io/caldrin-dev/coffer:X.Y.Z` for both platforms, after CI and the
 dependency-age check pass again on the tagged commit, with a build-provenance
-attestation. Pin the digest and verify the attestation before deploying:
+attestation. The tag must name the version in `Cargo.toml`, and a patch (`Z`
+above 0) that changes the database migrations is refused. Before an image gets its
+version, the release workflow starts it on an amd64 and an arm64 machine with a new
+database, restricted as [below](#running-it), and waits for `coffer healthcheck` to
+pass. The version is then put on that same digest, with no second build. Pin the
+digest and verify the attestation before deploying:
 
 ```sh
 docker buildx imagetools inspect ghcr.io/caldrin-dev/coffer:X.Y.Z   # the digest

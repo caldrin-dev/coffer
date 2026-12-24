@@ -17,8 +17,9 @@ use crate::forecast::{SpentTransactionRow, earliest_transaction, spent_transacti
 use crate::planned_items::read_all as read_planned_items;
 use crate::settlements;
 use crate::spending_sql::{
-    adds_to_category, count, counts_against_goal, left_out_of_category, not_the_households,
-    spendable, splits_hold, summed, the_households, uncategorized, without_splits,
+    adds_to_category, count, counts_against_goal, duplicate_lowering, duplicate_raising,
+    left_out_of_category, not_the_households, spendable, splits_hold, summed, the_households,
+    uncategorized, without_splits,
 };
 use crate::transfer_links::{
     after_moved, both_counted_when_posted, counted_when_posted, link_amount, link_legs,
@@ -77,11 +78,14 @@ const REPORT_ACTUALS: &str = concat!(
     ")), 0) AS left_out_minor, \
      COALESCE(ABS(SUM(",
     after_moved!("s.minor_units", both_counted_when_posted),
-    ") FILTER (WHERE t.flag_possible_duplicate = 1 AND ",
-    adds_to_category!(),
-    " AND ",
-    splits_hold!(),
-    ")), 0) AS possible_duplicate_minor \
+    ") FILTER (WHERE ",
+    duplicate_raising!(),
+    ")), 0) AS possible_duplicate_minor, \
+     COALESCE(ABS(SUM(",
+    after_moved!("s.minor_units", both_counted_when_posted),
+    ") FILTER (WHERE ",
+    duplicate_lowering!(),
+    ")), 0) AS possible_duplicate_lowering_minor \
      FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
      JOIN transactions t ON t.id = s.transaction_id \
      JOIN accounts a ON a.id = t.account_id \
@@ -143,7 +147,8 @@ const REPORT_MOVED: &str = concat!(
 
 /// What is linked to each goal by month and currency, on any account: `expense` splits only, as in
 /// [`GOAL_SPENT`]. A charge that moved is left out as one the flags keep out is. A refund that
-/// moved was never a refund, so it just isn't counted, and `left_out` stays charges only.
+/// moved was never a refund, so it just isn't counted, and `left_out` stays charges only. A
+/// refund that counts and may be a copy is said as in [`REPORT_ACTUALS`].
 const REPORT_GOAL_SPENT: &str = concat!(
     "SELECT s.goal_id AS goal, substr(t.posted_on, 1, 7) AS month, t.currency AS currency, \
      COALESCE(-SUM(",
@@ -157,7 +162,12 @@ const REPORT_GOAL_SPENT: &str = concat!(
     after_moved!("s.minor_units", both_counted_when_posted),
     ") FILTER (WHERE s.minor_units < 0 AND ",
     counts_against_goal!(),
-    "), 0) AS left_out_minor \
+    "), 0) AS left_out_minor, \
+     COALESCE(SUM(",
+    after_moved!("s.minor_units", both_counted_when_posted),
+    ") FILTER (WHERE ",
+    duplicate_lowering!(),
+    "), 0) AS possible_duplicate_lowering_minor \
      FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
      JOIN transactions t ON t.id = s.transaction_id \
      WHERE s.goal_id IS NOT NULL AND c.kind = 'expense' AND t.pending = 0 \
@@ -194,6 +204,7 @@ fn month_actual_from_row(row: &SqliteRow) -> Result<MonthActual, StoreError> {
         net_minor: summed(row, "net_minor")?,
         left_out_minor: summed(row, "left_out_minor")?,
         possible_duplicate_minor: summed(row, "possible_duplicate_minor")?,
+        possible_duplicate_lowering_minor: summed(row, "possible_duplicate_lowering_minor")?,
     })
 }
 
@@ -205,6 +216,7 @@ fn goal_month_from_row(row: &SqliteRow) -> Result<(PlannedItemId, GoalMonth), St
             currency: Currency::parse(&text(row, "currency")?).map_err(StoreError::backend)?,
             spent_minor: summed(row, "spent_minor")?,
             left_out_minor: summed(row, "left_out_minor")?,
+            possible_duplicate_lowering_minor: summed(row, "possible_duplicate_lowering_minor")?,
         },
     ))
 }

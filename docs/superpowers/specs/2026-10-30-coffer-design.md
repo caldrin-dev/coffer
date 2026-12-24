@@ -1419,8 +1419,13 @@ category or a deposit in an `income` one, on a transaction its provider removed 
 revised away from its splits, stays out of `actual`, and the row's `left_out` says
 how much. Money that lowers `actual`, such as a refund, keeps counting, as in R10a. A
 possible duplicate counts, and the row's `possible_duplicate` says how much of
-`actual` it is. A split linked to a goal counts only on the goal's line, whose
-`left_out` takes what R10a keeps from a goal, and an inactive goal with linked money
+`actual` it is. One that lowers `actual`, such as a refund in an `expense` category, is
+said apart, as a positive amount in `possible_duplicate_lowering`, so that a copy never
+takes spending down unsaid; the two are not netted. The spending report's lines, months
+and totals carry both. A split linked to a goal counts only on the goal's line, whose
+`left_out` takes what R10a keeps from a goal, a charge that may be a copy included, and
+whose `possible_duplicate_lowering` says what flagged refunds take off `spent_against`.
+An inactive goal with linked money
 keeps a line, since that money counts nowhere else. Actuals cover every account: R10's
 balance dates decide what a forecast may trust, not what happened.
 
