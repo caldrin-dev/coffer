@@ -271,11 +271,19 @@ impl Store {
     /// Fails if no connection is available, the turn doesn't come within the busy timeout, or
     /// another process keeps the write lock for as long again.
     pub async fn begin(&self) -> Result<StoreTx, StoreError> {
-        self.begin_as(Writer::System).await
+        self.begin_as(Writer::System, None).await
     }
 
-    async fn begin_as(&self, writer: Writer) -> Result<StoreTx, StoreError> {
-        let turn = self.write_line.turn().await?;
+    /// `credential` is whose request the transaction is for, if it is for one.
+    async fn begin_as(
+        &self,
+        writer: Writer,
+        credential: Option<Credential>,
+    ) -> Result<StoreTx, StoreError> {
+        let turn = match credential {
+            Some(credential) => self.write_line.turn_for(credential).await?,
+            None => self.write_line.turn().await?,
+        };
         self.open_tx(turn, writer).await
     }
 

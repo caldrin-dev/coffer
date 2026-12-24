@@ -256,6 +256,8 @@ async fn requests_are_counted_for_their_credential_and_those_in_line_apart() {
     let mut mcp = with_token(&world.token, "POST", "/mcp", Body::from(list));
     let accept = "application/json, text/event-stream".parse().unwrap();
     mcp.headers_mut().insert(header::ACCEPT, accept);
+    let revision = "2025-11-25".parse().unwrap();
+    mcp.headers_mut().insert("mcp-protocol-version", revision);
     let cookie = format!("{COOKIE_NAME}={}", world.cookie.expose_secret());
     let page = Request::get("/more").header(header::COOKIE, cookie);
     assert_eq!(status(&app, mcp).await, StatusCode::OK);
