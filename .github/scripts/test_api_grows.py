@@ -154,7 +154,19 @@ GROWS: dict[str, Change] = {
     "an optional request field": add_field("NewThing", required=False),
     "a longer text": field("NewThing", "name", lambda it: it.update(maxLength=100)),
     "an error status": operation(
-        "post", lambda it: it["responses"].update({"429": {"description": "Later."}})
+        "post",
+        lambda it: it["responses"].update(
+            {
+                "429": {
+                    "description": "Later.",
+                    "content": {
+                        "application/problem+json": {
+                            "schema": {"$ref": "#/components/schemas/ProblemBody"}
+                        }
+                    },
+                }
+            }
+        ),
     ),
 }
 
@@ -279,6 +291,118 @@ class Compared(unittest.TestCase):
         text = (api_grows.ROOT / api_grows.DOCUMENT).read_text(encoding="utf-8")
         found = api_grows.Comparison(json.loads(text), json.loads(text)).problems()
         self.assertEqual(found, [])
+
+
+def beside_the_body_reference(**keywords: object) -> Change:
+    """Return the addition of keywords beside the request body's reference."""
+    return operation(
+        "post",
+        lambda it: it["requestBody"]["content"]["application/json"].update(
+            schema={"$ref": "#/components/schemas/NewThing", **keywords}
+        ),
+    )
+
+
+def wrapped(name: str, *parts: dict) -> Change:
+    """Return the schema `name` replaced by an `allOf` of `parts` and what it was."""
+
+    def change(api: dict) -> None:
+        schemas = api["components"]["schemas"]
+        schemas[name] = {"allOf": [*parts, schemas[name]]}
+
+    return change
+
+
+def error(content: dict) -> Change:
+    """Return the addition of an error status answering `content`."""
+    answer = {"description": "Later.", "content": content}
+    return operation("post", lambda it: it["responses"].update({"429": answer}))
+
+
+PROBLEM = {"schema": {"$ref": "#/components/schemas/ProblemBody"}}
+SHORT_NAME = {"properties": {"name": {"type": "string", "maxLength": 10}}}
+
+
+class Constraints(unittest.TestCase):
+    """Constraints laid on one another, unions and errors: nothing is lost."""
+
+    def refused(self, change: Change, message: str) -> None:
+        """Expect the check to say it can't read what `change` made."""
+        with self.assertRaisesRegex(api_grows.UnreadableError, message):
+            api_grows.Comparison(API, changed_api(change)).problems()
+
+    def found(self, change: Change) -> list[str]:
+        """Return what the check says of `change`."""
+        return api_grows.Comparison(API, changed_api(change)).problems()
+
+    def test_parts_of_all_of_may_not_disagree(self) -> None:
+        """A later part must not overwrite an earlier part's limit."""
+        self.refused(wrapped("NewThing", SHORT_NAME), "properties name")
+        self.refused(wrapped("NewThing", {"type": "string"}), "type")
+
+    def test_a_closed_object_is_not_combined(self) -> None:
+        """`additionalProperties` sees only the fields of its own part."""
+        closed = {"additionalProperties": False}
+        self.refused(wrapped("NewThing", closed), "additionalProperties")
+
+    def test_what_stands_beside_a_reference_is_asked_too(self) -> None:
+        """A sibling adds to what the target asks, and never replaces it."""
+        self.assertIn(
+            "POST /things request.size: newly required",
+            self.found(beside_the_body_reference(required=["size"])),
+        )
+        self.refused(beside_the_body_reference(**SHORT_NAME), "properties name")
+
+    def test_alternatives_with_one_tag_value_are_refused(self) -> None:
+        """A value matching two alternatives of a `oneOf` is invalid."""
+        twice = field("Thing", "by", lambda it: it["oneOf"].append(tagged("system")))
+        self.refused(twice, "told apart")
+        repeated = schema("State", lambda it: it["oneOf"].append(it["oneOf"][1]))
+        self.refused(repeated, "more than one")
+
+    def test_one_of_and_any_of_differ(self) -> None:
+        """One may not turn into the other."""
+        change = field("Thing", "by", lambda it: it.update(anyOf=it.pop("oneOf")))
+        self.assertIn("GET /things 200.by: oneOf became anyOf", self.found(change))
+
+    def test_a_request_union_gains_no_alternative_nothing_tells_apart(self) -> None:
+        """An untagged alternative of a `oneOf` can take an old one's values."""
+        old = changed_api(
+            field("NewThing", "name", lambda it: it.update(oneOf=[tagged("a"), tagged("b")]))
+        )
+        new = copy.deepcopy(old)
+        new["components"]["schemas"]["NewThing"]["properties"]["name"]["oneOf"].append(
+            {"type": "object"}
+        )
+        self.assertIn(
+            "POST /things request.name: a new shape no field tells apart",
+            api_grows.Comparison(old, new).problems(),
+        )
+
+    def test_a_new_error_is_a_problem_body(self) -> None:
+        """A client reads every error the same way."""
+        problem = "POST /things 429: not the shared problem body"
+        for content in (
+            {},
+            {"text/plain": {"schema": TEXT}},
+            {"application/problem+json": {"schema": TEXT}},
+            {"application/problem+json": PROBLEM, "text/plain": {"schema": TEXT}},
+        ):
+            with self.subTest(content=content):
+                self.assertIn(problem, self.found(error(content)))
+
+    def test_a_cycle_through_composition_is_refused(self) -> None:
+        """Following it would never end."""
+        itself = {"$ref": "#/components/schemas/Thing"}
+        for what, change in {
+            "allOf": wrapped("Thing", itself),
+            "a reference": lambda api: api["components"]["schemas"].update(Thing=itself),
+            "a union": lambda api: api["components"]["schemas"].update(
+                Thing={"oneOf": [itself, {"type": "null"}]}
+            ),
+        }.items():
+            with self.subTest(what):
+                self.refused(change, "refers to itself")
 
 
 class Checkout(unittest.TestCase):

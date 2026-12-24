@@ -2,10 +2,16 @@
 
 Compares docs/api/openapi.json with the one of the last release: the highest vX.Y.Z tag among
 the ancestors of HEAD, HEAD's own tags left out. Allowed: new operations, new optional
-parameters and request fields, new answer fields, new values of an enum (a client reads one it
-doesn't know as "other"), new kinds of a tagged answer, new error statuses, and accepting more
-in a request. Everything else is refused, a schema keyword this script doesn't know included.
-What must break goes to `/api/v2`. Descriptions and examples are not compared.
+parameters and request fields, new answer fields, new values of an enum, new kinds of a tagged
+answer, new error statuses that answer the shared problem body, and accepting more in a request.
+A client must accept an enum value or a kind it doesn't know. Everything else is refused, a
+schema keyword this script doesn't know included. What must break goes to `/api/v2`.
+Descriptions and examples are not compared.
+
+It intersects no schemas: constraints laid on one another (beside a `$ref`, or in the parts of an
+`allOf`) that name the same property or keyword differently are refused as unreadable, as are
+alternatives no fixed field tells apart and a reference cycle through composition. It may also
+refuse a change a client could take; a person then decides.
 
 Usage: api_grows.py
 """
@@ -15,6 +21,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterator
+from itertools import combinations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -22,6 +29,10 @@ DOCUMENT = "docs/api/openapi.json"
 RELEASE = re.compile(r"v(\d+)\.(\d+)\.(\d+)", re.ASCII)
 METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 FIRST_ERROR = 400
+# What every error answers, so a new error status is one a client can already read.
+PROBLEM_MEDIA = "application/problem+json"
+PROBLEM_SCHEMA = {"$ref": "#/components/schemas/ProblemBody"}
+UNIONS = ("oneOf", "anyOf")
 
 # Keywords that say nothing about which values are valid.
 NOTES = {"description", "title", "example", "examples", "deprecated", "$comment", "summary"}
@@ -37,7 +48,7 @@ RULED = {
     "required",
     "items",
     "additionalProperties",
-    "oneOf",
+    *UNIONS,
     "default",
     "nullable",
 }
@@ -57,72 +68,134 @@ class Document:
         self.document = document
 
     def resolve(self, node: Schema) -> Schema:
-        """Follow the references of `node`, laying the keywords beside one over its target."""
-        while "$ref" in node:
+        """Return `node` with its references and `allOf` parts laid into it."""
+        return self.flatten(node, frozenset())[0]
+
+    def flatten(self, node: Schema, seen: frozenset[str]) -> tuple[Schema, frozenset[str]]:
+        """Return `node` as one set of keywords, and the references followed to make it.
+
+        `seen` holds those followed on the way to `node`: meeting one again is a cycle.
+        """
+        out = {key: value for key, value in node.items() if key not in {*NOTES, "$ref", "allOf"}}
+        parts = [(part, seen) for part in node.get("allOf", [])]
+        if "$ref" in node:
             ref = node["$ref"]
             if not isinstance(ref, str) or not ref.startswith("#/"):
                 msg = f"unreadable reference: {ref!r}"
                 raise UnreadableError(msg)
+            if ref in seen:
+                msg = f"{ref} refers to itself through composition"
+                raise UnreadableError(msg)
             target: object = self.document
-            for part in ref[2:].split("/"):
-                target = target[part.replace("~1", "/").replace("~0", "~")]
-            node = {**target, **{key: value for key, value in node.items() if key != "$ref"}}
-        return node
+            for name in ref[2:].split("/"):
+                target = target[name.replace("~1", "/").replace("~0", "~")]
+            parts.append((target, seen | {ref}))
+        followed = seen
+        for part, on_the_way in parts:
+            flat, more = self.flatten(part, on_the_way)
+            out = merged(out, flat)
+            followed |= more
+        return out, followed
 
-    def read(self, node: Schema) -> Schema:
-        """Return `node` with its references followed and one way of saying each thing.
+    def read(self, node: Schema, seen: frozenset[str] = frozenset()) -> Schema:
+        """Return `node` flattened, with one way of saying each thing.
 
-        `nullable` holds whether null is valid, `type` is a sorted list without it, `allOf` is
-        merged, and alternatives that are all enums become one enum.
+        `nullable` holds whether null is valid, `type` is a sorted list without it, and
+        alternatives that are all enums become one enum.
         """
-        schema = {key: value for key, value in self.resolve(node).items() if key not in NOTES}
-        for part in schema.pop("allOf", []):
-            schema = merged(schema, self.read(part))
+        schema, seen = self.flatten(node, seen)
         types = schema.pop("type", [])
         types = {types} if isinstance(types, str) else set(types)
-        choices = [*schema.pop("oneOf", []), *schema.pop("anyOf", [])]
-        kept = [choice for choice in choices if self.resolve(choice).get("type") != "null"]
+        unions = [union for union in UNIONS if union in schema]
+        if len(unions) > 1:
+            msg = "oneOf beside anyOf"
+            raise UnreadableError(msg)
+        union = unions[0] if unions else UNIONS[0]
+        choices = schema.pop(union, [])
+        kept = [c for c in choices if self.flatten(c, seen)[0].get("type") != "null"]
         schema["nullable"] = (
             bool(schema.get("nullable", False)) or "null" in types or len(kept) < len(choices)
         )
         if types - {"null"}:
             schema["type"] = sorted(types - {"null"})
-        return self.with_choices(schema, kept)
+        return self.with_choices(schema, union, kept, seen)
 
-    def with_choices(self, schema: Schema, choices: list[Schema]) -> Schema:
+    def with_choices(
+        self, schema: Schema, union: str, choices: list[Schema], seen: frozenset[str]
+    ) -> Schema:
         """Return `schema` with its alternatives folded in where they are only one thing."""
         if not choices:
             return schema
-        read = [self.read(choice) for choice in choices]
+        read = [self.read(choice, seen) for choice in choices]
         nullable = schema["nullable"] or any(choice["nullable"] for choice in read)
         if len(read) == 1:
-            return {**merged(schema, read[0]), "nullable": nullable}
+            return {**merged(without_null(schema), without_null(read[0])), "nullable": nullable}
         if all(set(choice) == {"type", "enum", "nullable"} for choice in read):
             values = [value for choice in read for value in choice["enum"]]
+            if union == "oneOf" and len(set(values)) < len(values):
+                msg = f"a value matches more than one alternative of: {values}"
+                raise UnreadableError(msg)
             types = sorted({kind for choice in read for kind in choice["type"]})
+            values = list(dict.fromkeys(values))
             return {**schema, "type": types, "enum": values, "nullable": nullable}
-        return {**schema, "oneOf": choices}
+        for one, other in combinations([self.fixed(choice) for choice in choices], 2):
+            shared = one.keys() & other.keys()
+            if shared and all(one[name] == other[name] for name in shared):
+                msg = f"two alternatives are not told apart by {', '.join(sorted(shared))}"
+                raise UnreadableError(msg)
+        return {**schema, union: choices}
+
+    def fixed(self, choice: Schema) -> dict[str, object]:
+        """Return the fields `choice` always has with one fixed value, and those values."""
+        schema = self.read(choice)
+        found = {}
+        for name in schema.get("required", []):
+            # Not `read`: a field may hold the very union it tells apart.
+            values = self.resolve(schema.get("properties", {}).get(name, {})).get("enum", [])
+            if len(values) == 1:
+                found[name] = values[0]
+        return found
 
     def tags(self, choices: list[Schema]) -> set[str]:
         """Return the fields every one of `choices` always has with one fixed value."""
-        found = []
-        for choice in choices:
-            schema = self.read(choice)
-            fields = schema.get("properties", {})
-            fixed = {name for name in schema.get("required", [])
-                     if len(self.read(fields.get(name, {})).get("enum", [])) == 1}  # fmt: skip
-            found.append(fixed)
+        found = [set(self.fixed(choice)) for choice in choices]
         return set.intersection(*found) if found else set()
 
 
 def merged(one: Schema, other: Schema) -> Schema:
-    """Return a schema asking what both ask, for the keywords `allOf` is used with here."""
-    out = {**one, **other}
-    if "properties" in one or "properties" in other:
-        out["properties"] = {**one.get("properties", {}), **other.get("properties", {})}
-    if "required" in one or "required" in other:
-        out["required"] = sorted({*one.get("required", []), *other.get("required", [])})
+    """Return a schema asking what both ask, where that needs no intersecting of schemas."""
+    for closed, open_ in ((one, other), (other, one)):
+        if (
+            "additionalProperties" in closed
+            and "properties" in open_
+            and open_["properties"] != closed.get("properties")
+        ):
+            msg = "cannot combine additionalProperties with the properties of another part"
+            raise UnreadableError(msg)
+    out = {**other, **one}
+    for key in one.keys() & other.keys():
+        if key == "required":
+            out[key] = sorted({*one[key], *other[key]})
+        elif key == "properties":
+            for name in one[key].keys() & other[key].keys():
+                if without_notes(one[key][name]) != without_notes(other[key][name]):
+                    msg = f"cannot combine two definitions of properties {name}"
+                    raise UnreadableError(msg)
+            out[key] = {**other[key], **one[key]}
+        elif one[key] != other[key]:
+            msg = f"cannot combine two values of {key}"
+            raise UnreadableError(msg)
     return out
+
+
+def without_notes(schema: Schema) -> Schema:
+    """Return `schema` without the keywords that say nothing about which values are valid."""
+    return {key: value for key, value in schema.items() if key not in NOTES}
+
+
+def without_null(schema: Schema) -> Schema:
+    """Return a read `schema` without whether it takes null, which alternatives decide."""
+    return {key: value for key, value in schema.items() if key != "nullable"}
 
 
 class Comparison:
@@ -193,10 +266,16 @@ class Comparison:
         )
 
     def responses(self, at: str, old: Schema, new: Schema) -> Iterator[str]:
-        """Compare an operation's answers. Any error may be added: they share one body."""
+        """Compare an operation's answers. An error may be added if it has the shared body."""
         for status in sorted(new.keys() - old.keys()):
             if not (status.isdigit() and int(status) >= FIRST_ERROR):
                 yield f"{at} {status}: a new kind of success"
+                continue
+            content = self.new.resolve(new[status]).get("content", {})
+            if set(content) != {PROBLEM_MEDIA} or content[PROBLEM_MEDIA].get("schema") != (
+                PROBLEM_SCHEMA
+            ):
+                yield f"{at} {status}: not the shared problem body"
         for status, answer in old.items():
             where = f"{at} {status}"
             if status not in new:
@@ -306,10 +385,14 @@ class Comparison:
 
     def choices(self, at: str, old: Schema, new: Schema, *, sent: bool) -> Iterator[str]:
         """Compare alternatives: each old one needs a new one that takes its place."""
-        before, after = old.get("oneOf", []), new.get("oneOf", [])
-        if bool(before) != bool(after):
-            yield f"{at}: {'now' if after else 'no longer'} one of several shapes"
+        was, now = (next((u for u in UNIONS if u in side), None) for side in (old, new))
+        if was != now:
+            if was and now:
+                yield f"{at}: {was} became {now}"
+            else:
+                yield f"{at}: {'now' if now else 'no longer'} one of several shapes"
             return
+        before, after = old.get(was, []), new.get(now, [])
         replaced = set()
         for number, choice in enumerate(before, start=1):
             tries = [list(self.schema(at, choice, other, sent=sent)) for other in after]
@@ -318,11 +401,13 @@ class Comparison:
             if not fitting:
                 closest = "; ".join(min(tries, key=len))
                 yield f"{at}: shape {number} of {len(before)} changed ({closest})"
-        if sent:
+        if sent and now == "anyOf":
             return
         tags = self.old.tags(before)
+        # Under `oneOf` an added alternative that nothing tells apart can take an old one's values.
+        grown = now == "oneOf" and len(after) > len(before)
         for index, choice in enumerate(after):
-            if index not in replaced and not tags & self.new.tags([choice]):
+            if (grown or index not in replaced) and not tags & self.new.tags([choice]):
                 yield f"{at}: a new shape no field tells apart"
 
 
