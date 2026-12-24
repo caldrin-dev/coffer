@@ -1,5 +1,5 @@
-//! Plan versus actual (spec §6.9, §8.9 R6, R21): per category and month, what today's
-//! plan says against what happened. Pure and exact: amounts add up in `i128`, and any
+//! Plan versus actual (spec §6.9, §8.9 R6, R21): per category and month, what the plan
+//! of that month says against what happened. Pure and exact: amounts add up in `i128`, and any
 //! total that doesn't fit in `i64` refuses the answer.
 //!
 //! What `actual` holds, and where the report says what it doesn't. Three things it says
@@ -38,8 +38,8 @@ use crate::fx::RateBook;
 use crate::ids::{CategoryId, PlannedItemId, TransferLinkId};
 use crate::money::{Currency, Money};
 use crate::plan::{
-    CalendarMonth, GoalSpending, PlanSchedule, PlanSpending, PlanVersions, SettlementKind,
-    div_half_even, goal_accrued, occurrences_in,
+    CalendarMonth, GoalSpending, PlanSchedule, PlanSchedules, PlanSpending, PlanVersions,
+    SettlementKind, div_half_even, goal_accrued,
 };
 use crate::transactions::CategoryKind;
 use crate::transfer_rate::{CrossCurrencyLink, mismatches};
@@ -85,7 +85,8 @@ pub struct ReportItem {
     /// The category, amount (a positive magnitude) and spending kind (a budget has a
     /// rollover; a bill doesn't) by month: a month reads the version in force then.
     pub versions: PlanVersions,
-    pub schedule: PlanSchedule,
+    /// When it falls due, by month: a month reads the schedule in force then.
+    pub schedules: PlanSchedules,
     /// An inactive item plans and accrues nothing, but money linked to an inactive goal
     /// keeps its line, since it counts nowhere else.
     pub active: bool,
@@ -528,14 +529,11 @@ fn planned_by_month(
         for &month in reported {
             let values = item
                 .versions
-                .in_force(item.schedule.read_in(month, today_month));
+                .in_force(item.schedules.in_force(month).read_in(month, today_month));
             let amount = i128::from(values.amount.minor_units);
             let is_budget = values.spending == Some(PlanSpending::Budget);
             let is_settled = item.settled.contains_key(&month);
-            for _ in item
-                .schedule
-                .occurrences(month.first_day(), month.next().first_day())
-            {
+            for _ in item.schedules.occurrences_in(month) {
                 let entry = planned
                     .entry((month, values.category, values.amount.currency))
                     .or_default();
@@ -631,8 +629,8 @@ fn settled_rows(
             };
             let values = item
                 .versions
-                .in_force(item.schedule.read_in(month, today_month));
-            let occurrences = occurrences_in(&item.schedule, month).len();
+                .in_force(item.schedules.in_force(month).read_in(month, today_month));
+            let occurrences = item.schedules.occurrences_in(month).len();
             if occurrences == 0 {
                 continue;
             }
@@ -663,7 +661,7 @@ fn goal_rows(
         for item in &input.items {
             let PlanSchedule::Goal {
                 start_on, due_on, ..
-            } = item.schedule
+            } = item.schedules.in_force(month)
             else {
                 continue;
             };

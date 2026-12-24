@@ -155,12 +155,22 @@ fn recurring_inputs(
     months: &[CalendarMonth],
     settled: &BTreeMap<CalendarMonth, SettlementKind>,
 ) -> Vec<ItemInput> {
-    item.versions
-        .timeline()
-        .into_iter()
-        .filter(|one| one.span.overlaps(looked_at))
-        .map(|one| {
-            let mut stored = input_of(item, &one.version.values, one.span, settled);
+    let versions = item.versions.timeline();
+    let dated = item.schedules.timeline().iter().flat_map(|dated| {
+        versions.iter().filter_map(move |one| {
+            let span = one.span.shared_with(dated.span)?;
+            Some((span, one.version.values, dated))
+        })
+    });
+    dated
+        .filter(|(span, ..)| span.overlaps(looked_at))
+        .map(|(span, values, dated)| {
+            let mut stored = ItemInput {
+                schedule: dated.schedule,
+                earlier: dated.span.from.and_then(|from| item.schedules.before(from)),
+                rescheduled_in: dated.span.until,
+                ..input_of(item, &values, span, settled)
+            };
             for &month in months {
                 match_amounts_held(item, &mut stored, month);
             }
@@ -201,6 +211,8 @@ fn input_of(
         direction: values.direction,
         account_hint: item.account_hint,
         schedule: item.schedule,
+        earlier: None,
+        rescheduled_in: None,
         spending: values.spending,
         tier: values.tier,
         goal_spent_minor: 0,

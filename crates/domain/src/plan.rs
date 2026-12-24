@@ -18,6 +18,7 @@ mod goal;
 mod goal_spending;
 mod month;
 mod schedule;
+mod schedules;
 mod settings;
 mod settlement;
 pub mod strict_date;
@@ -32,6 +33,9 @@ pub(crate) use goal::div_half_even;
 pub use goal::{GoalDraw, goal_accrued, goal_need, goal_remaining, goal_set_aside};
 pub use goal_spending::GoalSpending;
 pub use month::{CalendarMonth, InvalidMonth};
+pub use schedules::{
+    EarlierSchedule, PlanSchedules, ReplacedSchedules, ScheduleChange, ScheduleSpan,
+};
 pub use settings::ForecastSettings;
 pub use settlement::{
     MAX_ITEM_SETTLEMENTS, PlanTerms, SETTLEMENT_WINDOW_MONTHS, SettlementAfter, occurrences_in,

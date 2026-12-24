@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::{
-    CalendarMonth, IntervalUnit, PlanDirection, PlanItemType, PlanSchedule, PlanSpending, PlanTier,
-    PlanValues, PlanVersion, PlanVersions, PlannedItemName,
+    CalendarMonth, IntervalUnit, PlanDirection, PlanItemType, PlanSchedule, PlanSchedules,
+    PlanSpending, PlanTier, PlanValues, PlanVersion, PlanVersions, PlannedItemName, ScheduleChange,
 };
 use coffer_domain::transactions::Notes;
 use jiff::Timestamp;
@@ -20,6 +20,7 @@ use crate::convert::{corrupt, parsed, parsed_opt, text, text_opt, time};
 use crate::members::expect_one;
 use crate::{Store, StoreError, StoreTx};
 
+mod schedules;
 mod versions;
 
 macro_rules! columns {
@@ -43,7 +44,11 @@ pub struct PlannedItemRecord {
     pub account_hint: Option<AccountId>,
     pub notes: Option<Notes>,
     pub active: bool,
+    /// The schedule in force in the month the read named. Its type is every month's; for the
+    /// dates of any other month ask [`Self::schedules`].
     pub schedule: PlanSchedule,
+    /// Every schedule it had, by month.
+    pub schedules: PlanSchedules,
     /// Set on a recurring outflow, and only there.
     pub spending: Option<PlanSpending>,
     /// Set on every outflow, and only there: saving toward on a goal, and on nothing else.
@@ -92,7 +97,9 @@ pub struct PlannedItemChanges {
     /// `Some(None)` clears the notes.
     pub notes: Option<Option<Notes>>,
     pub active: Option<bool>,
-    /// A schedule of the item's own type: the table refuses any other.
+    /// Another date or progress of a one-off or a goal, of the item's own type. The table refuses
+    /// any other, and a recurring item's, which changes by month
+    /// ([`StoreTx::add_plan_schedule`]).
     pub schedule: Option<PlanSchedule>,
 }
 
@@ -174,14 +181,18 @@ fn schedule_from_row(row: &SqliteRow) -> Result<PlanSchedule, StoreError> {
     }
 }
 
-/// An item row with its history, read as it stands in `month`.
-pub(crate) fn from_row(
+/// An item row with its history and the schedules it took after its first, which the row holds,
+/// read as it stands in `month`.
+fn from_row(
     row: &SqliteRow,
     history: Vec<PlanVersion>,
+    changes: &[ScheduleChange],
     month: CalendarMonth,
 ) -> Result<PlannedItemRecord, StoreError> {
-    let schedule = schedule_from_row(row)?;
-    let versions = versions::checked(history, &schedule)?;
+    let first = schedule_from_row(row)?;
+    let schedules = PlanSchedules::new(first, changes).map_err(StoreError::backend)?;
+    // Only its type counts here, which every schedule of an item shares.
+    let versions = versions::checked(history, &first)?;
     let values = *versions.in_force(month);
     Ok(PlannedItemRecord {
         id: parsed(row, "id")?,
@@ -195,7 +206,8 @@ pub(crate) fn from_row(
             .transpose()
             .map_err(StoreError::backend)?,
         active: row.try_get("active").map_err(StoreError::from_sqlx)?,
-        schedule,
+        schedule: schedules.in_force(month),
+        schedules,
         spending: values.spending,
         tier: values.tier,
         versions,
@@ -221,10 +233,13 @@ pub(crate) async fn read_all(
     .await
     .map_err(StoreError::from_sqlx)?;
     let mut histories = versions::load_all(conn).await?;
+    let mut changes = schedules::load_all(conn).await?;
     rows.iter()
         .map(|row| {
             let id: PlannedItemId = parsed(row, "id")?;
-            from_row(row, histories.remove(&id).unwrap_or_default(), month)
+            let history = histories.remove(&id).unwrap_or_default();
+            let changes = changes.remove(&id).unwrap_or_default();
+            from_row(row, history, &changes, month)
         })
         .collect()
 }
@@ -244,7 +259,8 @@ async fn fetch(
     .await
     .map_err(StoreError::from_sqlx)?;
     let history = versions::load_one(conn, id).await?;
-    from_row(&row, history, month)
+    let changes = schedules::load_one(conn, id).await?;
+    from_row(&row, history, &changes, month)
 }
 
 /// The account hint of each of `ids` that exists.
@@ -335,6 +351,7 @@ impl StoreTx {
             notes: new.notes,
             active: new.active,
             schedule: new.schedule,
+            schedules: PlanSchedules::always(new.schedule),
             spending: new.spending,
             tier: new.tier,
             versions: PlanVersions::new(vec![first]).map_err(StoreError::backend)?,
@@ -343,14 +360,15 @@ impl StoreTx {
         })
     }
 
-    /// Apply `changes` to a planned item at `at`. The values that change over time are not
-    /// here: see [`Self::add_plan_version`].
+    /// Apply `changes` to a planned item at `at`. The values and the recurring schedules that
+    /// change over time are not here: see [`Self::add_plan_version`] and
+    /// [`Self::add_plan_schedule`].
     ///
     /// # Errors
     ///
     /// `NotFound` if the item does not exist; backend failures, including a
-    /// schedule of another type, or a category or hinted account that does
-    /// not exist.
+    /// schedule of another type, another schedule of a recurring item, or a hinted account
+    /// that does not exist.
     pub async fn update_planned_item(
         &mut self,
         id: PlannedItemId,

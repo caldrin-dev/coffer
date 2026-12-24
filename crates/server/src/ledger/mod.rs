@@ -34,6 +34,8 @@ mod unseen;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use coffer_domain::audit::{AuditChanges, AuditEntry};
 use coffer_domain::fx::{FxRate, RateObservation, UnusualEntry};
 use coffer_domain::identity::Actor;
@@ -47,6 +49,7 @@ use coffer_store::{Store, StoreError, StoreTx};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use serde::Serialize;
 
 use crate::auth::{AccessResolver, AuthError, denied_message};
 use crate::config::FxProviderKind;
@@ -176,6 +179,28 @@ impl Ledger {
         self.authorize_every_account_access(actor, AccountLevel::Write)
             .await
     }
+}
+
+/// How many bytes of its hash a digest keeps: 16 characters, short enough for an agent to copy
+/// for each transaction of a page, and two values never share one by chance.
+const DIGEST_BYTES: usize = 12;
+
+/// A digest of `value`, to tell whether what was read has changed since without keeping it.
+/// Opaque, and only ever compared.
+pub(crate) fn digest_of(value: &impl Serialize) -> Result<String, LedgerError> {
+    let written = serde_json::to_vec(value)
+        .map_err(|_| LedgerError::Internal("what a digest is of can't be written"))?;
+    let hash = blake3::hash(&written);
+    let (kept, _) = hash.as_bytes().split_at(DIGEST_BYTES);
+    Ok(URL_SAFE_NO_PAD.encode(kept))
+}
+
+/// Whether `text` has the shape of what [`digest_of`] answers.
+pub(crate) fn is_digest(text: &str) -> bool {
+    text.len() == DIGEST_BYTES / 3 * 4
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 /// Why a ledger operation failed. Every message is safe to show the

@@ -1704,7 +1704,8 @@ against a month that is a budget's or income's all the same is ignored by every 
 budget needs what is unspent.
 
 A settlement doesn't outlive the facts it was made on. A `PATCH` that changes an item's schedule
-removes its settlements from the household's current month on, and one that changes what a later
+removes its settlements of the months whose dates it changes, from the household's current month
+on (R21): rent made every 2 months from the day it was paid keeps this month's. One that changes what a later
 month owes (its amount, currency included, or its kind: bill, budget or income) removes that
 month's, so a bill paid this month stays paid. Every settled month is compared with itself, the
 version in force in it before against the one after, so a change that replaces another pending
@@ -1872,9 +1873,39 @@ clamps to a shorter month. Totals past `i64` answer 422, never a wrapped
 number.
 
 **R21. What a past month planned.** Plan versus actual reads each item's amount, category and
-spending kind in force that month (money redesign §10.3), on today's schedule and for today's active
-items, so changing a schedule still rewrites past months' "planned". "Normalized into
-months" means occurrences bucketed where they fall, not amortized.
+spending kind in force that month (money redesign §10.3), on that month's schedule and for today's
+active items. "Normalized into months" means occurrences bucketed where they fall, not amortized.
+
+A recurring item's schedule is kept by month, and every answer reads a month at the one it had: the
+forecast, free money, the projection, buckets, the record of closed months, plan versus actual and
+settlements. A change counts from this month or next, as `effective_from` says, and never moves an
+earlier date: rent moved in October from the 5th to the 28th was due on 5 September.
+
+- Of two changes for one month the last written holds, and a change drops every one waiting to start
+  in its month or later. A change undone leaves no trace.
+- A budget's schedule asked for in an earlier month that has begun keeps its months, and the values
+  that came with it, until the next one starts: 100 a month from January, made 200 every 2 months
+  from February on 10 January, is still 100 in January. One asked for in the same month is a
+  mistake put right, and the new one replaces it.
+- A value sent counts from the month asked for on, even when it is the one in force: that takes back
+  what waits, and an end that came with it. A value left out keeps what waits, but for what came
+  with a budget's schedule (below). The audit entry says what was dropped.
+- The plan page says what waits and from when, sends only the fields a person changed, says before
+  saving that a new value replaces what waits for it, and can drop all that waits. It refuses a form
+  that shows a changed field, or what waits, as it no longer is, a month that ended included.
+- When an item ends is one fact about it, and the last word counts. An end day in a past month takes
+  away the dates since, and one put right gives them back. Only a schedule whose first date is after
+  the end takes the item up again, and the months between stay empty.
+- A bill's new schedule holds from the month asked for. A budget goes on as it was until the new
+  schedule's first date: one that repeats less often than monthly keeps repeating, and its last
+  period ends in the month before the new schedule starts. A period cut short keeps its whole
+  amount: made monthly from 1 March, a budget of 300 a quarter has 300 for January and February.
+- Values that come with a budget's schedule start with it. Another schedule sent before then moves
+  them to its own first date, and the values in force before the first change hold until that day.
+  Sending the schedule the budget has now, with another end or not, drops them.
+- Moving this month's day matches this month again, so one paid on its old day can read as unpaid.
+  A change from next month doesn't.
+- A one-off and a goal have one schedule, which changes in place.
 
 **R22. Not in this plan:** MCP (§6.12, since built), rules, transfer links, a starter category
 set, FX and unbinding a provider account (§8.5, §8.8).

@@ -212,8 +212,13 @@ pub fn key_icon() -> Markup {
 }
 
 /// The card of an error page. `detail` is a message safe to show, never
-/// input.
-pub fn error_body(look: Look, title: &str, detail: Option<&str>) -> Markup {
+/// input. `open_again` is the page to open again, when there is one.
+pub fn error_body(
+    look: Look,
+    title: &str,
+    detail: Option<&str>,
+    open_again: Option<&str>,
+) -> Markup {
     html! {
         section.card.welcome {
             (illustration(&look.theme.illustrations.error, 120, "error"))
@@ -221,7 +226,11 @@ pub fn error_body(look: Look, title: &str, detail: Option<&str>) -> Markup {
             @if let Some(detail) = detail {
                 p { (detail) }
             }
-            a.btn.btn-primary href="/" { "Back to coffer" }
+            @if let Some(href) = open_again {
+                a.btn.btn-primary href=(href) { "Open it again" }
+            } @else {
+                a.btn.btn-primary href="/" { "Back to coffer" }
+            }
         }
     }
 }

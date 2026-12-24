@@ -19,8 +19,8 @@ use crate::ids::{
 };
 use crate::money::{Currency, Money};
 use crate::plan::{
-    CalendarMonth, EmergencyFund, EmergencyFunds, MonthSpan, PlanDirection, PlanItemType,
-    PlanSchedule, PlanSpending, PlanTier, SettlementKind,
+    CalendarMonth, EarlierSchedule, EmergencyFund, EmergencyFunds, MonthSpan, PlanDirection,
+    PlanItemType, PlanSchedule, PlanSpending, PlanTier, SettlementKind,
 };
 use crate::transfer_rate::CrossCurrencyLink;
 
@@ -147,6 +147,11 @@ pub struct ItemInput {
     pub direction: PlanDirection,
     pub account_hint: Option<AccountId>,
     pub schedule: PlanSchedule,
+    /// For a stored recurring item whose schedule changed by the months this input is in force
+    /// for, the dates it had before: `schedule` says none of the item's from then.
+    pub earlier: Option<EarlierSchedule>,
+    /// The month another schedule of the item starts in, which ends a longer budget's period.
+    pub rescheduled_in: Option<CalendarMonth>,
     /// Whether this month's spending reduces it: `None` unless a recurring
     /// outflow, and a recurring outflow without one is a bill.
     pub spending: Option<PlanSpending>,
@@ -444,8 +449,8 @@ pub struct ItemLine {
     pub category: Option<CategoryId>,
     #[cfg_attr(feature = "openapi", schema(required))]
     pub account_hint: Option<AccountId>,
-    /// The month this line's values take effect from, when the item has an earlier version
-    /// whose line comes before it; null for an item's first line.
+    /// The month this line's values and schedule take effect from, when the item has an earlier
+    /// version or schedule whose line comes before it; null for an item's first line.
     #[cfg_attr(feature = "openapi", schema(required))]
     pub effective_from: Option<CalendarMonth>,
     /// How many times it falls in the window, and for a stored budget earlier in `as_of`'s

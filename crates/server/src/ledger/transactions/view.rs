@@ -3,8 +3,6 @@
 //! remember, and what a token can't see never does, which would tell it something had happened
 //! (spec §8.4, "Changing what was read").
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use coffer_domain::ids::{
     AccountId, AgentTokenId, CategoryId, ConnectionId, MemberId, PlannedItemId, ProviderAccountId,
     RuleId, SourceRecordId, SplitId, TransactionId, TransferLinkId,
@@ -18,8 +16,8 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::ledger::LedgerError;
 use crate::ledger::unseen::{Seen, view_in_tx};
+use crate::ledger::{LedgerError, digest_of};
 
 /// Who made a change: a member, possibly through one of their agent
 /// tokens, or the system with its reason.
@@ -101,10 +99,6 @@ pub struct TransferLinkRef {
     pub other_transaction: TransactionId,
 }
 
-/// How many bytes of the digest a [`Revision`] keeps: 16 characters, short enough for an agent
-/// to copy for each transaction of a page, and two versions never share one by chance.
-const REVISION_BYTES: usize = 12;
-
 /// Which version of a transaction a caller read. Opaque, and only ever compared. As sent back it
 /// is any text at all: what isn't a revision matches none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,11 +108,7 @@ pub struct Revision(String);
 impl Revision {
     /// The revision of `view`, whose own is still empty.
     fn of(view: &TransactionView) -> Result<Self, LedgerError> {
-        let served = serde_json::to_vec(view)
-            .map_err(|_| LedgerError::Internal("transaction serialization failed"))?;
-        let digest = blake3::hash(&served);
-        let (kept, _) = digest.as_bytes().split_at(REVISION_BYTES);
-        Ok(Self(URL_SAFE_NO_PAD.encode(kept)))
+        digest_of(view).map(Self)
     }
 }
 
