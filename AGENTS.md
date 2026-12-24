@@ -78,6 +78,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
   with `found.rs`, an existing database looked at and copied read-only, before anything migrates it,
+  `write_line.rs`, the one fair line every write transaction waits in before it takes a connection,
+  `open_tx.rs`, an open transaction, whose turn and connection stay together until it is committed or
+  rolled back, even when its request is gone,
   `writer.rs`, who a write transaction is for (`Store::begin_for` checks the actor's session or
   token again under the write lock), and with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
   (`spending.rs`, whose queries `spending_comparison.rs` runs a year at a time) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
@@ -340,6 +343,10 @@ a throwaway server and seed. What holds it together:
   signing out. `append_audit` refuses an actor the transaction didn't check, and
   `tests/it/write_openings.rs` lists every other opening with its reason. Ask a provider for
   something only after `SyncService::asking_now`.
+- **Work that holds a transaction asks the database only through it**: never `self.store`, which
+  takes a second connection, and never another write transaction, which waits for itself for
+  15 s. `tests/it/one_connection.rs` runs the operations and tools on one connection to catch
+  it; `COFFER_TEST_ONE_CONNECTION=1` does so for any test.
 - Every handler authorizes through `coffer_domain::policy`: `authorize` for
   household actions, `authorize_account` for anything tied to an account,
   `authorize_every_account` for what spans every account (the rule table in

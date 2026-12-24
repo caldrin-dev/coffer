@@ -27,6 +27,7 @@ mod left_by_version;
 mod members;
 mod needs_a_look;
 mod net_worth;
+mod open_tx;
 mod parted;
 mod passkeys;
 mod plan_report;
@@ -51,6 +52,7 @@ mod transactions;
 mod transfer_links;
 mod transfer_rates;
 mod unbinding;
+mod write_line;
 mod writer;
 
 use std::path::Path;
@@ -116,7 +118,12 @@ pub use transactions::{
 };
 pub use transfer_links::{NewTransferLink, TransferLinkRecord, TransferLinkSide};
 pub use unbinding::LeftRecord;
+#[cfg(any(test, feature = "testkit"))]
+pub use write_line::WaitingWriters;
+pub use write_line::WriteTurn;
 
+use open_tx::OpenTx;
+use write_line::{Turn, WriteLine};
 use writer::Writer;
 
 /// How long a writer waits for the write lock before it fails. A sync
@@ -126,24 +133,36 @@ use writer::Writer;
 /// desktop machine, so several on a small single-board server. Other
 /// writers (a PATCH, a page form, session activity) wait that out instead
 /// of failing.
+///
+/// It is the wait for a turn in this process's line ([`write_line`]), and
+/// again `SQLite`'s own behind it, for a lock another process holds.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How many database connections there are. One at most writes, as writers wait for their
+/// turn without one; the others read.
+const CONNECTIONS: u32 = 10;
 
 const DEFAULT_PAGE_LIMIT: u32 = 50;
 const MAX_PAGE_LIMIT: u32 = 200;
 
 /// Handle to the database. Cheap to clone.
+///
+/// A store is for one continuously running async runtime: what rolls back an abandoned
+/// transaction is a task on the runtime that opened it. At shutdown an unfinished clean-up is
+/// dropped with its connection, which `SQLite` rolls back.
 #[derive(Debug, Clone)]
 pub struct Store {
     pub(crate) pool: SqlitePool,
+    write_line: WriteLine,
     /// The file whose lock says who is running a net worth rebuild.
     rebuild_claim: Arc<Path>,
 }
 
 /// An open database transaction. Dropping it without [`StoreTx::commit`]
-/// rolls everything back.
+/// rolls everything back, and the next writer goes once that is done.
 #[derive(Debug)]
 pub struct StoreTx {
-    pub(crate) tx: sqlx::Transaction<'static, sqlx::Sqlite>,
+    pub(crate) tx: OpenTx,
     writer: Writer,
 }
 
@@ -165,7 +184,28 @@ impl Store {
         Self::connect(path).await
     }
 
+    /// As [`Store::open`], but over a single connection, so that work which needs a second
+    /// one while it holds the first fails instead of passing unnoticed.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Store::open`].
+    #[cfg(any(test, feature = "testkit"))]
+    pub async fn open_with_one_connection_for_tests(path: &Path) -> Result<Self, StoreError> {
+        Self::open(path).await?.pool.close().await;
+        // Less than the time a test may take, so the test says which work it was.
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(Duration::from_secs(10));
+        Self::connect_with(path, pool).await
+    }
+
     async fn connect(path: &Path) -> Result<Self, StoreError> {
+        let pool = SqlitePoolOptions::new().max_connections(CONNECTIONS);
+        Self::connect_with(path, pool).await
+    }
+
+    async fn connect_with(path: &Path, pool: SqlitePoolOptions) -> Result<Self, StoreError> {
         let options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(true)
@@ -177,7 +217,7 @@ impl Store {
             // has no writable temporary directory, and household-scale data
             // keeps them small.
             .pragma("temp_store", "memory");
-        let pool = SqlitePoolOptions::new()
+        let pool = pool
             .connect_with(options)
             .await
             .map_err(StoreError::from_sqlx)?;
@@ -189,6 +229,7 @@ impl Store {
         rebuild_claim.push(".rebuild-lock");
         Ok(Self {
             pool,
+            write_line: WriteLine::new(),
             rebuild_claim: Path::new(&rebuild_claim).into(),
         })
     }
@@ -208,26 +249,37 @@ impl Store {
 
     /// Start a write transaction. It takes the write lock up front
     /// (`BEGIN IMMEDIATE`), so a read followed by a write cannot fail with
-    /// `SQLITE_BUSY` on a lock upgrade; concurrent writers queue behind the
-    /// busy timeout instead.
+    /// `SQLITE_BUSY` on a lock upgrade. Concurrent writers wait in one line, first come first
+    /// served, before they take a connection, so any number of them leaves the rest for
+    /// reading. The turn goes to the next when the transaction has committed or, dropped, has
+    /// been rolled back, which happens even if whoever asked is gone.
+    ///
+    /// Never call this in work that already holds a write transaction: it would wait for
+    /// itself until it fails.
     ///
     /// This one is the server's own work: it refuses an audit entry by a member. What an
     /// actor asks for goes through [`Store::begin_for`].
     ///
     /// # Errors
     ///
-    /// Fails if no connection is available or the write lock cannot be taken
-    /// within the busy timeout.
+    /// Fails if no connection is available, the turn doesn't come within the busy timeout, or
+    /// another process keeps the write lock for as long again.
     pub async fn begin(&self) -> Result<StoreTx, StoreError> {
         self.begin_as(Writer::System).await
     }
 
     async fn begin_as(&self, writer: Writer) -> Result<StoreTx, StoreError> {
-        let tx = self
-            .pool
+        let turn = self.write_line.turn().await?;
+        self.open_tx(turn, writer).await
+    }
+
+    async fn open_tx(&self, turn: Turn, writer: Writer) -> Result<StoreTx, StoreError> {
+        let connection = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
+        #[cfg(any(test, feature = "testkit"))]
+        let _beginning = self.write_line.seen.beginning.enter();
+        let tx = OpenTx::new(connection, Some(turn))
             .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(StoreError::from_sqlx)?;
+            .await?;
         Ok(StoreTx { tx, writer })
     }
 
@@ -577,7 +629,7 @@ impl StoreTx {
     ///
     /// Fails if the database rejects the commit.
     pub async fn commit(self) -> Result<(), StoreError> {
-        self.tx.commit().await.map_err(StoreError::from_sqlx)
+        self.tx.commit().await
     }
 }
 

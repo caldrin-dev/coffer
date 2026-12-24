@@ -38,7 +38,7 @@ doesn't slow that person's phone. "Work" is the task that does what was asked.
 | Running place | 4 per credential | After those two. Waits | The work | When the work ends |
 | Report place | Processor cores less one, from 1 to 3, in all | Last. Waits | The work | When the work ends |
 | Provider place | 4 for claiming setup tokens, 4 for other changes, as today | In the handler, before the provider is asked. Waits | The task that outlives the request, as today | When that task ends |
-| Write line | 1 in all, in `Store` | At each write transaction, before a connection | The transaction | On commit, or when it is dropped |
+| Write line | 1 in all, in `Store` | At each write transaction, before a connection | The transaction | Once it is committed or rolled back |
 
 - **The order is fixed, so two requests can't wait for each other.** The work itself waits only for a provider place,
   the write line and a database connection, and none of their holders waits for a permit above them in the table.
@@ -65,9 +65,14 @@ first write itself fails, as it does today.
 | Writing: requests, syncs, jobs and sign-ins together | 1, by the write line |
 | Reports | 3 |
 | Background loops reading: sync worker, its ticker, rates, the net worth table | 4 |
-| Checking credentials, signing in, plain reads, `/healthz` | The other 2 or more, for a few milliseconds each |
+| Checking credentials, starting a sign-in, plain reads, `/healthz` | The other 2 or more, for a few milliseconds each |
 
-- **Recording a last use no longer waits.** If the write line isn't free, the next request tries again.
+- **Recording a last use waits in the write line for 1 second at most,** holding no connection. If its turn hasn't
+  come, the request goes on and the next one tries again. After the wait, recorded or not, the credential and its
+  member are read again. The second is the wait in line, not SQLite's own behind another process.
+- **Finishing a sign-in is a write** and waits in line like any other, up to the 15 s. Its page and challenge don't.
+- **A write whose request is gone keeps its turn and its connection** until SQLite has answered and rolled back, so
+  cancelled ones can't use the connections up.
 - **The assumption:** no request holds two connections at once. None was found in the code read for this, which isn't
   all of it. Step 1 tests it, and fixes what it finds.
 
@@ -187,7 +192,7 @@ credential's id was refused most, never an address. A credential's record in mem
 waits, and strangers can't create one. Durations use `tokio`'s clock, not the household's.
 
 ## 9. Steps, one pull request each
-1. **The write line.** The line in `Store`, and recording a last use only when it is free. *Accepted when*, with the
+1. **The write line.** The line in `Store`, and recording a last use only if its turn comes within a second. *Accepted when*, with the
    lock held for 3 s and 12 writes waiting, a read and `/healthz` answer before it is let go (today they don't); and
    every API operation and tool passes on a pool of **one** connection, which hangs if any needs two.
 2. **Connections and bodies.** §4. *Accepted when* an idle connection, half a header and an unread answer are closed at
