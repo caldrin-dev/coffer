@@ -364,11 +364,12 @@ async fn an_item_of_before_the_upgrade_waits_for_the_first_matching() {
     assert!(!store.bills_wait().await.unwrap());
 
     let water = rent.world.expense("Water").await;
-    let body = outflow("Water", 3_000, water, &monthly("2026-11-07"));
+    let body = outflow("Water", 1_500, water, &monthly("2026-11-07"));
     let spend = |on, minor| rent.world.spend(rent.checking, on, minor, water);
-    spend("2026-11-08", 3_000).await;
+    spend("2026-11-08", 1_500).await;
     rent.world.item(&body).await;
-    // A payment with the old item's name is nobody else's by its amount.
+    // A payment with the old item's name, which might pay the rent, is nobody else's by its amount
+    // and not the rent's yet.
     assert_eq!(rent.links().await, []);
 
     let garden = rent.world.expense("Garden").await;
@@ -499,6 +500,42 @@ async fn what_a_write_leaves_unread_changes_no_link() {
         linked = linked.max(narrow.len());
     }
     assert!(linked > 8, "too few links to say anything");
+}
+
+/// "Alpha Beta" may be either's until Alpha's own payment comes. That write touches neither the
+/// older payment nor Beta, and yet leaves it only Beta's bill.
+#[tokio::test]
+async fn a_bill_that_is_paid_leaves_the_other_to_an_older_payment() {
+    let (world, checking) = holding().await;
+    let category = world.expense("Bills").await;
+    let by = SaidBy {
+        member: world.alice.member,
+        agent: None,
+    };
+    for name in ["Alpha", "Beta"] {
+        let body = outflow(name, 1_000, category, &monthly("2026-11-05"));
+        let item = id(&world.item(&body).await);
+        let mut tx = world.server.store.begin().await.unwrap();
+        tx.put_bill_name(&BillNameRecord {
+            item,
+            name: BillName::new(name, false).unwrap(),
+            state: BillNameState::Confirmed,
+            by,
+            at: world.server.clock.now(),
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    for (text, on, linked) in [("Alpha Beta", "2026-11-06", 0), ("Alpha", "2026-11-07", 2)] {
+        let paid = json!({
+            "account": checking, "posted_on": on, "description": text, "minor_units": -1_000,
+        });
+        let uri = "/api/v1/transactions";
+        world.admin_send(Method::POST, uri, &paid).await;
+        let stored = world.server.store.bill_records().await.unwrap();
+        assert_eq!(stored.payments.len(), linked, "after {text}");
+    }
 }
 
 /// The database looks for a name's word before the domain compares it, unless there are too many.
