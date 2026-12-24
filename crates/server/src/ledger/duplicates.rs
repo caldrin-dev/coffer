@@ -21,6 +21,11 @@
 //!   follows a new amount.
 //! - A transfer link is user state too (spec §8.12 T7): a target keeps its own, and the
 //!   duplicate's is ended if the caller discards it, which needs write access to the other leg.
+//! - A goal link the caller can't see goes to the target's splits where one can hold it, see
+//!   `unseen::carry_unseen_links`.
+//!
+//! A token holding `review` without `everything` merges only two that one of them lists as its
+//! possible duplicate now, and discards only at both revisions it read.
 //! - The duplicate's candidacies move to the target: its own candidates
 //!   become the target's, and transactions listing it list the target
 //!   instead, unless someone said that one isn't the target.
@@ -36,7 +41,7 @@ use std::collections::BTreeSet;
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{SourceRecordId, TransactionId};
-use coffer_domain::policy::{WriteArea, authorize_account_change};
+use coffer_domain::policy::{AccountLevel, WriteArea, authorize_account, authorize_account_change};
 use coffer_domain::transactions::{Memo, Payee, ReviewStatus, TransactionFlag, TransactionOrigin};
 use coffer_store::{
     ImportedFields, KeptApart, NewTransaction, SourceRecord, StoreError, StoreTx, TransactionRecord,
@@ -47,7 +52,7 @@ use super::transactions::{
     Revision, TransactionView, attribution, check_revision, current_splits, splits_value,
 };
 use super::transfer_links::discard_in_merge;
-use super::unseen::view_in_tx;
+use super::unseen::{carry_unseen_links, view_in_tx};
 use super::{Ledger, LedgerError, audit, complete_created};
 use crate::canonical::by_hand::{ask_about_entered, hold_records, return_to_person};
 use crate::canonical::{
@@ -74,6 +79,12 @@ const MERGE_REPORTED_APART: &str =
 const MERGE_CONFLICT: &str = "the duplicate has notes, splits, a review, an assignee, an edited \
                               payee or something else of its own: set discard_duplicate_state \
                               to discard them";
+/// Said only of two transactions the token may change.
+const MERGE_NOT_FLAGGED: &str = "a token without `everything` merges two transactions only while \
+     one lists the other in its `duplicate_candidates`, and neither of these does: ask a member \
+     to merge them if they are one purchase";
+const DISCARD_UNREAD: &str = "discard_duplicate_state needs expected_revision and \
+     expected_duplicate_revision: read both transactions and send the revision of each";
 const SOURCE_NOT_OWN: &str = "the source is not one of the transaction's records";
 const LAST_SOURCE: &str = "a transaction keeps at least one source record";
 /// A dismissal of another question than the one there is. It says the same of an id there is
@@ -310,7 +321,9 @@ impl Ledger {
     ///
     /// [`LedgerError::NotFound`] when either transaction is unknown or in a
     /// hidden account; [`LedgerError::Denied`] without write access to
-    /// either account; [`LedgerError::Invalid`] for the same transaction
+    /// either account; [`LedgerError::BeyondArea`] for a token without `everything` when
+    /// neither lists the other as a possible duplicate; [`LedgerError::Invalid`] when such a
+    /// token discards without both revisions, for the same transaction
     /// twice, transactions of different accounts, two manual ones, or two
     /// that each hold a posted record of the same connection (distinct
     /// purchases), unless its bank never listed the two side by side, or
@@ -365,10 +378,22 @@ impl Ledger {
         if target.origin == manual && duplicate.origin == manual {
             return Err(LedgerError::Invalid(MERGE_NOT_IMPORTED));
         }
+        let flagged = target.duplicate_candidates.contains(&duplicate.id)
+            || duplicate.duplicate_candidates.contains(&target.id);
+        // The area answers the questions coffer asks, as they stand under this lock. Merging any
+        // other pair removes a purchase nobody doubted.
+        if authorize_account(actor, &access, target.account, AccountLevel::Write).is_err() {
+            if !flagged {
+                return Err(LedgerError::BeyondArea(MERGE_NOT_FLAGGED));
+            }
+            if discard_duplicate_state
+                && (expected.target.is_none() || expected.duplicate.is_none())
+            {
+                return Err(LedgerError::Invalid(DISCARD_UNREAD));
+            }
+        }
         // One un-merged or dismissed by mistake can be merged as when it was asked about.
-        let asked = target.duplicate_candidates.contains(&duplicate.id)
-            || duplicate.duplicate_candidates.contains(&target.id)
-            || tx.told_apart_from(target.id).await?.contains(&duplicate.id);
+        let asked = flagged || tx.told_apart_from(target.id).await?.contains(&duplicate.id);
         let question = if asked {
             Question::Asked
         } else {
@@ -434,6 +459,8 @@ impl Ledger {
                 .await?;
             changes = changes.change("source_removed", true, false);
         }
+
+        changes = carry_unseen_links(&mut tx, &access, &duplicate, target.id, changes).await?;
 
         let told = tx.kept_apart(target.account, &[]).await?;
         absorb(&mut tx, now, &actor.into(), &target, &duplicate, changes).await?;

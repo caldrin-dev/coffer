@@ -5,16 +5,17 @@
 //! nothing.
 //!
 //! The link itself is not the token's to lose by not knowing of it, so a patch keeps
-//! it: see [`keep_unseen_links`].
+//! it: see [`keep_unseen_links`], and [`carry_unseen_links`] for a merge.
 
 use std::collections::{HashMap, HashSet};
 
+use coffer_domain::audit::AuditChanges;
 use coffer_domain::ids::{AccountId, PlannedItemId, TransactionId};
 use coffer_domain::policy::{AccountAccess, AccountLevel, plan_item_visible};
 use coffer_domain::transactions::{CategoryKind, SplitInput};
 use coffer_store::{StoreTx, TransactionRecord};
 
-use super::transactions::TransactionView;
+use super::transactions::{TransactionView, current_splits, splits_value};
 use super::{Ledger, LedgerError};
 
 /// What `access` may see of what some transactions name in other accounts.
@@ -187,6 +188,51 @@ pub(super) async fn splits_as_shown(
             .filter(|goal| goal_visible(access, &hints, *goal));
     }
     Ok(shown)
+}
+
+/// Moves the links of `duplicate` that `access` can't see to the splits of `target`, which it is
+/// merged into, by the rule of [`keep_unseen_links`], and appends that to `changes`. The token
+/// agreed to discard what it was shown, which said nothing of them.
+///
+/// A link needs a split a person filed, so one stays in the duplicate's audit entry alone when
+/// `target` has none that fits, and when only a rule filed it: taking back what the rule filled
+/// would take the link too. So does one when `target` counts towards a goal already, or is a
+/// leg of a transfer that can't. Giving `target` a split to hold it would tell the token.
+pub(super) async fn carry_unseen_links(
+    tx: &mut StoreTx,
+    access: &AccountAccess,
+    duplicate: &TransactionRecord,
+    target: TransactionId,
+    changes: AuditChanges,
+) -> Result<AuditChanges, LedgerError> {
+    let held = current_splits(duplicate);
+    let shown = splits_as_shown(tx, access, &held).await?;
+    if held == shown {
+        return Ok(changes);
+    }
+    let target = tx.get_transaction(target).await?;
+    let by_a_person = target
+        .categorized
+        .as_ref()
+        .is_some_and(|by| by.rule.is_none());
+    let link = target.transfer_link.as_ref();
+    let before = current_splits(&target);
+    if !by_a_person
+        || link.is_some_and(|side| side.one_movement_in_reports)
+        || before.iter().any(|split| split.goal.is_some())
+    {
+        return Ok(changes);
+    }
+    let after = keep_unseen_links(tx, &held, &shown, before.clone()).await?;
+    if after == before {
+        return Ok(changes);
+    }
+    for (split, linked) in target.splits.iter().zip(&after) {
+        if let Some(goal) = linked.goal {
+            tx.set_split_goal(split.id, goal).await?;
+        }
+    }
+    Ok(changes.change("splits", splits_value(&before)?, splits_value(&after)?))
 }
 
 /// `sent`, a patch's splits, with the links `access` can't see back on them, since a

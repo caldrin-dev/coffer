@@ -211,6 +211,9 @@ pub enum LedgerError {
     /// The actor may not perform the action.
     #[error("{}", denied_message(*.0))]
     Denied(Denied),
+    /// The token's area opens the action, but not on this; the message says on what.
+    #[error("{0}")]
+    BeyondArea(&'static str),
     /// No such resource.
     #[error("not found")]
     NotFound,
@@ -312,6 +315,10 @@ impl From<LedgerError> for Problem {
         let message = err.to_string();
         match err {
             LedgerError::Denied(denied) => Self::from(denied),
+            LedgerError::BeyondArea(_) => {
+                Self::new(StatusCode::FORBIDDEN, ProblemCode::Forbidden, "Forbidden")
+                    .with_detail(message)
+            }
             LedgerError::NotFound => Self::not_found(),
             LedgerError::Invalid(_) => Self::new(
                 StatusCode::UNPROCESSABLE_ENTITY,

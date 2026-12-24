@@ -254,6 +254,8 @@ async fn transaction_writes(
     let kept = world.transaction(account, 1, "kept").await;
     let (duplicate, record) = world.imported(bank, account, "duplicate").await;
     world.flag_duplicate(flagged, kept).await;
+    // The area merges only a pair coffer asks about.
+    world.flag_duplicate(duplicate, kept).await;
     let deleted = world.transaction(account, 2, "deleted").await;
     vec![
         row(

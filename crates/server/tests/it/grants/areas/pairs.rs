@@ -1,6 +1,9 @@
 //! Merging, telling apart and linking with a token that holds only the `review` area: it reaches
 //! no account its grants hide, and learns nothing of one.
 
+use coffer_server::ledger::transactions::Patch;
+use coffer_store::Attribution;
+
 use super::*;
 
 /// Household accounts, one of them hidden from the token.
@@ -26,6 +29,126 @@ async fn hidden() -> Narrow {
 }
 
 impl World {
+    /// A token that writes with only the `review` area, at these levels.
+    async fn reviewer(&self, grants: &[(AccountId, AccountLevel)]) -> SecretToken {
+        let review = TokenAreas::only([WriteArea::Review]);
+        let grants = grants.iter().map(|(account, level)| on(*account, *level));
+        self.token_for(Scope::Write, grants.collect(), review)
+            .await
+            .1
+    }
+
+    /// One entered by hand and one a bank reports, flagged as its possible duplicate, both of
+    /// -2500.
+    async fn flagged(&self, account: AccountId) -> (TransactionId, TransactionId) {
+        let bank = self.connection(&[("Bank", None)]).await;
+        let (duplicate, _) = self.imported(bank, account, "duplicate").await;
+        let kept: TransactionId = self.entry(account, -2_500).await.parse().unwrap();
+        self.flag_duplicate(duplicate, kept).await;
+        (kept, duplicate)
+    }
+
+    /// A merge discarding what `duplicate` holds, with both revisions as `token` reads them now.
+    async fn discarding(
+        &self,
+        token: &SecretToken,
+        kept: TransactionId,
+        duplicate: TransactionId,
+    ) -> Value {
+        let revision = async |id: TransactionId| {
+            let uri = format!("/api/v1/transactions/{id}");
+            self.get(&uri, token).await.1["revision"].clone()
+        };
+        json!({"duplicate": duplicate, "discard_duplicate_state": true,
+               "expected_revision": revision(kept).await,
+               "expected_duplicate_revision": revision(duplicate).await})
+    }
+
+    async fn discard(
+        &self,
+        token: &SecretToken,
+        kept: TransactionId,
+        duplicate: TransactionId,
+    ) -> (StatusCode, Value) {
+        let body = self.discarding(token, kept, duplicate).await;
+        let uri = format!("/api/v1/transactions/{kept}/merge");
+        self.call(Method::POST, &uri, token, Some(body)).await
+    }
+
+    async fn note(&self, id: TransactionId, text: &str) {
+        let patch = TransactionPatch {
+            notes: Patch::Set(text.to_owned()),
+            ..TransactionPatch::default()
+        };
+        let ledger = &self.server.ledger;
+        ledger
+            .update_transaction(&self.alice, id, patch)
+            .await
+            .unwrap();
+    }
+
+    /// Files all of `id` under `category`, by a person.
+    async fn file(
+        &self,
+        id: TransactionId,
+        category: CategoryId,
+        minor_units: i64,
+        goal: Option<PlannedItemId>,
+    ) {
+        let split = SplitInput {
+            category,
+            minor_units,
+            goal,
+        };
+        let patch = TransactionPatch {
+            splits: Some(vec![split]),
+            ..TransactionPatch::default()
+        };
+        let ledger = &self.server.ledger;
+        ledger
+            .update_transaction(&self.alice, id, patch)
+            .await
+            .unwrap();
+    }
+
+    /// Files all of `id` under `category` as `rule` does.
+    async fn filed_by(
+        &self,
+        rule: RuleId,
+        id: TransactionId,
+        category: CategoryId,
+        minor_units: i64,
+    ) {
+        let split = SplitInput {
+            category,
+            minor_units,
+            goal: None,
+        };
+        let by = Attribution {
+            member: None,
+            agent: None,
+            system: Some("sync".to_owned()),
+            rule: Some(rule),
+            at: self.server.clock.now(),
+        };
+        let mut tx = self.server.store.begin().await.unwrap();
+        tx.replace_splits(id, &[split], by).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// What the audit log holds of `action` on `id`, as text.
+    async fn audited(&self, action: &str, id: TransactionId) -> String {
+        let page = PageRequest {
+            limit: 200,
+            ..PageRequest::default()
+        };
+        let filter = AuditFilter::default();
+        let events = self.server.store.list_audit(&filter, &page).await;
+        let events = events.unwrap().items.into_iter();
+        let found = events.filter(|event| event.action == action && event.entity_id == s(id));
+        found.map(|event| format!("{event:?}")).collect()
+    }
+
     /// A transaction of `amount` on `account`, entered by a token that may do everything.
     async fn entry(&self, account: AccountId, amount: i64) -> String {
         let entry = json!({"account": account, "posted_on": "2026-10-03", "minor_units": amount,
@@ -134,19 +257,245 @@ async fn a_merge_never_discards_a_link_to_a_hidden_account() {
         seen,
         hidden,
     } = hidden().await;
-    let bank = world.connection(&[("Bank", None)]).await;
-    let (duplicate, _) = world.imported(bank, seen, "duplicate").await;
-    let kept = world.transaction(seen, 3, "kept").await;
+    let (kept, duplicate) = world.flagged(seen).await;
     let into = world.entry(hidden, 2_500).await;
     world.link(&s(duplicate), &into).await;
 
     let before = world.audit_count().await;
-    let uri = format!("/api/v1/transactions/{kept}/merge");
-    let body = json!({"duplicate": duplicate, "discard_duplicate_state": true});
-    let (status, refused) = world.call(Method::POST, &uri, &token, Some(body)).await;
+    let (status, refused) = world.discard(&token, kept, duplicate).await;
 
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(refused["code"], "merge_conflict");
     assert!(!refused.to_string().contains("link"), "it isn't told");
     assert_eq!(world.audit_count().await, before, "nothing was changed");
+}
+
+/// The area is enough to discard a link when the token may change both of its sides.
+#[tokio::test]
+async fn a_merge_discards_a_link_it_may_change_both_sides_of() {
+    let world = world().await;
+    let (one, other) = (world.account("One").await, world.account("Other").await);
+    let token = world
+        .reviewer(&[(one, AccountLevel::Write), (other, AccountLevel::Write)])
+        .await;
+    let (kept, duplicate) = world.flagged(one).await;
+    let into = world.entry(other, 2_500).await;
+    world.link(&s(duplicate), &into).await;
+
+    let (status, merged) = world.discard(&token, kept, duplicate).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(merged["id"], s(kept));
+    let (_, freed) = world
+        .get(&format!("/api/v1/transactions/{into}"), &token)
+        .await;
+    assert_eq!(freed["transfer_link"], Value::Null);
+}
+
+/// Reading an account isn't changing it, whatever the area says.
+#[tokio::test]
+async fn an_account_it_only_reads_is_neither_merged_nor_linked() {
+    let world = world().await;
+    let (read, write) = (world.account("Read").await, world.account("Write").await);
+    let token = world
+        .reviewer(&[
+            (read, AccountLevel::Transactions),
+            (write, AccountLevel::Write),
+        ])
+        .await;
+    let (kept, duplicate) = world.flagged(read).await;
+    let out = world.entry(write, -500).await;
+    let into = world.entry(read, 500).await;
+
+    let before = world.audit_count().await;
+    for (case, uri, body) in [
+        (
+            "merge",
+            format!("transactions/{kept}/merge"),
+            json!({"duplicate": duplicate}),
+        ),
+        (
+            "link",
+            "transfer-links".to_owned(),
+            json!({"outflow": out, "inflow": into}),
+        ),
+    ] {
+        let uri = format!("/api/v1/{uri}");
+        let (status, refused) = world.call(Method::POST, &uri, &token, Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{case}");
+        assert_eq!(
+            refused["detail"], "this action needs write access to this account",
+            "{case}"
+        );
+    }
+    assert_eq!(world.audit_count().await, before, "nothing was changed");
+}
+
+/// The area settles the questions coffer asks. A pair it never asked about, or that someone
+/// told apart since, takes `everything` or a person.
+#[tokio::test]
+async fn the_review_area_merges_only_a_flagged_pair() {
+    let world = world().await;
+    let account = world.account("Checking").await;
+    let token = world.reviewer(&[(account, AccountLevel::Write)]).await;
+    let full = world.token_with(TokenAreas::Everything).await;
+    let merge = async |by: &SecretToken, target: TransactionId, duplicate: TransactionId| {
+        let uri = format!("/api/v1/transactions/{target}/merge");
+        let body = json!({"duplicate": duplicate});
+        world.call(Method::POST, &uri, by, Some(body)).await
+    };
+    let bank = world.connection(&[("Bank", None)]).await;
+    let kept = world.transaction(account, 3, "kept").await;
+    let (never_asked, _) = world.imported(bank, account, "never asked").await;
+    let (told_apart_from, told_apart) = world.flagged(account).await;
+    world
+        .server
+        .ledger
+        .dismiss_duplicate(&world.alice, told_apart, &[told_apart_from])
+        .await
+        .unwrap();
+
+    let before = world.audit_count().await;
+    for (case, target, duplicate) in [
+        ("never asked", kept, never_asked),
+        ("told apart", told_apart_from, told_apart),
+    ] {
+        let (status, refused) = merge(&token, target, duplicate).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{case}");
+        let says = refused["detail"].as_str().unwrap();
+        assert!(says.contains("duplicate_candidates"), "{case}: which pairs");
+        assert!(says.contains("ask a member"), "{case}: what to do");
+    }
+    assert_eq!(world.audit_count().await, before, "nothing was changed");
+    assert_eq!(merge(&full, kept, never_asked).await.0, StatusCode::OK);
+    let by_a_person = world.server.ledger;
+    let merged = by_a_person
+        .merge(&world.alice, told_apart_from, told_apart, false)
+        .await;
+    assert!(merged.is_ok(), "a signed-in person still can");
+}
+
+/// Coffer flags one side or both: either is its question, whichever is named as the target.
+#[tokio::test]
+async fn a_pair_flagged_on_either_side_is_merged() {
+    let world = world().await;
+    let account = world.account("Checking").await;
+    let token = world.reviewer(&[(account, AccountLevel::Write)]).await;
+    for turned in [false, true] {
+        let (kept, duplicate) = world.flagged(account).await;
+        let (target, other) = if turned {
+            (duplicate, kept)
+        } else {
+            (kept, duplicate)
+        };
+        let uri = format!("/api/v1/transactions/{target}/merge");
+        let body = json!({"duplicate": other});
+        let (status, merged) = world.call(Method::POST, &uri, &token, Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "turned: {turned}");
+        assert_eq!(merged["id"], s(kept), "the one entered by hand");
+    }
+}
+
+/// Agreeing to lose a person's work says which work: the token names both versions it read.
+#[tokio::test]
+async fn discarding_takes_both_revisions() {
+    let world = world().await;
+    let account = world.account("Checking").await;
+    let token = world.reviewer(&[(account, AccountLevel::Write)]).await;
+    let (kept, duplicate) = world.flagged(account).await;
+    world.note(duplicate, "from the receipt").await;
+    let whole = world.discarding(&token, kept, duplicate).await;
+    let uri = format!("/api/v1/transactions/{kept}/merge");
+
+    let before = world.audit_count().await;
+    for missing in ["expected_revision", "expected_duplicate_revision"] {
+        let mut body = whole.clone();
+        body.as_object_mut().unwrap().remove(missing);
+        let (status, refused) = world.call(Method::POST, &uri, &token, Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{missing}");
+        assert!(refused["detail"].as_str().unwrap().contains(missing));
+    }
+    assert_eq!(world.audit_count().await, before, "nothing was changed");
+
+    world.note(duplicate, "written since").await;
+    let (status, refused) = world.call(Method::POST, &uri, &token, Some(whole)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "conflict", "read them again");
+
+    let (status, _) = world.discard(&token, kept, duplicate).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// How the one kept is filed before the merge.
+enum Filed {
+    No,
+    /// On this goal, if any.
+    ByAPerson(Option<PlannedItemId>),
+    ByARule,
+}
+
+/// A goal link the token can't see isn't its to lose: it goes to the split of the one kept that
+/// can hold it, or stays in the audit entry. The token is told neither.
+#[tokio::test]
+async fn a_merge_keeps_a_goal_link_it_cannot_see() {
+    let Narrow {
+        world,
+        token,
+        seen,
+        hidden,
+    } = hidden().await;
+    let expense = world.expense_category().await;
+    let goal = async |name: &str| world.planned_item(name, Some(hidden), expense, 5_000).await;
+    let (goal, other_goal) = (goal("Quiet fund").await, goal("Other fund").await);
+    let full = world.token_with(TokenAreas::Everything).await;
+    let rule = json!({"match_kind": "contains", "pattern": "nothing", "category": expense});
+    let uri = "/api/v1/rules";
+    let (status, rule) = world.call(Method::POST, uri, &full, Some(rule)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let rule: RuleId = rule["id"].as_str().unwrap().parse().unwrap();
+    for (case, filed, carried) in [
+        ("filed alike", Filed::ByAPerson(None), true),
+        ("not filed", Filed::No, false),
+        (
+            "on a goal already",
+            Filed::ByAPerson(Some(other_goal)),
+            false,
+        ),
+        // Taking back what the rule filled would take the link too.
+        ("filed by a rule", Filed::ByARule, false),
+    ] {
+        let (kept, duplicate) = world.flagged(seen).await;
+        world.link_split(duplicate, expense, -2_500, goal).await;
+        let held = match filed {
+            Filed::No => None,
+            Filed::ByAPerson(held) => {
+                world.file(kept, expense, -2_500, held).await;
+                held
+            }
+            Filed::ByARule => {
+                world.filed_by(rule, kept, expense, -2_500).await;
+                None
+            }
+        };
+        let uri = format!("/api/v1/transactions/{kept}");
+        let (_, before) = world.get(&uri, &token).await;
+
+        let (status, merged) = world.discard(&token, kept, duplicate).await;
+
+        assert_eq!(status, StatusCode::OK, "{case}");
+        let text = merged.to_string();
+        assert!(!text.contains(&s(goal)), "{case}: the goal isn't named");
+        for shown in ["splits", "categorized_by"] {
+            assert_eq!(merged[shown], before[shown], "{case}: {shown} says nothing");
+        }
+        let person = &world.alice;
+        let now = world.server.ledger.get_transaction(person, kept).await;
+        let holds = now.unwrap().splits.first().and_then(|split| split.goal);
+        let expected = if carried { Some(goal) } else { held };
+        assert!(holds == expected, "{case}: the goal of the one kept");
+        let audited = world.audited("transaction.merged", duplicate).await;
+        assert!(audited.contains(&s(goal)), "{case}: the log keeps it");
+        let kept_entry = world.audited("transaction.merge", kept).await;
+        assert_eq!(kept_entry.contains(&s(goal)), carried, "{case}: carried");
+    }
 }
