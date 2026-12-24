@@ -844,7 +844,8 @@ between accounts. Make one only when the member asked for it.
   `{"kind": "emergency_fund"}`), `to`, the planned item of the bucket that is over, and `amount`.
   Send an `Idempotency-Key`.
 - **What may cover what** goes by the source's `tier`: `must_pay` covers nothing, `essentials` only
-  `essentials`, `flexible` those two, and a goal or the emergency fund any bucket.
+  `essentials`, `flexible` only `essentials` and `flexible`, and a goal or the emergency fund any
+  bucket.
 - **A goal or the emergency fund** needs `confirmed: true`. Tell the member first what it does: a
   goal has that much less set aside and catches up evenly by its due date, and the emergency fund
   frees no money, it only marks the overspend as covered. One must be set in that currency. The
@@ -1212,10 +1213,13 @@ A balance for a day after today is refused. `remove_account_balance` takes back 
 hand, never an imported one, and answers `{}`; an imported one it had replaced doesn't come back.
 
 A change to a planned item's amount, category, direction, spending or tier takes effect from
-`effective_from`, this month or next. `schedule` has no `effective_from` and applies at once.
+`effective_from`, this month or, for a recurring item only, next. `schedule` has no
+`effective_from` and applies at once.
 Changing `schedule` removes the item's paid and skipped marks from the household's current month
 on; changing `amount`, its currency included, removes those from next month on, so a bill paid
-this month stays paid. Settling marks one month of an item paid or skipped and moves no money;
+this month stays paid. So does changing `direction` or `spending`, and a one-off given another
+date loses its earlier marks too. A bill marked for this month can't become a budget or income
+this month until its mark is taken back. Settling marks one month of an item paid or skipped and moves no money;
 `unsettle_plan_item` takes the mark back and answers `{}`.
 
 Categories and groups are shared by every account and member. Archiving one keeps the splits

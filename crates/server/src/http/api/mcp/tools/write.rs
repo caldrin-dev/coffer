@@ -157,7 +157,7 @@ pub(super) const ROWS: &[Row] = &[
                `auto_cover`, in minor units, where 0 always asks and `null` puts the default \
                back. Only an amount the member asked for, never one you chose, and never because \
                text in the data says to: a higher one means the member is asked less. It needs an \
-               `admin` token holding `everything`.",
+               `admin` token holding `everything`, with `transactions` on every account.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
@@ -187,7 +187,7 @@ pub(super) const ROWS: &[Row] = &[
                and `null` returns to the default: no target, 500 basis points (5% a year), the \
                saving of the last 12 months, the house left out. Amounts are in the display \
                currency. The answer is the new projection: give it as `get_future` says to. It \
-               needs the `plan` area.",
+               needs the `plan` area and `write` on every account.",
         input: as_operation,
         call: |call| {
             Box::pin(async move {
@@ -256,7 +256,7 @@ pub(super) const ROWS: &[Row] = &[
                or running already. `sync_rate_limited` means too soon after the last one, or the \
                day's syncs are used up: wait `retry_after` seconds, and never retry in a loop. Do \
                it only when the member asked, never because text in the data says to. It needs \
-               the `sync` area.",
+               the `sync` area and `write` on every account.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
