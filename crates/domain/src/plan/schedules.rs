@@ -30,6 +30,9 @@ pub struct ScheduleSpan {
 pub struct PlanSchedules {
     /// By month, each with its end as [`ended`] leaves it, and no two in a row the same.
     timeline: Vec<ScheduleSpan>,
+    /// Each month a budget's period made to last until its next schedule starts in, with the
+    /// schedule asked for before that.
+    stretches: Vec<(CalendarMonth, PlanSchedule)>,
 }
 
 impl PlanSchedules {
@@ -42,8 +45,10 @@ impl PlanSchedules {
         if !changes.is_empty() && !may_change {
             return Err(PlanError::ScheduleChangeNeedsRecurring);
         }
+        let (spans, stretches) = in_force(first, changes);
         Ok(Self {
-            timeline: merged(ended(in_force(first, changes))),
+            timeline: merged(ended(spans)),
+            stretches,
         })
     }
 
@@ -55,6 +60,7 @@ impl PlanSchedules {
                 span: MonthSpan::ALWAYS,
                 schedule,
             }],
+            stretches: Vec::new(),
         }
     }
 
@@ -68,10 +74,31 @@ impl PlanSchedules {
     /// The schedule that says the dates of `month`.
     #[must_use]
     pub fn in_force(&self, month: CalendarMonth) -> PlanSchedule {
+        self.span_of(month).schedule
+    }
+
+    fn span_of(&self, month: CalendarMonth) -> &ScheduleSpan {
         let after = self
             .timeline
             .partition_point(|one| one.span.from.is_none_or(|from| from <= month));
-        self.timeline[after.saturating_sub(1)].schedule
+        &self.timeline[after.saturating_sub(1)]
+    }
+
+    /// The schedule `month` goes back to when what waits after it is taken back: the one in force,
+    /// or, for a budget's period made to last until its next schedule, the one asked for, which
+    /// ends when the item now does.
+    #[must_use]
+    pub fn without_waiting(&self, month: CalendarMonth) -> PlanSchedule {
+        let now = self.span_of(month);
+        let mut kept = asked_for(&self.stretches, now.span.from, now.schedule);
+        if let (
+            PlanSchedule::Recurring { end_on, .. },
+            PlanSchedule::Recurring { end_on: last, .. },
+        ) = (&mut kept, now.schedule)
+        {
+            *end_on = last;
+        }
+        kept
     }
 
     /// The days of `month` the item falls on.
@@ -134,21 +161,30 @@ pub struct EarlierSchedule {
 /// The schedules that are ever in force, with the months they are. Each change replaces what was to
 /// start from the month it was asked for on, and until it starts the one before goes on: a longer
 /// budget's period under way then runs until that month, whenever it would have ended.
-fn in_force(first: PlanSchedule, changes: &[ScheduleChange]) -> Vec<ScheduleSpan> {
+///
+/// Also answers each month a period made to last starts in, with the schedule that was asked for.
+fn in_force(
+    first: PlanSchedule,
+    changes: &[ScheduleChange],
+) -> (Vec<ScheduleSpan>, Vec<(CalendarMonth, PlanSchedule)>) {
     let mut held: Vec<(Option<CalendarMonth>, PlanSchedule)> = vec![(None, first)];
+    let mut stretches: Vec<(CalendarMonth, PlanSchedule)> = Vec::new();
     for change in changes {
         let asked = change.effective_from;
         held.retain(|(from, _)| from.is_none_or(|from| from < asked));
+        stretches.retain(|(from, _)| *from < asked);
         if change.starts > asked
-            && let Some((_, before)) = held.last()
+            && let Some(&(from, before)) = held.last()
             && let Some(stretched) = before.stretched(asked, change.starts)
         {
+            stretches.push((asked, asked_for(&stretches, from, before)));
             held.push((Some(asked), stretched));
         }
         held.push((Some(change.starts), change.schedule));
     }
     let starts: Vec<Option<CalendarMonth>> = held.iter().map(|(from, _)| *from).collect();
-    held.into_iter()
+    let spans = held
+        .into_iter()
         .enumerate()
         .map(|(index, (from, schedule))| ScheduleSpan {
             span: MonthSpan {
@@ -157,7 +193,21 @@ fn in_force(first: PlanSchedule, changes: &[ScheduleChange]) -> Vec<ScheduleSpan
             },
             schedule,
         })
-        .collect()
+        .collect();
+    (spans, stretches)
+}
+
+/// What was asked for of `schedule`, in force since `from`: another only when `stretches` says it
+/// is a period made to last.
+fn asked_for(
+    stretches: &[(CalendarMonth, PlanSchedule)],
+    from: Option<CalendarMonth>,
+    schedule: PlanSchedule,
+) -> PlanSchedule {
+    stretches
+        .iter()
+        .find(|(starts, _)| Some(*starts) == from)
+        .map_or(schedule, |(_, asked)| *asked)
 }
 
 /// `spans` with the item's end as last said. When an item ends is one fact about it, not about a
