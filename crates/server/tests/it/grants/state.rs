@@ -385,7 +385,7 @@ fn every_quiet_transaction_is_known() {
     // Its definition.
     let store = [("changes.rs".to_owned(), 1)].to_vec();
     assert_eq!(calls_of("../store/src", "commit_quietly("), store);
-    // What `StoreTx::commit` ends with is the one way around it.
+    // What it ends with is the one way around it.
     let around: Vec<_> = calls_of("../store/src", "self.tx.commit()");
-    assert_eq!(around, [("changes.rs".to_owned(), 2)].to_vec());
+    assert_eq!(around, [("changes.rs".to_owned(), 1)].to_vec());
 }

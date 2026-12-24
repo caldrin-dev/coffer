@@ -77,6 +77,25 @@ impl OpenTx {
         self.open = false;
         Ok(())
     }
+
+    /// Runs `statement`, a single one, and commits, both handed to `SQLite` at once: a request
+    /// that goes away leaves no wait between them. If `statement` fails, nothing is committed.
+    pub(crate) async fn commit_after(mut self, statement: String) -> Result<(), StoreError> {
+        let both = sqlx::AssertSqlSafe(format!("{statement}; COMMIT"));
+        let mut ended = 0;
+        {
+            let mut steps = self.fetch_many(sqlx::raw_sql(both));
+            while let Some(step) = steps.try_next().await.map_err(StoreError::from_sqlx)? {
+                ended += usize::from(step.is_left());
+            }
+        }
+        // As in `completed`: a connection whose thread died leaves steps that just end.
+        if ended != 2 {
+            return Err(StoreError::from_sqlx(sqlx::Error::WorkerCrashed));
+        }
+        self.open = false;
+        Ok(())
+    }
 }
 
 impl Deref for OpenTx {

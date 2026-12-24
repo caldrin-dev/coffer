@@ -74,19 +74,17 @@ impl StoreTx {
     /// # Errors
     ///
     /// Fails if the database rejects the commit.
-    pub async fn commit(mut self) -> Result<(), StoreError> {
-        if rows_changed(&mut self.tx).await? != self.changed_before {
-            let moved =
-                sqlx::query("UPDATE household_changes SET number = number + 1 WHERE id = 1")
-                    .execute(&mut *self.tx)
-                    .await
-                    .map_err(StoreError::from_sqlx)?;
-            // Without its row nothing would ever say that something changed.
-            if moved.rows_affected() != 1 {
-                return Err(StoreError::Invalid("the number of changes is missing"));
-            }
-        }
-        self.tx.commit().await
+    pub async fn commit(self) -> Result<(), StoreError> {
+        // Without its row nothing would ever say that something changed: the number is then
+        // NULL, which the table refuses, and the commit fails.
+        let count = format!(
+            "INSERT INTO household_changes (id, number) \
+             SELECT 1, (SELECT number + 1 FROM household_changes WHERE id = 1) \
+             WHERE total_changes() <> {} \
+             ON CONFLICT (id) DO UPDATE SET number = excluded.number",
+            self.changed_before
+        );
+        self.tx.commit_after(count).await
     }
 
     /// Commit the transaction without counting it as a change, for the reason `_why`. Every
