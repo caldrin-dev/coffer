@@ -176,11 +176,22 @@ table refuses one that would. A bank that lowers the amount later changes no lin
 that counts for nothing is listed with the reason: its payment doesn't count, may be a duplicate or was refused, other
 links take all of it, the date is gone, or the bill is in another currency.
 
-**Who writes.** One function in the server, `bills::match_touched`, the only caller of the domain's
-`match_payments`. `StoreTx` notes in `bills_to_match` every transaction, link, item, name and answer its methods
-change, and the matching works that off, item by item, in the same transaction.
+**Who writes.** `bills::Matcher` in the server, the only caller of the domain's `match_payments`. Database triggers
+note in `bills_to_match` every transaction, split, transfer, account, link, item, name and answer that a write changes, and
+`StoreTx::commit` has the matching work that off first, in the same transaction. It judges only the payments that the
+write can matter to: those it touched, those from 60 days before the first bill of an item it touched, and, once a name closes
+a bill, those from that bill's first days on. For the others the answer is what it was.
 
-**When matching an item fails,** the write still commits and every other item is matched. The failing item's links
+**Until the first matching** (step 5) coffer links nothing to an item that was there at the upgrade: `bills_first_matching`
+lists them, and an edit never links months of payments. An item made since is matched at once. The job takes an item off the
+list, which has it matched. A link by hand works from the start. One limit: an amount changed before the job ran isn't
+kept for bills that only a payment closed, as no link says yet that they were paid. Step 5 must judge each bill at the amount its
+versions gave when it was paid.
+
+**A database that can't do the work** is no item's failure: the write commits without new links, all stays noted, and
+the next write or a job tries again. If half a matching can't be taken back, the write isn't committed either.
+
+**When matching an item fails,** because one of its rows can't be read, the write still commits and every other item is matched. The failing item's links
 stay, its open bills are held however old, and a payment with its name waits. The caution `bill_matching_failed` names
 the item and since when, and a job tries again. The forecast is always given, and holds too much for that item until
 the cause is mended.

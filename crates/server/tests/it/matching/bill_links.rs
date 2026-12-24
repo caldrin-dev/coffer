@@ -326,7 +326,7 @@ async fn a_database_fault_is_no_items_failure() {
     let rent = rent().await;
     rent.pay("2026-11-06", 1_200).await;
     let store = &rent.world.server.store;
-    let fault = "CREATE TRIGGER no_audit BEFORE INSERT ON audit_events\
+    let fault = "CREATE TRIGGER no_audit BEFORE INSERT ON audit_events \
                  WHEN NEW.action = 'bill.link' \
                  BEGIN SELECT RAISE(ABORT, 'injected database fault'); END";
     store.execute_unchecked_for_tests(fault, "").await.unwrap();
