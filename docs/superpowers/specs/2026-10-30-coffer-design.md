@@ -745,11 +745,14 @@ it replaces, and a record joins at most one transaction.
     whether the account is bound or not, and while unbound the new id takes the bill's place, not the
     hold's. Where one fits several bills that are gone, or several new ids fit one, nobody knows which is
     which: each keeps only that it isn't the hold.
-  - Otherwise nobody said anything of it, and nothing of the bill passes to it. With the hold gone too and
-    the record fitting it, one purchase is left and the name says which. With the hold still listed the name
+  - Otherwise nobody said anything of it, and nothing of the bill passes to it. With the hold gone too, the
+    name says which purchase it is, whatever its day and amount. With the hold still listed the name
     is refused, and the record goes on to M3 as one that names nothing; one that fits the bill as well joins
-    nothing by its looks and is flagged (M6). Held while unbound, it takes no place, and once bound again
-    its name counts.
+    nothing by its looks. Wherever it goes, it is flagged with the hold's transaction, whatever its day and
+    amount, before anything else it may be, unless a person told those two apart. Held while unbound, it
+    leaves what the hold left, and once bound again is in the hold's transaction.
+    Accepted: one that fits the bill as well joins the hold there without a question, though it may be the
+    bill.
 
   Two that a person merged since are one purchase, and the name counts.
 - **M3 Same amount, same non-empty key.** Records and candidates of one amount and

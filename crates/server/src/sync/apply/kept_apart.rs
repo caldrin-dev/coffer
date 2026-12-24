@@ -7,12 +7,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use coffer_domain::ids::{ConnectionId, SourceRecordId, TransactionId};
-use coffer_domain::matching::{DATE_TOLERANCE_DAYS, REGROUPED_DAYS, Relisting};
+use coffer_domain::matching::{
+    DATE_TOLERANCE_DAYS, MOST_CANDIDATES, Placement, REGROUPED_DAYS, Relisting,
+};
 use coffer_store::{AccountRecord, KeptApart, ProviderAccountRecord, SourceRecord, StoreTx};
 use jiff::civil::Date;
 use jiff::{Span, Timestamp};
 
-use super::matching::incoming;
+use super::matching::{Unplaced, incoming};
 use super::regrouping::{Changed, Reporter};
 use super::{Apply, Record};
 use crate::sync::SyncError;
@@ -210,6 +212,9 @@ pub(super) struct Relisted {
     /// It may as well be a bill taken back as the hold's own, which is still listed: joining
     /// the bill's transaction would leave it beside the hold in silence, so a person is asked.
     pub(super) in_doubt: bool,
+    /// The transaction of the hold it names, still listed, when its name is refused: a person
+    /// is asked if the two are one, however far apart their days and amounts are.
+    pub(super) ask_about: Option<TransactionId>,
 }
 
 impl Apply<'_> {
@@ -237,6 +242,7 @@ impl Apply<'_> {
                 continue;
             };
             let listed = !self.is_vanished(&named.id);
+            let holds_it = named.transaction;
             let says = |source: SourceRecord| incoming(&Record::from_held(source), None);
             let named = says(named);
             let mut gone = Vec::with_capacity(told.len());
@@ -249,18 +255,17 @@ impl Apply<'_> {
                 if self.tx.find_source(self.connection, id).await?.is_none() {
                     let one = incoming(record, None);
                     let mut bills = Vec::new();
-                    let (mut either, mut fits_named) = (false, false);
+                    let mut either = false;
                     for (bill, says) in &gone {
                         match Relisting::of(&one, says, &named) {
                             Relisting::Gone => bills.push(*bill),
                             Relisting::Either => either = true,
-                            Relisting::Named => fits_named = true,
-                            Relisting::Neither => {}
+                            Relisting::Named | Relisting::Neither => {}
                         }
                     }
-                    // Both are gone and it fits the hold: one purchase is left, and its name
-                    // says which.
-                    if bills.is_empty() && !listed && (either || fits_named) {
+                    // The hold is gone too, and nothing says it is the bill: its name says what
+                    // it is, whatever its day and amount.
+                    if bills.is_empty() && !listed {
                         continue;
                     }
                     let in_doubt = bills.is_empty() && either;
@@ -284,6 +289,7 @@ impl Apply<'_> {
                     apart.extend(self.tx.told_apart_from_record(bill).await?);
                 }
                 let relisted = Relisted {
+                    ask_about: holds_it.filter(|_| bills.is_empty()),
                     bills,
                     hold,
                     alone,
@@ -301,6 +307,51 @@ impl Apply<'_> {
     pub(super) fn only_its_name_is_refused(&self, record: &Record) -> bool {
         let relisted = self.relisted.get(&record.provider_id);
         relisted.is_some_and(|one| one.bills.is_empty())
+    }
+
+    /// Puts the hold that `record`, about to become a transaction, names among what `may_be` it,
+    /// before the others, when its name is refused.
+    pub(super) fn add_refused(&self, record: &Record, may_be: &mut Vec<TransactionId>) {
+        let relisted = self.relisted.get(&record.provider_id);
+        if let Some(hold) = relisted.and_then(|one| one.ask_about)
+            && !may_be.contains(&hold)
+        {
+            may_be.truncate(MOST_CANDIDATES - 1);
+            may_be.push(hold);
+        }
+    }
+
+    /// Asks about each of `new` whose name was refused, wherever its placement put it, unless
+    /// it is with the hold it names or someone told those two apart. `becomes` has the
+    /// transaction of each, by its place among them.
+    pub(super) async fn ask_about_refused(
+        &mut self,
+        account: &AccountRecord,
+        new: &[Unplaced],
+        placements: &[Placement],
+        becomes: &HashMap<usize, TransactionId>,
+    ) -> Result<(), SyncError> {
+        let each = new.iter().zip(placements).enumerate();
+        let asks = each.filter_map(|(at, (one, placement))| {
+            let hold = self.relisted.get(&one.record.provider_id)?.ask_about?;
+            let at = match placement {
+                Placement::With(replacement) => replacement,
+                Placement::Join(_) | Placement::New(_) => &at,
+            };
+            let place = *becomes.get(at)?;
+            (hold != place).then_some((place, hold))
+        });
+        let asks: Vec<_> = asks.collect();
+        if asks.is_empty() {
+            return Ok(());
+        }
+        let apart = Pairs::new(&self.standing(account).await?);
+        for (place, hold) in asks {
+            if !apart.apart(place, hold) {
+                self.flag_apart(place, std::iter::once(hold)).await?;
+            }
+        }
+        Ok(())
     }
 
     /// What someone said of the bills that `source`, just stored, is under a new id is said of

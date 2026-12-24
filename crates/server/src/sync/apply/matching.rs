@@ -307,6 +307,7 @@ impl Apply<'_> {
                         placed.becomes.insert(place, here);
                         continue;
                     }
+                    self.add_refused(&one.record, &mut may_be);
                     let created = self.create(account, &one.record, one.held, &may_be).await?;
                     placed.becomes.insert(place, created);
                     self.created.push(Changed {
@@ -325,6 +326,8 @@ impl Apply<'_> {
                 self.attach(*transaction, &one.record, one.held).await?;
             }
         }
+        self.ask_about_refused(account, &new, &placements, &placed.becomes)
+            .await?;
         self.flag_all_repriced(account, &around, &joined, placed.repriced)
             .await
     }
