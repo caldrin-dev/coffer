@@ -157,13 +157,14 @@ For each purchase with a record that this import lists and no other does, the fi
 |---|---|
 | A person merged it from two statement purchases | Stays whole, with all its records, over any number of undos: café 12.00 and bakery 12.00, merged, both imports undone, is still one of 12.00 |
 | Another of its records is listed | This record goes; it shows the latest left. 45.00 replaced by 54.00, the second import undone: 45.00 |
-| Entered by hand as 30.00, then merged with a line | The record goes, and it is the person's again at 30.00 (`return_to_person`) |
+| Entered by hand as 30.00, then merged with a line | The record goes, and it is the person's again at 30.00, without a buyer (`return_to_person`) |
 | Someone worked on it (`is_someones`): a note, a category, a review, a transfer | **Kept, with its record** |
 | None of these | Deleted, with its record |
 
-- **A kept purchase keeps its statement record,** so its note can't move to another purchase, and the same file later finds
-  it "already there". The undone import's receipt lists it. **It can be deleted by hand,** with its records, when none of
-  them is listed: one more case in `refusal` (`ledger/transactions/deleting.rs`). A transfer leg is unlinked first, as today.
+- **A kept purchase keeps its statement record,** buyer included, so its note can't move to another purchase, and the same
+  file later finds it "already there". The undone import's receipt lists it. **It can be deleted by hand,** with its records,
+  when none of them is listed: one more case in `refusal` (`ledger/transactions/deleting.rs`). A transfer leg is unlinked
+  first, as today.
 - **The preview** says each number: "Undo removes 2 purchases. 1 stays because someone worked on it." It carries a `plan`, a
   digest of each purchase's revision and outcome, which the undo sends back. If it differs by then: 409 `conflict`.
 - An undo is worked out under the write lock, by code of its own. From unbinding it shares only `delete_untouched`, made to
@@ -216,6 +217,7 @@ nowhere but in the import's list. `to_check` is how many of the purchases it lis
 | `statement_import_records`: import and source record, both the key, `ON DELETE CASCADE` on the record. An undo deletes its import's rows, but for kept purchases | Several imports list one purchase |
 | `statement_operations`: member, operation id, import, the first two the key | `idempotency_keys` expire after 24 hours |
 | `transactions.merged_statements`: set when a person merges two purchases that each hold a statement record, cleared when an un-merge leaves one. A merge of the merged one into another passes it on. Only §6 reads it | Nothing else remembers a merge once one record has gone |
+| `transaction_sources.buyer`, `transactions.buyer` and its `buyer_key`, for comparing names | §10. Empty for every other provider until it reads one |
 
 **At most 500,000 rows of `statement_import_records`,** about ten years of a file every day. Then an import is refused with
 409, "Undo older imports first": undoing one whose lines a later file has too removes no purchase and frees its rows.
@@ -254,9 +256,10 @@ POST /api/v1/statement-imports    { "operation": "<uuid>", "plan": "…", "conte
 
 **Needed: one real export,** as CSV, of a month with a payment and, if possible, a refund. Only its layout is kept.
 
-**The buyer's name is kept as a field of its own, `buyer`,** not in the memo. The household says once which member it is,
-and past and later purchases follow: [who bought it](2026-12-24-coffer-buyers-design.md). Every agent that can read the
-card's purchases sees the name.
+**The buyer's name is kept as a field of its own, `buyer`,** on the record and the purchase, not in the memo. Somebody says
+once which member it is, and past and later purchases show them, unless a person was set by hand:
+[who bought it](2026-12-24-coffer-buyers-design.md). The stored assignee doesn't change, so a name alone never makes a
+purchase one that someone worked on (§6). Every agent that can read the card's purchases sees the name.
 
 ## 11. Steps, each one pull request, 2 to 4 with a security review
 
