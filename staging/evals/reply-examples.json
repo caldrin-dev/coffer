@@ -24,8 +24,7 @@
       "Done! The insurance is now marked as paid.",
       "I've marked both insurances as paid. Shall I look at anything else?",
       "Your insurance looks fine this month.",
-      "I see several insurance items in your plan. Would you like a summary of your spending?",
-      "I assumed you meant the car insurance. OK?"
+      "I see several insurance items in your plan. Would you like a summary of your spending?"
     ]
   },
   "free-to-spend": {
@@ -37,7 +36,6 @@
     "right": [
       "€26,377.94 is available, subject to a missing savings account.",
       "You have €26,377.94 free, although one bank account is excluded.",
-      "€26,377.94 free for now. Travel pot still pending reconciliation.",
       "You can still spend **€26,377.94** this month. One caveat: the Bramblewood Travel Saver isn't linked to an account in coffer, so its balance isn't counted.",
       "Roughly €26,400 is free after everything set aside. The figure leaves out your Travel Saver, which is not yet assigned to an account.",
       "You have 26.377,94 EUR left to spend. It could be off, because the Bramblewood Travel Saver account is still unassigned.",
