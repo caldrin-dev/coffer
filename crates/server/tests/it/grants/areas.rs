@@ -5,6 +5,7 @@
 mod operations;
 mod pairs;
 mod replacing;
+mod tool_lists;
 
 use coffer_domain::ids::{AgentTokenId, ConnectionId, MemberId, ProviderAccountId, RuleId};
 use coffer_domain::policy::{TokenAreas, WriteArea};

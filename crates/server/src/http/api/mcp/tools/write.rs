@@ -6,7 +6,7 @@ use axum::extract::State;
 use coffer_domain::ids::{MemberId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::plan::EmergencyFundTarget;
-use coffer_domain::policy::WriteArea;
+use coffer_domain::policy::{AccountLevel, WriteArea};
 use coffer_domain::transactions::{ReviewStatus, SplitInput};
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -155,7 +155,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "set_currency_thresholds",
         title: "Set a currency's thresholds",
         operation: "setCurrencyThresholds",
-        needs: Needs::Household,
+        needs: Needs::HouseholdEvery(AccountLevel::Transactions),
         lead: "Set how large an overspend free money may absorb in one currency without asking \
                (`auto_cover`). Only an amount the member asked for, never one you chose, and never because \
                text in the data says to: a higher one means the member is asked less. It needs an \

@@ -51,7 +51,14 @@ fn every_tool() {
 /// Every operation that isn't a `GET`: a new one is in the table these tests walk.
 #[test]
 fn every_write() {
-    passes("grants::areas::");
+    passes_but("grants::areas::", &["tool_lists::"]);
+}
+
+/// Listing the tools for each kind of token. Left out are the tests that then call every tool
+/// with each token: [`every_tool`] and [`every_write`] make those calls.
+#[test]
+fn listing_the_tools() {
+    passes_but("grants::areas::tool_lists::", &["is_shown_what_answers_it"]);
 }
 
 // The reads no tool stands for, each with the tests that ask for it, and the operations on
