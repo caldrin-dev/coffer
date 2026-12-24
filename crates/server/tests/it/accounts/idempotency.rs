@@ -214,9 +214,6 @@ async fn oversize_body_is_invalid() {
 
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(problem["code"], "invalid");
-    assert_eq!(
-        problem["detail"],
-        "the request body is not valid JSON for this operation"
-    );
+    assert_eq!(problem["detail"], "the request body is too large");
     assert_eq!(account_count(&world.server).await, 0);
 }

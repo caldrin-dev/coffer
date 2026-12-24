@@ -490,9 +490,10 @@ async fn enum_query_value_not_echoed() {
         assert!(!body.contains("SECRET"), "{query} was echoed");
         let body: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(body["code"], "invalid");
-        assert_eq!(
-            body["detail"],
-            format!("the `{parameter}` parameter is not valid")
+        let named = format!("the `{parameter}` parameter is not valid: it must be ");
+        assert!(
+            body["detail"].as_str().unwrap().starts_with(&named),
+            "{parameter}"
         );
     }
 }

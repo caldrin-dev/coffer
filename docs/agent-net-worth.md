@@ -571,9 +571,8 @@ nothing. Changing it:
   for a moment;
 - is audited with the old and new codes (`household.settings`).
 
-The currency is one of the codes coffer knows. An unknown one is 400 with the detail
-"the request body is not valid JSON for this operation": it reads that way because the
-code isn't in the type the body is read into. The
+The currency is one of the codes coffer knows. An unknown one is 400, with a detail that
+names `display_currency`. The
 settings answer shows all of them:
 
 ```json

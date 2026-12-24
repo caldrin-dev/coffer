@@ -8,6 +8,7 @@ mod buckets;
 mod categories;
 pub(crate) mod connections;
 mod covers;
+mod explain;
 pub mod extract;
 mod forecast;
 mod free_money;

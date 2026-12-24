@@ -1,6 +1,6 @@
 //! Typed request extractors for the JSON API. Every rejection is a
-//! `400 invalid` problem with a fixed detail that names at most a
-//! documented parameter: never a supplied value or an undocumented name.
+//! `400 invalid` problem whose detail says which documented field or parameter
+//! is at fault and what it takes: never a supplied value or an undocumented name.
 //! A rejection is logged at `debug` with where it happened (a path of
 //! documented names, anything else shown as `?`) and a category, never the
 //! parser's message: it may quote input, and input may be a credential.
@@ -14,10 +14,13 @@ use serde_path_to_error::Segment;
 use utoipa::openapi::path::ParameterIn;
 use utoipa::{IntoParams, ToSchema};
 
+use super::explain::{Noun, Shape, unrecognised};
 use crate::http::problem::Problem;
 
-const BODY_INVALID: &str = "the request body is not valid JSON for this operation";
-const QUERY_UNRECOGNISED: &str = "a query parameter is not recognised or is repeated";
+const BODY_INVALID: &str = "the request body is not valid for this operation";
+const BODY_NOT_SENT_AS_JSON: &str =
+    "the request needs a JSON body and `Content-Type: application/json`";
+const BODY_TOO_LARGE: &str = "the request body is too large";
 const QUERY_INVALID: &str = "the query string is not valid for this operation";
 const PATH_INVALID: &str = "a path parameter is not valid";
 
@@ -67,19 +70,18 @@ where
 
     async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
         if !is_json(request.headers()) {
-            return Err(body_rejected(".", "content_type"));
+            return Err(body_rejected(".", "content_type", BODY_NOT_SENT_AS_JSON));
         }
         let bytes = Bytes::from_request(request, state)
             .await
             .map_err(|rejection| {
-                let category = if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                    "too_large"
+                if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                    body_rejected(".", "too_large", BODY_TOO_LARGE)
                 } else {
-                    "unreadable"
-                };
-                body_rejected(".", category)
+                    body_rejected(".", "unreadable", BODY_INVALID)
+                }
             })?;
-        let value = parse_json::<T>(&bytes)?;
+        let value = parse_json::<T>(&bytes, Noun::Field, &[])?;
         Ok(Self { value, bytes })
     }
 }
@@ -103,28 +105,59 @@ fn is_json(headers: &HeaderMap) -> bool {
     })
 }
 
-/// Deserializes the JSON `bytes` into `T`, trailing content refused.
-pub(super) fn parse_json<T: DeserializeOwned + ToSchema>(bytes: &[u8]) -> Result<T, Problem> {
+/// Deserializes the JSON `bytes` into `T`, trailing content refused. A refusal says why in
+/// the words of [`explain`](super::explain), calling the root's names `noun`s; `beside` are
+/// names that belong there too and that `T` doesn't have.
+pub(super) fn parse_json<T: DeserializeOwned + ToSchema>(
+    bytes: &[u8],
+    noun: Noun,
+    beside: &[String],
+) -> Result<T, Problem> {
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
     match serde_path_to_error::deserialize::<_, T>(&mut deserializer) {
         Ok(value) => match deserializer.end() {
             Ok(()) => Ok(value),
-            Err(error) => Err(body_rejected(".", json_category(&error))),
+            Err(error) => Err(body_rejected(".", json_category(&error), &not_json(&error))),
         },
         Err(error) => {
             let names = schema_names::<T>();
             let path = loggable_path(error.path(), |name| names.iter().any(|known| known == name));
             let category = json_category(error.inner());
-            let problem = body_rejected(&path, category);
             // Text that isn't JSON is no one operation's fault.
-            match operation_at(error.path()).filter(|_| category == "data") {
-                Some(index) => Err(Problem::invalid_request(&format!(
-                    "operations[{index}]: {BODY_INVALID}"
-                ))),
-                None => Err(problem),
+            if category != "data" {
+                return Err(body_rejected(&path, category, &not_json(error.inner())));
             }
+            let detail = given_twice(error.inner(), &names)
+                .or_else(|| {
+                    let sent = serde_json::from_slice(bytes).ok()?;
+                    Shape::of_body::<T>(noun, beside).explain(&sent, error.path())
+                })
+                .unwrap_or_else(|| BODY_INVALID.to_owned());
+            let detail = match operation_at(error.path()) {
+                Some(index) => format!("operations[{index}]: {detail}"),
+                None => detail,
+            };
+            Err(body_rejected(&path, category, &detail))
         }
     }
+}
+
+/// Where `error` found that a body isn't JSON.
+fn not_json(error: &serde_json::Error) -> String {
+    format!(
+        "the request body is not valid JSON, at line {} column {}",
+        error.line(),
+        error.column()
+    )
+}
+
+/// Which of the schema's `names` a body has twice, if that is what `error` says. The parsed
+/// value no longer shows it.
+fn given_twice(error: &serde_json::Error, names: &[String]) -> Option<String> {
+    let said = error.to_string();
+    let (name, _) = said.strip_prefix("duplicate field `")?.split_once('`')?;
+    let known = names.iter().find(|known| *known == name)?;
+    Some(format!("`{known}` is given twice"))
 }
 
 /// Which operation of a batch `path` is in: a batch refused for one says which.
@@ -139,9 +172,9 @@ fn operation_at(path: &serde_path_to_error::Path) -> Option<usize> {
 }
 
 /// Logs a body rejection and returns its problem.
-fn body_rejected(path: &str, category: &'static str) -> Problem {
+fn body_rejected(path: &str, category: &'static str, detail: &str) -> Problem {
     tracing::debug!(path = %path, category = %category, "request body rejected");
-    Problem::invalid_request(BODY_INVALID)
+    Problem::invalid_request(detail)
 }
 
 fn json_category(error: &serde_json::Error) -> &'static str {
@@ -261,10 +294,19 @@ fn parse_query<T: DeserializeOwned + IntoParams>(query: &str) -> Result<T, Probl
     let documented = documented::<T>(&ParameterIn::Query);
     let mut seen: Vec<String> = Vec::new();
     for (name, _) in url::form_urlencoded::parse(query.as_bytes()) {
-        if !documented.iter().any(|known| *known == *name) || seen.iter().any(|s| *s == *name) {
-            return Err(Problem::invalid_request(QUERY_UNRECOGNISED));
+        let Some(known) = documented.iter().find(|known| **known == *name) else {
+            let names: Vec<&str> = documented.iter().map(String::as_str).collect();
+            return Err(Problem::invalid_request(&unrecognised(
+                Noun::Parameter,
+                &names,
+            )));
+        };
+        if seen.contains(known) {
+            return Err(Problem::invalid_request(&format!(
+                "the `{known}` parameter is given twice"
+            )));
         }
-        seen.push(name.into_owned());
+        seen.push(known.clone());
     }
     parse::<T>(query, &ParameterIn::Query, QUERY_INVALID)
 }
@@ -285,10 +327,12 @@ fn parse<T: DeserializeOwned + IntoParams>(
             documented.iter().any(|known| known == name)
         });
         tracing::debug!(path = %path, "parameters rejected");
-        match named(&documented, &error.path().to_string()) {
-            Some(detail) => Problem::invalid_request(&detail),
-            None => Problem::invalid_request(fallback),
-        }
+        let given: Vec<String> = url::form_urlencoded::parse(encoded.as_bytes())
+            .map(|(name, _)| name.into_owned())
+            .collect();
+        let detail =
+            Shape::of_parameters::<T>(location, Noun::Parameter).explain_text(&given, error.path());
+        Problem::invalid_request(detail.as_deref().unwrap_or(fallback))
     })
 }
 
@@ -298,12 +342,4 @@ pub(super) fn documented<T: IntoParams>(location: &ParameterIn) -> Vec<String> {
         .into_iter()
         .map(|parameter| parameter.name)
         .collect()
-}
-
-/// The detail naming `name`, if it is documented.
-pub(super) fn named(documented: &[String], name: &str) -> Option<String> {
-    documented
-        .iter()
-        .any(|known| known == name)
-        .then(|| format!("the `{name}` parameter is not valid"))
 }

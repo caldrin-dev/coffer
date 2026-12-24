@@ -217,7 +217,10 @@ async fn a_refused_argument_is_named_and_what_was_sent_is_not_echoed() {
         panic!("a bad date must be refused");
     };
     assert_eq!(problem["code"], "invalid");
-    assert_eq!(problem["detail"], "the `from` parameter is not valid");
+    assert_eq!(
+        problem["detail"],
+        "the `from` argument is not valid: it must be a date written YYYY-MM-DD"
+    );
 
     let unknown = tool(server, read, "list_accounts", json!({SENT: true})).await;
     let Answer::Problem(problem) = unknown else {

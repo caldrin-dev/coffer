@@ -1,7 +1,10 @@
 //! That each tool answers what its API operation answers; what the tools look like is in
-//! `schemas.rs`, and what reviewing through them does in `review.rs`.
+//! `schemas.rs`, what reviewing through them does in `review.rs`, what a wrong call is told
+//! in `mistakes.rs`, and the words a model works from in `guide.rs`.
 
 mod covers;
+mod guide;
+mod mistakes;
 mod review;
 mod schemas;
 

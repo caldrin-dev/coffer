@@ -465,19 +465,20 @@ async fn query_rejection_does_not_echo() {
     for (uri, detail) in [
         (
             "/api/v1/audit?limit=SECRETVALUE",
-            "the `limit` parameter is not valid",
+            "the `limit` parameter is not valid: it must be a whole number of 0 or more",
         ),
         (
             "/api/v1/audit?SECRETNAME=1",
-            "a query parameter is not recognised or is repeated",
+            "a query parameter is not recognised: this operation takes `entity_type`, \
+             `entity_id`, `member`, `agent`, `from`, `to`, `after`, `limit`",
         ),
         (
             "/api/v1/audit?member=SECRETVALUE",
-            "the `member` parameter is not valid",
+            "the `member` parameter is not valid: it must be an id (a UUID) coffer gave",
         ),
         (
             "/api/v1/audit?member=SECRETVALUE&member=SECRETVALUE",
-            "a query parameter is not recognised or is repeated",
+            "the `member` parameter is given twice",
         ),
     ] {
         let (status, body) = get(&world.server, uri, Some(&token)).await;
@@ -544,7 +545,10 @@ async fn path_rejection_does_not_echo() {
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(body["code"], "invalid");
-    assert_eq!(body["detail"], "the `id` parameter is not valid");
+    assert_eq!(
+        body["detail"],
+        "the `id` parameter is not valid: it must be an id (a UUID) coffer gave"
+    );
     assert!(
         !body.to_string().contains("SECRET"),
         "the response must not contain the secret"
@@ -566,7 +570,19 @@ struct Body1 {
 
 #[tokio::test]
 async fn json_rejection_does_not_echo() {
-    for body in SECRET_BODIES {
+    let details = [
+        "a field is not recognised: this operation takes `count`, `kind`",
+        "`count` is not valid: it must be a whole number of 0 or more",
+        "`kind` is not valid: it must be `plain`",
+        "the request body is not valid JSON, at line 1 column 13",
+        "`kind` is not valid: it must be `plain`",
+    ];
+    let twice = r#"{"count": 1, "count": 2, "kind": "SECRETVALUE"}"#;
+    let cases = SECRET_BODIES
+        .into_iter()
+        .zip(details)
+        .chain([(twice, "`count` is given twice")]);
+    for (body, detail) in cases {
         let request = Request::post("/")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body))
@@ -575,10 +591,7 @@ async fn json_rejection_does_not_echo() {
             .await
             .unwrap_err();
         let body = rejection_body(problem).await;
-        assert_eq!(
-            body["detail"],
-            "the request body is not valid JSON for this operation"
-        );
+        assert_eq!(body["detail"], detail);
     }
 
     let request = Request::post("/")
