@@ -5,7 +5,7 @@
 //! `Matcher` works that off in the same transaction, right before it commits. So a link is never
 //! behind what it rests on, and nothing is left to make good after a crash. `input` reads what the
 //! domain's rules need, `kept` what a change of plan leaves of bills already paid, and `said` what
-//! people said of a payment that is merged or deleted.
+//! people said of a payment that is merged or deleted, or of an item that is deleted.
 
 mod input;
 mod kept;
@@ -18,15 +18,14 @@ use std::time::Duration;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::bills::{
-    BillId, BillLink, BillPayment, DueDate, EARLY_DAYS, LinkBasis, SAME_AMOUNT_DAYS, Weight,
-    match_payments,
+    BillId, BillLink, DueDate, EARLY_DAYS, LinkBasis, SAME_AMOUNT_DAYS, Weight, match_payments,
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
 use coffer_domain::time::Clock;
 use coffer_store::{
-    BillMatcher, BillPaymentRecord, BillPaymentScope, BillsTouched, ItemBills, LinkMadeBy, Store,
-    StoreError, StoreTx,
+    BillMatcher, BillPaymentRecord, BillPaymentScope, BillsTouched, ItemBills, LinkMadeBy,
+    PaymentRow, Store, StoreError, StoreTx,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -38,13 +37,13 @@ use self::input::ReadItem;
 use crate::tasks::{Backoff, pause, supervise};
 
 pub(crate) use self::kept::PlanBefore;
-pub(crate) use self::said::SaidOfBills;
+pub(crate) use self::said::{ItemSaid, SaidOfBills};
 
 /// Who the audit log says made or took back coffer's own links.
 const REASON: &str = "system:bills";
 
-/// How often what waits is looked at again: an item whose matching failed, and a payment that was
-/// dated after its day.
+/// How often what waits is looked at again: an item whose matching failed, a payment that couldn't
+/// be read, and one that was dated after its day.
 const LOOK_AGAIN: Duration = Duration::from_mins(5);
 
 /// Matches payments with bills before each commit of the store it is given to.
@@ -111,9 +110,8 @@ impl Matcher {
             // That says nothing of any item. All stays noted as it was.
             return Ok(());
         }
-        let items = touched.items.iter();
-        let failing = items.map(|item| (*item, now)).collect();
-        if let Err(error) = tx.bills_fail(&failing).await {
+        let failing = touched.awake.iter().map(ToString::to_string).collect();
+        if let Err(error) = tx.bills_fail(now, &failing).await {
             tracing::error!(?error, "since when bills stay unmatched isn't noted");
         }
         Ok(())
@@ -129,13 +127,20 @@ impl Matcher {
         let zone = chosen.map_or_else(|| self.default_zone.clone(), |zone| zone.zone().clone());
         let day = now.to_zoned_datetime(zone).date();
         let month = CalendarMonth::of(day).map_err(|_| StoreError::Invalid("no such month"))?;
-        let household = Household::new(input::read_items(tx, month).await?, day);
-        household.match_touched(tx, now, touched).await?;
-        let failing = input::failing(&household.read);
-        let failing: BTreeMap<PlannedItemId, Timestamp> = failing
-            .map(|item| (item, touched.failing.get(&item).copied().unwrap_or(now)))
-            .collect();
-        tx.bills_matched(day, &failing).await
+        let (read, mut unreadable) = input::read_items(tx, month, touched).await?;
+        // Those of before are read by themselves, as nothing below may reach them.
+        let before = tx.payments_for_bills(BillPaymentScope::Unreadable).await?;
+        unreadable.extend(before.unreadable);
+        let household = Household::new(read, day);
+        household
+            .match_touched(tx, now, touched, &mut unreadable)
+            .await?;
+        // Said once: it is tried again every few minutes.
+        for id in unreadable.difference(&touched.unreadable) {
+            tracing::error!(?id, "a payment or an item can't be read, and is left out");
+        }
+        unreadable.extend(input::failing(&household.read).map(|item| item.to_string()));
+        tx.bills_matched(day, now, &unreadable).await
     }
 }
 
@@ -170,24 +175,27 @@ impl Household {
         tx: &mut StoreTx,
         touched: &BillsTouched,
     ) -> Result<Option<Date>, StoreError> {
-        let is_linked_one = tx.is_linked_one_touched().await?;
-        if touched.items.is_empty() && !is_linked_one {
-            return Ok(None);
-        }
-        // An item that can't be read, or a link that counts no more, says nothing of its days.
-        let mut failing = input::failing(&self.read);
-        let all = is_linked_one || failing.any(|item| touched.items.contains(&item));
-        let of = whole(&self.read).filter(|one| all || touched.items.contains(&one.item.id));
+        let is_linked_one = tx.is_linked_one_touched(self.day).await?;
+        let failing: BTreeSet<_> = input::failing(&self.read).collect();
+        // An item that can't be read, or can again, and a link that counts no more say nothing of
+        // the days they reach. One that still fails since before, and that nothing touched, changes
+        // nothing.
+        let all = is_linked_one
+            || !failing.is_disjoint(&touched.awake)
+            || touched.failing.keys().any(|item| !failing.contains(item));
+        let of = whole(&self.read).filter(|one| all || touched.awake.contains(&one.item.id));
         let first = of.map(|bills| bills.item.owed_from).min();
         Ok(first.map(|day| day.saturating_sub(Span::new().days(SAME_AMOUNT_DAYS))))
     }
 
     /// Those payments of `scope` without a link that a confirmed name fits or whose amount is a
-    /// bill's. No other can be linked, and most purchases are neither.
+    /// bill's. No other can be linked, and most purchases are neither. Adds what it can't read to
+    /// `unreadable`.
     async fn may_pay(
         &self,
         tx: &mut StoreTx,
         scope: BillPaymentScope<'_>,
+        unreadable: &mut BTreeSet<String>,
     ) -> Result<BTreeSet<TransactionId>, StoreError> {
         let of = self.matched();
         let names: Vec<_> = of
@@ -204,7 +212,8 @@ impl Household {
             .filter_map(|name| name.words().max_by_key(|word| word.len()));
         let longest = longest.collect();
         let payments = tx.unlinked_payments(scope, &amounts, &longest).await?;
-        let may = payments.iter().filter(|one| {
+        unreadable.extend(payments.unreadable);
+        let may = payments.rows.iter().filter(|one| {
             amounts.contains(&one.amount_minor) || {
                 let words = input::words(one.payee.as_deref(), &one.description);
                 names.iter().any(|name| name.fits(&words))
@@ -217,21 +226,25 @@ impl Household {
     ///
     /// A payment that none of the writes touched was judged before, so only what they changed can
     /// change its answer. That bounds what is read, and so how long the write lock is held.
+    ///
+    /// One that can't be read is left out and added to `unreadable`. Nobody knows whether it still
+    /// pays its bill, so a link it has stays, and that bill takes no other payment.
     async fn match_touched(
         &self,
         tx: &mut StoreTx,
         now: Timestamp,
         touched: &BillsTouched,
+        unreadable: &mut BTreeSet<String>,
     ) -> Result<(), StoreError> {
         let changed = tx.links_to_judge_again().await?;
         let mut kept = Vec::new();
         let mut judged = Vec::new();
-        let mut unreadable = BTreeSet::new();
+        let mut taken = BTreeSet::new();
         for one in &self.read {
             match one {
                 ReadItem::Failing { links, paying, .. } => {
                     kept.extend(links);
-                    unreadable.extend(paying);
+                    taken.extend(paying);
                 }
                 ReadItem::Whole(bills) => {
                     let links = bills.records.payments.iter().map(BillPaymentRecord::link);
@@ -243,9 +256,12 @@ impl Household {
             }
         }
         let since = self.since(tx, touched).await?;
-        let mut may = self.may_pay(tx, BillPaymentScope::Touched).await?;
+        let mut may = self
+            .may_pay(tx, BillPaymentScope::Touched, unreadable)
+            .await?;
         if let Some(since) = since {
-            may.extend(self.may_pay(tx, BillPaymentScope::Since(since)).await?);
+            let scope = BillPaymentScope::Since(since);
+            may.extend(self.may_pay(tx, scope, unreadable).await?);
         }
         may.extend(judged.iter().map(|link| link.transaction));
         if may.is_empty() {
@@ -253,13 +269,27 @@ impl Household {
         }
         may.extend(kept.iter().map(|link| link.transaction));
 
+        let payments = read_payments(tx, &may, &taken, unreadable).await?;
+        let is_unread = |link: &BillLink| {
+            !unreadable.is_empty() && unreadable.contains(&link.transaction.to_string())
+        };
+        let (stay, judged): (Vec<_>, Vec<_>) = judged.into_iter().partition(is_unread);
+        kept.extend(stay);
+        let held = kept.iter().filter(|link| is_unread(link));
+        let held: BTreeSet<BillId> = held.map(|link| link.bill).collect();
+
         let of: Vec<&ItemBills> = whole(&self.read).collect();
         let items = self.read.iter().map(|one| match one {
             ReadItem::Failing { item, .. } => item.clone(),
-            ReadItem::Whole(bills) => input::bill_item(bills, self.dates[&bills.item.id].clone()),
+            ReadItem::Whole(bills) => {
+                let item = bills.item.id;
+                let mut dates = self.dates[&item].clone();
+                dates.retain(|due| !held.contains(&BillId { item, on: due.on() }));
+                input::bill_item(bills, dates)
+            }
         });
         let mut input = input::without_payments(self.day, items.collect(), &of);
-        input.payments = read_payments(tx, &may, &kept, &unreadable).await?;
+        input.payments = input::payments(payments, &kept);
         input.links = kept;
         let mut made = Vec::new();
         let mut since = since.unwrap_or(Date::MAX);
@@ -279,13 +309,14 @@ impl Household {
                 break;
             }
             since = from;
-            let mut more = self.may_pay(tx, BillPaymentScope::Since(from)).await?;
+            let scope = BillPaymentScope::Since(from);
+            let mut more = self.may_pay(tx, scope, unreadable).await?;
             more.retain(|payment| !may.contains(payment));
             if more.is_empty() {
                 break;
             }
-            let read = read_payments(tx, &more, &[], &unreadable).await?;
-            input.payments.extend(read);
+            let read = read_payments(tx, &more, &taken, unreadable).await?;
+            input.payments.extend(input::payments(read, &[]));
             may.extend(more);
         }
         write(tx, now, judged, made).await
@@ -318,18 +349,20 @@ fn whole(read: &[ReadItem]) -> impl Iterator<Item = &ItemBills> {
     })
 }
 
-/// These payments as the rules read them, but for those `unreadable` links may take.
+/// These payments, but for those `taken` by links that can't be read. Adds the payments that can't
+/// be to `unreadable`.
 async fn read_payments(
     tx: &mut StoreTx,
     these: &BTreeSet<TransactionId>,
-    links: &[BillLink],
-    unreadable: &BTreeSet<TransactionId>,
-) -> Result<Vec<BillPayment>, StoreError> {
-    let these: Vec<TransactionId> = these.difference(unreadable).copied().collect();
-    let rows = tx
+    taken: &BTreeSet<TransactionId>,
+    unreadable: &mut BTreeSet<String>,
+) -> Result<Vec<PaymentRow>, StoreError> {
+    let these: Vec<TransactionId> = these.difference(taken).copied().collect();
+    let read = tx
         .payments_for_bills(BillPaymentScope::These(&these))
         .await?;
-    Ok(input::payments(rows, links))
+    unreadable.extend(read.unreadable);
+    Ok(read.rows)
 }
 
 /// Writes the links `made`, and takes back those `judged` again that aren't among them.

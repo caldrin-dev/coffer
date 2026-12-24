@@ -27,7 +27,8 @@ pub(super) enum ReadItem {
     },
 }
 
-/// Every item with its bills. One that can't be read keeps no other from being read.
+/// Every item with its bills, and the ids that can't be read of any. An item that can't be read
+/// keeps no other from being read, and is logged unless it failed before, as `known` says.
 ///
 /// # Errors
 ///
@@ -35,24 +36,29 @@ pub(super) enum ReadItem {
 pub(super) async fn read_items(
     tx: &mut StoreTx,
     month: CalendarMonth,
-) -> Result<Vec<ReadItem>, StoreError> {
+    known: &coffer_store::BillsTouched,
+) -> Result<(Vec<ReadItem>, BTreeSet<String>), StoreError> {
     match tx.every_item_bills(month).await {
         Ok(all) => {
             let bills = all.into_iter();
             let bills = bills.filter(|one| one.item.schedule.item_type() != PlanItemType::Goal);
-            return Ok(bills.map(|one| ReadItem::Whole(Box::new(one))).collect());
+            let read = bills.map(|one| ReadItem::Whole(Box::new(one))).collect();
+            return Ok((read, BTreeSet::new()));
         }
         Err(error) if error.is_database_fault() => return Err(error),
         // Some row doesn't parse: which item's is found one by one.
         Err(_) => {}
     }
     let mut read = Vec::new();
-    for item in tx.bill_item_ids().await? {
+    let ids = tx.bill_item_ids().await?;
+    for item in ids.rows {
         read.push(match tx.item_bills(item, month).await {
             Ok(bills) => ReadItem::Whole(Box::new(bills)),
             Err(error) if error.is_database_fault() => return Err(error),
             Err(error) => {
-                tracing::error!(%item, ?error, "the bills of an item can't be matched");
+                if !known.failing.contains_key(&item) {
+                    tracing::error!(%item, ?error, "the bills of an item can't be matched");
+                }
                 let left = tx.readable_bills_of(item).await?;
                 ReadItem::Failing {
                     item: BillItem {
@@ -69,7 +75,7 @@ pub(super) async fn read_items(
             }
         });
     }
-    Ok(read)
+    Ok((read, ids.unreadable))
 }
 
 pub(super) fn confirmed(

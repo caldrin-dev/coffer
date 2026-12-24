@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use coffer_domain::audit::AuditChanges;
 use coffer_domain::bills::{BillId, BillLink, BillState, Bills, DueDate, Weight};
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::money::Money;
@@ -28,8 +29,22 @@ pub(crate) struct PlanBefore {
 impl PlanBefore {
     /// # Errors
     ///
-    /// Storage failures, including an unknown item.
+    /// Storage failures, including an unknown item and one with a row that no longer parses, which
+    /// is logged with its item: nobody could say then what its bills were paid at.
     pub(crate) async fn read(
+        tx: &mut StoreTx,
+        item: PlannedItemId,
+        day: Date,
+        month: CalendarMonth,
+    ) -> Result<Self, StoreError> {
+        let read = Self::read_all(tx, item, day, month).await;
+        if let Err(error) = &read {
+            tracing::error!(%item, ?error, "an item can't be changed: its bills can't be read");
+        }
+        read
+    }
+
+    async fn read_all(
         tx: &mut StoreTx,
         item: PlannedItemId,
         day: Date,
@@ -43,19 +58,28 @@ impl PlanBefore {
         // A payment may pay other items' bills too, and counts for no more than it is.
         let links = tx.bill_payments_of(&linked).await?;
         let links: Vec<BillLink> = links.iter().map(BillPaymentRecord::link).collect();
-        let rows = tx
+        let payments = tx
             .payments_for_bills(BillPaymentScope::These(&linked))
             .await?;
         let mut read = input::bill_item(&bills, Vec::new());
         // A paused item's bills were paid all the same.
         read.dates = input::at_kept_amounts(&bills, dates.clone());
+        // Nobody knows whether a payment that can't be read still pays its bill, so it does.
+        let unread = bills.records.payments.iter();
+        let unread = unread.filter(|one| {
+            let unreadable = &payments.unreadable;
+            unreadable.contains(&one.transaction.to_string())
+        });
+        let unread: BTreeSet<Date> = unread.map(|one| one.bill.on).collect();
+        let unread = read.dates.iter().filter(|due| unread.contains(&due.on()));
+        let unread: Vec<_> = unread.map(|due| (due.on(), (due.amount(), true))).collect();
         let mut all = input::without_payments(day, vec![read], &[&bills]);
-        all.payments = input::payments(rows, &links);
+        all.payments = input::payments(payments.rows, &links);
         all.links = links;
         let read = Bills::new(&all);
         let paid = read.iter().filter(|bill| bill.state == BillState::Paid);
         let paid = paid.map(|bill| (bill.id.on, (bill.amount, !bill.payments.is_empty())));
-        let paid = paid.collect();
+        let paid = paid.chain(unread).collect();
         Ok(Self {
             day,
             month,
@@ -67,17 +91,21 @@ impl PlanBefore {
 
     /// Once the plan has changed: moves the links whose dates moved, by their order in the month,
     /// keeps the amount of each paid bill, and has coffer's links to the others judged again. What
-    /// people said of a date stays on it.
+    /// people said of a date stays on it. Records in `changes` the links that moved.
     ///
     /// # Errors
     ///
     /// Storage failures.
-    pub(crate) async fn keep(self, tx: &mut StoreTx) -> Result<(), StoreError> {
+    pub(crate) async fn keep(
+        self,
+        tx: &mut StoreTx,
+        changes: AuditChanges,
+    ) -> Result<AuditChanges, StoreError> {
         let item = self.bills.item.id;
         let now = tx.item_bills(item, self.month).await?;
         let dates = input::planned_dates(&now, input::last_day(&now, self.day));
         let moved = self.moved(&now, &dates);
-        self.move_links(tx, &moved).await?;
+        let went = self.move_links(tx, &moved).await?;
 
         let before: BTreeMap<Date, &DueDate> =
             self.dates.iter().map(|due| (due.on(), due)).collect();
@@ -91,18 +119,26 @@ impl PlanBefore {
             if link.basis.weight() != Weight::Coffer {
                 continue;
             }
-            let to = moved.get(&on).copied().unwrap_or(on);
-            // Its date has none left in the month, and another bill moved to that day.
+            let to = went.get(&(link.transaction, on)).copied().unwrap_or(on);
+            // It has no other day to go to, and another bill moved to its own.
             let is_displaced = to == on && taken.contains(&on);
             let says = |due: &&DueDate| (due.amount(), due.category(), due.is_approximate());
-            let changed = before.get(&on).map(says) != planned.get(&to).map(says);
-            if is_displaced || changed && !self.paid.contains_key(&on) {
+            let differs = before.get(&on).map(says) != planned.get(&to).map(says);
+            if is_displaced || differs && !self.paid.contains_key(&on) {
                 let bill = BillId { item, on: to };
                 tx.judge_link_again(&BillLink { bill, ..link }, true)
                     .await?;
             }
         }
-        Ok(())
+        if went.is_empty() {
+            return Ok(changes);
+        }
+        let from = went.keys().map(|(payment, on)| format!("{payment} {on}"));
+        let to = went
+            .iter()
+            .map(|((payment, _), on)| format!("{payment} {on}"));
+        let [from, to] = [from.collect::<Vec<_>>(), to.collect()].map(|all| all.join(","));
+        Ok(changes.change("bill_links", from, to))
     }
 
     /// Keeps the amount of each paid bill that the plan now says another of. An amount kept before
@@ -176,33 +212,38 @@ impl PlanBefore {
         moved
     }
 
+    /// Moves each link with its bill, and answers where each that moved went, by its payment and
+    /// the day it was on. Days keep their order, so once the links that go first are gone each
+    /// finds its day free, unless a link of the same payment stays there: then it stays too.
     async fn move_links(
         &self,
         tx: &mut StoreTx,
         moved: &BTreeMap<Date, Date>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<BTreeMap<(TransactionId, Date), Date>, StoreError> {
         let links = &self.bills.records.payments;
-        let stays = |one: &BillPaymentRecord, on: Date| {
-            let mut others = links
-                .iter()
-                .filter(|other| other.transaction == one.transaction);
-            others.any(|other| other.bill.on == on && !moved.contains_key(&on))
-        };
-        let moving: Vec<(&BillPaymentRecord, Date)> = links
+        let taken = links.iter().map(|one| (one.transaction, one.bill.on));
+        let mut taken: BTreeSet<(TransactionId, Date)> = taken.collect();
+        let waiting = links
             .iter()
-            .filter_map(|one| Some((one, *moved.get(&one.bill.on)?)))
-            // Of two links of one payment none takes the other's place.
-            .filter(|(one, to)| !stays(one, *to))
-            .collect();
-        // All leave before any arrives: one may go where another was.
-        for (one, _) in &moving {
-            tx.delete_bill_payment(one.transaction, one.bill).await?;
+            .filter_map(|one| Some((one.transaction, one.bill, *moved.get(&one.bill.on)?)));
+        let mut waiting: Vec<_> = waiting.collect();
+        let mut went = BTreeMap::new();
+        loop {
+            let mut left = Vec::new();
+            for &(payment, bill, to) in &waiting {
+                if taken.contains(&(payment, to)) {
+                    left.push((payment, bill, to));
+                    continue;
+                }
+                tx.move_bill_payment(payment, bill, to).await?;
+                taken.remove(&(payment, bill.on));
+                taken.insert((payment, to));
+                went.insert((payment, bill.on), to);
+            }
+            if left.len() == waiting.len() {
+                return Ok(went);
+            }
+            waiting = left;
         }
-        for (one, to) in moving {
-            let bill = BillId { on: to, ..one.bill };
-            tx.put_bill_payment(&BillPaymentRecord { bill, ..*one })
-                .await?;
-        }
-        Ok(())
     }
 }

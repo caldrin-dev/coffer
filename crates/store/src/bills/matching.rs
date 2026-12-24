@@ -1,6 +1,6 @@
-//! What the matching of payments with bills reads and writes (bill matching design §5). The
-//! triggers of migration 0052 note in `bills_to_match` what each write touched, and
-//! [`StoreTx::commit`] has it worked off first, by whatever [`Store::match_bills_with`] was given.
+//! What the matching of payments with bills reads and writes (bill matching design §5).
+//! [`StoreTx::commit`] has what a write touched worked off first, by whatever
+//! [`Store::match_bills_with`] was given. `noted.rs` holds the note of it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -11,7 +11,6 @@ use coffer_domain::bills::{BillId, BillLink, PaymentPart};
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::CalendarMonth;
-use jiff::Timestamp;
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
@@ -44,23 +43,48 @@ pub trait BillMatcher: Debug + Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
 }
 
-/// The items that the writes since the last matching touched.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct BillsTouched {
-    pub items: BTreeSet<PlannedItemId>,
-    /// Since when matching each item fails, of those it does for.
-    pub failing: BTreeMap<PlannedItemId, Timestamp>,
-}
-
 /// Which payments to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BillPaymentScope<'a> {
     /// Those the writes since the last matching touched.
     Touched,
+    /// Those that couldn't be read before.
+    Unreadable,
     /// Those from a day on.
     Since(Date),
     /// These.
     These(&'a [TransactionId]),
+}
+
+/// What could be read. A row that no longer parses keeps no other from being read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Readable<T> {
+    pub rows: Vec<T>,
+    /// The ids, as they are stored, of those that couldn't be.
+    pub unreadable: BTreeSet<String>,
+}
+
+impl<T> Readable<T> {
+    /// Reads each of `rows`, whose ids are in the column `id`, with `read`.
+    fn of(
+        rows: &[SqliteRow],
+        mut read: impl FnMut(&SqliteRow) -> Result<T, StoreError>,
+    ) -> Result<Self, StoreError> {
+        let mut found = Self {
+            rows: Vec::with_capacity(rows.len()),
+            unreadable: BTreeSet::new(),
+        };
+        for row in rows {
+            match read(row) {
+                Ok(one) => found.rows.push(one),
+                Err(error) if error.is_database_fault() => return Err(error),
+                Err(_) => {
+                    found.unreadable.insert(text(row, "id")?);
+                }
+            }
+        }
+        Ok(found)
+    }
 }
 
 /// What tells whether a payment may be a bill's at all. Whether it counts isn't read yet.
@@ -141,24 +165,13 @@ macro_rules! payments {
     };
 }
 
-/// Adds the row of one split, or of a payment with none, to the payments read so far.
-fn add_row(found: &mut Vec<PaymentRow>, row: &SqliteRow) -> Result<(), StoreError> {
-    let transaction: TransactionId = parsed(row, "id")?;
+/// The payment of a row, with the part of the one split the row holds, or all of one with none.
+fn payment_row(row: &SqliteRow) -> Result<PaymentRow, StoreError> {
     let category: Option<CategoryId> = parsed_opt(row, "category_id")?;
-    let is_a_goals = text_opt(row, "goal_id")?.is_some();
     let paid = int(row, "amount_minor")?.saturating_neg();
     let part: Option<i64> = row.try_get("minor_units").map_err(StoreError::from_sqlx)?;
-    let part = PaymentPart {
-        category,
-        amount_minor: part.map_or(paid, i64::saturating_neg),
-    };
-    if let Some(last) = found.last_mut().filter(|it| it.transaction == transaction) {
-        last.parts.push(part);
-        last.is_a_goals |= is_a_goals;
-        return Ok(());
-    }
-    found.push(PaymentRow {
-        transaction,
+    Ok(PaymentRow {
+        transaction: parsed(row, "id")?,
         posted_on: parsed(row, "posted_on")?,
         amount: Money {
             minor_units: paid,
@@ -166,11 +179,13 @@ fn add_row(found: &mut Vec<PaymentRow>, row: &SqliteRow) -> Result<(), StoreErro
         },
         payee: text_opt(row, "imported_payee")?,
         description: text(row, "raw_description")?,
-        parts: vec![part],
-        is_a_goals,
+        parts: vec![PaymentPart {
+            category,
+            amount_minor: part.map_or(paid, i64::saturating_neg),
+        }],
+        is_a_goals: text_opt(row, "goal_id")?.is_some(),
         may_be_duplicate: int(row, "flag_possible_duplicate")? == 1,
-    });
-    Ok(())
+    })
 }
 
 impl Store {
@@ -181,34 +196,9 @@ impl Store {
         // Every service of a server shares one store, and with it the matcher given first.
         let _ = self.matcher.set(matcher);
     }
-
-    /// Whether anything is noted to be matched, what waits included.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures.
-    pub async fn bills_wait(&self) -> Result<bool, StoreError> {
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bills_to_match)")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(StoreError::from_sqlx)
-    }
 }
 
 impl StoreTx {
-    /// Has this transaction's commit look again at what waits.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures.
-    pub async fn wake_waiting_bills(&mut self) -> Result<(), StoreError> {
-        sqlx::query("UPDATE bills_to_match SET waits = 0 WHERE waits = 1")
-            .execute(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        Ok(())
-    }
-
     /// Who said of which items that `transaction` isn't theirs.
     ///
     /// # Errors
@@ -227,107 +217,18 @@ impl StoreTx {
         rows.iter().map(super::refusal_from_row).collect()
     }
 
-    /// Works off what this transaction touched, if there is anything and somebody to do it.
-    pub(crate) async fn match_bills(&mut self) -> Result<(), StoreError> {
-        let Some(matcher) = self.matcher.get().cloned() else {
-            return Ok(());
-        };
-        let is_touched: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bills_to_match WHERE waits = 0)")
-                .fetch_one(&mut *self.tx)
-                .await
-                .map_err(StoreError::from_sqlx)?;
-        if is_touched {
-            matcher.match_touched(self).await?;
-        }
-        Ok(())
-    }
-
-    /// The items noted to be matched, those that wait included.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures, or a row that no longer parses.
-    pub async fn bills_touched(&mut self) -> Result<BillsTouched, StoreError> {
-        let rows =
-            sqlx::query("SELECT item_id, failing_since FROM bills_to_match WHERE item_id NOTNULL")
-                .fetch_all(&mut *self.tx)
-                .await
-                .map_err(StoreError::from_sqlx)?;
-        let mut touched = BillsTouched::default();
-        for row in &rows {
-            let item = parsed(row, "item_id")?;
-            touched.items.insert(item);
-            if let Some(since) = crate::convert::time_opt(row, "failing_since")? {
-                touched.failing.insert(item, since);
-            }
-        }
-        Ok(touched)
-    }
-
-    /// Takes off the note everything the matching looked at, but for the items it fails for, each
-    /// with since when, and the payments dated after `day`. Those wait.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures, including an item that does not exist.
-    pub async fn bills_matched(
-        &mut self,
-        day: Date,
-        failing: &BTreeMap<PlannedItemId, Timestamp>,
-    ) -> Result<(), StoreError> {
-        sqlx::query(
-            "DELETE FROM bills_to_match WHERE item_id NOTNULL OR transaction_id IN \
-             (SELECT id FROM transactions WHERE posted_on <= ?)",
-        )
-        .bind(day.to_string())
-        .execute(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        self.bills_fail(failing).await
-    }
-
-    /// Notes that matching these items fails, each since when. They wait, and so does everything
-    /// else that is noted.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures, including an item that does not exist.
-    pub async fn bills_fail(
-        &mut self,
-        failing: &BTreeMap<PlannedItemId, Timestamp>,
-    ) -> Result<(), StoreError> {
-        for (item, since) in failing {
-            sqlx::query(
-                "INSERT INTO bills_to_match (item_id, failing_since, waits) VALUES (?, ?, 1) \
-                 ON CONFLICT (item_id) DO UPDATE SET \
-                 failing_since = coalesce(failing_since, excluded.failing_since)",
-            )
-            .bind(item.to_string())
-            .bind(since.as_millisecond())
-            .execute(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        }
-        sqlx::query("UPDATE bills_to_match SET waits = 1 WHERE waits = 0")
-            .execute(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        Ok(())
-    }
-
     /// Every item that isn't a goal, by id, paused ones included.
     ///
     /// # Errors
     ///
-    /// Backend failures, or an id that no longer parses.
-    pub async fn bill_item_ids(&mut self) -> Result<Vec<PlannedItemId>, StoreError> {
+    /// Backend failures.
+    pub async fn bill_item_ids(&mut self) -> Result<Readable<PlannedItemId>, StoreError> {
         let rows =
             sqlx::query("SELECT id FROM planned_items WHERE item_type <> 'goal' ORDER BY id")
                 .fetch_all(&mut *self.tx)
                 .await
                 .map_err(StoreError::from_sqlx)?;
-        rows.iter().map(|row| parsed(row, "id")).collect()
+        Readable::of(&rows, |row| parsed(row, "id"))
     }
 
     /// [`Self::item_bills`] of every item, by id: all or nothing, in a few reads.
@@ -499,21 +400,6 @@ impl StoreTx {
         Ok(found)
     }
 
-    /// Whether a transaction that was touched has a link, whoever made it.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures.
-    pub async fn is_linked_one_touched(&mut self) -> Result<bool, StoreError> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM bills_to_match AS noted \
-             JOIN bill_payments AS link ON link.transaction_id = noted.transaction_id)",
-        )
-        .fetch_one(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)
-    }
-
     /// The payments of `scope` without a link, whether or not they count yet: every one of an
     /// amount of `amounts`, each above 0, and every one with a word of `words`, each folded as the
     /// domain folds names. Others may be among them, since only the domain compares words. It may
@@ -521,13 +407,13 @@ impl StoreTx {
     ///
     /// # Errors
     ///
-    /// Backend failures, or a row that no longer parses.
+    /// Backend failures.
     pub async fn unlinked_payments(
         &mut self,
         scope: BillPaymentScope<'_>,
         amounts: &BTreeSet<i64>,
         words: &BTreeSet<&str>,
-    ) -> Result<Vec<BriefPayment>, StoreError> {
+    ) -> Result<Readable<BriefPayment>, StoreError> {
         let mut query = QueryBuilder::<Sqlite>::new(
             "SELECT t.id, t.amount_minor, t.imported_payee, t.raw_description FROM transactions t \
              WHERE t.pending = 0 AND t.flag_source_removed = 0 AND t.amount_minor < 0 \
@@ -548,26 +434,26 @@ impl StoreTx {
             .fetch_all(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;
-        let brief = |row: &SqliteRow| {
+        Readable::of(&rows, |row| {
             Ok(BriefPayment {
                 transaction: parsed(row, "id")?,
                 amount_minor: int(row, "amount_minor")?.saturating_neg(),
                 payee: text_opt(row, "imported_payee")?,
                 description: text(row, "raw_description")?,
             })
-        };
-        rows.iter().map(brief).collect()
+        })
     }
 
-    /// The payments of `scope` that count, by id.
+    /// The payments of `scope` that count, by id. One with a row that no longer parses isn't
+    /// among them, not even in part.
     ///
     /// # Errors
     ///
-    /// Backend failures, or a row that no longer parses.
+    /// Backend failures.
     pub async fn payments_for_bills(
         &mut self,
         scope: BillPaymentScope<'_>,
-    ) -> Result<Vec<PaymentRow>, StoreError> {
+    ) -> Result<Readable<PaymentRow>, StoreError> {
         let mut query = QueryBuilder::<Sqlite>::new(payments!());
         push_scope(&mut query, scope);
         query.push(" ORDER BY t.id, s.position");
@@ -576,30 +462,42 @@ impl StoreTx {
             .fetch_all(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;
-        let mut found = Vec::new();
-        for row in &rows {
-            add_row(&mut found, row)?;
+        let mut found = Readable::of(&rows, payment_row)?;
+        // Each row is one split, and those of a payment follow each other.
+        found.rows.dedup_by(|next, first| {
+            let is_same = next.transaction == first.transaction;
+            if is_same {
+                first.parts.append(&mut next.parts);
+                first.is_a_goals |= next.is_a_goals;
+            }
+            is_same
+        });
+        if !found.unreadable.is_empty() {
+            let unreadable = &found.unreadable;
+            found
+                .rows
+                .retain(|one| !unreadable.contains(&one.transaction.to_string()));
         }
         Ok(found)
     }
 
-    /// Which of coffer's own links rest on something that changed since they were made.
+    /// Which of coffer's own links rest on something that changed since they were made. One that
+    /// can't be read is of an item that can't be either, whose links nobody judges.
     ///
     /// # Errors
     ///
-    /// Backend failures, or a row that no longer parses.
+    /// Backend failures.
     pub async fn links_to_judge_again(
         &mut self,
     ) -> Result<BTreeSet<(TransactionId, BillId)>, StoreError> {
         let rows = sqlx::query(
-            "SELECT transaction_id, item_id, due_on FROM bill_payments WHERE judge_again = 1",
+            "SELECT transaction_id AS id, item_id, due_on FROM bill_payments WHERE judge_again = 1",
         )
         .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        rows.iter()
-            .map(|row| Ok((parsed(row, "transaction_id")?, bill(row)?)))
-            .collect()
+        let read = Readable::of(&rows, |row| Ok((parsed(row, "id")?, bill(row)?)))?;
+        Ok(read.rows.into_iter().collect())
     }
 
     /// Whether the next matching judges coffer's own `link` again. A person's never is.
@@ -668,6 +566,12 @@ fn push_scope(query: &mut QueryBuilder<Sqlite>, scope: BillPaymentScope<'_>) {
         BillPaymentScope::Touched => {
             query.push(
                 "t.id IN (SELECT transaction_id FROM bills_to_match WHERE transaction_id NOTNULL)",
+            );
+        }
+        BillPaymentScope::Unreadable => {
+            query.push(
+                "t.id IN (SELECT transaction_id FROM bills_to_match \
+                 WHERE transaction_id NOTNULL AND failing_since NOTNULL)",
             );
         }
         BillPaymentScope::Since(day) => {

@@ -9,6 +9,7 @@ use coffer_domain::bills::{BillAnswer, BillId, BillLink, BillName, LinkBasis, We
 use coffer_domain::ids::{AgentTokenId, MemberId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use jiff::Timestamp;
+use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
@@ -17,12 +18,14 @@ use crate::members::expect_one;
 use crate::{Store, StoreError, StoreTx};
 
 mod matching;
+mod noted;
 pub(crate) mod pauses;
 pub(crate) mod settled;
 
 pub use matching::{
-    BillMatcher, BillPaymentScope, BillsTouched, BriefPayment, ItemBills, PaymentRow, ReadableBills,
+    BillMatcher, BillPaymentScope, BriefPayment, ItemBills, PaymentRow, Readable, ReadableBills,
 };
+pub use noted::BillsTouched;
 pub use pauses::BillPauseRecord;
 
 const PROPOSED: &str = "proposed";
@@ -375,6 +378,32 @@ impl StoreTx {
         .await
         .map_err(StoreError::from_sqlx)?;
         Ok(())
+    }
+
+    /// Moves the link of `transaction` with `bill` to that item's bill of the day `to`, as it is:
+    /// at its amount, even if the bank lowered the payment since, and still to be judged if it was.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if there is none; backend failures, including a link that is there already.
+    pub async fn move_bill_payment(
+        &mut self,
+        transaction: TransactionId,
+        bill: BillId,
+        to: Date,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query(
+            "UPDATE bill_payments SET due_on = ? \
+             WHERE transaction_id = ? AND item_id = ? AND due_on = ?",
+        )
+        .bind(to.to_string())
+        .bind(transaction.to_string())
+        .bind(bill.item.to_string())
+        .bind(bill.on.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
     }
 
     /// Takes back the link of `transaction` with `bill`.

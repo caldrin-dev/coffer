@@ -180,7 +180,8 @@ links take all of it, the date is gone, or the bill is in another currency.
 note in `bills_to_match` every transaction, split, transfer, account, link, item, name and answer that a write changes, and
 `StoreTx::commit` has the matching work that off first, in the same transaction. It judges only the payments that the
 write can matter to: those it touched, those from 60 days before the first bill of an item it touched, and, once a name closes
-a bill, those from that bill's first days on. For the others the answer is what it was.
+a bill, those from that bill's first days on. For the others the answer is what it was. A name that goes, or an item that can be
+read again, frees payments of any day, so then all are judged. The money that arrived of a transfer notes the payment that left.
 
 **Until the first matching** (step 5) coffer links nothing to an item that was there at the upgrade: `bills_first_matching`
 lists them, and an edit never links months of payments. An item made since is matched at once. The job takes an item off the
@@ -193,8 +194,11 @@ the next write or a job tries again. If half a matching can't be taken back, the
 
 **When matching an item fails,** because one of its rows can't be read, the write still commits and every other item is matched. The failing item's links
 stay, its open bills are held however old, and a payment with its name waits. The caution `bill_matching_failed` names
-the item and since when, and a job tries again. The forecast is always given, and holds too much for that item until
+the item and since when, and a job tries again. It is logged once, not at each try. The forecast is always given, and holds too much for that item until
 the cause is mended.
+
+**A payment that can't be read** is no item's failure either: it is left out, logged once and tried again by the job. A link it
+has stays, its bill takes no other payment, and a change of plan reads that bill as paid.
 
 ## 6. Answers
 
@@ -254,7 +258,7 @@ Each write is audited with member and agent, and coffer's own links as `system:b
 | The bank withdraws the transaction | coffer's link goes and the bill is open again. One made by hand counts for nothing until a record is back |
 | A linked transaction is deleted by hand | Its link goes, the bill is open again, and the page that asks and the API's answer say so. An agent is refused when the link is a member's |
 | Its account is unbound, or the bank's record goes | A transaction with a member's or an agent's link or refusal is someone's, so it stays, as a reviewed one does. Step 4 makes it so, before anything writes a link |
-| A merge | The one kept keeps its link, or takes the other's. If both have one by hand, `merge_conflict` |
+| A merge | The one kept keeps its link, or takes the other's. If both have one by hand, one is refused for the other's item, or the one kept pays less than the links say, it is a `merge_conflict`: an agent never drops a member's word, and anyone else has to say that it is discarded. What fits is kept, and the entry of the one kept says what it received |
 | An un-merge | The link stays with the transaction that keeps its id. The new one is matched |
 | It may be a duplicate | coffer doesn't link it, and coffer's own link counts for nothing while flagged |
 | Its splits or category change | A link by name or by hand stays. One by exact amount is judged again |
@@ -267,7 +271,7 @@ Each write is audited with member and agent, and coffer's own links as `system:b
 | A name is confirmed | What is linked stays. Open bills are matched again |
 | A name, or its "also sells", is changed or removed | coffer's links by name of that item are judged again. The answer lists the bills this opens |
 | The item is paused | It owes nothing. Its links and names stay, so its payments aren't taken for another's. A bill already owed before the pause is owed again once it is taken up, and only the months it was paused through never are: those after the month it was paused in and before the one it is taken up in. Rent of November is unpaid, and the item is paused on 10 December and taken up on 5 March: November's, December's and March's are owed, January's and February's aren't. The audit entry of taking it up names the first and last month not owed. If a coffer older than the pauses changed the item and wrote none, only months known to be paused are forgiven: taken up with no pause written, none is, and the entry says `pause_start_unknown`; paused again with one still open, that one covers no month, and the entry names the months owed (`owed_again_from`, `owed_again_through`). An item created paused, or paused since before the upgrade, owes nothing from before the month it is taken up in, as coffer doesn't know since when it was paused |
-| The item is deleted | Allowed. Its links, answers and names go with it, and its payments are spending again. The page and the API first say how many, and that ending it keeps them. An agent is refused when a member answered for it |
+| The item is deleted | Allowed. Its links, answers and names go with it, and its payments are spending again. The page and the API first say how many, and that ending it keeps them. An agent is refused when a member linked, answered, refused or named anything of it, or when that can't be read, and the audit entry says what went |
 | A refund | Raises `refund_beside_paid_bill`, as now. The bill stays closed until somebody says it is still owed. That takes the payment off it (§6): the bill is held in full, and payment and refund cancel out in spending |
 
 coffer's own link changes for one of these and nothing else. A better payment that arrives later doesn't move it.

@@ -67,7 +67,7 @@ pub use balances::BalanceSnapshot;
 pub use bills::{
     BillAmountRecord, BillAnswerRecord, BillMatcher, BillNameRecord, BillNameState,
     BillPauseRecord, BillPaymentRecord, BillPaymentScope, BillRecords, BillRefusalRecord,
-    BillsTouched, BriefPayment, ItemBills, LinkMadeBy, PaymentRow, ReadableBills, SaidBy,
+    BillsTouched, BriefPayment, ItemBills, LinkMadeBy, PaymentRow, Readable, ReadableBills, SaidBy,
 };
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,

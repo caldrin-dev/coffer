@@ -5,8 +5,8 @@
 
 -- Made again, as nothing has written to it yet. A note follows what it is of, a new id included,
 -- since it only ever repeats what is there. What `waits` was looked at and can't be matched yet: an
--- item the matching fails for, and a payment dated after today. A job looks again, and so does the
--- next write that touches it.
+-- item the matching fails for, a payment that can't be read, and one dated after today. The first two
+-- have since when it fails. A job looks again, and so does the next write that touches it.
 DROP TABLE bills_to_match;
 CREATE TABLE bills_to_match (
     id INTEGER PRIMARY KEY,
@@ -14,8 +14,7 @@ CREATE TABLE bills_to_match (
     transaction_id TEXT UNIQUE REFERENCES transactions (id) ON DELETE CASCADE ON UPDATE CASCADE,
     failing_since INTEGER,
     waits INTEGER NOT NULL DEFAULT 0 CHECK (waits IN (0, 1)),
-    CHECK ((item_id IS NULL) <> (transaction_id IS NULL)),
-    CHECK (failing_since IS NULL OR item_id IS NOT NULL)
+    CHECK ((item_id IS NULL) <> (transaction_id IS NULL))
 ) STRICT;
 
 -- What one of coffer's own links rests on has changed: the next matching makes it again or takes
@@ -69,6 +68,19 @@ BEGIN
         WHERE transaction_id = NEW.id AND basis IN ('name', 'exact')
             AND (NEW.amount_minor <> OLD.amount_minor OR NEW.currency <> OLD.currency
                 OR NEW.pending > OLD.pending OR NEW.flag_source_removed > OLD.flag_source_removed);
+END;
+
+-- Whether a transfer stands and what of it moved rests on the money that arrived too, so its change
+-- is one of the payment that left.
+CREATE TRIGGER bills_touched_by_other_leg
+AFTER UPDATE OF account_id, posted_on, amount_minor, currency, flag_source_removed ON transactions
+WHEN NEW.account_id <> OLD.account_id OR NEW.posted_on <> OLD.posted_on
+    OR NEW.amount_minor <> OLD.amount_minor OR NEW.currency <> OLD.currency
+    OR NEW.flag_source_removed <> OLD.flag_source_removed
+BEGIN
+    INSERT INTO bills_to_match (transaction_id)
+        SELECT outflow_id FROM transfer_links WHERE inflow_id = NEW.id
+        ON CONFLICT (transaction_id) DO UPDATE SET waits = 0;
 END;
 
 -- Where a payment is filed. A link by the exact amount rests on it, one by name doesn't.
@@ -203,11 +215,14 @@ BEGIN
         ON CONFLICT (item_id) DO UPDATE SET waits = 0;
 END;
 
--- "Not this payment" stands above coffer's link of the two.
+-- "Not this payment" stands above coffer's link of the two. It is another item's to take then,
+-- however old it is, so the payment is noted too.
 CREATE TRIGGER bills_touched_by_refusal AFTER INSERT ON bill_refusals
 BEGIN
     INSERT INTO bills_to_match (item_id) VALUES (NEW.item_id)
         ON CONFLICT (item_id) DO UPDATE SET waits = 0;
+    INSERT INTO bills_to_match (transaction_id) VALUES (NEW.transaction_id)
+        ON CONFLICT (transaction_id) DO UPDATE SET waits = 0;
     UPDATE bill_payments SET judge_again = 1
         WHERE transaction_id = NEW.transaction_id AND item_id = NEW.item_id
             AND basis IN ('name', 'exact');
@@ -217,6 +232,8 @@ CREATE TRIGGER bills_touched_by_refusal_change AFTER UPDATE ON bill_refusals
 BEGIN
     INSERT INTO bills_to_match (item_id) VALUES (NEW.item_id)
         ON CONFLICT (item_id) DO UPDATE SET waits = 0;
+    INSERT INTO bills_to_match (transaction_id) VALUES (NEW.transaction_id)
+        ON CONFLICT (transaction_id) DO UPDATE SET waits = 0;
 END;
 
 CREATE TRIGGER bills_touched_by_refusal_removal AFTER DELETE ON bill_refusals
@@ -224,6 +241,9 @@ BEGIN
     INSERT INTO bills_to_match (item_id)
         SELECT id FROM planned_items WHERE id = OLD.item_id
         ON CONFLICT (item_id) DO UPDATE SET waits = 0;
+    INSERT INTO bills_to_match (transaction_id)
+        SELECT id FROM transactions WHERE id = OLD.transaction_id
+        ON CONFLICT (transaction_id) DO UPDATE SET waits = 0;
 END;
 
 CREATE TRIGGER bills_touched_by_name AFTER INSERT ON bill_names
@@ -233,10 +253,15 @@ BEGIN
 END;
 
 -- A name that is changed or removed has the links by name of its item judged again. One that is
--- only confirmed changes no link there is.
+-- only confirmed changes no link there is. A name claims payments of any day, older than the bills
+-- of its item too, and one that goes frees them for other items: all of them are noted.
 CREATE TRIGGER bills_touched_by_name_change AFTER UPDATE ON bill_names
 BEGIN
-    INSERT INTO bills_to_match (item_id) VALUES (NEW.item_id)
+    INSERT INTO bills_to_match (item_id)
+        SELECT id FROM planned_items
+        WHERE id = NEW.item_id OR (item_type <> 'goal' AND OLD.state = 'confirmed'
+            AND (NEW.words <> OLD.words OR NEW.sells_more <> OLD.sells_more
+                OR NEW.state <> OLD.state))
         ON CONFLICT (item_id) DO UPDATE SET waits = 0;
     UPDATE bill_payments SET judge_again = 1
         WHERE item_id = NEW.item_id AND basis = 'name' AND OLD.state = 'confirmed'
@@ -247,7 +272,8 @@ END;
 CREATE TRIGGER bills_touched_by_name_removal AFTER DELETE ON bill_names
 BEGIN
     INSERT INTO bills_to_match (item_id)
-        SELECT id FROM planned_items WHERE id = OLD.item_id
+        SELECT id FROM planned_items
+        WHERE id = OLD.item_id OR (item_type <> 'goal' AND OLD.state = 'confirmed')
         ON CONFLICT (item_id) DO UPDATE SET waits = 0;
     UPDATE bill_payments SET judge_again = 1
         WHERE item_id = OLD.item_id AND basis = 'name' AND OLD.state = 'confirmed';

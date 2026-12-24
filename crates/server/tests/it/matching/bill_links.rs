@@ -7,6 +7,9 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod kept;
+mod noted;
+
 use axum::http::Method;
 use coffer_domain::bills::{BillId, BillName};
 use coffer_domain::identity::{Actor, Scope, TokenName, Via};

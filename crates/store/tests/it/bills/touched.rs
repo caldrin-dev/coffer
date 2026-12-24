@@ -41,7 +41,7 @@ const NOTED: [(&str, &str); 24] = [
 ];
 
 /// The same, of the tables whose writes come with each transaction and pause.
-const NOTED_TOO: [(&str, &str); 8] = [
+const NOTED_TOO: [(&str, &str); 9] = [
     ("planned_item_pauses", "DELETE"),
     ("planned_item_pauses", "INSERT"),
     ("planned_item_pauses", "UPDATE"),
@@ -49,6 +49,8 @@ const NOTED_TOO: [(&str, &str); 8] = [
     ("transaction_splits", "INSERT"),
     ("transaction_splits", "UPDATE"),
     ("transactions", "INSERT"),
+    // As a payment, and as the other leg of one.
+    ("transactions", "UPDATE"),
     ("transactions", "UPDATE"),
 ];
 
@@ -108,7 +110,7 @@ async fn nothing_is_committed_beside_half_a_matching() {
     assert!(tx.commit().await.is_err());
 
     let mut tx = world.store.begin().await.unwrap();
-    assert_eq!(tx.bill_item_ids().await.unwrap(), []);
+    assert_eq!(tx.bill_item_ids().await.unwrap().rows, []);
 }
 
 async fn database() -> (TempDir, SqlitePool) {

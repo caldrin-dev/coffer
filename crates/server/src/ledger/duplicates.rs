@@ -34,6 +34,7 @@
 use std::collections::BTreeSet;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
+use coffer_domain::bills::Weight;
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::ids::{SourceRecordId, TransactionId};
 use coffer_domain::policy::{AccountLevel, authorize_account};
@@ -75,8 +76,13 @@ const MERGE_REPORTED_APART: &str =
 const MERGE_CONFLICT: &str = "the duplicate has notes, splits, a review, an assignee, an edited \
                               payee or something else of its own: set discard_duplicate_state \
                               to discard them";
+/// The one kept can't hold what was said of the duplicate, whatever else that one has.
+const MERGE_CUTS_SAID: &str = "somebody said which bill the duplicate paid, or that it isn't an \
+     item's, and the one kept says otherwise or pays less than that: set discard_duplicate_state to \
+     discard what it can't hold, with whatever else the duplicate has of its own";
 const MERGE_MEMBER_SAID: &str = "a member said which bill the duplicate paid, or that it isn't an \
-     item's, the one kept says otherwise, and an agent can't discard a member's word";
+     item's, the one kept says otherwise or pays less than that, and an agent can't discard a \
+     member's word";
 const SOURCE_NOT_OWN: &str = "the source is not one of the transaction's records";
 const LAST_SOURCE: &str = "a transaction keeps at least one source record";
 /// A dismissal of another question than the one there is. It says the same of an id there is
@@ -281,8 +287,8 @@ pub(crate) async fn absorb(
     let (changes, listers) = delete_into(tx, target, duplicate, changes).await?;
     let own = SaidOfBills::read(tx, target.id).await?;
     let paid = tx.get_transaction(target.id).await?.amount_minor;
-    said.carry(tx, target.id, &own, paid.saturating_neg())
-        .await?;
+    let carried = said.beside(&own, paid.saturating_neg());
+    let changes = carried.give(tx, target.id, changes).await?;
     tx.append_audit(now, &entry("transaction.merged", duplicate.id, discarded))
         .await?;
     tx.append_audit(now, &entry("transaction.merge", target.id, changes))
@@ -298,6 +304,19 @@ pub(crate) async fn absorb(
     }
     drop_stale_candidates(tx, now, by, target.id, &[]).await?;
     Ok(())
+}
+
+/// The heaviest word said of `duplicate`'s bills that `target` can't hold whole, once it `pays`
+/// that much.
+async fn lost_of_said(
+    tx: &mut StoreTx,
+    target: TransactionId,
+    duplicate: TransactionId,
+    pays: i64,
+) -> Result<Option<Weight>, StoreError> {
+    let own = SaidOfBills::read(tx, target).await?;
+    let said = SaidOfBills::read(tx, duplicate).await?;
+    Ok(said.beside(&own, pays).lost)
 }
 
 /// The versions a merge was decided on, each compared only if given.
@@ -393,22 +412,26 @@ impl Ledger {
         } else {
             (target, duplicate)
         };
-        // What was said of bills goes with the merge, unless both say something that can't stand
-        // together.
-        let said = SaidOfBills::read(&mut tx, target.id).await?;
-        let other = SaidOfBills::read(&mut tx, duplicate.id).await?;
-        let contradicts = said.contradicts(&other);
-        if contradicts && matches!(actor.via, Via::Agent { .. }) && other.is_a_members() {
+        let first_record = target.origin == manual && !duplicate.sources.is_empty();
+        let takes_fields = first_record || (target.pending && !duplicate.pending);
+        // What was said of bills goes with the merge, unless the one kept says something that can't
+        // stand beside it, or pays less than its links say.
+        let will_show = if takes_fields { &duplicate } else { &target };
+        let pays = will_show.amount_minor.saturating_neg();
+        let lost = lost_of_said(&mut tx, target.id, duplicate.id, pays).await?;
+        if lost == Some(Weight::Member) && matches!(actor.via, Via::Agent { .. }) {
             let conflict = LedgerError::Conflict(ProblemCode::MergeConflict, MERGE_MEMBER_SAID);
             return Err(conflict);
         }
         // Turned, what the caller agreed to discard is what stays: that is no word about the
         // other one's.
         let has_state = duplicate.entered_by_hand || !duplicate.user_state().is_empty();
-        if (has_state || contradicts) && (turned || !discard_duplicate_state) {
+        if (has_state || lost.is_some()) && (turned || !discard_duplicate_state) {
             let conflict = if turned {
                 MERGE_INTO_ENTERED
-            } else if duplicate.user_state().is_empty() && !contradicts {
+            } else if lost.is_some() {
+                MERGE_CUTS_SAID
+            } else if duplicate.user_state().is_empty() {
                 MERGE_DROPS_ENTRY
             } else {
                 MERGE_CONFLICT
@@ -431,11 +454,10 @@ impl Ledger {
         let mut changes = AuditChanges::new()
             .set("merged", duplicate.id)
             .set("sources", moved.join(","));
-        let first_record = target.origin == manual && !duplicate.sources.is_empty();
         if first_record {
             changes = hold_records(&mut tx, target.id, changes).await?;
         }
-        if first_record || (target.pending && !duplicate.pending) {
+        if takes_fields {
             changes = apply_imported_fields(
                 &mut tx,
                 &target,
