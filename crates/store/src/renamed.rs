@@ -20,10 +20,14 @@ impl StoreTx {
         renamed: &[(&str, &str)],
     ) -> Result<(), StoreError> {
         let pairs = serde_json::to_string(renamed).map_err(StoreError::backend)?;
+        // The pairs are materialized so that each one's record is found by the index on both
+        // columns. Read straight from `json_each`, `SQLite` goes through every record of the
+        // connection and every pair for each.
         sqlx::query(
-            "UPDATE transaction_sources SET replaces_provider_txn_id = pair.value ->> 1 \
-             FROM json_each(?2) pair \
-             WHERE connection_id = ?1 AND provider_txn_id = pair.value ->> 0",
+            "WITH pair(new_id, old_id) AS MATERIALIZED \
+             (SELECT value ->> 0, value ->> 1 FROM json_each(?2)) \
+             UPDATE transaction_sources SET replaces_provider_txn_id = pair.old_id \
+             FROM pair WHERE connection_id = ?1 AND provider_txn_id = pair.new_id",
         )
         .bind(connection.to_string())
         .bind(pairs)
