@@ -78,7 +78,7 @@ impl Sessions {
     /// next request. Activity is recorded at most once a minute, sliding the
     /// idle expiry but never past the absolute one; failing to record it is
     /// logged and does not fail the request, nor does a write that keeps it
-    /// waiting for longer than [`TOUCH_WAIT`]: the next request records it.
+    /// waiting for longer than a second: the next request records it.
     ///
     /// # Errors
     ///

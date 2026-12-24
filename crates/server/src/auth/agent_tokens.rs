@@ -302,7 +302,7 @@ impl AgentTokens {
     /// the store on every call, so a role change or a disabled member takes
     /// effect at the next request. `last_used_at` is recorded at most once a
     /// minute, and left to the next request when another write keeps it
-    /// waiting for longer than [`TOUCH_WAIT`].
+    /// waiting for longer than a second.
     ///
     /// # Errors
     ///

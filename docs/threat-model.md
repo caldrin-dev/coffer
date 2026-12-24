@@ -180,6 +180,16 @@
   didn't check, and a test counts, file by file, the places the server and the store open a
   transaction without it. Neither catches a write that records no audit entry and is added inside
   a transaction already listed, or a statement run outside any transaction.
+- **Waiting writes leave the server reading.** Write transactions wait in one line inside the
+  process, first come first served, for up to 15 s and without a database connection, so any
+  number of them leaves reading, signing in and `/healthz` alone. Only the one whose turn it is
+  waits, on its connection, for a lock another process holds.
+- **Recording that a session or token was used waits a second at most** in that line, once a
+  minute, then the request goes on and the next one records it. A request that meets its own
+  credential being ended waits for that and is refused. Behind a write longer than a second it
+  can be let in on a credential whose end isn't committed yet, to read what it could read a
+  moment before: its writes are still refused by `Store::begin_for`. The idle limit then counts
+  from the last use recorded, so a session can only end earlier for it, never later.
   What asks a provider first (adding, reconnecting or removing a connection, a Plaid link token)
   reads the credential again before that call too; one ended during the call writes nothing, but
   what the provider did stands, and a removal not saved after the provider disconnected is logged

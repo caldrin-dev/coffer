@@ -34,6 +34,7 @@ mod mcp;
 mod members;
 mod net_worth;
 mod older_database;
+mod one_connection;
 mod openapi;
 mod pages;
 mod panics;
