@@ -275,8 +275,8 @@ pub struct TransactionList {
                    hold. Needs `read`. Pages with the opaque `next` cursor. Pages are read one \
                    by one from what is there then: a sync can change a posting day between two, \
                    which moves a transaction between pages, so that it shows twice or on none. \
-                   So end a review pass by reading the queue (`review=unreviewed`) again from \
-                   the first page.",
+                   So end a review pass by reading the review queue, the unreviewed \
+                   transactions, again from the first page.",
     security(("bearer" = [])),
     params(TransactionQuery),
     responses(

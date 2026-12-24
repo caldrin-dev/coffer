@@ -476,8 +476,9 @@ impl Ledger {
 
     /// What might be the other leg of `transaction`: the same amount the other way, in the same
     /// currency, on another account the actor can read, posted within
-    /// five days, in no link and split at most once, nearest first. Nothing
+    /// five days, in no link the actor sees and split at most once, nearest first. Nothing
     /// for a transaction that can't be linked itself. It suggests and changes nothing.
+    /// Linking a suggestion whose link the actor doesn't see is refused.
     ///
     /// # Errors
     ///

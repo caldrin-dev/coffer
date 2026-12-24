@@ -533,10 +533,12 @@ confirm.
 - `GET /api/v1/transactions?unmatched_transfer=true` lists what is filed as a `transfer` with
   no link. Outflows you recognize as transfers may also be uncategorized. With account grants,
   one linked to an account you cannot see is listed too, and linking it again is a 409
-  `conflict`.
+  `conflict`: don't retry it.
 - `GET /api/v1/transactions/{transaction_id}/transfer-candidates` suggests the other leg: the
   same amount the other way, in the same currency, on another account you can read, within 5
-  days, nearest first. A guess to check, and it changes nothing.
+  days, nearest first. A guess to check, and it changes nothing. A suggestion can be refused:
+  with account grants, a side may be linked to an account you cannot see, and linking it is a 409
+  `conflict`. Don't retry that pair, though it is suggested again: ask a member.
 - `POST /api/v1/transfer-links` (`write` on both accounts) links `{"outflow": "<id>", "inflow":
   "<id>"}`. Answers 201 with `difference`, what arrived less what left (`null` across
   currencies, where `rate_check` compares them), and `one_movement`. Amounts may differ, as for a fee, and currencies too.

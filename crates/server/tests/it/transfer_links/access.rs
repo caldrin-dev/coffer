@@ -203,3 +203,53 @@ async fn a_refusal_doesnt_name_a_hidden_link() {
         .await;
     assert!(refusal["detail"].as_str().unwrap().contains("link"));
 }
+
+/// A token can be offered a leg it can't link, since a hidden link shows as no link: the
+/// refusal is a 409 that names no link and no account, whichever side holds the hidden one.
+#[tokio::test]
+async fn an_offered_leg_with_a_hidden_link_is_refused_without_naming_it() {
+    let world = world().await;
+    let hidden = world.account("Hidden", "checking", "USD").await;
+    let (outflow, offered) = world.pair().await;
+    let far = world.manual(hidden, "2026-10-05", 50_000).await;
+    world.link(&outflow, &far).await;
+    let other_outflow = world.manual(world.checking, "2026-10-05", -30_000).await;
+    let other_offered = world.manual(world.savings, "2026-10-05", 30_000).await;
+    let far = world.manual(hidden, "2026-10-05", -30_000).await;
+    world.link(&far, &other_offered).await;
+    let token = world
+        .token(vec![on(world.checking, Write), on(world.savings, Write)])
+        .await;
+
+    for (case, outflow, inflow) in [
+        ("the transaction asked about", &outflow, &offered),
+        ("the candidate offered", &other_outflow, &other_offered),
+    ] {
+        let (status, candidates) = world
+            .send(
+                Method::GET,
+                &format!("{TRANSACTIONS}/{outflow}/transfer-candidates"),
+                &token,
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{case}");
+        assert!(
+            candidates["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|candidate| candidate["id"] == inflow.as_str()),
+            "{case}: offered"
+        );
+
+        let (status, refusal) = world
+            .send(Method::POST, LINKS, &token, Some(&linking(outflow, inflow)))
+            .await;
+
+        assert_eq!(status, StatusCode::CONFLICT, "{case}");
+        let text = refusal["detail"].as_str().unwrap();
+        assert!(!text.contains("link"), "{case}: names no link");
+        assert!(!text.contains("account"), "{case}: names no account");
+    }
+}

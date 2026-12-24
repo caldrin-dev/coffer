@@ -673,10 +673,10 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// [`LedgerError::Invalid`] for an empty batch, one of more than
-    /// [`MAX_BATCH_OPERATIONS`], or one naming a transaction twice;
-    /// [`LedgerError::Operation`] with the index of the first operation
-    /// that fails and its error; storage failures.
+    /// [`LedgerError::Invalid`] for an empty batch or one of more than
+    /// [`MAX_BATCH_OPERATIONS`]; [`LedgerError::Operation`] with the index
+    /// of the operation that names a transaction a second time, or of the
+    /// first that fails, and its error; storage failures.
     pub async fn apply_batch(
         &self,
         actor: &Actor,
