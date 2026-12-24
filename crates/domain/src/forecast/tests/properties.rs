@@ -494,8 +494,9 @@ proptest! {
 
     /// A settled occurrence owes nothing, so spending moves on to other bills and budgets, and
     /// what it keeps off a budget is no more than settling saved: the need can only fall,
-    /// whatever the plan. Covers may raise it, by what they took from settled bills and gave the
-    /// budgets sharing a category with one.
+    /// whatever the plan. Covers may raise it, by what they took from settled bills, and from
+    /// unsettled ones that a payment pays once another is marked paid, and gave the budgets
+    /// sharing a category with a settled one.
     #[test]
     fn settling_never_raises_the_need_nor_touches_cash_or_the_emergency_fund(input in input()) {
         let settled = compute_forecast(&input).unwrap();
