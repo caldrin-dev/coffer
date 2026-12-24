@@ -19447,7 +19447,7 @@
           },
           "history_stays": {
             "type": "boolean",
-            "description": "Its connection is removed, so nothing could bring its records back: every transaction\nand balance stays in the account as it is and the counts below are 0. The account takes\ntransactions entered by hand since the removal, unless another connection feeds it."
+            "description": "Every posted transaction and balance stays in the account: it was asked for, or the\nconnection is removed, so nothing could bring its records back. `transactions_deleted`\nand `transactions_kept` then count only what its open holds alone explained, and the\nother counts below are 0. Once the connection is removed, the account takes transactions\nentered by hand, unless another connection feeds it."
           },
           "holds_ended": {
             "type": "integer",
@@ -19469,7 +19469,7 @@
           "records_held": {
             "type": "integer",
             "format": "int32",
-            "description": "Its records, held again until it is bound.",
+            "description": "Its records, held again until it is bound. None when the history stays: the posted ones\nstay in their transactions, and the open holds end.",
             "minimum": 0
           },
           "transactions_deleted": {

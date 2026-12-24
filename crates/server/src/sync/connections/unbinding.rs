@@ -62,14 +62,17 @@ pub struct UnbindView {
     pub provider_account: ProviderAccountId,
     /// The account it feeds, or fed.
     pub account: AccountId,
-    /// Its connection is removed, so nothing could bring its records back: every transaction
-    /// and balance stays in the account as it is and the counts below are 0. The account takes
-    /// transactions entered by hand since the removal, unless another connection feeds it.
+    /// Every posted transaction and balance stays in the account: it was asked for, or the
+    /// connection is removed, so nothing could bring its records back. `transactions_deleted`
+    /// and `transactions_kept` then count only what its open holds alone explained, and the
+    /// other counts below are 0. Once the connection is removed, the account takes transactions
+    /// entered by hand, unless another connection feeds it.
     pub history_stays: bool,
     /// Its open holds that end with the binding when the history stays: nothing would say that
     /// they posted. Those of the transactions counted below are among them.
     pub holds_ended: u32,
-    /// Its records, held again until it is bound.
+    /// Its records, held again until it is bound. None when the history stays: the posted ones
+    /// stay in their transactions, and the open holds end.
     pub records_held: u32,
     /// Transactions only it reported and nobody touched, deleted.
     pub transactions_deleted: u32,
@@ -204,12 +207,13 @@ impl Plan {
     fn view(&self) -> UnbindView {
         let all = [&self.deleted, &self.kept, &self.left_to_another];
         let held = all.into_iter().flatten().map(|one| self.sides(one).0.len());
+        let held = if self.history_stays { 0 } else { held.sum() };
         UnbindView {
             provider_account: self.fed.id,
             account: self.account,
             history_stays: self.history_stays,
             holds_ended: self.holds_ended,
-            records_held: count(held.sum()),
+            records_held: count(held),
             transactions_deleted: count(self.deleted.len()),
             oldest_deleted_on: self.deleted.iter().map(|one| one.posted_on).min(),
             transactions_kept: count(self.kept.len()),

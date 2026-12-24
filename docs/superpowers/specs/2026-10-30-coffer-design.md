@@ -976,12 +976,24 @@ the question or by un-merging them, is an answer about the provider records each
     than there were is new, and one that isn't exact is asked about. Unlike under M8, one that doesn't come
     back calls nothing off, since a person said that the two are one bank account.
   - A record that keeps its id under the new account id is the new provider account's from then on, in the
-    transaction it is in, or back in the one it left at a `remove`. The old one has to be unbound and
-    not listed any more when the new one is, and the history to be in the account the new one feeds.
-    Anything else fails that provider account's sync, as an id under two accounts always did.
+    transaction it is in, or back in the one it left at a `remove`, whether the new one is bound yet or
+    not. Some banks' ids are unique only within an account, so an id alone proves nothing. All of these
+    have to hold: the old one is unbound; the answer that lists the record doesn't list the old one,
+    whatever the order of its accounts, and reports no error, since an account may be missing from one
+    that does; the record is in the same currency, at most 4 days from the one stored, and of its amount
+    or, under the same words (the key of M3), within the 20% a hold may post with; and the history is in the account
+    the new one feeds, if it feeds one. Anything else fails that provider account's sync, as an id under
+    two accounts always did, and changes nothing. Each move is audited: `transaction.move_source` for one in a
+    transaction, `provider_account.take_over_records` for held ones.
+  - Until the new one is bound, what the bank changes in a record of the history is not kept, so a provider
+    that sends only changes has to say it again after the bind.
+  - Binding another account that isn't the same one, such as a partner's, can join 5 purchases both made by
+    coincidence, and the new record's payee and memo replace the old ones. Unbinding it with `remove` takes
+    its records out again but doesn't restore those texts.
   - The old one can be bound to the same account again while no other of its connection feeds it, and a third
     id is treated as the second was. Bound to another account it is a 409, since its history can't be
-    split: bound back and unbound with `remove`, it can be.
+    split: bound back, once whichever provider account of the connection feeds that account is unbound,
+    and unbound with `remove`, it can be.
 - **Dismissing a provider account ends its open holds,** as the end of a replaced one does: the bank may never
   list it again, and a purchase that waited for one could never be deleted. One still listed is held again.
 - **Undoing a wrong binding is an API call**, `GET /api/v1/provider-accounts/{id}/unbind-preview` then

@@ -1,6 +1,8 @@
 //! A bank gives an account a new id, and whole sync runs go on (spec §8.4): the old provider
 //! account is unbound with its history kept, the new one is bound to the same account.
 
+mod side_by_side;
+
 use std::sync::Arc;
 
 use coffer_domain::ids::AccountId;

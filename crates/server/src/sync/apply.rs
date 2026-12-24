@@ -32,6 +32,7 @@ use coffer_store::{
 use jiff::Timestamp;
 use jiff::civil::Date;
 
+pub(super) use self::holding::Answered;
 pub(crate) use self::kept_apart::look_again;
 pub(super) use self::kept_apart::look_again_without;
 use self::record::{Record, last_reported};
@@ -225,6 +226,10 @@ struct Apply<'a> {
     /// Sources gone from the same fetch that another batch deletes: to
     /// matching they already are, and this one leaves them in place.
     vanishing: &'a HashSet<SourceRecordId>,
+    /// See [`Beside::answered`].
+    answered: Option<&'a Answered>,
+    /// The held records taken over from other provider accounts, by the one each was held for.
+    taken_over: BTreeMap<ProviderAccountId, Vec<SourceRecordId>>,
     report: ApplyReport,
     /// The rules, read when the first new transaction needs them.
     rules: Option<Vec<Rule>>,
@@ -263,6 +268,8 @@ impl<'a> Apply<'a> {
             unsure: HashSet::new(),
             succeeded: HashSet::new(),
             vanishing,
+            answered: None,
+            taken_over: BTreeMap::new(),
             report: ApplyReport::default(),
             rules: None,
             created: Vec::new(),
@@ -290,21 +297,37 @@ pub async fn apply_account_batch(
     connection: ConnectionId,
     batch: AccountBatch,
 ) -> Result<ApplyReport, SyncError> {
-    apply_account_batch_beside(tx, now, connection, batch, &HashSet::new(), None).await
+    let beside = Beside {
+        vanishing: &HashSet::new(),
+        zones: None,
+        answered: None,
+    };
+    apply_account_batch_beside(tx, now, connection, batch, beside).await
 }
 
-/// [`apply_account_batch`] for one batch of a fetch applied in several:
-/// `vanishing` are the sources another of them deletes, which matching takes
-/// as gone and this batch leaves in place. `zones` are those a window's first
-/// midnight and the stored days are read in: without them, both are in one.
+/// What a batch has beside it in its fetch.
+#[derive(Clone, Copy)]
+pub(super) struct Beside<'a> {
+    /// The sources another batch of the fetch deletes, which matching takes as gone and this
+    /// one leaves in place.
+    pub(super) vanishing: &'a HashSet<SourceRecordId>,
+    /// Those a window's first midnight and the stored days are read in: without them, both
+    /// are in one.
+    pub(super) zones: Option<&'a Zones>,
+    /// The accounts its answer lists: without them, only when each was last listed says
+    /// whether the bank still does.
+    pub(super) answered: Option<&'a Answered>,
+}
+
+/// [`apply_account_batch`] for one batch of a fetch applied in several.
 pub(super) async fn apply_account_batch_beside(
     tx: &mut StoreTx,
     now: Timestamp,
     connection: ConnectionId,
     batch: AccountBatch,
-    vanishing: &HashSet<SourceRecordId>,
-    zones: Option<&Zones>,
+    beside: Beside<'_>,
 ) -> Result<ApplyReport, SyncError> {
+    let zones = beside.zones;
     let provider_account = &batch.provider_account;
     if provider_account.connection != connection {
         return Err(SyncError::Invalid(CONNECTION_MISMATCH));
@@ -337,7 +360,8 @@ pub(super) async fn apply_account_batch_beside(
     if skipped > 0 {
         tracing::warn!(skipped, "skipped malformed provider records");
     }
-    let mut apply = Apply::new(tx, now, provider_account, vanishing);
+    let mut apply = Apply::new(tx, now, provider_account, beside.vanishing);
+    apply.answered = beside.answered;
     apply.report.skipped = skipped;
     if let Some(account) = &batch.account {
         apply.latest_before = apply.tx.latest_record_of(provider_account.id).await?;
@@ -402,6 +426,7 @@ pub(super) async fn apply_account_batch_beside(
     } else {
         apply.hold_all(records, &vanished).await?;
     }
+    apply.audit_taken_over().await?;
 
     // 3. Remove the leftovers.
     let left = apply.remove_all(vanished).await?;

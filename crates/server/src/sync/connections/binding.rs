@@ -237,8 +237,9 @@ async fn ensure_feeds_alone(
     }
     if tx.has_history_elsewhere(current.id, account).await? {
         return Err(SyncError::Conflict(
-            "its history was kept in another account: bind it to that one again, then unbind it \
-             with its history removed, and it can be bound here",
+            "its history was kept in another account: unbind whichever provider account of this \
+             connection feeds that one now, bind this one to it again, then unbind it with its \
+             history removed, and it can be bound here",
         ));
     }
     Ok(())

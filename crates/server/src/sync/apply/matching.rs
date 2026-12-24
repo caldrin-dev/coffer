@@ -146,7 +146,7 @@ impl Apply<'_> {
         let mut listed = Vec::new();
         // Whether one held for another id of this bank account came.
         let mut came_held = false;
-        for record in records {
+        for mut record in records {
             let known = self
                 .tx
                 .find_source(self.connection, &record.provider_id)
@@ -155,9 +155,10 @@ impl Apply<'_> {
                 new.push(Unplaced::of_sync(record, None));
                 continue;
             };
+            record.keep_known_date(&known);
             let mut left = None;
             if known.provider_account != self.provider_account {
-                known = self.rehome(account, known).await?;
+                known = self.rehome(account, known, &record).await?;
                 if known.transaction.is_none() {
                     left = self.tx.left_transaction_of(known.id).await?;
                     came_held = true;
@@ -202,11 +203,10 @@ impl Apply<'_> {
     /// rewrite it. Another connection's record changes nothing at all.
     async fn update_known(
         &mut self,
-        mut record: Record,
+        record: Record,
         known: SourceRecord,
         repriced: &mut Vec<Repriced>,
     ) -> Result<(Record, Option<TransactionId>), SyncError> {
-        record.keep_known_date(&known);
         self.tx
             .update_source(known.id, record.update(self.now))
             .await?;

@@ -354,9 +354,13 @@
     coffer can bind them again: only a backup brings those transactions back.
   - **A bank account's new id takes over the old one's records** only within one connection, when the
     provider lists a transaction id it listed under the old one. The old one has to be unbound by a member and
-    no longer listed, and the transaction to be in the account the new one feeds. Anything else fails that
-    account's sync, so a provider can't move a record between two accounts in use. Each move of a record in
-    a transaction is audited (`transaction.move_source`).
+    missing from the same answer, one without errors; the record has to be near the stored one in days and
+    agree in amount, or in words with an amount within 20%; and a transaction has to be in the account the new one
+    feeds. Anything else fails that account's sync and changes nothing. So a provider can't move a record between two
+    accounts in use, which are those bound and those its answer lists, unbound ones included, in whatever order. One that
+    leaves out an unbound account without reporting an error can still have a record of it move, but only as
+    the same purchase. Each move is audited (`transaction.move_source`, and
+    `provider_account.take_over_records` for held records).
   - **An imported transaction can be deleted by hand once no bank record explains it** (spec §8.4), with
     the access deleting one entered by hand needs: `write` on its account, and `everything` for a token.
     One that holds a record, or whose record is held for the next bind, is refused under the write
@@ -372,7 +376,8 @@
     person did something with is kept and flagged, and each one deleted, kept or handed over is
     audited as `system:sync`, beside the member's or token's `connection.remove`,
     `connection.forget`, `provider_account.unbind` or `provider_account.dismiss`. Held records of an unbound provider account have no transaction, so
-    they go without an entry of their own, as in a sync.
+    they go without an entry of their own, as in a sync; `provider_account.unbind` and
+    `provider_account.dismiss` say how many holds ended (`holds_ended`).
   - **A bind after an unbind moves what was written.** The kept transactions go to the account
     it names with their notes and splits, so a token granted only that account can then read
     them, whatever account they were written on. The member who binds decides that, and the

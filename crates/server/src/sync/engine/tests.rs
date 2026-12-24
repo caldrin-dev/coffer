@@ -105,6 +105,7 @@ async fn a_store_failure_is_no_removal_in_a_one_by_one_apply() {
         let outcome = server
             .sync
             .apply_one_by_one(OneByOne {
+                answered: None,
                 connection,
                 provider_account: row.id,
                 transactions,
@@ -182,6 +183,7 @@ async fn an_unbind_between_two_records_of_a_one_by_one_apply_loses_none() {
     tx.commit().await.unwrap();
     server.sync.bind(&alice, feed, account).await.unwrap();
     let job = OneByOne {
+        answered: None,
         connection,
         provider_account: feed,
         transactions: (1..=RECORDS).map(purchase).collect(),
@@ -409,6 +411,7 @@ async fn a_released_feed_keeps_a_future_balance_as_today() {
     server
         .sync
         .apply_one_by_one(OneByOne {
+            answered: None,
             connection,
             provider_account: feed.id,
             transactions: Vec::new(),

@@ -62,19 +62,20 @@ impl SyncService {
         let updated = tx
             .set_provider_account_dismissed(provider_account, dismiss.then_some(now))
             .await?;
-        audit(
-            &mut tx,
-            now,
-            actor,
-            if dismiss {
-                "provider_account.dismiss"
-            } else {
-                "provider_account.restore"
-            },
-            ("provider_account", provider_account.to_string()),
-            AuditChanges::new().set("connection", current.connection.to_string()),
-        )
-        .await?;
+        let mut changes = AuditChanges::new().set("connection", current.connection.to_string());
+        let action = if dismiss {
+            // Those in no transaction leave no entry of their own.
+            let holds = tx
+                .pending_sources_since(provider_account, jiff::civil::Date::MIN)
+                .await?;
+            let holds = i64::try_from(holds.len()).unwrap_or(i64::MAX);
+            changes = changes.set("holds_ended", holds);
+            "provider_account.dismiss"
+        } else {
+            "provider_account.restore"
+        };
+        let entity = ("provider_account", provider_account.to_string());
+        audit(&mut tx, now, actor, action, entity, changes).await?;
         if dismiss {
             // The bank may never list it again, and what waits for its holds would for ever.
             crate::sync::apply::end_holds(&mut tx, now, vec![current]).await?;

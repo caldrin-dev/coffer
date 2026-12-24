@@ -16,10 +16,11 @@ use crate::sync::connections::{ConnectionState, ConnectionView, ProviderAccountV
 /// What dismissing does, said before the button is pressed.
 const DISMISS_FINE: &str = "Dismissing says this account is meant to stay unbound, such as one \
     held for someone else. The forecast stops warning about it and it stops counting as an \
-    account to set up. Its records stay held, and you can bind it or undo this any time. \
+    account to set up. Its posted records stay held; its pending ones are deleted, and come back \
+    only if the bank lists them again. You can bind it or undo the dismissal any time. \
     The audit log records it.";
 const DISMISSED_FINE: &str = "You dismissed this account: the forecast doesn't warn about it. \
-    Its records stay held until you bind it, which ends the dismissal.";
+    Its posted records stay held until you bind it, which ends the dismissal.";
 
 /// The form that dismisses an unbound provider account, or the one that undoes it, for a live
 /// connection; nothing for a bound one or a removed connection, or for who may not use them.

@@ -456,9 +456,20 @@ async fn the_holds_of_a_replaced_account_end_with_it() {
 
     let done = fed.unbind(0, UnbindHistory::Keep).await;
 
-    assert_eq!(done.holds_ended, 2);
-    assert_eq!((done.transactions_deleted, done.transactions_kept), (1, 1));
-    assert_eq!(done.oldest_deleted_on, Some(date(2026, 10, 9)));
+    let expected = UnbindView {
+        provider_account: fed.links[0].provider_account.id,
+        account: fed.account.id,
+        history_stays: true,
+        holds_ended: 2,
+        records_held: 0,
+        transactions_deleted: 1,
+        oldest_deleted_on: Some(date(2026, 10, 9)),
+        transactions_kept: 1,
+        transactions_left_to_another: 0,
+        balance_days_taken_back: 0,
+        balance_days_unattributed: 0,
+    };
+    assert!(done == expected, "the counts are wrong");
     let all = fed.all().await;
     assert_eq!(all.len(), 2);
     let left = all.iter().find(|one| one.id == noted).unwrap();
@@ -488,6 +499,41 @@ async fn a_dismissed_account_s_hold_keeps_nothing_from_being_deleted() {
         let deleted = ledger.delete_transaction(alice, id).await;
         assert_eq!(deleted.is_ok(), pending, "pending: {pending}");
     }
+}
+
+/// A held record is in no transaction whose audit would say what became of it: the provider
+/// account's does, when another takes it over and when a dismissal ends it.
+#[tokio::test]
+async fn what_becomes_of_a_held_record_is_audited() {
+    let mut fed = fed().await;
+    fed.unbind(0, UnbindHistory::Keep).await;
+    let shop = || record("a", 9, -450, "CORNER SHOP", true);
+    fed.tell(0, vec![shop()]).await;
+    fed.replace().await;
+    fed.tell(1, vec![shop()]).await;
+    let [old, new] = [0, 1].map(|place| fed.links[place].provider_account.id);
+    let sync = fed.world.server.app_state().sync;
+    let dismissed = sync.dismiss_provider_account(&fed.world.alice, new).await;
+    dismissed.unwrap();
+
+    let filter = coffer_store::AuditFilter::default();
+    let page = coffer_store::PageRequest {
+        after: None,
+        limit: 200,
+    };
+    let audit = fed.world.server.store.list_audit(&filter, &page).await;
+    let audit = audit.unwrap().items;
+    let of = |action: &str| {
+        let mut found = audit.iter().filter(|one| one.action == action);
+        let one = found.next().unwrap();
+        assert!(found.next().is_none(), "{action} twice");
+        assert!(one.entity_id == new.to_string(), "{action} of another");
+        serde_json::to_value(&one.changes).unwrap()
+    };
+    let taken = of("provider_account.take_over_records");
+    assert!(taken["from"]["after"] == old.to_string(), "from elsewhere");
+    let ended = of("provider_account.dismiss");
+    assert_eq!(ended["holds_ended"]["after"], 1);
 }
 
 /// A held record that came again in another currency doesn't go back by a bind alone, and the

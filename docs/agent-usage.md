@@ -1067,8 +1067,8 @@ once. What isn't certain is flagged as a possible duplicate and counts twice unt
 go through `possible_duplicates` with them. Left out, `history` is `remove`, which takes out all the
 history nobody worked on, while the new id brings back often only about three months.
 
-Kept by mistake for a wrong binding: the bind to the right account is a 409. Bind it to the account it
-was in, unbind it with `remove`, then bind it to the right one.
+Kept by mistake for a wrong binding: the bind to the right account is a 409. Unbind whichever provider
+account of the connection feeds the account it was in now, bind it to that account, unbind it with `remove`, then bind it to the right one.
 
 When the connection was removed, unbinding only ends the binding (`history_stays: true`): every
 transaction and balance stays. The account takes transactions entered by hand without it, since the

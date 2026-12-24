@@ -90,7 +90,7 @@ pub use manual::ManualClock;
 
 #[cfg(feature = "testkit")]
 mod manual {
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use jiff::{SignedDuration, Timestamp};
 
@@ -99,31 +99,59 @@ mod manual {
     /// A clock that only moves when told to, for deterministic tests. Like the real clock
     /// it holds whole milliseconds: anything finer is cut off when it is set.
     #[derive(Debug)]
-    pub struct ManualClock(Mutex<Timestamp>);
+    pub struct ManualClock(Mutex<Hands>);
+
+    #[derive(Debug)]
+    struct Hands {
+        now: Timestamp,
+        /// How far each reading moves it.
+        tick: SignedDuration,
+    }
+
+    impl Hands {
+        fn advance(&mut self, by: SignedDuration) {
+            self.now = whole_milliseconds(self.now.saturating_add(by).unwrap_or(self.now));
+        }
+    }
 
     impl ManualClock {
         /// Creates a clock frozen at `start`.
         #[must_use]
         pub fn new(start: Timestamp) -> Self {
-            Self(Mutex::new(whole_milliseconds(start)))
+            Self(Mutex::new(Hands {
+                now: whole_milliseconds(start),
+                tick: SignedDuration::ZERO,
+            }))
+        }
+
+        fn hands(&self) -> MutexGuard<'_, Hands> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
         }
 
         /// Moves the clock forward (or backward, for a negative duration),
         /// saturating at the bounds of the representable timestamp range.
         pub fn advance(&self, by: SignedDuration) {
-            let mut now = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            *now = whole_milliseconds(now.saturating_add(by).unwrap_or(*now));
+            self.hands().advance(by);
         }
 
         /// Sets the clock to an absolute instant.
         pub fn set(&self, to: Timestamp) {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = whole_milliseconds(to);
+            self.hands().now = whole_milliseconds(to);
+        }
+
+        /// Has each reading from now on move the clock by `tick`, as time passes between two
+        /// readings of a real one.
+        pub fn tick_by(&self, tick: SignedDuration) {
+            self.hands().tick = tick;
         }
     }
 
     impl Clock for ManualClock {
         fn now(&self) -> Timestamp {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+            let mut hands = self.hands();
+            let tick = hands.tick;
+            hands.advance(tick);
+            hands.now
         }
     }
 }

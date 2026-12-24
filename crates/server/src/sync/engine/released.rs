@@ -12,7 +12,8 @@ use super::results::AccountOutcome;
 use super::{ReportedBalance, SyncService, record_balance};
 use crate::sync::SyncError;
 use crate::sync::apply::{
-    AccountBatch, ApplyReport, Coverage, NormalizedTransaction, apply_account_batch_beside,
+    AccountBatch, Answered, ApplyReport, Beside, Coverage, NormalizedTransaction,
+    apply_account_batch_beside,
 };
 
 /// How often a record is tried before it counts as failing: a failure that
@@ -20,7 +21,9 @@ use crate::sync::apply::{
 const ATTEMPTS: u32 = 2;
 
 /// What one account's one-by-one apply works on.
-pub(super) struct OneByOne {
+pub(super) struct OneByOne<'a> {
+    /// The accounts the fetch lists.
+    pub(super) answered: Option<&'a Answered>,
     pub(super) connection: ConnectionId,
     pub(super) provider_account: ProviderAccountId,
     pub(super) transactions: Vec<NormalizedTransaction>,
@@ -99,7 +102,7 @@ impl SyncService {
     /// database: nothing more is tried, so no record is given up for it.
     pub(super) async fn apply_one_by_one(
         &self,
-        job: OneByOne,
+        job: OneByOne<'_>,
     ) -> Result<AccountOutcome, SyncError> {
         let vanishing = self.vanishing_sources(&job).await?;
         let mut report = ApplyReport {
@@ -185,7 +188,7 @@ impl SyncService {
     /// record then finds its pending form.
     async fn vanishing_sources(
         &self,
-        job: &OneByOne,
+        job: &OneByOne<'_>,
     ) -> Result<HashSet<SourceRecordId>, SyncError> {
         let mut tx = self.store.begin().await?;
         let mut vanishing = HashSet::new();
@@ -202,7 +205,7 @@ impl SyncService {
     /// Applies one record, or one removal, in its own transaction.
     async fn apply_alone(
         &self,
-        job: &OneByOne,
+        job: &OneByOne<'_>,
         transactions: Vec<NormalizedTransaction>,
         removed: Vec<String>,
         vanishing: &HashSet<SourceRecordId>,
@@ -224,8 +227,11 @@ impl SyncService {
                 coverage: Coverage::Delta,
                 unusable: Vec::new(),
             },
-            vanishing,
-            None,
+            Beside {
+                vanishing,
+                zones: None,
+                answered: job.answered,
+            },
         )
         .await;
         match applied {
