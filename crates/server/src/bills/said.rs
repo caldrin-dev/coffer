@@ -160,8 +160,8 @@ impl Carried {
 }
 
 /// coffer's own links of a transaction that is merged away, each with why it was to be judged
-/// again, if it was.
-pub(crate) struct Matched(Vec<(BillPaymentRecord, Option<coffer_store::WhyJudged>)>);
+/// again, if it was, and the words of the name it rests on.
+pub(crate) struct Matched(Vec<(BillPaymentRecord, Option<WhyJudged>, Option<String>)>);
 
 impl Matched {
     /// # Errors
@@ -177,11 +177,13 @@ impl Matched {
             return Ok(Self(Vec::new()));
         }
         let changed = tx.links_to_judge_again().await?;
-        let links = links.into_iter().map(|one| {
+        let mut matched = Vec::new();
+        for one in links {
             let again = changed.get(&(transaction, one.bill)).copied();
-            (one, again)
-        });
-        Ok(Self(links.collect()))
+            let name = tx.name_behind_link(&one.link()).await?;
+            matched.push((one, again, name));
+        }
+        Ok(Self(matched))
     }
 
     /// Gives them to `kept`, as it is after the merge, if nothing links it yet and nobody said it
@@ -205,7 +207,7 @@ impl Matched {
         let pays = |one: &TransactionRecord| (one.amount_minor, one.currency);
         let mut room = kept.amount_minor.saturating_neg();
         let mut given = Vec::new();
-        for (one, again) in self.0 {
+        for (one, again, name) in self.0 {
             let amount_minor = one.amount_minor.min(room);
             if amount_minor <= 0 || refused.iter().any(|other| other.item == one.bill.item) {
                 continue;
@@ -220,6 +222,8 @@ impl Matched {
             let is_other = pays(kept) != pays(gone);
             let why = again.max(is_other.then_some(WhyJudged::Itself));
             tx.judge_link_again(&one.link(), why).await?;
+            tx.set_name_behind_link(&one.link(), name.as_deref())
+                .await?;
             given.push(one);
         }
         if given.is_empty() {

@@ -24,6 +24,11 @@ CREATE TABLE bills_to_match (
 ALTER TABLE bill_payments ADD COLUMN judge_again INTEGER NOT NULL DEFAULT 0
     CHECK (judge_again IN (0, 1, 2, 3) AND (judge_again = 0 OR basis IN ('name', 'exact')));
 
+-- The words of the confirmed name that coffer read when it made a link by name. The link rests on
+-- that one, whatever the bank writes of the payment later, and is judged again once that name is
+-- corrected or removed.
+ALTER TABLE bill_payments ADD COLUMN by_name TEXT CHECK (by_name IS NULL OR basis = 'name');
+
 -- Items that coffer links no payment to by itself yet: those there were at the upgrade. The first
 -- matching reads months of payments, so it is a job's (step 5), and none of it happens inside
 -- somebody's edit. It takes each off this list, which has the item matched. An item made later is

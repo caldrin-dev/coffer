@@ -160,25 +160,29 @@ impl ItemBills {
     }
 }
 
-/// The payments that may pay a bill: posted, not taken back by their bank, on an account that was
-/// the household's and counted when they posted, and no transfer between two of those (§5, T5).
+/// The payments posted and not taken back by their bank.
 macro_rules! payments {
     () => {
-        concat!(
-            "SELECT t.id, t.posted_on, t.amount_minor, t.currency, t.imported_payee, \
-             t.raw_description, t.origin = 'manual' AS is_typed, t.flag_possible_duplicate, s.category_id, s.minor_units, s.goal_id \
-             FROM transactions t JOIN accounts a ON a.id = t.account_id \
-             LEFT JOIN transaction_splits s ON s.transaction_id = t.id \
-             WHERE t.pending = 0 AND t.flag_source_removed = 0 AND t.amount_minor < 0 AND ",
-            the_households!(),
-            " AND ",
-            counted_when_posted!("a", "t"),
-            " AND ",
-            moved_minor!(both_counted_when_posted),
-            " = 0 AND "
-        )
+        "SELECT t.id, t.posted_on, t.amount_minor, t.currency, t.imported_payee, \
+         t.raw_description, t.origin = 'manual' AS is_typed, t.flag_possible_duplicate, \
+         s.category_id, s.minor_units, s.goal_id \
+         FROM transactions t JOIN accounts a ON a.id = t.account_id \
+         LEFT JOIN transaction_splits s ON s.transaction_id = t.id \
+         WHERE t.pending = 0 AND t.flag_source_removed = 0 AND t.amount_minor < 0 AND "
     };
 }
+
+/// Those of them that may pay a bill: on an account that was the household's and counted when they
+/// posted, and no transfer between two of those (§5, T5).
+const COUNTED: &str = concat!(
+    payments!(),
+    the_households!(),
+    " AND ",
+    counted_when_posted!("a", "t"),
+    " AND ",
+    moved_minor!(both_counted_when_posted),
+    " = 0 AND "
+);
 
 /// The payment of a row, with the part of the one split the row holds, or all of one with none.
 fn payment_row(row: &SqliteRow) -> Result<PaymentRow, StoreError> {
@@ -470,7 +474,29 @@ impl StoreTx {
         &mut self,
         scope: BillPaymentScope<'_>,
     ) -> Result<Readable<PaymentRow>, StoreError> {
-        let mut query = QueryBuilder::<Sqlite>::new(payments!());
+        self.payments_among(COUNTED, scope).await
+    }
+
+    /// These payments, as [`Self::payments_for_bills`] reads them, with those that don't count for
+    /// now: they are a transfer, or their account is left out.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn payments_that_count_or_not(
+        &mut self,
+        these: &[TransactionId],
+    ) -> Result<Readable<PaymentRow>, StoreError> {
+        self.payments_among(payments!(), BillPaymentScope::These(these))
+            .await
+    }
+
+    async fn payments_among(
+        &mut self,
+        select: &'static str,
+        scope: BillPaymentScope<'_>,
+    ) -> Result<Readable<PaymentRow>, StoreError> {
+        let mut query = QueryBuilder::<Sqlite>::new(select);
         push_scope(&mut query, scope);
         query.push(" ORDER BY t.id, s.position");
         let rows = query
@@ -549,33 +575,97 @@ impl StoreTx {
         Ok(())
     }
 
-    /// Has coffer's links by name of `item` judged again to the payments that `name` fits: it is
-    /// about to be changed or removed. The others rest on another name.
+    /// Has coffer's links of `item` judged again that rest on its confirmed `name`, which is about
+    /// to be changed or removed. One that doesn't say what it rests on may rest on this one.
     pub(super) async fn judge_links_of_name(
         &mut self,
         item: PlannedItemId,
         name: &BillName,
     ) -> Result<(), StoreError> {
-        let rows = sqlx::query(
-            "SELECT p.*, t.imported_payee, t.raw_description FROM bill_payments p \
-             JOIN transactions t ON t.id = p.transaction_id \
-             JOIN bill_names n ON n.item_id = p.item_id AND n.words = ? AND n.state = 'confirmed' \
-             WHERE p.item_id = ? AND p.basis = 'name'",
+        sqlx::query(
+            "UPDATE bill_payments SET judge_again = ?1 \
+             WHERE item_id = ?2 AND basis = 'name' AND (by_name = ?3 OR by_name IS NULL) \
+             AND EXISTS (SELECT 1 FROM bill_names AS n \
+             WHERE n.item_id = ?2 AND n.words = ?3 AND n.state = 'confirmed')",
         )
-        .bind(super::words_of(name))
+        .bind(WhyJudged::Itself as i64)
         .bind(item.to_string())
-        .fetch_all(&mut *self.tx)
+        .bind(super::words_of(name))
+        .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        for row in &rows {
-            let payee = text_opt(row, "imported_payee")?;
-            let description = text(row, "raw_description")?;
-            if name.fits(&PaymentWords::new(payee.as_deref(), Some(&description))) {
-                let link = payment_from_row(row)?.link();
-                self.judge_link_again(&link, Some(WhyJudged::Itself))
-                    .await?;
-            }
-        }
+        Ok(())
+    }
+
+    /// Notes that coffer's `link` by name rests on the first of `names`, those its item has
+    /// confirmed, that fits what the bank wrote of the payment.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn rest_link_on_name(
+        &mut self,
+        link: &BillLink,
+        names: &[BillName],
+    ) -> Result<(), StoreError> {
+        let row =
+            sqlx::query("SELECT imported_payee, raw_description FROM transactions WHERE id = ?")
+                .bind(link.transaction.to_string())
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        let payee = text_opt(&row, "imported_payee")?;
+        let words = PaymentWords::new(payee.as_deref(), Some(&text(&row, "raw_description")?));
+        let name = names.iter().find(|name| name.fits(&words));
+        self.set_name_behind_link(link, name.map(super::words_of).as_deref())
+            .await
+    }
+
+    /// The words of the name that coffer's `link` rests on. `None` for one that rests on no name,
+    /// or on one that isn't known.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if there is no such link; backend failures.
+    pub async fn name_behind_link(
+        &mut self,
+        link: &BillLink,
+    ) -> Result<Option<String>, StoreError> {
+        let found: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT by_name FROM bill_payments \
+             WHERE transaction_id = ? AND item_id = ? AND due_on = ?",
+        )
+        .bind(link.transaction.to_string())
+        .bind(link.bill.item.to_string())
+        .bind(link.bill.on.to_string())
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        found.ok_or(StoreError::NotFound)
+    }
+
+    /// Notes the words of the name that coffer's `link` rests on, as [`Self::name_behind_link`]
+    /// gave them.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including a name for a link that isn't by one.
+    pub async fn set_name_behind_link(
+        &mut self,
+        link: &BillLink,
+        words: Option<&str>,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE bill_payments SET by_name = ? \
+             WHERE transaction_id = ? AND item_id = ? AND due_on = ?",
+        )
+        .bind(words)
+        .bind(link.transaction.to_string())
+        .bind(link.bill.item.to_string())
+        .bind(link.bill.on.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         Ok(())
     }
 

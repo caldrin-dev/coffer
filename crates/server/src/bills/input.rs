@@ -95,14 +95,22 @@ pub(super) fn last_day(bills: &ItemBills, day: Date) -> Date {
     linked.chain(answered).fold(compared, Date::max)
 }
 
-/// The bills of an item up to `until`, as the plan alone says them: whether or not it is paused,
-/// and at the plan's amount even where another is kept.
-pub(super) fn planned_dates(bills: &ItemBills, until: Date) -> Vec<DueDate> {
-    dates_between(bills, bills.item.owed_from, until)
+/// The month whose values the bills of `month` are read at on `day`, by the plan's own rule: a
+/// one-off that is past, or that moves to a month before, stays what was last said of it.
+pub(super) fn read_in(bills: &ItemBills, month: CalendarMonth, day: Date) -> CalendarMonth {
+    let asked = CalendarMonth::of(day).unwrap_or(month);
+    bills.item.schedule.read_in(month, asked)
 }
 
-/// The same from the month of `first` on, whether or not anything was owed then.
-pub(super) fn dates_between(bills: &ItemBills, first: Date, until: Date) -> Vec<DueDate> {
+/// The bills of an item from the month of `first` up to `until`, as the plan alone says them on
+/// `day`: whether or not it is paused or anything was owed then, and at the plan's amount even
+/// where another is kept.
+pub(super) fn dates_between(
+    bills: &ItemBills,
+    first: Date,
+    until: Date,
+    day: Date,
+) -> Vec<DueDate> {
     let item = &bills.item;
     let is_one_off = item.schedule.item_type() == PlanItemType::OneOff;
     let mut dates = Vec::new();
@@ -110,10 +118,11 @@ pub(super) fn dates_between(bills: &ItemBills, first: Date, until: Date) -> Vec<
         return dates;
     };
     while month.first_day() <= until {
-        let values = item.values_in(month);
+        let read_in = read_in(bills, month, day);
+        let values = item.values_in(read_in);
         let is_bill = is_one_off || values.spending == Some(PlanSpending::Bill);
         if is_bill && values.direction == PlanDirection::Outflow {
-            let approximate = bills.is_approximate_in(month);
+            let approximate = bills.is_approximate_in(read_in);
             let due = item.schedules.occurrences_in(month).into_iter();
             // A plan's amount is above 0: the store reads no other.
             dates.extend(due.filter_map(|on| {

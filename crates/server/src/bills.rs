@@ -151,6 +151,8 @@ struct Household {
     read: Vec<ReadItem>,
     /// The bills of each item read whole, whether or not it is paused.
     dates: BTreeMap<PlannedItemId, Vec<DueDate>>,
+    /// The same bills by themselves.
+    bills: BTreeSet<BillId>,
 }
 
 impl Household {
@@ -159,8 +161,18 @@ impl Household {
             let dates = kept::every_date(bills, day);
             (bills.item.id, input::at_kept_amounts(bills, dates))
         });
-        let dates = dates.collect();
-        Self { day, read, dates }
+        let dates: BTreeMap<PlannedItemId, Vec<DueDate>> = dates.collect();
+        let bills = dates.iter().flat_map(|(&item, dates)| {
+            let days = dates.iter().map(DueDate::on);
+            days.map(move |on| BillId { item, on })
+        });
+        let bills = bills.collect();
+        Self {
+            day,
+            read,
+            dates,
+            bills,
+        }
     }
 
     /// The items coffer may link payments to.
@@ -327,11 +339,69 @@ impl Household {
         // The payment of a bill that is gone pays another one now.
         gone.retain(|link| made.iter().any(|new| new.transaction == link.transaction));
         judged.extend(gone);
-        write(tx, now, judged, made).await
+        self.write(tx, now, judged, made).await
+    }
+
+    /// Writes the links `made`, and takes back those `judged` again that aren't among them.
+    async fn write(
+        &self,
+        tx: &mut StoreTx,
+        now: Timestamp,
+        judged: Vec<BillLink>,
+        made: Vec<BillLink>,
+    ) -> Result<(), StoreError> {
+        let mut made: BTreeMap<_, _> = made
+            .into_iter()
+            .map(|link| ((link.transaction, link.bill), link))
+            .collect();
+        for old in judged {
+            let key = (old.transaction, old.bill);
+            if made.get(&key) == Some(&old) {
+                made.remove(&key);
+                tx.judge_link_again(&old, None).await?;
+                self.rest_on_name(tx, &old).await?;
+                continue;
+            }
+            tx.delete_bill_payment(old.transaction, old.bill).await?;
+            audit(tx, now, "bill.unlink", &old).await?;
+        }
+        for link in made.values() {
+            let made_by = match link.basis {
+                LinkBasis::Name => LinkMadeBy::Name,
+                LinkBasis::Exact => LinkMadeBy::Exact,
+                LinkBasis::Member | LinkBasis::Agent => {
+                    return Err(StoreError::Invalid("only a person makes a person's link"));
+                }
+            };
+            let record = BillPaymentRecord {
+                transaction: link.transaction,
+                bill: link.bill,
+                amount_minor: link.amount_minor,
+                made_by,
+                created_at: now,
+            };
+            tx.put_bill_payment(&record).await?;
+            self.rest_on_name(tx, link).await?;
+            audit(tx, now, "bill.link", link).await?;
+        }
+        Ok(())
+    }
+
+    /// Notes which name `link` rests on, if it is by one.
+    async fn rest_on_name(&self, tx: &mut StoreTx, link: &BillLink) -> Result<(), StoreError> {
+        let mut items = whole(&self.read);
+        match items.find(|one| one.item.id == link.bill.item) {
+            Some(bills) if link.basis == LinkBasis::Name => {
+                let names = input::confirmed(&bills.records.names);
+                tx.rest_link_on_name(link, &names).await
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Those of coffer's links to an item's bills that are judged again, of the ones `noted` with a
     /// reason. While the item is paused all stay, and are asked about once it is taken up again.
+    /// So does one whose payment doesn't count for now, until it does.
     async fn judged_again(
         &self,
         tx: &mut StoreTx,
@@ -356,10 +426,10 @@ impl Household {
         };
         let mut again = Vec::new();
         for (link, why) in links {
-            if standing.is_judged_again(&link, why) {
-                again.push(link);
-            } else {
+            if !standing.is_judged_again(&link, why) {
                 tx.judge_link_again(&link, None).await?;
+            } else if !standing.waits(&link) {
+                again.push(link);
             }
         }
         Ok(again)
@@ -368,8 +438,7 @@ impl Household {
     /// Whether coffer's own `link` is to a date its item has no more. It counts for nothing until
     /// the date comes back, and its payment is free until then.
     fn is_gone(&self, link: &BillLink) -> bool {
-        let mut dates = self.dates[&link.bill.item].iter();
-        is_coffers(link) && !dates.any(|due| due.on() == link.bill.on)
+        is_coffers(link) && !self.bills.contains(&link.bill)
     }
 }
 
@@ -394,48 +463,6 @@ async fn read_payments(
         .await?;
     unreadable.extend(read.unreadable);
     Ok(read.rows)
-}
-
-/// Writes the links `made`, and takes back those `judged` again that aren't among them.
-async fn write(
-    tx: &mut StoreTx,
-    now: Timestamp,
-    judged: Vec<BillLink>,
-    made: Vec<BillLink>,
-) -> Result<(), StoreError> {
-    let mut made: BTreeMap<_, _> = made
-        .into_iter()
-        .map(|link| ((link.transaction, link.bill), link))
-        .collect();
-    for old in judged {
-        let key = (old.transaction, old.bill);
-        if made.get(&key) == Some(&old) {
-            made.remove(&key);
-            tx.judge_link_again(&old, None).await?;
-            continue;
-        }
-        tx.delete_bill_payment(old.transaction, old.bill).await?;
-        audit(tx, now, "bill.unlink", &old).await?;
-    }
-    for link in made.values() {
-        let made_by = match link.basis {
-            LinkBasis::Name => LinkMadeBy::Name,
-            LinkBasis::Exact => LinkMadeBy::Exact,
-            LinkBasis::Member | LinkBasis::Agent => {
-                return Err(StoreError::Invalid("only a person makes a person's link"));
-            }
-        };
-        let record = BillPaymentRecord {
-            transaction: link.transaction,
-            bill: link.bill,
-            amount_minor: link.amount_minor,
-            made_by,
-            created_at: now,
-        };
-        tx.put_bill_payment(&record).await?;
-        audit(tx, now, "bill.link", link).await?;
-    }
-    Ok(())
 }
 
 async fn audit(

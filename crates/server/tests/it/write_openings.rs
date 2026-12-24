@@ -159,6 +159,46 @@ fn every_transaction_the_store_opens_itself_is_known() {
     }
 }
 
+/// A change of what a planned item owes, or when, goes through the one path of the ledger that
+/// keeps what was paid and said of its bills (bill matching design §7). The store can't tell what
+/// was, so nothing else may call its writers, its own code included.
+#[test]
+fn only_one_path_changes_a_plan() {
+    for needle in [
+        ".add_plan_version(",
+        ".add_waiting_plan_version(",
+        ".add_plan_schedule(",
+        "tx.update_planned_item(",
+    ] {
+        let path = known(&[("ledger/plan_items.rs", 1)]);
+        assert_eq!(calls_of(SERVER, needle), path, "{needle}");
+        assert_eq!(calls_of(STORE, needle), known(&[]), "{needle}");
+    }
+    // The same writers, written as a path.
+    for needle in [
+        "::add_plan_version(",
+        "::add_waiting_plan_version(",
+        "::add_plan_schedule(",
+        "StoreTx::update_planned_item(",
+    ] {
+        for sources in [SERVER, STORE] {
+            assert_eq!(calls_of(sources, needle), known(&[]), "{needle}");
+        }
+    }
+    // Their tables, as SQL names them: one statement each for a new item and its later changes.
+    for (table, files) in [
+        ("planned_item_versions", ["planned_items/versions.rs"]),
+        ("planned_item_schedules", ["planned_items/schedules.rs"]),
+    ] {
+        let writes = ["INSERTINTO", "UPDATE", "DELETEFROM"].map(|verb| format!("{verb}{table}"));
+        let written = writes.iter().flat_map(|write| calls_of(STORE, write));
+        let written: Vec<_> = written.map(|(file, _)| file).collect();
+        assert_eq!(written, files, "{table}");
+        let elsewhere = writes.iter().flat_map(|write| calls_of(SERVER, write));
+        assert_eq!(elsewhere.count(), 0, "{table}");
+    }
+}
+
 /// A turn that may not come is only for a write the server can leave out, never for one that
 /// was asked for: it opens as the server's own work, too.
 #[test]

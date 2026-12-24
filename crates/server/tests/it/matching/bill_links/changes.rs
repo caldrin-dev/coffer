@@ -5,9 +5,12 @@
 mod checked;
 
 use coffer_domain::bills::{BillAnswer, BillSaid};
+use coffer_domain::plan::{CalendarMonth, SettlementKind};
+use coffer_server::ledger::LedgerError;
 use coffer_store::BillAnswerRecord;
 
-use self::checked::{Household, Item, Payment, Step};
+use self::checked::{Household, Item, LinksOf, Payment, Said, Step};
+use super::marked::Mark;
 use super::*;
 
 /// How many households each run of the tests tries, and the one on demand.
@@ -50,11 +53,14 @@ fn recurring(chance: &mut Chance) -> Value {
 /// A household and the payments of it that are left.
 struct Life {
     rent: Rent,
+    /// What an agent says.
+    by_agent: SaidBy,
+    savings: AccountId,
+    goal: Value,
     categories: [CategoryId; 2],
     items: [PlannedItemId; 2],
     payments: Vec<Payment>,
-    /// Whether November of each item was ever settled.
-    was_settled: [bool; 2],
+    replanned: LinksOf,
 }
 
 impl Life {
@@ -67,12 +73,26 @@ impl Life {
         let repair = outflow("Repair", 1_200, rent.category, &once);
         let repair = id(&rent.world.item(&repair).await);
         let clothes = rent.world.expense("Clothes").await;
+        let years = json!({"type": "goal", "start_on": "2026-01-01", "due_on": "2027-12-01"});
+        let goal = outflow("Renovation", 100_000, clothes, &years);
+        let goal = rent.world.item(&goal).await;
+        let savings = rent.world.funded("Savings", 1_000).await;
+        let agent = agent_of(&rent.world.server, &rent.world.alice).await;
+        let Via::Agent { token, .. } = agent.via else {
+            panic!("not an agent");
+        };
         Self {
             items: [id(&rent.item), repair],
             categories: [rent.category, clothes],
+            by_agent: SaidBy {
+                agent: Some(token),
+                ..rent.by()
+            },
+            savings,
+            goal,
             rent,
             payments: Vec::new(),
-            was_settled: [false; 2],
+            replanned: LinksOf::new(),
         }
     }
 
@@ -128,37 +148,71 @@ impl Life {
         let amount_minor = chance.of(&[1_000, 1_000, 700, 1_200, 400]);
         let [rent, clothes] = self.categories;
         let category = chance.of(&[rent, rent, clothes]);
+        let has_name = chance.below(4) > 0;
         let (world, checking) = (&self.rent.world, self.rent.checking);
         let typed = world.spend_linked(checking, &on, amount_minor, category, &Value::Null);
         let paid = id(&typed.await);
+        if !has_name {
+            self.rent.reads(paid, "Grocer").await;
+        }
         self.rent.hand_to_bank(paid).await;
         self.payments.push(Payment {
             id: paid,
             amount_minor,
             category,
-            is_filed_elsewhere: false,
+            is_a_goals: false,
+            has_name,
+            mark: None,
+            is_refiled: false,
         });
         Step::Nothing
     }
 
-    /// Files a payment to a category, which may be the one it has.
-    async fn file(&mut self, chance: &mut Chance, before: &[Item; 2]) -> Step {
+    /// Files a payment to a category, which may be the one it has, and towards the goal or not. The
+    /// category of a transfer's leg says nothing, so those are left.
+    async fn file(&mut self, chance: &mut Chance) -> Step {
+        let category = chance.of(&self.categories);
+        let is_a_goals = chance.below(3) == 0;
+        let paid = self.payments.iter_mut();
+        let mut paid: Vec<_> = paid
+            .filter(|one| !matches!(one.mark, Some(Mark::Transfer(_))))
+            .collect();
+        if paid.is_empty() {
+            return Step::Nothing;
+        }
+        let at = chance.below(paid.len());
+        let paid = &mut *paid[at];
+        let goal = if is_a_goals { &self.goal } else { &Value::Null };
+        let split = json!({"category": category, "minor_units": -paid.amount_minor, "goal": goal});
+        self.rent.file(paid.id, &json!([split])).await;
+        paid.is_refiled |= (paid.category, paid.is_a_goals) != (category, is_a_goals);
+        (paid.category, paid.is_a_goals) = (category, is_a_goals);
+        Step::Nothing
+    }
+
+    /// Says of a payment that it may be a duplicate or is a transfer, or takes that back.
+    async fn mark(&mut self, chance: &mut Chance) -> Step {
         if self.payments.is_empty() {
             return Step::Nothing;
         }
-        let category = chance.of(&self.categories);
         let at = chance.below(self.payments.len());
         let paid = &mut self.payments[at];
-        let uri = format!("/api/v1/transactions/{}", paid.id);
-        let split = json!({"category": category, "minor_units": -paid.amount_minor});
-        let body = json!({"splits": [split]});
-        let world = &self.rent.world;
-        world.admin_send(Method::PATCH, &uri, &body).await;
-        if paid.category != category {
-            paid.category = category;
-            let mut items = before.iter();
-            paid.is_filed_elsewhere = items.any(|item| item.wants_otherwise(paid));
-        }
+        paid.mark = match paid.mark {
+            Some(mark) => {
+                self.rent.clear(paid.id, mark).await;
+                None
+            }
+            None if chance.below(2) == 0 => {
+                self.rent.mark_duplicate(paid.id, true).await;
+                Some(Mark::Duplicate)
+            }
+            None => {
+                let moved = self
+                    .rent
+                    .mark_transfer(paid.id, self.savings, paid.amount_minor);
+                Some(moved.await)
+            }
+        };
         Step::Nothing
     }
 
@@ -198,14 +252,17 @@ impl Life {
         }
     }
 
-    /// Merges a payment with a link into one of its amount without.
+    /// Merges a payment with a link into one of its amount without. Neither is marked or a goal's,
+    /// which merging has rules of its own for.
     async fn merge(&mut self, chance: &mut Chance) -> Step {
-        let [linked, free] = self.by_link().await;
+        let [mut linked, free] = self.by_link().await;
+        let is_plain = |one: &Payment| one.mark.is_none() && !one.is_a_goals;
+        linked.retain(is_plain);
         if linked.is_empty() {
             return Step::Nothing;
         }
         let gone = chance.of(&linked);
-        let mut alike = free.iter();
+        let mut alike = free.iter().filter(|one| is_plain(one));
         let Some(kept) = alike.find(|one| one.amount_minor == gone.amount_minor) else {
             return Step::Nothing;
         };
@@ -216,7 +273,12 @@ impl Life {
         self.payments.retain(|one| one.id != gone.id);
         for one in &mut self.payments {
             if one.id == kept.id {
-                one.is_filed_elsewhere = gone.is_filed_elsewhere;
+                one.is_refiled = gone.is_refiled;
+            }
+        }
+        for at in 0..2 {
+            if self.replanned.remove(&(at, gone.id)) {
+                self.replanned.insert((at, kept.id));
             }
         }
         Step::Merged {
@@ -225,10 +287,14 @@ impl Life {
         }
     }
 
-    /// A member answers for some bill, whether or not anything paid it.
+    /// A member or an agent answers for some bill, whether or not anything paid it. No agent does
+    /// where a member did.
     async fn answer(&self, chance: &mut Chance, before: &[Item; 2]) -> Step {
         let at = chance.below(2);
-        let bills = before[at].first_dates();
+        let by = chance.of(&[self.rent.by(), self.by_agent]);
+        let by_agent = by.agent.is_some();
+        let mut bills = before[at].first_dates();
+        bills.retain(|on| !by_agent || !before[at].is_a_members(*on));
         if bills.is_empty() {
             return Step::Nothing;
         }
@@ -243,40 +309,57 @@ impl Life {
             item: self.items[at],
             on,
         };
+        let now = self.rent.world.server.clock.now();
         let record = BillAnswerRecord {
             answer: BillAnswer { bill, said },
-            by: self.rent.by(),
-            at: self.rent.world.server.clock.now(),
+            by,
+            at: now,
         };
         let mut tx = self.rent.world.server.store.begin().await.unwrap();
         tx.put_bill_answer(&record).await.unwrap();
         tx.commit().await.unwrap();
+        let said = Said {
+            said,
+            by_agent,
+            at: now,
+        };
         Step::Answered { at, on, said }
     }
 
-    async fn settle(&mut self, chance: &mut Chance) -> Option<Step> {
+    /// A member or an agent settles November, or takes that back.
+    async fn settle(&self, chance: &mut Chance) -> Option<Step> {
         let at = chance.below(2);
-        let (kind, said) = chance.of(&[
-            ("paid", BillSaid::PaidAnotherWay),
-            ("skipped", BillSaid::Skipped),
-        ]);
+        let kind = chance.of(&[SettlementKind::Paid, SettlementKind::Skipped]);
+        let by_agent = chance.below(2) == 0;
+        let is_taken_back = chance.below(3) == 0;
         let what = "/settlements/2026-11";
-        if chance.below(3) == 0 {
-            let is_done = self.send(Method::DELETE, at, what, None).await;
-            let step = if self.was_settled[at] {
-                Step::Settled { at, said: None }
-            } else {
-                Step::Nothing
-            };
-            return is_done.then_some(step);
-        }
-        let body = json!({"kind": kind});
-        let is_done = self.send(Method::PUT, at, what, Some(&body)).await;
-        self.was_settled[at] |= is_done;
-        is_done.then_some(Step::Settled {
-            at,
-            said: Some(said),
-        })
+        let world = &self.rent.world;
+        let ledger = world.server.app_state().ledger;
+        let november: CalendarMonth = "2026-11".parse().unwrap();
+        let (alice, item) = (&world.alice, self.items[at]);
+        let is_done = match (is_taken_back, by_agent) {
+            (true, true) => self.send(Method::DELETE, at, what, None).await,
+            (false, true) => {
+                let body = json!({"kind": kind.as_str()});
+                self.send(Method::PUT, at, what, Some(&body)).await
+            }
+            (true, false) => was_done(ledger.unsettle_planned_item(alice, item, november).await),
+            (false, false) => {
+                let settled = ledger.settle_planned_item(alice, item, november, kind);
+                was_done(settled.await)
+            }
+        };
+        let said = Said {
+            said: kind.into(),
+            by_agent,
+            at: world.server.clock.now(),
+        };
+        let step = if is_taken_back {
+            Step::Unsettled { at }
+        } else {
+            Step::Settled { at, said }
+        };
+        is_done.then_some(step)
     }
 
     async fn change(&self, chance: &mut Chance, before: &[Item; 2]) -> Option<Step> {
@@ -286,7 +369,7 @@ impl Life {
         is_done.then_some(Step::Changed)
     }
 
-    /// Whether this change of the plan was made: the other answer is that it was refused.
+    /// Whether an agent's change of the plan was made: the other answer is that it was refused.
     async fn send(&self, method: Method, at: usize, what: &str, body: Option<&Value>) -> bool {
         let world = &self.rent.world;
         let uri = format!("/api/v1/plan-items/{}{what}", self.items[at]);
@@ -297,14 +380,18 @@ impl Life {
 
     /// One step of `chance`: its name, and what it did wrong.
     async fn step(&mut self, chance: &mut Chance) -> (&'static str, Option<&'static str>) {
+        // So that each step has a time of its own.
+        let second = jiff::SignedDuration::from_secs(1);
+        self.rent.world.server.clock.advance(second);
         let before = self.read().await;
-        let (name, step) = match chance.below(14) {
+        let (name, step) = match chance.below(18) {
             0..=2 => ("pay", Some(self.pay(chance).await)),
             3 => ("link", Some(self.link(chance, &before).await)),
             4 => ("merge", Some(self.merge(chance).await)),
             5 | 6 => ("answer", Some(self.answer(chance, &before).await)),
-            7 => ("file", Some(self.file(chance, &before).await)),
-            8 => ("settle", self.settle(chance).await),
+            7 | 8 => ("file", Some(self.file(chance).await)),
+            9 => ("settle", self.settle(chance).await),
+            10 | 11 => ("mark", Some(self.mark(chance).await)),
             _ => ("change", self.change(chance, &before).await),
         };
         let after = self.read().await;
@@ -315,20 +402,38 @@ impl Life {
                 (!is_same).then_some("a refused change left something"),
             );
         };
+        if matches!(step, Step::Changed) {
+            for at in 0..2 {
+                let links = before[at].replanned(&after[at]).into_iter();
+                self.replanned.extend(links.map(|payment| (at, payment)));
+            }
+        }
         let household = Household {
             before: &before,
             after: &after,
             payments: &self.payments,
+            replanned: &self.replanned,
         };
         let wrong = household.wrong(step);
-        // What was filed is judged by now, unless a paused item puts it off.
+        // All is judged by now, unless a paused item or a mark puts it off.
+        let marked = self.payments.iter().filter(|one| one.mark.is_some());
+        let marked: Vec<TransactionId> = marked.map(|one| one.id).collect();
+        self.replanned
+            .retain(|(at, payment)| !after[*at].is_active || marked.contains(payment));
         if after.iter().all(|item| item.is_active) {
             for one in &mut self.payments {
-                one.is_filed_elsewhere = false;
+                one.is_refiled &= one.mark.is_some();
             }
         }
         (name, wrong)
     }
+}
+
+/// Whether a member's change was made: the other answer is that it was refused.
+fn was_done<T>(done: Result<T, LedgerError>) -> bool {
+    let failed = matches!(done, Err(LedgerError::Store(_) | LedgerError::Internal(_)));
+    assert!(!failed, "a change of plan failed");
+    done.is_ok()
 }
 
 /// The most payments that were ever linked in the household of `seed`, or the first step that did

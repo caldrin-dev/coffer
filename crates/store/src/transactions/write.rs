@@ -234,16 +234,20 @@ impl StoreTx {
         .await
         .map_err(StoreError::from_sqlx)?;
         expect_one(result.rows_affected())?;
-        let filed: Vec<String> = sqlx::query_scalar(
-            "DELETE FROM transaction_splits WHERE transaction_id = ? RETURNING category_id",
+        let filed: Vec<(String, Option<String>)> = sqlx::query_as(
+            "DELETE FROM transaction_splits WHERE transaction_id = ? \
+             RETURNING category_id, goal_id",
         )
         .bind(id.to_string())
         .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        let filed: BTreeSet<String> = filed.into_iter().collect();
-        let categories = splits.iter().map(|split| split.category.to_string());
-        if filed != categories.collect() {
+        let filed: BTreeSet<(String, Option<String>)> = filed.into_iter().collect();
+        let files = splits.iter().map(|split| {
+            let goal = split.goal.map(|goal| goal.to_string());
+            (split.category.to_string(), goal)
+        });
+        if filed != files.collect() {
             // coffer's link by the exact amount rests on where the payment is filed.
             sqlx::query(
                 "UPDATE bill_payments SET judge_again = max(judge_again, ?) \
@@ -291,7 +295,18 @@ impl StoreTx {
             .execute(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;
-        expect_one(result.rows_affected())
+        expect_one(result.rows_affected())?;
+        // It is the goal's now, on which no link by the exact amount rests.
+        sqlx::query(
+            "UPDATE bill_payments SET judge_again = max(judge_again, ?) WHERE basis = 'exact' \
+             AND transaction_id = (SELECT transaction_id FROM transaction_splits WHERE id = ?)",
+        )
+        .bind(WhyJudged::Filed as i64)
+        .bind(split.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        Ok(())
     }
 
     /// Takes back what a rule filed: no splits, and nobody having categorized it, so the

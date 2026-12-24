@@ -139,6 +139,64 @@ async fn a_paid_one_off_keeps_its_payment_wherever_it_moves() {
     }
 }
 
+/// Planned in November as 5.00 euros coming in on 5 December, it turned out in December to be
+/// 10.00 dollars going out. It has one bill, wherever it moves: what November's plan said of it
+/// says nothing of that.
+#[tokio::test]
+async fn a_one_off_that_was_income_in_an_older_month_is_a_bill_there_too() {
+    for paid_first in [true, false] {
+        let mut rent = rent().await;
+        let world = &rent.world;
+        let back = world.category("Money back", "income").await;
+        let mut body = outflow("Repair", 500, back, &one_off("2026-12-05"));
+        body["direction"] = json!("inflow");
+        body["amount"]["currency"] = json!("EUR");
+        body.as_object_mut().unwrap().remove("tier");
+        let repair = world.item(&body).await;
+        let repairs = world.expense("Repairs").await;
+        rent.world
+            .server
+            .clock
+            .advance(jiff::SignedDuration::from_hours(24 * 21));
+        (rent.item, rent.category) = (repair, repairs);
+        let mut patch = costs(USD_10);
+        patch["direction"] = json!("outflow");
+        patch["category"] = json!(repairs);
+        rent.change(&patch).await;
+
+        let moves = json!({"schedule": one_off("2026-11-20")});
+        if paid_first {
+            rent.pay("2026-12-05", USD_10).await;
+            assert_eq!(rent.links().await, one("2026-12-05", USD_10, "exact"));
+            rent.change(&moves).await;
+        } else {
+            rent.change(&moves).await;
+            rent.pay("2026-11-21", USD_10).await;
+        }
+
+        let link = one("2026-11-20", USD_10, "exact");
+        assert_eq!(rent.links().await, link, "paid first: {paid_first}");
+        assert_eq!(rent.kept().await, [], "paid first: {paid_first}");
+    }
+}
+
+/// Whoever may change the plan reads every account, so the refusal says which bill and payment it
+/// is about, or which answer.
+#[tokio::test]
+async fn a_refused_change_says_which_bill_and_payment_it_is_about() {
+    let moves = json!({"schedule": monthly("2026-11-15")});
+    let rent = due(USD_10, &fortnightly()).await;
+    let paid = rent.pay("2026-11-12", 700).await;
+    rent.link_by_hand(paid, date(2026, 11, 15), 700).await;
+    let says = format!("payment {paid} to the bill of 2026-11-15");
+    rent.refuses_saying(&moves, &says, "a payment").await;
+
+    let rent = due(USD_10, &fortnightly()).await;
+    rent.answer(date(2026, 11, 15), BillSaid::Skipped).await;
+    let says = "for the bill of 2026-11-15";
+    rent.refuses_saying(&moves, says, "an answer").await;
+}
+
 #[tokio::test]
 async fn a_one_off_paid_before_its_amount_changed_stays_paid_far_ahead() {
     let rent = due(USD_10, &one_off("2026-11-05")).await;

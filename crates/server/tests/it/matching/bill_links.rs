@@ -9,6 +9,7 @@
 
 mod changes;
 mod kept;
+mod marked;
 mod merged;
 mod moved;
 mod noted;

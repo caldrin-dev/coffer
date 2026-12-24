@@ -1,6 +1,6 @@
 //! What each step of a random household may do to its bills, worked out from the step alone. Only the
 //! rows and what the plan says of each date are read from coffer, never whether it takes a bill for
-//! paid, or where it takes one to have gone.
+//! paid, where it takes one to have gone, or why it judged a link again.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,14 +8,32 @@ use coffer_domain::bills::{BillSaid, LinkBasis};
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::plan::{CalendarMonth, PlanItemType, PlanSpending};
 use coffer_store::Store;
+use jiff::Timestamp;
 use jiff::civil::{Date, date};
 
-type Links = BTreeMap<TransactionId, (i64, LinkBasis)>;
+use super::super::marked::Mark;
+
+/// The one name an item can have, as coffer folds it.
+const NAME: &str = "purchase";
+
+/// What a link pays, on what basis, and the name it rests on.
+type Link = (i64, LinkBasis, Option<String>);
+type Links = BTreeMap<TransactionId, Link>;
+/// Links by the place of their bill's item and their payment.
+pub(super) type LinksOf = BTreeSet<(usize, TransactionId)>;
+
+/// An answer: what, by whom and when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Said {
+    pub said: BillSaid,
+    pub by_agent: bool,
+    pub at: Timestamp,
+}
 
 /// What was done to the household.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Step {
-    /// A payment came, or a request was made that nothing was to come of.
+    /// A payment came, was filed or marked, or a request was made that nothing was to come of.
     Nothing,
     /// The plan of an item changed.
     Changed,
@@ -33,12 +51,16 @@ pub(super) enum Step {
     Answered {
         at: usize,
         on: Date,
-        said: BillSaid,
+        said: Said,
     },
-    /// November was settled, or no longer is.
+    /// November was settled.
     Settled {
         at: usize,
-        said: Option<BillSaid>,
+        said: Said,
+    },
+    /// It no longer is.
+    Unsettled {
+        at: usize,
     },
 }
 
@@ -48,47 +70,50 @@ pub(super) struct Payment {
     pub id: TransactionId,
     pub amount_minor: i64,
     pub category: CategoryId,
-    /// Somebody filed it to another category than that of the bill it pays, and since then an item
-    /// was always paused, which puts off what comes of that.
-    pub is_filed_elsewhere: bool,
+    pub is_a_goals: bool,
+    /// Whether the bank wrote the name in it.
+    pub has_name: bool,
+    pub mark: Option<Mark>,
+    /// It was filed otherwise, and since then an item was always paused or the payment marked, which
+    /// puts off what comes of that.
+    pub is_refiled: bool,
 }
 
 /// A bill, or what is left on a day that has none any more.
 #[derive(Debug, Clone, Default)]
 struct Bill {
     links: Links,
-    said: Option<BillSaid>,
+    said: Option<Said>,
     /// What it costs: `None` on a day without a bill, unless what it was paid at is kept there.
     amount: Option<i64>,
 }
 
 impl Bill {
-    fn paid_minor(&self) -> i64 {
-        self.links.values().map(|(paid, _)| paid).sum()
-    }
-
     fn is_paid(&self) -> bool {
-        let is_whole = self.amount.is_some_and(|all| self.paid_minor() >= all);
-        is_whole
-            || match self.said {
+        let paid: i64 = self.links.values().map(|(paid, ..)| paid).sum();
+        self.amount.is_some_and(|all| paid >= all)
+            || match self.said.map(|one| one.said) {
                 Some(BillSaid::PaidAnotherWay) => true,
-                Some(BillSaid::PaidInFull) => self.paid_minor() > 0,
+                Some(BillSaid::PaidInFull) => paid > 0,
                 Some(BillSaid::Skipped | BillSaid::StillOwed) | None => false,
             }
     }
 
     fn is_closed(&self) -> bool {
-        self.is_paid() || self.said == Some(BillSaid::Skipped)
+        let is_skipped = self.said.is_some_and(|one| one.said == BillSaid::Skipped);
+        self.is_paid() || is_skipped
     }
 
     /// The links that a person made.
     fn somebodys(&self) -> Links {
-        let links = self.links.iter().filter(|(_, (_, by))| is_somebodys(*by));
-        links.map(|(payment, link)| (*payment, *link)).collect()
+        let links = self.links.iter().filter(|(_, link)| is_somebodys(link));
+        links
+            .map(|(payment, link)| (*payment, link.clone()))
+            .collect()
     }
 }
 
-fn is_somebodys(basis: LinkBasis) -> bool {
+fn is_somebodys((_, basis, _): &Link) -> bool {
     matches!(basis, LinkBasis::Member | LinkBasis::Agent)
 }
 
@@ -102,8 +127,10 @@ pub(super) struct Item {
     /// The category of each month, by its first day.
     categories: BTreeMap<Date, CategoryId>,
     links: BTreeMap<Date, Links>,
-    said: BTreeMap<Date, BillSaid>,
+    said: BTreeMap<Date, Said>,
     kept: BTreeMap<Date, i64>,
+    /// How November is settled, by whom and when.
+    settled: Option<Said>,
 }
 
 impl Item {
@@ -111,6 +138,8 @@ impl Item {
         let mut tx = store.begin_read().await.unwrap();
         let this_month = CalendarMonth::of(date(2026, 11, 15)).unwrap();
         let stored = tx.item_bills(item, this_month).await.unwrap();
+        let settlements = tx.settlements_of_item(item).await.unwrap();
+        let settled = settlements.iter().find(|one| one.month == this_month);
         let is_one_off = stored.item.schedule.item_type() == PlanItemType::OneOff;
         let first = if is_one_off {
             date(2026, 1, 1)
@@ -120,7 +149,8 @@ impl Item {
         let (mut planned, mut categories) = (BTreeMap::new(), BTreeMap::new());
         let mut month = CalendarMonth::of(first).unwrap();
         while month.first_day() < date(2027, 9, 1) {
-            let values = stored.item.values_in(month);
+            let read_in = stored.item.schedule.read_in(month, this_month);
+            let values = stored.item.values_in(read_in);
             categories.insert(month.first_day(), values.category);
             if is_one_off || values.spending == Some(PlanSpending::Bill) {
                 let days = stored.item.schedules.occurrences_in(month).into_iter();
@@ -130,11 +160,19 @@ impl Item {
         }
         let mut links: BTreeMap<Date, Links> = BTreeMap::new();
         for one in &stored.records.payments {
-            let link = (one.amount_minor, one.made_by.basis());
+            let name = tx.name_behind_link(&one.link()).await.unwrap();
+            let link = (one.amount_minor, one.made_by.basis(), name);
             let of_day = links.entry(one.bill.on).or_default();
             of_day.insert(one.transaction, link);
         }
-        let said = stored.records.answers.iter();
+        let said = stored.records.answers.iter().map(|one| {
+            let said = Said {
+                said: one.answer.said,
+                by_agent: one.by.agent.is_some(),
+                at: one.at,
+            };
+            (one.answer.bill.on, said)
+        });
         let kept = stored.records.amounts.iter();
         Self {
             is_one_off,
@@ -143,12 +181,15 @@ impl Item {
             planned,
             categories,
             links,
-            said: said
-                .map(|one| (one.answer.bill.on, one.answer.said))
-                .collect(),
+            said: said.collect(),
             kept: kept
                 .map(|one| (one.bill.on, one.amount.minor_units))
                 .collect(),
+            settled: settled.map(|one| Said {
+                said: one.kind.into(),
+                by_agent: one.agent.is_some(),
+                at: one.settled_at,
+            }),
         }
     }
 
@@ -157,12 +198,9 @@ impl Item {
         self.planned.keys().take(4).copied().collect()
     }
 
-    /// Whether `payment` is linked to one of its bills, whose category is another.
-    pub fn wants_otherwise(&self, payment: &Payment) -> bool {
-        let mut bills = self.links.iter();
-        bills.any(|(on, links)| {
-            links.contains_key(&payment.id) && !self.is_of(*on, payment.category)
-        })
+    /// Whether a member answered for the bill of `on` themselves.
+    pub fn is_a_members(&self, on: Date) -> bool {
+        self.said.get(&on).is_some_and(|one| !one.by_agent)
     }
 
     /// Whether the bill of `on` is of this category, or was when it still had that day.
@@ -199,6 +237,27 @@ impl Item {
         after.of_month(on).get(at).copied()
     }
 
+    /// What the plan says of the bill of `on`.
+    fn says(&self, on: Date) -> Option<(i64, Option<&CategoryId>)> {
+        let amount = self.planned.get(&on)?;
+        Some((*amount, self.categories.get(&on.first_of_month())))
+    }
+
+    /// The payments coffer linked to bills that were open, and of which the plan says something else
+    /// in `after`.
+    pub fn replanned(&self, after: &Self) -> BTreeSet<TransactionId> {
+        let mut found = BTreeSet::new();
+        for on in self.planned.keys() {
+            let to = self.went(*on, after).unwrap_or(*on);
+            let bill = self.bill(*on);
+            if !bill.is_closed() && self.says(*on) != after.says(to) {
+                let links = bill.links.iter().filter(|(_, link)| !is_somebodys(link));
+                found.extend(links.map(|(payment, _)| *payment));
+            }
+        }
+        found
+    }
+
     /// The bills of `after`, and what is left on days without one, as they were in this: each on the
     /// day it has now. What was wrong to do at all is the error.
     fn moved(&self, after: &Self) -> Result<BTreeMap<Date, Bill>, &'static str> {
@@ -218,7 +277,7 @@ impl Item {
             if has_somebodys && self.planned.contains_key(&on) {
                 return Err("somebody's payment was left without its bill");
             }
-            let Some(taker) = moved.get(&on) else {
+            let Some(taker) = moved.get_mut(&on) else {
                 // Its day has no bill, or has one again.
                 moved.insert(on, bill);
                 continue;
@@ -226,9 +285,14 @@ impl Item {
             if has_somebodys {
                 return Err("somebody's payment went to another bill");
             }
-            if bill.said.is_some() && bill.said != taker.said {
-                return Err("an answer went to another bill");
-            }
+            taker.said = match (bill.said, taker.said) {
+                (None, own) => own,
+                (Some(left), Some(own)) if left.by_agent != own.by_agent => {
+                    Some(if left.by_agent { own } else { left })
+                }
+                (Some(left), Some(own)) if left.said == own.said => Some(own),
+                (Some(_), _) => return Err("an answer went to another bill"),
+            };
         }
         for on in after.planned.keys() {
             moved.entry(*on).or_default();
@@ -242,6 +306,9 @@ pub(super) struct Household<'a> {
     pub before: &'a [Item; 2],
     pub after: &'a [Item; 2],
     pub payments: &'a [Payment],
+    /// coffer's links to bills that were open when the plan came to say something else of them, and
+    /// that nothing has let it judge since.
+    pub replanned: &'a LinksOf,
 }
 
 impl Household<'_> {
@@ -272,6 +339,8 @@ impl Household<'_> {
 
     /// Does to `bill`, that of `day`, what `step` says of it.
     fn happens(&self, item: usize, day: Date, bill: &mut Bill, step: Step) {
+        let before = &self.before[item];
+        let is_november = day.first_of_month() == date(2026, 11, 1);
         match step {
             Step::Nothing | Step::Changed => {}
             Step::Linked {
@@ -281,7 +350,7 @@ impl Household<'_> {
                 amount_minor,
             } => {
                 if (at, on) == (item, day) {
-                    let link = (amount_minor, LinkBasis::Member);
+                    let link = (amount_minor, LinkBasis::Member, None);
                     bill.links.insert(payment, link);
                 }
             }
@@ -296,13 +365,20 @@ impl Household<'_> {
                 }
             }
             Step::Settled { at, said } => {
-                let is_settled = at == item && day.first_of_month() == date(2026, 11, 1);
                 // These stand above settling, which never says them.
-                let stands = matches!(bill.said, Some(BillSaid::StillOwed | BillSaid::PaidInFull));
-                // Settled the same way already, or not settled, a month stays as it is.
-                let now = self.after[item].said.get(&day).copied();
-                if is_settled && !stands && now == said {
-                    bill.said = said;
+                let own = bill.said.map(|one| one.said);
+                let stands = matches!(own, Some(BillSaid::StillOwed | BillSaid::PaidInFull));
+                let is_said = before.settled.is_some_and(|one| one.said == said.said);
+                let is_due = is_november && before.planned.contains_key(&day);
+                if at == item && is_due && !stands && !is_said {
+                    bill.said = Some(said);
+                }
+            }
+            Step::Unsettled { at } => {
+                // Its own answers are those given with it: each step has a time of its own.
+                let is_its_own = bill.said.map(|one| one.at) == before.settled.map(|one| one.at);
+                if at == item && is_november && is_its_own {
+                    bill.said = None;
                 }
             }
         }
@@ -313,22 +389,35 @@ impl Household<'_> {
         let after = &self.after[at];
         let now = after.bill(on);
         if now.said != was.said {
-            return Err("an answer was lost, or nobody gave it");
+            return Err("an answer was lost, or is somebody else's, or nobody gave it");
         }
         if now.somebodys() != was.somebodys() {
             return Err("somebody's payment left its bill, or nobody linked it");
         }
+        let gone = was.links.iter();
+        let mut gone = gone.filter(|(payment, _)| !now.links.contains_key(payment));
+        if gone.any(|(payment, link)| !self.may_go(at, on, *payment, link)) {
+            return Err("a link went for no reason the design names");
+        }
         let mut stays = was.clone();
-        stays.links.retain(|payment, link| {
-            now.links.contains_key(payment) || !self.may_go(at, on, *payment, *link)
+        stays
+            .links
+            .retain(|payment, _| now.links.contains_key(payment));
+        if stays.is_closed() && !now.is_closed() {
+            return Err("a closed bill opened");
+        }
+        // One that only a marked payment closed takes another while that counts for nothing.
+        let mut counted = stays.clone();
+        counted.links.retain(|payment, link| {
+            let mark = self.payment(*payment).and_then(|one| one.mark);
+            match mark {
+                None => true,
+                Some(Mark::Duplicate) => is_somebodys(link),
+                Some(Mark::Transfer(_)) => false,
+            }
         });
-        if stays.is_closed() {
-            if now.links != stays.links {
-                return Err("a closed bill has other payments");
-            }
-            if !now.is_closed() {
-                return Err("a closed bill opened");
-            }
+        if counted.is_closed() && now.links != stays.links {
+            return Err("a closed bill has other payments");
         }
         let planned = after.planned.get(&on);
         let is_of_plan = now.amount.as_ref() == planned;
@@ -336,7 +425,7 @@ impl Household<'_> {
             return Err("a paid bill shows another amount, or an open one that of another");
         }
         for (payment, link) in &now.links {
-            if was.links.get(payment) != Some(link) && !self.may_come(at, on, *payment, *link) {
+            if was.links.get(payment) != Some(link) && !self.may_come(at, on, *payment, link) {
                 return Err("a bill has a payment that isn't its own");
             }
         }
@@ -347,36 +436,44 @@ impl Household<'_> {
         self.payments.iter().find(|one| one.id == id)
     }
 
-    /// Whether something happened to this payment of the closed bill of `on` that has coffer take
-    /// its link back.
-    fn may_go(&self, at: usize, on: Date, id: TransactionId, link: (i64, LinkBasis)) -> bool {
-        let (_, basis) = link;
-        if is_somebodys(basis) {
+    /// Whether something happened to this payment or its bill of `on` that has coffer take its link
+    /// back. That the payment is marked is none.
+    fn may_go(&self, at: usize, on: Date, id: TransactionId, link: &Link) -> bool {
+        let Some(payment) = self.payment(id) else {
+            return false;
+        };
+        if is_somebodys(link) || payment.mark.is_some() {
             return false;
         }
         let after = &self.after[at];
         let is_gone = !after.planned.contains_key(&on);
         let pays_another = is_gone && self.bills_of(id) > 0;
-        let is_elsewhere = self
-            .payment(id)
-            .is_some_and(|one| one.is_filed_elsewhere && !after.is_of(on, one.category));
-        pays_another || (basis == LinkBasis::Exact && is_elsewhere)
+        let is_elsewhere = payment.is_a_goals || !after.is_of(on, payment.category);
+        let is_filed_away = link.1 == LinkBasis::Exact && payment.is_refiled && is_elsewhere;
+        // An open one is judged again for any new filing, too.
+        let is_open = !after.bill_with(on, id, link).is_closed();
+        let is_judged = payment.is_refiled || self.replanned.contains(&(at, id));
+        pays_another || is_filed_away || (is_open && is_judged)
     }
 
     /// Whether coffer may have linked this payment to the bill of `on` by itself.
-    fn may_come(&self, at: usize, on: Date, id: TransactionId, link: (i64, LinkBasis)) -> bool {
-        let (amount_minor, basis) = link;
+    fn may_come(&self, at: usize, on: Date, id: TransactionId, link: &Link) -> bool {
+        let (amount_minor, basis, name) = link;
         let after = &self.after[at];
         let Some(payment) = self.payment(id) else {
             return false;
         };
         after.planned.contains_key(&on)
-            && amount_minor == payment.amount_minor
+            && *amount_minor == payment.amount_minor
+            && payment.mark.is_none()
+            && !payment.is_a_goals
             && match basis {
-                LinkBasis::Name => after.is_named,
+                LinkBasis::Name => {
+                    after.is_named && payment.has_name && name.as_deref() == Some(NAME)
+                }
                 LinkBasis::Exact => {
-                    let is_whole = after.bill(on).amount == Some(amount_minor);
-                    is_whole && after.is_of(on, payment.category)
+                    let is_whole = after.bill(on).amount == Some(*amount_minor);
+                    is_whole && !after.is_named && after.is_of(on, payment.category)
                 }
                 LinkBasis::Member | LinkBasis::Agent => false,
             }
@@ -392,5 +489,15 @@ impl Household<'_> {
         let mut payments = self.payments.iter();
         let pays_two = payments.any(|one| self.bills_of(one.id) > 1);
         pays_two.then_some("a payment pays two bills")
+    }
+}
+
+impl Item {
+    /// The bill of `on` as if `payment` still had `link` to it, and no payment that came since.
+    fn bill_with(&self, on: Date, payment: TransactionId, link: &Link) -> Bill {
+        let mut bill = self.bill(on);
+        bill.links.retain(|_, one| is_somebodys(one));
+        bill.links.insert(payment, link.clone());
+        bill
     }
 }

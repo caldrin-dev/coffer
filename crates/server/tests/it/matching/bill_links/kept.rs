@@ -10,15 +10,25 @@ use super::*;
 impl Rent {
     /// The bank says that `transaction` is of another amount.
     async fn becomes(&self, transaction: TransactionId, amount_minor: i64) {
+        self.corrects(transaction, Some(amount_minor), None).await;
+    }
+
+    /// The bank writes `text` of `transaction`, and nothing else.
+    pub(super) async fn reads(&self, transaction: TransactionId, text: &str) {
+        self.corrects(transaction, None, Some(text)).await;
+    }
+
+    async fn corrects(&self, transaction: TransactionId, amount: Option<i64>, text: Option<&str>) {
         let mut tx = self.world.server.store.begin().await.unwrap();
         let now = tx.get_transaction(transaction).await.unwrap();
+        let text = text.map(|text| Description::parse(text).unwrap());
         let fields = ImportedFields {
             posted_on: now.posted_on,
             transacted_on: now.transacted_on,
             pending: false,
-            amount_minor,
-            description: now.raw_description,
-            payee: now.imported_payee,
+            amount_minor: amount.unwrap_or(now.amount_minor),
+            payee: now.imported_payee.filter(|_| text.is_none()),
+            description: text.unwrap_or(now.raw_description),
             memo: now.memo,
         };
         let at = self.world.server.clock.now();

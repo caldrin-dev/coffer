@@ -243,6 +243,24 @@ async fn only_the_name_a_link_rests_on_takes_it_back() {
     assert_eq!(rent.paying().await, [], "its own name is gone");
 }
 
+/// The bank corrects what it wrote of a payment that a name linked: the name no longer fits, and
+/// another of the item's does. The link still rests on the first, and goes with that one alone.
+#[tokio::test]
+async fn a_link_rests_on_its_name_whatever_the_bank_writes_since() {
+    let rent = due(USD_10, &monthly("2026-11-05")).await;
+    rent.confirm_name().await;
+    rent.put_name("collection", false).await;
+    let paid = rent.pay("2026-11-06", 850).await;
+    let paying = [on("2026-11-05", paid)];
+    assert_eq!(rent.paying().await, paying);
+    rent.reads(paid, "UTILITY COLLECTION").await;
+
+    rent.remove_name("collection").await;
+    assert_eq!(rent.paying().await, paying, "a name it doesn't rest on");
+    rent.remove_name("purchase").await;
+    assert_eq!(rent.paying().await, [], "the one it rests on");
+}
+
 /// The bill is planned in another category since it was paid. Splitting its payment within the
 /// category it always had says nothing new of it.
 #[tokio::test]

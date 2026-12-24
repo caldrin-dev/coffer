@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use coffer_domain::bills::BillSaid;
 use coffer_domain::plan::{CalendarMonth, SettlementKind};
 
+use super::moved::due;
 use super::*;
 
 const NOVEMBER: &str = "2026-11";
@@ -77,6 +78,47 @@ async fn no_agent_settles_over_an_answer_a_member_gave_before_the_plan_changed()
     assert_eq!(rent.agent_says(Some("paid")).await, 409);
     assert_eq!(rent.answers().await, said);
     rent.settled_by_alice(SettlementKind::Paid).await;
+}
+
+/// A member and an agent each answer for the bill of November, on the 15th and on the 1st, as the
+/// plan goes from one day to none and to the other. The bill of the 1st then moves to the 15th,
+/// where both answers meet: the member's stays, by whom and when it was given, whatever the two say.
+#[tokio::test]
+async fn where_two_answers_meet_the_members_stays() {
+    use SettlementKind::{Paid, Skipped};
+    for (member, agent) in [(Paid, "paid"), (Paid, "skipped"), (Skipped, "paid")] {
+        for member_first in [true, false] {
+            let rent = due(1_000, &monthly("2026-11-15")).await;
+            let mut given = None;
+            for by_member in [member_first, !member_first] {
+                advance_a_minute(&rent);
+                if by_member {
+                    rent.settled_by_alice(member).await;
+                    let answers = rent.stored().await.answers;
+                    given = answers.into_iter().find(|one| one.by.agent.is_none());
+                } else {
+                    assert_eq!(rent.agent_says(Some(agent)).await, 200);
+                }
+                if by_member == member_first {
+                    for on in ["2026-12-15", "2026-11-01"] {
+                        rent.change(&json!({"schedule": monthly(on)})).await;
+                    }
+                }
+            }
+            rent.change(&json!({"schedule": monthly("2026-11-15")}))
+                .await;
+
+            let mut given = given.unwrap();
+            given.answer.bill.on = date(2026, 11, 15);
+            let case = format!("{member:?} and {agent}, the member first: {member_first}");
+            assert!(rent.stored().await.answers == [given], "{case}");
+        }
+    }
+}
+
+fn advance_a_minute(rent: &Rent) {
+    let minute = jiff::SignedDuration::from_mins(1);
+    rent.world.server.clock.advance(minute);
 }
 
 /// A member's answer goes with its bill to another day, and is as much theirs there. The settlement

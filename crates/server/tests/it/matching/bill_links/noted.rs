@@ -11,7 +11,7 @@ fn edf() -> BillName {
 }
 
 impl Rent {
-    async fn insert(
+    pub(super) async fn insert(
         &self,
         account: AccountId,
         posted_on: Date,
@@ -110,6 +110,29 @@ async fn a_payment_pays_again_once_the_other_leg_of_its_transfer_is_gone() {
         let paid = one("2026-11-05", 900, "exact");
         assert_eq!(rent.links().await, paid, "moves: {moves}");
     }
+}
+
+/// The amount kept of a paid bill can't be read. What the plan owes can't change then, as nobody
+/// could say what was paid. The item can still be renamed, hinted at, noted on and tiered.
+#[tokio::test]
+async fn a_row_that_cannot_be_read_stops_no_edit_that_changes_no_bill() {
+    let rent = rent().await;
+    rent.pay("2026-11-06", 1_000).await;
+    let broken = "INSERT INTO bill_amounts (item_id, due_on, amount_minor, currency) \
+                  VALUES (?, '2026-11-05', 1000, '???')";
+    rent.plant(broken, rent.item.as_str().unwrap()).await;
+
+    rent.change(
+        &json!({"name": "The rent", "notes": "By transfer", "tier": "essentials",
+                        "account_hint": rent.checking}),
+    )
+    .await;
+
+    let uri = format!("/api/v1/plan-items/{}", rent.item.as_str().unwrap());
+    let costs = json!({"amount": {"minor_units": 1_200, "currency": "USD"}});
+    let world = &rent.world;
+    let sent = world.send(Method::PATCH, &uri, &world.admin, Some(&costs));
+    assert_eq!(sent.await.0, 500, "nobody can say what it was paid at");
 }
 
 /// A purchase whose currency or day can't be read stops no other payment, and is tried again.

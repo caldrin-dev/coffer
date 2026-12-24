@@ -60,7 +60,7 @@ async fn plan(
             schedule: PlanSchedule::Recurring {
                 every: 1,
                 unit: IntervalUnit::Months,
-                anchor_on: date(2023, 1, 5),
+                anchor_on: date(2021, 1, 5),
                 end_on: None,
             },
             spending: Some(PlanSpending::Bill),
@@ -114,11 +114,70 @@ async fn three_years(world: &World, account: AccountId, items: i32) -> Transacti
 
 /// The same three years at `a_month` purchases each month.
 async fn history(world: &World, account: AccountId, items: i32, a_month: i32) -> TransactionId {
+    history_of(36, world, account, items, a_month).await
+}
+
+/// One edit after five years: 20,000 purchases, and a payment of each of 100 bills every month.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn one_edit_after_five_years_of_100_bills() {
+    let world = world().await;
+    let checking = account(&world).await;
+    let category = super::category(&world, "Bills").await;
+    let other = super::category(&world, "Other").await;
+    let plan = plan(&world, category, 100, false, date(2021, 11, 10)).await;
+    history_of(60, &world, checking.id, 100, 20_000 / 60 + 1).await;
+    let links = world.server.store.bill_records().await.unwrap().payments;
+    let linked = links.last().unwrap();
+    println!("{} links", links.len());
+    let (mut filings, mut plans) = (Vec::new(), Vec::new());
+    for at in 0..11_i32 {
+        let split = SplitInput {
+            category: if at % 2 == 0 { other } else { category },
+            minor_units: -linked.amount_minor,
+            goal: None,
+        };
+        let filed = TransactionPatch {
+            splits: Some(vec![split]),
+            ..TransactionPatch::default()
+        };
+        let started = Instant::now();
+        let edit = world
+            .ledger
+            .update_transaction(&world.alice, linked.transaction, filed);
+        edit.await.unwrap();
+        filings.push(started.elapsed());
+
+        let costs = PlannedItemPatch {
+            amount: Some(usd(6_000 + i64::from(at))),
+            ..PlannedItemPatch::default()
+        };
+        let started = Instant::now();
+        let edit = world
+            .ledger
+            .update_planned_item(&world.alice, plan[0], costs);
+        edit.await.unwrap();
+        plans.push(started.elapsed());
+    }
+    println!("a linked payment filed: {:.1?}", median(filings));
+    println!("a planned amount: {:.1?}", median(plans));
+}
+
+/// The `months` up to October 2026.
+async fn history_of(
+    months: i32,
+    world: &World,
+    account: AccountId,
+    items: i32,
+    a_month: i32,
+) -> TransactionId {
     let now = world.server.clock.now();
     let mut tx = world.server.store.begin().await.unwrap();
     let mut last = None;
-    for month in 0..36_i32 {
-        let first = date(2023, 10, 1).checked_add(month.months()).unwrap();
+    for month in 0..months {
+        let ago = (months - 1 - month).months();
+        let first = date(2026, 9, 1).checked_sub(ago).unwrap();
         let purchases = (0..a_month).map(|at| {
             let amount = -500 - i64::from(at * 37 % 4_000);
             (at % 28, amount, format!("SHOP NUMBER {}", at % 50))
