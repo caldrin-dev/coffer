@@ -4,20 +4,20 @@
 use super::*;
 
 /// Household accounts, one of them hidden from the token.
-struct Hidden {
+struct Narrow {
     world: World,
     token: SecretToken,
     seen: AccountId,
     hidden: AccountId,
 }
 
-async fn hidden() -> Hidden {
+async fn hidden() -> Narrow {
     let world = world().await;
     let (seen, hidden) = (world.account("Seen").await, world.account("Hidden").await);
     let review = TokenAreas::only([WriteArea::Review]);
     let grants = vec![on(seen, AccountLevel::Write)];
     let (_, token) = world.token_for(Scope::Write, grants, review).await;
-    Hidden {
+    Narrow {
         world,
         token,
         seen,
@@ -49,7 +49,7 @@ impl World {
 
 #[tokio::test]
 async fn the_review_area_reaches_no_hidden_account() {
-    let Hidden {
+    let Narrow {
         world,
         token,
         seen,
@@ -128,7 +128,7 @@ async fn the_review_area_reaches_no_hidden_account() {
 /// and the refusal doesn't say there is one.
 #[tokio::test]
 async fn a_merge_never_discards_a_link_to_a_hidden_account() {
-    let Hidden {
+    let Narrow {
         world,
         token,
         seen,
