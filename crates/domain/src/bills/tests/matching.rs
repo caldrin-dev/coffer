@@ -277,6 +277,21 @@ fn a_name_of_two_items_pays_only_the_exact_amount_of_one() {
     }
 }
 
+/// A phone and a tablet of 41 both under "orange", the phone under "sosh" too. The second payment
+/// closes the phone, which leaves only the tablet for the first.
+#[test]
+fn a_link_can_leave_one_bill_for_an_earlier_payment() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let phone = home.named("orange", 41, &[NOV]);
+    home.confirm(phone, "sosh", false);
+    let tablet = home.named("orange", 41, &[NOV]);
+    home.pay("ORANGE", 41, NOV);
+    home.pay("SOSH", 41, date(2026, 11, 2));
+    assert_eq!(home.matches(), 2);
+    let paid: Vec<_> = home.input.links.iter().map(|one| one.bill.item).collect();
+    assert_eq!(paid, [phone, tablet]);
+}
+
 #[test]
 fn a_link_says_on_what_it_rests_and_for_how_much() {
     let mut home = Home::on(date(2026, 11, 10));

@@ -41,6 +41,29 @@ fn a_payment_in_question_takes_no_more_than_the_bill_holds() {
     assert_eq!(need(&home), 500);
 }
 
+/// The one way found in which an answer about a held bill raises the need without being on the
+/// design's list (I5). The roof of 1 September is no longer held on 5 November, the rent of 1
+/// November is, both 1,000, and 1,000 were paid on 30 October. In question it takes 1,000 off a
+/// budget of 1,000: 1,000 are needed. "Not the rent's" leaves only the roof, 59 days before it, so
+/// coffer links it there. It is no spending then, and 2,000 are needed.
+#[test]
+fn refusing_a_payment_can_show_that_it_paid_an_older_bill() {
+    let mut home = Home::on(date(2026, 11, 5));
+    let rent = home.bill(1_000, &[NOV]);
+    let roof = home.bill(1_000, &[date(2026, 9, 1)]);
+    let paid = home.pay("TRANSFER", 1_000, date(2026, 10, 30));
+    let need = |home: &Home| {
+        let held: i64 = home.bills().iter().map(|bill| bill.held_minor).sum();
+        held + (1_000 - taken(home)).max(0)
+    };
+    assert_eq!(home.matches(), 0);
+    assert_eq!(need(&home), 1_000);
+    home.refuse(paid, rent);
+    assert_eq!(home.matches(), 1);
+    assert_eq!(home.input.links[0].bill.item, roof);
+    assert_eq!(need(&home), 2_000);
+}
+
 #[test]
 fn the_smallest_of_several_bills_bounds_it() {
     let mut home = Home::on(date(2026, 11, 10));

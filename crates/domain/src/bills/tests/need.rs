@@ -160,10 +160,15 @@ fn answer(need: &Need, kind: usize, place: usize) -> Option<Need> {
 }
 
 /// Whether the answer brought one of the new things that may raise the need: an older date turns
-/// out missed and is held again, or a bill paid in part has another payment in question.
+/// out missed and is held again, or a bill paid in part has another payment in question. Or, which
+/// the design doesn't list, coffer then links the payment to a bill no longer held:
+/// `refusing_a_payment_can_show_that_it_paid_an_older_bill` has the amounts.
 fn brings_something_new(before: &Bills, after: &Bills) -> bool {
     after.iter().any(|bill| {
         let was = before.get(bill.id).unwrap();
+        if !was.is_held && bill.paid_minor > was.paid_minor {
+            return true;
+        }
         let is_part = bill.state != BillState::Paid
             && bill.paid_minor > was.paid_minor
             && !bill.may_be_paid_by.shown.is_empty();

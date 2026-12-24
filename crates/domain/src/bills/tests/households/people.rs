@@ -54,14 +54,12 @@ pub(super) fn live(life: &Life, who: Who, tally: &mut Tally) {
     if who != Who::Nobody {
         home.confirm_names();
     }
-    let looks = look_days();
     let mut check = Check::default();
     let mut since: BTreeMap<usize, Date> = BTreeMap::new();
     let mut asked = BTreeSet::new();
-    let mut day = FROM;
-    while day <= END {
+    for day in look_days() {
         home.reach(day);
-        if looks.contains(&day) && day >= plus(FIRST, -40) {
+        if day >= plus(FIRST, -40) {
             for item in &mut home.input.items {
                 item.owed_from = judged_from();
             }
@@ -81,7 +79,6 @@ pub(super) fn live(life: &Life, who: Who, tally: &mut Tally) {
                 home.matches();
             }
         }
-        day = plus(day, 1);
     }
     check.end(life, tally);
     home.count_links(tally);

@@ -68,7 +68,7 @@ fn is_free(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> bool {
 
 /// Whether `paid` may be this bill's.
 pub(super) fn may_be(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> bool {
-    is_free(book, paid, bill) && looks_like(paid, bill)
+    looks_like(paid, bill) && is_free(book, paid, bill)
 }
 
 /// The payments to show for `bills`, one bill or the open ones of an item.

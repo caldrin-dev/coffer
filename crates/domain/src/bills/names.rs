@@ -12,12 +12,13 @@ use unicode_normalization::char::canonical_combining_class;
 const MIN_LETTERS: usize = 3;
 
 /// The words of `text`. Accents are the marks Unicode puts above, below or through a letter.
-/// Marks that are letters of their own, such as the vowel signs of Hindi, stay. Upper case comes
-/// before lower case so that `ß` reads as `ss` and a final `ς` as `σ`.
+/// Marks that are letters of their own, such as the vowel signs of Hindi, stay. Going
+/// through upper case reads `ß` as `ss` and a final `ς` as `σ`, and `ẞ` is only `ß` in lower case.
 fn words_of(text: &str) -> BTreeSet<String> {
     let folded: String = text
         .nfkd()
         .filter(|&c| canonical_combining_class(c) == 0)
+        .flat_map(char::to_lowercase)
         .flat_map(char::to_uppercase)
         .flat_map(char::to_lowercase)
         .collect();

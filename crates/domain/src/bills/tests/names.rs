@@ -45,6 +45,7 @@ fn case_and_accents_fold_in_every_script() {
         ("Мосэнергосбыт", "МОСЭНЕРГОСБЫТ"),
         ("Йога", "ИОГА"),
         ("Straße", "STRASSE"),
+        ("Strasse", "STRAẞE"),
         ("İstanbul", "istanbul"),
         ("カード", "ｶｰﾄﾞ"),
         ("ＥＤＦ", "edf"),
