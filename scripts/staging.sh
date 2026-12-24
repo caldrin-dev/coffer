@@ -13,6 +13,7 @@
 #   scripts/staging.sh eval [args]         agent evals (args and limits: CONTRIBUTING.md)
 #   scripts/staging.sh template [days]     make sure the templates for these days exist
 #   scripts/staging.sh start <port> [day]  a throwaway server on a copy of the template
+#   scripts/staging.sh start-small <port> [day]  the same, on the smallest machine coffer is meant for
 #   scripts/staging.sh start-empty <port>  a throwaway server holding nothing, with no admin
 #   scripts/staging.sh stop <port>         throw it away
 #   scripts/staging.sh sweep               remove the throwaway servers, keeping the one on 18080
@@ -137,6 +138,7 @@ fingerprint() {
 # trust.
 create_server() {
   local name=$1 port=$2 kind=${3:-server}
+  shift $(($# < 3 ? $# : 3))
   docker create --name "$name" --label "coffer.staging=$kind" \
     --network "$network" \
     --read-only --cap-drop ALL --security-opt no-new-privileges \
@@ -144,7 +146,7 @@ create_server() {
     -e "COFFER_PUBLIC_URL=http://localhost:$port" \
     -e "COFFER_EGRESS_RELAY=$relay" \
     -e COFFER_LOG_FORMAT=json \
-    "$image" >/dev/null
+    "$@" "$image" >/dev/null
 }
 
 wait_healthy() {
@@ -235,8 +237,15 @@ remove_servers() {
   docker ps --all --quiet --filter "label=$1" | xargs -r docker rm -f -v >/dev/null
 }
 
+# One processor, and half the memory of a 1 GB single-board computer. Its log says how many
+# requests went on at once.
+small_machine=(--cpus 1 --memory 512m --memory-swap 512m
+  -e RUST_LOG=info,coffer_server::http::busy=debug)
+
+# What follows the day are more options for the container.
 start_server() {
   local port=$1 day=${2-$(today)} name
+  shift $(($# < 2 ? $# : 2))
   check_port "$port"
   check_day "$day"
   name=$(container "$port")
@@ -245,7 +254,7 @@ start_server() {
   if [ "$port" = "$manual_port" ]; then
     create_server "$name" "$port" manual
   else
-    create_server "$name" "$port"
+    create_server "$name" "$port" server "$@"
   fi
   copy_template_to "$name" "$day"
   docker start "$name" >/dev/null
@@ -349,6 +358,10 @@ case "${1:-}" in
     refuse_another_checkout
     start_server "${2:?a port from 18081 to 18099}" ${3+"$3"}
     ;;
+  start-small)
+    refuse_another_checkout
+    start_server "${2:?a port from 18081 to 18099}" "${3-$(today)}" "${small_machine[@]}"
+    ;;
   start-empty)
     refuse_another_checkout
     start_empty_server "${2:?a port from 18081 to 18099}"
@@ -358,7 +371,7 @@ case "${1:-}" in
     stop_server "${2:?a port}"
     ;;
   *)
-    sed -n '2,20p' "$0" | cut -c 3- >&2
+    sed -n '2,21p' "$0" | cut -c 3- >&2
     exit 2
     ;;
 esac

@@ -11,6 +11,7 @@
 
 pub mod api;
 mod browser_reports;
+pub(crate) mod busy;
 pub mod extract;
 mod health;
 pub mod idempotency;
@@ -117,6 +118,7 @@ fn layered(routes: Router<AppState>, state: AppState, body_time: Duration) -> Ro
             pages::render_error_pages,
         ))
         .layer(axum::middleware::from_fn(api::problem_bodies))
+        .layer(axum::middleware::from_fn(busy::count))
         // Around every other layer, so a panic in one of them is caught too.
         .layer(panic_answer::catch_panics())
         .layer(axum::middleware::from_fn(panic_answer::answer))

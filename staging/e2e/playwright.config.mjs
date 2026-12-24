@@ -25,5 +25,7 @@ export default defineConfig({
       testDir: './ui',
       use: { launchOptions: { executablePath: browserExecutable() } },
     },
+    // Last and alone, so that its numbers are its own.
+    { name: 'baseline', testDir: './baseline', dependencies: ['api', 'ui'] },
   ],
 });

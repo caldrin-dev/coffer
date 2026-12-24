@@ -644,6 +644,7 @@ pub async fn serve_within(
     let rates = fx::spawn(Arc::clone(&state.fx), stop_with_the_server(stopped.clone()));
     let bills = crate::bills::spawn(state.store.clone(), stop_with_the_server(stopped.clone()));
     let sync = Arc::clone(&state.sync);
+    let store = state.store.clone();
     let connections_stop = stopped.clone();
     let serving = async {
         let stopping = Arc::clone(&sync);
@@ -682,7 +683,12 @@ pub async fn serve_within(
         }
         served
     };
-    if let Some(served) = within_limit_of_stop(stopped, STOP_WITHIN, serving).await {
+    let ended = tokio::select! {
+        never = http::busy::log_now_and_then(&store) => match never {},
+        ended = within_limit_of_stop(stopped, STOP_WITHIN, serving) => ended,
+    };
+    http::busy::log(&store);
+    if let Some(served) = ended {
         served?;
     } else {
         tracing::error!("work was still going on at the time limit for stopping");
