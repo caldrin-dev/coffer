@@ -7,7 +7,7 @@ use std::fmt::Debug;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use coffer_domain::bills::{BillId, BillLink, PaymentPart};
+use coffer_domain::bills::{BillId, BillLink, BillName, PaymentPart, PaymentWords};
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::CalendarMonth;
@@ -55,6 +55,18 @@ pub enum BillPaymentScope<'a> {
     Since(Date),
     /// These.
     These(&'a [TransactionId]),
+}
+
+/// Why coffer may judge one of its own links again, the lightest reason first, as `judge_again`
+/// holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WhyJudged {
+    /// The plan says something else of its bill.
+    Plan = 1,
+    /// Its payment was filed to other categories or goals.
+    Filed = 2,
+    /// What it rests on changed: the payment, its very name, or somebody refused it.
+    Itself = 3,
 }
 
 /// What could be read. A row that no longer parses keeps no other from being read.
@@ -485,26 +497,35 @@ impl StoreTx {
         Ok(found)
     }
 
-    /// Which of coffer's own links rest on something that changed since they were made. One that
-    /// can't be read is of an item that can't be either, whose links nobody judges.
+    /// Which of coffer's own links the next matching may judge again, and why. One that can't be
+    /// read is of an item that can't be either, whose links nobody judges.
     ///
     /// # Errors
     ///
     /// Backend failures.
     pub async fn links_to_judge_again(
         &mut self,
-    ) -> Result<BTreeSet<(TransactionId, BillId)>, StoreError> {
+    ) -> Result<BTreeMap<(TransactionId, BillId), WhyJudged>, StoreError> {
         let rows = sqlx::query(
-            "SELECT transaction_id AS id, item_id, due_on FROM bill_payments WHERE judge_again = 1",
+            "SELECT transaction_id AS id, item_id, due_on, judge_again FROM bill_payments \
+             WHERE judge_again > 0",
         )
         .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        let read = Readable::of(&rows, |row| Ok((parsed(row, "id")?, bill(row)?)))?;
+        let read = Readable::of(&rows, |row| {
+            let why = match int(row, "judge_again")? {
+                1 => WhyJudged::Plan,
+                2 => WhyJudged::Filed,
+                _ => WhyJudged::Itself,
+            };
+            Ok(((parsed(row, "id")?, bill(row)?), why))
+        })?;
         Ok(read.rows.into_iter().collect())
     }
 
-    /// Whether the next matching judges coffer's own `link` again. A person's never is.
+    /// Has the next matching ask whether to judge coffer's own `link` again, for `why` unless a
+    /// heavier reason is noted. `None` once it asked. A person's link is never judged.
     ///
     /// # Errors
     ///
@@ -512,19 +533,49 @@ impl StoreTx {
     pub async fn judge_link_again(
         &mut self,
         link: &BillLink,
-        again: bool,
+        why: Option<WhyJudged>,
     ) -> Result<(), StoreError> {
         sqlx::query(
-            "UPDATE bill_payments SET judge_again = ? \
-             WHERE transaction_id = ? AND item_id = ? AND due_on = ?",
+            "UPDATE bill_payments SET judge_again = iif(?1 = 0, 0, max(judge_again, ?1)) \
+             WHERE transaction_id = ?2 AND item_id = ?3 AND due_on = ?4",
         )
-        .bind(again)
+        .bind(why.map_or(0, |why| why as i64))
         .bind(link.transaction.to_string())
         .bind(link.bill.item.to_string())
         .bind(link.bill.on.to_string())
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
+        Ok(())
+    }
+
+    /// Has coffer's links by name of `item` judged again to the payments that `name` fits: it is
+    /// about to be changed or removed. The others rest on another name.
+    pub(super) async fn judge_links_of_name(
+        &mut self,
+        item: PlannedItemId,
+        name: &BillName,
+    ) -> Result<(), StoreError> {
+        let rows = sqlx::query(
+            "SELECT p.*, t.imported_payee, t.raw_description FROM bill_payments p \
+             JOIN transactions t ON t.id = p.transaction_id \
+             JOIN bill_names n ON n.item_id = p.item_id AND n.words = ? AND n.state = 'confirmed' \
+             WHERE p.item_id = ? AND p.basis = 'name'",
+        )
+        .bind(super::words_of(name))
+        .bind(item.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        for row in &rows {
+            let payee = text_opt(row, "imported_payee")?;
+            let description = text(row, "raw_description")?;
+            if name.fits(&PaymentWords::new(payee.as_deref(), Some(&description))) {
+                let link = payment_from_row(row)?.link();
+                self.judge_link_again(&link, Some(WhyJudged::Itself))
+                    .await?;
+            }
+        }
         Ok(())
     }
 

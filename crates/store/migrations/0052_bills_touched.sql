@@ -17,11 +17,12 @@ CREATE TABLE bills_to_match (
     CHECK ((item_id IS NULL) <> (transaction_id IS NULL))
 ) STRICT;
 
--- What one of coffer's own links rests on has changed: the next matching makes it again or takes
--- it back. Until then it stays, so that nothing is lost when that matching fails. A person's link
--- is never judged.
+-- Why the next matching may judge one of coffer's own links again, the heaviest reason: 1 when the
+-- plan says something else of its bill, 2 when its payment was filed elsewhere, and 3 when what the
+-- link itself rests on changed. Until then it stays, so that nothing is lost when that matching
+-- fails. A person's link is never judged.
 ALTER TABLE bill_payments ADD COLUMN judge_again INTEGER NOT NULL DEFAULT 0
-    CHECK (judge_again IN (0, 1) AND (judge_again = 0 OR basis IN ('name', 'exact')));
+    CHECK (judge_again IN (0, 1, 2, 3) AND (judge_again = 0 OR basis IN ('name', 'exact')));
 
 -- Items that coffer links no payment to by itself yet: those there were at the upgrade. The first
 -- matching reads months of payments, so it is a job's (step 5), and none of it happens inside
@@ -65,7 +66,7 @@ BEGIN
         ON CONFLICT (transaction_id) DO UPDATE SET waits = 0;
     -- Another amount, or a payment that no longer is one. Another text or day judges no link
     -- again, and one that may be a duplicate keeps its link, which counts for nothing meanwhile.
-    UPDATE bill_payments SET judge_again = 1
+    UPDATE bill_payments SET judge_again = 3
         WHERE transaction_id = NEW.id AND basis IN ('name', 'exact')
             AND (NEW.amount_minor <> OLD.amount_minor OR NEW.currency <> OLD.currency
                 OR NEW.pending > OLD.pending OR NEW.flag_source_removed > OLD.flag_source_removed);
@@ -84,14 +85,13 @@ BEGIN
         ON CONFLICT (transaction_id) DO UPDATE SET waits = 0;
 END;
 
--- Where a payment is filed. A link by the exact amount rests on it, one by name doesn't.
+-- Where a payment is filed. Splits are replaced whole, so only who replaces them knows whether they
+-- file it elsewhere, which has a link by the exact amount judged again.
 CREATE TRIGGER bills_touched_by_split AFTER INSERT ON transaction_splits
 BEGIN
     INSERT INTO bills_to_match (transaction_id)
         SELECT id FROM transactions WHERE id = NEW.transaction_id AND amount_minor < 0
         ON CONFLICT (transaction_id) DO UPDATE SET waits = 0;
-    UPDATE bill_payments SET judge_again = 1
-        WHERE transaction_id = NEW.transaction_id AND basis = 'exact';
 END;
 
 CREATE TRIGGER bills_touched_by_split_change AFTER UPDATE ON transaction_splits
@@ -100,8 +100,6 @@ BEGIN
         SELECT id FROM transactions
         WHERE id IN (NEW.transaction_id, OLD.transaction_id) AND amount_minor < 0
         ON CONFLICT (transaction_id) DO UPDATE SET waits = 0;
-    UPDATE bill_payments SET judge_again = 1
-        WHERE transaction_id IN (NEW.transaction_id, OLD.transaction_id) AND basis = 'exact';
 END;
 
 -- The transaction is gone already when its splits go with it.
@@ -110,8 +108,6 @@ BEGIN
     INSERT INTO bills_to_match (transaction_id)
         SELECT id FROM transactions WHERE id = OLD.transaction_id AND amount_minor < 0
         ON CONFLICT (transaction_id) DO UPDATE SET waits = 0;
-    UPDATE bill_payments SET judge_again = 1
-        WHERE transaction_id = OLD.transaction_id AND basis = 'exact';
 END;
 
 -- Money that only moved between the household's accounts pays nothing while that stands. A leg's
@@ -224,7 +220,7 @@ BEGIN
         ON CONFLICT (item_id) DO UPDATE SET waits = 0;
     INSERT INTO bills_to_match (transaction_id) VALUES (NEW.transaction_id)
         ON CONFLICT (transaction_id) DO UPDATE SET waits = 0;
-    UPDATE bill_payments SET judge_again = 1
+    UPDATE bill_payments SET judge_again = 3
         WHERE transaction_id = NEW.transaction_id AND item_id = NEW.item_id
             AND basis IN ('name', 'exact');
 END;
@@ -253,9 +249,9 @@ BEGIN
         ON CONFLICT (item_id) DO UPDATE SET waits = 0;
 END;
 
--- A name that is changed or removed has the links by name of its item judged again. One that is
--- only confirmed changes no link there is. A name claims payments of any day, older than the bills
--- of its item too, and one that goes frees them for other items: all of them are noted.
+-- A name claims payments of any day, older than the bills of its item too, and one that goes frees
+-- them for other items: all of them are noted. Which links rest on that very name only the domain's
+-- comparison of words says, so whoever writes the name has those judged again.
 CREATE TRIGGER bills_touched_by_name_change AFTER UPDATE ON bill_names
 BEGIN
     INSERT INTO bills_to_match (item_id)
@@ -264,10 +260,6 @@ BEGIN
             AND (NEW.words <> OLD.words OR NEW.sells_more <> OLD.sells_more
                 OR NEW.state <> OLD.state))
         ON CONFLICT (item_id) DO UPDATE SET waits = 0;
-    UPDATE bill_payments SET judge_again = 1
-        WHERE item_id = NEW.item_id AND basis = 'name' AND OLD.state = 'confirmed'
-            AND (NEW.words <> OLD.words OR NEW.sells_more <> OLD.sells_more
-                OR NEW.state <> OLD.state);
 END;
 
 CREATE TRIGGER bills_touched_by_name_removal AFTER DELETE ON bill_names
@@ -276,8 +268,6 @@ BEGIN
         SELECT id FROM planned_items
         WHERE id = OLD.item_id OR (item_type <> 'goal' AND OLD.state = 'confirmed')
         ON CONFLICT (item_id) DO UPDATE SET waits = 0;
-    UPDATE bill_payments SET judge_again = 1
-        WHERE item_id = OLD.item_id AND basis = 'name' AND OLD.state = 'confirmed';
 END;
 
 CREATE TRIGGER bills_touched_by_amount AFTER INSERT ON bill_amounts

@@ -1,5 +1,7 @@
 //! Creating, changing and deleting canonical transactions, and what a caller says a change is.
 
+use std::collections::BTreeSet;
+
 use coffer_domain::ids::{AccountId, MemberId, PlannedItemId, SplitId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::transactions::{Description, Memo, Notes, Payee, SplitInput, TransactionOrigin};
@@ -9,7 +11,7 @@ use sqlx::{QueryBuilder, Sqlite};
 
 use super::{Attribution, TransactionRecord, fetch_without_children};
 use crate::members::expect_one;
-use crate::{StoreError, StoreTx};
+use crate::{StoreError, StoreTx, WhyJudged};
 
 /// A transaction to create, unreviewed, unassigned, uncategorized and
 /// unflagged, its payee following `imported_payee`.
@@ -232,11 +234,27 @@ impl StoreTx {
         .await
         .map_err(StoreError::from_sqlx)?;
         expect_one(result.rows_affected())?;
-        sqlx::query("DELETE FROM transaction_splits WHERE transaction_id = ?")
+        let filed: Vec<String> = sqlx::query_scalar(
+            "DELETE FROM transaction_splits WHERE transaction_id = ? RETURNING category_id",
+        )
+        .bind(id.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let filed: BTreeSet<String> = filed.into_iter().collect();
+        let categories = splits.iter().map(|split| split.category.to_string());
+        if filed != categories.collect() {
+            // coffer's link by the exact amount rests on where the payment is filed.
+            sqlx::query(
+                "UPDATE bill_payments SET judge_again = max(judge_again, ?) \
+                 WHERE transaction_id = ? AND basis = 'exact'",
+            )
+            .bind(WhyJudged::Filed as i64)
             .bind(id.to_string())
             .execute(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;
+        }
         for (position, split) in (0_i64..).zip(splits) {
             sqlx::query(
                 "INSERT INTO transaction_splits \

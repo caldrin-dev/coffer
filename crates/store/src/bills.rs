@@ -24,6 +24,7 @@ pub(crate) mod settled;
 
 pub use matching::{
     BillMatcher, BillPaymentScope, BriefPayment, ItemBills, PaymentRow, Readable, ReadableBills,
+    WhyJudged,
 };
 pub use noted::BillsTouched;
 pub use pauses::BillPauseRecord;
@@ -507,6 +508,25 @@ impl StoreTx {
             BillNameState::Proposed { approximate } => (PROPOSED, approximate),
             BillNameState::Confirmed => (CONFIRMED, false),
         };
+        let words = words_of(&record.name);
+        let had = read(
+            &mut self.tx,
+            "bill_names",
+            Some(record.item),
+            "words",
+            name_from_row,
+        );
+        let had = had
+            .await?
+            .into_iter()
+            .find(|one| words_of(&one.name) == words);
+        let says = |one: &BillNameRecord| (one.state, one.name.sells_more());
+        if let Some(had) = had
+            && had.state == BillNameState::Confirmed
+            && says(&had) != says(record)
+        {
+            self.judge_links_of_name(record.item, &had.name).await?;
+        }
         sqlx::query(
             "INSERT INTO bill_names (item_id, words, sells_more, state, proposes_approximate, \
              said_by_member, said_by_agent, said_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
@@ -539,6 +559,8 @@ impl StoreTx {
         item: PlannedItemId,
         name: &BillName,
     ) -> Result<(), StoreError> {
+        // One that was only proposed never linked anything it alone fits.
+        self.judge_links_of_name(item, name).await?;
         let result = sqlx::query("DELETE FROM bill_names WHERE item_id = ? AND words = ?")
             .bind(item.to_string())
             .bind(words_of(name))

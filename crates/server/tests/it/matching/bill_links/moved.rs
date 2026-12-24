@@ -9,22 +9,22 @@ use coffer_store::BillAnswerRecord;
 
 use super::*;
 
-const USD_10: i64 = 1_000;
+pub(super) const USD_10: i64 = 1_000;
 
 /// Every two weeks from the 1st: the 1st, the 15th and the 29th of November.
-fn fortnightly() -> Value {
+pub(super) fn fortnightly() -> Value {
     json!({"type": "recurring", "every": 2, "unit": "weeks", "anchor_on": "2026-11-01"})
 }
 
-fn one_off(on: &str) -> Value {
+pub(super) fn one_off(on: &str) -> Value {
     json!({"type": "one_off", "on": on})
 }
 
-fn costs(minor_units: i64) -> Value {
+pub(super) fn costs(minor_units: i64) -> Value {
     json!({"amount": {"minor_units": minor_units, "currency": "USD"}})
 }
 
-async fn due(minor_units: i64, schedule: &Value) -> Rent {
+pub(super) async fn due(minor_units: i64, schedule: &Value) -> Rent {
     let (world, checking) = holding().await;
     let category = world.expense("Rent").await;
     let body = outflow("Rent", minor_units, category, schedule);
@@ -39,7 +39,7 @@ async fn due(minor_units: i64, schedule: &Value) -> Rent {
 
 impl Rent {
     /// The amounts kept: each with its bill's date.
-    async fn kept(&self) -> Vec<(String, i64)> {
+    pub(super) async fn kept(&self) -> Vec<(String, i64)> {
         let stored = self.stored().await;
         let kept = stored.amounts.iter();
         kept.map(|one| (one.bill.on.to_string(), one.amount.minor_units))
@@ -53,7 +53,7 @@ impl Rent {
             .await;
     }
 
-    async fn answer(&self, on: Date, said: BillSaid) {
+    pub(super) async fn answer(&self, on: Date, said: BillSaid) {
         let item = id(&self.item);
         let mut tx = self.world.server.store.begin().await.unwrap();
         tx.put_bill_answer(&BillAnswerRecord {
@@ -69,7 +69,7 @@ impl Rent {
         tx.commit().await.unwrap();
     }
 
-    async fn refuses_saying(&self, patch: &Value, says: &str, case: &str) {
+    pub(super) async fn refuses_saying(&self, patch: &Value, says: &str, case: &str) {
         let before = (self.stored().await.payments, self.kept().await);
         let uri = format!("/api/v1/plan-items/{}", self.item.as_str().unwrap());
         let world = &self.world;

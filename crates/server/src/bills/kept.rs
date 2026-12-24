@@ -1,5 +1,5 @@
 //! What a change of plan leaves of the bills already paid (bill matching design §5, §7): each keeps
-//! its links and the amount it was paid at.
+//! its links, what was said of it and the amount it was paid at, on whatever day it is due.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +10,7 @@ use coffer_domain::money::Money;
 use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanItemType, PlanSchedule};
 use coffer_store::{
     BillAmountRecord, BillAnswerRecord, BillPaymentRecord, BillPaymentScope, ItemBills, StoreError,
-    StoreTx,
+    StoreTx, WhyJudged,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -22,9 +22,91 @@ use crate::ledger::LedgerError;
 const PARTED: &str = "a member or an agent linked a payment to a bill that would have no date any \
      more, or whose payment would pay another bill: unlink that payment first, or make the change \
      from a later month";
-const ANSWER_PARTED: &str = "a member or an agent answered for a bill with a payment, and that answer \
-     would be left to another bill or replace another answer: choose another day, or make the \
-     change from a later month";
+const ANSWER_PARTED: &str = "a member or an agent answered for a bill whose date another bill would \
+     take, which that answer isn't about: choose another day, or make the change from a later month";
+
+/// Which bills of an item its payments or somebody's word closed.
+pub(super) struct Standing {
+    /// What each paid bill was paid at.
+    paid: BTreeMap<Date, Money>,
+    /// Those somebody said are skipped, which a part may have been paid of.
+    skipped: BTreeSet<Date>,
+    /// The links to payments filed to another category than their bill's.
+    elsewhere: BTreeSet<(TransactionId, Date)>,
+}
+
+impl Standing {
+    /// How the bills of `dates` stand, whether or not their item is paused: they were paid all the
+    /// same.
+    ///
+    /// # Errors
+    ///
+    /// Storage failures, including a link of one of its payments that no longer parses.
+    pub(super) async fn read(
+        tx: &mut StoreTx,
+        bills: &ItemBills,
+        dates: &[DueDate],
+        day: Date,
+    ) -> Result<Self, StoreError> {
+        let own = &bills.records.payments;
+        let linked: BTreeSet<TransactionId> = own.iter().map(|one| one.transaction).collect();
+        let linked: Vec<TransactionId> = linked.into_iter().collect();
+        // A payment may pay other items' bills too, and counts for no more than it is.
+        let links = tx.bill_payments_of(&linked).await?;
+        let links: Vec<BillLink> = links.iter().map(BillPaymentRecord::link).collect();
+        let payments = tx
+            .payments_for_bills(BillPaymentScope::These(&linked))
+            .await?;
+        let mut read = input::bill_item(bills, Vec::new());
+        read.dates = input::at_kept_amounts(bills, dates.to_vec());
+        // Nor does it matter whether a one-off's day is before the first that is owed: it may move.
+        read.owed_from = Date::MIN;
+
+        let mut paid = BTreeMap::new();
+        let mut elsewhere = BTreeSet::new();
+        for one in own {
+            let on = one.bill.on;
+            let Some(due) = read.dates.iter().find(|due| due.on() == on) else {
+                continue;
+            };
+            // Nobody knows whether a payment that can't be read still pays its bill, so it does.
+            if payments.unreadable.contains(&one.transaction.to_string()) {
+                paid.insert(on, due.amount());
+            }
+            let mut rows = payments.rows.iter();
+            let row = rows.find(|row| row.transaction == one.transaction);
+            let mut filed = row.into_iter().flat_map(|row| &row.parts);
+            if filed.any(|part| part.category.is_some() && part.category != due.category()) {
+                elsewhere.insert((one.transaction, on));
+            }
+        }
+
+        let mut all = input::without_payments(day, vec![read], &[bills]);
+        all.payments = input::payments(payments.rows, &links);
+        all.links = links;
+        let read = Bills::new(&all);
+        let closed = read.iter().filter(|bill| bill.state == BillState::Paid);
+        paid.extend(closed.map(|bill| (bill.id.on, bill.amount)));
+        let skipped = read.iter().filter(|bill| bill.state == BillState::Skipped);
+        Ok(Self {
+            paid,
+            skipped: skipped.map(|bill| bill.id.on).collect(),
+            elsewhere,
+        })
+    }
+
+    /// Whether coffer judges its own `link` again for `why`. Every path asks this, and one that has
+    /// no reason judges nothing: a bill that is closed is never judged because the plan changed.
+    pub(super) fn is_judged_again(&self, link: &BillLink, why: WhyJudged) -> bool {
+        let on = link.bill.on;
+        let is_closed = self.paid.contains_key(&on) || self.skipped.contains(&on);
+        match why {
+            WhyJudged::Itself => true,
+            WhyJudged::Filed => !is_closed || self.elsewhere.contains(&(link.transaction, on)),
+            WhyJudged::Plan => !is_closed,
+        }
+    }
+}
 
 /// The bills of one item before its plan changes, read in the transaction that changes it.
 pub(crate) struct PlanBefore {
@@ -33,10 +115,7 @@ pub(crate) struct PlanBefore {
     bills: ItemBills,
     /// As the plan says them, paused or not.
     dates: Vec<DueDate>,
-    /// What each paid bill was paid at.
-    paid: BTreeMap<Date, Money>,
-    /// Those somebody said are skipped, which a part may have been paid of.
-    skipped: BTreeSet<Date>,
+    standing: Standing,
 }
 
 impl PlanBefore {
@@ -65,58 +144,24 @@ impl PlanBefore {
     ) -> Result<Self, StoreError> {
         let bills = tx.item_bills(item, month).await?;
         let dates = every_date(&bills, day);
-        let linked = bills.records.payments.iter().map(|one| one.transaction);
-        let linked: BTreeSet<TransactionId> = linked.collect();
-        let linked: Vec<TransactionId> = linked.into_iter().collect();
-        // A payment may pay other items' bills too, and counts for no more than it is.
-        let links = tx.bill_payments_of(&linked).await?;
-        let links: Vec<BillLink> = links.iter().map(BillPaymentRecord::link).collect();
-        let payments = tx
-            .payments_for_bills(BillPaymentScope::These(&linked))
-            .await?;
-        let mut read = input::bill_item(&bills, Vec::new());
-        // A paused item's bills were paid all the same.
-        read.dates = input::at_kept_amounts(&bills, dates.clone());
-        // Nor does it matter whether a one-off's day is before the first that is owed: it may move.
-        read.owed_from = Date::MIN;
-        // Nobody knows whether a payment that can't be read still pays its bill, so it does.
-        let unread = bills.records.payments.iter();
-        let unread = unread.filter(|one| {
-            let unreadable = &payments.unreadable;
-            unreadable.contains(&one.transaction.to_string())
-        });
-        let unread: BTreeSet<Date> = unread.map(|one| one.bill.on).collect();
-        let unread = read.dates.iter().filter(|due| unread.contains(&due.on()));
-        let unread: Vec<_> = unread.map(|due| (due.on(), due.amount())).collect();
-        let mut all = input::without_payments(day, vec![read], &[&bills]);
-        all.payments = input::payments(payments.rows, &links);
-        all.links = links;
-        let read = Bills::new(&all);
-        let paid = read.iter().filter(|bill| bill.state == BillState::Paid);
-        let paid = paid.map(|bill| (bill.id.on, bill.amount));
-        let paid = paid.chain(unread).collect();
-        let skipped = read.iter().filter(|bill| bill.state == BillState::Skipped);
-        let skipped = skipped.map(|bill| bill.id.on).collect();
+        let standing = Standing::read(tx, &bills, &dates, day).await?;
         Ok(Self {
             day,
             month,
             bills,
             dates,
-            paid,
-            skipped,
+            standing,
         })
     }
 
-    /// Once the plan has changed: moves the links whose dates moved, by their order in the month,
-    /// keeps the amount of each paid bill, and has coffer's links to the others judged again. What
-    /// people said of a bill moves with what was paid of it, and stays on its date if nothing was.
-    /// Records in `changes` the links and answers that moved.
+    /// Once the plan has changed: moves the links, the answers and the amounts paid of the bills
+    /// whose dates moved, by their order in the month, and has coffer's links to those still open
+    /// judged again. Records in `changes` the links and answers that moved.
     ///
     /// # Errors
     ///
     /// [`LedgerError::Conflict`] when a payment that somebody linked would lose its bill or be
-    /// another's, or what somebody said of a payment's bill would be another's or replace another
-    /// answer; storage failures.
+    /// another's, or an answer would be another bill's; storage failures.
     pub(crate) async fn keep(
         self,
         tx: &mut StoreTx,
@@ -135,11 +180,6 @@ impl PlanBefore {
         let mut somebodys = stay.iter().filter(|link| !is_coffers(link));
         if somebodys.any(|link| places.is_gone(link.bill.on)) || !left.iter().all(is_coffers) {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, PARTED));
-        }
-        let answers = self.bills.records.answers.iter();
-        let answered: BTreeSet<Date> = answers.map(|one| one.answer.bill.on).collect();
-        if left.iter().any(|link| answered.contains(&link.bill.on)) {
-            return Err(LedgerError::Conflict(ProblemCode::Conflict, ANSWER_PARTED));
         }
         let changes = self.move_answers(tx, &places, changes).await?;
         // Their bill has no day any more, and another bill has the one it had. What they paid is
@@ -165,10 +205,9 @@ impl PlanBefore {
             let to = went.get(&(link.transaction, on)).copied().unwrap_or(on);
             let says = |due: &DueDate| (due.amount(), due.category(), due.is_approximate());
             let differs = Some(says(was)) != planned.get(&to).map(|due| says(due));
-            let is_closed = self.paid.contains_key(&on) || self.skipped.contains(&on);
-            if differs && !is_closed {
+            if differs && self.standing.is_judged_again(&link, WhyJudged::Plan) {
                 let bill = BillId { item, on: to };
-                tx.judge_link_again(&BillLink { bill, ..link }, true)
+                tx.judge_link_again(&BillLink { bill, ..link }, Some(WhyJudged::Plan))
                     .await?;
             }
         }
@@ -183,60 +222,59 @@ impl PlanBefore {
         Ok(changes.change("bill_links", from, to))
     }
 
-    /// The days with a payment, whether or not it counts.
-    fn linked_days(&self) -> BTreeSet<Date> {
-        let links = self.bills.records.payments.iter();
-        links.map(|one| one.bill.on).collect()
-    }
-
-    /// Moves what was said of each bill with a payment to the day its bill has now: what was paid
-    /// and the word that this was all, say, close it only together. A settlement that gave one ends
-    /// with the change of its month's days, so none is that of a settlement any more.
+    /// Moves what was said of each bill to the day it has now. An answer whose bill has none any
+    /// more stays on its date, and counts for nothing until the date comes back. If another bill has
+    /// that date now it would close that one, so it may only go if that bill brings the same answer.
+    ///
+    /// A settlement ends with the change of its month's days, so no answer that moves is that of a
+    /// settlement any more.
     async fn move_answers(
         &self,
         tx: &mut StoreTx,
         places: &Places,
         changes: AuditChanges,
     ) -> Result<AuditChanges, LedgerError> {
-        let linked = self.linked_days();
         let answers = &self.bills.records.answers;
-        let goes_to = |on: Date| {
-            let to = places.of(on).filter(|_| linked.contains(&on));
-            to.unwrap_or(on)
-        };
-        let days: BTreeSet<Date> = answers
+        let said = answers
             .iter()
-            .map(|one| goes_to(one.answer.bill.on))
-            .collect();
-        if days.len() < answers.len() {
-            return Err(LedgerError::Conflict(ProblemCode::Conflict, ANSWER_PARTED));
+            .map(|one| (one.answer.bill.on, one.answer.said));
+        let said: BTreeMap<Date, _> = said.collect();
+        let mut leaving: Vec<(&BillAnswerRecord, Option<Date>)> = Vec::new();
+        for one in answers {
+            let on = one.answer.bill.on;
+            if places.day_is_anothers(on) {
+                let comes_from = places.taken.get(&on);
+                if comes_from.and_then(|from| said.get(from)) != Some(&one.answer.said) {
+                    return Err(LedgerError::Conflict(ProblemCode::Conflict, ANSWER_PARTED));
+                }
+                leaving.push((one, None));
+            } else if let Some(to) = places.of(on).filter(|to| *to != on) {
+                leaving.push((one, Some(to)));
+            }
         }
-        let moving = answers.iter().filter_map(|one| {
-            let to = goes_to(one.answer.bill.on);
-            (to != one.answer.bill.on).then_some((one, to))
-        });
-        let moving: Vec<(&BillAnswerRecord, Date)> = moving.collect();
-        if moving.is_empty() {
+        if leaving.is_empty() {
             return Ok(changes);
         }
-        for (one, _) in &moving {
+        for (one, _) in &leaving {
             tx.delete_bill_answer(one.answer.bill).await?;
         }
-        for (one, to) in &moving {
-            let mut moved = **one;
-            moved.answer.bill.on = *to;
-            tx.put_bill_answer(&moved).await?;
+        let (mut from, mut went) = (Vec::new(), Vec::new());
+        for (one, to) in &leaving {
+            let said = one.answer.said.as_str();
+            from.push(format!("{said} {}", one.answer.bill.on));
+            if let Some(to) = to {
+                let mut moved = **one;
+                moved.answer.bill.on = *to;
+                tx.put_bill_answer(&moved).await?;
+                went.push(format!("{said} {to}"));
+            }
         }
-        let said = |one: &BillAnswerRecord, on: Date| format!("{} {on}", one.answer.said.as_str());
-        let from = moving.iter().map(|(one, _)| said(one, one.answer.bill.on));
-        let to = moving.iter().map(|(one, to)| said(one, *to));
-        let [from, to] = [from.collect::<Vec<_>>(), to.collect()].map(|all| all.join(","));
-        Ok(changes.change("bill_answers", from, to))
+        Ok(changes.change("bill_answers", from.join(","), went.join(",")))
     }
 
-    /// Keeps the amount of each paid bill that the plan now says another of. An amount kept before
-    /// goes where its bill went, and goes for good once another bill has its day: no bill is read
-    /// at the amount of another.
+    /// Keeps the amount of each paid bill that the plan now says another of. One goes where its bill
+    /// went, stays where its bill has no date any more, as that may come back, and goes for good
+    /// once another bill has its day: no bill is read at the amount of another.
     async fn keep_amounts(
         &self,
         tx: &mut StoreTx,
@@ -244,28 +282,16 @@ impl PlanBefore {
         planned: &BTreeMap<Date, &DueDate>,
     ) -> Result<(), StoreError> {
         let item = self.bills.item.id;
-        // Somebody's word alone stays on its date, and so does what it closed. One whose date is
-        // gone may come back, and was paid at this all the same.
-        let linked = self.linked_days();
-        let goes_to = |on: Date| {
-            let is_words = self.paid.contains_key(&on) && !linked.contains(&on);
-            if is_words {
-                Some(on)
-            } else if places.day_is_anothers(on) {
-                None
-            } else {
-                Some(places.of(on).unwrap_or(on))
-            }
-        };
         let before = self.bills.records.amounts.iter();
         let before: BTreeMap<Date, Money> = before.map(|one| (one.bill.on, one.amount)).collect();
-        let paid = self.paid.iter().map(|(on, amount)| (*on, *amount));
-        let all = before.iter().map(|(on, amount)| (*on, *amount)).chain(paid);
-        let all = all.filter_map(|(on, amount)| Some((on, goes_to(on)?, amount)));
-        // Those that stay come first, and one that moves to the same day stands above them.
-        let (stay, go): (Vec<_>, Vec<_>) = all.partition(|(on, to, _)| on == to);
-        let kept = stay.into_iter().chain(go);
-        let mut after: BTreeMap<Date, Money> = kept.map(|(_, to, amount)| (to, amount)).collect();
+        // A paid bill was read at the amount kept of it, if one was.
+        let mut amounts = before.clone();
+        amounts.extend(&self.standing.paid);
+        let mut after: BTreeMap<Date, Money> = amounts
+            .into_iter()
+            .filter(|(on, _)| !places.day_is_anothers(*on))
+            .map(|(on, amount)| (places.of(on).unwrap_or(on), amount))
+            .collect();
         after.retain(|on, amount| planned.get(on).is_none_or(|due| due.amount() != *amount));
         for on in before.keys().filter(|on| !after.contains_key(on)) {
             tx.delete_bill_amount(BillId { item, on: *on }).await?;
@@ -281,7 +307,7 @@ impl PlanBefore {
     }
 }
 
-fn is_coffers(link: &BillLink) -> bool {
+pub(super) fn is_coffers(link: &BillLink) -> bool {
     link.basis.weight() == Weight::Coffer
 }
 
@@ -295,8 +321,8 @@ fn one_off_day(bills: &ItemBills) -> Option<Date> {
     is_bill.then_some(on)
 }
 
-/// The bills whose days can matter to a change of plan: a one-off's too, wherever it is.
-fn every_date(bills: &ItemBills, day: Date) -> Vec<DueDate> {
+/// The bills whose days can matter on `day`: a one-off's too, wherever it is.
+pub(super) fn every_date(bills: &ItemBills, day: Date) -> Vec<DueDate> {
     match one_off_day(bills) {
         Some(on) => input::dates_between(bills, on, on),
         None => input::planned_dates(bills, input::last_day(bills, day)),
@@ -307,8 +333,8 @@ fn every_date(bills: &ItemBills, day: Date) -> Vec<DueDate> {
 struct Places {
     /// `None` for a bill that has no day any more.
     went: BTreeMap<Date, Option<Date>>,
-    /// The days that a bill of another day has now.
-    taken: BTreeSet<Date>,
+    /// The days that a bill of another day has now, each with the day that one had.
+    taken: BTreeMap<Date, Date>,
 }
 
 impl Places {
@@ -330,7 +356,8 @@ impl Places {
             }
         }
         let moved = went.iter().filter(|(from, to)| Some(**from) != **to);
-        let taken = moved.filter_map(|(_, to)| *to).collect();
+        let taken = moved.filter_map(|(from, to)| Some(((*to)?, *from)));
+        let taken = taken.collect();
         Self { went, taken }
     }
 
@@ -345,7 +372,7 @@ impl Places {
 
     /// Whether another bill has that day now, and the one that had it, if any, no other.
     fn day_is_anothers(&self, on: Date) -> bool {
-        self.taken.contains(&on) && self.of(on).is_none()
+        self.taken.contains_key(&on) && self.of(on).is_none()
     }
 }
 

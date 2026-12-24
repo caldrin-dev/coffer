@@ -10,7 +10,7 @@ use coffer_domain::bills::Weight;
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_store::{
     BillNameState, BillPaymentRecord, BillRecords, BillRefusalRecord, StoreError, StoreTx,
-    TransactionRecord,
+    TransactionRecord, WhyJudged,
 };
 
 /// The links and refusals of one transaction that a member or an agent made.
@@ -159,9 +159,9 @@ impl Carried {
     }
 }
 
-/// coffer's own links of a transaction that is merged away, each with whether it was to be judged
-/// again.
-pub(crate) struct Matched(Vec<(BillPaymentRecord, bool)>);
+/// coffer's own links of a transaction that is merged away, each with why it was to be judged
+/// again, if it was.
+pub(crate) struct Matched(Vec<(BillPaymentRecord, Option<coffer_store::WhyJudged>)>);
 
 impl Matched {
     /// # Errors
@@ -178,7 +178,7 @@ impl Matched {
         }
         let changed = tx.links_to_judge_again().await?;
         let links = links.into_iter().map(|one| {
-            let again = changed.contains(&(transaction, one.bill));
+            let again = changed.get(&(transaction, one.bill)).copied();
             (one, again)
         });
         Ok(Self(links.collect()))
@@ -217,9 +217,9 @@ impl Matched {
                 ..one
             };
             tx.put_bill_payment(&one).await?;
-            if again || pays(kept) != pays(gone) {
-                tx.judge_link_again(&one.link(), true).await?;
-            }
+            let is_other = pays(kept) != pays(gone);
+            let why = again.max(is_other.then_some(WhyJudged::Itself));
+            tx.judge_link_again(&one.link(), why).await?;
             given.push(one);
         }
         if given.is_empty() {

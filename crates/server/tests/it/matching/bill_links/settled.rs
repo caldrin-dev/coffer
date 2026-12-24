@@ -79,20 +79,18 @@ async fn no_agent_settles_over_an_answer_a_member_gave_before_the_plan_changed()
     rent.settled_by_alice(SettlementKind::Paid).await;
 }
 
-/// The answer on a day the bill has left is nobody's to lose: the agent answers for the new day,
-/// and takes back only that.
+/// A member's answer goes with its bill to another day, and is as much theirs there. The settlement
+/// ended with the move, so the agent has none to take back.
 #[tokio::test]
-async fn an_agent_settles_and_unsettles_beside_a_members_older_answer() {
+async fn no_agent_settles_over_a_members_answer_that_moved() {
     let rent = rent().await;
     rent.settled_by_alice(SettlementKind::Skipped).await;
     rent.change(&json!({"schedule": monthly("2026-11-10")}))
         .await;
-    let older = ("2026-11-05".to_owned(), BillSaid::Skipped, true);
+    let moved = [("2026-11-10".to_owned(), BillSaid::Skipped, true)];
+    assert_eq!(rent.answers().await, moved);
 
-    assert_eq!(rent.agent_says(Some("paid")).await, 200);
-    let own = ("2026-11-10".to_owned(), BillSaid::PaidAnotherWay, false);
-    assert_eq!(rent.answers().await, [older.clone(), own]);
-    assert_eq!(rent.agent_says(Some("skipped")).await, 200);
+    assert_eq!(rent.agent_says(Some("paid")).await, 409);
     assert_eq!(rent.agent_says(None).await, 204);
-    assert_eq!(rent.answers().await, [older]);
+    assert_eq!(rent.answers().await, moved);
 }

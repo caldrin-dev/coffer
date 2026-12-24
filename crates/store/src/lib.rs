@@ -70,6 +70,7 @@ pub use bills::{
     BillAmountRecord, BillAnswerRecord, BillMatcher, BillNameRecord, BillNameState,
     BillPauseRecord, BillPaymentRecord, BillPaymentScope, BillRecords, BillRefusalRecord,
     BillsTouched, BriefPayment, ItemBills, LinkMadeBy, PaymentRow, Readable, ReadableBills, SaidBy,
+    WhyJudged,
 };
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,

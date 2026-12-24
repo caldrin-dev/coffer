@@ -18,14 +18,14 @@ use std::time::Duration;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::bills::{
-    BillId, BillLink, DueDate, EARLY_DAYS, LinkBasis, SAME_AMOUNT_DAYS, Weight, match_payments,
+    BillId, BillLink, DueDate, EARLY_DAYS, LinkBasis, SAME_AMOUNT_DAYS, match_payments,
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
 use coffer_domain::time::Clock;
 use coffer_store::{
     BillMatcher, BillPaymentRecord, BillPaymentScope, BillsTouched, ItemBills, LinkMadeBy,
-    PaymentRow, Store, StoreError, StoreTx,
+    PaymentRow, Store, StoreError, StoreTx, WhyJudged,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -34,6 +34,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use self::input::ReadItem;
+use self::kept::{Standing, is_coffers};
 use crate::tasks::{Backoff, pause, supervise};
 
 pub(crate) use self::kept::PlanBefore;
@@ -155,7 +156,7 @@ struct Household {
 impl Household {
     fn new(read: Vec<ReadItem>, day: Date) -> Self {
         let dates = whole(&read).map(|bills| {
-            let dates = input::planned_dates(bills, input::last_day(bills, day));
+            let dates = kept::every_date(bills, day);
             (bills.item.id, input::at_kept_amounts(bills, dates))
         });
         let dates = dates.collect();
@@ -236,8 +237,9 @@ impl Household {
         touched: &BillsTouched,
         unreadable: &mut BTreeSet<String>,
     ) -> Result<(), StoreError> {
-        let changed = tx.links_to_judge_again().await?;
+        let noted = tx.links_to_judge_again().await?;
         let mut kept = Vec::new();
+        let mut gone = Vec::new();
         let mut judged = Vec::new();
         let mut taken = BTreeSet::new();
         for one in &self.read {
@@ -247,10 +249,12 @@ impl Household {
                     taken.extend(paying);
                 }
                 ReadItem::Whole(bills) => {
+                    let again = self.judged_again(tx, bills, &noted).await?;
                     let links = bills.records.payments.iter().map(BillPaymentRecord::link);
-                    let (again, stay): (Vec<_>, Vec<_>) =
-                        links.partition(|link| self.is_judged_again(bills, link, &changed));
+                    let stay = links.filter(|link| !again.contains(link));
+                    let (none, stay): (Vec<_>, Vec<_>) = stay.partition(|link| self.is_gone(link));
                     judged.extend(again);
+                    gone.extend(none);
                     kept.extend(stay);
                 }
             }
@@ -262,6 +266,7 @@ impl Household {
         if let Some(since) = since {
             let scope = BillPaymentScope::Since(since);
             may.extend(self.may_pay(tx, scope, unreadable).await?);
+            may.extend(gone.iter().map(|link: &BillLink| link.transaction));
         }
         may.extend(judged.iter().map(|link| link.transaction));
         if may.is_empty() {
@@ -273,7 +278,7 @@ impl Household {
         let is_unread = |link: &BillLink| {
             !unreadable.is_empty() && unreadable.contains(&link.transaction.to_string())
         };
-        let (stay, judged): (Vec<_>, Vec<_>) = judged.into_iter().partition(is_unread);
+        let (stay, mut judged): (Vec<_>, Vec<_>) = judged.into_iter().partition(is_unread);
         kept.extend(stay);
         let held = kept.iter().filter(|link| is_unread(link));
         let held: BTreeSet<BillId> = held.map(|link| link.bill).collect();
@@ -289,32 +294,18 @@ impl Household {
             }
         });
         let mut input = input::without_payments(self.day, items.collect(), &of);
-        // What was linked is judged first: while it still pays its bill, no other payment takes it.
-        let had_one = judged.iter().chain(&kept).map(|link| link.transaction);
-        let had_one: BTreeSet<TransactionId> = had_one.collect();
-        let (first, others): (Vec<_>, Vec<_>) = payments
-            .into_iter()
-            .partition(|row| had_one.contains(&row.transaction));
-        input.payments = input::payments(first, &kept);
+        input.payments = input::payments(payments, &kept);
         input.links = kept;
-        let mut new = if judged.is_empty() {
-            Vec::new()
-        } else {
-            match_payments(&input)
-        };
-        input.links.extend(&new);
-        input.payments.extend(input::payments(others, &[]));
-        let mut made = Vec::new();
+        let mut made: Vec<BillLink> = Vec::new();
         let mut since = since.unwrap_or(Date::MAX);
         loop {
-            let found = match_payments(&input);
-            input.links.extend(&found);
-            new.extend(found);
+            let new = match_payments(&input);
             // Under names, a bill that is paid can leave one bill to a payment that had none: to
             // one from its first days on.
             let by_name = new.iter().filter(|link| link.basis == LinkBasis::Name);
             let oldest = by_name.map(|link| link.bill.on).min();
-            made.append(&mut new);
+            made.extend(&new);
+            input.links.extend(new);
             let Some(from) = oldest.map(|on| on.saturating_sub(Span::new().days(EARLY_DAYS)))
             else {
                 break;
@@ -333,26 +324,52 @@ impl Household {
             input.payments.extend(input::payments(read, &[]));
             may.extend(more);
         }
+        // The payment of a bill that is gone pays another one now.
+        gone.retain(|link| made.iter().any(|new| new.transaction == link.transaction));
+        judged.extend(gone);
         write(tx, now, judged, made).await
     }
 
-    /// Whether what coffer's own `link` rests on changed, or its bill is gone from the plan. While
-    /// its item is paused it stays, and is judged once the item is taken up again.
-    fn is_judged_again(
+    /// Those of coffer's links to an item's bills that are judged again, of the ones `noted` with a
+    /// reason. While the item is paused all stay, and are asked about once it is taken up again.
+    async fn judged_again(
         &self,
+        tx: &mut StoreTx,
         bills: &ItemBills,
-        link: &BillLink,
-        changed: &BTreeSet<(TransactionId, BillId)>,
-    ) -> bool {
-        let on = link.bill.on;
-        let is_gone = || {
-            let mut dates = self.dates[&bills.item.id].iter();
-            on >= bills.item.owed_from && !dates.any(|due| due.on() == on)
+        noted: &BTreeMap<(TransactionId, BillId), WhyJudged>,
+    ) -> Result<Vec<BillLink>, StoreError> {
+        let links = bills.records.payments.iter().map(BillPaymentRecord::link);
+        let links = links.filter_map(|link| {
+            let why = noted.get(&(link.transaction, link.bill))?;
+            Some((link, *why))
+        });
+        let links: Vec<_> = links.collect();
+        if links.is_empty() || !bills.item.active || bills.awaits_first_matching {
+            return Ok(Vec::new());
+        }
+        let dates = &self.dates[&bills.item.id];
+        let standing = match Standing::read(tx, bills, dates, self.day).await {
+            Ok(standing) => standing,
+            Err(error) if error.is_database_fault() => return Err(error),
+            // Nobody knows what its payments pay, so all stay until that can be read.
+            Err(_) => return Ok(Vec::new()),
         };
-        link.basis.weight() == Weight::Coffer
-            && bills.item.active
-            && !bills.awaits_first_matching
-            && (changed.contains(&(link.transaction, link.bill)) || is_gone())
+        let mut again = Vec::new();
+        for (link, why) in links {
+            if standing.is_judged_again(&link, why) {
+                again.push(link);
+            } else {
+                tx.judge_link_again(&link, None).await?;
+            }
+        }
+        Ok(again)
+    }
+
+    /// Whether coffer's own `link` is to a date its item has no more. It counts for nothing until
+    /// the date comes back, and its payment is free until then.
+    fn is_gone(&self, link: &BillLink) -> bool {
+        let mut dates = self.dates[&link.bill.item].iter();
+        is_coffers(link) && !dates.any(|due| due.on() == link.bill.on)
     }
 }
 
@@ -394,7 +411,7 @@ async fn write(
         let key = (old.transaction, old.bill);
         if made.get(&key) == Some(&old) {
             made.remove(&key);
-            tx.judge_link_again(&old, false).await?;
+            tx.judge_link_again(&old, None).await?;
             continue;
         }
         tx.delete_bill_payment(old.transaction, old.bill).await?;

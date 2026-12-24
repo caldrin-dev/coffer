@@ -12,6 +12,7 @@ mod kept;
 mod merged;
 mod moved;
 mod noted;
+mod paid;
 mod settled;
 mod typed;
 
