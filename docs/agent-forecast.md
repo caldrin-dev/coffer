@@ -1443,6 +1443,7 @@ average covers, ending at its row's month).
       "accrued": {"minor_units": 39779, "currency": "USD"},
       "spent_against": {"minor_units": 50000, "currency": "USD"},
       "left_out": {"minor_units": 0, "currency": "USD"},
+      "possible_duplicate_lowering": {"minor_units": 0, "currency": "USD"},
       "other_currencies": []
     }
   ],
@@ -1501,7 +1502,10 @@ per list.)
 - `goals` has a line per goal and month: `accrued` is what its schedule sets
   aside, `spent_against` what was spent on it. A split linked to a goal counts
   only here, not in `rows`. A goal that is inactive but has linked money keeps its
-  line. `left_out` is as above. `other_currencies` is what was linked in another currency than
+  line. `left_out` is as above, and holds a charge flagged as a possible duplicate too, so
+  a charge listed twice doesn't count twice here. `possible_duplicate_lowering` is how much
+  flagged refunds take off `spent_against`: if they are copies, `spent_against` is too low
+  by that much. `other_currencies` is what was linked in another currency than
   the month's target's, flagged charges included: it is in neither of the two.
 - `uncategorized` counts outflows with no splits. They are never spending, and
   money in invested and illiquid accounts is left out of it, so a trade or a

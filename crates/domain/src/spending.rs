@@ -228,7 +228,7 @@ pub struct SpendingLine {
     /// How much of `amount` is on transactions flagged as possible duplicates.
     pub possible_duplicate: Money,
     /// How much `amount` is lowered by transactions flagged as possible duplicates, such as a
-    /// refund in an `expense` category: if they are copies, `amount` is higher by this much.
+    /// refund in an `expense` category: if they are copies, `amount` would be higher by this much.
     pub possible_duplicate_lowering: Money,
     /// The months with something to say, when asked for.
     pub months: Option<Vec<SpendingMonth>>,

@@ -4,7 +4,58 @@
 use coffer_domain::ids::{AccountId, CategoryId};
 use serde_json::json;
 
-use super::{DUPLICATE, REMOVED, REVISED, World, budget, is_empty, row, usd, world};
+use super::{DUPLICATE, REMOVED, REVISED, World, budget, goal, is_empty, row, usd, world};
+
+/// A refund listed twice and flagged once lowers what was spent on a goal, and the line says
+/// by how much.
+#[tokio::test]
+async fn a_flagged_refund_on_a_goal_is_said_on_its_line() {
+    let world = world().await;
+    let checking = world.checking().await;
+    let home = world.expense("Home").await;
+    let roof = world.item(&goal("Roof", 100_000, home)).await;
+    world
+        .posted_linked(checking, "2026-10-05", -50_000, home, &roof)
+        .await;
+    world
+        .posted_linked(checking, "2026-10-06", 10_000, home, &roof)
+        .await;
+    let copy = world
+        .posted_linked(checking, "2026-10-06", 10_000, home, &roof)
+        .await;
+    world.plant(DUPLICATE, &copy).await;
+
+    let report = world.october().await;
+
+    let line = &report["goals"][0];
+    assert_eq!(line["spent_against"], usd(30_000));
+    assert_eq!(line["possible_duplicate_lowering"], usd(10_000));
+    assert_eq!(line["left_out"], usd(0));
+}
+
+/// A charge listed twice doesn't count twice against a goal: the flagged one is left out, and
+/// the line says so there.
+#[tokio::test]
+async fn a_flagged_charge_on_a_goal_is_left_out() {
+    let world = world().await;
+    let checking = world.checking().await;
+    let home = world.expense("Home").await;
+    let roof = world.item(&goal("Roof", 100_000, home)).await;
+    world
+        .posted_linked(checking, "2026-10-05", -50_000, home, &roof)
+        .await;
+    let copy = world
+        .posted_linked(checking, "2026-10-05", -50_000, home, &roof)
+        .await;
+    world.plant(DUPLICATE, &copy).await;
+
+    let report = world.october().await;
+
+    let line = &report["goals"][0];
+    assert_eq!(line["spent_against"], usd(50_000));
+    assert_eq!(line["left_out"], usd(50_000));
+    assert_eq!(line["possible_duplicate_lowering"], usd(0));
+}
 
 impl World {
     pub(super) async fn food_on_checking(&self) -> (AccountId, CategoryId) {

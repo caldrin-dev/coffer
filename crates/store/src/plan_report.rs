@@ -147,7 +147,8 @@ const REPORT_MOVED: &str = concat!(
 
 /// What is linked to each goal by month and currency, on any account: `expense` splits only, as in
 /// [`GOAL_SPENT`]. A charge that moved is left out as one the flags keep out is. A refund that
-/// moved was never a refund, so it just isn't counted, and `left_out` stays charges only.
+/// moved was never a refund, so it just isn't counted, and `left_out` stays charges only. A
+/// refund that counts and may be a copy is said as in [`REPORT_ACTUALS`].
 const REPORT_GOAL_SPENT: &str = concat!(
     "SELECT s.goal_id AS goal, substr(t.posted_on, 1, 7) AS month, t.currency AS currency, \
      COALESCE(-SUM(",
@@ -161,7 +162,12 @@ const REPORT_GOAL_SPENT: &str = concat!(
     after_moved!("s.minor_units", both_counted_when_posted),
     ") FILTER (WHERE s.minor_units < 0 AND ",
     counts_against_goal!(),
-    "), 0) AS left_out_minor \
+    "), 0) AS left_out_minor, \
+     COALESCE(SUM(",
+    after_moved!("s.minor_units", both_counted_when_posted),
+    ") FILTER (WHERE ",
+    duplicate_lowering!(),
+    "), 0) AS possible_duplicate_lowering_minor \
      FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
      JOIN transactions t ON t.id = s.transaction_id \
      WHERE s.goal_id IS NOT NULL AND c.kind = 'expense' AND t.pending = 0 \
@@ -210,6 +216,7 @@ fn goal_month_from_row(row: &SqliteRow) -> Result<(PlannedItemId, GoalMonth), St
             currency: Currency::parse(&text(row, "currency")?).map_err(StoreError::backend)?,
             spent_minor: summed(row, "spent_minor")?,
             left_out_minor: summed(row, "left_out_minor")?,
+            possible_duplicate_lowering_minor: summed(row, "possible_duplicate_lowering_minor")?,
         },
     ))
 }
