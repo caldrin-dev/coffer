@@ -314,6 +314,9 @@ Per household and year, and for what is held, a day:
 | Main | 2.50 (100 %) | 2.80 | 1.02 | 2.5 / 2.4 | 26 % | 30 | 89 | 262 |
 | **New,** mixed names | 0.32 (13 %) | 0.53 | 0.17 | 0.1 / 0.0 | 12 % | 20 | 28 | 43 |
 
+The new design's rows can be run again on the same households:
+`cargo test -p coffer-domain --lib the_whole_table -- --ignored --nocapture`.
+
 **How far to trust it.** The new design's rows are its best case: a name is always spelled one way, and the people and
 the agent who answer always find the right payment. Real texts and real agents will link more to the wrong bill, hold
 too little more often and ask more. The comparison with main rests on the same households. The exact figures don't

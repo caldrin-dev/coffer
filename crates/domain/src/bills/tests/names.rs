@@ -99,6 +99,20 @@ fn the_common_words_count_the_items_payments_and_the_others() {
     assert_eq!(words, [("edf", 3, 0), ("prlv", 3, 1)]);
 }
 
+/// The bill is paid under one text, and the bank wrote another on a payment linked to nothing.
+#[test]
+fn a_paid_bill_gives_the_words_of_other_payments_near_its_amount() {
+    let mut home = Home::on(date(2026, 12, 20));
+    let on = date(2026, 12, 5);
+    let power = home.bill(10_000, &[on]);
+    let paid = home.pay("EDF", 10_000, on);
+    home.link(paid, power, on, 10_000);
+    home.pay("ELECTRICITE", 9_500, on);
+    let words = common_words(&home.input, power);
+    let words: Vec<_> = words.iter().map(|one| one.word.as_str()).collect();
+    assert_eq!(words, ["edf", "electricite"]);
+}
+
 #[test]
 fn a_payment_refused_for_an_item_or_linked_to_another_gives_it_no_word() {
     let mut home = Home::on(date(2026, 12, 20));
