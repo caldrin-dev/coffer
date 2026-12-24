@@ -245,7 +245,8 @@ async fn an_item_whose_pauses_disagree_with_it_can_be_paused_and_resumed() {
     world.patch(&id, &json!({"active": true})).await;
     assert_eq!(entry_says("pause_start_unknown").await, Some(true.into()));
     assert_eq!(entry_says("not_owed_from").await, None);
-    assert!(store.bill_records().await.unwrap().pauses.is_empty());
+    let pauses = store.bill_records().await.unwrap().pauses.len();
+    assert_eq!(pauses, 0, "none is made up");
     assert_eq!(world.owed_from(&id).await, owed_from);
 
     // Resumed with the pause left open: since when it was active isn't known.

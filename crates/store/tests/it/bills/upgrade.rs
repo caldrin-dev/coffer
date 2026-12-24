@@ -513,7 +513,8 @@ async fn old_settlements_wait_while_the_zone_cannot_be_read() {
     choose_zone(&old, Some("Nowhere/Known")).await;
 
     let store = started(&path).await;
-    assert!(store.bill_records().await.unwrap().answers.is_empty());
+    let answers = store.bill_records().await.unwrap().answers.len();
+    assert_eq!(answers, 0, "they wait");
 
     choose_zone(&old, None).await;
     assert_every_answer(&started(&path).await).await;
