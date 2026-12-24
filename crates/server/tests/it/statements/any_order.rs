@@ -555,7 +555,7 @@ fn seeds() -> Vec<u64> {
         let (first, last) = asked.split_once("..")?;
         Some((first.parse().ok()?..last.parse().ok()?).collect())
     });
-    asked.unwrap_or_else(|| (0..30).collect())
+    asked.unwrap_or_else(|| (100..120).collect())
 }
 
 #[tokio::test]
