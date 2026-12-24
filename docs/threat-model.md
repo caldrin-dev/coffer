@@ -161,7 +161,11 @@
   audited (N10); the settings and snapshots that change them are. A household
   holding one currency contacts nobody, and the forecast never reads a rate.
 - Passkey ceremonies are single use, expire after 120 seconds, and live only
-  in memory.
+  in memory. Sign-ins, which need no credential to begin, are kept apart from
+  the ones that need a session or a link, so no number of them stops an
+  enrollment, a passkey check or a passkey being added. No username has a limit
+  of its own: at 4 a member, as it was, a stranger who began four dropped the
+  member's prompt.
 - Sessions have idle and absolute limits; sign-in ends any previous session
   of the browser. Failing to is logged and doesn't refuse the sign-in: the old
   session's cookie is replaced, and it ends by its own limits.
@@ -633,10 +637,22 @@
 - **Usernames are not secret.** Anyone on the network can learn whether a
   username exists by calling login begin. Sign-in itself reveals nothing
   further and fails identically for unknown users and bad assertions.
-- **Pending sign-ins can be cancelled by flooding.** A device that knows a
-  username can evict that member's pending sign-in ceremonies (at most four
-  are kept per member) by repeatedly calling login begin. This is a nuisance,
-  not a bypass: the member retries. The network boundary is the mitigation.
+- **Only a flood of thousands can cancel a pending sign-in.** The server keeps
+  16,384 pending sign-ins for everybody together, holding at most 65,536
+  passkeys between them, and drops the oldest for a new one past either bound.
+  - A prompt is lost only if that many are begun while the member answers it:
+    137 a second for the whole 120 seconds, over 1,600 a second for a prompt
+    answered in 10. Nothing limits that rate yet. It is a nuisance, not a
+    bypass: the member retries, and the network boundary is the mitigation.
+    When one member has more than 4 passkeys, fewer sign-ins for their username
+    fill the second bound (655 with 100 passkeys).
+  - Refusing new sign-ins when full was the alternative. It would let 137
+    requests a second keep everybody out for as long as they last.
+  - One pending sign-in was measured at about 1.6 KB plus 0.4 KB for each
+    passkey, so a flood holds about 32 MB when members have one passkey, 50 MB
+    at both bounds, and about 120 MB if every passkey had the longest id
+    allowed. Expired ones are freed when the next sign-in begins or a passkey
+    prompt is answered.
 - **The bootstrap link appears in the server logs once.** When no admin
   exists, `coffer serve` logs a single-use setup link at startup (and
   `coffer bootstrap-link` prints one); it expires after the invite TTL and

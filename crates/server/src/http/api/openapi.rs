@@ -4,7 +4,9 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-use axum::Json;
+use axum::body::Bytes;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse as _, Response};
 use utoipa::openapi::schema::{ArrayBuilder, ObjectBuilder, Schema, Type};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::openapi::server::{ServerBuilder, ServerVariableBuilder};
@@ -14,7 +16,7 @@ use utoipa::openapi::{
 };
 use utoipa::{PartialSchema as _, ToSchema};
 
-use crate::http::problem::ProblemBody;
+use crate::http::problem::{Problem, ProblemBody, ProblemCode};
 
 /// The security scheme every operation but this document's requires.
 pub(super) const BEARER: &str = "bearer";
@@ -45,6 +47,11 @@ static DOCUMENT: LazyLock<OpenApi> = LazyLock::new(|| super::routes().split().1)
 pub fn document() -> OpenApi {
     DOCUMENT.clone()
 }
+
+/// The document as [`serve`] answers it, written once: nobody needs a credential to ask for
+/// it, and it is about 424 KB.
+static SERVED: LazyLock<serde_json::Result<Bytes>> =
+    LazyLock::new(|| serde_json::to_vec(&*DOCUMENT).map(Bytes::from));
 
 /// What each of [`tags`] covers.
 fn operation_tags() -> [Tag; 15] {
@@ -227,6 +234,15 @@ impl ToSchema for OpenApiDocument {
         (status = 200, description = "The OpenAPI document.", body = OpenApiDocument),
     ),
 )]
-pub(super) async fn serve() -> Json<OpenApi> {
-    Json(document())
+pub(super) async fn serve() -> Result<Response, Problem> {
+    let Ok(bytes) = &*SERVED else {
+        tracing::error!("the OpenAPI document could not be written as JSON");
+        return Err(Problem::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ProblemCode::Internal,
+            "Internal error",
+        ));
+    };
+    let json = HeaderValue::from_static("application/json");
+    Ok(([(header::CONTENT_TYPE, json)], bytes.clone()).into_response())
 }
