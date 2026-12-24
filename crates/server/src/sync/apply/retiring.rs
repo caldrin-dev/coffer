@@ -22,8 +22,10 @@ struct Fed {
     told: Vec<KeptApart>,
     /// The day of its latest record.
     latest: Option<Date>,
-    /// The transactions its holds have left, now or when it was unbound.
+    /// The transactions its holds leave now.
     touched: BTreeSet<TransactionId>,
+    /// Those its held holds had left, which may be in another account than the one it feeds.
+    left: BTreeSet<TransactionId>,
 }
 
 /// Ends the open holds of `connection`, which has just been removed, those held for an
@@ -50,6 +52,7 @@ pub(in crate::sync) async fn retire(
             },
             latest: tx.latest_record_of(provider_account.id).await?,
             touched: BTreeSet::new(),
+            left: BTreeSet::new(),
             provider_account,
         });
     }
@@ -58,25 +61,25 @@ pub(in crate::sync) async fn retire(
 
     // All go before anything is asked, so that no question is about one of them.
     for fed in &mut all {
-        let left = left_by(tx, fed.provider_account.id, &fed.holds).await?;
+        fed.left = left_by(tx, fed.provider_account.id, &fed.holds).await?;
         let mut apply = Apply::new(tx, now, &fed.provider_account, &vanishing);
         for hold in std::mem::take(&mut fed.holds) {
             apply.remove(hold).await?;
         }
         fed.touched = apply.touched;
-        fed.touched.extend(left);
     }
-    for fed in all {
+    for mut fed in all {
         if fed.provider_account.account.is_none() {
-            look_again_where_left(tx, now, &fed.provider_account, fed.touched).await?;
-            continue;
+            fed.left.append(&mut fed.touched);
         }
+        // Does nothing for an unbound one.
         flag_beside(tx, now, &fed.provider_account, |apply| {
             apply.told = fed.told;
             apply.latest_before = fed.latest;
             apply.touched = fed.touched;
         })
         .await?;
+        look_again_where_left(tx, now, &fed.provider_account, fed.left).await?;
     }
     Ok(())
 }

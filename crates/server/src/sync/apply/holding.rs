@@ -107,7 +107,17 @@ impl Apply<'_> {
             .await?;
         let Some(existing) = existing else {
             let source = self.insert_source(&record, None).await?;
-            if let Some(named) = record.replaces.as_deref() {
+            let relisted = self.relisted.get(&record.provider_id);
+            // Under a name that is refused it still leaves what the hold left: its name counts
+            // once it is bound, and the hold may be gone by then.
+            let relisted = relisted.filter(|one| !one.bills.is_empty());
+            if let Some(bills) = relisted.map(|one| one.bills.clone()) {
+                // Of several, matching says where it goes once it is bound.
+                if let [bill] = bills[..] {
+                    self.succeeded.insert(bill);
+                    self.leave_as(bill, source).await?;
+                }
+            } else if let Some(named) = record.replaces.as_deref() {
                 self.leave_as_named(source, named).await?;
             }
             self.report.held += 1;

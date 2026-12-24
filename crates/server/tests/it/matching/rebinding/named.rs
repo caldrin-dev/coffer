@@ -65,28 +65,34 @@ async fn a_name_never_undoes_what_a_person_told_apart() {
 }
 
 /// While bound: a bank takes the bill back and lists it under a new id, which names the hold
-/// again.
+/// again. The answer is about the new one from then on, so binding again doesn't undo it.
 #[tokio::test]
 async fn a_bill_under_a_new_id_never_undoes_what_a_person_told_apart() {
-    for noted in [&[][..], &["hold"], &["bill"], &["hold", "bill"]] {
-        let case = format!("noted {noted:?}");
-        let fed = fed().await;
-        fed.tell(0, vec![hold()], &[]).await;
-        fed.tell(0, vec![hold(), bill()], &[]).await;
-        fed.unmerge("bill").await;
-        for id in noted {
-            note(&fed.world, fed.id_of(id).await, id).await;
-        }
-        let again = record("again", 3, -4_210, "CITY MARKET", false);
+    for elsewhere in [None, Some(false), Some(true)] {
+        for noted in [&[][..], &["hold"], &["bill"], &["hold", "bill"]] {
+            let case = format!("bound again elsewhere {elsewhere:?}, noted {noted:?}");
+            let mut fed = fed().await;
+            fed.tell(0, vec![hold()], &[]).await;
+            fed.tell(0, vec![hold(), bill()], &[]).await;
+            fed.unmerge("bill").await;
+            for id in noted {
+                note(&fed.world, fed.id_of(id).await, id).await;
+            }
+            let again = record("again", 3, -4_210, "CITY MARKET", false);
 
-        fed.tell(0, vec![hold(), replacing(again, "hold")], &["bill"])
-            .await;
+            fed.tell(0, vec![hold(), replacing(again, "hold")], &["bill"])
+                .await;
+            if let Some(elsewhere) = elsewhere {
+                go(&mut fed, elsewhere).await;
+            }
 
-        let all = fed.all().await;
-        assert_eq!(held_by(&all), [["again"], ["hold"]], "{case}: undone");
-        for (id, now) in [("hold", "hold"), ("bill", "again")] {
-            let written = noted.contains(&id).then_some(id);
-            assert_eq!(notes(holding(&all, now)), written, "{case}: crossed");
+            let all = fed.all().await;
+            assert_eq!(held_by(&all), [["again"], ["hold"]], "{case}: undone");
+            for (id, now) in [("hold", "hold"), ("bill", "again")] {
+                let written = noted.contains(&id).then_some(id);
+                assert_eq!(notes(holding(&all, now)), written, "{case}: crossed");
+            }
+            assert!(!all.iter().any(flagged), "{case}: asked again");
         }
     }
 }

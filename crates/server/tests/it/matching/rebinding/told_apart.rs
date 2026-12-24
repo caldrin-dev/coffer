@@ -11,7 +11,7 @@ use super::super::{record, transaction_audit};
 use super::{Fed, fed, wordless};
 
 impl Fed {
-    async fn told_apart(&self, id: TransactionId) -> Vec<TransactionId> {
+    pub(super) async fn told_apart(&self, id: TransactionId) -> Vec<TransactionId> {
         let mut tx = self.world.server.store.begin_read().await.unwrap();
         tx.kept_apart_from(id).await.unwrap()
     }
