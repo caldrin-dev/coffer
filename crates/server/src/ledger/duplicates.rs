@@ -121,6 +121,20 @@ fn merge_by_area(
     Ok(())
 }
 
+/// What a merge nobody agreed to would lose of `duplicate`, and what to do about it. `turned` says
+/// that it was the one asked to be kept, `cuts_said` that what was said of its bills doesn't fit.
+fn would_lose(duplicate: &TransactionRecord, turned: bool, cuts_said: bool) -> &'static str {
+    if turned {
+        MERGE_INTO_ENTERED
+    } else if cuts_said {
+        MERGE_CUTS_SAID
+    } else if duplicate.user_state().is_empty() {
+        MERGE_DROPS_ENTRY
+    } else {
+        MERGE_CONFLICT
+    }
+}
+
 /// The imported fields `record` shows.
 fn imported_fields(record: &TransactionRecord) -> ImportedFields {
     ImportedFields {
@@ -436,15 +450,7 @@ impl Ledger {
         // other one's.
         let has_state = duplicate.entered_by_hand || !duplicate.user_state().is_empty();
         if (has_state || cuts_said) && (turned || !discard_duplicate_state) {
-            let conflict = if turned {
-                MERGE_INTO_ENTERED
-            } else if cuts_said {
-                MERGE_CUTS_SAID
-            } else if duplicate.user_state().is_empty() {
-                MERGE_DROPS_ENTRY
-            } else {
-                MERGE_CONFLICT
-            };
+            let conflict = would_lose(&duplicate, turned, cuts_said);
             return Err(LedgerError::Conflict(ProblemCode::MergeConflict, conflict));
         }
         if let Some(side) = &duplicate.transfer_link {

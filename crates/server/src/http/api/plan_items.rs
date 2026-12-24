@@ -238,7 +238,8 @@ pub(super) async fn update(
     responses(
         (status = 204, description = "The planned item is deleted."),
         (status = 409, description = "The goal has linked splits, or a finished month's cover \
-                                      names the item.",
+                                      names the item. Or a member linked a payment to a bill of \
+                                      it, or answered for one, and an agent asks.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),

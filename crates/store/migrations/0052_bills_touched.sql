@@ -50,10 +50,11 @@ BEGIN
 END;
 
 CREATE TRIGGER bills_touched_by_transaction_change
-AFTER UPDATE OF account_id, posted_on, pending, amount_minor, currency, raw_description,
+AFTER UPDATE OF account_id, origin, posted_on, pending, amount_minor, currency, raw_description,
     imported_payee, flag_possible_duplicate, flag_source_removed ON transactions
 WHEN (NEW.amount_minor < 0 OR OLD.amount_minor < 0)
-    AND (NEW.account_id <> OLD.account_id OR NEW.posted_on <> OLD.posted_on
+    AND (NEW.account_id <> OLD.account_id OR NEW.origin <> OLD.origin
+        OR NEW.posted_on <> OLD.posted_on
         OR NEW.pending <> OLD.pending OR NEW.amount_minor <> OLD.amount_minor
         OR NEW.currency <> OLD.currency OR NEW.raw_description <> OLD.raw_description
         OR NEW.imported_payee IS NOT OLD.imported_payee

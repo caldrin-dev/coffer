@@ -20,7 +20,7 @@ impl Rent {
     ) -> TransactionId {
         let mut tx = self.world.server.store.begin().await.unwrap();
         let new = tx.insert_transaction(NewTransaction {
-            origin: TransactionOrigin::Manual,
+            origin: TransactionOrigin::Imported,
             account,
             posted_on,
             transacted_on: None,

@@ -599,7 +599,11 @@ pub(super) async fn batch(
                                       `discard_duplicate_state` is not `true`. Or only the duplicate \
                                       was entered by hand and this one has user state, which \
                                       only a merge into the one entered by hand can discard, \
-                                      with `discard_duplicate_state`. `conflict`: one of the two \
+                                      with `discard_duplicate_state`. Or somebody said which bill \
+                                      the duplicate paid, or that it isn't an item's, and the one \
+                                      kept says otherwise or pays less: an agent can't discard a \
+                                      member's word, nor a token without `everything` anyone's. \
+                                      `conflict`: one of the two \
                                       isn't the revision expected of it any more; `detail` names \
                                       it. Read both again and decide again.",
          body = ProblemBody, content_type = "application/problem+json"),

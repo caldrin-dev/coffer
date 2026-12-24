@@ -9,6 +9,7 @@
 
 mod kept;
 mod noted;
+mod typed;
 
 use axum::http::Method;
 use coffer_domain::bills::{BillId, BillName};
@@ -58,11 +59,11 @@ async fn rent() -> Rent {
 }
 
 impl Rent {
+    /// A payment as its bank sent it.
     async fn pay(&self, on: &str, minor_units: i64) -> TransactionId {
-        let (world, category) = (&self.world, self.category);
-        id(&world
-            .spend_linked(self.checking, on, minor_units, category, &Value::Null)
-            .await)
+        let paid = self.type_in(on, minor_units).await;
+        self.hand_to_bank(paid).await;
+        paid
     }
 
     async fn change(&self, patch: &Value) {
@@ -477,7 +478,7 @@ async fn what_a_write_leaves_unread_changes_no_link() {
             let day = i8::try_from(1 + next(15)).unwrap();
             let month = if next(2) == 0 { 10 } else { 11 };
             let new = tx.insert_transaction(NewTransaction {
-                origin: TransactionOrigin::Manual,
+                origin: TransactionOrigin::Imported,
                 account: rent.checking,
                 posted_on: date(2026, month, day),
                 transacted_on: None,
@@ -535,7 +536,10 @@ async fn a_bill_that_is_paid_leaves_the_other_to_an_older_payment() {
             "account": checking, "posted_on": on, "description": text, "minor_units": -1_000,
         });
         let uri = "/api/v1/transactions";
-        world.admin_send(Method::POST, uri, &paid).await;
+        let paid = world.admin_send(Method::POST, uri, &paid).await;
+        let mut tx = world.server.store.begin().await.unwrap();
+        tx.hand_to_bank(id(&paid["id"])).await.unwrap();
+        tx.commit().await.unwrap();
         let stored = world.server.store.bill_records().await.unwrap();
         assert_eq!(stored.payments.len(), linked, "after {text}");
     }
@@ -556,7 +560,7 @@ async fn a_name_finds_its_payment_however_the_bank_writes_it() {
             let store = &rent.world.server.store;
             let mut tx = store.begin().await.unwrap();
             let new = tx.insert_transaction(NewTransaction {
-                origin: TransactionOrigin::Manual,
+                origin: TransactionOrigin::Imported,
                 account: rent.checking,
                 posted_on: date(2026, 11, 6),
                 transacted_on: None,
@@ -597,7 +601,7 @@ async fn a_payment_dated_ahead_is_linked_when_its_day_comes() {
     let store = &rent.world.server.store;
     let mut tx = store.begin().await.unwrap();
     tx.insert_transaction(NewTransaction {
-        origin: TransactionOrigin::Manual,
+        origin: TransactionOrigin::Imported,
         account: rent.checking,
         posted_on: date(2026, 11, 20),
         transacted_on: None,

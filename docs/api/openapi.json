@@ -5495,7 +5495,7 @@
             }
           },
           "409": {
-            "description": "The goal has linked splits, or a finished month's cover names the item.",
+            "description": "The goal has linked splits, or a finished month's cover names the item. Or a member linked a payment to a bill of it, or answered for one, and an agent asks.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9514,7 +9514,7 @@
             }
           },
           "409": {
-            "description": "`merge_conflict`: the duplicate has user state, or was entered by hand as this one was, and `discard_duplicate_state` is not `true`. Or only the duplicate was entered by hand and this one has user state, which only a merge into the one entered by hand can discard, with `discard_duplicate_state`. `conflict`: one of the two isn't the revision expected of it any more; `detail` names it. Read both again and decide again.",
+            "description": "`merge_conflict`: the duplicate has user state, or was entered by hand as this one was, and `discard_duplicate_state` is not `true`. Or only the duplicate was entered by hand and this one has user state, which only a merge into the one entered by hand can discard, with `discard_duplicate_state`. Or somebody said which bill the duplicate paid, or that it isn't an item's, and the one kept says otherwise or pays less: an agent can't discard a member's word, nor a token without `everything` anyone's. `conflict`: one of the two isn't the revision expected of it any more; `detail` names it. Read both again and decide again.",
             "content": {
               "application/problem+json": {
                 "schema": {

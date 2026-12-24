@@ -94,7 +94,8 @@ Beside the name the bill can be marked **approximate** (§2), by a member or an 
 
 **It fits a payment** when each of its words is a whole word of the payee or the description *as the bank sent
 them* (`imported_payee`, `raw_description`). A payee that somebody edited is never read, since editing one needs no
-access to the plan. Case is folded for every script. Accents are folded in Latin, Greek and Cyrillic, and kept elsewhere,
+access to the plan. For the same reason a payment that was typed by hand, and that no bank reports, is never linked by its
+typed name: it is offered for the bill instead. Case is folded for every script. Accents are folded in Latin, Greek and Cyrillic, and kept elsewhere,
 where a mark makes another letter: バス is no ハス. Words with a digit are left out. A name needs a word of three letters
 or more.
 
@@ -258,7 +259,7 @@ Each write is audited with member and agent, and coffer's own links as `system:b
 | The bank withdraws the transaction | coffer's link goes and the bill is open again. One made by hand counts for nothing until a record is back |
 | A linked transaction is deleted by hand | Its link goes, the bill is open again, and the page that asks and the API's answer say so. An agent is refused when the link is a member's |
 | Its account is unbound, or the bank's record goes | A transaction with a member's or an agent's link or refusal is someone's, so it stays, as a reviewed one does. Step 4 makes it so, before anything writes a link |
-| A merge | The one kept keeps its link, or takes the other's. If both have one by hand, one is refused for the other's item, or the one kept pays less than the links say, it is a `merge_conflict`: an agent never drops a member's word, and anyone else has to say that it is discarded. What fits is kept, and the entry of the one kept says what it received |
+| A merge | The one kept keeps its link, or takes the other's. If both have one by hand, one is refused for the other's item, or the one kept pays less than the links say, it is a `merge_conflict`: an agent never drops a member's word, a token without `everything` drops nobody's, and anyone else has to say that it is discarded. What fits is kept, and the entry of the one kept says what it received |
 | An un-merge | The link stays with the transaction that keeps its id. The new one is matched |
 | It may be a duplicate | coffer doesn't link it, and coffer's own link counts for nothing while flagged |
 | Its splits or category change | A link by name or by hand stays. One by exact amount is judged again |

@@ -530,7 +530,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   duplicate's source records move here and it is deleted. Use the
   transaction holding the notes, splits and review as the target; a
   duplicate with user state of its own, a transfer link included, is a 409
-  `merge_conflict` unless `discard_duplicate_state` is `true`.
+  `merge_conflict` unless `discard_duplicate_state` is `true`. So is one that somebody linked to a bill of the plan,
+  or said isn't an item's, when the one kept says otherwise or pays less than that. An agent can't discard what a
+  member said of it, nor a token without `everything` what anyone did.
   **A token without `everything`** merges only two of which one lists the other in `duplicate_candidates`
   (403 otherwise), and sends both revisions with `discard_duplicate_state` (422 otherwise).
   If both were entered by hand, the one you name as the target is kept, and the other is deleted only with

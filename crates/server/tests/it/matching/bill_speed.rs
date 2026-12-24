@@ -121,7 +121,7 @@ async fn three_years(world: &World, account: AccountId, items: i32) -> Transacti
         let bills = (0..items).map(|at| (5, -5_000 - i64::from(at), biller(at)));
         for (day, amount_minor, text) in bills.chain(purchases) {
             let new = tx.insert_transaction(NewTransaction {
-                origin: TransactionOrigin::Manual,
+                origin: TransactionOrigin::Imported,
                 account,
                 posted_on: first.checked_add(day.days()).unwrap(),
                 transacted_on: None,

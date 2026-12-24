@@ -55,7 +55,7 @@ const NOTED_TOO: [(&str, &str); 9] = [
 ];
 
 /// The columns of a transaction that the matching doesn't read: a change of one notes nothing.
-const NOT_READ: [&str; 26] = [
+const NOT_READ: [&str; 25] = [
     "assigned_at",
     "assigned_by_agent",
     "assigned_by_member",
@@ -73,7 +73,6 @@ const NOT_READ: [&str; 26] = [
     "id",
     "memo",
     "notes",
-    "origin",
     // A payee somebody edited is never read: `imported_payee` is.
     "payee",
     "payee_edited",

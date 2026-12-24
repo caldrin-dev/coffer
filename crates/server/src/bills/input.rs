@@ -172,7 +172,10 @@ pub(super) fn payments(rows: Vec<PaymentRow>, links: &[BillLink]) -> Vec<BillPay
     rows.into_iter()
         .filter(|row| !row.is_a_goals || linked.contains(&row.transaction))
         .filter_map(|row| {
-            let words = words(row.payee.as_deref(), &row.description);
+            let mut words = words(row.payee.as_deref(), &row.description);
+            if row.is_typed {
+                words = words.typed();
+            }
             // It has a part, and its amount is above 0: only such rows are read.
             BillPayment::new(
                 row.transaction,

@@ -116,6 +116,8 @@ pub struct PaymentRow {
     pub amount: Money,
     pub payee: Option<String>,
     pub description: String,
+    /// Whether the texts are somebody's own, since no bank reported it.
+    pub is_typed: bool,
     pub parts: Vec<PaymentPart>,
     /// Whether some of it is filed to a goal.
     pub is_a_goals: bool,
@@ -152,7 +154,7 @@ macro_rules! payments {
     () => {
         concat!(
             "SELECT t.id, t.posted_on, t.amount_minor, t.currency, t.imported_payee, \
-             t.raw_description, t.flag_possible_duplicate, s.category_id, s.minor_units, s.goal_id \
+             t.raw_description, t.origin = 'manual' AS is_typed, t.flag_possible_duplicate, s.category_id, s.minor_units, s.goal_id \
              FROM transactions t JOIN accounts a ON a.id = t.account_id \
              LEFT JOIN transaction_splits s ON s.transaction_id = t.id \
              WHERE t.pending = 0 AND t.flag_source_removed = 0 AND t.amount_minor < 0 AND ",
@@ -180,6 +182,7 @@ fn payment_row(row: &SqliteRow) -> Result<PaymentRow, StoreError> {
         },
         payee: text_opt(row, "imported_payee")?,
         description: text(row, "raw_description")?,
+        is_typed: int(row, "is_typed")? == 1,
         parts: vec![PaymentPart {
             category,
             amount_minor: part.map_or(paid, i64::saturating_neg),
