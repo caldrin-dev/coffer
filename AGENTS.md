@@ -48,7 +48,13 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   money, with a range, a target's dates and the monthly saving the data says; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
-  periods and the report). No I/O.
+  periods and the report; `bills`, which payment paid which bill by links and answers
+  (`docs/superpowers/specs/2026-12-23-coffer-bill-matching-design.md`), read by nothing yet: `types.rs`
+  what it is given, `names.rs` a biller's name and which payments it fits, `book.rs` what is paid of
+  each bill and whether it is closed, `matching.rs` with `match_payments`, the only place that links a
+  payment by itself, `may_be.rs` the payments offered for an open bill and why they weren't linked,
+  `state.rs` with `Bills`, each bill's state and what it holds, `caution.rs` the one caution of an item,
+  `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name). No I/O.
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds
