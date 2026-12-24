@@ -302,7 +302,8 @@ pub(super) async fn review_count(
     operation_id = "createTransaction",
     tag = tags::TRANSACTIONS,
     description = "Creates a manual transaction, unreviewed and uncategorized, in an open \
-                   account no bank feeds. If a bank reported the same amount within 4 days of it, \
+                   account no bank feeds: its `source` is `manual`, as it is once its connection \
+                   is removed. If a bank reported the same amount within 4 days of it, \
                    while the account was linked, it comes back flagged `possible_duplicate`: ask \
                    the member whether the two are one purchase, then `mergeTransactions` or \
                    `dismissDuplicate`. Both count until then. Needs `write` on the account. With an `Idempotency-Key`, a retry \

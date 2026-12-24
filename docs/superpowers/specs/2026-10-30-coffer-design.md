@@ -883,9 +883,14 @@ the question or by un-merging them, is an answer about the provider records each
   another connection reports too stays with that one. The holds of its unbound provider accounts go as well.
   What posted stays, held or not. An answer about a hold ends with it, and M7 and M9 look again in the
   account of the transaction it left, whichever one its provider account feeds by then.
+- **An account takes transactions entered by hand when no live connection feeds it.** While one does, entering is
+  refused, since its syncs bring them. A connection that fails or waits for a new login is live: what it brings
+  once it works would come beside what was entered. A removed or forgotten one feeds nothing, though its provider
+  accounts stay bound, so the household goes on by hand at once: the account's `source` is `manual`. With several
+  connections on one account, the last live one counts. The same bank connected again and bound asks about what
+  was entered meanwhile (M9).
 - **Unbinding after the connection was removed only ends the binding.** Nothing could bring its records back, so
-  every transaction and balance stays, and the account takes transactions entered by hand again. Such a
-  provider account can't be bound again.
+  every transaction and balance stays. Such a provider account can't be bound again.
 - **Undoing a wrong binding is an API call**, `GET /api/v1/provider-accounts/{id}/unbind-preview` then
   `POST .../unbind` naming the account it is bound to now (409 when it isn't), with the access of a bind.
   The preview counts what leaves and what stays, and warns that an account the bank gave a new id would
@@ -1047,6 +1052,12 @@ does. When an answer gives a bound account another currency than its own, a reco
 account's own currency shows that the answer is wrong, and holds the cursor. A record in
 another currency than its bound account is skipped and counted, and holds nothing. A record
 that cannot be read is skipped and counted without failing its account.
+
+After three syncs a member may let a held cursor pass the records that keep failing. What they
+approve is what the page showed: this cursor and, per provider account, the reason and the number
+of records. If any of it changed since, nothing is released and the page shows the hold as it is now.
+Which records they are is not compared, only how many, and the page says so.
+The same request sent again is recorded once, and never covers a later hold.
 
 Balances are valuations, not ledger amounts, for every provider. One with more
 decimals than its currency allows is rounded half-even to minor units, and the

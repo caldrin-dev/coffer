@@ -25,7 +25,9 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use self::held::held_cursor;
-pub use self::held::{CURSOR_HELD_TEXT, HELD_AFTER_SYNCS, HeldCursorView};
+pub use self::held::{
+    CURSOR_HELD_TEXT, HELD_AFTER_SYNCS, HeldAccount, HeldCursorView, HoldShown, TextMark,
+};
 use super::SyncError;
 use super::engine::SyncService;
 use super::provider::ProviderKind;
@@ -421,9 +423,11 @@ impl SyncService {
     pub async fn list_connections(&self, actor: &Actor) -> Result<Vec<ConnectionView>, SyncError> {
         authorize(actor, Action::ReadHousehold)?;
         let access = self.access.resolve(actor).await?;
+        // Connections first: a sync between the two reads then leaves an old cursor beside newer
+        // accounts, which a release refuses, never the new cursor beside accounts it doesn't hold.
+        let connections = self.store.list_connections().await?;
         let mut accounts = self.store.list_provider_accounts(None).await?;
         accounts.retain(|account| visible(&access, account));
-        let connections = self.store.list_connections().await?;
         let sees_errors = access.sees_every_account(AccountLevel::Transactions);
         let now = self.clock.now();
         let mut views = Vec::with_capacity(connections.len());
@@ -437,7 +441,7 @@ impl SyncService {
                 continue;
             }
             let held = if sees_errors && connection.status != ConnectionStatus::Removed {
-                held_cursor(&own)
+                held_cursor(connection.provider_state.as_deref(), &own)
             } else {
                 None
             };

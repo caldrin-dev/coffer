@@ -11,7 +11,9 @@ use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
 use coffer_domain::sync::SyncRunStatus;
 use coffer_server::http::router;
 use coffer_server::sync::SyncError;
-use coffer_server::sync::connections::{CURSOR_HELD_TEXT, HELD_AFTER_SYNCS, HeldCursorView};
+use coffer_server::sync::connections::{
+    CURSOR_HELD_TEXT, HELD_AFTER_SYNCS, HeldAccount, HeldCursorView, HoldShown,
+};
 use coffer_server::testkit::INJECTED_FAILURE_RECORD_ID;
 use http_body_util::BodyExt as _;
 use secrecy::ExposeSecret as _;
@@ -51,13 +53,24 @@ impl World {
 
     /// Releases what the member sees holding the cursor now.
     pub(super) async fn release(&self) -> Result<Vec<ProviderAccountId>, SyncError> {
-        let (shown, records) = self
-            .held_cursor()
-            .await
-            .map_or_default(|held| (held.provider_accounts, held.records));
+        let shown = self.held_cursor().await.map_or_else(
+            || HoldShown {
+                cursor: "0".repeat(64).parse().unwrap(),
+                accounts: Vec::new(),
+            },
+            |held| held.shown,
+        );
+        self.release_shown(&shown).await
+    }
+
+    /// Releases the hold `shown` names, as a page loaded earlier would.
+    pub(super) async fn release_shown(
+        &self,
+        shown: &HoldShown,
+    ) -> Result<Vec<ProviderAccountId>, SyncError> {
         self.server
             .sync
-            .release_held_cursor(&self.alice, self.connection, &shown, records)
+            .release_held_cursor(&self.alice, self.connection, shown)
             .await
     }
 
@@ -414,12 +427,7 @@ async fn only_a_member_who_may_manage_the_connection_releases_it() {
         let refused = world
             .server
             .sync
-            .release_held_cursor(
-                actor,
-                world.connection,
-                &held.provider_accounts,
-                held.records,
-            )
+            .release_held_cursor(actor, world.connection, &held.shown)
             .await;
         assert!(matches!(refused, Err(SyncError::Denied(_))), "{why}");
     }
@@ -598,14 +606,17 @@ async fn a_release_names_the_accounts_the_member_saw() {
     let world = world().await;
     world.stray_record_every_sync();
     world.syncs(HELD_AFTER_SYNCS).await;
-    let stray = world.provider_account(STRAY).await;
+    let now = world.held_cursor().await.unwrap().shown;
+    let mut none = now.clone();
+    none.accounts.clear();
+    let mut one_more = now.clone();
+    one_more.accounts.push(HeldAccount {
+        id: ProviderAccountId::new(),
+        ..now.accounts[0].clone()
+    });
 
-    for shown in [Vec::new(), vec![stray.id, ProviderAccountId::new()]] {
-        let refused = world
-            .server
-            .sync
-            .release_held_cursor(&world.alice, world.connection, &shown, 1)
-            .await;
+    for shown in [none, one_more] {
+        let refused = world.release_shown(&shown).await;
         assert!(
             matches!(refused, Err(SyncError::Conflict(_))),
             "a different set is refused"
@@ -622,18 +633,10 @@ async fn a_release_names_the_count_the_member_saw() {
     let world = world().await;
     world.stray_record_every_sync();
     world.syncs(HELD_AFTER_SYNCS).await;
-    let held = world.held_cursor().await.unwrap();
+    let mut shown = world.held_cursor().await.unwrap().shown;
+    shown.accounts[0].records += 1;
 
-    let refused = world
-        .server
-        .sync
-        .release_held_cursor(
-            &world.alice,
-            world.connection,
-            &held.provider_accounts,
-            held.records + 1,
-        )
-        .await;
+    let refused = world.release_shown(&shown).await;
 
     assert!(matches!(refused, Err(SyncError::Conflict(_))));
     assert!(!world.provider_account(STRAY).await.hold_released);
