@@ -14,7 +14,7 @@ use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
     CalendarMonth, EffectiveFrom, InvalidMonth, MAX_PLAN_ITEMS, MonthSpan, PlanDirection,
-    PlanError, PlanSchedule, PlanSpending, PlanTier, PlannedItemName, resolved_tier,
+    PlanError, PlanSchedule, PlanSpending, PlanTier, PlannedItemName, ScheduleSpan, resolved_tier,
     spending_applies, validate_amount,
 };
 use coffer_domain::policy::{
