@@ -878,9 +878,14 @@ the question or by un-merging them, is an answer about the provider records each
   deleted when it holds no user state, and kept and flagged for review when it does, audited as any other. One
   another connection reports too stays with that one. The holds of its unbound provider accounts go as well.
   What posted stays, held or not.
+- **An account takes transactions entered by hand when no live connection feeds it.** While one does, entering is
+  refused, since its syncs bring them. A connection that fails or waits for a new login is live: what it brings
+  once it works would come beside what was entered. A removed or forgotten one feeds nothing, though its provider
+  accounts stay bound, so the household goes on by hand at once: the account's `source` is `manual`. With several
+  connections on one account, the last live one counts. The same bank connected again and bound asks about what
+  was entered meanwhile (M9).
 - **Unbinding after the connection was removed only ends the binding.** Nothing could bring its records back, so
-  every transaction and balance stays, and the account takes transactions entered by hand again. Such a
-  provider account can't be bound again.
+  every transaction and balance stays. Such a provider account can't be bound again.
 - **Undoing a wrong binding is an API call**, `GET /api/v1/provider-accounts/{id}/unbind-preview` then
   `POST .../unbind` naming the account it is bound to now (409 when it isn't), with the access of a bind.
   The preview counts what leaves and what stays, and warns that an account the bank gave a new id would
