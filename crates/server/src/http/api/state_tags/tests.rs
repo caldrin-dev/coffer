@@ -1,47 +1,24 @@
 //! What happens while an answer is made, which only a handler of the test's own can place.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "helpers outside #[test] functions panic to fail the test"
-)]
-
 use axum::Router;
 use axum::body::Body;
 use axum::routing::get;
-use coffer_domain::identity::{Role, Scope, TokenName, Via};
-use coffer_domain::policy::TokenAreas;
 use jiff::SignedDuration;
-use secrecy::ExposeSecret as _;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::auth::{Check, NewToken};
 use crate::http::extract::ApiActor;
-use crate::testkit::{TestServer, session_of};
+use crate::testkit::TestServer;
+use crate::testkit::phone::app_token;
 
-/// A server with a token that sees everything, and the token.
+/// A server with the phone app signed in, and the app's token.
 async fn server() -> (TestServer, String) {
     let server = TestServer::new().await;
     let link = server.identity.bootstrap_link().await.unwrap().unwrap();
-    let member = server.authenticator().enroll(&link, "alice", "Alice").await;
-    let alice = Actor {
-        member,
-        role: Role::Admin,
-        via: Via::Session(session_of(member)),
-    };
-    let new = NewToken {
-        name: TokenName::parse("reader").unwrap(),
-        scope: Scope::Read,
-        lifetime: None,
-        grants: Vec::new(),
-        areas: TokenAreas::NONE,
-    };
-    let (_, token) = server
-        .agent_tokens
-        .create(&alice, Check::AssumedForTests, new)
-        .await
-        .unwrap();
-    (server, token.expose_secret().to_owned())
+    let mut auth = server.authenticator();
+    auth.enroll(&link, "alice", "Alice").await;
+    let token = app_token(&server, &mut auth, "alice").await;
+    (server, token)
 }
 
 /// The tag of an answer during which `meanwhile` happens.

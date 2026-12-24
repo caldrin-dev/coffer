@@ -5,12 +5,12 @@
 use std::collections::BTreeSet;
 
 use coffer_server::testkit::SoftAuthenticator;
-use coffer_server::testkit::browser::Browser;
+use coffer_server::testkit::phone::app_code;
 use jiff::SignedDuration;
 
 use super::operations::Write;
 use super::*;
-use crate::grants::state::{Asked, app_code, ask, exchange, state_of, world_with_passkey};
+use crate::grants::state::{Asked, ask, exchange, state_of, world_with_passkey};
 
 /// The rows of `operations.rs` that name something made up, as they are on something real.
 async fn on_real_things(world: &World, full: &str, code: &str) -> Vec<Write> {
@@ -118,7 +118,7 @@ async fn real_writes(world: &World, auth: &mut SoftAuthenticator, full: &str) ->
     // The table's rule looks for this word once it was changed.
     let account = world.account("Shopping").await;
     world.transaction(account, 4, "A store").await;
-    let code = app_code(&mut Browser::new(&world.server), auth).await;
+    let code = app_code(&world.server, auth, "alice").await;
     for real in on_real_things(world, full, &code).await {
         let made_up = rows.iter_mut().find(|row| row.operation == real.operation);
         *made_up.unwrap() = real;
@@ -132,16 +132,14 @@ async fn every_write_moves_the_state() {
     let full = world.token_with(TokenAreas::Everything).await;
     let full = full.expose_secret();
     let mut wrong = Vec::new();
-    for row in real_writes(&world, &mut auth, full).await {
-        let ended = row.operation == "endAppSession";
-        let phone = match ended {
-            true => world.phone(&mut auth).await,
-            false => String::new(),
-        };
-        let before = state_of(&world, full).await;
-        let by = if ended { &phone } else { full };
+    let rows = real_writes(&world, &mut auth, full).await;
+    let (phone, ending) = (world.phone(&mut auth).await, world.phone(&mut auth).await);
+    for row in rows {
+        let ends = row.operation == "endAppSession";
+        let before = state_of(&world, &phone).await;
+        let by = if ends { &ending } else { full };
         let answer = ask(&world, row.method, &row.uri, by, &[], row.body.as_ref()).await;
-        let moved = state_of(&world, full).await != before;
+        let moved = state_of(&world, &phone).await != before;
         let stores = row.needs != Needs::PersistsNothing;
         if !answer.status.is_success() {
             wrong.push(format!(
@@ -213,14 +211,14 @@ async fn reads(world: &World, full: &str) -> Vec<(String, String)> {
         ] {
             uri = uri.replace(name, &id);
         }
-        uri.push_str(&match operation {
-            "getFxRates" => format!("?currency=USD&from={month}&to={day}"),
-            "getPlanVsActual" => format!("?from={}", &month[..7]),
-            "getSpending" => format!("?from={year}&to={day}"),
-            "getSpendingComparison" => "?span=month".to_owned(),
-            _ => String::new(),
-        });
-        reads.push((operation.to_owned(), uri));
+        let asked = match operation {
+            "getFxRates" => format!("{uri}?currency=USD&from={month}&to={day}"),
+            "getPlanVsActual" => format!("{uri}?from={}", &month[..7]),
+            "getSpending" => format!("{uri}?from={year}&to={day}"),
+            "getSpendingComparison" => format!("{uri}?span=month"),
+            _ => uri,
+        };
+        reads.push((operation.to_owned(), asked));
     }
     reads
 }
@@ -250,53 +248,46 @@ async fn an_answer_with_a_tag_stands_still_all_day() {
     let mut changing = BTreeSet::new();
     let mut untagged = BTreeSet::new();
     let mut wrong = Vec::new();
-    for by in [agent, &phone] {
-        for (operation, uri) in &reads {
-            let at = async |instant| {
-                clock.set(instant);
-                ask(&world, Method::GET, uri, by, &[], None).await
-            };
-            let first: Asked = at(midnight).await;
-            let last = at(midnight + SignedDuration::from_mins(23 * 60 + 58)).await;
-            let refused = match operation.as_str() {
-                "getMe" => by != agent,
-                "getAppSession" => by == agent,
-                _ => false,
-            };
-            if first.status.is_success() == refused {
-                wrong.push(format!("{operation}: {} {}", first.status, first.body));
-            }
-            if refused {
-                continue;
-            }
-            let same = first.body == last.body;
-            if !same {
-                changing.insert(operation.as_str());
-            }
-            match (first.tag(), last.tag()) {
-                (None, None) => {
-                    untagged.insert(operation.as_str());
-                    if first.header("cache-control") != "no-store" {
-                        wrong.push(format!("{operation}: may be stored"));
-                    }
+    for (operation, uri) in &reads {
+        let at = async |instant| {
+            clock.set(instant);
+            ask(&world, Method::GET, uri, &phone, &[], None).await
+        };
+        let first: Asked = at(midnight).await;
+        let last = at(midnight + SignedDuration::from_mins(23 * 60 + 58)).await;
+        // The one read that refuses the app.
+        if first.status.is_success() == (operation == "getMe") {
+            wrong.push(format!("{operation}: {} {}", first.status, first.body));
+        }
+        let same = first.body == last.body;
+        if !same {
+            changing.insert(operation.as_str());
+        }
+        match (first.tag(), last.tag()) {
+            (None, None) => {
+                untagged.insert(operation.as_str());
+                if first.header("cache-control") != "no-store" {
+                    wrong.push(format!("{operation}: may be stored"));
                 }
-                (one, two) if one == two && same => {}
-                _ => wrong.push(format!("{operation}: changed under a tag")),
             }
+            (one, two) if one == two && same => {}
+            _ => wrong.push(format!("{operation}: changed under a tag")),
         }
     }
     assert_eq!(wrong, Vec::<String>::new());
     assert!(changing.contains("listConnections"), "the clock shows");
-    assert_eq!(
-        untagged,
-        BTreeSet::from([
-            "getAppSession",
-            "getOpenApi",
-            "getServer",
-            "listConnections"
-        ])
-    );
+    assert_eq!(untagged, BTreeSet::from(UNTAGGED));
 }
+
+/// The reads whose answers have no tag for the app: what follows the clock, what takes no
+/// credential, and what refuses it.
+const UNTAGGED: [&str; 5] = [
+    "getAppSession",
+    "getMe",
+    "getOpenApi",
+    "getServer",
+    "listConnections",
+];
 
 /// The document says which answers carry the tag, and which don't.
 #[tokio::test]
@@ -314,11 +305,5 @@ async fn the_document_names_the_answers_with_a_tag() {
             }
         }
     }
-    let known = [
-        "getAppSession",
-        "getOpenApi",
-        "getServer",
-        "listConnections",
-    ];
-    assert_eq!(without, known.map(str::to_owned).into());
+    assert_eq!(without, UNTAGGED.map(str::to_owned).into());
 }

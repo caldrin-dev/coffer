@@ -1,10 +1,11 @@
-//! `GET /api/v1/changes`, the tags on answers and `304`: what moves the state, who gets it, and
-//! that a refusal stays one. That every operation keeps to it is walked in `areas/state.rs`.
+//! `GET /api/v1/changes`, the tags on the phone app's answers and `304`: what moves the state,
+//! that no agent token gets it, and that a refusal stays one. That every operation keeps to it
+//! is walked in `areas/state.rs`.
 
 use coffer_domain::policy::{AccountLevel, GrantTarget};
 use coffer_server::household_state::HouseholdState;
 use coffer_server::testkit::SoftAuthenticator;
-use coffer_server::testkit::browser::Browser;
+use coffer_server::testkit::phone::{APP_VERIFIER, app_code};
 use jiff::SignedDuration;
 
 use super::*;
@@ -12,9 +13,6 @@ use crate::write_openings::calls_of;
 
 const CHANGES: &str = "/api/v1/changes";
 const ACCOUNTS: &str = "/api/v1/accounts";
-const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-/// The base64url SHA-256 of [`VERIFIER`], as RFC 7636 gives it.
-const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
 /// A whole answer.
 pub(super) struct Asked {
@@ -86,8 +84,8 @@ async fn read(world: &World, uri: &str, by: &str, headers: &[(&str, &str)]) -> A
     ask(world, Method::GET, uri, by, headers, None).await
 }
 
-pub(super) async fn state_of(world: &World, by: &str) -> String {
-    let answer = read(world, CHANGES, by, &[]).await;
+pub(super) async fn state_of(world: &World, phone: &str) -> String {
+    let answer = read(world, CHANGES, phone, &[]).await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     let state = answer.json()["state"].as_str().unwrap().to_owned();
     assert_eq!(answer.tag(), Some(format!("W/\"{state}\"").as_str()));
@@ -113,35 +111,15 @@ pub(super) async fn world_with_passkey() -> (World, SoftAuthenticator) {
     (world, auth)
 }
 
-/// The code the sign-in page hands the app once alice's passkey approved it.
-pub(super) async fn app_code(sheet: &mut Browser, auth: &mut SoftAuthenticator) -> String {
-    let state = "s".repeat(43);
-    let address = format!("/app/sign-in?challenge={CHALLENGE}&state={state}&device=Phone");
-    let opened = sheet
-        .builder(Method::GET, &address)
-        .header("X-Coffer-App", "1")
-        .body(Body::empty())
-        .unwrap();
-    let page = sheet.send(opened).await.between("data-app-page=\"", "\"");
-    let begin = json!({"page": page, "username": "alice"});
-    let begun = sheet.post_json("/auth/app/begin", &begin).await.json();
-    let credential = auth.sign(serde_json::from_value(begun["options"].clone()).unwrap());
-    let answer = json!({"ceremony": begun["ceremony"], "credential": credential});
-    let finished = sheet.post_json("/auth/app/finish", &answer).await.json();
-    let back = url::Url::parse(finished["redirect"].as_str().unwrap()).unwrap();
-    let code = back.query_pairs().find(|(name, _)| name == "code");
-    code.unwrap().1.into_owned()
-}
-
 /// The body that exchanges `code` for a token.
 pub(super) fn exchange(code: &str) -> Value {
-    json!({"code": code, "verifier": VERIFIER})
+    json!({"code": code, "verifier": APP_VERIFIER})
 }
 
 impl World {
     /// Signs the phone app in as alice, and returns its token.
     pub(super) async fn phone(&self, auth: &mut SoftAuthenticator) -> String {
-        let code = app_code(&mut Browser::new(&self.server), auth).await;
+        let code = app_code(&self.server, auth, "alice").await;
         let uri = "/api/v1/app-sessions";
         let made = ask(self, Method::POST, uri, "", &[], Some(&exchange(&code))).await;
         assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
@@ -167,7 +145,8 @@ async fn the_state_stands_until_something_changes() {
     // Each of these has its use recorded, and the key is reserved and released.
     for _ in 0..3 {
         world.server.clock.advance(SignedDuration::from_mins(2));
-        state_of(&world, &agent).await;
+        let listed = read(&world, ACCOUNTS, &agent, &[]).await;
+        assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
         assert_eq!(state_of(&world, &phone).await, before, "asked again");
     }
     let bad = json!({"name": "", "kind": "savings", "currency": "EUR"});
@@ -180,13 +159,17 @@ async fn the_state_stands_until_something_changes() {
     let key = [("idempotency-key", "two")];
     let made = ask(&world, Method::POST, ACCOUNTS, &agent, &key, Some(&good)).await;
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
-    assert_eq!(made.tag(), None);
-    assert_eq!(made.header("cache-control"), "no-store");
     let after = state_of(&world, &phone).await;
     assert_ne!(after, before, "made");
     let replayed = ask(&world, Method::POST, ACCOUNTS, &agent, &key, Some(&good)).await;
     assert_eq!(replayed.body, made.body);
     assert_eq!(state_of(&world, &phone).await, after, "replayed");
+
+    // The app's own write has no tag, and is kept nowhere.
+    let made = ask(&world, Method::POST, ACCOUNTS, &phone, &[], Some(&good)).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert_eq!(made.tag(), None);
+    assert_eq!(made.header("cache-control"), "no-store");
 }
 
 #[tokio::test]
@@ -246,46 +229,56 @@ async fn a_tag_that_still_holds_gets_no_body() {
     assert_eq!(full.tag(), Some(format!("W/\"{now}\"").as_str()));
 }
 
+/// Neither a token that misses an account nor one that sees them all: were it only the first,
+/// the headers of its answers would say that something is hidden from it.
 #[tokio::test]
-async fn a_token_that_misses_an_account_learns_nothing() {
-    let world = world().await;
-    let (one, two) = (world.account("One").await, world.account("Two").await);
-    let full = world.agent(Scope::Read, Vec::new()).await;
-    let state = state_of(&world, &full).await;
+async fn an_agent_token_learns_nothing_of_the_state() {
+    let (world, mut auth) = world_with_passkey().await;
+    let one = world.account("One").await;
+    world.account("Two").await;
+    let phone = world.phone(&mut auth).await;
+    let tag = format!("W/\"{}\"", state_of(&world, &phone).await);
+    let sent = [("if-none-match", tag.as_str())];
     let all = |level| vec![grant(GrantTarget::All, level)];
-    let every_one = [one, two].map(|account| on(account, AccountLevel::Transactions));
-    let mut one_and_balances = all(AccountLevel::Balances);
-    one_and_balances.push(on(one, AccountLevel::Transactions));
 
-    for grants in [
-        vec![on(one, AccountLevel::Transactions)],
-        all(AccountLevel::Balances),
-        one_and_balances,
-        // An account made later would be hidden from it.
-        every_one.to_vec(),
+    for (scope, grants) in [
+        (Scope::Admin, Vec::new()),
+        (Scope::Read, all(AccountLevel::Transactions)),
+        (Scope::Read, all(AccountLevel::Balances)),
+        (Scope::Read, vec![on(one, AccountLevel::Transactions)]),
     ] {
-        let limited = world.agent(Scope::Read, grants).await;
-        let sent = [("if-none-match", format!("W/\"{state}\""))];
-        let sent = sent.each_ref().map(|(name, tag)| (*name, tag.as_str()));
-        for uri in [CHANGES, ACCOUNTS] {
-            let mut answers = Vec::new();
-            for headers in [&[][..], &sent] {
-                let answer = read(&world, uri, &limited, headers).await;
-                let expected = match uri {
-                    CHANGES => StatusCode::FORBIDDEN,
-                    _ => StatusCode::OK,
-                };
-                assert_eq!(answer.status, expected, "{}", answer.body);
-                assert_eq!(answer.tag(), None);
-                assert_eq!(answer.header("cache-control"), "no-store");
-                assert!(!answer.headers.contains_key("vary"));
-                answers.push((answer.headers, answer.body));
+        let agent = world.agent(scope, grants).await;
+        for (uri, status) in [
+            (CHANGES, StatusCode::FORBIDDEN),
+            (ACCOUNTS, StatusCode::OK),
+            ("/api/v1/me", StatusCode::OK),
+            ("/api/v1/nothing", StatusCode::NOT_FOUND),
+        ] {
+            for method in [Method::GET, Method::HEAD] {
+                let plain = ask(&world, method.clone(), uri, &agent, &[], None).await;
+                assert_eq!(plain.status, status, "{uri}");
+                // What an answer had before there was a state, and nothing more.
+                let mut names: Vec<_> = plain
+                    .headers
+                    .keys()
+                    .map(header::HeaderName::as_str)
+                    .collect();
+                names.sort_unstable();
+                let known = [
+                    "content-length",
+                    "content-security-policy",
+                    "content-type",
+                    "referrer-policy",
+                    "x-content-type-options",
+                ];
+                assert_eq!(names, known, "{uri}");
+                let with_tag = ask(&world, method, uri, &agent, &sent, None).await;
+                assert_eq!(with_tag.status, status, "{uri}");
+                assert_eq!(with_tag.headers, plain.headers, "{uri}");
+                assert_eq!(with_tag.body, plain.body, "{uri}");
             }
-            assert_eq!(answers[0], answers[1], "the tag it sent shows in nothing");
         }
     }
-    let whole = world.agent(Scope::Read, all(AccountLevel::Transactions));
-    state_of(&world, &whole.await).await;
 }
 
 #[tokio::test]
@@ -294,11 +287,16 @@ async fn a_refusal_stays_one_with_the_right_tag() {
     let phone = world.phone(&mut auth).await;
     let tag = format!("W/\"{}\"", state_of(&world, &phone).await);
     let sent = [("if-none-match", tag.as_str())];
+    for uri in [ACCOUNTS, CHANGES] {
+        let answer = read(&world, uri, "", &sent).await;
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{uri}");
+        assert_eq!(answer.tag(), None, "{uri}");
+    }
     let missing = format!("/api/v1/transactions/{}", TransactionId::new());
+    // Written as an app's token is, and never given to one.
+    let other = format!("coffer_app_{}", "x".repeat(43));
     for (uri, by, status) in [
-        (ACCOUNTS, "", StatusCode::UNAUTHORIZED),
-        (CHANGES, "", StatusCode::UNAUTHORIZED),
-        (ACCOUNTS, "coffer_app_other", StatusCode::UNAUTHORIZED),
+        (ACCOUNTS, &other, StatusCode::UNAUTHORIZED),
         ("/api/v1/me", &phone, StatusCode::FORBIDDEN),
         (&missing, &phone, StatusCode::NOT_FOUND),
         ("/api/v1/transactions?x=1", &phone, StatusCode::BAD_REQUEST),
@@ -316,24 +314,18 @@ async fn a_refusal_stays_one_with_the_right_tag() {
 }
 
 #[tokio::test]
-async fn each_credential_has_a_state_of_its_own() {
+async fn each_app_session_has_a_state_of_its_own() {
     let (world, mut auth) = world_with_passkey().await;
     let phones = [world.phone(&mut auth).await, world.phone(&mut auth).await];
-    let agent = world.agent(Scope::Admin, Vec::new()).await;
-    let mut states = Vec::new();
-    for by in [&phones[0], &phones[1], &agent] {
-        states.push(state_of(&world, by).await);
-    }
-    states.sort();
-    states.dedup();
-    assert_eq!(states.len(), 3);
+    let (one, two) = (&phones[0], &phones[1]);
+    assert_ne!(state_of(&world, one).await, state_of(&world, two).await);
 }
 
 #[tokio::test]
 async fn a_restart_moves_the_state() {
-    let world = world().await;
-    let agent = world.agent(Scope::Read, Vec::new()).await;
-    let before = format!("W/\"{}\"", state_of(&world, &agent).await);
+    let (world, mut auth) = world_with_passkey().await;
+    let phone = world.phone(&mut auth).await;
+    let before = format!("W/\"{}\"", state_of(&world, &phone).await);
     let mut restarted = world.server.app_state();
     restarted.household_state = std::sync::Arc::new(HouseholdState::new(
         world.server.store.clone(),
@@ -341,20 +333,20 @@ async fn a_restart_moves_the_state() {
         world.server.config.default_timezone.clone(),
     ));
     let sent = [("if-none-match", before.as_str())];
-    let answer = ask_of(restarted, Method::GET, CHANGES, &agent, &sent, None).await;
+    let answer = ask_of(restarted, Method::GET, CHANGES, &phone, &sent, None).await;
     assert_eq!(answer.status, StatusCode::OK);
     assert_ne!(answer.tag(), Some(before.as_str()));
 }
 
 #[tokio::test]
 async fn the_households_day_moves_the_state() {
-    let world = world().await;
-    let agent = world.agent(Scope::Admin, Vec::new()).await;
+    let (world, mut auth) = world_with_passkey().await;
+    let phone = world.phone(&mut auth).await;
     let clock = &world.server.clock;
     let at = async |instant: &str| {
         clock.set(instant.parse().unwrap());
-        let day = read(&world, CHANGES, &agent, &[]).await.json()["today"].clone();
-        (state_of(&world, &agent).await, day)
+        let day = read(&world, CHANGES, &phone, &[]).await.json()["today"].clone();
+        (state_of(&world, &phone).await, day)
     };
     let (last, day) = at("2027-01-15T23:59:59Z").await;
     assert_eq!(day, "2027-01-15");
@@ -366,7 +358,7 @@ async fn the_households_day_moves_the_state() {
 
     let zone = json!({"timezone": "Pacific/Kiritimati"});
     let uri = "/api/v1/household/settings";
-    let set = ask(&world, Method::PATCH, uri, &agent, &[], Some(&zone)).await;
+    let set = ask(&world, Method::PATCH, uri, &phone, &[], Some(&zone)).await;
     assert_eq!(set.status, StatusCode::OK, "{}", set.body);
     let (before, day) = at("2027-01-15T09:59:59Z").await;
     assert_eq!(day, "2027-01-15");

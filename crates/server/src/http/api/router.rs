@@ -29,9 +29,9 @@ impl ApiRouter {
     }
 
     /// Adds the routes of one `utoipa_axum::routes!` invocation, documented
-    /// by their `#[utoipa::path]`. A `GET` that takes a credential carries the household's
-    /// state (`state_tags.rs`), so its answer may depend on what is stored and on the
-    /// household's day, never on the time of day.
+    /// by their `#[utoipa::path]`. The phone app gets a `GET`'s answer with the household's
+    /// state (`state_tags.rs`), so it may depend on what is stored and on the household's
+    /// day, never on the time of day.
     #[must_use]
     pub fn op(self, mut routes: UtoipaMethodRouter<AppState>) -> Self {
         document_tags(&mut routes.1);
@@ -39,9 +39,9 @@ impl ApiRouter {
     }
 
     /// As [`Self::op`], for a `GET` whose answer follows the clock or shows when a credential
-    /// was last used: it carries no state, and is never stored.
+    /// was last used, or that refuses the phone app: it carries no state.
     #[must_use]
-    pub fn op_by_the_clock(self, routes: UtoipaMethodRouter<AppState>) -> Self {
+    pub fn op_untagged(self, routes: UtoipaMethodRouter<AppState>) -> Self {
         let untagged = routes.layer(map_request(state_tags::untagged));
         Self(self.0.routes(untagged))
     }
@@ -68,8 +68,8 @@ fn document_tags(paths: &mut Paths) {
             let mut header = Header::new(ObjectBuilder::new().schema_type(Type::String));
             header.description = Some(
                 "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was \
-                 read. Only for who that operation answers. Sent back in `If-None-Match` while \
-                 it still holds, it gets a `304` without a body."
+                 read. Only for the phone app, never for an agent token. Sent back in \
+                 `If-None-Match` while it still holds, it gets a `304` without a body."
                     .to_owned(),
             );
             header

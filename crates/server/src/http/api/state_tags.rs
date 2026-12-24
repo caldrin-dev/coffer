@@ -4,8 +4,9 @@
 //! - **Taken before the answer is read.** [`ApiActor`](crate::http::extract::ApiActor) fills
 //!   the request's [`TagSlot`] before the handler runs, from what it read before it even
 //!   looked the credential up.
-//! - **Only for who sees every account.** The state moves with every write, so it would tell
-//!   anyone else that something changed in what is hidden from them.
+//! - **Only for the phone app.** The state moves with every write, so it would tell an agent
+//!   whose token misses an account that something changed there. No token gets it, limited or
+//!   not, so that a token's answers look alike whatever it may see.
 //! - **`304` replaces an answer that was given.** The handler always runs, so whatever it
 //!   refuses stays refused, whichever tag came with the request. What a `304` spares is the
 //!   sending; `GET /api/v1/changes` is the question that is cheap to answer.
@@ -17,9 +18,8 @@ use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use coffer_domain::identity::Actor;
-use coffer_domain::policy::{AccountLevel, authorize_every_account};
 
-use crate::household_state::Moment;
+use crate::household_state::{HouseholdState, Moment};
 use crate::http::AppState;
 
 /// Where the state of a request's answer waits while the answer is made. A request without one
@@ -35,23 +35,14 @@ pub(super) struct Tag {
 }
 
 impl TagSlot {
-    /// Keeps the state at `moment` for `actor`, if they see every account's transactions.
-    pub(in crate::http) async fn fill(&self, state: &AppState, actor: &Actor, moment: Moment) {
-        let access = match state.access.resolve(actor).await {
-            Ok(access) => access,
-            Err(error) => {
-                tracing::warn!(error = ?error, "an answer goes without its state");
-                return;
-            }
+    /// Keeps the state at `moment` for `actor`, if they are the phone app.
+    pub(in crate::http) fn fill(&self, household: &HouseholdState, actor: &Actor, moment: Moment) {
+        let Some(app) = actor.app() else {
+            return;
         };
-        if authorize_every_account(actor, &access, AccountLevel::Transactions).is_ok() {
-            let tag = Tag {
-                state: state.household_state.state(&moment, actor),
-                moment,
-            };
-            // Filled already by the same request: the first is the older, and stands.
-            let _ = self.0.set(tag);
-        }
+        let state = household.state(&moment, app);
+        // Filled already by the same request: the first is the older, and stands.
+        let _ = self.0.set(Tag { state, moment });
     }
 
     /// The state kept, if any.

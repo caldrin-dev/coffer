@@ -15,6 +15,7 @@ mod fake_provider;
 mod faults;
 mod log_capture;
 mod passkeys;
+pub mod phone;
 mod statement_hold;
 mod upstream;
 

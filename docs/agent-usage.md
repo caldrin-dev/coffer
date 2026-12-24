@@ -269,12 +269,8 @@ other operation for an agent needs at least `read`:
 `kind` of caution, say). A client must accept a value or a kind it doesn't know, and treat it as
 "other", rather than fail on the answer.
 
-`GET /api/v1/changes` says whether anything changed: `{"state": "…", "today": "2027-01-15"}`. Compare `state` with
-the one from before, never read it. It is for the phone app and for tokens that see every account at `transactions`;
-others get a 403. Such a token's answers to a `GET` also carry `ETag: W/"<state>"`, and `If-None-Match` with a tag that
-still holds gets a `304`. `listConnections` never has one, since it follows the clock.
-
-Three operations are the phone app's, not an agent's. `POST /api/v1/app-sessions` takes no token: it
+Four operations are the phone app's, not an agent's. `GET /api/v1/changes` tells the app whether anything
+changed, and answers every agent token 403; the `ETag` the API's document shows on answers is only for the app too. `POST /api/v1/app-sessions` takes no token: it
 exchanges the one-use code of coffer's sign-in page, with its verifier, for the app's own token.
 `GET /api/v1/app-sessions/current` says who the app is signed in as and until when, and `DELETE` on the
 same address signs it out. An agent token has no app session, so `GET` answers it 404.

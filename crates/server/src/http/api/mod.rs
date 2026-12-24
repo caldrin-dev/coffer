@@ -45,6 +45,7 @@ use utoipa_axum::routes;
 use self::router::ApiRouter;
 pub(super) use self::state_tags::TagSlot;
 use super::AppState;
+use super::extract::from_the_app;
 use super::pages::in_api;
 use super::problem::{Problem, ProblemCode};
 
@@ -55,11 +56,12 @@ pub(super) fn router(state: &AppState) -> Router<AppState> {
     routes().split().0.route_layer(tags)
 }
 
-/// Keeps every answer under `/api` that says nothing else about it out of any cache.
+/// Keeps every answer to the phone app that says nothing else about it out of any cache: a
+/// refusal, a write's, and what follows the clock. An agent's answers are left as they are.
 pub(super) async fn never_stored(request: Request, next: Next) -> Response {
-    let in_api = in_api(request.uri());
+    let for_the_app = in_api(request.uri()) && from_the_app(request.headers());
     let mut response = next.run(request).await;
-    if in_api {
+    if for_the_app {
         response
             .headers_mut()
             .entry(header::CACHE_CONTROL)
@@ -73,8 +75,8 @@ fn routes() -> ApiRouter {
     ApiRouter::new()
         .op(routes!(changes::get))
         .op(routes!(app_sessions::create))
-        .op_by_the_clock(routes!(app_sessions::get, app_sessions::end))
-        .op(routes!(me::me))
+        .op_untagged(routes!(app_sessions::get, app_sessions::end))
+        .op_untagged(routes!(me::me))
         .op(routes!(household::get, household::update))
         .op(routes!(
             household::set_emergency_fund,
@@ -136,7 +138,7 @@ fn routes() -> ApiRouter {
         .op(routes!(fx::rates))
         .op(routes!(fx::manual_rates))
         .op(routes!(fx::set_manual_rate, fx::remove_manual_rate))
-        .op_by_the_clock(routes!(connections::list))
+        .op_untagged(routes!(connections::list))
         .op(routes!(connections::remove))
         .op(routes!(connections::create_simplefin))
         .op(routes!(connections::reconnect_simplefin))

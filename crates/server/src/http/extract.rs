@@ -28,22 +28,22 @@ impl FromRequestParts<AppState> for ApiActor {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = bearer_token(parts).ok_or_else(Problem::unauthenticated)?;
+        let token = bearer_token(&parts.headers).ok_or_else(Problem::unauthenticated)?;
+        if !is_app_token(token) {
+            let resolved = state.agent_tokens.resolve(token).await;
+            return resolved.map(Self).map_err(Problem::from);
+        }
         let slot = parts.extensions.get::<super::api::TagSlot>().cloned();
-        // Before the credential is looked up: an answer made with a role or a grant that
-        // changes meanwhile must not get the state from after the change.
+        // Before the credential is looked up: an answer made with a role that changes
+        // meanwhile must not get the state from after the change.
         let moment = match &slot {
             Some(_) => state.household_state.moment().await.map(Some),
             None => Ok(None),
         };
-        let resolved = if is_app_token(token) {
-            state.identity.apps().resolve(token).await
-        } else {
-            state.agent_tokens.resolve(token).await
-        };
+        let resolved = state.identity.apps().resolve(token).await;
         let actor = resolved.map_err(Problem::from)?;
         match (slot, moment) {
-            (Some(slot), Ok(Some(moment))) => slot.fill(state, &actor, moment).await,
+            (Some(slot), Ok(Some(moment))) => slot.fill(&state.household_state, &actor, moment),
             (_, Err(error)) => {
                 tracing::warn!(error = ?error, "an answer goes without its state");
             }
@@ -51,6 +51,12 @@ impl FromRequestParts<AppState> for ApiActor {
         }
         Ok(Self(actor))
     }
+}
+
+/// Whether a request with `headers` comes from the phone app, by how its token is written: a
+/// token that ended or was never given counts too.
+pub(super) fn from_the_app(headers: &HeaderMap) -> bool {
+    bearer_token(headers).is_some_and(is_app_token)
 }
 
 impl FromRequestParts<AppState> for PageActor {
@@ -71,8 +77,8 @@ impl FromRequestParts<AppState> for PageActor {
 }
 
 /// The token of a well-formed `Authorization: Bearer <token>` header.
-fn bearer_token(parts: &Parts) -> Option<&str> {
-    let value = parts.headers.get(AUTHORIZATION)?.to_str().ok()?;
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;
     (scheme.eq_ignore_ascii_case("Bearer") && !token.is_empty() && !token.contains(' '))
         .then_some(token)

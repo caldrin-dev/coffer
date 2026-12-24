@@ -206,11 +206,13 @@ What it does wrongly say is "changed": a sync that found nothing costs one reloa
 
 ### 4.4 Who gets it, and caches
 
-A token limited to some accounts would learn from the state that something moved in accounts it can't see. `revision`
-was built never to tell that. So the state, the tags and `/changes` are for app sessions and for tokens that see every
-account at `transactions`. Others get a 403 from `/changes`, and no tag.
+Only app sessions get the state, the tags, `304` and `/changes`. An agent's token never does, limited or not: `/changes`
+answers it 403, and its other answers keep exactly the headers they had. A token limited to some accounts would learn
+from the state that something moved in accounts it can't see, which `revision` was built never to tell. Were tags given
+to tokens that see everything, a missing one would say that something is hidden; and the app is what this is for. A
+browser session never reaches the API, which takes bearer tokens only.
 Tagged answers get `Cache-Control: private, no-cache` and `Vary: Authorization`: no shared cache may store them, and a
-private one must ask before using them [7]. Every other `/api` answer gets `no-store`.
+private one must ask before using them [7]. Every other `/api` answer to the app's token gets `no-store`.
 The app keeps its own copy in a file under complete protection, with the tag beside each answer, and turns `URLCache`
 off, whose files it can't place or protect one by one. It erases the copy on signing out and on a `401`.
 
@@ -232,8 +234,7 @@ would have to ask anyway. This is one parameter on an operation needed without i
 - Midnight and a write by another process (a command run beside the server) ring no bell. The deadline catches both.
 - After waking it waits one second more, never past the deadline, so a sync that commits thirty times is an answer or
   two.
-- It checks the credential on waking and again before answering: that it is live, and that its grants still allow the
-  state (§4.4). Ending an app session is itself a write, so it wakes the request, which answers `401` at once. An
+- It checks the credential on waking and again before answering: that it is live. Ending an app session is itself a write, so it wakes the request, which answers `401` at once. An
   expiry shows by the deadline.
 - When the server stops, every waiting request answers at once, even within that one second, or it would hold up the
   drain.
@@ -481,11 +482,11 @@ Steps 1 to 3 let work on the app start against a real server; 5 to 9 don't depen
    session isn't listed. Security review.
 3. **The state.** The number, quiet transactions, `/api/v1/changes` without `wait`, tags, `304` and cache headers.
    *Accepted when* the tests of §4.3 pass, a corrected clock among them; `listConnections` and `getAppSession` carry
-   no tag; an old tag gets a full answer even when `/changes` has nothing new; a limited token gets no tag; a restart
-   moves the state; the cost is measured on a small machine and written in the pull request.
+   no tag; an old tag gets a full answer even when `/changes` has nothing new; no agent's token gets a tag, and `/changes`
+   answers each 403; a restart moves the state; the cost is measured on a small machine and written in the pull request.
 4. **The held question.** `wait`, waking, limits, stopping. *Accepted when* a write by an agent answers a question
    **already held** in under 2 seconds; a write just before the deadline doesn't push the answer past it; ending the
-   session answers `401`, and a grant taken away `403`; the server stops at once with 32 waiting, some in their last
+   session answers `401`; the server stops at once with 32 waiting, some in their last
    second; an unwoken change, midnight among them, shows by the deadline.
 5. **Spending compared**, with `set_apart` on categories, its box on the categories page and its MCP tool. *Accepted
    when* its totals equal `getSpending`'s for the same dates, read through the same store fragments; `everyday` and

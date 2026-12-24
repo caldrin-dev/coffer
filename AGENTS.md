@@ -110,7 +110,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   then by what they change `write.rs`, `pairs.rs` (duplicates and transfer links), `categories.rs` and `plan.rs`, with what creates share in
   `create.rs`, each row with its own short description and, in `needs.rs`, what it needs of a token,
   from which `tools/list` and the instructions' sentence on what a token can't do are made; `schema.rs`, the schema of a tool's
-  arguments read from the OpenAPI document), `api/state_tags.rs` (the `ETag` and `304` of every `GET`, over `api/changes.rs`), `api/explain.rs` (why a request was refused, from the
+  arguments read from the OpenAPI document), `api/state_tags.rs` (the `ETag` and `304` of the phone app's `GET`s; `api/changes.rs` answers the state alone), `api/explain.rs` (why a request was refused, from the
   schema's names alone), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,
   Activity, More: inline links on a wide screen, a bar fixed to the bottom of a phone's),
@@ -391,9 +391,10 @@ a throwaway server and seed. What holds it together:
   never in the database, a log, an error, the audit log or a response.
 - **Every write moves the household's state, and the phone app shows what it kept while the state stands.**
   `StoreTx::commit` does it by itself. `commit_quietly` is only for what no tagged answer shows, and
-  `tests/it/grants/state.rs` lists each. A `GET` added with `ApiRouter::op` carries the state, so its answer depends
+  `tests/it/grants/state.rs` lists each. Only the app gets the state, never an agent's token, whose answers' headers must
+  not tell that something is hidden from it. A `GET` added with `ApiRouter::op` carries the state, so its answer depends
   only on what is stored, the configuration and the household's day. One that follows the time of day, shows a last
-  use or reads something kept in memory is added with `op_by_the_clock`. `tests/it/grants/areas/state.rs` walks both,
+  use, reads something kept in memory or refuses the app is added with `op_untagged`. `tests/it/grants/areas/state.rs` walks both,
   but can't see what is only in memory.
 - API routes are added only through `ApiRouter::op` (`http/api/router.rs`)
   with a `#[utoipa::path]`; the application router merges nothing else under

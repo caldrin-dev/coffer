@@ -68,10 +68,10 @@ Traefik) that meets the list above works the same way.
 
 ### Caches
 
-Every answer under `/api` says how it may be kept, and a proxy must pass these headers on unchanged:
+Every answer to the phone app says how it may be kept, and a proxy must pass these headers on unchanged:
 
-- `ETag` with `Cache-Control: private, no-cache` and `Vary: Authorization`, on what the phone app and tokens
-  that see every account read. No shared cache may store it. Pass `If-None-Match` on to coffer too: only coffer
+- `ETag` with `Cache-Control: private, no-cache` and `Vary: Authorization`, on what the app reads. No shared
+  cache may store it. Pass `If-None-Match` on to coffer too: only coffer
   knows whether an answer still holds.
 - `Cache-Control: no-store` on every other one.
 
