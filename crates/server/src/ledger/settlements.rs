@@ -29,6 +29,8 @@ const NOT_SETTLEABLE: &str = "only a recurring bill or a one-off outflow can be 
 const NO_OCCURRENCE: &str = "the item has no occurrence in that month";
 const TOO_MANY: &str = "an item holds at most 60 settlements";
 const SETTLED: &str = "the item is settled for this month: delete that settlement first";
+const MEMBER_SAID: &str = "a member said themselves what became of a bill of this month, and an \
+     agent can't replace that or take it back: ask the member to";
 const LIST_TEXT_FAILED: &str = "settlement list serialization failed";
 
 /// One month a planned item is settled for.
@@ -143,7 +145,8 @@ impl Ledger {
     /// not the item exists; [`LedgerError::Invalid`] for a month outside the plan's years or
     /// too far from today, an item that can't be settled, or a month holding no occurrence
     /// of it; [`LedgerError::NotFound`] for an unknown item; [`LedgerError::Conflict`] when
-    /// the item already holds [`MAX_ITEM_SETTLEMENTS`]; storage failures.
+    /// the item already holds [`MAX_ITEM_SETTLEMENTS`], and for an agent when it would replace
+    /// what a member said themselves; storage failures.
     pub async fn settle_planned_item(
         &self,
         actor: &Actor,
@@ -168,7 +171,15 @@ impl Ledger {
         // Inside the write lock, so concurrent writes can't pass the limit.
         let settlements = tx.settlements_of_item(id).await?;
         let month_text = month.to_string();
-        let audited = match settlements.iter().find(|one| one.month == month) {
+        let current = settlements.iter().find(|one| one.month == month);
+        if current.is_none_or(|one| one.kind != kind) && matches!(actor.via, Via::Agent { .. }) {
+            let on = item.schedules.occurrences_in(month);
+            let is_said = tx.settling_replaces_a_members_answer(id, &on).await?;
+            if is_said || current.is_some_and(|one| one.agent.is_none()) {
+                return Err(LedgerError::Conflict(ProblemCode::Conflict, MEMBER_SAID));
+            }
+        }
+        let audited = match current {
             Some(same) if same.kind == kind => return Ok(SettlementView::new(same)),
             Some(other) => AuditChanges::new()
                 .change("month", month_text.as_str(), month_text.as_str())
@@ -214,7 +225,8 @@ impl Ledger {
     ///
     /// [`LedgerError::Denied`] unless [`Self::authorize_plan_write`] allows it, whether or
     /// not the item exists; [`LedgerError::Invalid`] for a month outside the plan's years;
-    /// [`LedgerError::NotFound`] for an unknown item; storage failures.
+    /// [`LedgerError::NotFound`] for an unknown item; [`LedgerError::Conflict`] for an agent when
+    /// a member settled the month themselves; storage failures.
     pub async fn unsettle_planned_item(
         &self,
         actor: &Actor,
@@ -235,6 +247,10 @@ impl Ledger {
         let Some(current) = settlements.iter().find(|one| one.month == month) else {
             return Ok(());
         };
+        // Its answers are by whoever settled the month, and go with it.
+        if current.agent.is_none() && matches!(actor.via, Via::Agent { .. }) {
+            return Err(LedgerError::Conflict(ProblemCode::Conflict, MEMBER_SAID));
+        }
         tx.delete_settlement(id, month).await?;
         audit(
             &mut tx,

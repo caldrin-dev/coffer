@@ -5,9 +5,13 @@
 use std::pin::Pin;
 use std::sync::Arc;
 
-use coffer_store::{BillMatcher, Store, StoreError, StoreTx};
+use coffer_domain::bills::BillId;
+use coffer_domain::money::{Currency, Money};
+use coffer_store::{BillAmountRecord, BillMatcher, Store, StoreError, StoreTx};
+use jiff::civil::date;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use tempfile::TempDir;
+use tokio::sync::Notify;
 
 use crate::plan::{one_off, world};
 
@@ -84,32 +88,89 @@ const NOT_READ: [&str; 25] = [
     "updated_at",
 ];
 
-/// Writes something and then can't take it back.
+/// What becomes of a matching once it has written something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ends {
+    /// It goes on for ever, until whoever commits goes away.
+    Never,
+    /// It can't be taken back.
+    Fails,
+    /// It is taken back, and the write goes on without it.
+    TakenBack,
+}
+
+/// Keeps an amount for each item that was touched, and then ends as `ends` says.
 #[derive(Debug)]
-struct HalfDone;
+struct HalfDone {
+    ends: Ends,
+    wrote: Notify,
+}
+
+impl HalfDone {
+    async fn go(&self, tx: &mut StoreTx) -> Result<(), StoreError> {
+        let touched = tx.bills_touched().await?;
+        tx.begin_bill_matching().await?;
+        for item in touched.awake {
+            let bill = BillId {
+                item,
+                on: date(2026, 11, 5),
+            };
+            let currency = Currency::parse("USD").unwrap();
+            let amount = Money {
+                minor_units: 1_000,
+                currency,
+            };
+            tx.put_bill_amount(&BillAmountRecord { bill, amount })
+                .await?;
+        }
+        assert_eq!(tx.bill_records().await?.amounts.len(), 1);
+        self.wrote.notify_one();
+        match self.ends {
+            Ends::Never => std::future::pending().await,
+            Ends::Fails => Err(StoreError::Invalid("half done")),
+            Ends::TakenBack => tx.undo_bill_matching().await,
+        }
+    }
+}
 
 impl BillMatcher for HalfDone {
     fn match_touched<'t>(
         &'t self,
-        _: &'t mut StoreTx,
+        tx: &'t mut StoreTx,
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
-        Box::pin(async { Err(StoreError::Invalid("half done")) })
+        Box::pin(self.go(tx))
     }
 }
 
+/// Whether the matching fails, is taken back or is left behind half-way by a request that goes
+/// away, nothing it wrote stays, and the next writer has its turn.
 #[tokio::test]
 async fn nothing_is_committed_beside_half_a_matching() {
-    let world = world().await;
-    world.store.match_bills_with(Arc::new(HalfDone));
-    let mut tx = world.store.begin().await.unwrap();
-    tx.insert_planned_item(world.new_item(one_off()))
-        .await
-        .unwrap();
+    for ends in [Ends::Never, Ends::Fails, Ends::TakenBack] {
+        let world = world().await;
+        let wrote = Notify::new();
+        let matcher = Arc::new(HalfDone { ends, wrote });
+        world.store.match_bills_with(matcher.clone());
+        let mut tx = world.store.begin().await.unwrap();
+        tx.insert_planned_item(world.new_item(one_off()))
+            .await
+            .unwrap();
 
-    assert!(tx.commit().await.is_err());
+        if ends == Ends::Never {
+            tokio::select! {
+                _ = tx.commit() => panic!("the matching never ends"),
+                () = matcher.wrote.notified() => {}
+            }
+        } else {
+            let is_taken_back = ends == Ends::TakenBack;
+            assert_eq!(tx.commit().await.is_ok(), is_taken_back, "{ends:?}");
+        }
 
-    let mut tx = world.store.begin().await.unwrap();
-    assert_eq!(tx.bill_item_ids().await.unwrap().rows, []);
+        let mut next = world.store.begin().await.unwrap();
+        let items = next.bill_item_ids().await.unwrap().rows;
+        assert_eq!(items.len(), usize::from(ends == Ends::TakenBack));
+        assert_eq!(next.bill_records().await.unwrap().amounts, [], "{ends:?}");
+    }
 }
 
 async fn database() -> (TempDir, SqlitePool) {

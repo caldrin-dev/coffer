@@ -139,8 +139,10 @@ impl StoreTx {
         self.wake_waiting_bills().await?;
         self.note_failing(now, failing).await?;
         sqlx::query(
-            "DELETE FROM bills_to_match WHERE waits = 0 AND (item_id NOTNULL OR transaction_id IN \
-             (SELECT id FROM transactions WHERE posted_on <= ?))",
+            // Each note looks up its own payment: there are few of them, and years of payments.
+            "DELETE FROM bills_to_match WHERE waits = 0 AND (item_id NOTNULL OR EXISTS \
+             (SELECT 1 FROM transactions AS t \
+             WHERE t.id = bills_to_match.transaction_id AND t.posted_on <= ?))",
         )
         .bind(day.to_string())
         .execute(&mut *self.tx)

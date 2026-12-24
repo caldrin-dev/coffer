@@ -66,8 +66,8 @@ async fn a_persons_link_moves_after_the_bank_lowered_its_payment() {
 }
 
 /// One payment pays several bills of an item, and the days 1 and 5 become 5 and 10. Each link moves
-/// once its place is free. One of the 10th from before, which has no day to go to, keeps its place,
-/// and so do those that wanted it.
+/// once its place is free. With one left on the 10th from before, another bill would take that day,
+/// so the change is refused and all stay.
 #[tokio::test]
 async fn no_link_takes_the_place_of_another_of_its_payment() {
     let member = |on: &str, amount| (on.to_owned(), amount, "member");
@@ -101,8 +101,11 @@ async fn no_link_takes_the_place_of_another_of_its_payment() {
             rent.link_by_hand(paid, date(2026, 11, 10), 300).await;
         }
 
-        rent.change(&json!({"schedule": every(5, "2026-11-05", "2026-11-10")}))
-            .await;
+        let uri = format!("/api/v1/plan-items/{}", rent.item.as_str().unwrap());
+        let patch = json!({"schedule": every(5, "2026-11-05", "2026-11-10")});
+        let admin = &rent.world.admin;
+        let sent = rent.world.send(Method::PATCH, &uri, admin, Some(&patch));
+        assert_eq!(sent.await.0, if is_blocked { 409 } else { 200 });
 
         assert_eq!(rent.links().await, expected, "blocked: {is_blocked}");
     }

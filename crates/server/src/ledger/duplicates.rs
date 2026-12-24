@@ -57,7 +57,7 @@ use super::transactions::{
 use super::transfer_links::discard_in_merge;
 use super::unseen::{carry_unseen_links, view_in_tx};
 use super::{Ledger, LedgerError, audit, complete_created};
-use crate::bills::SaidOfBills;
+use crate::bills::{Matched, SaidOfBills};
 use crate::canonical::by_hand::{ask_about_entered, hold_records, return_to_person};
 use crate::canonical::{
     apply_imported_fields, drop_candidate, drop_stale_candidates,
@@ -319,12 +319,14 @@ pub(crate) async fn absorb(
         changes,
     };
     let said = SaidOfBills::read(tx, duplicate.id).await?;
+    let matched = Matched::read(tx, duplicate.id).await?;
     let discarded = said.unset(merged_away(duplicate, target.id)?);
     let (changes, listers) = delete_into(tx, target, duplicate, changes).await?;
     let own = SaidOfBills::read(tx, target.id).await?;
-    let paid = tx.get_transaction(target.id).await?.amount_minor;
-    let carried = said.beside(&own, paid.saturating_neg());
+    let kept = tx.get_transaction(target.id).await?;
+    let carried = said.beside(&own, kept.amount_minor.saturating_neg());
     let changes = carried.give(tx, target.id, changes).await?;
+    let changes = matched.give(tx, &kept, duplicate, changes).await?;
     tx.append_audit(now, &entry("transaction.merged", duplicate.id, discarded))
         .await?;
     tx.append_audit(now, &entry("transaction.merge", target.id, changes))

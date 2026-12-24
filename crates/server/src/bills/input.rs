@@ -98,10 +98,15 @@ pub(super) fn last_day(bills: &ItemBills, day: Date) -> Date {
 /// The bills of an item up to `until`, as the plan alone says them: whether or not it is paused,
 /// and at the plan's amount even where another is kept.
 pub(super) fn planned_dates(bills: &ItemBills, until: Date) -> Vec<DueDate> {
+    dates_between(bills, bills.item.owed_from, until)
+}
+
+/// The same from the month of `first` on, whether or not anything was owed then.
+pub(super) fn dates_between(bills: &ItemBills, first: Date, until: Date) -> Vec<DueDate> {
     let item = &bills.item;
     let is_one_off = item.schedule.item_type() == PlanItemType::OneOff;
     let mut dates = Vec::new();
-    let Ok(mut month) = CalendarMonth::of(item.owed_from) else {
+    let Ok(mut month) = CalendarMonth::of(first) else {
         return dates;
     };
     while month.first_day() <= until {

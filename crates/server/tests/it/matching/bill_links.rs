@@ -7,8 +7,12 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod changes;
 mod kept;
+mod merged;
+mod moved;
 mod noted;
+mod settled;
 mod typed;
 
 use axum::http::Method;
@@ -17,6 +21,7 @@ use coffer_domain::identity::{Actor, Scope, TokenName, Via};
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::{Description, Payee, TransactionFlag, TransactionOrigin};
+use coffer_server::testkit::TestServer;
 use coffer_store::{
     BillNameRecord, BillNameState, BillPaymentRecord, BillRecords, BillRefusalRecord, LinkMadeBy,
     NewTransaction, SaidBy,
@@ -768,9 +773,13 @@ async fn no_agent_deletes_a_payment_a_member_linked() {
 
 /// An agent of Alice's that may do whatever she may.
 async fn agent(world: &super::World) -> Actor {
+    agent_of(&world.server, &world.alice).await
+}
+
+async fn agent_of(server: &TestServer, member: &Actor) -> Actor {
     let scope = Scope::Admin;
-    let token = world.server.agent_tokens.create(
-        &world.alice,
+    let token = server.agent_tokens.create(
+        member,
         coffer_server::auth::Check::AssumedForTests,
         coffer_server::auth::NewToken {
             name: TokenName::parse("claude").unwrap(),
@@ -787,6 +796,6 @@ async fn agent(world: &super::World) -> Actor {
             scope,
             areas: coffer_domain::policy::TokenAreas::Everything,
         },
-        ..world.alice
+        ..*member
     }
 }

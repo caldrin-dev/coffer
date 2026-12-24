@@ -10,6 +10,7 @@ use coffer_domain::bills::Weight;
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_store::{
     BillNameState, BillPaymentRecord, BillRecords, BillRefusalRecord, StoreError, StoreTx,
+    TransactionRecord,
 };
 
 /// The links and refusals of one transaction that a member or an agent made.
@@ -155,6 +156,76 @@ impl Carried {
             .await?;
         }
         Ok(changes)
+    }
+}
+
+/// coffer's own links of a transaction that is merged away, each with whether it was to be judged
+/// again.
+pub(crate) struct Matched(Vec<(BillPaymentRecord, bool)>);
+
+impl Matched {
+    /// # Errors
+    ///
+    /// Storage failures.
+    pub(crate) async fn read(
+        tx: &mut StoreTx,
+        transaction: TransactionId,
+    ) -> Result<Self, StoreError> {
+        let mut links = tx.bill_payments_of(&[transaction]).await?;
+        links.retain(|one| one.link().basis.weight() == Weight::Coffer);
+        if links.is_empty() {
+            return Ok(Self(Vec::new()));
+        }
+        let changed = tx.links_to_judge_again().await?;
+        let links = links.into_iter().map(|one| {
+            let again = changed.contains(&(transaction, one.bill));
+            (one, again)
+        });
+        Ok(Self(links.collect()))
+    }
+
+    /// Gives them to `kept`, as it is after the merge, if nothing links it yet and nobody said it
+    /// isn't their item's, and records that in `changes`. The bills were paid and stay so, however
+    /// `kept` is filed. Only another amount than that of `gone` has them judged again.
+    ///
+    /// # Errors
+    ///
+    /// Storage failures.
+    pub(crate) async fn give(
+        self,
+        tx: &mut StoreTx,
+        kept: &TransactionRecord,
+        gone: &TransactionRecord,
+        changes: AuditChanges,
+    ) -> Result<AuditChanges, StoreError> {
+        if self.0.is_empty() || !tx.bill_payments_of(&[kept.id]).await?.is_empty() {
+            return Ok(changes);
+        }
+        let refused = tx.bill_refusals_of(kept.id).await?;
+        let pays = |one: &TransactionRecord| (one.amount_minor, one.currency);
+        let mut room = kept.amount_minor.saturating_neg();
+        let mut given = Vec::new();
+        for (one, again) in self.0 {
+            let amount_minor = one.amount_minor.min(room);
+            if amount_minor <= 0 || refused.iter().any(|other| other.item == one.bill.item) {
+                continue;
+            }
+            room -= amount_minor;
+            let one = BillPaymentRecord {
+                transaction: kept.id,
+                amount_minor,
+                ..one
+            };
+            tx.put_bill_payment(&one).await?;
+            if again || pays(kept) != pays(gone) {
+                tx.judge_link_again(&one.link(), true).await?;
+            }
+            given.push(one);
+        }
+        if given.is_empty() {
+            return Ok(changes);
+        }
+        Ok(changes.set("bill_links", links_text(given.iter())))
     }
 }
 

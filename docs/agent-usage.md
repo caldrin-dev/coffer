@@ -531,7 +531,7 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   transaction holding the notes, splits and review as the target; a
   duplicate with user state of its own, a transfer link included, is a 409
   `merge_conflict` unless `discard_duplicate_state` is `true`. So is one that somebody linked to a bill of the plan,
-  or said isn't an item's, when the one kept says otherwise or pays less than that. An agent can't discard what a
+  or said isn't an item's, when the one kept says otherwise or pays less than that: the flag discards that too. An agent can't discard what a
   member said of it, nor a token without `everything` what anyone did.
   **A token without `everything`** merges only two of which one lists the other in `duplicate_candidates`
   (403 otherwise), and sends both revisions with `discard_duplicate_state` (422 otherwise).
@@ -1273,7 +1273,9 @@ Changing `schedule` removes the item's paid and skipped marks of the months whos
 from this month on; changing `amount`, its currency included, `direction` or `spending` removes
 those from next month on, so a bill paid this month stays paid. A one-off given another date loses
 its earlier marks too. A bill marked for this month can't become a budget or income this month until
-its mark is taken back. Settling marks one month of an item paid or skipped and moves no money;
+its mark is taken back. A change that would leave a payment a member or an agent linked to a bill without that bill, or make it
+another's, is a 409 `conflict`: unlink that payment first, or send `effective_from: "next_month"`. What a member settled
+themselves an agent can't replace or take back (409 `conflict`): ask the member. Settling marks one month of an item paid or skipped and moves no money;
 `unsettle_plan_item` takes the mark back and answers `{}`.
 
 Categories and groups are shared by every account and member. Archiving one keeps the splits

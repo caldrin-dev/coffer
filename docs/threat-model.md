@@ -483,7 +483,11 @@
       of these is refused unless `discard_duplicate_state` is sent, but that is the agent's own word
       that the member agreed, so it is no control. A token without `everything` must send both
       revisions with it, so nothing written since it read them is lost. What only a rule filled goes
-      without asking. A goal link the token can't see goes to a split of the one kept that a person
+      without asking. What somebody said of its bills, a link to one or that it isn't an item's, goes to the one
+      kept. What that one can't hold is discarded with the same flag, which `transaction.merged` records, but never a
+      member's word by an agent, nor anybody's by a token without `everything`: the refusal tells such a token that
+      somebody said something of a bill, and not what. coffer's own link goes to the one kept if it has none.
+      A goal link the token can't see goes to a split of the one kept that a person
       filed, that has no goal and that a person could link to it, or else stays in the audit entry; the
       token is told neither.
     - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
@@ -504,6 +508,14 @@
     What bounds this: the `review` area, `write` on the account (on both for a link, and on the other
     side's for a merge that discards one), and the warning on every tool. An owner who doesn't want
     it gives the token no `review`: there is no area that categorizes without merging.
+  - *What filing and typing let a token do to bills.* This is accepted risk. coffer links a payment to a bill by itself
+    when it is of the bill's exact amount, filed in its category or not filed, and near its day. So a token with `review`
+    makes or ends such a link by filing a payment, and one with `everything`, or `write` on a single account entered by
+    hand, closes a bill by typing a payment of its amount, though it can't read the plan. The real payment then finds no
+    open bill. What bounds it: each payment closes one bill at most, and only by its full amount; a typed payee never
+    counts as a confirmed name, and a bill that has a name is never paid by an amount alone; a member's link, answer or
+    refusal stands above it; and coffer's links are audited as `system:bills`. Nothing reads these links yet. Whether a
+    typed payment should only be offered is decided again before the forecast does.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and

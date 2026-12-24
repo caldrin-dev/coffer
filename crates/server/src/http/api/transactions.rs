@@ -242,8 +242,8 @@ pub struct MergeRequest {
     /// Another transaction of the same account; it is deleted.
     pub duplicate: TransactionId,
     /// Merge even though the duplicate has notes, splits, a review, an
-    /// assignee, an edited payee or a transfer link, discarding them (default
-    /// `false`).
+    /// assignee, an edited payee or a transfer link, or what somebody said of its
+    /// bills that the one kept can't hold, discarding them (default `false`).
     #[serde(default)]
     pub discard_duplicate_state: bool,
     /// The `revision` the transaction named in the path had when it was read: if it has changed

@@ -527,7 +527,8 @@ impl Ledger {
     /// it, whether or not the item exists; [`LedgerError::NotFound`] for an
     /// unknown item; [`LedgerError::Invalid`] for a value the item may not
     /// hold; [`LedgerError::Conflict`] for a new currency on a goal with
-    /// linked splits, or for making a bill settled for this month a budget or income; storage
+    /// linked splits, for making a bill settled for this month a budget or income, or when a
+    /// payment that a member or an agent linked would lose its bill or pay another; storage
     /// failures.
     pub async fn update_planned_item(
         &self,
@@ -574,7 +575,7 @@ impl Ledger {
                     .await?;
             }
         }
-        audited = before.keep(&mut tx, audited).await?;
+        audited = before.keep(&mut tx, now, audited).await?;
         let record = tx.get_planned_item(id, this_month).await?;
         // A settlement was made on what its month then owed and when, so a change to either ends
         // it. It errs toward counting, and the member can settle again.

@@ -5621,7 +5621,7 @@
             }
           },
           "409": {
-            "description": "A new currency on a goal with linked splits, a later start or due date on a goal already spent (completed with anything counted on it, or spent up to its amount), or an item settled for this month becoming a budget or income in it.",
+            "description": "A new currency on a goal with linked splits, a later start or due date on a goal already spent (completed with anything counted on it, or spent up to its amount), an item settled for this month becoming a budget or income in it, or a payment that a member or an agent linked to a bill that would lose that bill or pay another: unlink it first, or make the change from next month.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5758,7 +5758,7 @@
             }
           },
           "409": {
-            "description": "The item already holds 60 settlements.",
+            "description": "The item already holds 60 settlements. Or a member settled the month, or answered for a bill of it, and an agent asks.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5867,6 +5867,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A member settled the month, and an agent asks.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15904,7 +15914,7 @@
         "properties": {
           "discard_duplicate_state": {
             "type": "boolean",
-            "description": "Merge even though the duplicate has notes, splits, a review, an\nassignee, an edited payee or a transfer link, discarding them (default\n`false`)."
+            "description": "Merge even though the duplicate has notes, splits, a review, an\nassignee, an edited payee or a transfer link, or what somebody said of its\nbills that the one kept can't hold, discarding them (default `false`)."
           },
           "duplicate": {
             "$ref": "#/components/schemas/TransactionId",

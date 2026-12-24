@@ -109,12 +109,17 @@ async fn synced(records: i32, items: i32, named: bool) -> Duration {
 
 /// Three years to October 2026: 150 purchases a month, and with 25 bills each one's payment.
 async fn three_years(world: &World, account: AccountId, items: i32) -> TransactionId {
+    history(world, account, items, 150).await
+}
+
+/// The same three years at `a_month` purchases each month.
+async fn history(world: &World, account: AccountId, items: i32, a_month: i32) -> TransactionId {
     let now = world.server.clock.now();
     let mut tx = world.server.store.begin().await.unwrap();
     let mut last = None;
     for month in 0..36_i32 {
         let first = date(2023, 10, 1).checked_add(month.months()).unwrap();
-        let purchases = (0..150_i32).map(|at| {
+        let purchases = (0..a_month).map(|at| {
             let amount = -500 - i64::from(at * 37 % 4_000);
             (at % 28, amount, format!("SHOP NUMBER {}", at % 50))
         });
@@ -163,6 +168,43 @@ async fn a_first_sync_beside_a_plan() {
         }
         let time = median(times);
         println!("{records} records, {items} bills, named {named}: {time:.1?}");
+    }
+}
+
+/// One purchase written by itself after 20,000 others.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn one_record_after_20_000_purchases() {
+    for (items, named) in [(0, false), (25, true)] {
+        let world = world().await;
+        let checking = account(&world).await;
+        let category = super::category(&world, "Bills").await;
+        plan(&world, category, items, named, date(2026, 10, 10)).await;
+        history(&world, checking.id, items, 20_000 / 36 + 1).await;
+        let mut times = Vec::new();
+        for _ in 0..101 {
+            let mut tx = world.server.store.begin().await.unwrap();
+            let new = tx.insert_transaction(NewTransaction {
+                origin: TransactionOrigin::Imported,
+                account: checking.id,
+                posted_on: date(2026, 10, 9),
+                transacted_on: None,
+                pending: false,
+                amount_minor: -777,
+                currency: usd(1).currency,
+                raw_description: Description::parse("SHOP NUMBER 3").unwrap(),
+                imported_payee: None,
+                memo: None,
+                notes: None,
+                created_at: world.server.clock.now(),
+            });
+            new.await.unwrap();
+            let started = Instant::now();
+            tx.commit().await.unwrap();
+            times.push(started.elapsed());
+        }
+        println!("one record, {items} bills: {:.2?}", median(times));
     }
 }
 

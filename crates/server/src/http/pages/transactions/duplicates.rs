@@ -24,8 +24,10 @@ use crate::ledger::transactions::TransactionView;
 const MERGE_FINE: &str = "Merging moves the other's bank records into the one kept and deletes the \
     other. The one kept keeps its own category, parts, review, notes, assignee and payee, so keep \
     the one that holds them. If only one of the two was entered by hand, it is the one kept \
-    whichever you choose, and shows what the bank says from then on.";
-const DISCARD: &str = "If the one deleted holds any of those, or a transfer link, discard them.";
+    whichever you choose, and shows what the bank says from then on. What somebody said of the bills \
+    the other paid goes to the one kept, unless that one says otherwise or pays less.";
+const DISCARD: &str = "If the one deleted holds any of those, a transfer link, or something said of \
+    its bills that the one kept can't hold, discard them.";
 /// The service's conflict when the box wasn't ticked, in the page's words: it names the API's
 /// field, which the page doesn't show.
 const MERGE_HOLDS: &str = "The one to delete holds a category, parts, a review, notes, an \
