@@ -157,7 +157,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   HTTPS client: per-provider host allow-lists, public-address resolver,
   `HTTPS_PROXY` or an operator's relay, no redirects, time and size caps); `vault` (provider
   credentials sealed with XChaCha20-Poly1305 under a key derived from the
-  server key, bound to their connection id); `sync` (the provider interface
+  server key, bound to their connection id); `statement`, the pure reader of a card statement's CSV
+  by a `Layout` it is handed, and each line's print, used by nothing yet; `sync` (the provider interface
   and the `ProviderRegistry`, the one place providers are registered; `dating`, which
   keeps a record reported again on its day after a change of zone; the
   `SimpleFin` provider and `sync::plaid` (`client.rs`, Plaid's API over
