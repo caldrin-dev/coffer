@@ -115,34 +115,48 @@ id is `s1:<digest in hex>:<number>`, where the number fits 32 bits: 78 character
 ## 5. When Apple changes a line
 
 A line with another date, wording, buyer or amount is another print. Added beside the old one, the purchase counts twice.
-**So the person is told before the tap, once per file:**
+**Only a line that can be no other purchase's is offered as a replacement**, before the tap, as one choice per file:
 
 > **12 entries look like changed versions of ones already there.** [ Show them ] Replacing them adds 9.00 to your spending.
 > Keeping both adds 1,304.00. **( Replace the old ones )  ( Keep both )**
+> 3 more may be corrections of purchases already there: they will be added, and you can check them after.
 
-Nothing is preselected, and the import waits for the choice. It covers them all: for a mix, keep both and merge the few
-that are one. Each new line is compared with the account's statement purchases of which this file lists no record. Same
-direction, clearing dates at most 4 days apart, and **two of transaction date, description and amount agree**. If the
-purchase's clearing date is outside the file's first and last, where the file had no reason to list it, those two must be
-the transaction date and the amount. They are paired one for one: those agreeing on all three first; then those of the same
-buyer, then those that name nobody, then any other; then the fewest days apart; then in file order.
+Nothing is preselected, and the import waits for the choice.
 
-**Where nothing says which is whose and a person's work is on one of the purchases, the preview asks.** Ada's two purchases
-of 12.00 are alike, one has a note, and the file has one line of 14.40: the preview shows the line with both purchases, and
-to replace, the person says which it is, or neither. It asks nothing when each purchase would get the same line whichever
-way. "Keep both" needs no answer.
+**What resembles.** A new line is compared with the account's statement purchases that this file doesn't list. The two
+resemble each other with the same direction, clearing dates at most 4 days apart, and **two of transaction date,
+description and amount equal**. If the purchase's clearing date is outside the file's first and last, where the file had no
+reason to list it, those two must be the transaction date and the amount.
+
+**What fits.** They resemble each other, and the buyer agrees: the same name, or one of them names nobody. Another name fits
+only when all three are equal, which is a correction of the buyer alone.
+
+**What can be replaced.** The line fits that purchase only, and the purchase fits that line only. Neither has a twin: the
+file has the line's print once, and the account holds one record of the print the purchase shows, counting those the file
+lists unchanged. With two purchases of 12.00 and a file with 12.00 and 14.40, nothing says which of the two changed.
+
+**Every other line that resembles a purchase is added beside it, and the two go on coffer's list of possible duplicates.** A
+person merges or dismisses them there, whenever they like, and until then both count and every note stays where it is. A
+line is listed with the 3 nearest at most, in turn when many are alike, and never with a purchase another line can replace.
+Coffer never chooses, and never asks in the preview which is whose.
 
 **Replace** puts the new record in the old purchase, which then shows the new line. Its note and category stay. The old
 record stays too, so the old file adds nothing when it comes again, undoing the new import brings the old amount back, and
-un-merging takes the two apart. **Keep both** adds the line as any other. Neither is asked again: the line is then there.
+un-merging takes the two apart. **Keep both** adds the line as any other, off the list: the person has answered.
+
+**Merging two statement purchases shows the line that came last,** whichever is kept: 12.00 with a note, merged with its
+correction of 14.40, is 14.40 with the note. Two purchases of a bank merge as before.
 
 | There, then the new file | Shown? Spending if replaced, if both kept |
 |---|---|
 | 1,250.00 `ACME ONLINE` cleared 30 Nov; the December file has `ACME STORE`, 1 Dec, made the same day | Yes. 1,250.00, 2,500.00 |
 | 45.00 at a restaurant; the same day and wording at 54.00, with the tip | Yes. 54.00, 99.00 |
-| 3,000 lines of 1.00 without a buyer; a new export names one on each | Yes, as **one** choice. 3,000.00, 6,000.00 |
+| 3,000 lines of 1.00 without a buyer; a new export names one on each | No, they are twins: 6,000.00, and 3,000 pairs to check. With another amount on each line, yes, as **one** choice |
 | 4.50 coffees made on 30 Nov and 1 Dec, each in its month's file | No. 9.00 |
 | 20.00 at a café and 20.00 at a bakery, made the same day, cleared 30 Nov and 1 Dec, in two files | Yes, wrongly. 20.00, 40.00: "keep both" is right |
+| 12.00 with a note and 14.00 at a café, one day; then 14.00 and 13.00 at the first shop | No, 14.00 fits both. 53.00, and both new lines to check |
+| Two of 12.00, one with a note; then 12.00 and 14.40 | No. 38.40, and 14.40 to check |
+| Ada's 12.00 and Bea's 12.00; then Bea's 14.40 and Ada's 13.20 | Yes, each with its own buyer's. 27.60, 51.60 |
 | 45.00 `CAFE` becomes 54.00 `CAFE BAR` | **No.** 99.00, until someone sees it and merges the two |
 
 ### 5.1 When a file shows that a merge was wrong
@@ -185,7 +199,7 @@ no credentials and isn't in `ProviderRegistry`, so the scheduler passes over it.
 |---|---|
 | Importing into an account that a live bank or phone connection feeds, or with an imported purchase that holds no statement record (a bank fed it before) | "A bank feeds this account, or did. A statement needs an account of its own." |
 | A first statement for an account that isn't a credit card. One that took statements goes on taking them, whatever its kind is since | "a statement goes to a credit card account" |
-| A file around whose days the account holds over 20,000 records or transactions: all are read, under the write lock in an import | "This account already holds too many entries around the days of this file. Export a file of fewer days." |
+| A file around whose days the account holds over 20,000 records or transactions, whatever brought them, or of whose lines other cards hold over 20,000 records: all are read, under the write lock in an import | "This account already holds too many entries around the days of this file. Export a file of fewer days." |
 | Binding a bank to an account with a statement record | "Statements feed this account. Undo its imports and delete what they kept, or choose another account." |
 
 All are checked under the write lock, in the import and in `bind_in`. Triggers hold the same whatever the code does, but
@@ -201,18 +215,19 @@ lock. Then, in one `Store::begin_for(actor)`:
 3. A closed account or another currency is refused. **The same lines are active,** in any account, by a digest over the sorted prints of the final lines. In the chosen
    account: note the operation id, audit `statement.import_known` and answer that receipt. In another, or for a new one: 409, "This file is already in
    <name>. Undo that import first."
-4. Compare the preview's `plan`, **a digest of everything the preview showed or relied on**: the account and its name, the
-   preselected card, the lines to add, each purchase of §5 with its buyer and the record it shows, the questions of §5, the
-   counts and hints, and how many of the file's lines each other card holds. If it differs, 409 `conflict`, and the phone
-   shows the new preview. For a new account the digest also holds the accounts that take statements in the file's
-   currency: two files previewed before there was a card never make two of them.
+4. Compare the preview's `plan`, **one digest, made in one place, of the preview itself and what the result depends on**:
+   the preview is part of it whole, so nothing it shows can be left out. Beside it go every line of the file, the record each
+   new line becomes, the purchase and record it replaces, the purchases it is listed with, and for a new account the
+   accounts that take statements in the file's currency: two files previewed before there was a card never make two of them.
+   The preselected card is part only if the person was shown it and chose none. If the digest differs, 409 `conflict`, and
+   the phone shows the new preview.
 5. Create the account if asked (`Ledger::insert_account`), and the connection the first time.
 6. Add the missing lines (below). Write the import and what it lists. Audit `statement.import` by the person. Whatever
    fails, nothing is left, as when `listed` isn't `new + already_there + replaced + not_final`: a bug, so a 500.
 
 **Adding doesn't go through `apply_account_batch`,** whose work is to place records among other purchases. A new function in
 `sync/apply/` calls the steps it is made of: `Apply::create` for a new line (the purchase, its record, rules and audit),
-`Apply::attach` for one that replaces, then `ask_about_entered` (M9) once for them all. A line already there is written
+`Apply::attach` for one that replaces, then once for them all `ask`, for the pairs to check, and `ask_about_entered` (M9). A line already there is written
 nowhere but in the import's list. `to_check` is how many of the purchases it lists, those already there too, are flagged when the receipt is read.
 
 | Retry | Result |
@@ -250,14 +265,14 @@ A preview can also name a new account (`"into"` as in the import): `null` means 
 
 Besides the two below, `GET /api/v1/statement-imports` and `GET .../{id}` give receipts, and `GET .../{id}/undo-preview` and
 `POST .../{id}/undo` do §6 (an import already undone answers its receipt). `changed` is `replace` or `keep_both`, required
-when the preview counted any or has `unclear` ones; with `replace`, `picks` says for each unclear entry which purchase it
-replaces, or none. The phone makes `operation` at the tap, and keeps it with the file until it has a receipt or
+when the preview's `changed` counted any. `to_check` is how many lines are added beside a purchase they may be a
+correction of. The phone makes `operation` at the tap, and keeps it with the file until it has a receipt or
 a refusal.
 
 ```json
 POST /api/v1/statement-imports/preview    { "content": "Transaction Date,…", "account": null }
 200 { "plan": "…", "from": "2026-11-01", "until": "2026-11-30", "currency": "USD", "listed": 42, "already_there": 26,
-      "to_add": 14, "not_final": 2, "suggested": { "account": "<id>", "name": "Apple Card" }, "looks_like_another": false,
+      "to_add": 14, "to_check": 0, "not_final": 2, "suggested": { "account": "<id>", "name": "Apple Card" }, "looks_like_another": false,
       "changed": { "count": 12, "replacing_adds_minor": 900, "keeping_adds_minor": 130400, "first": [ … up to 50 ] } }
 POST /api/v1/statement-imports    { "operation": "<uuid>", "plan": "…", "content": "…", "changed": "replace",
                                     "into": { "account": "<id>" } }        or  { "new_account": { "name": "Apple Card" } }
@@ -281,7 +296,7 @@ purchase one that someone worked on (§6). Every agent that can read the card's 
 |---|---|---|
 | 1 | The reader and the print (§2.2, §3), pure functions, with a made-up layout in the tests. **Can start now** | Each row of §2.2 is a test, and no error holds a value. Generated garbage neither panics nor takes more than linear time. Equal prints for lines that differ in merchant, type or category, others for each field of the print |
 | | *From the owner's export:* Apple's layout, the two tables of §2.1 | A made-up file of the real form reads exactly. Nothing "to confirm" is left |
-| 2 | The tables, the `buyer` field, provider `statement`, preview and import (§5, §7) | Each row of §5, §7 and, without undos, §3 is a test. A failure at each write leaves nothing. 5,000 lines of one print, and 5,000 changed ones, into an account with 20,000 purchases, stay in the test's time limit, with the time under the write lock written in the PR. No bank test changes |
+| 2 | The tables, the `buyer` field, provider `statement`, preview and import (§5, §7) | Each row of §5, §7 and, without undos, §3 is a test. A failure at each write leaves nothing. 5,000 lines of one print, and 5,000 changed ones, into an account with 20,000 purchases, stay in the test's time limit, equal or not, with the time under the write lock written in the PR. No bank test changes |
 | 3 | Undo, its preview, deleting a kept purchase (§6) | Each row of §3 and §6 is a test. Generated orders of import, undo, merge, un-merge and deletion keep the three statements of §3. A stale plan is refused |
-| 4 | The API (§9), once the app's sign-in has shipped | An agent token with `everything` gets a 403 from each operation, reads included, before its body is read |
+| 4 | The API (§9), once the app's sign-in has shipped | **How many previews run at once is bounded**, in all and for one member, with a test: each reads up to 20,000 entries. The API's text on merging says what §5 does. An agent token with `everything` gets a 403 from each operation, reads included, before its body is read |
 | 5 | The share extension (the app's repository) | On a real phone: share, one tap, receipt; again, all there; the network cut after sending, "Try again" shows the first receipt |
