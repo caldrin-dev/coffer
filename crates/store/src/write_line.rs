@@ -58,7 +58,14 @@ impl WriteLine {
 
     async fn turn_within(&self, wait: Duration) -> Option<Turn> {
         #[cfg(any(test, feature = "testkit"))]
-        let _in_line = self.seen.in_line.enter();
+        let _in_line = {
+            let here = self.seen.in_line.enter();
+            // After, so that whoever sees it asked for sees it in line until it has its turn.
+            self.seen
+                .asked
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            here
+        };
         let turn = Arc::clone(&self.turns).acquire_owned();
         // The line is never closed, so the only way not to get a turn is to run out of time.
         let permit = tokio::time::timeout(wait, turn).await.ok()?.ok()?;

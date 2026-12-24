@@ -22,8 +22,14 @@ use crate::secrets::{SecretToken, ServerKey, TokenKind, mint};
 /// Name of the session cookie.
 pub const COOKIE_NAME: &str = "coffer_session";
 
-/// Activity is recorded, and the idle expiry slid, at most this often.
-pub(super) const TOUCH_INTERVAL: SignedDuration = SignedDuration::from_mins(1);
+/// The use of a credential is recorded, and a session's idle expiry slid, at most this often.
+const TOUCH_INTERVAL: SignedDuration = SignedDuration::from_mins(1);
+
+/// Whether a use at `now` is to be recorded over the `last` one. Asked before waiting to write,
+/// and again in the write transaction: another request may have recorded its own meanwhile.
+pub(super) fn use_is_due(last: Option<Timestamp>, now: Timestamp) -> bool {
+    last.is_none_or(|last| now.duration_since(last) >= TOUCH_INTERVAL)
+}
 
 /// Cookie attributes shared by setting and clearing the cookie.
 const COOKIE_ATTRIBUTES: &str = "HttpOnly; Secure; SameSite=Strict; Path=/";
@@ -91,7 +97,7 @@ impl Sessions {
         let now = self.clock.now();
         let hash = self.key.hash(TokenKind::Session, cookie_value);
         let (mut session, mut member) = self.live(&hash, now).await?;
-        if now.duration_since(session.last_seen_at) >= TOUCH_INTERVAL {
+        if use_is_due(Some(session.last_seen_at), now) {
             let idle_expires_at =
                 add(now, self.config.session_idle)?.min(session.absolute_expires_at);
             tracing::debug!(session = %session.id, "recording session activity");
@@ -142,6 +148,9 @@ impl Sessions {
             tracing::debug!(session = %id, "a write kept session activity from being recorded");
             return Ok(());
         };
+        if !use_is_due(Some(tx.session_last_seen(id).await?), now) {
+            return Ok(());
+        }
         tx.touch_session(id, now, idle_expires_at).await?;
         tx.commit().await
     }

@@ -20,7 +20,7 @@ use secrecy::ExposeSecret as _;
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq as _;
 
-use super::sessions::{TOUCH_INTERVAL, active_member, audit_ended_apps, begin_touch, end_apps};
+use super::sessions::{active_member, audit_ended_apps, begin_touch, end_apps, use_is_due};
 use super::{AuthError, audit};
 use crate::secrets::{SecretToken, ServerKey, TokenKind, mint};
 
@@ -204,7 +204,7 @@ impl AppSessions {
         let now = self.clock.now();
         let hash = self.key.hash(TokenKind::App, token);
         let (mut session, mut member) = self.live(&hash, now).await?;
-        if now.duration_since(session.last_used_at) >= TOUCH_INTERVAL {
+        if use_is_due(Some(session.last_used_at), now) {
             match self.touch(session.id, now).await {
                 // Ended while this request was in flight.
                 Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
@@ -245,6 +245,9 @@ impl AppSessions {
             tracing::debug!(app_session = %id, "a write kept app session use from being recorded");
             return Ok(());
         };
+        if !use_is_due(Some(tx.app_session_last_used(id).await?), now) {
+            return Ok(());
+        }
         tx.touch_app_session(id, now).await?;
         tx.commit().await
     }

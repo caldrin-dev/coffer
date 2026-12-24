@@ -165,6 +165,25 @@ impl StoreTx {
         record_from_row(&row)
     }
 
+    /// When a session in use was last used, ended or expired or not.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if there is no such session, or it never started.
+    pub async fn app_session_last_used(
+        &mut self,
+        id: AppSessionId,
+    ) -> Result<Timestamp, StoreError> {
+        let row = sqlx::query(
+            "SELECT last_used_at FROM app_sessions WHERE id = ? AND last_used_at IS NOT NULL",
+        )
+        .bind(id.to_string())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        time(&row, "last_used_at")
+    }
+
     /// Record use and slide the idle expiry, never past the absolute one. A `now` before the
     /// last use moves neither back.
     ///

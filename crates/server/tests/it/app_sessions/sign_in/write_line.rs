@@ -6,7 +6,7 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::write_line::{SOON, writers_in_line};
+use crate::write_line::{SOON, asked_twice_at_once, writers_in_line};
 use coffer_server::auth::AuthError;
 use coffer_store::{AppSessionRecord, StoreTx};
 use tokio::time::timeout;
@@ -96,6 +96,18 @@ async fn a_use_that_waits_a_second_in_line_is_left_to_the_apps_next_request() {
         recorded.idle_expires_at - before.idle_expires_at,
         now - before.last_used_at
     );
+}
+
+#[tokio::test]
+async fn two_requests_at_once_record_one_use_of_the_app() {
+    let phone = phone().await;
+
+    let resolve = || phone.server.identity.apps().resolve(&phone.token);
+    let (asked, first, second) = asked_twice_at_once(&phone.server, resolve).await;
+    first.unwrap();
+    second.unwrap();
+
+    assert_eq!(phone.session().await.last_used_at, asked);
 }
 
 /// The end is saved, whether or not another write then keeps the request from recording its
@@ -188,11 +200,19 @@ async fn an_app_whose_end_isnt_committed_yet_may_read_but_not_write() {
 
     let group = Some(json!({"name": "Late"}));
     let uri = "/api/v1/category-groups";
+    let store = &phone.server.store;
+    let asked = store.turns_asked_for_tests();
     let write = call(&phone.server, Method::POST, uri, Some(&phone.token), group);
     let commit = async {
-        // Past its second for recording the use, the write itself is what waits.
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        writers_in_line(&phone.server.store, 1).await;
+        // The request asks for a turn to record its use, gives that up after its second, and
+        // asks again for the write itself: the one that waits now.
+        let second = async {
+            while store.turns_asked_for_tests() < asked + 2 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        timeout(SOON, second).await.expect("the write never queued");
+        writers_in_line(store, 1).await;
         ending.commit().await.unwrap();
     };
     let (written, ()) = timeout(SOON, async { tokio::join!(write, commit) })

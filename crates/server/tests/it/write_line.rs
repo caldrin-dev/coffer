@@ -152,6 +152,47 @@ pub async fn writers_in_line(store: &Store, count: usize) {
     reached.expect("another number of writers waits");
 }
 
+/// Asks `request` twice, the second a few seconds after the first, both reading the same last
+/// use and waiting behind one write to record theirs. Returns when the first was asked.
+pub async fn asked_twice_at_once<F: Future>(
+    server: &TestServer,
+    request: impl Fn() -> F,
+) -> (jiff::Timestamp, F::Output, F::Output) {
+    let store = &server.store;
+    let held = store.begin().await.unwrap();
+    let asked = server.clock.now();
+    let later = async {
+        writers_in_line(store, 1).await;
+        server.clock.advance(SignedDuration::from_secs(5));
+        let release = async {
+            writers_in_line(store, 2).await;
+            held.commit().await.unwrap();
+        };
+        tokio::join!(request(), release).0
+    };
+    let both = async { tokio::join!(request(), later) };
+    let (first, second) = timeout(SOON, both).await.expect("a request had no answer");
+    (asked, first, second)
+}
+
+#[tokio::test]
+async fn two_requests_at_once_record_one_use() {
+    for credential in [Credential::Token, Credential::Session] {
+        let world = world().await;
+
+        let (asked, first, second) =
+            asked_twice_at_once(&world.server, || world.resolve(credential)).await;
+        first.unwrap();
+        second.unwrap();
+
+        let recorded = match credential {
+            Credential::Token => world.token_last_used().await.unwrap(),
+            Credential::Session => world.session().await.last_seen_at,
+        };
+        assert_eq!(recorded, asked, "{credential:?}");
+    }
+}
+
 fn with_token(token: &SecretToken, method: &str, uri: &str, body: Body) -> Request<Body> {
     Request::builder()
         .method(method)

@@ -200,9 +200,15 @@ async fn an_exchange_racing_an_ending_leaves_no_app() {
                 tokio::join!(exchange(&server, &code, VERIFIER), ending).0
             };
 
-            if let Some(token) = exchanged.1["token"].as_str() {
+            let (status, body) = exchanged;
+            if status == StatusCode::CREATED {
+                let token = body["token"].as_str().expect("a sign-in without a token");
                 let after = current(&server, token).await.0;
                 assert_eq!(after, StatusCode::UNAUTHORIZED, "{how:?}");
+            } else {
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{how:?}");
+                let refused = "this sign-in can't be completed; start again in the app";
+                assert_eq!(body["detail"], refused, "{how:?}");
             }
             let now = server.clock.now();
             let left = server.store.list_app_sessions(bob, now).await.unwrap();
