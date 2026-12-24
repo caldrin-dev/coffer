@@ -48,7 +48,8 @@ use super::AppState;
 use super::api;
 use super::browser_reports;
 use super::extract::session_cookie_value;
-use super::problem::{Problem, ProblemCode, set_retry_after};
+use super::outcome::look_first_after;
+use super::problem::{Outcome, Problem, ProblemCode, set_retry_after};
 use crate::auth::{AuthError, SignedIn, session_cookie};
 use crate::config::Config;
 use crate::ledger::LedgerError;
@@ -208,6 +209,7 @@ impl IntoResponse for PageError {
             title,
             detail,
             retry_after,
+            outcome,
             ..
         } = self.0;
         if status == StatusCode::UNAUTHORIZED {
@@ -217,6 +219,7 @@ impl IntoResponse for PageError {
         let page = ErrorPage {
             title,
             detail,
+            outcome,
             open_again: None,
         };
         let mut response = (status, Extension(page)).into_response();
@@ -244,8 +247,20 @@ impl PageError {
 pub(super) struct ErrorPage {
     title: String,
     detail: Option<String>,
+    /// What became of the change asked for, when `detail` says it.
+    outcome: Option<Outcome>,
     /// Where the page the visitor came from is, when it should be opened again.
     open_again: Option<String>,
+}
+
+impl ErrorPage {
+    /// Says that the change asked for may have been made, unless it says what became of it.
+    pub(super) fn say_when_unknown(&mut self) {
+        if self.outcome.is_none() {
+            self.outcome = Some(Outcome::Unknown);
+            self.detail = Some(look_first_after(self.detail.as_deref()));
+        }
+    }
 }
 
 /// Draws the HTML of every [`ErrorPage`] response (and of a bare page 405,
@@ -325,6 +340,7 @@ fn error_page(response: &Response, in_api: bool) -> Option<ErrorPage> {
     (bare_405 && !in_api).then(|| ErrorPage {
         title: "Method not allowed".to_owned(),
         detail: None,
+        outcome: None,
         open_again: None,
     })
 }

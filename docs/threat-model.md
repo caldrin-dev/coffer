@@ -577,7 +577,7 @@
     its own, which outlives the request. So a tool is dropped on its own limit, and also when the
     library says the request is over, a client having gone away or the 45 seconds having run out,
     and an unfinished write rolls back. But any writing tool may have committed just before,
-    or the 45 seconds may end as it commits, so both the 503 and the 408 tell the agent to read it
+    or the 45 seconds may end as it commits, so both the 503 and the 408 say `outcome` `unknown` and tell the agent to read it
     back. A batch is atomic, so what it finds is all of it or none. A create retried without its
     `idempotency_key` adds twice. That the library's signal
     reaches a tool is read from its source, and tested only as far as the tool's own side.

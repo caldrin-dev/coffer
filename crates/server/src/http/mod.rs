@@ -16,6 +16,7 @@ pub mod extract;
 mod health;
 pub mod idempotency;
 mod late_body;
+mod outcome;
 mod pages;
 mod panic_answer;
 pub mod problem;
@@ -109,6 +110,8 @@ fn layered(routes: Router<AppState>, state: AppState, body_time: Duration) -> Ro
             body_time,
             late_body::limit,
         ))
+        // Inside what draws the error pages, and around the late body's own answer.
+        .layer(axum::middleware::from_fn(outcome::say_when_unknown))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             pages::require_same_origin,

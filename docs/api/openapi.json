@@ -17798,6 +17798,14 @@
         },
         "additionalProperties": false
       },
+      "Outcome": {
+        "type": "string",
+        "description": "What became of the change a failed request asked for.",
+        "enum": [
+          "not_started",
+          "unknown"
+        ]
+      },
       "Pace": {
         "type": "object",
         "description": "How fast a budget is being spent, linear over the calendar month. In thousandths, rounded\nhalf-even.",
@@ -18647,6 +18655,17 @@
               "null"
             ],
             "description": "Who can change what the token may do, to tell the person asking. Only some refusals\nfor the token's own rights carry it: see the agent guide. Absent otherwise."
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Outcome",
+                "description": "What became of the change asked for: `not_started` when nothing was done, so the same\nrequest can be sent again; `unknown` when it may have been made, or part of it. Absent\nfrom an ordinary refusal, such as a 404 or a 422, and from the failure of a read."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "retry_after": {
             "type": [

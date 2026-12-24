@@ -1533,4 +1533,21 @@ In a batch it starts with the operation: "operations[0]: `operations[0].patch.sp
 is missing: it must be a whole number from -9223372036854775808 to 9223372036854775807". It never
 echoes what you sent, an unknown name included. A problem may carry a `Retry-After` header (seconds) and the
 same number as `retry_after` in its body, absent when there is no wait: wait
-that long before retrying. Request bodies are limited to 256 KiB.
+that long before retrying. It is only timing, and never says that nothing was done.
+Request bodies are limited to 256 KiB.
+
+### Was my change made?
+
+When a change fails, `outcome` says what became of it:
+
+| `outcome` | What happened | What to do |
+|---|---|---|
+| `not_started` | Nothing was done | Wait `retry_after` seconds, if it is there, then send the same request again |
+| `unknown` | The change may have been made, or part of it | Send it again only with its `Idempotency-Key`; otherwise read first |
+| absent | An ordinary refusal, such as a 404 or a 422, or a read that failed | Do what `detail` says; a read can always be sent again |
+
+No answer at all counts as `unknown`. `not_started` comes with `request_timeout` (408: the
+request's body took too long to arrive), `sync_rate_limited` (429), the `busy` (503) of a change to
+a connection that got no place, and a tool refused because too many are running. Every other 5xx of
+a change is `unknown`, and so is a tool that ran out of time. `not_started` is about the change you
+asked for: coffer may still have recorded that your token was used.

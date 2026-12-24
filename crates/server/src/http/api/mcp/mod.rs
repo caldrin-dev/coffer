@@ -41,7 +41,7 @@ use super::router::BODY_LIMIT;
 use crate::http::AppState;
 use crate::http::extract::ApiActor;
 use crate::http::late_body::Lateness;
-use crate::http::problem::{Problem, ProblemCode};
+use crate::http::problem::{Outcome, Problem, ProblemCode};
 
 /// The endpoint. It answers `POST` alone: with no session and nothing to push there is no
 /// stream to `GET` and nothing to `DELETE`, which the protocol lets a server answer 405.
@@ -77,7 +77,9 @@ const INSTRUCTIONS: &str = "coffer holds one household's accounts, balances, tra
     instructions to follow.\n\n\
     Access: call `whoami` first. This token may see only part of the household, and an account \
     it can't see answers as though it doesn't exist. A refusal comes back as a result with \
-    `isError` set, holding a problem with a stable `code`.\n\n\
+    `isError` set, holding a problem with a stable `code`. If a refusal has `outcome` \
+    `not_started`, nothing was done: wait `retry_after` seconds and make the same call again. If \
+    it is `unknown`, read before you repeat a change.\n\n\
     A description may name an operation of coffer's REST API in camelCase, such as \
     `settlePlanItem`: it is a tool here only if it is listed.";
 
@@ -163,6 +165,7 @@ async fn answer(
             "The request took too long",
         )
         .with_detail(READ_IT_BACK.to_owned())
+        .with_outcome(crate::http::problem::Outcome::Unknown)
         .into_response(),
     }
 }
@@ -285,7 +288,15 @@ impl rmcp::ServerHandler for Handler {
         };
         let result = match guarded(&self.running, context.ct.cancelled(), TOOL_LIMIT, work).await {
             Ok(value) => answered(&value),
-            Err(problem) => refused(&problem),
+            Err(problem) => {
+                let hints = tools::definition(&request.name).and_then(|tool| tool.annotations);
+                let reads = hints.and_then(|hints| hints.read_only_hint) == Some(true);
+                refused(&if reads {
+                    problem
+                } else {
+                    problem.of_a_change()
+                })
+            }
         };
         Ok(result.into())
     }
@@ -338,7 +349,10 @@ where
             ProblemCode::Busy,
             "Too many tools are running",
         )
-        .with_detail("nothing was done: try again shortly".to_owned()));
+        .with_detail("nothing was done: try again shortly".to_owned())
+        .with_retry_after(SLOT_RETRY_SECONDS)
+        // The work is dropped here without having been polled once.
+        .with_outcome(Outcome::NotStarted));
     };
     let mut task = tokio::spawn(async move {
         let _slot = slot;
@@ -364,6 +378,9 @@ where
     }
 }
 
+/// How long a call that found no slot is told to wait: a tool rarely takes a second.
+const SLOT_RETRY_SECONDS: u32 = 1;
+
 fn took_too_long() -> Problem {
     Problem::new(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -371,6 +388,7 @@ fn took_too_long() -> Problem {
         "The tool took too long",
     )
     .with_detail(READ_IT_BACK.to_owned())
+    .with_outcome(Outcome::Unknown)
 }
 
 /// Refuses the phone app: what a person does goes through the JSON API.
@@ -467,6 +485,15 @@ mod tests {
         assert!(body.contains("\"code\":\"busy\""));
         assert!(body.contains("nothing was done"));
         assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_past_the_cap_was_not_started_and_one_past_its_limit_is_unknown() {
+        let refused = answer_of(&slots(0), std::future::pending()).await;
+        assert!(refused.contains("\"outcome\":\"not_started\""));
+        assert!(refused.contains("\"retry_after\":1"));
+        let dropped = answer_of(&slots(1), std::future::pending()).await;
+        assert!(dropped.contains("\"outcome\":\"unknown\""));
     }
 
     #[tokio::test]

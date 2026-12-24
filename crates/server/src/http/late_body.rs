@@ -22,7 +22,7 @@ use tokio::time::Sleep;
 
 use super::browser_reports;
 use super::pages::{PageError, in_api};
-use super::problem::{Problem, ProblemCode};
+use super::problem::{Outcome, Problem, ProblemCode};
 
 /// How long coffer waits for a request's body.
 pub(crate) const BODY_TIME: Duration = Duration::from_secs(20);
@@ -58,7 +58,8 @@ pub(super) async fn limit(State(time): State<Duration>, request: Request, next: 
         .with_detail(
             "Nothing was done: the end of the request's body didn't arrive in time. Send it again."
                 .to_owned(),
-        );
+        )
+        .with_outcome(Outcome::NotStarted);
         response = if in_api {
             problem.into_response()
         } else {
