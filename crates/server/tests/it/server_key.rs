@@ -393,6 +393,55 @@ async fn replacing_the_key_ends_what_needed_the_old_one_and_keeps_passkeys() {
     household.assert_refused("the old key").await;
 }
 
+/// One in use and one whose code wasn't exchanged yet, which needs no key and must not start
+/// under the new one.
+#[tokio::test]
+async fn replacing_the_key_ends_every_app_session() {
+    let household = Household::recorded().await;
+    let store = &household.server.store;
+    let now = coffer_domain::time::Clock::now(&coffer_domain::time::SystemClock);
+    let mut ids = Vec::new();
+    let mut tx = store.begin().await.unwrap();
+    for name in ["phone", "tablet"] {
+        let new = coffer_store::NewAppSession {
+            member: household.alice,
+            label: coffer_domain::identity::AppLabel::parse(name).unwrap(),
+            created_at: now,
+            waits_until: now
+                .checked_add(jiff::SignedDuration::from_hours(1))
+                .unwrap(),
+        };
+        ids.push(tx.insert_app_session(new).await.unwrap());
+    }
+    tx.start_app_session(ids[0], [7; 32], now).await.unwrap();
+    tx.commit().await.unwrap();
+    household.lose_key();
+
+    let asked = household.run(&["replace-server-key"]).await;
+    assert!(asked.out.contains("phone apps: 2"), "it says how many");
+    let live = async || {
+        store
+            .app_session_is_live(household.alice, ids[0], now)
+            .await
+    };
+    assert!(live().await.unwrap(), "nothing ends without the flag");
+
+    let done = household.run(&["replace-server-key", LOST]).await;
+    assert_eq!(done.code, ExitCode::SUCCESS);
+    assert!(!live().await.unwrap());
+    let mut tx = store.begin().await.unwrap();
+    assert!(tx.start_app_session(ids[1], [8; 32], now).await.is_err());
+    drop(tx);
+    let mut ended: Vec<_> = household
+        .audit("app_session.end")
+        .await
+        .into_iter()
+        .map(|event| event.entity_id)
+        .collect();
+    ended.sort();
+    assert!(ended == ids.iter().map(ToString::to_string).collect::<Vec<_>>());
+}
+
 /// Someone whose `serve` keeps its key elsewhere must see that this looked at another file,
 /// before giving up a key that isn't lost.
 #[tokio::test]

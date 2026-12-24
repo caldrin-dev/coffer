@@ -102,6 +102,8 @@ fn every_transaction_the_store_opens_itself_is_known() {
         calls_of(STORE, ".begin()"),
         known(&[
             // Its unit tests.
+            ("app_sessions.rs", 13),
+            // Its unit tests.
             ("audit.rs", 2),
             // Reads of one moment.
             ("categories.rs", 1),
