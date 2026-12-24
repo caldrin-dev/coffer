@@ -72,7 +72,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   or, past 25,000 rows, asks for a rebuild that runs in short transactions,
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
-  with `writer.rs`, who a write transaction is for (`Store::begin_for` checks the actor's session or
+  with `found.rs`, an existing database looked at and copied read-only, before anything migrates it,
+  `writer.rs`, who a write transaction is for (`Store::begin_for` checks the actor's session or
   token again under the write lock), and with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
   (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,

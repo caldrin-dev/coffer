@@ -7,7 +7,7 @@ use coffer_domain::identity::{Actor, DisplayName, Role, Scope, TokenName, Userna
 use coffer_domain::ids::MemberId;
 use coffer_domain::plan::ForecastSettings;
 use coffer_domain::policy::TokenAreas;
-use coffer_store::{AuditFilter, PageRequest, Store, StoreError};
+use coffer_store::{AuditFilter, FoundDatabase, PageRequest, Store, StoreError};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -289,7 +289,10 @@ async fn backup_produces_openable_copy() {
     tx.commit().await.unwrap();
 
     let backup = dir.path().join("backup.db");
-    store.backup_to(&backup).await.unwrap();
+    let found = FoundDatabase::open(&dir.path().join("coffer.db"))
+        .await
+        .unwrap();
+    found.copy_to(&backup).await.unwrap();
 
     let copy = Store::open(&backup).await.unwrap();
     let listed = copy
@@ -300,7 +303,7 @@ async fn backup_produces_openable_copy() {
     assert_eq!(listed.items[0].action, "a");
 
     assert!(matches!(
-        store.backup_to(&backup).await,
+        found.copy_to(&backup).await,
         Err(StoreError::Conflict(_))
     ));
 }
