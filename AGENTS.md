@@ -90,7 +90,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
 - `coffer-server` (`crates/server`): `config` and `secrets`; `listener` (how many connections are
   open and when a silent one ends, with the `Limits` tests shorten); `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
-  ceremonies, identity (`identity/passkey_use.rs`: a member's passkeys and signing in),
+  ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per
+  username), identity (`identity/passkey_use.rs`: a member's passkeys and signing in),
   sessions, agent tokens, and in `checks.rs` the passkey asked for again before what outlives
   a session (`checks/allowed.rs` is the one place that says what such a change is refused for,
   before the prompt and again when it is made), with `credentials.rs`, how a stored passkey is read and marked used; the pages

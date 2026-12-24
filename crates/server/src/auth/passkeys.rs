@@ -5,14 +5,18 @@
 //! stores that state, together with what the ceremony is bound to (invite,
 //! member), under a random ceremony id for 120 s; `finish` removes it (a
 //! ceremony is single use, whether it then succeeds or fails) and verifies
-//! the response against it. Ceremonies live in memory only. Each kind has its
-//! own budget, so a flood of unauthenticated sign-in attempts can never
-//! starve enrollment, adding a passkey or a passkey check. A member has at
-//! most [`MAX_LOGINS_PER_MEMBER`] sign-ins pending; a session has at most
-//! [`MAX_PER_SESSION`] checks and as many added passkeys. The oldest is
-//! dropped for a new one, so a session only ever loses its own: a stolen one
-//! can't keep the member from passing a check in another. User verification is
-//! required for registration and authentication.
+//! the response against it. Ceremonies live in memory only.
+//!
+//! What can be begun without a credential, a sign-in, is kept apart in
+//! `sign_ins`: many, with no share for a username, since a stranger could use
+//! up a member's. The other kinds each have a budget of their own here, which
+//! no flood of sign-ins touches. A session has at most [`MAX_PER_SESSION`]
+//! checks and as many added passkeys. The oldest is dropped for a new one, so a
+//! session only ever loses its own: a stolen one can't keep the member from
+//! passing a check in another. User verification is required for registration
+//! and authentication.
+
+mod sign_ins;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -34,16 +38,10 @@ use webauthn_rs::prelude::{
 
 use super::AuthError;
 use super::checks::Guarded;
+use sign_ins::SignIns;
 
 /// How long a begun ceremony may be finished.
 pub const CEREMONY_TTL: SignedDuration = SignedDuration::from_secs(120);
-
-/// Sign-in ceremonies kept at once.
-const MAX_LOGINS: usize = 64;
-
-/// Sign-in ceremonies kept at once for one member; a new one evicts that
-/// member's oldest.
-pub const MAX_LOGINS_PER_MEMBER: usize = 4;
 
 /// Passkey checks kept at once.
 const MAX_CHECKS: usize = 64;
@@ -144,6 +142,8 @@ pub(crate) enum Ceremony {
     },
     Login {
         member: MemberId,
+        /// How many passkeys may answer, all held in `state`.
+        passkeys: usize,
         state: Box<PasskeyAuthentication>,
     },
     /// A signed-in member's passkey asked for again, for one action.
@@ -157,11 +157,11 @@ pub(crate) enum Ceremony {
     },
 }
 
+/// The kinds that need a session or a link to begin.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Enrollment,
     AddPasskey,
-    Login,
     Check,
 }
 
@@ -170,48 +170,37 @@ impl Kind {
         match self {
             Self::Enrollment => MAX_ENROLLMENTS,
             Self::AddPasskey => MAX_ADD_PASSKEYS,
-            Self::Login => MAX_LOGINS,
             Self::Check => MAX_CHECKS,
         }
     }
 }
 
-/// Who began a ceremony, for counting what they have pending.
+/// Where a ceremony is kept.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Owner {
-    /// Anyone who gave this member's username.
-    Username(MemberId),
-    Session(SessionId),
-}
-
-impl Owner {
-    /// Ceremonies of one kind kept at once.
-    fn budget(self) -> usize {
-        match self {
-            Self::Username(_) => MAX_LOGINS_PER_MEMBER,
-            Self::Session(_) => MAX_PER_SESSION,
-        }
-    }
+enum Place {
+    /// In [`SignIns`], for one that anyone can begin.
+    SignIns { passkeys: usize },
+    /// In [`Table`], within its kind's budget.
+    Table(Kind),
 }
 
 impl Ceremony {
-    fn kind(&self) -> Kind {
+    fn place(&self) -> Place {
         match self {
-            Self::Enrollment { .. } => Kind::Enrollment,
-            Self::AddPasskey { .. } => Kind::AddPasskey,
-            Self::Login { .. } => Kind::Login,
-            Self::Check { .. } => Kind::Check,
+            Self::Enrollment { .. } => Place::Table(Kind::Enrollment),
+            Self::AddPasskey { .. } => Place::Table(Kind::AddPasskey),
+            Self::Check { .. } => Place::Table(Kind::Check),
+            Self::Login { passkeys, .. } => Place::SignIns {
+                passkeys: *passkeys,
+            },
         }
     }
 
-    /// Whose budget this counts in; an enrollment's invite is what limits it.
-    fn owner(&self) -> Option<Owner> {
+    /// The session whose budget this counts in; an enrollment's invite is what limits it.
+    fn session(&self) -> Option<SessionId> {
         match self {
-            Self::Login { member, .. } => Some(Owner::Username(*member)),
-            Self::Check { session, .. } | Self::AddPasskey { session, .. } => {
-                Some(Owner::Session(*session))
-            }
-            Self::Enrollment { .. } => None,
+            Self::Check { session, .. } | Self::AddPasskey { session, .. } => Some(*session),
+            Self::Enrollment { .. } | Self::Login { .. } => None,
         }
     }
 }
@@ -219,7 +208,7 @@ impl Ceremony {
 struct Pending {
     ceremony: Ceremony,
     expires_at: Timestamp,
-    /// Insertion order, to find an owner's oldest.
+    /// Insertion order, to find a session's oldest.
     seq: u64,
 }
 
@@ -235,6 +224,7 @@ struct Table {
 pub struct Passkeys {
     webauthn: Webauthn,
     ceremonies: Mutex<Table>,
+    sign_ins: Mutex<SignIns<Ceremony>>,
 }
 
 impl fmt::Debug for Passkeys {
@@ -265,6 +255,7 @@ impl Passkeys {
         Ok(Self {
             webauthn,
             ceremonies: Mutex::new(Table::default()),
+            sign_ins: Mutex::new(SignIns::default()),
         })
     }
 
@@ -335,32 +326,42 @@ impl Passkeys {
         }
     }
 
-    /// Stores `ceremony` until `now + CEREMONY_TTL`. Expired ceremonies are
-    /// dropped first; one beyond its [`Owner::budget`] evicts that owner's
-    /// oldest pending one of its kind.
+    /// Stores `ceremony` until `now + CEREMONY_TTL`: a sign-in in
+    /// [`SignIns`], where it is never refused. For the others, expired
+    /// ceremonies are dropped first, and one beyond [`MAX_PER_SESSION`] evicts
+    /// that session's oldest pending one of its kind.
     pub(crate) fn insert(
         &self,
         ceremony: Ceremony,
         now: Timestamp,
     ) -> Result<CeremonyId, AuthError> {
-        let expires_at = now
-            .checked_add(CEREMONY_TTL)
-            .map_err(|_| AuthError::Internal("ceremony expiry out of range"))?;
+        let place = ceremony.place();
+        let kind = match place {
+            Place::SignIns { passkeys } => {
+                // Declared first, so what left is destroyed once the lock is free.
+                let mut removed = Vec::new();
+                let id = self
+                    .lock_sign_ins()?
+                    .insert(ceremony, passkeys, now, &mut removed);
+                return id;
+            }
+            Place::Table(kind) => kind,
+        };
+        let expires_at = expiry(now)?;
         let id = CeremonyId::random()?;
-        let kind = ceremony.kind();
         let mut table = self.lock()?;
         table.pending.retain(|_, pending| pending.expires_at > now);
-        if let Some(owner) = ceremony.owner() {
+        if let Some(session) = ceremony.session() {
             let mut mine: Vec<(u64, CeremonyId)> = table
                 .pending
                 .iter()
                 .filter(|(_, pending)| {
-                    pending.ceremony.kind() == kind && pending.ceremony.owner() == Some(owner)
+                    pending.ceremony.place() == place && pending.ceremony.session() == Some(session)
                 })
                 .map(|(id, pending)| (pending.seq, id.clone()))
                 .collect();
             mine.sort_unstable_by_key(|(seq, _)| *seq);
-            let excess = (mine.len() + 1).saturating_sub(owner.budget());
+            let excess = (mine.len() + 1).saturating_sub(MAX_PER_SESSION);
             for (_, oldest) in mine.into_iter().take(excess) {
                 table.pending.remove(&oldest);
             }
@@ -368,7 +369,7 @@ impl Passkeys {
         let in_use = table
             .pending
             .values()
-            .filter(|pending| pending.ceremony.kind() == kind)
+            .filter(|pending| pending.ceremony.place() == place)
             .count();
         if in_use >= kind.budget() {
             return Err(AuthError::Busy);
@@ -389,12 +390,18 @@ impl Passkeys {
     /// Removes ceremony `id` (it is single use) and returns it if it has not
     /// expired at `now`.
     pub(crate) fn take(&self, id: &CeremonyId, now: Timestamp) -> Result<Ceremony, AuthError> {
+        // As in `insert`.
+        let mut removed = Vec::new();
+        let sign_in = self.lock_sign_ins()?.take(id, now, &mut removed);
+        if let Some(sign_in) = sign_in {
+            return Ok(sign_in);
+        }
         let mut table = self.lock()?;
         let pending = table.pending.remove(id).ok_or(AuthError::CeremonyExpired)?;
         if pending.expires_at <= now {
             return Err(AuthError::CeremonyExpired);
         }
-        if pending.ceremony.kind() == Kind::Check {
+        if pending.ceremony.place() == Place::Table(Kind::Check) {
             if table.spent.len() == MAX_SPENT {
                 table.spent.pop_front();
             }
@@ -414,6 +421,18 @@ impl Passkeys {
             .lock()
             .map_err(|_| AuthError::Internal("ceremony table lock poisoned"))
     }
+
+    fn lock_sign_ins(&self) -> Result<MutexGuard<'_, SignIns<Ceremony>>, AuthError> {
+        self.sign_ins
+            .lock()
+            .map_err(|_| AuthError::Internal("sign-in table lock poisoned"))
+    }
+}
+
+/// When a ceremony begun at `now` expires.
+fn expiry(now: Timestamp) -> Result<Timestamp, AuthError> {
+    now.checked_add(CEREMONY_TTL)
+        .map_err(|_| AuthError::Internal("ceremony expiry out of range"))
 }
 
 /// A failed ceremony verification: [`AuthError::PasskeyRejected`] when the

@@ -199,23 +199,14 @@ async fn login_flood_does_not_block_enrollment() {
 }
 
 #[tokio::test]
-async fn login_ceremonies_capped_per_member() {
+async fn a_member_has_as_many_sign_ins_pending_as_were_begun() {
     let (server, mut auth, _) = with_admin().await;
     let alice = username("alice");
-    let (oldest, oldest_options) = server.identity.begin_login(&alice).await.unwrap();
-    let mut newer = Vec::new();
-    for _ in 0..4 {
-        newer.push(server.identity.begin_login(&alice).await.unwrap());
+    let mut begun = Vec::new();
+    for _ in 0..5 {
+        begun.push(server.identity.begin_login(&alice).await.unwrap());
     }
-    // The fifth pending sign-in evicted the first.
-    let credential = auth.sign(oldest_options);
-    let err = server
-        .identity
-        .finish_login(oldest, credential)
-        .await
-        .unwrap_err();
-    assert!(matches!(err, AuthError::CeremonyExpired), "{err:?}");
-    for (ceremony, options) in newer {
+    for (ceremony, options) in begun {
         let credential = auth.sign(options);
         server
             .identity
