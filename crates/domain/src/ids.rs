@@ -176,6 +176,14 @@ id_type!(
     AnswerId
 );
 id_type!(
+    /// Identifies one import of a card statement.
+    StatementImportId
+);
+id_type!(
+    /// What the device that asked for an import called it, so that asking again is one import.
+    StatementOperationId
+);
+id_type!(
     /// Identifies one run of a provider sync.
     SyncRunId
 );

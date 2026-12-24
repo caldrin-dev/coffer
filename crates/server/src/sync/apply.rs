@@ -54,6 +54,7 @@ mod rejoining;
 mod relisted;
 mod renamed;
 mod retiring;
+pub(super) mod statements;
 
 /// The reason every sync change is attributed to.
 pub const SYNC_REASON: &str = "system:sync";

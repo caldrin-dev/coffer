@@ -104,8 +104,8 @@ id is `s1:<digest in hex>:<number>`, where the number fits 32 bits: 78 character
 > **Add to Apple Card?** 42 entries, 1 to 30 November 2026. 38 are already there. 2 are not final yet and will be in a
 > later file. Card: **Apple Card** ▾ **[ Add 2 entries ]**
 
-- **The card is preselected:** the account of the latest import that wasn't undone; before any, a new credit card account
-  named "Apple Card". The list has every open credit card in the file's currency that takes statements.
+- **The card is preselected:** the account of the latest import that wasn't undone, among the open ones in the file's
+  currency; before any, a new credit card account named "Apple Card". The list has every open credit card in the file's currency that takes statements.
 - **The file never proves which card it is,** so its name is always shown and the tap always asked for. One hint, when the
   account has statement entries on the file's days and the file lists none: "Apple Card has others. Is it the right card?"
 - Then the receipt: "2 added to Apple Card. 1 to check.", with **Show them** and **Undo**. If the answer is lost, "coffer
@@ -179,7 +179,8 @@ no credentials and isn't in `ProviderRegistry`, so the scheduler passes over it.
 | Importing into an account that a live bank or phone connection feeds, or with an imported purchase that holds no statement record (a bank fed it before) | "A bank feeds this account, or did. A statement needs an account of its own." |
 | Binding a bank to an account with a statement record | "Statements feed this account. Undo its imports and delete what they kept, or choose another account." |
 
-All are checked under the write lock, in the import and in `bind_in`. `is_linked` (`store/accounts.rs`) gets one
+All are checked under the write lock, in the import and in `bind_in`. Triggers hold the same whatever the code does, but
+for the imported purchase of a bank that is gone, which only the import checks. `is_linked` (`store/accounts.rs`) gets one
 condition, `provider <> 'statement'`, so purchases can still be entered by hand. No bank's answer changes.
 
 **One import runs at a time.** Another waits up to 10 seconds, then gets a 503 `busy`. The file is read before the write
@@ -199,7 +200,7 @@ lock. Then, in one `Store::begin_for(actor)`:
 **Adding doesn't go through `apply_account_batch`,** whose work is to place records among other purchases. A new function in
 `sync/apply/` calls the steps it is made of: `Apply::create` for a new line (the purchase, its record, rules and audit),
 `Apply::attach` for one that replaces, then `ask_about_entered` (M9) once for them all. A line already there is written
-nowhere but in the import's list. `to_check` is how many of the import's purchases are flagged when the receipt is read.
+nowhere but in the import's list. `to_check` is how many of the purchases it lists, those already there too, are flagged when the receipt is read.
 
 | Retry | Result |
 |---|---|
@@ -214,7 +215,7 @@ nowhere but in the import's list. `to_check` is how many of the import's purchas
 | `statement_imports`: id, provider account, member, digest of its lines (unique while not undone), first and last clearing date, the four counts, `imported_at`, `undone_at`, `undone_by` | `sync_runs` keeps its counts in a sentence, and the scheduler works it off |
 | `statement_import_records`: import and source record, both the key, `ON DELETE CASCADE` on the record. An undo deletes its import's rows, but for kept purchases | Several imports list one purchase |
 | `statement_operations`: member, operation id, import, the first two the key | `idempotency_keys` expire after 24 hours |
-| `transactions.merged_statements`: set when a person merges two purchases that each hold a statement record, cleared when an un-merge leaves one. Only §6 reads it | Nothing else remembers a merge once one record has gone |
+| `transactions.merged_statements`: set when a person merges two purchases that each hold a statement record, cleared when an un-merge leaves one. A merge of the merged one into another passes it on. Only §6 reads it | Nothing else remembers a merge once one record has gone |
 
 **At most 500,000 rows of `statement_import_records`,** about ten years of a file every day. Then an import is refused with
 409, "Undo older imports first": undoing one whose lines a later file has too removes no purchase and frees its rows.
@@ -223,12 +224,14 @@ nowhere but in the import's list. `to_check` is how many of the import's purchas
 
 It ships after the app's sign-in (branch `app-sessions`). A new `Action::ImportStatements`, `SessionWithScope(Write)` in
 `policy.rs`, needs write access to every account, as a bind does. No token meets it, `everything` included; the app's
-session is admitted by name. No MCP tool.
+session is admitted by name. Until then the service itself refuses an actor that is an agent. No MCP tool.
 
 - **Rights are checked before the body is read.** Bodies here may be 3 MiB and 64 KiB, since JSON can triple a text; other
   routes keep their limit. Pace and places are the request limits design's (branch `request-limits`).
 - **`require_same_origin` passes `/api/` today because it takes bearer tokens only.** If a session in a cookie is ever
   accepted there, its request must carry the public origin, as a page's form does. Built with the first route that does.
+
+A preview can also name a new account (`"into"` as in the import): `null` means the preselected one.
 
 Besides the two below, `GET /api/v1/statement-imports` and `GET .../{id}` give receipts, and `GET .../{id}/undo-preview` and
 `POST .../{id}/undo` do §6 (an import already undone answers its receipt). `changed` is `replace` or `keep_both`, required

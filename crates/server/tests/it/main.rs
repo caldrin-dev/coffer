@@ -54,6 +54,7 @@ mod server_key;
 mod sessions;
 mod simplefin;
 mod staging_seed;
+mod statements;
 mod sync_engine;
 mod thresholds;
 mod transactions_api;

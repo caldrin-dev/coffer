@@ -435,6 +435,7 @@ impl Ledger {
             changes = changes.change("source_removed", true, false);
         }
 
+        tx.note_statement_merge(target.id, duplicate.id).await?;
         let told = tx.kept_apart(target.account, &[]).await?;
         absorb(&mut tx, now, &actor.into(), &target, &duplicate, changes).await?;
         // Either side's record names the account; a side someone wrote on may have none left.
@@ -509,6 +510,7 @@ impl Ledger {
             .await?;
         let told = tx.kept_apart(current.account, &[]).await?;
         tx.attach_source(source, created.id).await?;
+        tx.note_statement_unmerge(current.id).await?;
         forget_renamed(&mut tx, moving, &remaining).await?;
         tx.keep_apart(current.id, &[created.id]).await?;
         let changes = AuditChanges::new()
