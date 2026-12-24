@@ -2,6 +2,7 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::StatusCode;
 use coffer_domain::identity::Scope;
 use coffer_domain::ids::{AccountId, AgentTokenId};
 use coffer_domain::policy::AccountLevel;
@@ -12,7 +13,7 @@ use super::members::MemberView;
 use super::openapi::tags;
 use crate::http::AppState;
 use crate::http::extract::ApiActor;
-use crate::http::problem::{CommonProblems, Problem};
+use crate::http::problem::{CommonProblems, Problem, ProblemCode};
 
 /// The member and agent token behind the bearer token.
 #[derive(Debug, Serialize, ToSchema)]
@@ -80,16 +81,13 @@ pub(super) async fn me(
     ApiActor(actor): ApiActor,
 ) -> Result<Json<MeResponse>, Problem> {
     if actor.app().is_some() {
-        return Err(crate::http::problem::Problem::new(
-            axum::http::StatusCode::FORBIDDEN,
-            crate::http::problem::ProblemCode::Forbidden,
-            "Forbidden",
-        )
-        .with_detail(
-            "this is about agent tokens, and the phone app is signed in as a person: \
+        return Err(
+            Problem::new(StatusCode::FORBIDDEN, ProblemCode::Forbidden, "Forbidden").with_detail(
+                "this is about agent tokens, and the phone app is signed in as a person: \
              GET /api/v1/app-sessions/current says who"
-                .to_owned(),
-        ));
+                    .to_owned(),
+            ),
+        );
     }
     let (member, token) = state.agent_tokens.describe(&actor).await?;
     let access = state.access.resolve(&actor).await?.summary();
