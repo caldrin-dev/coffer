@@ -35,6 +35,16 @@ fn many(element: &Value) -> Value {
     Value::Array(vec![element.clone(); MANY])
 }
 
+/// What a refusal must hold, whatever words are around it: the field at fault, what is wrong
+/// with it and what it takes.
+#[track_caller]
+fn assert_told(told: Option<&str>, parts: [&str; 3], case: &str) {
+    let told = told.unwrap_or_default();
+    for part in parts {
+        assert!(told.contains(part), "{case} must be told {part}");
+    }
+}
+
 /// Every fault kept of `sent`.
 fn kept<'a>(shape: &'a Shape, sent: &Value, under: &[Step]) -> Vec<Fault<'a>> {
     let faults = shape.faults(sent, under);
@@ -66,19 +76,17 @@ fn the_first_certain_fault_wins_over_an_earlier_uncertain_one() {
     let shape = shape();
     let extra = json!({"known": 1, "other": 1});
     let nowhere = serde_path_to_error::Track::new().path();
-    assert_eq!(
-        shape
-            .explain(&json!({"loose": [extra, {}, {}], "strict": [1]}), &nowhere)
-            .as_deref(),
-        Some("`loose[1].known` is missing: it must be a whole number"),
-        "a certain one"
+    let certain = shape.explain(&json!({"loose": [extra, {}, {}], "strict": [1]}), &nowhere);
+    assert_told(
+        certain.as_deref(),
+        ["`loose[1].known`", "is missing", "whole number"],
+        "a certain one",
     );
-    assert_eq!(
-        shape
-            .explain(&json!({"loose": [{"known": 1}, extra, extra]}), &nowhere)
-            .as_deref(),
-        Some("a field of `loose[1]` is not recognised: it takes `known`"),
-        "no certain one"
+    let uncertain = shape.explain(&json!({"loose": [{"known": 1}, extra, extra]}), &nowhere);
+    assert_told(
+        uncertain.as_deref(),
+        ["`loose[1]`", "is not recognised", "`known`"],
+        "no certain one",
     );
 }
 
@@ -118,29 +126,26 @@ fn a_whole_number_too_large_is_told_what_fits() {
         (
             json!({"type": "integer", "format": "int32", "minimum": 0}),
             json!(4_294_967_296_u64),
-            "a whole number from 0 to 4294967295",
+            "from 0 to 4294967295",
         ),
         (
             json!({"type": "integer", "format": "int32"}),
             json!(2_147_483_648_u64),
-            "a whole number from -2147483648 to 2147483647",
+            "from -2147483648 to 2147483647",
         ),
         (
             json!({"type": "integer", "format": "int64"}),
             json!(u64::MAX),
-            "a whole number of at most 64 bits",
+            "from -9223372036854775808 to 9223372036854775807",
         ),
         (
             json!({"type": "integer", "format": "int64", "minimum": 0}),
             json!(-1),
-            "a whole number from 0 to 18446744073709551615",
+            "from 0 to 18446744073709551615",
         ),
     ];
-    for (schema, sent, expected) in cases {
+    for (schema, sent, bounds) in cases {
         let told = shape(schema).explain(&json!({"n": sent}), &nowhere);
-        assert_eq!(
-            told,
-            Some(format!("`n` is not valid: it must be {expected}"))
-        );
+        assert_told(told.as_deref(), ["`n`", "is not valid", bounds], bounds);
     }
 }

@@ -1420,6 +1420,7 @@ reached), `internal` (500). `detail` says what to change. For a request that can
 names the field at fault with its path, and what it takes: "`schedule.on` is not valid: it must be
 a date written YYYY-MM-DD", or, for a name that isn't one of the operation's, the names that are.
 In a batch it starts with the operation: "operations[0]: `operations[0].patch.splits[1].minor_units`
-is missing: it must be a whole number of at most 64 bits". It never echoes what you sent, an unknown name included. A problem may carry a `Retry-After` header (seconds) and the
+is missing: it must be a whole number from -9223372036854775808 to 9223372036854775807". It never
+echoes what you sent, an unknown name included. A problem may carry a `Retry-After` header (seconds) and the
 same number as `retry_after` in its body, absent when there is no wait: wait
 that long before retrying. Request bodies are limited to 256 KiB.

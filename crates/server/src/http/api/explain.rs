@@ -558,9 +558,6 @@ fn plain(asked: &Value, described: &Value) -> String {
         Some("array") => "a list".to_owned(),
         Some("boolean") => "`true` or `false`".to_owned(),
         Some("integer") => match bounds(asked) {
-            (Some(least), Some(most)) if least == I64.0 && most == I64.1 => {
-                "a whole number of at most 64 bits".to_owned()
-            }
             (Some(least), Some(most)) => format!("a whole number from {least} to {most}"),
             (Some(least), None) => format!("a whole number of {least} or more"),
             (None, Some(most)) => format!("a whole number of {most} or less"),

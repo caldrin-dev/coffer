@@ -37,7 +37,7 @@ pub struct ReviewOperation {
     /// Replaces every split and records who categorized it: `[]` uncategorizes, otherwise
     /// 1 to 50 non-zero splits on categories that are not archived, summing exactly to
     /// the amount. Each is written `{category, minor_units}`, with the transaction's sign,
-    /// though it is read as `{category, amount: {minor_units, currency}}`.
+    /// as a `compact` answer has it; a `full` one nests `minor_units` in `amount`.
     splits: Option<Vec<SplitInput>>,
     /// The `revision` the transaction had when you read it. Always send it: if someone has
     /// changed the transaction since, nothing is applied, where without it their change is
