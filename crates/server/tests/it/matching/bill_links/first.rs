@@ -110,6 +110,26 @@ async fn what_people_said_stands() {
     assert_eq!(waiting(&rent.world).await, 0);
 }
 
+/// The same payment, before a raise, is linked unless a member refused it.
+#[tokio::test]
+async fn a_payment_a_member_refused_is_not_linked() {
+    let linked = one("2026-11-05", USD_10, "exact");
+    for (case, is_refused, links) in [("refused", true, Vec::new()), ("not", false, linked)] {
+        let rent = rent().await;
+        upgraded(&rent.world).await;
+        let payment = rent.pay("2026-11-06", USD_10).await;
+        if is_refused {
+            rent.refuse(payment, id(&rent.item)).await;
+        }
+        rent.change(&costs(1_200)).await;
+
+        run_job(&rent.world).await.unwrap();
+
+        assert_eq!(rent.links().await, links, "{case}");
+        assert_eq!(waiting(&rent.world).await, 0, "{case}");
+    }
+}
+
 /// The plan of the water changes on 15 November, before the payment that somebody linked to
 /// November's rent posts, or before the second bill it pays has a date. What was paid on the 6th
 /// is something else: that link pays the rent, or leaves only its rest, whatever day is judged.
@@ -190,7 +210,7 @@ async fn a_bill_paid_whole_today_has_no_rest_under_the_plan_of_before() {
 
     run_job(&rent.world).await.unwrap();
 
-    assert!(rent.stored().await == before);
+    assert_eq!(rent.stored().await, before);
     assert_eq!(waiting(&rent.world).await, 0);
 }
 
