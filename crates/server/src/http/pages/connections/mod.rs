@@ -42,7 +42,7 @@ use crate::http::problem::{Problem, set_retry_after};
 use crate::ledger::accounts::AccountView;
 use crate::sync::connections::{HeldAccount, HoldShown};
 use crate::sync::provider::{ConnectInput, ProviderError, ProviderKind};
-use crate::sync::{SyncError, retry_seconds};
+use crate::sync::{BUSY_RETRY_SECONDS, SyncError, retry_seconds};
 
 const LABEL_INVALID: &str = "The label must be 1 to 100 characters without control characters.";
 const RELEASE_UNREADABLE: &str = "the release form could not be read";
@@ -283,6 +283,13 @@ fn notice_for(err: &SyncError, form: FormKind) -> Option<Notice> {
             ),
             retry_after: Some(retry_seconds(*retry_after)),
             refused_row: None,
+        },
+        SyncError::Busy => Notice {
+            retry_after: Some(BUSY_RETRY_SECONDS),
+            ..Notice::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                capitalized(&err.to_string()),
+            )
         },
         SyncError::InProgress | SyncError::Conflict(_) | SyncError::CurrencyMismatch => {
             Notice::new(StatusCode::CONFLICT, capitalized(&err.to_string()))
@@ -582,6 +589,12 @@ mod tests {
         .unwrap();
         assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!invalid.message.contains("pw"));
+        assert_eq!(
+            notice_for(&SyncError::Busy, FormKind::SetupToken)
+                .unwrap()
+                .status,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
         assert_eq!(
             notice_for(&SyncError::InProgress, FormKind::Action)
                 .unwrap()

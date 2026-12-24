@@ -2096,6 +2096,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "`busy`: too many setup tokens are being claimed, or the server is stopping. This one was not claimed: send it again after `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2210,6 +2220,16 @@
           },
           "502": {
             "description": "`provider_error`: the provider could not give up the access; nothing changed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: too many connections are being changed, or the server is stopping. Nothing changed: send it again after `Retry-After`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2348,6 +2368,16 @@
           },
           "502": {
             "description": "`provider_error`: the bridge could not be reached or failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: too many setup tokens are being claimed, or the server is stopping. This one was not claimed: send it again after `Retry-After`.",
             "content": {
               "application/problem+json": {
                 "schema": {

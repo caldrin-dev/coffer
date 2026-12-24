@@ -681,7 +681,8 @@ account it serves) and creating or changing a category or category group
 is governed by write access to that transaction's account. Without it the action answers 403 `forbidden` with "this action
 needs <level> access to every account". Idempotency keys belong to the
 credential that sent them (the session or one agent token), so no token
-replays a response another credential earned. Lists of account-scoped
+replays a response another credential earned. A key whose create failed, or
+whose client went away, is freed as soon as no work goes on under it. Lists of account-scoped
 data (accounts, transactions, bound provider accounts) are filtered to the
 accounts granted at the level they show, and no list, aggregate, audit entry
 or error reveals a hidden account. A connection's label is a member's free text,
@@ -1186,6 +1187,17 @@ the connection, because the Item may still be billing. A connection that needs
 a new login goes through Link's update mode, which keeps the access token and
 the cursor; it is never reconnected with new credentials, which would orphan a
 billing Item.
+
+A public token, like a SimpleFin setup token, is spent once the provider has answered.
+So from the exchange on, adding or reconnecting a connection no longer depends on the
+request: a closed tab changes nothing, and the credentials end up either stored or given
+up at the provider, as they are when the session ended meanwhile or storing them
+failed. The same holds for confirming a new login and for removing a connection. At most
+four setup tokens are claimed at once, and four other changes go on beside them. Another
+waits 10 seconds at most before its token is spent, then answers `503 busy`. A server
+told to stop refuses those that wait and lets the others end, within 160 seconds, so the
+container's grace period is 180. One killed in between still loses the
+credentials, which exist only in memory until they are sealed.
 
 A delta is reported once, so the cursor moves on only when every record it
 covers was stored or can never be. An account that fails while its records are

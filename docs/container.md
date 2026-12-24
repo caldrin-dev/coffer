@@ -51,7 +51,7 @@ filesystem and no capabilities.
 ## Running it
 
 ```sh
-docker run -d --name coffer \
+docker run -d --name coffer --stop-timeout 180 \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   -v coffer-data:/data \
   -e COFFER_PUBLIC_URL=https://coffer.example.com \
@@ -75,13 +75,17 @@ services:
     ports:
       - 127.0.0.1:8080:8080
     restart: unless-stopped
-    stop_grace_period: 30s
+    stop_grace_period: 180s
 
 volumes:
   coffer-data:
 ```
 
-`docker stop` sends SIGTERM; coffer finishes in-flight requests and exits.
+`docker stop` sends SIGTERM; coffer finishes in-flight requests, and any connection
+being added, reconnected or removed, and exits. That usually takes a moment, and never more
+than 160 seconds: a slow bank connection can need that long to be saved or given up. Keep the
+grace period of 180 seconds, which Docker otherwise sets to 10: a stop that cuts a new
+connection short can lose the access the bank just gave.
 
 ### The data volume
 
