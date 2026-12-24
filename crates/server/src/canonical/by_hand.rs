@@ -100,7 +100,26 @@ pub(crate) async fn ask_about_entered(
         .into_iter()
         .map(|(entered, reported)| (entered.max(reported), entered.min(reported)))
         .collect();
-    let flagged = tx.ask_by_hand(account, &questions).await?;
+    ask(tx, now, actor, account, &questions).await
+}
+
+/// Flags the first of each of `questions`, two transactions of `account`, as a possible duplicate
+/// of the second. Returns how many weren't flagged before.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(crate) async fn ask(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    actor: &AuditActor,
+    account: AccountId,
+    questions: &[(TransactionId, TransactionId)],
+) -> Result<u32, StoreError> {
+    if questions.is_empty() {
+        return Ok(0);
+    }
+    let flagged = tx.ask_by_hand(account, questions).await?;
     let audited: Vec<AuditEntry> = questions
         .iter()
         .map(|&(later, earlier)| AuditEntry {

@@ -93,14 +93,20 @@ impl Apply<'_> {
         vanished: &BTreeMap<SourceRecordId, SourceRecord>,
     ) -> Result<(), SyncError> {
         let mut new = Vec::new();
+        let mut known = Vec::new();
         for record in records {
-            new.extend(self.hold(record).await?);
+            new.extend(self.hold(record, &mut known).await?);
         }
+        self.part_held_together(&known).await?;
         self.leave_as_posted(&new, vanished).await
     }
 
-    /// Keeps one, and returns it if it is new.
-    async fn hold(&mut self, mut record: Record) -> Result<Option<New>, SyncError> {
+    /// Keeps one, and returns it if it is new. One that isn't goes to `known`, as it was.
+    async fn hold(
+        &mut self,
+        mut record: Record,
+        known: &mut Vec<SourceRecord>,
+    ) -> Result<Option<New>, SyncError> {
         let existing = self
             .tx
             .find_source(self.connection, &record.provider_id)
@@ -133,6 +139,7 @@ impl Apply<'_> {
         if existing.fields != record.fields {
             self.tx.show_when_back(existing.id).await?;
         }
+        known.push(existing);
         Ok(None)
     }
 

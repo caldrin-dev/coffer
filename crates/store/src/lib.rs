@@ -30,6 +30,7 @@ mod plan_report;
 mod planned_items;
 mod provider_accounts;
 mod rebinding;
+mod renamed;
 mod rule_filed_transfers;
 mod rules;
 mod saving_ledger;

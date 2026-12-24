@@ -84,6 +84,7 @@ impl Answer<'_> {
                 Asked::Whole => Date::MIN,
                 Asked::Recent | Asked::Changes => self.start,
             },
+            covered_from: self.start,
             silent_from: words.since,
             today_from: self.midnight(self.today)?,
         };
