@@ -11,7 +11,7 @@ use coffer_domain::spending::{
 use coffer_domain::transfer_rate::CrossCurrencyLink;
 use jiff::civil::Date;
 use sqlx::sqlite::{SqliteArguments, SqliteRow};
-use sqlx::{Sqlite, query::Query};
+use sqlx::{Sqlite, SqliteConnection, query::Query};
 
 use crate::convert::{int, parsed, parsed_opt, text, text_opt};
 use crate::spending_sql::{
@@ -262,69 +262,81 @@ impl Store {
         to_exclusive: Date,
         filter: SpendingFilter,
     ) -> Result<SpendingData, StoreError> {
-        let (from_date, to_date) = (from, to_exclusive);
-        let (from, to_exclusive) = (from.to_string(), to_exclusive.to_string());
-        let account = filter.account.map(|id| id.to_string());
-        let assignee = filter.assignee.map(|assignee| match assignee {
-            AssigneeFilter::Member(member) => member.to_string(),
-            AssigneeFilter::Unassigned => String::new(),
-        });
-        let category = filter.category.map(|id| id.to_string());
-        let group = filter.group.map(|id| id.to_string());
-        let narrowed = |sql: &'static str| -> Query<'_, Sqlite, SqliteArguments> {
-            sqlx::query(sql)
-                .bind(from.clone())
-                .bind(to_exclusive.clone())
-                .bind(account.clone())
-                .bind(assignee.clone())
-                .bind(category.clone())
-                .bind(group.clone())
-        };
         // One read transaction: a sync committing midway can't split a report.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let splits = narrowed(SPLITS)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(StoreError::from_sqlx)?
-            .iter()
-            .map(split_from_row)
-            .collect::<Result<_, _>>()?;
-        let not_household = narrowed(ELSEWHERE)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(StoreError::from_sqlx)?
-            .iter()
-            .map(elsewhere_from_row)
-            .collect::<Result<_, _>>()?;
-        let uncategorized = narrowed(UNCATEGORIZED)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(StoreError::from_sqlx)?
-            .iter()
-            .map(uncategorized_from_row)
-            .collect::<Result<_, _>>()?;
-        let moved_sql = if category.is_some() || group.is_some() {
-            MOVED_IN_CATEGORY
-        } else {
-            MOVED
-        };
-        let moved = narrowed(moved_sql)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(StoreError::from_sqlx)?
-            .iter()
-            .map(moved_from_row)
-            .collect::<Result<_, _>>()?;
-        let (cross_currency_links, rates) =
-            transfer_rates::for_report(&mut tx, from_date, to_date).await?;
+        let data = read(&mut tx, from, to_exclusive, filter).await?;
         tx.commit().await.map_err(StoreError::from_sqlx)?;
-        Ok(SpendingData {
-            splits,
-            not_household,
-            uncategorized,
-            moved,
-            cross_currency_links,
-            rates,
-        })
+        Ok(data)
     }
+}
+
+/// Everything a spending report over `[from, to_exclusive)` reads, narrowed by `filter`, in
+/// the caller's read transaction.
+pub(crate) async fn read(
+    conn: &mut SqliteConnection,
+    from: Date,
+    to_exclusive: Date,
+    filter: SpendingFilter,
+) -> Result<SpendingData, StoreError> {
+    let (from_date, to_date) = (from, to_exclusive);
+    let (from, to_exclusive) = (from.to_string(), to_exclusive.to_string());
+    let account = filter.account.map(|id| id.to_string());
+    let assignee = filter.assignee.map(|assignee| match assignee {
+        AssigneeFilter::Member(member) => member.to_string(),
+        AssigneeFilter::Unassigned => String::new(),
+    });
+    let category = filter.category.map(|id| id.to_string());
+    let group = filter.group.map(|id| id.to_string());
+    let narrowed = |sql: &'static str| -> Query<'_, Sqlite, SqliteArguments> {
+        sqlx::query(sql)
+            .bind(from.clone())
+            .bind(to_exclusive.clone())
+            .bind(account.clone())
+            .bind(assignee.clone())
+            .bind(category.clone())
+            .bind(group.clone())
+    };
+    let splits = narrowed(SPLITS)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(split_from_row)
+        .collect::<Result<_, _>>()?;
+    let not_household = narrowed(ELSEWHERE)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(elsewhere_from_row)
+        .collect::<Result<_, _>>()?;
+    let uncategorized = narrowed(UNCATEGORIZED)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(uncategorized_from_row)
+        .collect::<Result<_, _>>()?;
+    let moved_sql = if category.is_some() || group.is_some() {
+        MOVED_IN_CATEGORY
+    } else {
+        MOVED
+    };
+    let moved = narrowed(moved_sql)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(moved_from_row)
+        .collect::<Result<_, _>>()?;
+    let (cross_currency_links, rates) =
+        transfer_rates::for_report(conn, from_date, to_date).await?;
+    Ok(SpendingData {
+        splits,
+        not_household,
+        uncategorized,
+        moved,
+        cross_currency_links,
+        rates,
+    })
 }

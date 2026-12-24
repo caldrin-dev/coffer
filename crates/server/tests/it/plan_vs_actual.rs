@@ -22,6 +22,7 @@ mod same_answer;
 mod settled;
 mod spending;
 mod spending_agrees;
+mod spending_comparison;
 mod transfer_links;
 mod versions;
 
