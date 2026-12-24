@@ -213,11 +213,13 @@ async fn an_answered_connection_is_kept_5_minutes_each_time() {
 async fn the_rest_of_an_unwanted_body_is_not_a_head() {
     let served = Served::start(Limits::default());
     let mut kept = served.connect();
-    kept.write_all(b"POST /slow HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\n")
-        .await
-        .unwrap();
+    let head = "POST /slow HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\n";
+    // The first half comes with the head and fills the one place hyper has for a body, so the
+    // second is read only once the handler dropped the body.
+    let first = [head.as_bytes(), &[b'x'; 500]].concat();
+    kept.write_all(&first).await.unwrap();
     served.slow.began().await;
-    kept.write_all(&[b'x'; 1000]).await.unwrap();
+    kept.write_all(&[b'x'; 500]).await.unwrap();
     served.slow.go_on.add_permits(1);
     assert_eq!(answer(&mut kept).await.0, "200");
     sleep(31 * SECOND).await;
@@ -262,8 +264,9 @@ async fn a_slow_reader_gets_its_whole_answer() {
     let served = Served::start(Limits::default());
     let mut client = served.connect();
     client.write_all(ASK_BIG).await.unwrap();
-    client.write_all(HALF).await.unwrap();
     assert_eq!(head_of_answer(&mut client).await, ("200".into(), BIG));
+    // Sent while the answer waits to be read, so it is read before the answer is written.
+    client.write_all(HALF).await.unwrap();
     let mut quarter = vec![0; BIG / 4];
     for _ in 0..4 {
         sleep(4 * MINUTE).await;

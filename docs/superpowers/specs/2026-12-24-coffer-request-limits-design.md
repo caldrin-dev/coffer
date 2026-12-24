@@ -88,15 +88,20 @@ stays as it is, with its 160 s.
   byte for a later one. So a connection that was answered and waits keeps its 5 minutes, which a proxy needs. The time
   counts only while coffer waits for the client to send: a slow reader of an answer isn't cut, and its next head's 30
   seconds start after the answer. hyper's own limit would end idle connections too, and `axum::serve` doesn't offer it.
+  The start of a head sent along with the request before it, or just after a refused body, isn't timed until its next
+  byte, and waits out the 5 minutes of silence if none comes.
 - **At most 64 KiB are read before a request is complete,** then the connection ends. hyper alone would keep about
-  400 KiB of a head. A head sent along with the request before it can add what one read holds, 64 KiB more.
+  400 KiB of a head. A connection can hold more of a half-sent head, 192 KiB at worst before the allocator's overhead:
+  one read holding a refused request and nearly 64 KiB of the next head, one more read taken for the rest of that body,
+  then the 64 KiB counted. That is 48 MiB for all 256.
 - **A body has 20 seconds,** counted from when coffer first waits for it, in a layer that puts the deadline on the body.
   After that a 408. The size limits stay, and so does the 413. The body is still read where it was, after the credential
   is checked and before the handler runs, so a stranger can't have bodies kept in memory. Step 6 takes its places after
   that read. A body past its deadline is refused even if its last part is there at that moment, and every answer to a late
   one closes the connection.
 - **Stopping ends at once every connection that asks nothing,** one with half a head included, which hyper would leave
-  open for the whole 160 s. Every request that reached a handler finishes and is answered.
+  open for the whole 160 s. Every request that reached a handler finishes and is answered. So a client that doesn't read
+  a large answer, one that needs no credential included, can make a stop take the whole 160 s.
 
 **What it doesn't stop:** one stranger who holds all 256 places, cheaply: a whole small request, such as `/healthz`, every
 few minutes on each connection keeps it, and so does opening it again when it ends, reading an answer one byte every few

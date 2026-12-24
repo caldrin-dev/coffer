@@ -1134,10 +1134,14 @@
   - bodies sent slowly where no credential is needed (signing in, browser reports), about 13
     requests a second. This works through a proxy too, which absorbs slow heads.
 
-  Memory is bounded: coffer reads at most 64 KiB of a request before its head is whole, 128 KiB
-  when it was sent along with the request before it, so 256 half-sent heads hold 16 MiB, 32 at
-  worst. The larger bodies are read only after a credential is checked. The network boundary is
-  the mitigation, and a firewall for a flood.
+  A stranger can also make a stop take its whole 160 seconds, by not reading a large answer that
+  needs no credential, such as `/api/v1/openapi.json`: an answer under way is finished.
+
+  Memory is bounded: coffer reads at most 64 KiB of a request before its head is whole. With what
+  was read along with the request before it, a half-sent head can hold 192 KiB at worst, so 256
+  hold 16 MiB, 48 at worst, before the allocator's overhead. The start of such a head is timed only
+  from its next byte, so it can stay 5 minutes. The larger bodies are read only after a credential
+  is checked. The network boundary is the mitigation, and a firewall for a flood.
 - **The expected Plaid violation hides its twin.** A `style-src-elem` violation for
   inline content on a Link page is taken as Plaid's start-up check and dropped,
   uncounted. A second such violation on the page, the sign of a real change in

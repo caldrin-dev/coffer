@@ -79,7 +79,8 @@ can't stop a flood: that is for a firewall. None of this has a setting:
   connections sooner: check its setting for idle connections to the server behind it.
 - **A request's head has 30 seconds to arrive, and 64 KiB at most.** After that the connection ends
   without an answer. So does one opened and not used for 30 seconds; one that was answered keeps
-  its 5 minutes.
+  its 5 minutes. The start of a head sent along with the request before it, or just after a
+  refused body, is timed only from its next byte, and may wait 5 minutes for it.
 - **A request's body has 20 seconds to arrive.** After that the answer is a 408
   (`request_timeout` in the API) and nothing was done. A proxy that passes a body on as it comes
   shows this for a client on a very slow link.
