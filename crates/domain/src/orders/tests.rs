@@ -1,6 +1,8 @@
 //! One row per rule of the design's sections 3 and 4 (the merging table of section 2 is in
 //! `merge/tests.rs`), and the properties that hold for any text. Every number here is made up.
 
+use std::marker::PhantomData;
+
 use proptest::prelude::*;
 use url::Url;
 
@@ -49,7 +51,7 @@ fn accepted_texts_print_as_written() {
         "https://shop.example/.local",
         &longest,
     ] {
-        assert_eq!(order(text).to_string(), text);
+        assert_eq!(order(text).stored_text(), text);
     }
 }
 
@@ -176,6 +178,54 @@ fn debug_leaves_an_unchecked_path_out() {
 }
 
 #[test]
+fn debug_of_a_link_leaves_an_unchecked_path_out() {
+    let debug = format!("{:?}", order("https://shop.example/secretpath").link());
+    assert!(!debug.contains("secret"), "Debug of a link shows a path");
+}
+
+/// An inherent method comes before a trait's, and this one is there only for a type with
+/// `Display`.
+struct Probe<T>(PhantomData<T>);
+
+trait WithoutDisplay {
+    fn has_display(&self) -> bool {
+        false
+    }
+}
+
+impl<T> WithoutDisplay for Probe<T> {}
+
+impl<T: std::fmt::Display> Probe<T> {
+    fn has_display(&self) -> bool {
+        let Self(_) = self;
+        true
+    }
+}
+
+#[test]
+fn nothing_that_holds_an_unchecked_path_has_a_display() {
+    assert!(Probe::<String>(PhantomData).has_display(), "the probe");
+    assert!(!Probe::<Order>(PhantomData).has_display(), "an order");
+    assert!(!Probe::<Link>(PhantomData).has_display(), "a link");
+}
+
+#[test]
+fn a_name_that_only_looks_like_a_shops_opens_nothing() {
+    for site in [
+        "apple.com.orders.example",
+        "notapple.com",
+        "amazon.com.orders.example",
+        "notamazon.com",
+    ] {
+        for number in ["1234", AMAZON_NUMBER] {
+            let text = format!("{site}:{number}");
+            assert_eq!(order(&text).link(), Link::None, "{text}");
+        }
+        assert_eq!(Shop::named(site), None, "{site}");
+    }
+}
+
+#[test]
 fn every_listed_shop_takes_a_number_and_no_address() {
     let listed: Vec<&str> = SHOPS.iter().map(|shop| shop.site).collect();
     assert_eq!(
@@ -217,7 +267,8 @@ fn links_are_worked_out_from_the_table() {
         assert_eq!(order(text).link(), Link::None, "{text}");
     }
     let address = "https://shop.example/112";
-    assert_eq!(order(address).link(), Link::NotChecked(address.to_owned()));
+    assert_eq!(order(address).link(), Link::NotChecked);
+    assert_eq!(order(address).stored_text(), address);
 }
 
 #[test]
@@ -293,8 +344,9 @@ proptest! {
     #[test]
     fn no_accepted_address_is_on_a_listed_shop_or_coffer(text in text()) {
         if let Ok(order) = Order::parse(&text, OWN)
-            && let Link::NotChecked(address) = order.link()
+            && order.link() == Link::NotChecked
         {
+            let address = order.stored_text();
             let url = Url::parse(&address).map_err(|e| TestCaseError::fail(e.to_string()))?;
             let host = url.host_str().unwrap_or_default();
             prop_assert_eq!(host, order.site());
@@ -307,8 +359,8 @@ proptest! {
     #[test]
     fn what_is_printed_parses_to_the_same_order(text in text()) {
         if let Ok(order) = Order::parse(&text, OWN) {
-            prop_assert_eq!(order.to_string(), text);
-            prop_assert_eq!(Order::parse(&order.to_string(), OWN), Ok(order));
+            prop_assert_eq!(order.stored_text(), text);
+            prop_assert_eq!(Order::parse(&order.stored_text(), OWN), Ok(order));
         }
     }
 

@@ -19,13 +19,15 @@ pub enum SetBy {
 /// bank record it came with, its mark).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry<R> {
-    pub order: Order,
+    /// `None` in the row of a list a person emptied.
+    pub order: Option<Order>,
     pub row: R,
 }
 
-/// The list of one purchase. A person's may be empty, which is their decision that it has no
-/// order. A token's empty list is no list. Two rows may hold one order, one for each record it
-/// came with.
+/// The list of one purchase, as its rows. A person's emptied list, their decision that it has
+/// no order, is a row without one, so it moves as an order does. A list without rows is no
+/// list, and neither is a token's without an order. Two rows may hold one order, or none, one
+/// for each record it came with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderList<R> {
     pub set_by: SetBy,
@@ -36,7 +38,10 @@ impl<R> OrderList<R> {
     /// The orders as shown, each once.
     #[must_use]
     pub fn orders(&self) -> HashSet<&Order> {
-        self.entries.iter().map(|entry| &entry.order).collect()
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.order.as_ref())
+            .collect()
     }
 }
 
@@ -71,7 +76,11 @@ pub fn merge<R>(
     merger: SetBy,
     discard_duplicate: bool,
 ) -> Result<Merged<R>, MergeError> {
-    let decided = |list: &OrderList<R>| list.set_by == SetBy::Person || !list.entries.is_empty();
+    // A person decided whatever they have a row for, a token only the orders it gave.
+    let decided = |list: &OrderList<R>| match list.set_by {
+        SetBy::Person => !list.entries.is_empty(),
+        SetBy::Token => !list.orders().is_empty(),
+    };
     let (mut winner, loser) = match (kept.filter(decided), duplicate.filter(decided)) {
         (Some(kept), Some(duplicate)) => match (kept.set_by, duplicate.set_by) {
             (SetBy::Token, SetBy::Token) => return both(kept, duplicate),
@@ -92,12 +101,17 @@ pub fn merge<R>(
             });
         }
     };
-    // An order both hold keeps the loser's row too, for the record it came with.
-    let held = winner.orders();
+    // What both decided, an order or that there is none, keeps the loser's row too, for who
+    // decided it and the record it came with.
+    let held: HashSet<Option<&Order>> = winner
+        .entries
+        .iter()
+        .map(|entry| entry.order.as_ref())
+        .collect();
     let (shared, went): (Vec<_>, Vec<_>) = loser
         .entries
         .into_iter()
-        .partition(|entry| held.contains(&entry.order));
+        .partition(|entry| held.contains(&entry.order.as_ref()));
     winner.entries.extend(shared);
     Ok(Merged {
         list: Some(winner),

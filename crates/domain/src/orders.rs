@@ -81,7 +81,8 @@ pub enum OrderError {
 }
 
 /// One order of a purchase: a site and a number there, or an https address coffer doesn't
-/// check. Only [`Order::parse`] makes one.
+/// check. Only [`Order::parse`] makes one. The path of an unchecked address comes out only of
+/// [`Order::stored_text`], so there is no `Display`.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Order(Kind);
 
@@ -100,8 +101,8 @@ pub enum Link {
     History(&'static str),
     /// Nothing: the number is there to copy.
     None,
-    /// An address coffer didn't check.
-    NotChecked(String),
+    /// An address coffer didn't check: [`Order::stored_text`], for a person who was warned.
+    NotChecked,
 }
 
 /// The random id of a stored unchecked address, by which a token that may not read the address
@@ -141,7 +142,19 @@ impl Order {
             Kind::Numbered { site, number } => {
                 Shop::named(site).map_or(Link::None, |shop| shop.link(number))
             }
-            Kind::Address { .. } => Link::NotChecked(self.to_string()),
+            Kind::Address { .. } => Link::NotChecked,
+        }
+    }
+
+    /// The full text the order is stored as, which parses back to it. It holds an unchecked
+    /// address's path, which could hold instructions or a key, so it is for the store and for
+    /// a person only: never for a token, the audit log, a log or an error
+    /// ([`Order::token_text`] is what a token and the audit log read).
+    #[must_use]
+    pub fn stored_text(&self) -> String {
+        match &self.0 {
+            Kind::Numbered { site, number } => format!("{site}:{number}"),
+            Kind::Address { host, path } => format!("https://{host}{path}"),
         }
     }
 
@@ -150,18 +163,8 @@ impl Order {
     #[must_use]
     pub fn token_text(&self, mark: EntryMark) -> String {
         match &self.0 {
-            Kind::Numbered { .. } => self.to_string(),
+            Kind::Numbered { .. } => self.stored_text(),
             Kind::Address { host, .. } => format!("{host}#{mark}"),
-        }
-    }
-}
-
-/// The text an order is stored as, which parses back to it.
-impl fmt::Display for Order {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.0 {
-            Kind::Numbered { site, number } => write!(f, "{site}:{number}"),
-            Kind::Address { host, path } => write!(f, "https://{host}{path}"),
         }
     }
 }
@@ -170,7 +173,7 @@ impl fmt::Display for Order {
 impl fmt::Debug for Order {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
-            Kind::Numbered { .. } => write!(f, "Order({self})"),
+            Kind::Numbered { site, number } => write!(f, "Order({site}:{number})"),
             Kind::Address { host, .. } => write!(f, "Order(https://{host}, path left out)"),
         }
     }

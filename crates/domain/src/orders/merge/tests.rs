@@ -12,26 +12,35 @@ use crate::orders::tests::order;
 /// A purchase's list in a case: who set it and its numbers.
 type Side = Option<(SetBy, &'static [u32])>;
 
-/// A list of made-up orders, each row holding the side it was on.
+/// A list of made-up orders, each row holding the side it was on. A person's without a number
+/// is an emptied one: a row without an order.
 fn list(set_by: SetBy, side: char, numbers: &[u32]) -> OrderList<char> {
-    OrderList {
-        set_by,
-        entries: numbers
-            .iter()
-            .map(|number| Entry {
-                order: order(&format!("shop.example:{number:04}")),
-                row: side,
-            })
-            .collect(),
+    let mut entries: Vec<Entry<char>> = numbers
+        .iter()
+        .map(|number| Entry {
+            order: Some(order(&format!("shop.example:{number:04}"))),
+            row: side,
+        })
+        .collect();
+    if set_by == Person && entries.is_empty() {
+        entries.push(Entry {
+            order: None,
+            row: side,
+        });
     }
+    OrderList { set_by, entries }
 }
 
-/// Each row as its side and number, `k7` for order 7 of the one kept.
+/// Each row as its side and number, `k7` for order 7 of the one kept and `k-` for its emptied
+/// list.
 fn rows(entries: &[Entry<char>]) -> String {
     let mut rows: Vec<String> = entries
         .iter()
         .map(|entry| {
-            let text = entry.order.to_string();
+            let text = entry
+                .order
+                .as_ref()
+                .map_or_else(|| "-".to_owned(), Order::stored_text);
             let number = text.rsplit(':').next().unwrap_or_default();
             format!("{}{}", entry.row, number.trim_start_matches('0'))
         })
@@ -88,7 +97,7 @@ fn only_one_side_with_a_list_gives_that_list() {
         "an emptied one",
         (None, Some((Person, &[]))),
         token,
-        Ok(("Person: ", "")),
+        Ok(("Person: d-", "")),
     );
     check(
         "a token's empty list is none",
@@ -110,7 +119,23 @@ fn a_persons_list_wins_over_a_tokens() {
         "an emptied one",
         (Some((Person, &[])), Some((Token, &[1]))),
         (Token, false),
-        Ok(("Person: ", "d1")),
+        Ok(("Person: k-", "d1")),
+    );
+}
+
+#[test]
+fn a_discarded_decision_is_named_among_what_went() {
+    check(
+        "the emptied one is discarded",
+        (Some((Person, &[1])), Some((Person, &[]))),
+        (Person, true),
+        Ok(("Person: k1", "d-")),
+    );
+    check(
+        "the emptied one is kept",
+        (Some((Person, &[])), Some((Person, &[1]))),
+        (Person, true),
+        Ok(("Person: k-", "d1")),
     );
 }
 
@@ -151,10 +176,10 @@ fn two_peoples_lists_must_agree_unless_a_person_discards_one() {
         Ok(("Person: d1 d2 k1 k2", "")),
     );
     check(
-        "two emptied",
+        "two emptied keep a row for each",
         (Some((Person, &[])), Some((Person, &[]))),
         (Token, false),
-        Ok(("Person: ", "")),
+        Ok(("Person: d- k-", "")),
     );
     let differ = Err(MergeError::PeopleDiffer);
     check(
@@ -205,6 +230,23 @@ proptest! {
         if let Ok((held, went)) = one {
             let held: HashSet<&str> = held.split(' ').skip(1).map(|row| &row[row.len().min(1)..]).collect();
             prop_assert!(went.split_whitespace().all(|row| !held.contains(&row[1..])));
+        }
+    }
+
+    #[test]
+    fn no_persons_row_is_lost_unless_discarded(a in side(), b in side(), merger in who()) {
+        let make = |side: &Option<(SetBy, Vec<u32>)>, mark| {
+            side.as_ref().map(|(by, numbers)| list(*by, mark, numbers))
+        };
+        if let Ok((held, _)) = outcome(make(&a, 'a'), make(&b, 'b'), merger, false) {
+            let held: HashSet<&str> = held.split(' ').collect();
+            for side in [make(&a, 'a'), make(&b, 'b')].into_iter().flatten() {
+                if side.set_by == Person {
+                    for row in rows(&side.entries).split_whitespace() {
+                        prop_assert!(held.contains(row), "a person's row went");
+                    }
+                }
+            }
         }
     }
 }
