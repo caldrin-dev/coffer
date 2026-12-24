@@ -1,7 +1,6 @@
 # coffer: the API ready for a phone app
 
 Date: 2026-12-24. Status: proposed; the owner's decisions are in §11. Written against 0.5.0.
-
 It extends §6.3 (authentication), §6.5, §6.6, §6.11 and §8.2 of `2026-10-30-coffer-design.md`, and takes "native
 mobile apps" out of that spec's non-goals (§3). Notifications stay a non-goal.
 
@@ -17,120 +16,125 @@ question.
 - The app doesn't know the server's domain when it is built: a person types it once.
 - A wrong "nothing changed" is worse than a slow answer: someone would trust an old figure.
 
-### The choices
-
-| Question | Choice |
-|---|---|
-| Signing in | coffer's own sign-in page in the system's sign-in sheet, with a passkey, a one-time code and PKCE |
-| What the app holds | An app session of its own: one opaque token, listed and ended by the member |
-| Is anything new? | One opaque `state` for the whole household, moved by every write unless the write says it is housekeeping |
-| Live while open | The app asks "anything since this state?" and the server holds the question up to 25 seconds. No event stream |
-| Background, push | Neither at first |
-| Missing figures | Five new reads, one new mark on a category, and the agents' reports and questions |
-
 ## 2. What is there today
 
 | Fact | Where | What it means |
 |---|---|---|
 | `/api/v1` takes agent tokens only, pages take the cookie only | `http/extract.rs` | The app has no way in as a person |
 | A session has every account and area at its member's role; services tell a person from an agent by `Via` | `policy.rs`, `identity.rs` | A new kind of `Via` is decided in one place |
-| No `ETag`, no conditional request, and `/api` answers carry no `Cache-Control` at all | `pages/mod.rs` sets it for HTML only | To be fixed with §4 |
-| Every write commits through `StoreTx::commit`, and a test lists every opening that isn't an actor's | `store/lib.rs`, `write_openings.rs` | One place can notice every change |
 | Not every write is audited: fetched rates, daily values, sync runs, last use | `AGENTS.md` | **The audit log can't serve as the change number** |
 | A transaction's `revision` never moves for what a token can't see | `transactions/view.rs` | A household-wide number shown to a limited token would break that promise (§4.4) |
-| The household's day is read when asked for | `household_time.rs` | Figures change at midnight with no write |
-| Stopping drains requests for up to 160 seconds | `cli.rs` | A held request must end by itself when the server stops |
 
 ## 3. Signing in
 
 ### 3.1 The three ways
 
-**A. Passkeys in the app itself.** Refused by how Apple ties apps to domains:
-
-- Apple requires an associated domain with the `webcredentials` service for any passkey request from an app; without
-  one the request fails [1]. The domains are in the app's entitlement [2], fixed when it is signed. A domain a
-  household chose can't be there.
-- The matching file, `/.well-known/apple-app-site-association`, is fetched by Apple's CDN, not by the phone, since iOS
-  14 [2]. A server behind a VPN is never reached.
-- The two ways around are not for a household. `?mode=developer` works only for an app signed with a development
-  profile on a device where the person turned developer mode on. `?mode=managed` needs a device management profile
-  [2].
-
-So it would work only for someone who builds the app for their own domain. Left out.
+**A. Passkeys in the app itself.** Refused by how Apple ties apps to domains. A passkey request from an app needs an
+associated domain with the `webcredentials` service [1], named in the entitlement fixed when the app is signed [2]: a
+domain a household chose can't be there. Apple's CDN, not the phone, fetches the matching file,
+`/.well-known/apple-app-site-association` [2], and never reaches a server behind a VPN. The two ways around need a
+development build on a device in developer mode, or a device management profile [2]. Left out of the app everyone
+installs.
 
 **B. coffer's sign-in page in `ASWebAuthenticationSession`.** The system opens the page in a secure web view that the
 app can't read, and gives the callback only to the app that started the session, even when another app registered the
 same scheme [3]. The page is an ordinary web page at the server's own origin, so the passkeys members already have
 work as they are. Only the phone has to reach the server.
 
-**C. Pairing with a QR code from a signed-in browser.** It needs a second screen with a live session, and whoever
+**C. Pairing with a QR code from a signed-in browser.** It needs a second screen, and whoever
 photographs the code first is signed in unless a confirmation is added. More to build, no safer.
 
 **B is chosen,** as RFC 8252 asks of native apps: the system's browser, never a view of the app's own, with PKCE [4].
 The RFC prefers a claimed `https` callback, which needs an associated domain, so the callback is a private scheme, the
-reverse domain name of the app's maker. PKCE covers its weakness.
+reverse domain name of the app's maker. PKCE, the issuer and the begin header (§3.2) cover its weakness.
+**How native it feels:** the page is seen once. After that Face ID, in the app itself, opens it each time.
+
+**Native passkeys later.** A household that signs its own build can have them, if the relying party id (the domain a
+passkey is tied to) is a domain it owns whose association file is public, while coffer stays private on a name under
+that domain. It costs a setting for that id, the app's own origin accepted beside the page's, and new passkeys for
+everyone, since a passkey can't change domain. It would be one more way to get the same app session, so nothing chosen
+here stands in its way.
 
 ### 3.2 The flow
 
-1. The person types the server's address. The app asks `GET /api/v1/server` (§8), which says it is a coffer and
-   whether the two fit. Only `https` is accepted.
-2. The app makes a random 32-byte verifier and a random `state`, and opens, in an ephemeral session,
-   `/app/sign-in?challenge=…&state=…&device=…`. `challenge` is the base64url SHA-256 of the verifier. `device` is a
-   label of 1 to 64 characters, shown as text and never trusted.
-3. The page says in one sentence what is about to happen: *"Sign the coffer app on 'Ada's phone' in to this household.
-   It will see and change what you can."* It asks for the username and the passkey. One prompt does it: the assertion
-   is made for this app sign-in and nothing else.
-4. When it verifies, the server makes a code: 32 random bytes, kept in memory as a hash with the member, the challenge
-   and the label, for 60 seconds, usable once. The page goes to the callback with the code and `state`.
-5. The app checks `state` and sends `POST /api/v1/app-sessions` with the code and the verifier. The answer is the
-   token, shown only there, with the member and the session's id.
+1. The person types the server's address, `https` only. The app keeps its origin (scheme, host, and port if not 443)
+   and asks `GET /api/v1/server` (§8), which says it is a coffer and whether the two fit.
+2. The app makes a verifier and a `state`, each 32 random bytes written in base64url, and opens, in an ephemeral
+   session, `/app/sign-in?challenge=…&state=…&device=…` with the **begin header** `X-Coffer-App: 1`. `challenge` is the
+   base64url SHA-256 of the verifier's ASCII text, not of its 32 raw bytes [4]. `device` is a label, never trusted.
+3. The page says what is about to happen: *"An app that calls itself 'Ada's phone' will see and change what you can in
+   this household. Only continue if you just started this in the coffer app."* It asks for the username and the
+   passkey. One prompt does it: the assertion is made for this app sign-in and nothing else.
+4. When it verifies, **one transaction** records the passkey's use, reads the member again, inserts the app session
+   **not yet usable**, and audits it. The server then makes a code: 32 random bytes, kept in memory as a hash with
+   that session's id and the challenge, for 60 seconds, usable once. The page goes to the callback with `code`,
+   `state` and `iss`, the origin of `COFFER_PUBLIC_URL`.
+5. The app checks `state`, and that `iss` is **exactly** the origin it opened. If either differs or is missing, it
+   drops the code and sends nothing.
+6. It sends `POST /api/v1/app-sessions` with the code and the verifier. The server looks the code up before taking the
+   write lock, then makes that session usable if it hasn't ended. The answer is the token, shown only there, with the
+   member and the session's id. The app shows the member's name.
 
-- **The callback is a constant of the server**, never a parameter, so there is nothing to redirect elsewhere.
+- **Why `iss`:** a false server the person was led to type could pass the sheet on to the real one. The page and the
+  passkey would be genuine, and the app would hand code and verifier to the false one (RFC 9700 §4.4, RFC 9207 [4]).
+- **Why the begin header:** a link sent to a member can't carry it. Without it the page offers no passkey and says to
+  start in the app; the request that begins the ceremony must be same-origin. It needs iOS 17.4 [3], the app's minimum.
+- **Why the session starts with the passkey:** a code must not outlive an end. Whatever ends app sessions (§3.3) ends
+  the waiting one too. One never exchanged expires with its code, is never listed, and is deleted at a later sign-in.
+- **Forms:** `challenge` is exactly 43 base64url characters and `state` 22 to 64, or there is no page. `device` is 1 to
+  64 characters with no control or Unicode format character, which could make text read as something else: move
+  `is_format_char` from `sync/provider.rs` to the domain and share it. Existing labels keep their rule.
+- **The callback is a constant of the server**, never a parameter, and its query is written by a URL encoder.
 - **No browser session is started.** The page sets no cookie, and one that is there is never enough: it always asks
   for the passkey, by the rule of §6.3 for what outlives a session.
-- It is a new kind of ceremony with its own budget, as the four others have, so it can't be used up through sign-in or
-  use up theirs. At most 4 codes wait per member and 32 in all.
+- It is a new kind of ceremony with its own budget, as the four others have, so neither can use up the other's. At
+  most 4 codes wait per member and 32 in all.
 - A wrong, used or expired code and a wrong verifier get one same answer, and a wrong verifier spends the code.
-- The page's address is left out of `PAGES` in `browser_reports/fields.rs`, and its script never puts the code in an
-  error.
+- The page's address is left out of `PAGES` in `browser_reports/fields.rs`; its script never puts the code in an error.
 - The default content security policy stands. `form-action 'self'` rules out redirecting a form to the callback, so
-  the script navigates to it. **Try this first, on a real phone:** the build step starts with it, since a page opening
-  a private scheme after an awaited passkey prompt is the one part no document promises.
+  the script navigates to it. No document promises that a page may open a private scheme after an awaited passkey
+  prompt, so **step 0 tries it on a real phone before any session code** (§10).
 
 ### 3.3 What the app holds
 
 **An app session: a row in a new table and one opaque token.** The token has its own kind in `secrets.rs`, so its hash
 can never match a browser session or an agent token, and a visible prefix, `coffer_app_`, that secret scanners can
-find. The row keeps the member, the label, when it was made and last used, when it expires and when it ended. Ended
-rows stay, so the audit log can still name them.
-
+find. The row keeps the member, the label, when it was made and last used, when it expires and when it ended. Rows of
+sessions that were used stay after they end, so the audit log can still name them.
 No pair of access and refresh tokens: coffer looks the credential up at every request anyway and ends it at once, so a
 pair would only add a way for a lost answer to sign the phone out.
 
 | | |
 |---|---|
 | Kept | In the Keychain, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`: only while unlocked, never on another device or restored to one [5] |
+| Opened | With Face ID, or the phone's passcode, at each opening, before any figure shows. It locks the app; the server knows nothing of it |
 | Renewed | By use, at most one write a minute, as sessions and tokens are now |
-| Ends | After 90 days without use, one year after signing in at most, when the member or the app signs out, or when an admin disables the member |
-| Also ends | When the member removes a passkey or re-enrolls, as every other session does now |
+| Ends | After 90 days without use, one year after signing in at most, when the member or the app signs out, or when an admin disables the member. Both durations are constants (owner's decision 1) |
+| Also ends | When the member removes a passkey or re-enrolls, or the server key is replaced, as every other session does now |
 
-The two durations are constants (owner's decision 1). The browser's 7 and 30 days would make an app opened twice a
-month ask nearly every time.
+Today's endings touch only the `sessions` table. Each must reach this one in the same transaction: re-enrolling and
+`disable_member` (`auth/identity.rs`), `remove_passkey` (`identity/passkey_use.rs`) and `end_key_bound_access`
+(`store/server_key.rs`, where `server_key_was_used` must count this table too).
 
 ### 3.4 The app acts as the member
 
 `Via` gets a third kind, `Via::App(AppSessionId)`:
 
-- **Rights:** the member's own role, every account, every area, as a browser session has.
-- **Not a session for credentials.** `Requirement::Session` stays the browser's alone, so with no further rule an app
-  session can't add a passkey, make a token, invite anyone, change a role or forget a connection. Those stay on
-  coffer's pages, behind their fresh passkey check; nothing the app can call needs one. A stolen phone token can
-  therefore never make itself permanent.
-- **Refused at `/mcp`,** which is for agents.
+- **Rights:** the member's own role, every account, every area, as a browser session has, less the next three lines.
+- **Not a session for credentials.** `Requirement::Session` stays the browser's alone, so an app session can't add a
+  passkey, make a token or an enrollment link, or forget a connection. Those stay on coffer's pages, behind their
+  fresh passkey check. A stolen phone token can therefore never make itself permanent.
+- **Never over members.** `ManageMembers` and `ManageInvites` ask only for the admin scope today, so `decide` must
+  refuse them to `Via::App` by name: no disabling, no change of role, no invite, even if a route appears later.
+- **Refused at `/mcp`,** which is for agents. It takes the same `ApiActor`, so the refusal is written there.
 - **In the audit log** the actor is the member with `app`, the session's id and label, beside `agent`. It takes one
   nullable column. An entry reads "Ada, on 'Ada's phone'". Where a row stores only member and agent (attributions,
-  covers, settlements), the app reads as the member signed in, which is true.
-- `GET /api/v1/me` answers `app` for an app session and `agent: null`. For an agent token nothing changes.
+  covers, settlements), the app reads as the member signed in, which is true. `Writer::check` must ask for `app: None`
+  in a ceremony, or its `..` would let an unchecked app through.
+- **Audited too:** `app_session.approve` (the page, naming the passkey as `session.login` does), `app_session.start`
+  (the exchange) and `app_session.end` (signing out, the account page, and each ending of §3.3).
+- **Its own identity answer:** `GET /api/v1/app-sessions/current` (`getAppSession`) gives the member, the session's id
+  and label, and when it ends. `getMe` keeps its shape, where `agent` is never null, and refuses an app session.
 
 **The account page** lists the member's apps with label, first and last use, and a button to end one or all, which
 takes only access away and so asks for no passkey. The app signs out with `DELETE /api/v1/app-sessions/current`.
@@ -139,18 +143,12 @@ takes only access away and so asks for no passkey. The app signs out with `DELET
 
 ### 4.1 One state for the household
 
-`GET /api/v1/changes` answers:
-
-```json
-{ "state": "k3J9…", "today": "2026-12-24" }
-```
+`GET /api/v1/changes` answers `{ "state": "k3J9…", "today": "2026-12-24" }`.
 
 `state` is opaque: compare it, never order it or read it. Every answer to a `GET` carries the same value in its
-`ETag`, as `W/"<state>"`. So the app has one rule: **what it stored is current while its tag holds that `state`.**
-Opening the app costs one small question when nothing moved.
-
-`If-None-Match` is honoured and answers `304`, which is standard and costs a comparison. The tag is weak: it says the
-content means the same, not that the bytes are the same. `If-None-Match` compares weakly anyway [6].
+`ETag`, as `W/"<state>"`, but for the few that follow the clock (§4.3). So the app has one rule: **each stored answer
+is current while its own tag holds that `state`.** Opening the app costs one small question when nothing moved.
+`If-None-Match` answers `304`. The tag is weak: the content means the same, not the bytes, which is how it compares [6].
 
 ### 4.2 What moves it
 
@@ -163,9 +161,8 @@ content means the same, not that the bytes are the same. `If-None-Match` compare
 | A random value made when the server starts | A new version that calculates differently, a changed environment variable, a restored backup whose number went back |
 | The credential | One person's stored answer used for another on the same phone |
 
-Not one number per area. A change to a transaction moves spending, buckets, free money, the forecast, the projection
-and net worth: nearly every screen reads nearly everything. A map from tables to screens is exactly where a wrong
-"nothing changed" would come from.
+Not one number per area: a change to a transaction moves nearly every screen, and a map from tables to screens is
+exactly where a wrong "nothing changed" would come from.
 
 ### 4.3 Why it can't wrongly say "nothing changed"
 
@@ -179,26 +176,23 @@ and net worth: nearly every screen reads nearly everything. A map from tables to
 3. **The tag is taken before the answer is read.** A change in between leaves new figures under an old tag, and the
    next question says "changed". Taken after, it could leave old figures under a new tag for good. This order is the
    one rule a reviewer must check first.
-4. **Nothing finer than a day may show.** A test asks every tagged `GET` at the first and the last minute of one
-   household day, with no write in between, and compares the bodies. An operation that fails it (`getMe`, if it says
-   when a session ends) carries no tag and `Cache-Control: no-store`.
+4. **What follows the clock carries no tag,** ignores `If-None-Match` and gets `Cache-Control: no-store`:
+   `listConnections` (its `next_sync_at` is worked out from the present instant after a clock correction),
+   `getAppSession`, and any answer that shows when a credential was last used, which is a quiet write. A test asks
+   every tagged `GET` at the first and the last minute of one household day, with no write in between, and compares the
+   bodies. Its data includes times in the future, as a corrected clock leaves. One that differs loses its tag.
 5. **Another test makes every write.** For each operation listed in `tests/it/grants/areas/operations.rs`, a success
    that changed something moves the state.
 
 What it does wrongly say is "changed": a sync that found nothing costs one reload.
-
-**Cost.** In a bare SQLite trial on a developer's machine, in WAL mode: 6 microseconds more per commit and 2 to read the
-number. The build step measures both on a small machine.
 
 ### 4.4 Who gets it, and caches
 
 A token limited to some accounts would learn from the state that something moved in accounts it can't see. `revision`
 was built never to tell that. So the state, the tags and `/changes` are for app sessions and for tokens that see every
 account at `transactions`. Others get a 403 from `/changes`, and no tag.
-
 Tagged answers get `Cache-Control: private, no-cache` and `Vary: Authorization`: no shared cache may store them, and a
 private one must ask before using them [7]. Every other `/api` answer gets `no-store`.
-
 The app keeps its own copy in a file under complete protection, with the tag beside each answer, and turns `URLCache`
 off, whose files it can't place or protect one by one. It erases the copy on signing out and on a `401`.
 
@@ -206,54 +200,53 @@ off, whose files it can't place or protect one by one. It erases the copy on sig
 
 ### 5.1 The choice
 
-| | Plain polling | A held question | Server-sent events |
-|---|---|---|---|
-| Time to see a change | The interval | Under a second | Under a second |
-| On the phone | A timer | A loop over an ordinary request | A parser and reconnecting by hand: `URLSession` gives bytes or lines, no event source [8] |
-| Proxies | Nothing to know | Nothing under 60 s | Buffering to turn off, idle limits, a comment every 15 s or so [9] |
-
-A stream would say one thing a few times a day, and the app would have to ask anyway. **The held question is chosen:**
-the live feel of a stream with an ordinary request, and one parameter on an operation needed without it, so the app
-can start before it exists.
+**A held question is chosen** over plain polling, which shows a change only at its interval, and over server-sent events,
+which `URLSession` has no parser for and proxies buffer. A stream would say one thing a few times a day, and the app
+would have to ask anyway. This is one parameter on an operation needed without it, so the app can start before it.
 
 ### 5.2 `GET /api/v1/changes?since=<state>&wait=25`
 
 - If the state differs from `since`, it answers at once. Otherwise it waits for a change, up to `wait` seconds (0 to
-  25, by default 0), and answers with the state as it is then.
+  25, by default 0), and answers with the state as it is then. **One deadline,** set when the request arrives, bounds
+  everything below.
 - A commit wakes the waiting requests through a `tokio` `watch` channel. The request subscribes **before** it reads
   the number, so a commit in between isn't missed. It holds no database connection while it waits.
-- Midnight and a write by another process (a command run beside the server) ring no bell. The end of the wait catches
-  both, within 25 seconds.
-- After waking it waits one second more, so a sync that commits thirty times is one answer or two.
-- It checks the credential again before answering. Ending an app session is itself a write, so it wakes the request,
-  which answers `401` at once. An expiry shows within 25 seconds.
-- When the server stops, every waiting request answers at once, or it would hold up the drain.
+- Midnight and a write by another process (a command run beside the server) ring no bell. The deadline catches both.
+- After waking it waits one second more, never past the deadline, so a sync that commits thirty times is an answer or
+  two.
+- It checks the credential on waking and again before answering: that it is live, and that its grants still allow the
+  state (§4.4). Ending an app session is itself a write, so it wakes the request, which answers `401` at once. An
+  expiry shows by the deadline.
+- When the server stops, every waiting request answers at once, even within that one second, or it would hold up the
+  drain.
 - At most 4 wait per credential and 32 in all. Past that it answers without waiting: a slower refresh, never an error.
-- `wait` stays well under the 60 seconds after which `URLSession` gives up by default [10], and under common proxies'
+- `wait` stays well under the 60 seconds after which `URLSession` gives up by default [8], and under common proxies'
   idle limits. `docs/configuration.md` will say what a proxy must allow.
 
 ### 5.3 In the app
 
-- **On coming to the front:** show the stored figures with their time ("as of 08:10"), ask `/changes`, reload what the
-  screen shows if the state moved, then start the loop.
-- **The loop** never asks more often than every 5 seconds when nothing changed. After a failure it waits 1, 2, 4 and
-  so on up to 30 seconds, and starts over when the network comes back.
+- **On coming to the front:** show the stored figures with the time of the oldest ("as of 08:10"), ask `/changes`,
+  refresh, then start the loop.
+- **A refresh compares each answer's own tag** with the latest state, and reloads every one the screen shows that
+  differs or is missing. It happens on coming to the front, on opening a screen and after **every** answer of the
+  loop, even one that says nothing changed: if four of Home's five answers reloaded and one failed, only that one's
+  old tag tells. An answer that never has a tag is reloaded when its screen opens or the state moves.
+- **The loop** starts a question at most every 5 seconds when nothing changed, so a change can take that long to show
+  when the server answers without waiting. After a failure, of the question or of a reload, it waits 1, 2, 4 and so on
+  up to 30 seconds, and starts over when the network comes back.
 - **Reloading replaces figures in place,** with no spinner over them. Leaving the front ends the loop.
 - **Server unreachable** is a normal state, since the VPN may be off: stored figures, their time, one quiet line.
 
 ### 5.4 In the background: nothing at first
 
 **Background refresh** is left out: the phone is mostly locked then, the VPN may be down, and the token would need a
-weaker Keychain class, all to save a second on opening. The API needs nothing more for it.
-
-**Push notifications** are left out. A server that holds the app maker's signing key sends them through Apple [11].
-That key can't be given to every household, so someone would run a relay that learns when each household has news, and
-coffer's outbound allow-list would open to it. A silent push may be throttled or never arrive [12]. Nothing here is
-urgent: a question waits until the app is opened (§7.5).
+weaker Keychain class. **Push notifications** too: whoever sends them holds the app maker's signing key [9], so someone
+would run a relay that learns when each household has news, and coffer's outbound allow-list would open to it. A silent
+push may never arrive [9]. Nothing here is urgent: a question waits (§7.5).
 
 ## 6. Writing from the app
 
-Every operation of `/api/v1` is open to it, at the member's role. These are the ones its screens need:
+Every operation of `/api/v1` is open to it at the member's role, but for §3.4's refusals. Its screens need these:
 
 | What a person does | Operation | Two people at once | Answer lost, sent again |
 |---|---|---|---|
@@ -261,16 +254,24 @@ Every operation of `/api/v1` is open to it, at the member's role. These are the 
 | Say a bill is paid or skipped | `settlePlanItem`, `unsettlePlanItem` | Last one stands, both audited | Same result |
 | Set a category apart (§7.2) | `updateCategory` | Last one stands | Same result |
 | Answer an agent (§7.5) | new | First answer stands, 409 for another | Same answer again succeeds |
-| Enter a purchase by hand | `createTransaction` | Not applicable | `Idempotency-Key` |
+| Enter a purchase by hand | `createTransaction` | Not applicable | `Idempotency-Key`, for 24 hours; then the person decides |
 
 **Rules for the app**
 
 - Always send `expected_revision`. On a 409 read the transaction again. If it already says what the person asked for,
   that is success; otherwise show both and let them choose. Never resend with the new revision by itself.
-- Send an `Idempotency-Key`, a new UUID for each action, on every create that takes one. It is kept across retries,
-  not made again for each.
+- Send an `Idempotency-Key`, a new UUID for each action, on every create that takes one. Before the first sending,
+  store it with the form and the time; keep all three across retries and restarts of the app.
+- **The server forgets a key after 24 hours,** and would then create a second purchase. Past 23 hours from the first
+  sending, or if the phone's clock went back, never resend by itself. Say that the first try may have gone through,
+  show what `listTransactions` has on that account for that amount within 4 days of the purchase's date, and let the
+  person say "it's there" or "enter it", which is a new action with a new key.
 - Don't queue writes while offline: an edit made on last week's figures and sent today is the conflict this avoids.
   Say the server can't be reached and keep the form.
+
+**Whose key:** an app session's keys belong to the member, as a browser session's do (`agent: None` in
+`IdempotencyOwner`), so a retry after signing in again still finds the first answer. The rights are
+the same, so nothing leaks. The comments of both `idempotency.rs` files change with it.
 
 **Reach of idempotency keys:** every create but `createAccountForProviderAccount`. That one, binding and merging
 refuse the second time, so nothing is added. **No revisions on categories, plan items or accounts:** a patch sends
@@ -298,8 +299,6 @@ copy of those rules in Swift would one day disagree with the pages and the agent
 
 ### 7.2 Spending against the same time last year
 
-The data is there. What is missing is one place for the dates, and which categories stand apart.
-
 **A mark on a category, `set_apart`:** true for what is big and not monthly, such as taxes or school. It is the
 household's, changed with `updateCategory` in the `categories` area, off by default. It applies to every year at once,
 so both sides follow one rule. Single purchases have no mark: a new roof goes in a category of its own.
@@ -317,18 +316,23 @@ so both sides follow one rule. Single purchases have no mark: a new roof goes in
   the earlier side begins before the household's first transaction, it is `null` with `history_from`. The app then
   says "nothing to compare with before March".
 
-It reads through the same store fragments as `getSpending` and one test holds the two equal.
-
 ### 7.3 What is coming, by date
 
-**The data is there.** `GET /api/v1/coming?through=<day>`, at most 12 months ahead: each planned bill, income and
-one-off with its date, amount, direction, whether it is approximate, and whether its category is set apart; goals by
-their due date. The forecast's own occurrences, not a second calculation. Budgets are left out: they have no day.
+`GET /api/v1/coming?through=<day>`, at most 12 months ahead: each planned bill, income and one-off with its date,
+amount, direction, whether it is approximate, and whether its category is set apart. They are the forecast's own
+occurrences, not a second calculation.
+
+- **Late:** a bill or one-off dated before today and still owed is listed at its own date, marked `late`, with what is
+  still owed. That is its forecast line's `unpaid`; the ones to come add up to the line's `gross`.
+- **Settled, paid or arrived early:** left out, as the forecast leaves them out.
+- **Goals** are a list apart, by due date, with the target and what is still missing. The forecast sets money aside for
+  them month by month, so the two aren't compared. **Budgets** are left out: they have no day.
 
 ### 7.4 Why net worth moved, and paid in against earned
 
 **`GET /api/v1/reports/net-worth-change?from=…&to=…`** in the display currency: the value on both days and the parts
-between them. The parts always add up, because the last one is what is left.
+between them. The parts always add up, because the last one is what is left. So adding up proves nothing: the tests
+state each part's amount.
 
 | Part | From | Sure? |
 |---|---|---|
@@ -336,26 +340,28 @@ between them. The parts always add up, because the last one is what is left.
 | Paid down | Change of what loans and mortgages owe | Yes |
 | Earned | Investments' change less what was paid in | An estimate, see below |
 | Revalued | Change of homes, vehicles and the like, entered by hand | Yes, on the days entered |
-| Exchange rates | Balances held in another currency at the two days' rates | Yes |
+| Exchange rates | Each opening balance in another currency, times the change of its rate. Every other part is converted at the last day's rate | Yes |
 | Accounts added or closed | An account whose first value falls in the period: it arrived, nobody earned it | Yes |
 | Not explained | The rest | Shown, never spread over the others |
 
-*Saved* is close to the monthly saving of `getFuture` but can't be it: that one counts dividends and loan payments as
-saved, which here belong to *earned* and *paid down*. The answer says so.
+*Saved* is close to the monthly saving of `getFuture` but can't be it: that one averages 12 whole months and can count
+loan payments as saved (a caution says so), which here are *paid down*. Both leave what investments earn out of saving.
+The answer says so.
 
 **Paid in and earned, per investment account,** in the same answer:
 
-- *Paid in* is the net of transactions on the account that are linked to an account outside the investments, plus
-  those filed as a transfer without a link.
+- *Paid in* is the net of what crossed **this account's own border**: its transactions linked to any other account,
+  another investment included, plus those filed as a transfer without a link.
+- *Over all investments*, paid in is the sum of the accounts', so a move between two of them cancels: 10,000 moved is
+  −10,000 paid in on one, +10,000 on the other, zero in all, and nothing earned anywhere. While only one side falls in
+  the period it stays in the sum, since the money left one balance and hasn't reached the other.
 - *Earned* is the change of the balance less paid in. Dividends and fees inside the account are part of it.
 - *Not filed* is what sits on the account with no category and no link. It could be a pay contribution or a dividend.
   While it isn't zero the split is `provisional`, with the amount.
 - An account known only by balances, with no transactions, answers its change and `paid_in: null`.
 
-**This one needs a person or an agent as well as code.** Contributions taken from pay never pass through a bank
-account, so nothing links them; someone has to file them as transfers, or write a rule that does. Over short periods
-the split is rough, since a balance and its transactions can be reported on different days.
-
+**This one needs a person or an agent as well as code.** Nothing links contributions taken from pay: someone files
+them as transfers, or writes a rule. Over short periods the split is rough, since banks report the two on different days.
 **Holdings, cost and returns** aren't in coffer, and SimpleFin's protocol documents none. They need Plaid's
 separate investments product, or entry by hand, and a design of their own.
 
@@ -373,125 +379,140 @@ of 200. `listAgentReports` reads them.
 - At most 3 open per agent. The question in up to 300 characters, 2 to 4 answers of up to 60, what happens if nobody
   answers (required), an optional transaction or plan item it is about, and a last day.
 - `answerQuestion` takes one of the answers. **Only a person can answer**, signed in or from the app: an agent must
-  not answer for the household.
+  not answer for the household. The policy gets a requirement for it that names `Session` and `App`.
 - **Answering changes nothing in coffer.** The agent reads it with `listQuestions` at its next run and acts with its
   own rights, under its own name in the audit log.
 
 Both are written by tokens with a new area, `reports`, and need every account at `transactions`, since their words may
-be about any of them. Both get MCP tools, except answering.
+be about any of them. Both creates take an `Idempotency-Key`. Both get MCP tools, except answering. A token makes at
+most 4 reports and 10 questions in a household day, answered and expired ones counted; past that it is refused.
 
-**An agent's words are untrusted.** They may repeat what a stranger wrote in a payment's description. They are stored
-as plain text without control characters, shown with the agent's name, never made into links, and no answer carries an
-action coffer would run.
+**A token lists only its own reports and questions; people see all.** Otherwise one agent's words, with a person's tap
+on them, would reach an agent with wider rights as an approval. The audit log names a report or question by id and
+never holds its text or the answer's, since other tokens read it. The tools' descriptions say that an answer is a
+choice, not new authority.
+
+**An agent's words are untrusted.** They may repeat what a stranger wrote in a payment's description. Text with a
+control or Unicode format character is refused (§3.2). The rest is stored and shown as plain text with the agent's
+name, never made into links, and no answer carries an action coffer would run.
 
 ## 8. Two programs released apart
 
-**`GET /api/v1/server`**, without a credential:
-
-```json
-{ "product": "coffer", "level": 3, "oldest_app_level": 1 }
-```
+**`GET /api/v1/server`**, without a credential, answers `{ "product": "coffer", "level": 3, "oldest_app_level": 1 }`.
 
 - `level` goes up by one when something an app may need is added. The app knows the level each screen needs and the
   least it can work with.
 - `oldest_app_level` goes up only if something an older app relies on had to change.
-- It doesn't give the version of coffer. To a stranger that is a list of known weaknesses.
+- It leaves out coffer's version, which the app must not depend on. That hides nothing: `openapi.json` is public and
+  gives it.
 
 The app says plainly which side is too old: "Update coffer" when the server is below what it needs, "Update the app"
 when it is itself below `oldest_app_level`, with the stored figures still readable. When one screen needs more than
 the server has, only that screen says so. It asks at sign-in, then once a day, and when it can't read an answer.
 
 **What `/api/v1` promises:** operations, answer fields and optional parameters may be added; none is removed, renamed,
-made narrower or newly required. **A new value of an enum counts as an addition**, so the app must read a value it
-doesn't know as "other". Generated Swift enums fail on one unless told not to, so the Swift library has a test for it.
-A CI check compares `docs/api/openapi.json` with the last release's and fails on anything else. What must break goes
-to `/api/v2`, beside v1 for a time.
+made narrower or newly required, and no answer field that is always there becomes optional or null. **A new value of
+an enum counts as an addition**, so the app must read a value it doesn't know as "other". Generated Swift enums fail
+on one unless told not to. A CI check, in place from the first API change (step 1), compares `docs/api/openapi.json`
+with the last release's and fails on anything else. What must break goes to `/api/v2`, beside v1 for a time.
 
 ## 9. What a reviewer should attack
 
-1. **Another app takes the code** by registering the same scheme: useless without the verifier. Or it opens the sheet
-   itself with its own challenge: the person must still pass their passkey.
-2. **A link sent to a member** that opens `/app/sign-in` with an attacker's challenge. The code goes to the member's
-   own phone, where the app started no sign-in and refuses the `state`. The label is a lure too: it is shown quoted,
-   after coffer's own sentence.
-3. **Racing the code:** used twice at once, tried after 60 seconds, after the member was disabled, or with a second
-   verifier. Exactly one app session may ever come of it, and the member is read again under the write lock.
-4. **A stolen app token.** It reads everything until it is ended. It must reach no credential, no page and not `/mcp`.
-   Check each `Requirement::Session` and each `matches!` on `Via`.
-5. **What outlives an end.** After ending an app session, disabling its member or removing a passkey: a request in
-   flight, a held `/changes`, an idempotent replay. `begin_for` must know the new kind.
-6. **A tag taken too late**, or shared between credentials (§4.3, §4.4).
+1. **A false server** that passes the sheet on to the real one: `iss` must stop the app before it sends anything.
+2. **A sent link plus a hostile app** on the phone that registered the scheme and knows the verifier: the begin header
+   stops it. **What stays, for the threat model:** a hostile app can open the sheet itself with its own challenge. The
+   server can't tell which app asked (RFC 8252 §8.6), so only the page's words and the passkey stand in its way.
+3. **Racing the code:** used twice at once, after 60 seconds, with a second verifier, or after a passkey was removed,
+   the member re-enrolled or was disabled between code and exchange. At most one app session ever becomes usable.
+4. **A stolen app token.** It reads everything until it is ended. It must reach no credential, no member, no page and
+   not `/mcp`. Check each `Requirement`, not only `Session`, and each `matches!` on `Via`.
+5. **What outlives an end:** a request in flight, a held `/changes`, an idempotent replay. `begin_for` must know `App`.
+6. **A tag taken too late**, shared between credentials, or on an answer that follows the clock (§4.3, §4.4).
 7. **A limited token learning of hidden accounts** through the state, a tag, `/changes`, the agents' counts or a
    question's subject.
-8. **Held requests used to exhaust the server:** many credentials, connections dropped and reopened, a held request at
-   shutdown.
+8. **Exhausting the server:** held requests dropped and reopened, or at shutdown; reports and questions past the daily
+   limit; codes looked up under the write lock.
 9. **Operations without a credential:** `/api/v1/server`, the page and the exchange. Memory stays bounded, and they
    tell no more than sign-in does about which usernames exist.
-10. **Agents' words** as a lure, as an instruction to the next agent that reads them, or as markup.
-11. **A lost phone.** The Keychain item and the stored figures. The app should offer Face ID on opening and cover its
-    screen when it leaves the front.
+10. **Agents' words** as a lure, as markup, or as an approval that another agent reads.
+11. **A lost phone.** The Keychain item, the stored figures, Face ID, and a screen covered off the front.
 
-`docs/threat-model.md` gains the app session as an asset in the first build step.
+`docs/threat-model.md` gains the app session as an asset in step 1, and what stays of point 2 in step 2.
 
 ## 10. Build steps
 
-Each is one pull request with its documentation, API snapshot and tests. Steps 1 to 3 let work on the app start
-against a real server; 5 to 9 don't depend on each other, but for 9 on 8's area.
+Step 0 comes first and alone. Each other step is one pull request with its documentation, API snapshot and tests.
+Steps 1 to 3 let work on the app start against a real server; 5 to 9 don't depend on each other, but for 9 on 8's area.
 
-1. **App sessions.** The table, `Via::App`, the token kind, the policy, the audit column, `createAppSession`,
-   sign-out, `getMe` and `/api/v1/server`. *Accepted when* an app session reads and writes as its member in the policy
-   tests; every credential operation and `/mcp` refuse it; the audit entry names the app; ending it, disabling the
-   member and removing a passkey each stop a write already in flight. Security review.
-2. **The sign-in page** and the list of apps on the account page. *Accepted when* a small test app signs in on a real
-   phone, over a private network, with a passkey made in a browser, begun with the check of §3.2; the end-to-end tests
-   do the same with the soft passkey; a code fails when reused, late or with a wrong verifier. Security review.
+0. **The trial on a real phone,** with a throwaway page and test app, never merged. *Accepted when*, on a private
+   network with a passkey made in a browser, the begin header reaches the server, the page opens the callback after
+   the passkey prompt, and the app reads `code`, `state` and `iss` from it. The result is written in §3.2. If the page
+   can't navigate by itself, try a button the person taps; if that or the header fails, stop and revise §3 first.
+1. **App sessions, and the promise of `/api/v1` checked in CI** (§8). The table, `Via::App`, the token kind, the
+   ceremony and its code, the policy, the audit column and entries, `createAppSession`, `getAppSession`, sign-out and
+   `/api/v1/server`. *Accepted when* an app session reads and writes as its member; every credential operation,
+   `ManageMembers`, `ManageInvites` and `/mcp` refuse it, with a policy test for each action; `getMe`'s schema is
+   unchanged; the audit entries name the app; removing a passkey, re-enrolling, disabling the member and replacing the
+   server key each end it, stop a write in flight, and leave a code from before unusable; a code fails when reused,
+   late or with a wrong verifier; a retry after signing in again replays. In CI, removing a field, making one null or
+   requiring a new one fails the check. Security review.
+2. **The sign-in page** and the list of apps on the account page. *Accepted when* the test app signs in on a real phone
+   as in step 0; the end-to-end tests do the same with the soft passkey; without the begin header, or with a malformed
+   `challenge`, `state` or `device`, no passkey is asked for; the callback's `iss` is the public origin; a waiting
+   session isn't listed. Security review.
 3. **The state.** The number, quiet transactions, `/api/v1/changes` without `wait`, tags, `304` and cache headers.
-   *Accepted when* the tests of §4.3 pass; a limited token gets no tag; a restart moves the state; the cost is
-   measured on a small machine and written in the pull request.
-4. **The held question.** `wait`, waking, limits, stopping. *Accepted when* a write by an agent is answered in under 2
-   seconds; ending the session answers `401`; the server stops at once with 32 waiting; an unwoken change, midnight
-   among them, shows within 25 seconds.
+   *Accepted when* the tests of §4.3 pass, a corrected clock among them; `listConnections` and `getAppSession` carry
+   no tag; an old tag gets a full answer even when `/changes` has nothing new; a limited token gets no tag; a restart
+   moves the state; the cost is measured on a small machine and written in the pull request.
+4. **The held question.** `wait`, waking, limits, stopping. *Accepted when* a write by an agent answers a question
+   **already held** in under 2 seconds; a write just before the deadline doesn't push the answer past it; ending the
+   session answers `401`, and a grant taken away `403`; the server stops at once with 32 waiting, some in their last
+   second; an unwoken change, midnight among them, shows by the deadline.
 5. **Spending compared**, with `set_apart` on categories, its box on the categories page and its MCP tool. *Accepted
-   when* its totals equal `getSpending`'s for the same dates; `everyday` and `set_apart` add up to the whole; a leap
+   when* its totals equal `getSpending`'s for the same dates, read through the same store fragments; `everyday` and `set_apart` add up to the whole; a leap
    day, a short history and two currencies are covered.
-6. **What is coming, by date.** *Accepted when* its amounts add up to the forecast's for the same window.
-7. **Why net worth moved**, with paid in and earned per account. *Accepted when* the parts add up to the change
-   exactly in every fixture, and an unfiled deposit makes the split provisional instead of looking like a gain.
-8. **What the agents did:** the counts and the weekly report, with the `reports` area. *Accepted when* the counts
-   match the audit log and a token without the area is refused.
-9. **Agents' questions.** *Accepted when* no agent token can answer one, a second different answer is a 409, and a
-   question with markup or control characters shows as plain text or is refused. Security review.
-10. **The promise of `/api/v1` checked in CI** (§8), before the app's first release. *Accepted when* removing a field,
-    or requiring a new one, fails the check.
+6. **What is coming, by date.** *Accepted when*, for each bill, income and one-off, the dates to come add up to its
+   forecast line's `gross` and the late ones to its `unpaid`, over the same window; a settled bill is absent; a
+   household with only budgets and goals has no dated payment, while its forecast still needs money.
+7. **Why net worth moved**, with paid in and earned per account. *Accepted when* fixtures state every part's amount,
+   with *not explained* at zero where all is known: a move between two investments (nothing earned on either or in
+   all), one whose second side falls after the period, a dividend, a loan payment with principal and interest, a
+   change of rate, an account added. An unfiled deposit makes the split provisional instead of looking like a gain.
+8. **What the agents did:** the counts and the weekly report, with the `reports` area. *Accepted when* the counts match
+   the audit log; a token without the area is refused; one token never sees another's report, there or in the audit
+   log; a fifth report in a day is refused. Security review.
+9. **Agents' questions.** *Accepted when* no agent token can answer one or see another's, in the list or the audit log;
+   a second different answer is a 409; an eleventh question in a day is refused, expired ones counted; markup shows as
+   plain text, and a control or format character is refused. Security review.
 
-**Left out, on purpose:** passkeys inside the app, QR pairing, an event stream, change numbers per area, background
-refresh, push, offline writes, a whole-screen operation and holdings. None is made harder by what is chosen.
+**The Swift library's tests:** an `iss` that differs or is missing sends nothing; a refresh that fails in part or is
+interrupted is finished though `/changes` says nothing changed; a create isn't resent after 23 hours; an unknown enum
+value reads as "other".
 
 ## 11. The owner's decisions
 
 1. **How long does the app stay signed in?** Recommended: until 90 days without opening it, and once a year in any
-   case. Longer means a forgotten phone keeps its access longer, though you can end it from the account page.
+   case. Between the two, Face ID opens it and coffer's page isn't seen. Longer means a forgotten phone keeps its
+   access longer, though you can end it from the account page.
 2. **Should your phone buzz when an agent has a question?** Recommended: no. You see it when you next open the app.
    Buzzing means that a service outside your home learns when coffer has news, and someone has to run it.
-3. **When you tap an answer, should coffer act at once, or the agent at its next run?** Recommended: the agent. It can
-   take until its next run to show, and a mistaken or tricked question can then never change your money by itself.
+3. **When you tap an answer, should coffer act at once, or the agent at its next run?** Recommended: the agent that
+   asked, the only one that sees your answer. It can take until its next run to show, and a mistaken or tricked
+   question can then never change your money by itself.
 4. **Is "big and not every month" one list for the whole household?** Recommended: yes, chosen per category, so that
    everyone and the agents see the same "everyday" figure.
 
 ## Sources
 
-Read on 2026-12-24; RFC 8252, RFC 9111 and the event stream standard only as extracted passages. A search found
-nothing official on changes to these parts in iOS 27, so the trial on a phone (step 2) is what confirms them.
+Read on 2026-12-24, the RFCs only as extracted passages, RFC 7636 not at all. Nothing
+official was found on changes to these parts in iOS 27: the trial on a phone (step 0) is what confirms them.
 
 1. Apple, [Supporting passkeys](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys)
 2. Apple, [Associated Domains Entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.associated-domains) and [Supporting associated domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
-3. Apple, [ASWebAuthenticationSession](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession)
-4. [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252), OAuth 2.0 for native apps, §5, §6, §7.1, §7.2 and §8.1
+3. Apple, [ASWebAuthenticationSession](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession) and its [additionalHeaderFields](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession/additionalheaderfields)
+4. [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252), OAuth 2.0 for native apps, §5 to §8; [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636), PKCE, §4.2; [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700), OAuth 2.0 security, §4.4; [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207), the issuer in the answer, §2
 5. Apple, [kSecAttrAccessibleWhenUnlockedThisDeviceOnly](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly)
 6. [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110), HTTP semantics, §8.8.1, §8.8.3 and §13.1.2
 7. [RFC 9111](https://www.rfc-editor.org/rfc/rfc9111), HTTP caching, §5.2.2.4 and §5.2.2.7
-8. Apple, [URLSession.bytes(for:delegate:)](https://developer.apple.com/documentation/foundation/urlsession/bytes(for:delegate:))
-9. WHATWG, [Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
-10. Apple, [timeoutIntervalForRequest](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/timeoutintervalforrequest)
-11. Apple, [Setting up a remote notification server](https://developer.apple.com/documentation/usernotifications/setting-up-a-remote-notification-server)
-12. Apple, [Pushing background updates to your app](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)
+8. Apple, [timeoutIntervalForRequest](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/timeoutintervalforrequest)
+9. Apple, [Setting up a remote notification server](https://developer.apple.com/documentation/usernotifications/setting-up-a-remote-notification-server) and [Pushing background updates to your app](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)
