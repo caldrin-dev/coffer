@@ -1,6 +1,10 @@
 //! Signing the phone app in, through the real router with soft passkeys: the page, the approval,
 //! the code, the token, and what ends it.
 
+mod bounds;
+mod endings;
+mod unsaid;
+
 use std::collections::BTreeSet;
 
 use super::*;
@@ -274,11 +278,10 @@ async fn there_is_no_page_without_the_begin_header_or_for_a_malformed_request() 
         ),
         ("no name", "device", ""),
         ("a name that hides", "device", "a\u{202e}b"),
-        ("another address", "return_to", "https://evil.example/"),
         (
-            "an address with more",
+            "an address to go back to",
             "return_to",
-            "dev.caldrin.coffer:/signed-in/x",
+            "dev.caldrin.coffer:/signed-in",
         ),
         ("a field nobody knows", "scope", "x"),
     ] {
@@ -288,10 +291,8 @@ async fn there_is_no_page_without_the_begin_header_or_for_a_malformed_request() 
         assert_eq!(page.status, StatusCode::NOT_FOUND, "{case}");
         assert!(!page.body.contains("data-app-page"), "{case}");
     }
-    let mut named = whole.to_vec();
-    named.push(("return_to", "dev.caldrin.coffer:/signed-in"));
-    let page = open_at(&mut browser, &address(&named)).await;
-    assert_eq!(page.status, StatusCode::OK, "the listed address, whole");
+    let page = open_at(&mut browser, &address(&whole)).await;
+    assert_eq!(page.status, StatusCode::OK, "what they all vary");
 }
 
 #[tokio::test]
@@ -374,38 +375,53 @@ async fn a_code_works_once_with_its_verifier_and_every_failure_answers_the_same(
 }
 
 #[tokio::test]
-async fn each_step_expires() {
+async fn a_page_opened_ten_minutes_ago_begins_and_finishes_nothing() {
     let (server, _, mut auth) = with_admin().await;
     let mut sheet = Browser::new(&server);
     let second = SignedDuration::from_secs(1);
-
     let page = open(&mut sheet).await;
     server.clock.advance(SignedDuration::from_mins(10) - second);
     let answer = signed(&mut sheet, &mut auth, "alice", &page).await;
+
     server.clock.advance(second);
+
+    let late = sheet.post_json("/auth/app/finish", &answer).await;
+    assert_eq!(late.status, StatusCode::BAD_REQUEST, "to finish");
     let body = json!({"page": page, "username": "alice"});
     let late = sheet.post_json("/auth/app/begin", &body).await;
-    assert_eq!(late.status, StatusCode::BAD_REQUEST, "the page, to begin");
-    let late = sheet.post_json("/auth/app/finish", &answer).await;
-    assert_eq!(late.status, StatusCode::BAD_REQUEST, "the page, to finish");
+    assert_eq!(late.status, StatusCode::BAD_REQUEST, "to begin");
+}
 
+#[tokio::test]
+async fn a_prompt_answered_after_two_minutes_approves_nothing() {
+    let (server, _, mut auth) = with_admin().await;
+    let mut sheet = Browser::new(&server);
     let page = open(&mut sheet).await;
     let answer = signed(&mut sheet, &mut auth, "alice", &page).await;
     server.clock.advance(SignedDuration::from_secs(120));
     let late = sheet.post_json("/auth/app/finish", &answer).await;
-    assert_eq!(late.status, StatusCode::BAD_REQUEST, "the prompt");
+    assert_eq!(late.status, StatusCode::BAD_REQUEST);
+}
 
+#[tokio::test]
+async fn a_code_lives_a_minute() {
+    let (server, _, mut auth) = with_admin().await;
     let code = code_for(&server, &mut auth, "alice").await;
     server.clock.advance(SignedDuration::from_secs(60));
     let late = exchange(&server, &code, VERIFIER).await;
-    assert_eq!(late.0, StatusCode::BAD_REQUEST, "the code");
+    assert_eq!(late.0, StatusCode::BAD_REQUEST);
     let code = code_for(&server, &mut auth, "alice").await;
     server.clock.advance(SignedDuration::from_secs(59));
     assert_eq!(
         exchange(&server, &code, VERIFIER).await.0,
         StatusCode::CREATED
     );
+}
 
+#[tokio::test]
+async fn an_app_unused_for_90_days_is_signed_out() {
+    let (server, _, mut auth) = with_admin().await;
+    let second = SignedDuration::from_secs(1);
     let token = app(&server, &mut auth, "alice").await;
     server
         .clock
@@ -434,84 +450,6 @@ async fn use_is_recorded_once_a_minute() {
         seen.push(apps[0].last_used_at.duration_since(began).as_secs());
     }
     assert_eq!(seen, [0, 60, 60]);
-}
-
-/// Each way a member's access ends, on an app in use and on one whose code still waits.
-#[tokio::test]
-async fn what_ends_a_members_access_ends_their_app_and_its_waiting_code() {
-    for case in [
-        "disabled",
-        "enrolled again",
-        "signed out on the account page",
-    ] {
-        let (server, mut admin, _) = with_admin().await;
-        let (mut auth, bob) = with_bob(&server).await;
-        let token = app(&server, &mut auth, "bob").await;
-        let waiting = code_for(&server, &mut auth, "bob").await;
-        let boss = in_browser(alice(&server).await, Role::Admin);
-        match case {
-            "disabled" => {
-                let path = format!("/admin/members/{bob}/disable");
-                let csrf = admin.get("/account").await.csrf();
-                let done = admin.post_form(&path, &[("csrf", &csrf)]).await;
-                assert_eq!(done.status, StatusCode::SEE_OTHER, "{case}");
-            }
-            "enrolled again" => {
-                let link = server
-                    .identity
-                    .create_reenroll(&boss, Check::AssumedForTests, bob)
-                    .await
-                    .unwrap();
-                let mut fresh = server.authenticator();
-                Browser::new(&server)
-                    .enroll(&mut fresh, &link, "bob", "Bob")
-                    .await;
-            }
-            _ => {
-                let mut laptop = Browser::new(&server);
-                laptop.login(&mut auth, "bob").await;
-                let page = laptop.get("/account").await;
-                let done = laptop
-                    .post_form("/account/apps/end", &[("csrf", &page.csrf())])
-                    .await;
-                assert_eq!(done.status, StatusCode::SEE_OTHER, "{case}");
-            }
-        }
-        assert_eq!(
-            current(&server, &token).await.0,
-            StatusCode::UNAUTHORIZED,
-            "{case}: in use"
-        );
-        assert_eq!(
-            exchange(&server, &waiting, VERIFIER).await.0,
-            StatusCode::BAD_REQUEST,
-            "{case}: waiting"
-        );
-    }
-}
-
-/// Whichever comes first, nothing works afterwards.
-#[tokio::test]
-async fn an_exchange_racing_the_end_of_access_leaves_no_app() {
-    for _ in 0..8 {
-        let (server, ..) = with_admin().await;
-        let (mut auth, bob) = with_bob(&server).await;
-        let boss = in_browser(alice(&server).await, Role::Admin);
-        let code = code_for(&server, &mut auth, "bob").await;
-
-        let (ended, exchanged) = tokio::join!(
-            server.identity.disable_member(&boss, bob),
-            exchange(&server, &code, VERIFIER)
-        );
-
-        ended.unwrap();
-        if let Some(token) = exchanged.1["token"].as_str() {
-            assert_eq!(current(&server, token).await.0, StatusCode::UNAUTHORIZED);
-        }
-        let now = server.clock.now();
-        let left = server.store.list_app_sessions(bob, now).await.unwrap();
-        assert_eq!(left, []);
-    }
 }
 
 #[tokio::test]
@@ -598,17 +536,12 @@ async fn an_app_may_do_what_its_member_may_at_every_operation() {
                 }
                 let method: Method = method.to_uppercase().parse().unwrap();
                 let body = (method != Method::GET).then(|| json!({}));
-                let ask = |token: String| {
-                    call(
-                        &server,
-                        method.clone(),
-                        &uri,
-                        Some(leak(token)),
-                        body.clone(),
-                    )
+                let ask = async |token: &str| {
+                    let body = body.clone();
+                    call(&server, method.clone(), &uri, Some(token), body).await
                 };
-                let as_app = ask(phone.clone()).await.0;
-                let as_agent = ask(agent.expose_secret().to_owned()).await.0;
+                let as_app = ask(&phone).await.0;
+                let as_agent = ask(agent.expose_secret()).await.0;
                 if as_app != as_agent {
                     different.insert((operation, as_app.as_u16(), as_agent.as_u16()));
                 }
@@ -617,11 +550,6 @@ async fn an_app_may_do_what_its_member_may_at_every_operation() {
         let expected = BTreeSet::from([("getAppSession", 200, 404), ("getMe", 403, 200)]);
         assert_eq!(different, expected, "{name}");
     }
-}
-
-/// Lets a request of the walk above borrow its token for as long as it runs.
-fn leak(token: String) -> &'static str {
-    Box::leak(token.into_boxed_str())
 }
 
 #[tokio::test]
