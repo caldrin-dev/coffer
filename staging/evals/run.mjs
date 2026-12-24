@@ -1,6 +1,6 @@
 // Runs the evals. See CONTRIBUTING.md, "Agent evals".
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
 import { Mcp } from '../e2e/support/mcp.mjs';
 import { canary } from './canary.mjs';
@@ -10,12 +10,14 @@ import { CLIENTS, killClients, runClient } from './client/run.mjs';
 import { costOf } from './cost.mjs';
 import { dollars, shown } from './effort.mjs';
 import { judge } from './endstate.mjs';
-import { readOptions, UsageError, USAGE } from './options.mjs';
+import { readOptions, usedTokens, UsageError, USAGE, whyStop } from './options.mjs';
 import { imageRanOn, sizeOfTools } from './ran-on.mjs';
-import { blindReplies } from './replies.mjs';
-import { agentName, outcomeOf, writeReport } from './report.mjs';
+import { checkReadings } from './readings.mjs';
+import { agentName, blindReplies } from './replies.mjs';
+import { whyNotCounted, writeReport } from './report.mjs';
 import { scorecard } from './scorecard.mjs';
 import { scrub } from './scrub.mjs';
+import { TASKS } from './tasks/index.mjs';
 import { World } from './world.mjs';
 
 // The longest one agent may take over one chore.
@@ -66,11 +68,9 @@ async function oneRun({ client, model }, task, limitMs) {
       });
     }
     const seen = await world.endState(task);
-    const verdict = judge(task, seen, done.reply);
     // The ids the client says it ran, beside the name asked for.
     const { stdout, stderr, model: started, ...rest } = done;
     const answered = (done.usage ?? []).map((one) => one.model).filter(Boolean);
-    const failure = done.problem ?? (done.finished ? undefined : stderr.slice(-400));
     const run = {
       ...rest,
       client,
@@ -79,12 +79,12 @@ async function oneRun({ client, model }, task, limitMs) {
       tokens: tokensOf(done.usage),
       cost: costOf(done.usage),
       task: task.name,
-      problem: done.timedOut ? 'it took too long' : failure,
-      verdict,
+      problem: done.problem ?? (done.finished ? undefined : stderr.slice(-400)),
+      verdict: judge(task, seen),
       how: scorecard(task, done.calls, writers),
       seen,
     };
-    run.outcome = outcomeOf(run);
+    run.notCounted = whyNotCounted(run);
     // Asked once all is judged, with the agent's own token.
     const tools = sizeOfTools(await new Mcp(world.server.base, world.agentToken).tools());
     return { run, transcript: stdout, secrets: world.secrets, tools };
@@ -110,38 +110,29 @@ async function runAgents(options) {
   const deadline = Date.now() + options.maxMinutes * 60_000;
   const ranOn = {
     image: imageRanOn(),
-    clients: Object.fromEntries(clients.map((name) => [name, undefined])),
+    clients: Object.fromEntries(clients.map((name) => [name, null])),
     tools: {},
     from: new Date().toISOString(),
-    to: undefined,
   };
   const runs = [];
   const secrets = [];
-  let used = 0;
   let stopped;
   let report;
   const save = () => {
     ranOn.to = new Date().toISOString();
-    const { files, key, toRead } = blindReplies(tasks, runs);
-    report = scrub(writeReport({ tasks, runs, planned, stopped, ranOn, toRead }), secrets);
-    write('results.json', scrub(JSON.stringify({ planned, stopped, used, ranOn, runs }, null, 2), secrets));
+    const { files, key } = blindReplies(tasks, runs);
+    report = scrub(writeReport({ tasks, runs, planned, stopped, ranOn, key }), secrets);
+    write('results.json', scrub(JSON.stringify({ planned, stopped, ranOn, runs }, null, 2), secrets));
     write('report.txt', report);
     write('replies-key.json', JSON.stringify(key, null, 2));
     for (const [name, text] of Object.entries(files)) write(join('replies', name), scrub(text, secrets));
-  };
-  const whyStop = () => {
-    if (interrupted) return 'it was interrupted';
-    if (runs.at(-1)?.limited) return `${runs.at(-1).client} reached a usage or rate limit`;
-    if (Date.now() >= deadline) return `the ${options.maxMinutes} minutes are up`;
-    if (options.maxTokens && used >= options.maxTokens) return 'the token limit is reached';
-    return undefined;
   };
 
   // A batch is each task once with each model, so stopping early leaves a fair comparison.
   for (let batch = 1; batch <= rounds && !stopped; batch += 1) {
     for (const task of tasks) {
       for (const agent of agents) {
-        stopped = whyStop();
+        stopped = whyStop(options, runs, { interrupted, timeUp: Date.now() >= deadline });
         if (stopped) break;
         const number = runs.length + 1;
         const limitMs = Math.min(RUN_LIMIT_MS, deadline - Date.now());
@@ -149,22 +140,18 @@ async function runAgents(options) {
         secrets.push(...own);
         ranOn.tools[task.name] = tools;
         ranOn.clients[agent.client] ??= run.version;
-        // A run cut short doesn't say what it used: count it as the dearest one so far.
-        const known = runs.map(({ tokens }) => totalTokens(tokens) ?? 0);
-        const tokens = totalTokens(run.tokens) ?? Math.max(0, ...known);
-        used += tokens;
         runs.push({ number, batch, ...run });
         write(`run-${number}.jsonl`, scrub(transcript, secrets));
         save();
         console.log(
-          `${number}/${planned} ${agentName(agent)}, ${task.name}: ${run.outcome}, ${shown(run.turns)} turns, ` +
-            `${run.how.calls} calls, ${shown(totalTokens(run.tokens))} tokens, about ${dollars(run.cost)}; ` +
-            `${shown(used)} tokens so far`,
+          `${number}/${planned} ${agentName(agent)}, ${task.name}: ${run.notCounted ? 'not counted' : run.verdict.result}, ` +
+            `${shown(run.turns)} turns, ${run.how.calls} calls, ${shown(totalTokens(run.tokens))} tokens, about ${dollars(run.cost)}; ` +
+            `${shown(usedTokens(runs))} tokens so far`,
         );
       }
       if (stopped) break;
     }
-    console.log(`batch ${batch} of ${rounds} over: ${used.toLocaleString('en-US')} tokens used so far\n`);
+    if (!stopped) console.log(`batch ${batch} of ${rounds} over: ${shown(usedTokens(runs))} tokens used so far\n`);
   }
   if (runs.length === planned) stopped = undefined;
   if (runs.length > 0) {
@@ -175,6 +162,24 @@ async function runAgents(options) {
   return !stopped;
 }
 
+function readJson(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    throw new UsageError(`${path} can't be read: ${error.message}`);
+  }
+}
+
+// The report of runs made before, with what the readers said. It starts nothing.
+function reportAgain({ folder, readings }) {
+  const key = readJson(join(folder, 'replies-key.json'));
+  const readers = readings.map((path) => checkReadings(readJson(path), basename(path), key));
+  const report = scrub(writeReport({ tasks: TASKS, ...readJson(join(folder, 'results.json')), key, readers }));
+  writeFileSync(join(folder, 'report.txt'), report, { mode: 0o600 });
+  console.log(report);
+  return true;
+}
+
 try {
   const options = readOptions(process.argv.slice(2));
   const modes = {
@@ -182,6 +187,7 @@ try {
     check: () => check(options),
     canary: () => proveIsolation(options.clients),
     agents: () => runAgents(options),
+    report: () => reportAgain(options),
   };
   const good = await modes[options.mode]();
   process.exitCode = good ? 0 : 1;

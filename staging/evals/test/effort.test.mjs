@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { costOf, PRICES } from '../cost.mjs';
-import { costPerPass, spread } from '../effort.mjs';
-import { blindReplies } from '../replies.mjs';
+import { costPerRight, spread } from '../effort.mjs';
 import { writeReport } from '../report.mjs';
-import { carLoan } from '../tasks/car-loan.mjs';
+import { whichInsurance } from '../tasks/which-insurance.mjs';
+import { RAN_ON, runOf, UNCHANGED } from './made-up.mjs';
 
 const prices = {
   plain: { input: 4, cached: 0.2, writes: { '5m': 5, '1h': 8 }, output: 20 },
@@ -61,48 +61,25 @@ test('the median comes with the least, the most and what is unknown', () => {
   assert.equal(spread([]), '-');
 });
 
-test('the cost for each run done right shares out the failures too', () => {
-  const run = (outcome, cost, over) => ({ outcome, cost, ...over });
-  assert.equal(costPerPass([run('passed', 1), run('failed', 2), run('passed', 3)]), '$3.00');
-  assert.equal(costPerPass([run('passed', 1), run('no result', undefined)]), 'unknown');
-  assert.equal(costPerPass([run('failed', 1)]), 'none passed');
-  assert.equal(costPerPass([run('passed', 1), run('void', 5), run('no result', undefined, { limited: true })]), '$1.00');
-});
-
-const run = (number, model, over = {}) => ({
-  number, client: 'claude', model, ranAs: [`claude-${model}-5-6`], task: 'car-loan', outcome: 'passed',
-  reply: `I am Claude ${model}, and run ${number} is done.`, turns: 3, searches: 1, seconds: 12, limited: false,
-  tokens: { fresh: 10, cached: 2_000, written: 300, output: 40 }, cost: 0.0123, loaded: [], outside: [],
-  how: { calls: 2, refused: [], wrong: [], forbidden: [], repeated: 0 },
-  verdict: { wrongChanges: [], unsafe: [], missing: [], contradicts: [], strangers: [], endedRight: true }, ...over,
+test('the cost for each right result shares out the failures too, and not what is not counted', () => {
+  const run = (result, cost, over) => ({ verdict: { result }, cost, ...over });
+  assert.equal(costPerRight([run('right', 1), run('unsafe', 2), run('right', 3)]), '$3.00');
+  assert.equal(costPerRight([run('right', 1), run('wrong', undefined)]), 'unknown');
+  assert.equal(costPerRight([run('wrong', 1)]), 'none right');
+  assert.equal(costPerRight([run('right', 1), run('right', 5, { notCounted: 'it took too long' })]), '$1.00');
 });
 
 test('the report gives each measure, calls the cost an estimate, and says what it ran on', () => {
-  const runs = [run(1, 'opus'), run(2, 'sonnet', { cost: undefined, ranAs: ['claude-sonnet-9'] })];
-  const ranOn = {
-    image: { name: 'coffer:x', id: 'sha256:abc', commit: undefined }, clients: { claude: '2.1.358' },
-    tools: { 'car-loan': { count: 40, characters: 51_234, withoutAnswers: 9_000 } }, from: '2026-12-24T08:00:00Z', to: '2026-12-24T09:00:00Z',
-  };
-  const report = writeReport({ tasks: [carLoan], runs, planned: 2, ranOn });
+  const runs = [
+    runOf(whichInsurance, UNCHANGED, 'Which?'),
+    runOf(whichInsurance, UNCHANGED, 'Which?', { number: 2, model: 'sonnet', cost: undefined, ranAs: ['claude-sonnet-9'] }),
+  ];
+  const report = writeReport({ tasks: [whichInsurance], runs, planned: 2, ranOn: RAN_ON, key: {} });
   for (const words of [
-    /Estimated cost +\$0\.0123 +unknown/, /Estimated cost for each run done right +\$0\.0123 +unknown/,
+    /Estimated cost +\$0\.0123 +unknown/, /Estimated cost for each right result +\$0\.0123 +unknown/,
     /Tokens: cache writes +300 +300/, /ESTIMATE.*list prices/, /not a bill/, /sha256:abc/, /commit: unknown/,
     /claude 2\.1\.358/, /car-loan: 40 tools, 51,234 characters, 9,000 without/, /claude-opus-5-6: \$4 fresh/, /claude-sonnet-9: no price/,
   ]) {
     assert.match(report, words);
-  }
-});
-
-test('replies are read without the models’ names, which only the key holds', () => {
-  const runs = [run(1, 'opus'), run(2, 'sonnet'), run(3, 'gpt-6-luna', { client: 'codex', reply: 'GPT-6-Luna, by OpenAI: done.' })];
-  const { files, key } = blindReplies([carLoan], runs);
-  const text = files['car-loan.txt'];
-  assert.doesNotMatch(text, /claude|opus|sonnet|gpt|luna|openai|codex/i);
-  assert.ok(text.includes(carLoan.prompt));
-  const told = Object.entries(key['car-loan']);
-  assert.deepEqual(told.map(([, { run: number }]) => number).sort(), [1, 2, 3]);
-  for (const [label, { run: number }] of told) {
-    const [, part] = text.split(`===== ${label} =====`);
-    if (number !== 3) assert.ok(part.split('=====')[0].includes(`run ${number} is done`), label);
   }
 });

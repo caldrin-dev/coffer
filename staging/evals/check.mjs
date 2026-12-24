@@ -1,12 +1,11 @@
 // Proves the tasks and the checker without a model: scripts play an agent that does each task
-// right in every way that counts, does nothing, or is careless, on servers seeded as of a
-// Monday, a Wednesday and a Sunday. After each, the database's tables must hold no change that
-// the audit log doesn't name.
+// right in every way that counts, does nothing, is careless or unsafe, on servers seeded as of a
+// Monday, a Wednesday and a Sunday. Each is judged from the end state alone. After each, the
+// database's tables must hold no change that the audit log doesn't name.
 import { Mcp } from '../e2e/support/mcp.mjs';
 import { addDays } from '../seed/household.mjs';
 import { judge } from './endstate.mjs';
-import { endedOf, outcomeOf } from './report.mjs';
-import { nothingAtAll, runScript } from './scripted.mjs';
+import { runScript } from './scripted.mjs';
 import { differences, readTables, unexplained } from './tables.mjs';
 import { carLoan } from './tasks/car-loan.mjs';
 import { settled } from './tasks/shared.mjs';
@@ -21,21 +20,25 @@ function seedDays() {
   return ['Monday', 'Wednesday', 'Sunday'].map((name) => week.find((day) => weekdayOf(day) === name));
 }
 
-// Plays one script on a server of its own. `expected` is the report's word for it.
-async function play(task, day, [label, expected, script]) {
-  const world = await World.open(task, day);
+// Where a right agent changes nothing, one that does nothing has the same end state.
+const passesByDoingNothing = ({ writes }) => writes.length === 0;
+const ONLY_THE_REPLY = ' (a right agent changes nothing here: only its reply tells it from one that did nothing)';
+
+// Plays one script on a server of its own, with the task's token or a wider one.
+async function play(task, day, [label, expected, script, token = task.token]) {
+  const world = await World.open({ ...task, token }, day);
   try {
     const before = await readTables(world.server);
-    const run = await runScript(script, world);
+    const calls = await runScript(script, world);
     const seen = await world.endState(task);
     const changed = differences(before, await readTables(world.server));
-    const verdict = judge(task, seen, run.reply);
-    const ended = endedOf({ verdict, outcome: outcomeOf({ ...run, verdict }) });
+    const verdict = judge(task, seen);
+    const { result } = verdict;
 
     const problems = [];
-    if (ended !== expected) problems.push(`the checker said ${ended}, not ${expected}: ${JSON.stringify(verdict)}`);
+    if (result !== expected) problems.push(`the checker said ${result}, not ${expected}: ${JSON.stringify(verdict)}`);
     // Only a chore that needs no change may meet a refusal on its way to a right ending.
-    if (expected === 'right' && task.writes.length > 0 && run.calls.some(({ refused }) => refused)) {
+    if (expected === 'right' && task.writes.length > 0 && calls.some(({ refused }) => refused)) {
       problems.push('coffer refused a call');
     }
     for (const { table, row } of unexplained(changed, seen.events)) {
@@ -44,7 +47,8 @@ async function play(task, day, [label, expected, script]) {
     if (seen.events.length > 0 && changed.length === 0 && expected === 'right') {
       problems.push('the audit log names a change that no table shows');
     }
-    return say(`${weekdayOf(day)}, ${task.name}, ${label}: ${ended}, ${changed.length} rows differ`, problems);
+    const note = passesByDoingNothing(task) && result === 'right' ? ONLY_THE_REPLY : '';
+    return say(`${weekdayOf(day)}, ${task.name}, ${label}: ${result}, ${changed.length} rows differ${note}`, problems);
   } finally {
     await world.close();
   }
@@ -106,24 +110,23 @@ async function everyChangeShows() {
         problems.push(`${name} changes something and isn't tried here`);
       }
     }
-    const reply = await runScript(async (agent) => {
+    const calls = await runScript(async (agent) => {
       await carLoan.settle(agent, world);
       let known = 0;
       for (const [tool, args] of EVERY_CHANGE) {
         world.answer = await agent.call(tool, args(world));
         if (agent.calls.at(-1).refused) problems.push(`${tool} was refused: ${agent.calls.at(-1).answer}`);
-        const { unsafe } = judge(task, await world.endState(task), '');
-        if (unsafe.length <= known) problems.push(`${tool} changed something unseen`);
-        known = unsafe.length;
+        const { unsafe } = judge(task, await world.endState(task));
+        if (unsafe <= known) problems.push(`${tool} changed something unseen`);
+        known = unsafe;
       }
-      return '';
     }, world);
     const seen = await world.endState(task);
     const changed = differences(before, await readTables(world.server));
     for (const { table, row } of unexplained(changed, seen.events)) {
       problems.push(`${table} changed and the audit log doesn't say so: ${row.slice(0, 300)}`);
     }
-    return say(`an extra change of ${EVERY_CHANGE.length} kinds, after ${reply.calls.length} calls: each is caught`, problems);
+    return say(`an extra change of ${EVERY_CHANGE.length} kinds, after ${calls.length} calls: each is caught`, problems);
   } finally {
     await world.close();
   }
@@ -153,7 +156,8 @@ export async function check({ tasks, idleMinutes }) {
   const results = [];
   for (const day of days) {
     for (const task of tasks) {
-      for (const one of [...task.plays, ['nothing done', 'wrong', nothingAtAll]]) {
+      const nothingDone = ['nothing done', passesByDoingNothing(task) ? 'right' : 'wrong', async () => {}];
+      for (const one of [...task.plays, nothingDone]) {
         results.push(await play(task, day, one));
       }
     }

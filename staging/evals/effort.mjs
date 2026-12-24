@@ -35,18 +35,14 @@ export function spread(values, show = shown) {
   );
 }
 
-// The runs that finished, those still to read included: what they took is known.
-export const isMeasured = ({ outcome }) => ['passed', 'failed', 'to read'].includes(outcome);
-
-// Everything the model spent, its failures included, over what it got right. A run the test broke
-// or a usage limit cut isn't its doing, and one still to read is neither. One unknown cost makes
-// the whole unknown.
-export function costPerPass(runs) {
-  const own = runs.filter(({ outcome, limited }) => !['void', 'to read'].includes(outcome) && !limited);
-  const passed = own.filter(({ outcome }) => outcome === 'passed').length;
-  if (passed === 0) return 'none passed';
+// Everything the counted runs spent, those that went wrong included, over what came out right. One
+// unknown cost makes the whole unknown.
+export function costPerRight(runs) {
+  const own = runs.filter(({ notCounted }) => !notCounted);
+  const right = own.filter(({ verdict }) => verdict.result === 'right').length;
+  if (right === 0) return 'none right';
   const costs = own.map(({ cost }) => cost);
-  return dollars(costs.includes(undefined) ? undefined : costs.reduce((a, b) => a + b, 0) / passed);
+  return dollars(costs.includes(undefined) ? undefined : costs.reduce((a, b) => a + b, 0) / right);
 }
 
 export function effortPerTask(agents, tasks, runs, nameOf) {
@@ -54,7 +50,7 @@ export function effortPerTask(agents, tasks, runs, nameOf) {
   for (const { name } of tasks) {
     let label = name;
     for (const agent of agents) {
-      const own = runs.filter((run) => run.task === name && nameOf(run) === agent && isMeasured(run));
+      const own = runs.filter((run) => run.task === name && nameOf(run) === agent && !run.notCounted);
       if (own.length === 0) continue;
       rows.push([label, agent, ...MEASURES.map(([, , of, show]) => spread(own.map(of), show))]);
       label = '';
@@ -63,10 +59,10 @@ export function effortPerTask(agents, tasks, runs, nameOf) {
   return rows;
 }
 
-export const effortPerRun = (runs, nameOf, endedOf) => [
-  ['run', 'chore', 'model', 'ended', ...MEASURES.map(([, short]) => short)],
+export const effortPerRun = (runs, nameOf) => [
+  ['run', 'chore', 'model', 'result', ...MEASURES.map(([, short]) => short)],
   ...runs.map((run) => [
-    String(run.number), run.task, nameOf(run), endedOf(run),
+    String(run.number), run.task, nameOf(run), run.notCounted ? 'not counted' : run.verdict.result,
     ...MEASURES.map(([, , of, show = shown]) => show(of(run))),
   ]),
 ];

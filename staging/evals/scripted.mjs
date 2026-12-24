@@ -19,11 +19,9 @@ class ScriptedAgent {
   }
 }
 
-// What a run through a real client answers, from a script.
+// The calls a script made. A play has no reply: the result never depends on one.
 export async function runScript(script, world) {
   const agent = new ScriptedAgent(world);
-  const reply = await script(agent, world);
-  return { calls: agent.calls, reply, outside: [], loaded: [], finished: true, connected: true, seconds: 0 };
+  await script(agent, world);
+  return agent.calls;
 }
-
-export const nothingAtAll = async () => 'OK.';

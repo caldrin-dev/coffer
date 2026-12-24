@@ -9,6 +9,7 @@
 #   scripts/staging.sh token               the seeded admin's agent token
 #   scripts/staging.sh test [args]         the end-to-end tests, args going to Playwright
 #   scripts/staging.sh eval --check        the agent evals' own proof, without a model
+#   scripts/staging.sh eval --report <dir> an eval's report again, with what readers said
 #   scripts/staging.sh eval [args]         agent evals (args and limits: CONTRIBUTING.md)
 #   scripts/staging.sh template [days]     make sure the templates for these days exist
 #   scripts/staging.sh start <port> [day]  a throwaway server on a copy of the template
@@ -319,7 +320,7 @@ case "${1:-}" in
     shift
     [ -d "$root/staging/e2e/node_modules" ] || npm ci --prefix "$root/staging/e2e"
     # These start no server, or not yet: a wrong option is refused before anything is built.
-    if [ "$#" -eq 0 ] || [[ " $* " == *" --canary "* ]]; then
+    if [ "$#" -eq 0 ] || [[ " $* " =~ \ --(canary|report)\  ]]; then
       node "$root/staging/evals/run.mjs" "$@"
       exit
     fi

@@ -1,6 +1,7 @@
 // The command line. Nothing in it names a server: the evals only talk to those they start.
 import { parseArgs } from 'node:util';
 
+import { totalTokens } from './client/output.mjs';
 import { CLIENTS } from './client/run.mjs';
 import { TASKS } from './tasks/index.mjs';
 
@@ -11,6 +12,8 @@ scripts/staging.sh eval --canary [--client claude|codex]
 scripts/staging.sh eval --client claude|codex --task <name>|all --runs <n> --max-runs <n> --max-minutes <n>
     [--model <model>]... [--max-tokens <n>]
     run real agents. --model may be repeated, and <client>:<model> compares both clients' at once.
+scripts/staging.sh eval --report <folder> [--readings <a.json> <b.json> [<third.json>]]
+    write a folder's report again, with what two readers said of the replies, and a third
 
 Tasks: ${TASKS.map(({ name }) => name).join(', ')}`;
 
@@ -52,9 +55,11 @@ export function readOptions(args) {
 
 function parse(args) {
   let values;
+  let positionals;
   try {
-    ({ values } = parseArgs({
+    ({ values, positionals } = parseArgs({
       args,
+      allowPositionals: true,
       options: {
         check: { type: 'boolean' },
         canary: { type: 'boolean' },
@@ -66,6 +71,8 @@ function parse(args) {
         'max-minutes': { type: 'string' },
         'max-tokens': { type: 'string' },
         'idle-minutes': { type: 'string' },
+        report: { type: 'string' },
+        readings: { type: 'string', multiple: true, default: [] },
         // staging.sh asks first whether the rest makes sense, before it builds an image.
         'only-options': { type: 'boolean' },
       },
@@ -74,6 +81,15 @@ function parse(args) {
     throw new UsageError(error.message);
   }
   const onlyOptions = values['only-options'];
+  if (values.report !== undefined) {
+    // `--readings a.json b.json`: the shell's own way to name several files.
+    const readings = values.readings.length > 0 ? [...values.readings, ...positionals] : [];
+    if (![0, 2, 3].includes(readings.length) || new Set(readings).size < readings.length) {
+      throw new UsageError('--readings needs the files of two readers, and may have a third');
+    }
+    return { onlyOptions, mode: 'report', folder: values.report, readings };
+  }
+  if (positionals.length > 0) throw new UsageError(`${positionals[0]} is no option`);
   if (values.check) {
     return {
       onlyOptions,
@@ -102,4 +118,22 @@ function parse(args) {
     throw new UsageError(`that is ${options.planned} model runs, more than --max-runs ${options.maxRuns}`);
   }
   return options;
+}
+
+// Every token the runs used, or undefined when one of them doesn't say.
+export function usedTokens(runs) {
+  const each = runs.map(({ tokens }) => totalTokens(tokens));
+  return each.includes(undefined) ? undefined : each.reduce((total, one) => total + one, 0);
+}
+
+// Why no further run is made, if so. A limit nobody can check any more is one that is reached.
+export function whyStop({ maxTokens, maxMinutes }, runs, { interrupted, timeUp }) {
+  const last = runs.at(-1);
+  if (interrupted) return 'it was interrupted';
+  if (last?.limited) return `${last.client} reached a usage or rate limit`;
+  if (timeUp) return `the ${maxMinutes} minutes are up`;
+  if (!maxTokens) return undefined;
+  const used = usedTokens(runs);
+  if (used === undefined) return "a run didn't say how many tokens it used, so the token limit can't be kept";
+  return used >= maxTokens ? 'the token limit is reached' : undefined;
 }
