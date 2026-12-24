@@ -230,15 +230,11 @@ async fn an_approval_finished_after_its_member_or_passkey_is_gone_is_refused() {
 }
 
 /// An approval that came first is ended. One that came after stands only where the passkey
-/// still does: enrolling again and signing the apps out leave it.
+/// still does: enrolling again, signing the apps out and replacing the server key leave it, the
+/// last on the server still running with the old key, whose tokens a restart refuses.
 #[tokio::test]
 async fn an_approval_racing_an_ending_never_outlives_it() {
-    for how in [
-        Ending::Disabled,
-        Ending::PasskeyRemoved,
-        Ending::EnrolledAgain,
-        Ending::EndedOnTheAccountPage,
-    ] {
+    for how in ENDINGS {
         for round in 0..4 {
             let (server, mut auth, mut doors) = house().await;
             let mut sheet = Browser::new(&server);
