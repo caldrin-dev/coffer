@@ -1784,7 +1784,11 @@ lower than what its budgets would use with nothing settled, less what settling s
 nothing: an occurrence dated before the first transaction owed nothing, so it takes nothing, and a
 payment sent on to a bill dated `as_of` pays one that counts in full anyway. So settling a bill that
 lent its money may raise the need by up to what covers took from it, which its bucket shows as `over`:
-free money never reads too high in silence, even where that means settling holds more. A budget a cover
+free money never reads too high in silence, even where that means settling holds more. So may marking
+a bill paid, for this month or last, when its payment then goes to another bill of its category that
+lent its money and isn't settled. That bill needed nothing already, so being paid saves nothing, while
+the bill marked paid may have been paid with what a budget there counted as its own. The need may rise
+by up to what covers took from that other bill, whose bucket shows it as `over`. A budget a cover
 gave money, in a settled bill's category, may need more too, by up to what it was given: this errs
 towards holding more. Known limit: both can read
 low with no caution, and the forecast says so in `settled_budgets`, a note per budget with the

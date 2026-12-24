@@ -13,7 +13,7 @@ use proptest::{collection, proptest};
 use super::super::with_cover_months;
 use super::{MAX_AMOUNT, input, wide};
 use crate::forecast::covers::Moves;
-use crate::forecast::reduction::{is_stored_budget, pool_key, reduce};
+use crate::forecast::reduction::{PoolKey, is_stored_budget, pool_key, reduce};
 use crate::forecast::{
     CoverInput, ForecastInput, ItemInput, LineSource, compute_cash_projection, compute_forecast,
     compute_free_money, long_budgets,
@@ -157,12 +157,36 @@ fn moves(input: &ForecastInput) -> Vec<Moves> {
     by_item.map(|adjustment| adjustment.moves).collect()
 }
 
+/// The same household with no bill marked paid. What was skipped stays.
+fn without_marked_paid(input: &ForecastInput) -> ForecastInput {
+    let mut clear = input.clone();
+    for item in &mut clear.items {
+        item.settled.retain(|_, kind| *kind != SettlementKind::Paid);
+    }
+    clear
+}
+
+/// How many dates of `as_of`'s month a payment paid, of each item.
+fn dates_paid(input: &ForecastInput) -> Vec<usize> {
+    let month = CalendarMonth::of(input.as_of).unwrap();
+    let until = input.as_of.checked_add(1.month()).unwrap();
+    let by_item = reduce(input, until, input.as_of).unwrap().by_item;
+    let paid = by_item.iter().map(|adjustment| {
+        let dates = adjustment.payments.iter();
+        dates
+            .filter(|date| date.paid_by.is_some() && CalendarMonth::of(date.on) == Ok(month))
+            .count()
+    });
+    paid.collect()
+}
+
 /// The most settling may raise the need by in each currency: what covers took from the bills
 /// settled in `as_of`'s month, and what they gave the budgets sharing a category with one or with
 /// a bill settled as paid last month, which may take this month's spending too (spec §8.9 R9a).
 /// One skipped last month, or dated before the history, takes nothing, so it allows nothing.
-/// What an unsettled bill lent isn't in it, although settling another may send it a payment
-/// (cof-132).
+///
+/// And what covers took from an unsettled bill that a payment pays only because others are marked
+/// paid, one of them in its category this month or last, with a budget there that may need more.
 pub(in crate::forecast::tests) fn settling_allowance(
     input: &ForecastInput,
 ) -> BTreeMap<Currency, i128> {
@@ -185,13 +209,29 @@ pub(in crate::forecast::tests) fn settling_allowance(
         .filter(|item| is_settled(item) || is_paid_last_month(item))
         .filter_map(pool_key)
         .collect();
+    let is_marked_paid = |item: &ItemInput| {
+        item.settled.get(&month) == Some(&SettlementKind::Paid) || is_paid_last_month(item)
+    };
+    let keys_of = |holds: &dyn Fn(&ItemInput) -> bool| -> Vec<_> {
+        let items = input.items.iter().filter(|item| holds(item));
+        items.filter_map(pool_key).collect()
+    };
+    let marked_paid = keys_of(&is_marked_paid);
+    let with_budget = keys_of(&is_stored_budget);
+    let paid_now = dates_paid(input);
+    let paid_before = dates_paid(&without_marked_paid(input));
     let mut allowed = BTreeMap::new();
-    for (item, moves) in input.items.iter().zip(moves(input)) {
+    for (at, (item, moves)) in input.items.iter().zip(moves(input)).enumerate() {
+        let shares_with = |keys: &[PoolKey]| pool_key(item).is_some_and(|key| keys.contains(&key));
         let allowance = if is_settled(item) {
             moves.out_of
-        } else if is_stored_budget(item) && pool_key(item).is_some_and(|key| settled.contains(&key))
-        {
+        } else if is_stored_budget(item) && shares_with(&settled) {
             moves.into
+        } else if paid_now[at] > paid_before[at]
+            && shares_with(&marked_paid)
+            && shares_with(&with_budget)
+        {
+            moves.out_of
         } else {
             continue;
         };

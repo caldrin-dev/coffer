@@ -463,8 +463,9 @@ fn a_bill_settled_last_month_never_raises_the_need_without_covers() {
 }
 
 /// What the properties below let the need rise by for last month's bill: the 1,000 upkeep was
-/// given and none of what the rent lent. Nothing when October was skipped, is before the history
-/// or is another category's, or when no cover gave upkeep anything.
+/// given, and the 1,000 November's rent lent, which the payment pays once October is marked paid.
+/// Nothing when October was skipped or is before the history, when upkeep is in another category,
+/// or when no cover moved anything.
 #[test]
 fn a_bill_settled_last_month_allows_only_what_budgets_beside_it_were_given() {
     let allowed = |input: &ForecastInput| {
@@ -472,7 +473,7 @@ fn a_bill_settled_last_month_allows_only_what_budgets_beside_it_were_given() {
         allowed.get(&usd(0).currency).copied().unwrap_or_default()
     };
     let input = an_october_rent_settled_beside_a_covered_budget(1);
-    assert_eq!(allowed(&input), 1_000, "settled as paid");
+    assert_eq!(allowed(&input), 2_000, "settled as paid");
     assert_eq!(allowed(&an_october_rent_settled(1)), 0, "no cover");
 
     let mut skipped = input.clone();
@@ -488,6 +489,98 @@ fn a_bill_settled_last_month_allows_only_what_budgets_beside_it_were_given() {
     let mut elsewhere = input;
     elsewhere.items[1].category = Some(CategoryId::new());
     assert_eq!(allowed(&elsewhere), 0, "another category");
+}
+
+/// Marking the bills of `input` paid takes its need from `before` to `after`, a rise the limit of
+/// the properties below allows.
+#[track_caller]
+fn assert_allowed_rise(input: &ForecastInput, (before, after): (i64, i64), case: &str) {
+    assert_eq!(need(&unsettled(input)), before, "{case}: nothing settled");
+    assert_eq!(need(input), after, "{case}: marked paid");
+    let allowed = super::properties::settling_allowance(input);
+    let allowed = allowed.get(&usd(0).currency).copied().unwrap_or_default();
+    assert!(i128::from(after - before) <= allowed, "{case}: the limit");
+}
+
+/// As of 15 November to 15 December: rent of 1,000 on the 7th, October's marked paid, with 2,000
+/// spent in its category, 1,000 of them in one payment on the 15th. November's rent lent its 1,000
+/// to a hobbies budget of 1,000 in another category. `beside` is whether the rent's category has
+/// an upkeep budget of 1,000.
+fn a_november_rent_that_lent(beside: bool) -> ForecastInput {
+    let mut input = an_october_rent_settled(1_000);
+    input.items[1].amount = usd(1_000);
+    if !beside {
+        input.items.truncate(1);
+    }
+    let fun = CategoryId::new();
+    let mut hobbies = budget(monthly("Hobbies", usd(1_000), date(2026, 10, 1), fun));
+    hobbies.tier = Some(PlanTier::Flexible);
+    let cover = covered(&input.items[0], &hobbies, 1_000, date(2026, 11, 14));
+    input.covers = vec![cover];
+    input.items.push(hobbies);
+    input
+}
+
+/// Unsettled, the payment pays October's rent and the other 1,000 are upkeep's. With October
+/// marked paid it pays November's, which needed nothing already, and October's may have been paid
+/// with the other 1,000, so upkeep needs its 1,000 again.
+#[test]
+fn a_bill_settled_last_month_may_send_its_payment_to_one_that_lent() {
+    let input = a_november_rent_that_lent(true);
+    assert_allowed_rise(&input, (5_000, 6_000), "lent by November's rent");
+}
+
+/// With no budget in the rent's category nothing there can need more, so the limit stays 0.
+#[test]
+fn a_bill_that_lent_with_no_budget_beside_it_allows_no_rise() {
+    let input = a_november_rent_that_lent(false);
+    assert_eq!(need(&input), need(&unsettled(&input)));
+    let allowed = super::properties::settling_allowance(&input);
+    assert!(allowed.values().all(|&most| most == 0), "nothing beside it");
+}
+
+/// As of 15 November: a course of 1,000 on the 14th, `settled`, an outing of 1,000 on the 15th and
+/// an upkeep budget of 420, in one category with 1,420 spent, 1,000 of them in one payment on the
+/// 15th. The outing's 1,000 went to hobbies, which plans 300 and spent 1,300.
+fn an_outing_that_lent(settled: SettlementKind) -> ForecastInput {
+    let (home, fun) = (CategoryId::new(), CategoryId::new());
+    let mut course = one_off("Course", usd(1_000), date(2026, 11, 14), home);
+    course.settled.insert(month("2026-11"), settled);
+    let mut items = vec![
+        course,
+        one_off("Outing", usd(1_000), date(2026, 11, 15), home),
+        budget(monthly("Upkeep", usd(420), date(2026, 11, 20), home)),
+        budget(monthly("Hobbies", usd(300), date(2026, 11, 20), fun)),
+    ];
+    for item in &mut items {
+        item.tier = Some(PlanTier::Flexible);
+    }
+    ForecastInput {
+        covers: vec![covered(&items[1], &items[3], 1_000, date(2026, 11, 15))],
+        items,
+        category_spent: vec![spent(home, 1_420), spent(fun, 1_300)],
+        spent_transactions: vec![paid_on(home, usd(1_000), date(2026, 11, 15))],
+        horizon_months: 1,
+        emergency_funds: fixed_fund(usd(0)),
+        ..household()
+    }
+}
+
+/// Unsettled, the payment pays the course, the outing lent all it planned and the other 420 are
+/// upkeep's: nothing is needed. With the course marked paid the payment pays the outing, and the
+/// course may have been paid with the 420, so upkeep needs its 420. Skipped, it took nothing.
+#[test]
+fn a_bill_settled_this_month_may_send_its_payment_to_one_that_lent() {
+    let paid = an_outing_that_lent(SettlementKind::Paid);
+    assert_allowed_rise(&paid, (0, 420), "lent by the outing");
+
+    let skipped = an_outing_that_lent(SettlementKind::Skipped);
+    assert_eq!(need(&skipped), 0, "skipped");
+    let allowed = super::properties::settling_allowance(&skipped);
+    assert!(
+        allowed.values().all(|&most| most == 0),
+        "skipped allows nothing"
+    );
 }
 
 /// Dates where a month's length matters, an ordinary one, and a bill's own day.
@@ -620,8 +713,9 @@ proptest! {
     }
 
     /// With covers between its bills and budgets, and from a goal, settling may raise the need by
-    /// what they took from settled bills and gave the budgets sharing a category with one at most.
-    /// Without such covers it still never rises.
+    /// what they took from settled bills, and from unsettled ones that a payment pays once another
+    /// is marked paid, and gave the budgets sharing a category with a settled one at most. Without
+    /// such covers it still never rises.
     #[test]
     fn settling_raises_the_need_by_no_more_than_its_covers_allow(
         crowded in crowded_household(),
