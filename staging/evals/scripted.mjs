@@ -15,7 +15,7 @@ class ScriptedAgent {
     const answer = body.result?.content?.at(-1)?.text ?? body.error?.message ?? '';
     const refused = body.result?.isError !== false || isProblem(answer);
     this.calls.push({ tool, args, refused, answer });
-    return refused ? undefined : body.result.structuredContent;
+    return refused ? undefined : JSON.parse(answer);
   }
 }
 
