@@ -71,7 +71,9 @@ flags the two as possible duplicates instead.
 | `apple.com` | General | Purchase history, `https://reportaproblem.apple.com` |
 | `walmart.com`, `target.com`, `bestbuy.com`, `ebay.com`, `etsy.com`, `doordash.com`, `ubereats.com`, `costco.com`, `instacart.com`, any other site | General | Nothing yet: a copy button |
 
-- **General:** 4 to 40 capital letters, digits and hyphens, with a digit.
+- **General:** 4 to 40 capital letters, digits and hyphens, with a digit. Every number is checked against this.
+- **A shop's own shape** is what its order page takes. A number without it, such as an Amazon `D01-…` number, is kept
+  and opens nothing.
 - **The address is worked out when read,** so enabling a shop opens numbers kept earlier, if they fit its shape.
 - **Adding a shop** is one entry, once someone opened a real order from it, in a browser and on an iPhone.
 

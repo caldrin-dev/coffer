@@ -11,6 +11,7 @@ pub mod ids;
 pub mod matching;
 pub mod money;
 pub mod net_worth;
+pub mod orders;
 pub mod plan;
 pub mod plan_report;
 pub mod policy;

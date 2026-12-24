@@ -55,7 +55,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   each bill and whether it is closed, `matching.rs` with `match_payments`, the only place that links a
   payment by itself, `may_be.rs` the payments offered for an open bill and why they weren't linked,
   `state.rs` with `Bills`, each bill's state and what it holds, `caution.rs` the one caution of an item,
-  `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name). No I/O.
+  `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name);
+  `orders`, the orders a purchase paid for, read by nothing yet: `address.rs` what an order's text
+  may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps. No I/O.
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds

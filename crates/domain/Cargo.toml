@@ -19,6 +19,7 @@ serde.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true
 unicode-properties.workspace = true
+url.workspace = true
 utoipa = { workspace = true, optional = true }
 uuid.workspace = true
 
