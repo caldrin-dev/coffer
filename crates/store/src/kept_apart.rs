@@ -17,6 +17,16 @@ use crate::convert::parsed;
 use crate::members::expect_one;
 use crate::{StoreError, StoreTx};
 
+/// Starts a query with `sides`: where each record of an answer's side is or, held, left, or the
+/// transaction it was in when that isn't known any more.
+macro_rules! told_sides {
+    () => {
+        "WITH sides AS (SELECT k.answer_id, k.side, COALESCE(s.transaction_id, \
+             s.left_transaction_id, k.transaction_id) AS place FROM kept_apart_records k \
+             LEFT JOIN transaction_sources s ON s.id = k.source_id) "
+    };
+}
+
 /// One side of an answer: `transaction` isn't the purchase `from` is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptApart {
@@ -137,6 +147,109 @@ impl StoreTx {
         Ok(())
     }
 
+    /// The records that name what `named` is as their earlier form, though someone said their
+    /// transaction is another purchase than the one `named` is in, each with that one. A held
+    /// record counts where it left. None of two that a person merged since.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn told_apart_naming(
+        &mut self,
+        named: SourceRecordId,
+    ) -> Result<Vec<(SourceRecordId, TransactionId)>, StoreError> {
+        let rows = sqlx::query(concat!(
+            told_sides!(),
+            "SELECT DISTINCT bill.id AS bill, own.place AS place FROM transaction_sources named \
+             JOIN sides own ON own.place = COALESCE(named.transaction_id, named.left_transaction_id) \
+             JOIN sides other ON other.answer_id = own.answer_id AND other.side <> own.side \
+                 AND other.place <> own.place \
+             JOIN transaction_sources bill ON bill.transaction_id = other.place \
+                 OR bill.left_transaction_id = other.place \
+             WHERE named.id = ? AND bill.connection_id = named.connection_id \
+             AND bill.replaces_provider_txn_id = named.provider_txn_id ORDER BY bill.id"
+        ))
+        .bind(named.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter()
+            .map(|row| Ok((parsed(row, "bill")?, parsed(row, "place")?)))
+            .collect()
+    }
+
+    /// The transactions someone said are another purchase than the record `source`, but for
+    /// one it was merged with since.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn told_apart_from_record(
+        &mut self,
+        source: SourceRecordId,
+    ) -> Result<Vec<TransactionId>, StoreError> {
+        let rows = sqlx::query(concat!(
+            told_sides!(),
+            "SELECT DISTINCT other.place AS place FROM kept_apart_records mine \
+             JOIN transaction_sources own ON own.id = mine.source_id \
+             JOIN sides other ON other.answer_id = mine.answer_id AND other.side <> mine.side \
+             WHERE mine.source_id = ? AND other.place \
+                 IS NOT COALESCE(own.transaction_id, own.left_transaction_id) ORDER BY place"
+        ))
+        .bind(source.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| parsed(row, "place")).collect()
+    }
+
+    /// What someone said of `source` is said of `replacement` too, the same purchase under a
+    /// new id: every answer, or only those that tell it from the transaction `from`. The
+    /// answers about `source` stay, and end with it.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn tell_of_too(
+        &mut self,
+        source: SourceRecordId,
+        replacement: SourceRecordId,
+        from: Option<TransactionId>,
+    ) -> Result<(), StoreError> {
+        let rows = sqlx::query(concat!(
+            told_sides!(),
+            "SELECT DISTINCT mine.answer_id AS answer FROM kept_apart_records mine \
+             JOIN sides other ON other.answer_id = mine.answer_id AND other.side <> mine.side \
+             WHERE mine.source_id = ?1 AND (?3 IS NULL OR other.place = ?3) \
+             AND NOT EXISTS (SELECT 1 FROM kept_apart_records k \
+                 WHERE k.answer_id = mine.answer_id AND k.source_id = ?2) ORDER BY answer"
+        ))
+        .bind(source.to_string())
+        .bind(replacement.to_string())
+        .bind(from.map(|from| from.to_string()))
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        for row in &rows {
+            let answer: AnswerId = parsed(row, "answer")?;
+            sqlx::query(
+                "INSERT INTO kept_apart_records \
+                 (answer_id, account_id, side, transaction_id, source_id) \
+                 SELECT ?1, account_id, side, transaction_id, \
+                     CASE source_id WHEN ?2 THEN ?3 ELSE source_id END \
+                 FROM kept_apart_records WHERE answer_id = ?4",
+            )
+            .bind(AnswerId::new().to_string())
+            .bind(source.to_string())
+            .bind(replacement.to_string())
+            .bind(answer.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        }
+        Ok(())
+    }
+
     /// The transactions `transaction` is kept apart from by an answer that stands, in id
     /// order.
     ///
@@ -184,6 +297,8 @@ impl StoreTx {
     /// transaction it was. None stands while a question about the two is open: one a merge
     /// brought to a transaction with a question of its own waits until that is gone.
     ///
+    /// A held record counts where it left, which a merge may have changed since the answer.
+    ///
     /// # Errors
     ///
     /// Backend failures, or a row that no longer parses.
@@ -201,7 +316,8 @@ impl StoreTx {
         let rows = sqlx::query(
             "WITH sides AS ( \
                  SELECT k.answer_id, k.side, \
-                     COALESCE(MIN(s.transaction_id), MIN(k.transaction_id)) AS place, \
+                     COALESCE(MIN(COALESCE(s.transaction_id, s.left_transaction_id)), \
+                         MIN(k.transaction_id)) AS place, \
                      SUM(CASE WHEN k.source_id IS NULL THEN EXISTS (SELECT 1 \
                              FROM transaction_sources n WHERE n.transaction_id = k.transaction_id) \
                          ELSE s.transaction_id IS NULL \
@@ -212,7 +328,7 @@ impl StoreTx {
                              OR s.id IN (SELECT value FROM json_each(?2)) END) AS ended \
                  FROM kept_apart_records k LEFT JOIN transaction_sources s ON s.id = k.source_id \
                  WHERE k.account_id = ?1 GROUP BY k.answer_id, k.side \
-                 HAVING COUNT(DISTINCT s.transaction_id) < 2), \
+                 HAVING COUNT(DISTINCT COALESCE(s.transaction_id, s.left_transaction_id)) < 2), \
              known AS (SELECT *, lost > 0 AND ended = 0 AND NOT EXISTS (SELECT 1 \
                      FROM transaction_sources n WHERE n.transaction_id = place \
                      AND n.id NOT IN (SELECT value FROM json_each(?2))) AS held \
@@ -226,8 +342,9 @@ impl StoreTx {
                      OR (c.transaction_id = other.place AND c.candidate_id = one.place)) AS stands \
              FROM known one JOIN known other ON other.answer_id = one.answer_id \
                  AND other.side <> one.side AND other.place <> one.place \
-             CROSS JOIN transactions t ON t.id = one.place \
-             WHERE EXISTS (SELECT 1 FROM transactions o WHERE o.id = other.place)",
+             CROSS JOIN transactions t ON t.id = one.place AND t.account_id = ?1 \
+             WHERE EXISTS (SELECT 1 FROM transactions o \
+                 WHERE o.id = other.place AND o.account_id = ?1)",
         )
         .bind(account.to_string())
         .bind(format!("[{}]", gone.join(",")))

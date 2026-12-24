@@ -205,6 +205,48 @@ async fn an_answer_about_one_entered_by_hand_ends_with_the_record() {
     }
 }
 
+/// The bank changes its account's currency, so the hold told apart stays held while the account
+/// feeds another one. Removing the connection ends the hold and the answer: the two are asked
+/// about in the account they are in.
+#[tokio::test]
+async fn an_answer_in_the_account_a_bound_one_left_ends_with_its_removed_hold() {
+    let world = world().await;
+    let checking = world.account("Checking", "USD").await;
+    let euros = world.account("Euro account", "EUR").await;
+    let entered = world.enter(checking, -400).await;
+    let mut coffee = txn("a", "-4.00");
+    coffee.pending = true;
+    world
+        .sync_once(vec![reported("acct-1", "USD", None, vec![coffee])])
+        .await;
+    world.bind_answer(checking).await;
+    let all = world.transactions(checking).await;
+    let imported = all.iter().find(|one| one.id != entered).unwrap().id;
+    let ledger = &world.server.ledger;
+    let answered = ledger
+        .dismiss_duplicate(&world.alice, imported, &[entered])
+        .await;
+    answered.unwrap();
+    let fed = world.provider_account("acct-1").await.id;
+    let sync = &world.server.sync;
+    sync.unbind(&world.alice, fed, checking).await.unwrap();
+    world
+        .sync_once(vec![reported("acct-1", "EUR", None, Vec::new())])
+        .await;
+    let (_, bound) = world.bind_answer(euros).await;
+    assert_eq!(bound["records_other_currency"], 1, "the hold isn't held");
+    let all = world.transactions(checking).await;
+    assert!(!all.iter().any(flagged), "while it waits");
+
+    let removed = sync.remove_connection(&world.alice, world.connection);
+    removed.await.unwrap();
+
+    let all = world.transactions(checking).await;
+    assert_eq!(all.len(), 2, "one is lost");
+    let asked = all.iter().filter(|one| flagged(one)).count();
+    assert_eq!(asked, 1, "nobody is asked");
+}
+
 /// Undoing a link gives back what the person entered, and linking again finds it.
 #[tokio::test]
 async fn an_unbound_record_leaves_the_purchase_to_the_person_and_comes_back_to_it() {

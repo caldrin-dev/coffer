@@ -738,9 +738,23 @@ it replaces, and a record joins at most one transaction.
   another record of the fetch took it, the record goes on to M3. When the one named is
   new in the same fetch, it joins the transaction the naming record goes to. A name says
   nothing where a person said the two are two purchases, nor when the bill they said it of
-  is gone from the same fetch and this one, a new id for it, names the same record. Accepted: the
-  answer isn't kept for that new id, so an unbind and a bind after it can join the two, and so can
-  such a new id listed while the account is unbound.
+  is gone from the same fetch and this one names the same record.
+  - It is that bill under a new id when it fits it: the same amount, at most 4 days apart, and
+    words that don't differ; and better than it fits the hold, which a tip may fit too, as in M4. The same
+    amount and key come first, then the days. What was said of the bill is then said of the new id,
+    whether the account is bound or not, and while unbound the new id takes the bill's place, not the
+    hold's. Where one fits several bills that are gone, or several new ids fit one, nobody knows which is
+    which: each keeps only that it isn't the hold.
+  - Otherwise nobody said anything of it, and nothing of the bill passes to it. With the hold gone too, the
+    name says which purchase it is, whatever its day and amount. With the hold still listed the name
+    is refused, and the record goes on to M3 as one that names nothing; one that fits the bill as well joins
+    nothing by its looks. Wherever it goes, it is flagged with the hold's transaction, whatever its day and
+    amount, before anything else it may be, unless a person told those two apart. Held while unbound, it
+    leaves what the hold left, and once bound again is in the hold's transaction.
+    Accepted: one that fits the bill as well joins the hold there without a question, though it may be the
+    bill.
+
+  Two that a person merged since are one purchase, and the name counts.
 - **M3 Same amount, same non-empty key.** Records and candidates of one amount and
   key pair one for one: as many pairs as the 4 days allow, then the fewest days
   apart in total, then the earliest. A posted record goes to a hold of its connection
@@ -828,7 +842,8 @@ into another it was told apart from, asks about each side left with its next nea
   flagged with it by the rules above (M3 to M6), a tip included. Back at the day and amount that were
   entered, it would be out of their reach and the purchase would stand twice in silence.
 - Un-merging its last record or unbinding its account is a person's act: it is a manual transaction again,
-  with the day, amount, description and memo that were entered, and what it was told apart from.
+  with the day, amount, description and memo that were entered, and what it was told apart from, by an
+  answer that waits for held records too.
 - Its only record can be un-merged. While it holds a record it can't be deleted by hand: it is un-merged
   first. Once the bank has withdrawn them all, so that none is left, it is deleted like any entered one,
   imported as it still is. Unbinding the account after that changes nothing of it: it stays as the bank
@@ -841,7 +856,8 @@ the question or by un-merging them, is an answer about the provider records each
 (`kept_apart_records`), stored in the transaction of that change with its audit entry.
 - **An answer stands while the records it was about do:** each side's are all in one transaction, and
   the two in different ones. That is worked out when it is read, so it goes wherever a merge or an
-  un-merge takes the records, and a merge undone leaves the answers of before. No sync asks about the
+  un-merge takes the records, and a merge undone leaves the answers of before. A held record counts
+  where it left, so an unbind changes none of that. No sync asks about the
   pair again, for a new amount (M1, M2) or under M7. A record that joins a side later changes nothing.
 - **It ends when a record it was about is gone or parted from the others of its side:** two records of one
   provider may be the whole reason two transactions were two purchases. The later form of a record that
@@ -885,7 +901,8 @@ the question or by un-merging them, is an answer about the provider records each
   forgetting it, as if a fetch had left them out and the bank had spoken since: a transaction only they fed is
   deleted when it holds no user state, and kept and flagged for review when it does, audited as any other. One
   another connection reports too stays with that one. The holds of its unbound provider accounts go as well.
-  What posted stays, held or not.
+  What posted stays, held or not. An answer about a hold ends with it, and M7 and M9 look again in the
+  account of the transaction it left, whichever one its provider account feeds by then.
 - **An account takes transactions entered by hand when no live connection feeds it.** While one does, entering is
   refused, since its syncs bring them. A connection that fails or waits for a new login is live: what it brings
   once it works would come beside what was entered. A removed or forgotten one feeds nothing, though its provider
