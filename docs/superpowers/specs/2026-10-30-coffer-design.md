@@ -1050,8 +1050,10 @@ again. Naming none compares nothing, as before revisions.
   duplicate candidates and transfer link. A field set back to what it was gives another revision when the
   time of the change differs.
 - **What doesn't.** A patch or a sync that changes nothing, a category or goal renamed or archived, which is
-  another thing's change, and whatever the caller can't see (§8.2): a hidden goal, duplicate candidate or
-  leg of a link. Moving for one would say that something hidden had changed.
+  another thing's change, and whatever the caller can't see (§8.2): a hidden duplicate candidate or leg
+  of a link, and which goal a split has. Moving for one would say that something hidden had changed. An
+  edit that gives a split a hidden goal still moves it, since who changed the splits, when, and the new
+  splits' ids are served to every reader of the transaction.
 - **What takes one.** A patch, alone or for each operation of a batch, a deletion, and a merge, for each of
   the two. Each replaces or removes what a person may have written. A batch stays all or nothing, and names
   the operation. Dismissing a duplicate doesn't, since it names the candidates it answers about; nor does

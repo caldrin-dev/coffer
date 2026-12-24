@@ -470,7 +470,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
 
   If the transaction isn't that any more, it is a 409 `conflict`, nothing is applied, and `detail`
   names the operation and the transaction. Read it again and decide again: resending your change
-  with the new revision is what this prevents. `PATCH` takes it too, `DELETE` as the query parameter
+  with the new revision is what this prevents. If your change went through but its answer was lost, sending it
+  again is a 409 too: read the transaction, and your change is there. `PATCH` takes it too, `DELETE` as the query parameter
   `?expected_revision=`, and a merge as `expected_revision` for the transaction in the path and
   `expected_duplicate_revision` for the duplicate. A revision is opaque and belongs to the token
   that read it: only compare it. An upgrade of coffer may change them all once.
