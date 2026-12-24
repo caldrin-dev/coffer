@@ -1,9 +1,11 @@
 //! However a transaction ends, the next writer's turn comes once `SQLite`'s lock is free, not
 //! before, and the connection goes back only if it is clean.
 
+use std::convert::Infallible;
 use std::future::{Future, poll_fn};
 use std::path::PathBuf;
 use std::pin::pin;
+use std::sync::mpsc;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -11,6 +13,7 @@ use futures_util::stream;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteQueryResult, SqliteRow};
 use sqlx::{ConnectOptions as _, Connection as _, Either};
 use tempfile::TempDir;
+use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use super::{Part, completed, run};
@@ -80,20 +83,62 @@ async fn done_at_once(work: impl Future) -> bool {
     poll_fn(|cx| Poll::Ready(work.as_mut().poll(cx).is_ready())).await
 }
 
-/// Leaves `tx` in the middle of a statement, as a request that goes away does.
-async fn start_a_long_statement(tx: &mut StoreTx) {
-    let statement = sqlx::raw_sql(LONG).execute(&mut *tx.tx);
-    assert!(!done_at_once(statement).await);
+/// Keeps the connection's thread inside `SQLite` until it is dropped.
+type Held = mpsc::Sender<Infallible>;
+
+/// A hook for `SQLite` to call that stops the first time until its [`Held`] is dropped, and
+/// says through the receiver that it is there. It lets the work go on.
+fn hold() -> (
+    impl FnMut() -> bool + Send + 'static,
+    oneshot::Receiver<()>,
+    Held,
+) {
+    let (held, released) = mpsc::channel();
+    let (entering, entered) = oneshot::channel();
+    let mut first = Some((entering, released));
+    let hook = move || {
+        if let Some((entering, released)) = first.take() {
+            // Nobody listening, or nobody left to release it: the work goes on either way.
+            let _ = entering.send(());
+            let _ = released.recv();
+        }
+        true
+    };
+    (hook, entered, held)
+}
+
+/// Waits until `SQLite` is held in the hook.
+async fn wait_until_held(entered: oneshot::Receiver<()>) {
+    let entered = timeout(SOON, entered).await;
+    entered.expect("SQLite never reached the hook").unwrap();
+}
+
+/// Leaves `tx` in the middle of a statement, as a request that goes away does. The statement
+/// stays there until what is returned is dropped.
+async fn start_a_long_statement(tx: &mut StoreTx) -> Held {
+    let (hook, entered, held) = hold();
+    let mut handle = tx.tx.lock_handle().await.unwrap();
+    handle.set_progress_handler(1, hook);
+    drop(handle);
+    let mut statement = Box::pin(sqlx::raw_sql(LONG).execute(&mut *tx.tx));
+    assert!(!done_at_once(&mut statement).await);
+    wait_until_held(entered).await;
+    held
 }
 
 #[tokio::test]
 async fn a_dropped_transaction_keeps_its_turn_until_it_is_rolled_back() {
     let world = World::new().await;
     let mut tx = world.transaction().await;
-    start_a_long_statement(&mut tx).await;
+    let held = start_a_long_statement(&mut tx).await;
 
     drop(tx);
 
+    assert!(
+        !done_at_once(world.store.write_line.turn()).await,
+        "the turn came before the rollback had run"
+    );
+    drop(held);
     world.assert_next_writer_can_begin().await;
 }
 
@@ -101,12 +146,18 @@ async fn a_dropped_transaction_keeps_its_turn_until_it_is_rolled_back() {
 async fn a_panic_keeps_the_turn_until_the_transaction_is_rolled_back() {
     let world = World::new().await;
     let mut tx = world.transaction().await;
+    let held = start_a_long_statement(&mut tx).await;
     let panicked = tokio::spawn(async move {
-        start_a_long_statement(&mut tx).await;
+        let _tx = tx;
         panic!("a writer's panic");
     });
     assert!(panicked.await.unwrap_err().is_panic());
 
+    assert!(
+        !done_at_once(world.store.write_line.turn()).await,
+        "the turn came before the rollback had run"
+    );
+    drop(held);
     world.assert_next_writer_can_begin().await;
 }
 
@@ -147,9 +198,22 @@ async fn a_commit_left_half_way_leaves_a_connection_that_rolls_back() {
         path,
         store,
     };
-    let tx = world.transaction().await;
-    assert!(!done_at_once(tx.commit()).await);
+    let mut tx = world.transaction().await;
+    let (hook, entered, held) = hold();
+    let mut handle = tx.tx.lock_handle().await.unwrap();
+    handle.set_commit_hook(hook);
+    drop(handle);
+    let mut commit = Box::pin(tx.commit());
+    assert!(!done_at_once(&mut commit).await);
+    wait_until_held(entered).await;
 
+    drop(commit);
+
+    assert!(
+        !done_at_once(world.store.write_line.turn()).await,
+        "the turn came before the commit had run"
+    );
+    drop(held);
     drop(world.transaction().await);
 
     world.assert_next_writer_can_begin().await;
@@ -276,22 +340,23 @@ fn a_clean_up_unfinished_at_shutdown_leaves_nothing_written() {
             .unwrap()
     };
     let runtime = start();
-    let world = runtime.block_on(async {
+    let (world, held) = runtime.block_on(async {
         let world = World::new().await;
         let mut tx = world.transaction().await;
         sqlx::raw_sql("CREATE TABLE unfinished (x)")
             .execute(&mut *tx.tx)
             .await
             .unwrap();
-        start_a_long_statement(&mut tx).await;
+        let held = start_a_long_statement(&mut tx).await;
         drop(tx);
         // The clean-up starts, and waits behind the long statement.
         tokio::task::yield_now().await;
         assert!(!done_at_once(world.store.write_line.turn()).await);
-        world
+        (world, held)
     });
 
     drop(runtime);
+    drop(held);
 
     start().block_on(async {
         let free = async {
