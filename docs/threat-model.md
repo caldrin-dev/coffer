@@ -1120,16 +1120,22 @@
   `[token]`, so that anyone on the network cannot set off the operator's alert on
   secrets in logs with a few bytes. Other shapes pass. An alert on secrets in logs
   should ignore events with `trust` = `untrusted`.
-- **Connections can still be used up.** A connection silent for 5 minutes ends, a request's body
-  has 20 seconds to arrive, and at most 256 connections are open, each until its stream is
-  closed. So a client that says nothing, stops in the middle of a request or never reads its
-  answer holds one for 5 minutes at most. What stays possible for anyone on the network: opening
-  all 256, which keeps members and `/healthz` out until they end, and sending a head, or reading an
-  answer, one byte every few minutes, which holds one for as long as the client likes. A request
-  being worked on keeps its connection however long it takes, since ending it would drop its work.
-  A body is read only after what its route checks first, a credential for one, so a stranger can't
-  have 256 of the largest kept in memory. The network boundary is the mitigation, and a firewall
-  for a flood.
+- **Connections can still be used up, by one stranger and cheaply.** At most 256 connections are
+  open, each until its stream is closed. A request's head has 30 seconds to arrive and its body 20,
+  and a connection silent for 5 minutes ends. A request being worked on keeps its connection however
+  long it takes, since ending it would drop its work. What stays possible for anyone on the network,
+  each keeping members and `/healthz` out for as long as it goes on:
+  - a whole small request, such as `/healthz`, every few minutes on each of the 256, or an answer
+    read one byte every few minutes;
+  - opening them again as they end, about 9 a second for connections that say nothing. Those
+    already waiting in the system's queue are served first, so members wait longer than the 256 last;
+  - bodies sent slowly where no credential is needed (signing in, browser reports), about 13
+    requests a second. This works through a proxy too, which absorbs slow heads.
+
+  Memory is bounded: coffer reads at most 64 KiB of a request before its head is whole, 128 KiB
+  when it was sent along with the request before it, so 256 half-sent heads hold 16 MiB, 32 at
+  worst. The larger bodies are read only after a credential is checked. The network boundary is
+  the mitigation, and a firewall for a flood.
 - **The expected Plaid violation hides its twin.** A `style-src-elem` violation for
   inline content on a Link page is taken as Plaid's start-up check and dropped,
   uncounted. A second such violation on the page, the sign of a real change in

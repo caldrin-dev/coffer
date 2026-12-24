@@ -39,6 +39,7 @@ use tokio::sync::Semaphore;
 use super::router::BODY_LIMIT;
 use crate::http::AppState;
 use crate::http::extract::ApiActor;
+use crate::http::late_body::Lateness;
 use crate::http::problem::{Problem, ProblemCode};
 
 /// The endpoint. It answers `POST` alone: with no session and nothing to push there is no
@@ -141,10 +142,13 @@ async fn answer(
         Err(problem) => return problem.into_response(),
     };
     parts.extensions.insert(actor);
+    let lateness = parts.extensions.get::<Lateness>().cloned();
     let handled = service.handle(Request::from_parts(parts, body));
     match tokio::time::timeout(REQUEST_LIMIT, handled).await {
         Ok(response) => {
-            if response.status().is_server_error() {
+            // The library answers 500 to a late body, which is the client's and becomes a 408.
+            let late = lateness.is_some_and(|lateness| lateness.is_late());
+            if response.status().is_server_error() && !late {
                 tracing::warn!(status = response.status().as_u16(), "an MCP request failed");
             }
             response.map(Body::new)

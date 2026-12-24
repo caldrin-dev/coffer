@@ -88,7 +88,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   which the domain's one rule for the saving (`future/saving.rs`) reads, and `needs_a_look.rs`,
   the one read transaction for what needs a look (buckets, thresholds and the review count).
 - `coffer-server` (`crates/server`): `config` and `secrets`; `listener` (how many connections are
-  open and when a silent one ends, with the `Limits` tests shorten); `household_time`
+  open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per
   username), identity (`identity/passkey_use.rs`: a member's passkeys and signing in),

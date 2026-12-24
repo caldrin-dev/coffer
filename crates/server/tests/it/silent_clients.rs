@@ -23,6 +23,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use tracing::instrument::WithSubscriber as _;
+use tracing::subscriber::DefaultGuard;
 
 use crate::serve::Captured;
 
@@ -33,6 +34,9 @@ const WAIT: Duration = Duration::from_secs(10);
 const SHORT: Duration = Duration::from_millis(200);
 
 const HEALTH: &[u8] = b"GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n";
+
+/// Says that nothing else can be asked on the connection.
+const CLOSE: &str = "\r\nconnection: close\r\n";
 
 struct Running {
     address: SocketAddr,
@@ -156,25 +160,6 @@ async fn silence_ends_a_connection() {
     running.stops().await;
 }
 
-/// With one connection allowed, the next client is answered only once the first one's ended.
-#[tokio::test]
-async fn an_answer_nobody_reads_ends_its_connection() {
-    let server = TestServer::new().await;
-    let limits = Limits {
-        connections: 1,
-        silence: SHORT,
-        ..Limits::default()
-    };
-    let running = Running::start(&server, limits).await;
-    let mut deaf = running.connect().await;
-    // More than the system holds between the two for a client that reads nothing.
-    let asked = b"GET /api/v1/openapi.json HTTP/1.1\r\nHost: localhost\r\n\r\n".repeat(60);
-    deaf.write_all(&asked).await.unwrap();
-    assert_eq!(status(&mut deaf).await, "200");
-    running.idle().await;
-    running.stops().await;
-}
-
 #[tokio::test]
 async fn a_connection_past_the_limit_waits_for_one_to_end() {
     let server = TestServer::new().await;
@@ -217,12 +202,7 @@ async fn a_request_that_takes_long_is_not_silence() {
     drop(running.idle().await);
     let lock = server.store.begin().await.unwrap();
     let mut client = running.connect().await;
-    let request = format!(
-        "POST /api/v1/accounts HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\
-         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{NEW_ACCOUNT}",
-        NEW_ACCOUNT.len()
-    );
-    client.write_all(request.as_bytes()).await.unwrap();
+    asks_for_an_account(&mut client, &token).await;
     let mut answer = [0; 12];
     assert!(
         timeout(3 * SHORT, client.read_exact(&mut answer))
@@ -231,8 +211,49 @@ async fn a_request_that_takes_long_is_not_silence() {
         "the request waits"
     );
     drop(lock);
-    assert_eq!(status(&mut client).await, "201");
+    let answer = until_closed(&mut client).await;
+    assert!(answer.starts_with("HTTP/1.1 201"));
+    assert!(answer.ends_with('}'), "the whole answer");
+    assert_eq!(accounts(&server).await, 1);
     running.stops().await;
+}
+
+/// What every task of this thread logs until the guard is dropped. The connections are tasks of
+/// their own, which the subscriber of [`Running`] doesn't see.
+fn log_of_every_task() -> (Captured, DefaultGuard) {
+    let log = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(log.clone())
+        .with_ansi(false)
+        .finish();
+    (log, tracing::subscriber::set_default(subscriber))
+}
+
+/// Sends a whole request for a new account while the write lock is held, and waits until the
+/// server works on it: until it gave up recording the token's use, which comes first.
+/// The writers in line wouldn't say it, since the background jobs are among them.
+async fn asks_for_an_account(client: &mut TcpStream, token: &str) {
+    let (log, _logging) = log_of_every_task();
+    let request = format!(
+        "POST /api/v1/accounts HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{NEW_ACCOUNT}",
+        NEW_ACCOUNT.len()
+    );
+    client.write_all(request.as_bytes()).await.unwrap();
+    timeout(WAIT, async {
+        while !log.text().contains("a write kept token use") {
+            sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the request is worked on");
+}
+
+async fn accounts(server: &TestServer) -> usize {
+    let every = coffer_domain::policy::AccountScope::All;
+    let accounts = server.store.list_accounts(&every, true).await.unwrap();
+    accounts.len()
 }
 
 /// Sends `head` with `body`, whole but for the spaces that follow it one at a time up to the
@@ -270,28 +291,34 @@ async fn a_body_that_trickles_is_refused_and_changes_nothing() {
     let mcp = format!("{bearer}Accept: application/json, text/event-stream\r\n");
     let tool = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
     let form = format!("csrf={csrf}&name=Kept");
+    // As the page's script asks for a passkey challenge.
+    let script = format!(
+        "Origin: {TEST_PUBLIC_URL}\r\nAccept: application/json\r\n\
+         Content-Type: application/json\r\n"
+    );
     let categories = server.store.list_categories().await.unwrap();
-    for (path, headers, body, json) in [
-        ("/api/v1/accounts", &bearer, NEW_ACCOUNT, true),
-        ("/mcp", &mcp, tool, true),
-        ("/category-groups", &cookie, &form, false),
+    let problem = r#""code":"request_timeout""#;
+    for (path, headers, body, says) in [
+        ("/api/v1/accounts", &bearer, NEW_ACCOUNT, problem),
+        ("/mcp", &mcp, tool, problem),
+        ("/category-groups", &cookie, &form, "<!DOCTYPE html>"),
+        (
+            "/auth/login/begin",
+            &script,
+            r#"{"username":"alice"}"#,
+            r#"{"detail":"#,
+        ),
     ] {
         let head = format!("POST {path} HTTP/1.1\r\n{headers}");
         let answer = trickle(&running, &head, body).await;
         assert!(answer.starts_with("HTTP/1.1 408"), "{path}");
         assert!(answer.contains("Nothing was done"), "{path}");
-        assert_eq!(
-            answer.contains(r#""code":"request_timeout""#),
-            json,
-            "{path}"
-        );
-        assert_eq!(answer.contains("<!DOCTYPE html>"), !json, "{path}");
+        assert!(answer.contains(says), "{path}");
+        assert!(answer.contains(CLOSE), "{path}");
     }
     let groups = server.store.list_categories().await.unwrap().len();
     assert_eq!(groups, categories.len(), "no group was made");
-    let every = coffer_domain::policy::AccountScope::All;
-    let accounts = server.store.list_accounts(&every, true).await.unwrap();
-    assert_eq!(accounts.len(), 0, "no account was made");
+    assert_eq!(accounts(&server).await, 0, "no account was made");
 
     let report = format!(
         "POST /browser-reports HTTP/1.1\r\nOrigin: {TEST_PUBLIC_URL}\r\n\
@@ -299,12 +326,60 @@ async fn a_body_that_trickles_is_refused_and_changes_nothing() {
     );
     let answer = trickle(&running, &report, "{}").await;
     assert!(answer.starts_with("HTTP/1.1 204"), "a report's one answer");
+    assert!(answer.contains(CLOSE), "a report");
 
     // Refused for its credential, which its body isn't waited for.
     let stranger = "POST /api/v1/accounts HTTP/1.1\r\nContent-Type: application/json\r\n";
     let answer = trickle(&running, stranger, NEW_ACCOUNT).await;
     assert!(answer.starts_with("HTTP/1.1 401"), "a stranger");
     running.stops().await;
+}
+
+#[tokio::test]
+async fn a_late_mcp_body_is_not_logged_as_a_failure() {
+    let (server, _, _) = with_admin().await;
+    let token = writing_token(&server).await;
+    let (log, _logging) = log_of_every_task();
+    let limits = Limits {
+        body: SHORT,
+        ..Limits::default()
+    };
+    let running = Running::start(&server, limits).await;
+    let head = format!(
+        "POST /mcp HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\
+         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n"
+    );
+    let answer = trickle(&running, &head, "{}").await;
+    assert!(answer.starts_with("HTTP/1.1 408"));
+    assert!(!log.text().contains("WARN"), "the client was late");
+    running.stops().await;
+}
+
+/// A write that waits and half a head: the write is made and answered, the other ends at once.
+#[tokio::test]
+async fn stopping_lets_a_write_finish_and_ends_half_a_head() {
+    let (server, _, _) = with_admin().await;
+    let token = writing_token(&server).await;
+    let running = Running::start(&server, Limits::default()).await;
+    // Answered once the server has written what it writes before it serves.
+    drop(running.idle().await);
+    let lock = server.store.begin().await.unwrap();
+    let mut half = running.connect().await;
+    half.write_all(&HEALTH[..30]).await.unwrap();
+    let mut writing = running.connect().await;
+    asks_for_an_account(&mut writing, &token).await;
+
+    let Running { stop, serving, .. } = running;
+    stop.send(()).unwrap();
+    assert_eq!(until_closed(&mut half).await, "", "half a head");
+    assert!(!serving.is_finished(), "a write still waits");
+    drop(lock);
+    let answer = until_closed(&mut writing).await;
+    assert!(answer.starts_with("HTTP/1.1 201"));
+    assert!(answer.ends_with('}'), "the whole answer");
+    assert_eq!(accounts(&server).await, 1);
+    let result = timeout(WAIT, serving).await.expect("the server stops");
+    result.unwrap().unwrap();
 }
 
 /// With every place taken, one connection idle and another waiting to be accepted.

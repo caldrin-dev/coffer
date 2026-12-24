@@ -643,14 +643,17 @@ pub async fn serve_within(
     let scheduler = scheduler::spawn(state.clone(), stop_with_the_server(stopped.clone()));
     let rates = fx::spawn(Arc::clone(&state.fx), stop_with_the_server(stopped.clone()));
     let sync = Arc::clone(&state.sync);
+    let connections_stop = stopped.clone();
     let serving = async {
         let stopping = Arc::clone(&sync);
         let service = listener::service(http::router_within(state, limits.body));
-        let served = axum::serve(BoundedListener::new(listener, limits), service)
+        let listener = BoundedListener::new(listener, limits, connections_stop);
+        let served = axum::serve(listener, service)
             .with_graceful_shutdown(async move {
                 shutdown.await;
                 // Before anything is waited for: a token not yet spent stays unspent.
                 stopping.close_connection_places();
+                // Ends the connections that ask nothing, one with half a head included.
                 // The background tasks stop once `stop` is dropped in any case.
                 let _ = stop.send(true);
             })

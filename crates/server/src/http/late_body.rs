@@ -35,38 +35,52 @@ pub(super) async fn limit(State(time): State<Duration>, request: Request, next: 
     let in_api = in_api(request.uri());
     // Its every answer is the same empty 204, a late body's too.
     let report = request.uri().path() == browser_reports::PATH;
-    let late = Arc::new(AtomicBool::new(false));
-    let request = request.map(|body| {
+    let late = Lateness::default();
+    let mut request = request.map(|body| {
         Body::new(Arriving {
             body,
             time,
             deadline: None,
-            late: Arc::clone(&late),
+            late: late.clone(),
         })
     });
-    let response = next.run(request).await;
-    if report || !late.load(Ordering::Relaxed) {
+    request.extensions_mut().insert(late.clone());
+    let mut response = next.run(request).await;
+    if !late.is_late() {
         return response;
     }
-    let problem = Problem::new(
-        StatusCode::REQUEST_TIMEOUT,
-        ProblemCode::RequestTimeout,
-        "The request took too long to arrive",
-    )
-    .with_detail(
-        "Nothing was done: the end of the request's body didn't arrive in time. Send it again."
-            .to_owned(),
-    );
-    let mut response = if in_api {
-        problem.into_response()
-    } else {
-        PageError(problem).into_response()
-    };
+    if !report {
+        let problem = Problem::new(
+            StatusCode::REQUEST_TIMEOUT,
+            ProblemCode::RequestTimeout,
+            "The request took too long to arrive",
+        )
+        .with_detail(
+            "Nothing was done: the end of the request's body didn't arrive in time. Send it again."
+                .to_owned(),
+        );
+        response = if in_api {
+            problem.into_response()
+        } else {
+            PageError(problem).into_response()
+        };
+    }
     // The rest of the body may still come, so nothing else can be asked on this connection.
     response
         .headers_mut()
         .insert(header::CONNECTION, HeaderValue::from_static("close"));
     response
+}
+
+/// Whether the request's body was late, among the request's extensions for who would take the
+/// failure for the server's.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Lateness(Arc<AtomicBool>);
+
+impl Lateness {
+    pub(super) fn is_late(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 /// The body didn't arrive in time.
@@ -81,7 +95,15 @@ struct Arriving {
     body: Body,
     time: Duration,
     deadline: Option<Pin<Box<Sleep>>>,
-    late: Arc<AtomicBool>,
+    late: Lateness,
+}
+
+impl Arriving {
+    /// Whether the deadline, once there is one, is over.
+    fn is_past(&mut self, cx: &mut Context<'_>) -> bool {
+        let deadline = self.deadline.as_mut();
+        deadline.is_some_and(|deadline| deadline.as_mut().poll(cx).is_ready())
+    }
 }
 
 impl HttpBody for Arriving {
@@ -93,17 +115,20 @@ impl HttpBody for Arriving {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
         let this = &mut *self;
-        let frame = Pin::new(&mut this.body).poll_frame(cx);
-        if frame.is_ready() {
-            return frame;
+        // Before the body: what is ready only now came too late.
+        if !this.is_past(cx) {
+            let frame = Pin::new(&mut this.body).poll_frame(cx);
+            if frame.is_ready() {
+                return frame;
+            }
+            if this.deadline.is_none() {
+                this.deadline = Some(Box::pin(tokio::time::sleep(this.time)));
+            }
+            if !this.is_past(cx) {
+                return Poll::Pending;
+            }
         }
-        let deadline = this
-            .deadline
-            .get_or_insert_with(|| Box::pin(tokio::time::sleep(this.time)));
-        if deadline.as_mut().poll(cx).is_pending() {
-            return Poll::Pending;
-        }
-        this.late.store(true, Ordering::Relaxed);
+        this.late.0.store(true, Ordering::Relaxed);
         Poll::Ready(Some(Err(axum::Error::new(Late))))
     }
 
@@ -113,5 +138,58 @@ impl HttpBody for Arriving {
 
     fn size_hint(&self) -> SizeHint {
         self.body.size_hint()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::poll_fn;
+
+    use tokio::sync::mpsc;
+    use tokio::time::advance;
+
+    use super::*;
+
+    /// A body whose parts come when the test sends them.
+    struct Sent(mpsc::UnboundedReceiver<Bytes>);
+
+    impl HttpBody for Sent {
+        type Data = Bytes;
+        type Error = axum::Error;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+            self.0
+                .poll_recv(cx)
+                .map(|part| part.map(|part| Ok(Frame::data(part))))
+        }
+    }
+
+    /// What reading a body gives when its last part comes `after` coffer began to wait, and
+    /// whether it was late.
+    async fn last_part(after: Duration) -> (bool, bool) {
+        let (send, parts) = mpsc::unbounded_channel();
+        let late = Lateness::default();
+        let mut body = Arriving {
+            body: Body::new(Sent(parts)),
+            time: BODY_TIME,
+            deadline: None,
+            late: late.clone(),
+        };
+        let waits = poll_fn(|cx| Poll::Ready(Pin::new(&mut body).poll_frame(cx).is_pending()));
+        assert!(waits.await);
+        advance(after).await;
+        send.send(Bytes::from_static(b"end")).unwrap();
+        let part = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await;
+        (part.unwrap().is_ok(), late.is_late())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_last_part_that_comes_with_the_deadline_is_late() {
+        assert_eq!(last_part(Duration::from_secs(19)).await, (true, false));
+        let just_over = BODY_TIME + Duration::from_millis(1);
+        assert_eq!(last_part(just_over).await, (false, true));
     }
 }
