@@ -55,8 +55,9 @@ What exists and what comes next:
   what is free today, what is left in each budget, what needs a look, covering an overspend,
   a 3-month cash projection, where net worth is heading, and a spending report over any period.
   Web pages for accounts, transactions and review, categories, the plan and rules. Agent
-  tokens name the areas they may change, agents can change much more over MCP, and lasting
-  access asks for your passkey again. Bank sync is more careful: a whole fetch is matched at
+  tokens name the areas they may change, agents can change much more over MCP, get short
+  answers and are told exactly what was wrong with a call, and lasting access asks for your
+  passkey again. Bank sync is more careful: a whole fetch is matched at
   once, purchases entered by hand or listed again under a new id are asked about, a wrong bank
   account link can be undone, and days a bank's history may be missing are named. The server
   refuses to start without the server key its database needs. Read

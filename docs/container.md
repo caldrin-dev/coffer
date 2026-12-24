@@ -198,7 +198,9 @@ From 0.4.0. These also apply if you run the binary without a container.
 
 ### API changes that can break a 0.4.0 client
 
-MCP clients see the same changes through the tools.
+MCP clients see the same changes through the tools. The tools also answer pages of transactions
+and batches in short form now, as text without `structuredContent`: ask for `view=full` for every
+field.
 
 - The safety floor is gone. `floor` is no longer answered by the forecast or the household
   settings, and is refused in `updateHouseholdSettings` and `whatIfForecast`. Read
