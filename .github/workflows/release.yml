@@ -17,6 +17,9 @@ jobs:
           persist-credentials: false
       - name: Require the tagged commit to be on main
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      # Every other job waits for this one, so nothing is built for a refused tag.
+      - name: Require the tag to name the version in Cargo.toml
+        run: python3 -I .github/scripts/release_tag.py "$GITHUB_REF_NAME"
 
   crate-age:
     needs: on-main
@@ -50,7 +53,9 @@ jobs:
       contents: read
       issues: write # for ci.yml's report-red-main, which a tag skips
 
-  publish:
+  # Builds the release's image once and pushes it with no tag, so nobody gets it by
+  # a version. The jobs below take this build by its digest and never build again.
+  build:
     needs: [on-main, crate-age, ci]
     runs-on: ubuntu-latest
     env:
@@ -58,8 +63,9 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      tag: ${{ steps.meta.outputs.tags }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,12 +86,68 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          # Each platform here needs its line in the starts job.
           platforms: linux/arm64,linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
+
+  # Runs the pushed image on each architecture's own runner, with a new database.
+  starts:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read # to pull the image while its package is private
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Start the image and wait until it is healthy
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}@${{ needs.build.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
+        run: python3 -I .github/scripts/release_image.py start "$IMAGE" --platform "$PLATFORM"
+
+  publish:
+    needs: [build, starts]
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Before the tag, so a version never exists without its attestation.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ needs.build.outputs.digest }}
           push-to-registry: true
+      - name: Give the tested image its version
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: python3 -I .github/scripts/release_image.py tag "$IMAGE@$DIGEST" "$TAG"
