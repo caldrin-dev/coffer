@@ -44,7 +44,7 @@ impl From<Date> for RunsThrough {
 }
 
 impl RunsThrough {
-    async fn day(&self, tx: &mut StoreTx) -> Result<Date, StoreError> {
+    pub(crate) async fn day(&self, tx: &mut StoreTx) -> Result<Date, StoreError> {
         match self {
             Self::Day(day) => Ok(*day),
             Self::HouseholdDay { at, default_zone } => {

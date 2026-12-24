@@ -415,6 +415,14 @@ pub async fn open_state(config: Config) -> Result<AppState, CliError> {
     let store = open_store(&config).await?;
     let clock = Arc::new(SystemClock);
     let key = Arc::new(server_key::open(&store, &config.secret_key_file, clock.now()).await?);
+    let time = HouseholdTime::new(
+        store.clone(),
+        clock.clone(),
+        config.default_timezone.clone(),
+    );
+    store
+        .answer_old_settlements(&time.runs_through(), clock.now())
+        .await?;
     let identity = Arc::new(Identity::new(
         store.clone(),
         Arc::clone(&key),

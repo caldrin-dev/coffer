@@ -2,6 +2,7 @@
 //! single test binary so a change relinks one program instead of one per file.
 
 mod account_belonging;
+mod bills;
 mod covers;
 mod duplicates;
 mod earlier_zone;
@@ -25,6 +26,7 @@ mod provider_dismissal;
 mod review_count;
 mod rules;
 mod server_key;
+mod set_apart;
 mod spending;
 mod sync;
 mod thresholds;

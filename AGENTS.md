@@ -44,7 +44,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   for which budget of a category each purchase counts on, never two, and `needs_a_look.rs` lists
   what needs attention this month from the buckets and free money, storing nothing, with in
   `needs_a_look/overspent.rs` how far this month took each bucket over); `spending`,
-  the report of where money went over a period; `future`, net worth 25 years ahead in today's
+  the report of where money went over a period; `spending_comparison`, that report for the same
+  dates of earlier years, side by side, with the categories set apart; `future`, net worth 25 years ahead in today's
   money, with a range, a target's dates and the monthly saving the data says; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
@@ -60,7 +61,10 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   type, so a different database backend changes only this crate. It holds
   transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
   counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
-  its first in `planned_items/schedules.rs`, both append-only) and their settlements, the household settings (with the
+  its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
+  bills (`bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/settled.rs` the
+  answers each settlement writes and takes back, and their copy when the server first starts on an upgraded database, and in
+  `bills/pauses.rs` the months an item was paused through), the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),
@@ -76,7 +80,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   with `found.rs`, an existing database looked at and copied read-only, before anything migrates it,
   `writer.rs`, who a write transaction is for (`Store::begin_for` checks the actor's session or
   token again under the write lock), and with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
-  (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
+  (`spending.rs`, whose queries `spending_comparison.rs` runs a year at a time) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
   which the domain's one rule for the saving (`future/saving.rs`) reads, and `needs_a_look.rs`,
   the one read transaction for what needs a look (buckets, thresholds and the review count), and with
@@ -125,7 +129,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `balances` (every balance entered by hand, an opening one included, goes
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
   `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
-  every page naming members go through; managing them stays in `auth`), `plan_items`,
+  every page naming members go through; managing them stays in `auth`), `plan_items` (its
+  `pauses.rs` writes the pause a change of `active` begins or ends),
   `settlements` (one month of a planned item marked paid or skipped), `covers` (an overspend of
   this month taken from another bucket, a goal or the emergency fund, checked against the month's
   buckets under the write lock, and taken back), the
@@ -133,7 +138,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   admin, audited, and read only with the forecast's access), `thresholds` (each currency's, listed
   for those in use and changed by an admin, both with the forecast's access), the `forecast` and
   its what-if (`forecast/items.rs` turns stored items, with what goals spent, into its input),
-  the `spending` report (the forecast's access),
+  the `spending` report and `spending_comparison`, the same against earlier years (the forecast's access),
   `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
   input and access, `buckets` (a month's, from that input and access and, for budgets that repeat
   less often than monthly, the months of their periods, all from the store's one read in
@@ -305,6 +310,10 @@ a throwaway server and seed. What holds it together:
   again. Its rules are in `.github/scripts/release_tag.py` (what a tag may be) and
   `release_image.py` (starting and tagging), with their tests beside them. Deployers verify
   attestations made by this workflow for the tag, so don't rename the file.
+- `/api/v1` only grows: `openapi-lint` runs `.github/scripts/api_grows.py`, which compares
+  `docs/api/openapi.json` with the last release tag's and refuses what a client of it can't take.
+  What must break goes to `/api/v2`. An addition an app may need raises `LEVEL` in
+  `http/api/server.rs`.
 - `crate-age` refuses `Cargo.lock` versions younger than 7 days (README,
   "Dependency age"). Pin an older version with
   `cargo update -p <crate> --precise <version>`; an allow-list entry

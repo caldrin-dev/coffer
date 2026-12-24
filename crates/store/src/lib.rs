@@ -5,6 +5,7 @@ mod accounts;
 mod agent_tokens;
 mod audit;
 mod balances;
+mod bills;
 mod categories;
 mod connections;
 mod convert;
@@ -41,6 +42,7 @@ mod sessions;
 mod settlements;
 mod sources;
 mod spending;
+mod spending_comparison;
 mod spending_sql;
 mod statements;
 mod sync_runs;
@@ -63,6 +65,10 @@ pub use accounts::{AccountChanges, AccountRecord, NewAccount};
 pub use agent_tokens::{AgentTokenRecord, NewAgentToken};
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
+pub use bills::{
+    BillAmountRecord, BillAnswerRecord, BillNameRecord, BillNameState, BillPauseRecord,
+    BillPaymentRecord, BillRecords, BillRefusalRecord, LinkMadeBy, SaidBy,
+};
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
     NewCategoryGroup,
@@ -103,6 +109,7 @@ pub use sessions::{NewSession, SessionRecord};
 pub use settlements::SettlementRecord;
 pub use sources::{CandidateRow, ImportedFields, NewSource, SourceRecord, SourceUpdate};
 pub use spending::{SpendingData, SpendingFilter};
+pub use spending_comparison::{SpendingComparisonRead, WithoutSplitsData};
 pub use statements::{
     NewStatementImport, STATEMENT_PROVIDER, StatementCounts, StatementImportRecord,
     StatementPurchase, StatementRecord,
