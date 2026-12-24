@@ -1,0 +1,111 @@
+//! What payments take off budgets (rule 7).
+
+use jiff::civil::{Date, date};
+
+use super::Home;
+use crate::bills::{BillId, BillLent, BillSaid, PaymentPart};
+use crate::ids::CategoryId;
+
+const NOV: Date = date(2026, 11, 1);
+
+/// What the home's category's payments take off its budgets.
+fn taken(home: &Home) -> i64 {
+    taken_in(home, home.category)
+}
+
+fn taken_in(home: &Home, category: CategoryId) -> i64 {
+    let bills = home.bills();
+    let of = bills.spending().iter();
+    of.filter(|one| one.category == Some(category))
+        .map(|one| one.amount.minor_units)
+        .sum()
+}
+
+/// A budget of 500, a bill of 450 and a payment of 480 that may be either: the bill's 450 are
+/// held and the payment takes 450 off, so 500 are needed. If it was the bill's, 500 are needed.
+/// If it was spending, 470.
+#[test]
+fn a_payment_in_question_takes_no_more_than_the_bill_holds() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let bill = home.bill(450, &[NOV]);
+    let paid = home.pay("SHOP", 480, NOV);
+    home.matches();
+    let need = |home: &Home| home.get(bill, NOV).held_minor + (500 - taken(home)).max(0);
+    assert_eq!(taken(&home), 450);
+    assert_eq!(need(&home), 500);
+    home.refuse(paid, bill);
+    assert_eq!(need(&home), 470);
+    home.input.refusals.clear();
+    home.link(paid, bill, NOV, 480);
+    assert_eq!(taken(&home), 0, "what is linked is no spending");
+    assert_eq!(need(&home), 500);
+}
+
+#[test]
+fn the_smallest_of_several_bills_bounds_it() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let small = home.bill(300, &[NOV]);
+    home.bill(450, &[NOV]);
+    home.pay("SHOP", 480, NOV);
+    assert_eq!(taken(&home), 300);
+    home.say(small, NOV, BillSaid::Skipped);
+    assert_eq!(taken(&home), 450);
+}
+
+#[test]
+fn it_is_spending_once_no_bill_it_may_be_is_held() {
+    let mut home = Home::on(date(2026, 12, 30));
+    home.bill(450, &[NOV]);
+    home.pay("SHOP", 480, NOV);
+    assert_eq!(taken(&home), 450, "59 days old");
+    home.input.day = date(2026, 12, 31);
+    assert_eq!(taken(&home), 480);
+}
+
+/// A bill whose cover took all of it is held with nothing left to hold.
+#[test]
+fn a_bill_that_lent_everything_leaves_the_budget_alone() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let bill = home.bill(450, &[NOV]);
+    home.pay("SHOP", 480, NOV);
+    home.input.lent.push(BillLent {
+        bill: BillId {
+            item: bill,
+            on: NOV,
+        },
+        amount_minor: 450,
+    });
+    assert_eq!(taken(&home), 0);
+}
+
+/// 480 split between two categories, of which 300 may be the bill's: the two budgets together
+/// lose no more than the bill's 300.
+#[test]
+fn a_split_payment_is_bounded_as_a_whole() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let (own, other) = (home.category, CategoryId::new());
+    home.bill(300, &[NOV]);
+    let paid = home.pay("SHOP", 480, NOV);
+    let part = |category, amount_minor| PaymentPart {
+        category: Some(category),
+        amount_minor,
+    };
+    home.payment(paid).parts = vec![part(own, 280), part(other, 200)];
+    assert_eq!(taken_in(&home, own) + taken_in(&home, other), 300);
+}
+
+/// 300 of it paid the bill, which come out of the bill's category first.
+#[test]
+fn what_a_part_paid_is_taken_out_of_the_bills_category() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let (own, other) = (home.category, CategoryId::new());
+    let bill = home.bill(300, &[NOV]);
+    let paid = home.pay("SHOP", 480, NOV);
+    let part = |category, amount_minor| PaymentPart {
+        category: Some(category),
+        amount_minor,
+    };
+    home.payment(paid).parts = vec![part(other, 200), part(own, 280)];
+    home.link(paid, bill, NOV, 300);
+    assert_eq!((taken_in(&home, own), taken_in(&home, other)), (0, 180));
+}

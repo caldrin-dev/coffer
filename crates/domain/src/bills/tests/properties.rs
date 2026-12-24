@@ -1,0 +1,302 @@
+//! What holds for any household: every bill is accounted for (I1), one payment has one owner
+//! (I3), and matching again, in any order or beside an item that fails, changes nothing (I7).
+
+use std::collections::BTreeMap;
+
+use jiff::ToSpan;
+use jiff::civil::{Date, date};
+use proptest::prelude::{Just, Strategy, any, prop_oneof};
+use proptest::{collection, option, prop_assert, prop_assert_eq, proptest};
+
+use super::Home;
+use crate::bills::{
+    BillId, BillLink, BillSaid, BillState, BillsInput, LinkBasis, SAID_FROM_DAYS, match_payments,
+};
+use crate::ids::{CategoryId, TransactionId};
+
+pub(super) const START: Date = date(2026, 1, 1);
+const NAMES: [&str; 2] = ["alpha", "beta"];
+
+pub(super) fn day(ahead: i64) -> Date {
+    START.checked_add(ahead.days()).unwrap()
+}
+
+#[derive(Debug, Clone)]
+struct ItemPlan {
+    amount: i64,
+    name: Option<usize>,
+    sells_more: bool,
+    first: i64,
+    every: i64,
+    count: i64,
+    elsewhere: bool,
+}
+
+#[derive(Debug, Clone)]
+struct PaymentPlan {
+    amount: i64,
+    name: Option<usize>,
+    on: i64,
+    is_filed: bool,
+    is_duplicate: bool,
+}
+
+/// Amounts and days close enough that most payments may be several bills'.
+fn item() -> impl Strategy<Value = ItemPlan> {
+    (
+        1_i64..=12,
+        option::of(0..NAMES.len()),
+        proptest::bool::weighted(0.2),
+        0_i64..60,
+        prop_oneof![Just(7_i64), Just(30)],
+        1_i64..=3,
+        proptest::bool::weighted(0.2),
+    )
+        .prop_map(
+            |(tens, name, sells_more, first, every, count, elsewhere)| ItemPlan {
+                amount: tens * 10,
+                name,
+                sells_more,
+                first,
+                every,
+                count,
+                elsewhere,
+            },
+        )
+}
+
+fn payment() -> impl Strategy<Value = PaymentPlan> {
+    (
+        1_i64..=26,
+        option::of(0..NAMES.len()),
+        0_i64..120,
+        proptest::bool::weighted(0.8),
+        proptest::bool::weighted(0.1),
+    )
+        .prop_map(|(fives, name, on, is_filed, is_duplicate)| PaymentPlan {
+            amount: fives * 5,
+            name,
+            on,
+            is_filed,
+            is_duplicate,
+        })
+}
+
+fn build(items: &[ItemPlan], payments: &[PaymentPlan], on: i64) -> Home {
+    let mut home = Home::on(day(on));
+    let elsewhere = CategoryId::new();
+    for plan in items {
+        let dates: Vec<_> = (0..plan.count)
+            .map(|at| day(plan.first + at * plan.every))
+            .collect();
+        let item = home.bill(plan.amount, &dates);
+        if let Some(name) = plan.name {
+            home.confirm(item, NAMES[name], plan.sells_more);
+        }
+        if plan.elsewhere {
+            for due in &mut home.item(item).dates {
+                due.category = Some(elsewhere);
+            }
+        }
+    }
+    for plan in payments {
+        let text = plan.name.map_or("transfer", |name| NAMES[name]);
+        let paid = home.pay(text, plan.amount, day(plan.on));
+        if !plan.is_filed {
+            home.file(paid, None);
+        }
+        home.payment(paid).may_be_duplicate = plan.is_duplicate;
+    }
+    home
+}
+
+/// Places in lists that may be shorter: what they point past is left out.
+type Said = (usize, usize, BillSaid);
+type Linked = (usize, usize, usize, i64, bool);
+
+fn said() -> impl Strategy<Value = Said> {
+    let said = prop_oneof![
+        Just(BillSaid::PaidInFull),
+        Just(BillSaid::PaidAnotherWay),
+        Just(BillSaid::Skipped),
+        Just(BillSaid::StillOwed),
+    ];
+    (0_usize..4, 0_usize..3, said)
+}
+
+fn bill_at(home: &Home, item: usize, date: usize) -> Option<BillId> {
+    let item = home.input.items.get(item)?;
+    Some(BillId {
+        item: item.item,
+        on: item.dates.get(date)?.on,
+    })
+}
+
+/// Random items, payments, links by hand, answers and refusals, not matched yet.
+pub(super) fn home() -> impl Strategy<Value = BillsInput> {
+    (
+        collection::vec(item(), 1..4),
+        collection::vec(payment(), 0..7),
+        0_i64..160,
+        collection::vec(said(), 0..3),
+        collection::vec(
+            (
+                0_usize..7,
+                0_usize..4,
+                0_usize..3,
+                1_i64..=150,
+                any::<bool>(),
+            ),
+            0..3,
+        ),
+        collection::vec((0_usize..7, 0_usize..4), 0..3),
+    )
+        .prop_map(|(items, payments, on, answers, links, refusals)| {
+            let mut home = build(&items, &payments, on);
+            for (item, date, said) in answers {
+                if let Some(bill) = bill_at(&home, item, date) {
+                    home.say(bill.item, bill.on, said);
+                }
+            }
+            for link in links {
+                add_link(&mut home, link);
+            }
+            for (payment, item) in refusals {
+                let payment = home.input.payments.get(payment).map(|one| one.transaction);
+                let item = home.input.items.get(item).map(|one| one.item);
+                if let (Some(payment), Some(item)) = (payment, item) {
+                    home.refuse(payment, item);
+                }
+            }
+            home.input
+        })
+}
+
+fn add_link(home: &mut Home, (payment, item, date, amount_minor, by_member): Linked) {
+    let payment = home.input.payments.get(payment).map(|one| one.transaction);
+    let (Some(transaction), Some(bill)) = (payment, bill_at(home, item, date)) else {
+        return;
+    };
+    let basis = if by_member {
+        LinkBasis::Member
+    } else {
+        LinkBasis::Agent
+    };
+    home.input.links.push(BillLink {
+        transaction,
+        bill,
+        amount_minor,
+        basis,
+    });
+}
+
+pub(super) fn matched(mut input: BillsInput) -> BillsInput {
+    let made = match_payments(&input);
+    input.links.extend(made);
+    input
+}
+
+fn sums(of: impl Iterator<Item = (TransactionId, i64)>) -> BTreeMap<TransactionId, i64> {
+    let mut sums = BTreeMap::new();
+    for (transaction, amount) in of {
+        *sums.entry(transaction).or_default() += amount;
+    }
+    sums
+}
+
+proptest! {
+    /// I1. From the 5th day on a bill is closed or in its item's caution, and until the 60th day
+    /// an open one is held.
+    #[test]
+    fn every_bill_is_closed_held_or_said(input in home()) {
+        let input = matched(input);
+        let bills = crate::bills::Bills::new(&input);
+        for bill in bills.iter() {
+            let age = i64::from((input.day - bill.id.on).get_days());
+            let is_said = bills.unpaid().iter().any(|one| one.item == bill.id.item);
+            match bill.state {
+                BillState::ToCome => prop_assert!(age < 0 && bill.is_held),
+                BillState::Open => {
+                    prop_assert!(age >= 0 && (is_said || age < SAID_FROM_DAYS));
+                    prop_assert!(bill.is_held || age >= 60);
+                    prop_assert!(bill.left_minor > 0);
+                }
+                BillState::Paid | BillState::Skipped => {
+                    prop_assert!(!bill.is_held && bill.held_minor == 0);
+                    let has_word = input.answers.iter().any(|one| one.bill == bill.id);
+                    prop_assert!(has_word || bill.paid_minor * 10 >= bill.amount.minor_units * 9);
+                }
+            }
+        }
+    }
+
+    /// I3. What a payment paid and what it takes off budgets never add up to more than it.
+    #[test]
+    fn a_payment_has_one_owner(input in home()) {
+        let input = matched(input);
+        let bills = crate::bills::Bills::new(&input);
+        let linked = sums(bills.iter().flat_map(|bill| {
+            bill.payments.iter().map(|link| (link.transaction, link.amount_minor))
+        }));
+        let spent = sums(bills.spending().iter().map(|one| (one.transaction, one.amount.minor_units)));
+        for payment in &input.payments {
+            let of = |sums: &BTreeMap<_, i64>| sums.get(&payment.transaction).copied().unwrap_or(0);
+            let (linked, spent, amount) = (of(&linked), of(&spent), payment.amount.minor_units);
+            prop_assert!(linked + spent <= amount);
+            if linked > 0 {
+                prop_assert_eq!(linked + spent, amount, "the rest of it is spending");
+            }
+        }
+    }
+
+    /// coffer links a payment to one bill, whole, and none that a person linked.
+    #[test]
+    fn coffer_links_only_what_nobody_linked(input in home()) {
+        let made = match_payments(&input);
+        for link in &made {
+            let same = |other: &&BillLink| other.transaction == link.transaction;
+            prop_assert_eq!(made.iter().filter(same).count(), 1);
+            let payment = input.payments.iter().find(|one| one.transaction == link.transaction);
+            let payment = payment.unwrap();
+            prop_assert_eq!(payment.amount.minor_units, link.amount_minor);
+            prop_assert!(payment.posted_on <= input.day && !payment.may_be_duplicate);
+            prop_assert_eq!(input.links.iter().filter(same).count(), 0);
+        }
+    }
+
+    /// I7. Matching again changes nothing, and neither does the order things are listed in.
+    #[test]
+    fn matching_again_changes_nothing(input in home()) {
+        let once = matched(input.clone());
+        prop_assert_eq!(match_payments(&once), []);
+        let mut turned = input;
+        turned.items.reverse();
+        turned.payments.reverse();
+        turned.answers.reverse();
+        let turned = matched(turned);
+        prop_assert_eq!(crate::bills::Bills::new(&turned), crate::bills::Bills::new(&once));
+    }
+
+    /// I7. An item that fails changes no other's bills, but for those that share its name, whose
+    /// payments wait (§5).
+    #[test]
+    fn a_failing_item_changes_no_other(input in home()) {
+        let failing = input.items[0].clone();
+        let mut broken = input.clone();
+        broken.items[0].matching_failed = true;
+        let shares = |link: &BillLink| {
+            let item = input.items.iter().find(|one| one.item == link.bill.item).unwrap();
+            let words = |name: &crate::bills::BillName| name.words().map(str::to_owned).collect::<Vec<_>>();
+            item.names.iter().any(|name| failing.names.iter().any(|own| words(own) == words(name)))
+        };
+        let others = |input: &BillsInput| {
+            let mut made = match_payments(input);
+            made.retain(|link| link.bill.item != failing.item && !shares(link));
+            made.sort_by_key(|link| link.transaction);
+            made
+        };
+        prop_assert_eq!(others(&broken), others(&input));
+        let made = match_payments(&broken);
+        prop_assert!(made.iter().all(|link| link.bill.item != failing.item));
+    }
+}

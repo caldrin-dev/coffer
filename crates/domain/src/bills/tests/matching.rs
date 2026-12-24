@@ -1,0 +1,348 @@
+//! Which payment coffer links by itself, and to which date (rule 4, and the shapes of §9).
+
+use jiff::civil::{Date, date};
+
+use super::Home;
+use crate::bills::{BillSaid, BillState, LinkBasis, NotLinked, Weight, match_payments};
+use crate::ids::{CategoryId, PlannedItemId};
+use crate::money::{Currency, Money};
+
+const SEP: Date = date(2026, 9, 1);
+const OCT: Date = date(2026, 10, 1);
+const NOV: Date = date(2026, 11, 1);
+const DEC: Date = date(2026, 12, 1);
+
+/// Rent of 1,000 on the 1st with a name, paid on `days`.
+fn rent(day: Date, days: &[Date]) -> (Home, PlannedItemId) {
+    let mut home = Home::on(day);
+    let rent = home.named("landlord", 1_000, &[SEP, OCT, NOV, DEC]);
+    for &paid_on in days {
+        home.pay("LANDLORD", 1_000, paid_on);
+    }
+    home.matches();
+    (home, rent)
+}
+
+/// The dates still open on the home's day.
+fn open(home: &Home) -> Vec<Date> {
+    let bills = home.bills();
+    let open = bills.iter().filter(|bill| bill.state == BillState::Open);
+    open.map(|bill| bill.id.on).collect()
+}
+
+#[test]
+fn a_missed_rent_stays_held_because_a_later_one_was_paid() {
+    let (home, rent) = rent(date(2026, 11, 30), &[OCT, NOV]);
+    assert_eq!(open(&home), [SEP]);
+    assert_eq!(home.get(rent, SEP).held_minor, 1_000, "90 days old");
+}
+
+#[test]
+fn a_payment_near_no_open_date_pays_the_oldest() {
+    let (home, _) = rent(date(2026, 11, 30), &[OCT, NOV, date(2026, 11, 15)]);
+    assert_eq!(open(&home), []);
+}
+
+#[test]
+fn a_payment_near_the_next_date_pays_that_one() {
+    let early = date(2026, 11, 26);
+    let (home, rent) = rent(date(2026, 11, 30), &[OCT, NOV, early]);
+    assert_eq!(home.get(rent, DEC).state, BillState::Paid);
+    assert_eq!(open(&home), [SEP]);
+    // December's own payment then closes September.
+    let (home, _) = self::rent(date(2026, 12, 20), &[OCT, NOV, early, DEC]);
+    assert_eq!(open(&home), []);
+    // Without it 1,000 are owed, and held under September's name.
+    let (mut home, rent) = self::rent(date(2026, 12, 20), &[OCT, NOV, early]);
+    assert_eq!(home.held_on(date(2026, 12, 20)), 1_000);
+    assert_eq!(home.get(rent, SEP).held_minor, 1_000);
+}
+
+#[test]
+fn with_two_open_the_first_payment_pays_the_nearest_and_the_second_the_other() {
+    let days = [OCT, date(2026, 11, 15), date(2026, 11, 20)];
+    let (home, _) = rent(date(2026, 11, 30), &days);
+    let paid: Vec<_> = home.input.links.iter().map(|link| link.bill.on).collect();
+    assert_eq!(paid, [OCT, NOV, SEP]);
+}
+
+/// Loan 950, rent and roof 1,000: each payment of 1,000 could be the rent or the roof, even
+/// before the roof's own days begin.
+#[test]
+fn one_amount_on_two_items_is_never_linked_by_amount() {
+    let mut home = Home::on(date(2026, 11, 7));
+    let october = date(2026, 10, 5);
+    let november = date(2026, 11, 5);
+    home.bill(950, &[october, november]);
+    let rent = home.bill(1_000, &[october, november]);
+    home.bill(1_000, &[date(2026, 10, 31)]);
+    for day in [23, 28, 31] {
+        home.pay("TRANSFER", 1_000, date(2026, 10, day));
+    }
+    assert_eq!(home.held_on(date(2026, 11, 7)), 4_900);
+    assert_eq!(home.input.links, []);
+    assert_eq!(home.whys(rent, october), [NotLinked::SeveralBills; 3]);
+}
+
+#[test]
+fn a_refusal_leaves_the_amount_to_the_other_item() {
+    let mut home = Home::on(date(2026, 10, 20));
+    let on = date(2026, 10, 5);
+    let (rent, roof) = (home.bill(1_000, &[on]), home.bill(1_000, &[on]));
+    let paid = home.pay("TRANSFER", 1_000, on);
+    assert_eq!(home.matches(), 0);
+    home.refuse(paid, roof);
+    assert_eq!(home.matches(), 1);
+    assert_eq!(home.get(rent, on).state, BillState::Paid);
+}
+
+#[test]
+fn a_day_early_counts_as_two_days_late() {
+    let weeks = [date(2026, 10, 1), date(2026, 10, 8)];
+    // 4 late against 3 early, then 5 against 2.
+    for (paid_on, pays) in [(date(2026, 10, 5), weeks[0]), (date(2026, 10, 6), weeks[1])] {
+        let mut home = Home::on(date(2026, 10, 10));
+        home.bill(60, &weeks);
+        let paid = home.pay("CLEANER", 60, paid_on);
+        home.matches();
+        assert_eq!(home.pays(paid), [pays], "paid on {paid_on}");
+    }
+}
+
+#[test]
+fn an_exact_amount_is_linked_from_7_days_before_to_60_after() {
+    for (paid_on, is_linked) in [
+        (date(2026, 8, 24), false),
+        (date(2026, 8, 25), true),
+        (date(2026, 10, 31), true),
+        (date(2026, 11, 1), false),
+    ] {
+        let mut home = Home::on(date(2026, 11, 30));
+        home.bill(1_000, &[SEP]);
+        home.pay("TRANSFER", 1_000, paid_on);
+        assert_eq!(home.matches() == 1, is_linked, "paid on {paid_on}");
+    }
+}
+
+#[test]
+fn an_exact_amount_needs_the_category_or_none_yet_the_currency_and_the_cent() {
+    let linked = |change: fn(&mut Home)| {
+        let mut home = Home::on(DEC);
+        home.bill(1_000, &[NOV]);
+        home.pay("TRANSFER", 1_000, NOV);
+        change(&mut home);
+        home.matches() == 1
+    };
+    assert!(linked(|_| ()));
+    assert!(linked(
+        |home| home.input.payments[0].parts[0].category = None
+    ));
+    assert!(!linked(|home| {
+        home.input.payments[0].parts[0].category = Some(CategoryId::new());
+    }));
+    assert!(!linked(
+        |home| home.input.payments[0].amount.minor_units = 999
+    ));
+    assert!(!linked(|home| {
+        let currency = Currency::parse("EUR").unwrap();
+        home.input.payments[0].amount.currency = currency;
+    }));
+    assert!(!linked(
+        |home| home.input.payments[0].may_be_duplicate = true
+    ));
+    assert!(!linked(
+        |home| home.input.items[0].paid_outside_from = Some(OCT)
+    ));
+    assert!(!linked(|home| home.input.items[0].owed_from = DEC));
+    assert!(!linked(|home| {
+        let item = home.input.items[0].item;
+        home.confirm(item, "landlord", false);
+    }));
+}
+
+/// The name of a paused item keeps its payment from passing for another bill of that amount.
+#[test]
+fn a_payment_with_a_name_is_no_other_items_by_its_amount() {
+    let mut home = Home::on(DEC);
+    home.named("gym", 4_000, &[]);
+    let phone = home.bill(4_000, &[NOV]);
+    home.pay("GYM", 4_000, NOV);
+    assert_eq!(home.matches(), 0);
+    assert_eq!(home.whys(phone, NOV), [NotLinked::SeveralBills]);
+}
+
+/// Of a rent of 1,000, 800 are paid: 200 stay. If 920 are paid the bill closes, with the missing
+/// 80 on it.
+#[test]
+fn a_name_closes_from_ninety_percent_and_pays_a_part_below() {
+    for (paid, state, left) in [
+        (800, BillState::Open, 200),
+        (899, BillState::Open, 101),
+        (900, BillState::Paid, 0),
+        (920, BillState::Paid, 0),
+    ] {
+        let mut home = Home::on(date(2026, 11, 10));
+        let rent = home.named("landlord", 1_000, &[NOV]);
+        home.pay("LANDLORD", paid, NOV);
+        home.matches();
+        let bill = home.get(rent, NOV);
+        assert_eq!((bill.state, bill.left_minor), (state, left), "{paid} paid");
+        assert_eq!(bill.paid_minor, paid);
+        assert_eq!(bill.held_minor, left);
+        assert_eq!(home.unpaid(rent).is_some(), state == BillState::Open);
+    }
+}
+
+#[test]
+fn that_was_all_closes_a_bill_paid_in_part_and_no_other() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let rent = home.named("landlord", 1_000, &[NOV]);
+    home.say(rent, NOV, BillSaid::PaidInFull);
+    assert_eq!(home.get(rent, NOV).held_minor, 1_000);
+    home.pay("LANDLORD", 800, NOV);
+    home.matches();
+    assert_eq!(home.get(rent, NOV).state, BillState::Paid);
+}
+
+/// Electricity planned at 100, debits of 80, 95, 138 and 201.
+#[test]
+fn a_name_pays_up_to_twice_the_bill() {
+    for (paid, is_linked) in [
+        (80, true),
+        (95, true),
+        (138, true),
+        (200, true),
+        (201, false),
+    ] {
+        let mut home = Home::on(date(2026, 11, 10));
+        let power = home.named("edf", 100, &[NOV]);
+        home.pay("PRLV EDF", paid, NOV);
+        assert_eq!(home.matches() == 1, is_linked, "{paid} paid");
+        if !is_linked {
+            assert_eq!(home.whys(power, NOV), [NotLinked::AmountDiffers]);
+        }
+    }
+}
+
+#[test]
+fn the_rest_of_a_bill_is_paid_by_at_most_a_tenth_more() {
+    for (paid, is_linked) in [(50, true), (200, true), (220, true), (221, false)] {
+        let mut home = Home::on(date(2026, 11, 20));
+        home.named("landlord", 1_000, &[NOV]);
+        home.pay("LANDLORD", 800, NOV);
+        home.pay("LANDLORD", paid, date(2026, 11, 15));
+        assert_eq!(home.matches() == 2, is_linked, "{paid} paid");
+    }
+}
+
+#[test]
+fn a_biller_that_also_sells_pays_within_a_tenth_and_in_those_days() {
+    for (paid, paid_on, why) in [
+        (90, NOV, None),
+        (110, NOV, None),
+        (89, NOV, Some(NotLinked::AlsoSells)),
+        (111, NOV, Some(NotLinked::AlsoSells)),
+        (100, date(2026, 12, 31), None),
+        (100, date(2027, 1, 1), Some(NotLinked::OutOfDays)),
+    ] {
+        let mut home = Home::on(date(2027, 1, 10));
+        let films = home.bill(100, &[NOV]);
+        home.confirm(films, "amazon", true);
+        home.pay("AMAZON", paid, paid_on);
+        assert_eq!(home.matches() == 1, why.is_none(), "{paid} on {paid_on}");
+        let whys = home.whys(films, NOV);
+        assert_eq!(whys, why.into_iter().collect::<Vec<_>>());
+    }
+}
+
+/// Two bills of one biller at 40 and 42, and a payment of 41.
+#[test]
+fn a_name_of_two_items_pays_only_the_exact_amount_of_one() {
+    for (amounts, is_linked) in [([40, 41], true), ([40, 42], false), ([41, 41], false)] {
+        let mut home = Home::on(date(2026, 11, 10));
+        let bills = amounts.map(|amount| home.named("orange", amount, &[NOV]));
+        let paid = home.pay("ORANGE", 41, NOV);
+        assert_eq!(home.matches() == 1, is_linked, "{amounts:?}");
+        if is_linked {
+            assert_eq!(home.input.links[0].bill.item, bills[1]);
+        } else {
+            for bill in bills {
+                assert_eq!(home.whys(bill, NOV), [NotLinked::SeveralBills]);
+            }
+            // The answer says which.
+            home.link(paid, bills[0], NOV, 41);
+            assert_eq!(home.get(bills[0], NOV).state, BillState::Paid);
+            assert_eq!(home.get(bills[1], NOV).state, BillState::Open);
+        }
+    }
+}
+
+#[test]
+fn a_link_says_on_what_it_rests_and_for_how_much() {
+    let mut home = Home::on(date(2026, 11, 10));
+    home.named("edf", 100, &[NOV]);
+    home.bill(1_000, &[NOV]);
+    home.pay("EDF", 138, NOV);
+    home.pay("TRANSFER", 1_000, NOV);
+    home.matches();
+    let links = home.input.links.iter();
+    let links: Vec<_> = links.map(|link| (link.basis, link.amount_minor)).collect();
+    assert_eq!(links, [(LinkBasis::Name, 138), (LinkBasis::Exact, 1_000)]);
+}
+
+#[test]
+fn a_payment_after_the_day_isnt_read() {
+    let (mut home, rent) = rent(date(2026, 9, 10), &[date(2026, 9, 20)]);
+    assert_eq!(home.get(rent, SEP).state, BillState::Open);
+    home.input.day = date(2026, 9, 20);
+    assert_eq!(home.matches(), 1);
+}
+
+#[test]
+fn a_failing_item_gets_no_link_and_a_payment_with_its_name_waits() {
+    let mut home = Home::on(date(2027, 3, 1));
+    let rent = home.named("landlord", 1_000, &[NOV]);
+    let roof = home.bill(700, &[NOV]);
+    home.pay("LANDLORD", 1_000, NOV);
+    home.pay("ROOFER", 700, NOV);
+    for item in [rent, roof] {
+        home.item(item).matching_failed = true;
+    }
+    assert_eq!(match_payments(&home.input), []);
+    for (item, held) in [(rent, 1_000), (roof, 700)] {
+        assert_eq!(home.get(item, NOV).held_minor, held, "120 days old");
+        assert_eq!(home.whys(item, NOV)[0], NotLinked::NotMatchedYet);
+    }
+}
+
+#[test]
+fn a_word_takes_the_place_of_one_as_heavy_or_lighter() {
+    let weights = [Weight::Coffer, Weight::Agent, Weight::Member];
+    for (at, new) in weights.into_iter().enumerate() {
+        for (other, earlier) in weights.into_iter().enumerate() {
+            assert_eq!(new.may_replace(earlier), at >= other);
+        }
+    }
+    let bases = [
+        LinkBasis::Exact,
+        LinkBasis::Name,
+        LinkBasis::Agent,
+        LinkBasis::Member,
+    ];
+    let of = bases.map(LinkBasis::weight);
+    assert_eq!(of, [weights[0], weights[0], weights[1], weights[2]]);
+}
+
+/// A bill planned in dollars isn't paid by a link from a payment in euros.
+#[test]
+fn a_link_in_another_currency_leaves_the_bill_open() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let rent = home.bill(1_000, &[NOV]);
+    let paid = home.pay("LANDLORD", 1_000, NOV);
+    home.payment(paid).amount = Money {
+        minor_units: 1_000,
+        currency: Currency::parse("EUR").unwrap(),
+    };
+    home.link(paid, rent, NOV, 1_000);
+    assert_eq!(home.get(rent, NOV).held_minor, 1_000);
+}
