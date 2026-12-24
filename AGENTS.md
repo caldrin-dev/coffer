@@ -195,8 +195,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `coffer_domain::matching::place` puts a whole fetch's new records, the one place the
   rules of spec §8.4 live);
   `statements/`, the import of a card statement a person shares, once however often it is shared, which nothing
-  offers yet (`mod.rs` previews and imports in one transaction, `changed.rs` pairs lines with the purchases they
-  look like changed versions of, `apply/statements.rs` adds them);
+  offers yet (`mod.rs` previews and imports in one transaction, `types.rs` what it takes and answers,
+  `changed.rs` pairs lines with the purchases they look like changed versions of, `apply/statements.rs` adds them);
   the scheduler, whose worker performs queued runs and whose ticker queues
   scheduled ones, started by `serve`); `canonical` (changes to
   canonical transactions shared by `sync` and `ledger`: imported fields and
