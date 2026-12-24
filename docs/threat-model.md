@@ -678,7 +678,11 @@
   bound account, but it can't change a snapshot the account already has. An old
   report on a bound account can't reach behind what the account has. Within those
   32 days, through today (a later date is dated today), a date is believed, and a
-  sync replaces that day's snapshot, a member's included. Before them, nothing older
+  sync replaces that day's snapshot, a member's included, unless the report repeats the
+  provider account's previous one or is older than what the day holds (spec §8.6). An
+  instant ahead of the clock counts as none, so it can't hold a day against later reports.
+  A provider that lies about new ones still can replace the day, as any bound provider
+  chooses its account's balance. Before them, nothing older
   than the day 31 days back is ever written: an account with no snapshot, or whose
   latest is before the reported day, takes the amount on that day, later than
   reported, which the audit entry records as `reported_on`; the amount the account

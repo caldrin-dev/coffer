@@ -50,8 +50,8 @@ pub(super) fn card(view: &AccountView, csrf: &str, today: Date) -> Markup {
                 "The balance at the end of a day. It replaces any balance already on that day, "
                 "and the audit log keeps both."
                 @if view.source == AccountSource::Linked {
-                    " This account is linked to a bank: its next sync replaces the balance of the "
-                    "day it reports."
+                    " This account is linked to a bank: a new balance from the bank for that day "
+                    "replaces yours."
                 }
             }
             form method="post" action={ (account_path(view)) "/balances" } {

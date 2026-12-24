@@ -11,6 +11,7 @@
 
 mod authorize_create;
 mod balance_age;
+mod balance_promises;
 mod binding;
 mod by_hand_after_removal;
 mod credentials;
@@ -20,6 +21,7 @@ mod entered_by_hand;
 mod held_records;
 mod kept_balances;
 mod removal;
+mod stalled_balance;
 mod suggestion;
 mod sync_limits;
 mod unbinding;

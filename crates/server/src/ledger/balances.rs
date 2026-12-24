@@ -51,8 +51,8 @@ pub(super) async fn record_by_hand(
 
 impl Ledger {
     /// Records a manual balance for `on`, replacing that day's snapshot
-    /// whatever its source. Linked accounts accept one too; their next sync
-    /// replaces the same day's snapshot in turn (the last write wins).
+    /// whatever its source. Linked accounts accept one too; a new balance
+    /// from their bank for that day replaces it in turn, a repeated or older one doesn't.
     ///
     /// # Errors
     ///
