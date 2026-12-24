@@ -193,6 +193,11 @@ jobs:
         run: scripts/staging.sh test
         env:
           COFFER_STAGING_IMAGE: coffer:ci
+      # Scripts in place of agents: no model runs here.
+      - name: Check the agent evals
+        run: scripts/staging.sh eval --check
+        env:
+          COFFER_STAGING_IMAGE: coffer:ci
       - name: Keep what the failing tests saw
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

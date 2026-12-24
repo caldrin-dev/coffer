@@ -83,7 +83,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   the one read transaction for what needs a look (buckets, thresholds and the review count).
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
-  ceremonies, identity (`identity/passkey_use.rs`: a member's passkeys and signing in),
+  ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per
+  username), identity (`identity/passkey_use.rs`: a member's passkeys and signing in),
   sessions, agent tokens, and in `checks.rs` the passkey asked for again before what outlives
   a session (`checks/allowed.rs` is the one place that says what such a change is refused for,
   before the prompt and again when it is made), with `credentials.rs`, how a stored passkey is read and marked used; the pages
@@ -263,6 +264,13 @@ a throwaway server and seed. What holds it together:
   Dependabot bump fails the e2e job until someone runs
   `node support/install-browser.mjs --update` in `staging/e2e`, which refuses a browser younger
   than 7 days, reviews the versions and commits the file.
+- **Agent evals (`staging/evals/`, `scripts/staging.sh eval`): code alone judges the result, never a
+  model and never from the reply:** what coffer holds at the end and its audit log. What the agent
+  replied is a column beside it, read blind by two readers (`eval --report`), and no word patterns
+  judge it. How the agent got there and its estimated cost stand beside too (`prices.json`: only from
+  the makers' own pages, dated, never from memory). Run `eval --check` after changing a chore, a tool
+  or the audit log. Runs with models spend the owner's usage: only when asked, with `--max-runs` and
+  `--max-minutes`, never in CI.
 - **The seeded passkeys' private keys are public** (`staging/fixtures/passkeys.json`).
   `serve` refuses a database where an admin holds that key unless `COFFER_PUBLIC_URL` is
   localhost (`cli/staging_seed.rs`), and registering those keys is refused away from localhost

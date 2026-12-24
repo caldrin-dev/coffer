@@ -343,6 +343,26 @@ async fn openapi_served_without_auth() {
     assert_eq!(body, document_json());
 }
 
+/// Nobody needs a credential to ask for it, so asking must not cost a document each time.
+#[tokio::test]
+async fn the_document_is_built_once_and_its_bytes_served_to_everybody() {
+    let server = TestServer::new().await;
+    let mut answers = Vec::new();
+    for _ in 0..2 {
+        let request = Request::get("/api/v1/openapi.json")
+            .body(Body::empty())
+            .unwrap();
+        let response = router(server.app_state()).oneshot(request).await.unwrap();
+        answers.push(response.into_body().collect().await.unwrap().to_bytes());
+    }
+
+    assert_eq!(answers[0], serde_json::to_vec(&document()).unwrap());
+    assert!(
+        std::ptr::eq(answers[0].as_ptr(), answers[1].as_ptr()),
+        "one copy in memory, not one a request"
+    );
+}
+
 /// The only operations without a credential.
 const WITHOUT_A_CREDENTIAL: [(Method, &str); 3] = [
     (Method::GET, "/api/v1/openapi.json"),

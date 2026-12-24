@@ -21,7 +21,7 @@ pub use access::AccessResolver;
 pub use agent_tokens::AgentTokens;
 pub use checks::{Check, Guarded, NewToken, PasskeyChecks};
 pub use identity::{Identity, InvitePreview};
-pub use passkeys::{CeremonyId, MAX_LOGINS_PER_MEMBER, MAX_PER_SESSION, Passkeys};
+pub use passkeys::{CeremonyId, MAX_PER_SESSION, Passkeys};
 pub use sessions::{COOKIE_NAME, Sessions, SignedIn, clear_session_cookie, session_cookie};
 
 /// Why an identity operation failed. Every message is safe to show the
