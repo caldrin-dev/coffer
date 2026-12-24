@@ -152,7 +152,7 @@ impl Sessions {
             return Ok(());
         }
         tx.touch_session(id, now, idle_expires_at).await?;
-        tx.commit().await
+        tx.commit_quietly(coffer_store::Quiet::LastUse).await
     }
 
     /// The anti-forgery token for the session behind `cookie_value`. It is

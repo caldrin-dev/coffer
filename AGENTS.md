@@ -61,7 +61,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds
-  transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
+  the number that moves with every write and the commits that move it (`changes.rs`: `StoreTx::commit` counts
+  by itself, `commit_quietly` says why not), transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
   counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
   its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
   bills (`bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/settled.rs` the
@@ -92,7 +93,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   the one read transaction for what needs a look (buckets, thresholds and the review count).
 - `coffer-server` (`crates/server`): `config` and `secrets`; `listener` (how many connections are
   open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
-  (the household's zone and day, read from its settings at each asking); `auth` (passkey
+  (the household's zone and day, read from its settings at each asking); `household_state` (the opaque state the API's answers are
+  tagged with: the number of changes, the household's day, the credential and a key made at each start); `auth` (passkey
   ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per
   username), identity (`identity/links.rs` issues enrollment links; `identity/passkey_use.rs`: a member's passkeys and signing in; `identity/app_sign_in.rs`:
   a passkey approving the phone app, with the one address its code goes to),
@@ -108,7 +110,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   then by what they change `write.rs`, `pairs.rs` (duplicates and transfer links), `categories.rs` and `plan.rs`, with what creates share in
   `create.rs`, each row with its own short description and, in `needs.rs`, what it needs of a token,
   from which `tools/list` and the instructions' sentence on what a token can't do are made; `schema.rs`, the schema of a tool's
-  arguments read from the OpenAPI document), `api/explain.rs` (why a request was refused, from the
+  arguments read from the OpenAPI document), `api/state_tags.rs` (the `ETag` and `304` of every `GET`, over `api/changes.rs`), `api/explain.rs` (why a request was refused, from the
   schema's names alone), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,
   Activity, More: inline links on a wide screen, a bar fixed to the bottom of a phone's),
@@ -387,6 +389,12 @@ a throwaway server and seed. What holds it together:
   provider text passes through `sanitize_provider_message` before it is
   stored or shown. Provider credentials exist in clear only in memory, and
   never in the database, a log, an error, the audit log or a response.
+- **Every write moves the household's state, and the phone app shows what it kept while the state stands.**
+  `StoreTx::commit` does it by itself. `commit_quietly` is only for what no tagged answer shows, and
+  `tests/it/grants/state.rs` lists each. A `GET` added with `ApiRouter::op` carries the state, so its answer depends
+  only on what is stored, the configuration and the household's day. One that follows the time of day, shows a last
+  use or reads something kept in memory is added with `op_by_the_clock`. `tests/it/grants/areas/state.rs` walks both,
+  but can't see what is only in memory.
 - API routes are added only through `ApiRouter::op` (`http/api/router.rs`)
   with a `#[utoipa::path]`; the application router merges nothing else under
   `/api`. Request, query, path and response types derive `ToSchema` or

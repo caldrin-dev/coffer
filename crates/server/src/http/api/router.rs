@@ -3,11 +3,14 @@
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use axum::middleware::map_request;
 use utoipa::IntoResponses as _;
-use utoipa::openapi::OpenApi;
-use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
+use utoipa::openapi::path::Paths;
+use utoipa::openapi::schema::Type;
+use utoipa::openapi::{Header, ObjectBuilder, OpenApi, RefOr};
+use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter, UtoipaMethodRouterExt as _};
 
-use super::openapi;
+use super::{openapi, state_tags};
 use crate::http::AppState;
 use crate::http::problem::LateBodyProblem;
 
@@ -26,10 +29,21 @@ impl ApiRouter {
     }
 
     /// Adds the routes of one `utoipa_axum::routes!` invocation, documented
-    /// by their `#[utoipa::path]`.
+    /// by their `#[utoipa::path]`. A `GET` that takes a credential carries the household's
+    /// state (`state_tags.rs`), so its answer may depend on what is stored and on the
+    /// household's day, never on the time of day.
     #[must_use]
-    pub fn op(self, routes: UtoipaMethodRouter<AppState>) -> Self {
+    pub fn op(self, mut routes: UtoipaMethodRouter<AppState>) -> Self {
+        document_tags(&mut routes.1);
         Self(self.0.routes(routes))
+    }
+
+    /// As [`Self::op`], for a `GET` whose answer follows the clock or shows when a credential
+    /// was last used: it carries no state, and is never stored.
+    #[must_use]
+    pub fn op_by_the_clock(self, routes: UtoipaMethodRouter<AppState>) -> Self {
+        let untagged = routes.layer(map_request(state_tags::untagged));
+        Self(self.0.routes(untagged))
     }
 
     /// The router, limited to [`BODY_LIMIT`] bytes of body, and the
@@ -38,6 +52,31 @@ impl ApiRouter {
         let (router, mut document) = self.0.split_for_parts();
         document_late_bodies(&mut document);
         (router.layer(DefaultBodyLimit::max(BODY_LIMIT)), document)
+    }
+}
+
+/// Documents the tag that one layer gives every `GET` with a credential.
+fn document_tags(paths: &mut Paths) {
+    for operation in paths
+        .paths
+        .values_mut()
+        .filter_map(|path| path.get.as_mut())
+        .filter(|operation| operation.security.is_some())
+    {
+        let responses = &mut operation.responses.responses;
+        let tag = || {
+            let mut header = Header::new(ObjectBuilder::new().schema_type(Type::String));
+            header.description = Some(
+                "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was \
+                 read. Only for who that operation answers. Sent back in `If-None-Match` while \
+                 it still holds, it gets a `304` without a body."
+                    .to_owned(),
+            );
+            header
+        };
+        if let Some(RefOr::T(answer)) = responses.get_mut("200") {
+            answer.headers.insert("ETag".to_owned(), RefOr::T(tag()));
+        }
     }
 }
 

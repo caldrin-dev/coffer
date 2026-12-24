@@ -121,6 +121,8 @@ pub struct TestServer {
     pub vault: Arc<CredentialVault>,
     /// The sync engine, over the providers registered so far.
     pub sync: Arc<SyncService>,
+    /// One for the server's life, as in production: another is what a restart makes.
+    household_state: Arc<crate::household_state::HouseholdState>,
     registry: ProviderRegistry,
     fetch_deadline: Duration,
     _dir: Option<TempDir>,
@@ -374,6 +376,11 @@ impl TestServer {
             config.clone(),
         ));
         Self {
+            household_state: Arc::new(crate::household_state::HouseholdState::new(
+                store.clone(),
+                clock.clone(),
+                config.default_timezone.clone(),
+            )),
             clock: manual,
             services_clock: clock,
             store,
@@ -397,6 +404,7 @@ impl TestServer {
     #[must_use]
     pub fn app_state(&self) -> crate::http::AppState {
         crate::http::AppState {
+            household_state: Arc::clone(&self.household_state),
             sessions: Arc::clone(&self.sessions),
             agent_tokens: Arc::clone(&self.agent_tokens),
             identity: Arc::clone(&self.identity),

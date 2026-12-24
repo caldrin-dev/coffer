@@ -66,6 +66,19 @@ with a Tailscale Service whose name gives `https://coffer.<tailnet>.ts.net`,
 and set `COFFER_PUBLIC_URL` to that address. Any other proxy (Caddy, nginx,
 Traefik) that meets the list above works the same way.
 
+### Caches
+
+Every answer under `/api` says how it may be kept, and a proxy must pass these headers on unchanged:
+
+- `ETag` with `Cache-Control: private, no-cache` and `Vary: Authorization`, on what the phone app and tokens
+  that see every account read. No shared cache may store it. Pass `If-None-Match` on to coffer too: only coffer
+  knows whether an answer still holds.
+- `Cache-Control: no-store` on every other one.
+
+Don't have a proxy cache `/api`, whatever its rules for other paths: an old figure would be shown as current.
+The tags change each time coffer starts, so after a restart, an upgrade or a restored backup the app loads
+everything once again.
+
 ### Connections that go silent
 
 Keep coffer on a private network or behind a VPN. It ends connections that go silent, but it

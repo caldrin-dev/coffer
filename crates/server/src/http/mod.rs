@@ -40,6 +40,8 @@ use crate::sync::engine::SyncService;
 /// Shared state of every handler.
 #[derive(Clone)]
 pub struct AppState {
+    /// What the API's answers are tagged with. One for the server's life.
+    pub household_state: Arc<crate::household_state::HouseholdState>,
     pub sessions: Arc<Sessions>,
     pub agent_tokens: Arc<AgentTokens>,
     pub identity: Arc<Identity>,
@@ -91,7 +93,7 @@ pub fn mcp_tool_operations() -> Vec<(&'static str, &'static str)> {
 
 fn routes(state: &AppState) -> Router<AppState> {
     Router::new()
-        .merge(api::router())
+        .merge(api::router(state))
         .merge(api::mcp::router(state))
         .merge(health::router())
         .merge(browser_reports::routes(state))
@@ -120,6 +122,7 @@ fn layered(routes: Router<AppState>, state: AppState, body_time: Duration) -> Ro
         // Around every other layer, so a panic in one of them is caught too.
         .layer(panic_answer::catch_panics())
         .layer(axum::middleware::from_fn(panic_answer::answer))
+        .layer(axum::middleware::from_fn(api::never_stored))
         // Outermost, so every response gets the headers, `/api` problems and
         // the answer to a panic included.
         .layer(axum::middleware::map_response(pages::security_headers))

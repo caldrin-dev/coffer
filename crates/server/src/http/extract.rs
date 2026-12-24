@@ -29,12 +29,26 @@ impl FromRequestParts<AppState> for ApiActor {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let token = bearer_token(parts).ok_or_else(Problem::unauthenticated)?;
+        let slot = parts.extensions.get::<super::api::TagSlot>().cloned();
+        // Before the credential is looked up: an answer made with a role or a grant that
+        // changes meanwhile must not get the state from after the change.
+        let moment = match &slot {
+            Some(_) => state.household_state.moment().await.map(Some),
+            None => Ok(None),
+        };
         let resolved = if is_app_token(token) {
             state.identity.apps().resolve(token).await
         } else {
             state.agent_tokens.resolve(token).await
         };
         let actor = resolved.map_err(Problem::from)?;
+        match (slot, moment) {
+            (Some(slot), Ok(Some(moment))) => slot.fill(state, &actor, moment).await,
+            (_, Err(error)) => {
+                tracing::warn!(error = ?error, "an answer goes without its state");
+            }
+            (_, Ok(_)) => {}
+        }
         Ok(Self(actor))
     }
 }

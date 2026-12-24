@@ -249,7 +249,7 @@ impl AppSessions {
             return Ok(());
         }
         tx.touch_app_session(id, now).await?;
-        tx.commit().await
+        tx.commit_quietly(coffer_store::Quiet::LastUse).await
     }
 
     /// The session `actor` came with, and its member.

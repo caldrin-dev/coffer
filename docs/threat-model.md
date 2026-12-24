@@ -204,6 +204,14 @@
   when the member re-enrolls or is disabled, and when a lost server key is replaced. One a passkey
   approved whose code wasn't exchanged yet ends too, so no code outlives an end. Each is audited
   as `app_session.end`, and what the app changes names its session and its label.
+- **The household's state tells that something changed, so only who sees every account gets it.**
+  `GET /api/v1/changes` and the `ETag` of the API's answers move with every write. A token that misses an
+  account, or sees only some balances, gets a 403 there and no tag, its answers are the same whichever tag it
+  sends, and `no-store` is on them. The state is a digest keyed with 32 random bytes made at each start, over
+  the count of changes, the day and the credential: it tells neither how many changes there were nor
+  another credential's state. A `304` replaces an answer that was made, so a tag never stands in for a right.
+  What stays: a member's app, whatever the member's role, and a token that reads every account learn that
+  something was written that no answer shows them, such as another member signing in.
 - **Only the member's passkey, on coffer's own page, signs a phone app in.** The page
   (`/app/sign-in`) opens only for a request with the header `X-Coffer-App`, which a link sent to
   a member can't carry, and is sealed for 10 minutes under a key derived from the server's to

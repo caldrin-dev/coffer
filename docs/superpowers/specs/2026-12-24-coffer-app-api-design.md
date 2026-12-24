@@ -194,6 +194,14 @@ exactly where a wrong "nothing changed" would come from.
 5. **Another test makes every write.** For each operation listed in `tests/it/grants/areas/operations.rs`, a success
    that changed something moves the state.
 
+As built in step 3, beyond the points above:
+
+- The number is read before the credential is looked up too, so a role or grant changed in between can't leave an
+  answer made with the old one under the new state.
+- An answer during which the household's day changed gets no tag: a clock put right could bring that day's state back.
+- `If-None-Match: *` gets a whole answer: it doesn't say which one is held.
+- The handler runs before a `304`, which so spares the sending and not the work. `/changes` is the cheap question.
+
 What it does wrongly say is "changed": a sync that found nothing costs one reload.
 
 ### 4.4 Who gets it, and caches

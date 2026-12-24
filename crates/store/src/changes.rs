@@ -1,0 +1,110 @@
+//! The number that moves with every write, and the commits that move it.
+//!
+//! The phone app shows a figure it kept for as long as this number stands, so a write that
+//! left it alone would leave an old figure shown as current. Moving it is therefore what
+//! [`StoreTx::commit`] does by itself, for any transaction that changed a row, triggers and
+//! cascades included. Staying quiet has to be asked for, with a reason from [`Quiet`].
+
+use coffer_domain::time::IanaZone;
+use sqlx::{Row as _, SqliteConnection};
+
+use crate::open_tx::OpenTx;
+use crate::writer::Writer;
+use crate::{Store, StoreError, StoreTx};
+
+/// Why a transaction doesn't move the number: what it writes shows in no answer that is ever
+/// said to be unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quiet {
+    /// When a session or a token was last used. Each request may write it, so counting it
+    /// would have the app's own questions change their answer.
+    LastUse,
+    /// An idempotency key reserved or released. The create it is for is counted.
+    IdempotencyKey,
+}
+
+/// What the household's state is made of in the database, read at one moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HouseholdChanges {
+    /// Only ever compared with itself.
+    pub number: i64,
+    /// `None` while no zone was chosen, and the server's default applies.
+    pub timezone: Option<IanaZone>,
+}
+
+impl Store {
+    /// The number of changes and the household's zone. One small read, whatever the household
+    /// holds.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including a stored name that is not a zone.
+    pub async fn household_changes(&self) -> Result<HouseholdChanges, StoreError> {
+        let row = sqlx::query(
+            "SELECT c.number, s.timezone FROM household_changes c \
+             LEFT JOIN household_settings s ON s.id = 1 WHERE c.id = 1",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let timezone: Option<String> = row.try_get("timezone").map_err(StoreError::backend)?;
+        Ok(HouseholdChanges {
+            number: row.try_get("number").map_err(StoreError::backend)?,
+            timezone: timezone
+                .map(|name| IanaZone::parse(&name).map_err(StoreError::backend))
+                .transpose()?,
+        })
+    }
+}
+
+impl StoreTx {
+    /// The transaction `tx` has just begun, before anything is written in it.
+    pub(crate) async fn begun(mut tx: OpenTx, writer: Writer) -> Result<Self, StoreError> {
+        let changed_before = rows_changed(&mut tx).await?;
+        Ok(Self {
+            tx,
+            writer,
+            changed_before,
+        })
+    }
+
+    /// Commit the transaction. If it changed a row, the household's number of changes moves
+    /// with it, both or neither.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the database rejects the commit.
+    pub async fn commit(mut self) -> Result<(), StoreError> {
+        if rows_changed(&mut self.tx).await? != self.changed_before {
+            let moved =
+                sqlx::query("UPDATE household_changes SET number = number + 1 WHERE id = 1")
+                    .execute(&mut *self.tx)
+                    .await
+                    .map_err(StoreError::from_sqlx)?;
+            // Without its row nothing would ever say that something changed.
+            if moved.rows_affected() != 1 {
+                return Err(StoreError::Invalid("the number of changes is missing"));
+            }
+        }
+        self.tx.commit().await
+    }
+
+    /// Commit the transaction without counting it as a change, for the reason `_why`. Every
+    /// call is listed in a test of the server's.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the database rejects the commit.
+    pub async fn commit_quietly(self, _why: Quiet) -> Result<(), StoreError> {
+        self.tx.commit().await
+    }
+}
+
+/// How many rows `connection` has changed since it was opened, by triggers and foreign keys
+/// too.
+async fn rows_changed(connection: &mut SqliteConnection) -> Result<i64, StoreError> {
+    sqlx::query_scalar("SELECT total_changes()")
+        .fetch_one(connection)
+        .await
+        .map_err(StoreError::from_sqlx)
+}

@@ -17,7 +17,7 @@ const STORE: &str = "../store/src";
 
 /// How often each source file under `sources` calls `needle`, the testkit and `tests.rs`
 /// files left out.
-fn calls_of(sources: &str, needle: &str) -> Vec<(String, usize)> {
+pub(crate) fn calls_of(sources: &str, needle: &str) -> Vec<(String, usize)> {
     fn walk(dir: &Path, root: &Path, needle: &str, found: &mut Vec<(String, usize)>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();

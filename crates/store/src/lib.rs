@@ -8,6 +8,7 @@ mod audit;
 mod balances;
 mod bills;
 mod categories;
+mod changes;
 mod connections;
 mod convert;
 mod covers;
@@ -78,6 +79,7 @@ pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
     NewCategoryGroup,
 };
+pub use changes::{HouseholdChanges, Quiet};
 pub use connections::{
     ConnectionRecord, ConnectionStatus, ConnectionStatusChange, NewConnection,
     UnknownConnectionStatus,
@@ -168,6 +170,8 @@ pub struct Store {
 pub struct StoreTx {
     pub(crate) tx: OpenTx,
     writer: Writer,
+    /// What [`changes::rows_changed`] said when it began.
+    changed_before: i64,
 }
 
 impl Store {
@@ -284,7 +288,7 @@ impl Store {
         let tx = OpenTx::new(connection, Some(turn))
             .begin_with("BEGIN IMMEDIATE")
             .await?;
-        Ok(StoreTx { tx, writer })
+        StoreTx::begun(tx, writer).await
     }
 
     /// Run the fixed statement `sql` with one bound text value while CHECK constraints are
@@ -623,17 +627,6 @@ impl Store {
         .await
         .map_err(StoreError::from_sqlx)?;
         Ok(())
-    }
-}
-
-impl StoreTx {
-    /// Commit the transaction.
-    ///
-    /// # Errors
-    ///
-    /// Fails if the database rejects the commit.
-    pub async fn commit(self) -> Result<(), StoreError> {
-        self.tx.commit().await
     }
 }
 

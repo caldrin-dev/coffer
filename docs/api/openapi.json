@@ -48,6 +48,14 @@
         "responses": {
           "200": {
             "description": "The accounts.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -295,6 +303,14 @@
         "responses": {
           "200": {
             "description": "The account.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -569,6 +585,14 @@
         "responses": {
           "200": {
             "description": "One page of balances.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1298,6 +1322,14 @@
         "responses": {
           "200": {
             "description": "One page of events.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1406,6 +1438,14 @@
         "responses": {
           "200": {
             "description": "The month's buckets, even when what was spent isn't known: see `status`.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1515,6 +1555,14 @@
         "responses": {
           "200": {
             "description": "The cash projection, even when a currency has no line: see `status`.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1612,6 +1660,14 @@
         "responses": {
           "200": {
             "description": "The categories.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2198,6 +2254,111 @@
           },
           "408": {
             "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/changes": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "Whether anything changed.",
+        "description": "One value for everything the household's answers depend on. It moves with every write, at midnight in the household's time zone and when the server restarts, and is another one for each token. An answer kept from before is current while its own `ETag` holds this value; it may move when that answer didn't change. For the phone app and for tokens that see every account at `transactions`: for any other it would tell of changes in accounts they can't see.",
+        "operationId": "getChanges",
+        "responses": {
+          "200": {
+            "description": "The state now.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangesView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2961,6 +3122,14 @@
         "responses": {
           "200": {
             "description": "One page of runs.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3069,6 +3238,14 @@
         "responses": {
           "200": {
             "description": "The month's covers.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3449,6 +3626,14 @@
         "responses": {
           "200": {
             "description": "The forecast, even when it has no number: see `status`.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3663,6 +3848,14 @@
         "responses": {
           "200": {
             "description": "Free money, even when a currency has no number: see `status`.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3760,6 +3953,14 @@
         "responses": {
           "200": {
             "description": "The projection, even when it has no lines: see `status`.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3974,6 +4175,14 @@
         "responses": {
           "200": {
             "description": "What is known, by currency.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4084,6 +4293,14 @@
         "responses": {
           "200": {
             "description": "The rates.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4462,6 +4679,14 @@
         "responses": {
           "200": {
             "description": "The rates.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4795,6 +5020,14 @@
         "responses": {
           "200": {
             "description": "The settings; the defaults until some are set.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5007,6 +5240,14 @@
         "responses": {
           "200": {
             "description": "Every currency's thresholds.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5233,6 +5474,14 @@
         "responses": {
           "200": {
             "description": "The token's member, the token and its access.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5330,6 +5579,14 @@
         "responses": {
           "200": {
             "description": "Every member.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5427,6 +5684,14 @@
         "responses": {
           "200": {
             "description": "What needs a look, with no entries when nothing does.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5557,6 +5822,14 @@
         "responses": {
           "200": {
             "description": "The planned items.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5804,6 +6077,14 @@
         "responses": {
           "200": {
             "description": "The planned item.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6412,6 +6693,14 @@
         "responses": {
           "200": {
             "description": "The provider accounts.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7179,6 +7468,14 @@
         "responses": {
           "200": {
             "description": "What unbinding would do.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7326,6 +7623,14 @@
         "responses": {
           "200": {
             "description": "The report.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7458,6 +7763,14 @@
         "responses": {
           "200": {
             "description": "The report.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7650,6 +7963,14 @@
         "responses": {
           "200": {
             "description": "The report.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7774,6 +8095,14 @@
         "responses": {
           "200": {
             "description": "The comparison.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7871,6 +8200,14 @@
         "responses": {
           "200": {
             "description": "The rules.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -8118,6 +8455,14 @@
         "responses": {
           "200": {
             "description": "The rule.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -8570,6 +8915,14 @@
         "responses": {
           "200": {
             "description": "What it would change.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -9035,6 +9388,14 @@
         "responses": {
           "200": {
             "description": "One page of transactions.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -9414,6 +9775,14 @@
         "responses": {
           "200": {
             "description": "The count.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -9522,6 +9891,14 @@
         "responses": {
           "200": {
             "description": "The transaction.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -10160,6 +10537,14 @@
         "responses": {
           "200": {
             "description": "The candidates.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -10559,6 +10944,14 @@
         "responses": {
           "200": {
             "description": "The link.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for who that operation answers. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -13212,6 +13605,26 @@
           "revision": {
             "type": "string",
             "description": "Its version now, to send as `expected_revision` with the next change."
+          }
+        }
+      },
+      "ChangesView": {
+        "type": "object",
+        "description": "What the household's answers stand at.",
+        "required": [
+          "state",
+          "today"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Opaque: compare it, never order it or read it. An answer kept from before is current\nwhile the `ETag` it came with is `W/\"<state>\"`.",
+            "example": "k3J9xQ2mT0aVb7LrYc5NwA"
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "description": "The household's day, in its own time zone."
           }
         }
       },

@@ -7,6 +7,7 @@ mod app_sessions;
 mod audit;
 mod buckets;
 mod categories;
+mod changes;
 pub(crate) mod connections;
 mod covers;
 mod explain;
@@ -30,32 +31,49 @@ mod rules;
 mod server;
 mod spending;
 mod spending_comparison;
+mod state_tags;
 mod transactions;
 mod transfer_links;
 
 use axum::Router;
 use axum::extract::Request;
-use axum::http::{StatusCode, header};
-use axum::middleware::Next;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse as _, Response};
 use utoipa_axum::routes;
 
 use self::router::ApiRouter;
+pub(super) use self::state_tags::TagSlot;
 use super::AppState;
 use super::pages::in_api;
 use super::problem::{Problem, ProblemCode};
 
 /// Every API route. The application router merges nothing else under
 /// `/api`.
-pub(super) fn router() -> Router<AppState> {
-    routes().split().0
+pub(super) fn router(state: &AppState) -> Router<AppState> {
+    let tags = from_fn_with_state(state.clone(), state_tags::tag);
+    routes().split().0.route_layer(tags)
+}
+
+/// Keeps every answer under `/api` that says nothing else about it out of any cache.
+pub(super) async fn never_stored(request: Request, next: Next) -> Response {
+    let in_api = in_api(request.uri());
+    let mut response = next.run(request).await;
+    if in_api {
+        response
+            .headers_mut()
+            .entry(header::CACHE_CONTROL)
+            .or_insert(HeaderValue::from_static("no-store"));
+    }
+    response
 }
 
 /// Every API operation, routed and documented.
 fn routes() -> ApiRouter {
     ApiRouter::new()
+        .op(routes!(changes::get))
         .op(routes!(app_sessions::create))
-        .op(routes!(app_sessions::get, app_sessions::end))
+        .op_by_the_clock(routes!(app_sessions::get, app_sessions::end))
         .op(routes!(me::me))
         .op(routes!(household::get, household::update))
         .op(routes!(
@@ -118,7 +136,7 @@ fn routes() -> ApiRouter {
         .op(routes!(fx::rates))
         .op(routes!(fx::manual_rates))
         .op(routes!(fx::set_manual_rate, fx::remove_manual_rate))
-        .op(routes!(connections::list))
+        .op_by_the_clock(routes!(connections::list))
         .op(routes!(connections::remove))
         .op(routes!(connections::create_simplefin))
         .op(routes!(connections::reconnect_simplefin))
