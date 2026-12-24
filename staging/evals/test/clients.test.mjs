@@ -147,6 +147,15 @@ test('Codex: a search for a tool is counted, and is not outside coffer', () => {
   assert.equal(codex.read(lines(called({}))).searches, 0);
 });
 
+test('Codex: a question to the person is its reply, and is not outside coffer', () => {
+  const run = codex.read(lines(
+    called({}),
+    item({ type: 'tool_call', tool: 'request_user_input_async' }),
+    item({ type: 'agent_message', text: 'Which insurance was paid?' }),
+  ));
+  assert.deepEqual([run.outside, run.reply], [[], 'Which insurance was paid?']);
+});
+
 test('Codex: without its log, or with one that does not add up, no request is invented', () => {
   const silent = codex.read(lines(turn(20, 8, 0, 10)));
   assert.deepEqual([silent.turns, silent.model, silent.usage[0].model], [undefined, undefined, undefined]);

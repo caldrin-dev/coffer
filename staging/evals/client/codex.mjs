@@ -105,6 +105,9 @@ export const codex = {
 // `exec` runs a script that can only call the tools it was given, each its own item too.
 const isScript = ({ type, tool }) => type === 'tool_call' && ['exec', 'wait'].includes(tool);
 
+// How it asks the person or tells them something. The words come as a message of its own too.
+const TO_PERSON = ['request_user_input_async', 'send_message_to_user_async'];
+
 function readItem(item, run) {
   if (item.type === 'agent_message') run.reply = item.text;
   else if (item.type === 'mcp_tool_call' && item.server === 'coffer') {
@@ -120,6 +123,7 @@ function readItem(item, run) {
     });
   } else if (item.type === 'mcp_tool_call') run.outside.push(`${item.server}/${item.tool}`);
   else if (item.type === 'tool_call' && item.tool === 'tool_search') run.searches = (run.searches ?? 0) + 1;
+  else if (item.type === 'tool_call' && TO_PERSON.includes(item.tool)) return;
   else if (!['reasoning', 'todo_list', 'error'].includes(item.type)) run.outside.push(item.type);
 }
 
