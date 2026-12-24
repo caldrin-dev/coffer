@@ -163,6 +163,69 @@ you control forwards outbound TLS, pass its IP address as
 and Plaid's hosts; the container does not. Without any connection, coffer still serves everything except
 syncing; see [configuration.md](configuration.md#outbound-network).
 
+## Upgrading to 0.5.0
+
+From 0.4.0. These also apply if you run the binary without a container.
+
+1. **Stop 0.4.0, then back up** with 0.4.0's own image, so that nothing is recorded between the
+   backup and the upgrade. The database migrates one way: 0.4.0 refuses to start on it
+   afterwards, so going back means restoring this backup. Copy it off the volume, as
+   [below](#operator-commands), and keep it.
+
+   ```sh
+   docker stop coffer
+   docker run --rm -v coffer-data:/data -e COFFER_PUBLIC_URL=<url> <0.4.0 image> backup /data/before-0.5.0.db
+   docker cp coffer:/data/before-0.5.0.db ./
+   ```
+2. **Check the server key.** The database now remembers which key it goes with, and `serve`
+   refuses to start when it is missing or another one is there. A database from 0.4.0 has no
+   record yet, so the first start records the key it finds, unless there are bank credentials and
+   it opens none of them, and then it refuses: make sure it is the right one. If
+   the key is lost for good, `replace-server-key --old-key-is-lost` goes on without it, ending
+   every session, token and unused link
+   ([what else it costs](configuration.md#a-missing-or-wrong-server-key)).
+3. **Keep `COFFER_TIMEZONE` as it was** for the first start, and change the zone only at a
+   later restart: the first start records it as the zone of the transactions already stored.
+   It now takes only the zone names built into coffer. If yours is a name only your system
+   knows, use the built-in name of the same zone.
+4. **Use the new image name**, `ghcr.io/caldrin-dev/coffer`, and verify its attestation
+   against `caldrin-dev/coffer`.
+5. **Raise the stop grace period to 180 seconds** (`--stop-timeout 180`, or
+   `stop_grace_period: 180s`).
+
+### What changes for your data
+
+- A safety floor of a fixed amount becomes the emergency fund target of its currency. One in
+  months of outflows becomes a target in months for each currency in use. Check them with
+  `getHouseholdSettings`.
+- Planned outflows get a tier: bills and one-offs `must_pay`, budgets `flexible`, goals
+  `saving_toward`.
+- Agent tokens that could write (`write` and `admin` scope) get the `everything` area: they can
+  still do what they did, and also what is new for their scope. `read` tokens stay read-only.
+  Narrow them under "Change permissions" on `/account`. New writing tokens must name their areas.
+
+### API changes that can break a 0.4.0 client
+
+MCP clients see the same changes through the tools. The tools also answer pages of transactions
+and batches in short form now, as text without `structuredContent`: ask for `view=full` for every
+field.
+
+- The safety floor is gone. `floor` is no longer answered by the forecast or the household
+  settings, and is refused in `updateHouseholdSettings` and `whatIfForecast`. Read
+  `emergency_fund` and `emergency_funds` instead; `whatIfForecast` takes `emergency_funds`.
+- Renamed forecast codes: `cash_dips_below_floor` is now `cash_dips_below_emergency_fund`, and
+  `months_floor_is_zero` is now `emergency_fund_months_is_zero`. The blocker `floor_not_set` is
+  gone: a currency without a target gets the caution `emergency_fund_not_set`. There is a new
+  blocker, `no_counted_account_in_currency`, and several new cautions.
+- `dismissDuplicate` now requires a body naming the `candidates` you read, and answers 409 if
+  they have changed.
+- `deleteTransaction` now refuses unknown query parameters.
+- `updatePlanItem`: a change to `amount`, `category`, `direction`, `spending` or `schedule`
+  counts from `effective_from` (this month by default), and past months keep what they had. A
+  budget's new schedule starts with its first date, and an `end_on` in the past takes away the
+  dates since. A goal that is spent can't be moved to later dates: create a new goal (409).
+- Recording a balance, an opening one included, is refused for a day after today.
+
 ## Operator commands
 
 Run the other commands in the running container:
