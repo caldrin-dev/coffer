@@ -44,7 +44,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   for which budget of a category each purchase counts on, never two, and `needs_a_look.rs` lists
   what needs attention this month from the buckets and free money, storing nothing, with in
   `needs_a_look/overspent.rs` how far this month took each bucket over); `spending`,
-  the report of where money went over a period; `future`, net worth 25 years ahead in today's
+  the report of where money went over a period; `spending_comparison`, that report for the same
+  dates of earlier years, side by side, with the categories set apart; `future`, net worth 25 years ahead in today's
   money, with a range, a target's dates and the monthly saving the data says; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
@@ -76,7 +77,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   with `found.rs`, an existing database looked at and copied read-only, before anything migrates it,
   `writer.rs`, who a write transaction is for (`Store::begin_for` checks the actor's session or
   token again under the write lock), and with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
-  (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
+  (`spending.rs`, whose queries `spending_comparison.rs` runs a year at a time) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
   which the domain's one rule for the saving (`future/saving.rs`) reads, and `needs_a_look.rs`,
   the one read transaction for what needs a look (buckets, thresholds and the review count).
@@ -131,7 +132,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   admin, audited, and read only with the forecast's access), `thresholds` (each currency's, listed
   for those in use and changed by an admin, both with the forecast's access), the `forecast` and
   its what-if (`forecast/items.rs` turns stored items, with what goals spent, into its input),
-  the `spending` report (the forecast's access),
+  the `spending` report and `spending_comparison`, the same against earlier years (the forecast's access),
   `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
   input and access, `buckets` (a month's, from that input and access and, for budgets that repeat
   less often than monthly, the months of their periods, all from the store's one read in

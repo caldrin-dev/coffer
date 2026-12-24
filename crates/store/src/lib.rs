@@ -41,6 +41,7 @@ mod sessions;
 mod settlements;
 mod sources;
 mod spending;
+mod spending_comparison;
 mod spending_sql;
 mod sync_runs;
 mod thresholds;
@@ -102,6 +103,7 @@ pub use sessions::{NewSession, SessionRecord};
 pub use settlements::SettlementRecord;
 pub use sources::{CandidateRow, ImportedFields, NewSource, SourceRecord, SourceUpdate};
 pub use spending::{SpendingData, SpendingFilter};
+pub use spending_comparison::{SpendingComparisonRead, WithoutSplitsData};
 pub use sync_runs::{NewSyncRun, QueuedRun, RunCounts, SyncRunRecord};
 pub use transactions::{
     AssigneeChange, AssigneeFilter, Attribution, NewTransaction, PayeeChange, ReviewChange,
