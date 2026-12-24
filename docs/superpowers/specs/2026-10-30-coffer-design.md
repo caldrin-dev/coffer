@@ -814,6 +814,54 @@ A flag set on a transaction that was already there, by a new amount or by M7, is
 `transaction.possible_duplicate` with the candidates added; one set on a new transaction
 is part of its `transaction.import`.
 
+**M8. A posted record listed again under a new id is asked about.** This is for providers that list
+by windows (§6.2): one that sends changes says itself what is gone. A posted record an answer leaves
+out never counts as gone, since the answer may be short: it stays, and so does its transaction. A new
+transaction may still be that purchase when the connection had stopped listing the other before
+it first listed this one (`last_seen_at` before `first_seen_at`). After a sync or a bind has placed its
+records, each transaction it created is paired with such an earlier one of the same amount within 4 days,
+the window's first day and the days before it included, as under M9: one for one, as many pairs as there can
+be, then the fewest days apart, words choosing between pairs as many days apart. The new one is flagged
+with the earlier. Both count until someone answers.
+- An earlier one that is in a question with a transaction of the connection already, or was told apart from
+  one, is asked about again only with a new one of the same day and description. Otherwise each day's coffee
+  would be asked about with one coffee a bank left out.
+- **Two records a bank listed side by side are two purchases,** as ever: neither asked about nor mergeable.
+  A question ends by itself only when one answer lists both. A bank that goes back to the old id, or
+  back and forth, leaves it open: the times the two were listed overlap then, and that alone says nothing.
+  Until one answer lists both, two that were asked about can be merged, though one connection posted both,
+  and so can two someone dismissed or un-merged. A bind asks about two of one day whose times overlap like
+  that, since nobody was asked while the account was unbound.
+- **An answer says nothing of the days it doesn't cover.** A purchase of a day before its window isn't left
+  out of it, or a bank asked for one day at a time would raise a question about each day's coffee. Only an
+  answer about its own provider account leaves a record out. A bind doesn't know how far back the answers it
+  missed went: each covers the days from the earliest held record first or last listed by it.
+- **A bank that gives everything a new id at once** would raise one question for each purchase of the 88
+  days a whole window goes back: some 260 at three a day, all counted twice until answered. So there
+  the new records of a sync join the transactions they had, as named replacements would (M2), when all of
+  this holds: every posted record known of the days the answer covers is left out of it, and each comes back
+  under a new id with exactly its day, amount and description, one for one; no record listed was
+  already known when one of them was last listed; and they are at least 5 purchases different in amount or
+  description, of at least 2 days. New purchases would have to repeat every one there was. If any of this
+  doesn't hold, one without its pair included, nothing joins and each is asked about, so a bank that
+  renames some and keeps others can raise as many questions as it renamed. Where more alike came than were
+  left out, only those are asked about.
+- **Such a join is undone when one answer lists both ids:** they are two purchases there as anywhere, and a
+  question would end with the next such answer. The transaction there was keeps all a person did to
+  it and answered about it; the record that joined gets a new one, with what joined it since. While the
+  provider account is unbound, that waits for the bind. Nothing is removed by a join: the transaction
+  keeps both records, each join and each undoing is audited, and un-merging takes one out. The record that
+  joined names the other as the one it replaces (`replaces_provider_txn_id`), which is how a join is known,
+  and how a bind to another account keeps the two together. Un-merging ends that name, so what a person
+  parts stays apart and what a person merges is never undone.
+- Accepted: an amount that changes with the id isn't asked about. A renaming while the account is unbound is
+  asked about one by one by the bind. A purchase really new, beside an earlier one already asked about or
+  answered, isn't asked about with it on another day, so a new id that comes later and on another day than
+  the earlier one's goes unasked; so does one first listed by an answer that doesn't cover the earlier one's
+  day, though an answer before it did. After two renamings with a return to the first ids between them, an answer that lists
+  an id of each parts nothing; an un-merge does. If a person merged two and the bank then lists both ids, they stay
+  one until someone un-merges them.
+
 **M9. A purchase entered by hand that a bank reports too is asked about, never joined.** After a sync
 or a bind has placed its records, after a merge or an un-merge, when a person enters or deletes a
 transaction, and when one dismisses a question,

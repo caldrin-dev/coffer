@@ -4,7 +4,8 @@
 //!
 //! A candidate pair is stale once both sides hold a posted record of the
 //! same connection: one connection reports each purchase once, so they are
-//! two purchases. Stale pairs are forgotten whenever a transaction gains
+//! two purchases, unless it lists by windows and no answer of it lists both
+//! (`side_by_side`). Stale pairs are forgotten whenever a transaction gains
 //! such a record (when the sync attaches one, when a pending record is
 //! re-reported posted, and after a merge), and a flag with no candidate
 //! left clears.
@@ -22,6 +23,9 @@ use coffer_store::{
 use jiff::Timestamp;
 
 pub(crate) mod by_hand;
+pub(crate) mod side_by_side;
+
+use side_by_side::{Question, reported_as_two};
 
 /// The connections of which `sources` hold a posted record, leaving out
 /// `ignored` ones.
@@ -99,7 +103,7 @@ pub(crate) async fn drop_candidate(
 
 /// Forgets every candidate pair involving `transaction` (either side)
 /// whose two transactions each hold a posted record of the same
-/// connection, leaving out `ignored` records (such as ones a sync is about
+/// connection that make them two purchases, leaving out `ignored` records (such as ones a sync is about
 /// to remove). See the module documentation.
 ///
 /// # Errors
@@ -113,13 +117,13 @@ pub(crate) async fn drop_stale_candidates(
     ignored: &[&HashSet<SourceRecordId>],
 ) -> Result<(), StoreError> {
     let current = tx.get_transaction(transaction).await?;
-    let posted = posted_connections(&current.sources, ignored);
-    if posted.is_empty() {
+    if posted_connections(&current.sources, ignored).is_empty() {
         return Ok(());
     }
     let apart = async |tx: &mut StoreTx, other: TransactionId| -> Result<bool, StoreError> {
         let other = tx.get_transaction(other).await?;
-        Ok(!posted_connections(&other.sources, ignored).is_disjoint(&posted))
+        let (one, other) = (&current.sources, &other.sources);
+        reported_as_two(tx, one, other, ignored, Question::Asked).await
     };
     for candidate in &current.duplicate_candidates {
         if apart(tx, *candidate).await? {

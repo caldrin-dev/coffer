@@ -51,7 +51,8 @@ use super::unseen::view_in_tx;
 use super::{Ledger, LedgerError, audit, complete_created};
 use crate::canonical::by_hand::{ask_about_entered, hold_records, return_to_person};
 use crate::canonical::{
-    apply_imported_fields, drop_candidate, drop_stale_candidates, posted_connections,
+    apply_imported_fields, drop_candidate, drop_stale_candidates,
+    side_by_side::{Question, forget_renamed, reported_as_two},
 };
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
@@ -312,7 +313,8 @@ impl Ledger {
     /// either account; [`LedgerError::Invalid`] for the same transaction
     /// twice, transactions of different accounts, two manual ones, or two
     /// that each hold a posted record of the same connection (distinct
-    /// purchases);
+    /// purchases), unless its bank never listed the two side by side, or
+    /// someone was asked about them and it didn't list both in one answer since;
     /// [`LedgerError::Conflict`] (`merge_conflict`) when the duplicate has
     /// user state and `discard_duplicate_state` is false, when `target` has and
     /// only `duplicate` was entered by hand, or a transfer link
@@ -363,9 +365,17 @@ impl Ledger {
         if target.origin == manual && duplicate.origin == manual {
             return Err(LedgerError::Invalid(MERGE_NOT_IMPORTED));
         }
-        if !posted_connections(&target.sources, &[])
-            .is_disjoint(&posted_connections(&duplicate.sources, &[]))
-        {
+        // One un-merged or dismissed by mistake can be merged as when it was asked about.
+        let asked = target.duplicate_candidates.contains(&duplicate.id)
+            || duplicate.duplicate_candidates.contains(&target.id)
+            || tx.told_apart_from(target.id).await?.contains(&duplicate.id);
+        let question = if asked {
+            Question::Asked
+        } else {
+            Question::Never
+        };
+        let (one, other) = (&target.sources, &duplicate.sources);
+        if reported_as_two(&mut tx, one, other, &[], question).await? {
             return Err(LedgerError::Invalid(MERGE_REPORTED_APART));
         }
         // What a person entered survives, whichever way it is asked.
@@ -499,6 +509,7 @@ impl Ledger {
             .await?;
         let told = tx.kept_apart(current.account, &[]).await?;
         tx.attach_source(source, created.id).await?;
+        forget_renamed(&mut tx, moving, &remaining).await?;
         tx.keep_apart(current.id, &[created.id]).await?;
         let changes = AuditChanges::new()
             .unset("source", source)

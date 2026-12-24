@@ -159,13 +159,17 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   record; `apply/holding.rs` keeps the records of an unbound provider account, a later form of a
   held one in its place; `apply/rejoining.rs` puts held records back at a bind;
   `apply/retiring.rs` ends the open holds of a removed connection;
+  `apply/relisted.rs` asks about a posted record a bank lists again under a new id;
+  `apply/renamed.rs` joins them where it renamed everything, and undoes that once it lists both
+  (the store's `renamed.rs` keeps which);
   `apply/matching.rs` carries out where
   `coffer_domain::matching::place` puts a whole fetch's new records, the one place the
   rules of spec §8.4 live);
   the scheduler, whose worker performs queued runs and whose ticker queues
   scheduled ones, started by `serve`); `canonical` (changes to
   canonical transactions shared by `sync` and `ledger`: imported fields and
-  duplicate candidates; `canonical/by_hand.rs` asks about purchases entered by hand that a bank
+  duplicate candidates; `canonical/side_by_side.rs` says whether one bank's two records make two
+  purchases; `canonical/by_hand.rs` asks about purchases entered by hand that a bank
   reports too, paired by `coffer_domain::matching::pair_by_hand`, and gives one back to the person
   when its last record is gone); `cli` and
   the `coffer` binary (`src/main.rs`); `cli/server_key.rs` alone decides whether a key goes with
