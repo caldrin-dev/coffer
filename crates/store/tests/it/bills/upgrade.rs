@@ -203,6 +203,7 @@ async fn assert_copied(store: &Store, counts: [i64; 5]) {
         reason: "system:bills".to_owned(),
     };
     assert_eq!(last.actor, system);
+    assert_eq!(last.action, "bill_answers.copy");
     let said: Vec<_> = last
         .changes
         .iter()
@@ -238,8 +239,9 @@ async fn a_settlement_that_cannot_be_read_waits_for_the_next_opening() {
         ),
         (
             "its item",
-            "UPDATE planned_items SET name = '' WHERE id LIKE '%12'",
-            "UPDATE planned_items SET name = 'Last of the month' WHERE id LIKE '%12'",
+            // Past the last instant there is, which the schema lets through.
+            "UPDATE planned_items SET updated_at = 1 << 62 WHERE id LIKE '%12'",
+            "UPDATE planned_items SET updated_at = 1 WHERE id LIKE '%12'",
             "12 2026-02 waits",
         ),
     ] {
@@ -248,10 +250,6 @@ async fn a_settlement_that_cannot_be_read_waits_for_the_next_opening() {
         let old = pool(&path).await;
         migrations_up_to(47).run(&old).await.unwrap();
         sqlx::raw_sql(SEED).execute(&old).await.unwrap();
-        sqlx::raw_sql("PRAGMA ignore_check_constraints = ON")
-            .execute(&old)
-            .await
-            .unwrap();
         sqlx::query(breaks).execute(&old).await.unwrap();
         old.close().await;
 
@@ -297,12 +295,16 @@ async fn every_settlement_becomes_answers_and_no_row_is_lost() {
             "17 2026-10 not_a_bill"
         ]
     );
+    let mut added = 0;
     for (table, (columns, rows)) in &before {
-        assert!(
-            &dump(&new, table, columns).await == rows,
-            "{table} keeps every row and value"
-        );
+        let mut found = dump(&new, table, columns).await;
+        let all = found.len();
+        // The copy's own entry, checked above, is the only row added.
+        found.retain(|row| !row.contains("'system:bills'"));
+        added += all - found.len();
+        assert!(&found == rows, "{table} keeps every row and value");
     }
+    assert_eq!(added, 1, "one entry of the copy's own");
     let orphans: i64 = sqlx::query_scalar("SELECT count(*) FROM pragma_foreign_key_check")
         .fetch_one(&new)
         .await

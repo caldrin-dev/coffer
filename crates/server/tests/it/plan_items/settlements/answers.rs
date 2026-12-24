@@ -130,8 +130,8 @@ async fn an_item_taken_up_again_still_owes_what_it_did_before_its_pause() {
 #[tokio::test]
 async fn an_item_created_paused_owes_nothing_from_before_it_is_taken_up() {
     let world = settling_world().await;
-    let paused = with(long_running(world.expense), "active", json!(false));
-    let id = world.create(&paused).await;
+    let item = with(long_running(world.expense), "active", json!(false));
+    let id = world.create(&item).await;
     world.server.clock.set(at("2027-03-10T12:00:00Z"));
 
     world.patch(&id, &json!({"active": true})).await;
