@@ -138,7 +138,8 @@ impl StoreTx {
     /// # Errors
     ///
     /// `NotFound` if it doesn't wait any more: started, ended, expired or deleted, or its
-    /// member is disabled. `Conflict` if the token hash already exists.
+    /// member is disabled; also if `now` is before it was approved. `Conflict` if the token
+    /// hash already exists.
     pub async fn start_app_session(
         &mut self,
         id: AppSessionId,
@@ -148,7 +149,7 @@ impl StoreTx {
         let row = sqlx::query(concat!(
             "UPDATE app_sessions SET token_hash = ?2, started_at = ?1, last_used_at = ?1, \
              idle_expires_at = min(?3, absolute_expires_at) \
-             WHERE id = ?4 AND token_hash IS NULL AND ",
+             WHERE id = ?4 AND token_hash IS NULL AND created_at <= ?1 AND ",
             live!(),
             " AND EXISTS (SELECT 1 FROM members \
              WHERE members.id = app_sessions.member_id AND disabled_at IS NULL) RETURNING ",
@@ -164,7 +165,8 @@ impl StoreTx {
         record_from_row(&row)
     }
 
-    /// Record use and slide the idle expiry, never past the absolute one.
+    /// Record use and slide the idle expiry, never past the absolute one. A `now` before the
+    /// last use moves neither back.
     ///
     /// # Errors
     ///
@@ -175,8 +177,8 @@ impl StoreTx {
         now: Timestamp,
     ) -> Result<(), StoreError> {
         let result = sqlx::query(concat!(
-            "UPDATE app_sessions SET last_used_at = ?1, \
-             idle_expires_at = min(?2, absolute_expires_at) \
+            "UPDATE app_sessions SET last_used_at = max(last_used_at, ?1), \
+             idle_expires_at = max(idle_expires_at, min(?2, absolute_expires_at)) \
              WHERE id = ?3 AND token_hash IS NOT NULL AND ",
             live!()
         ))
@@ -399,6 +401,12 @@ mod tests {
         start(store, id, hash, START).await.unwrap().id
     }
 
+    async fn touch(store: &Store, id: AppSessionId, now: i64) -> Result<(), StoreError> {
+        let mut tx = store.begin().await?;
+        tx.touch_app_session(id, at(now)).await?;
+        tx.commit().await
+    }
+
     async fn works(store: &Store, hash: u8, now: i64) -> bool {
         match store.find_live_app_session(&[hash; 32], at(now)).await {
             Ok(_) => true,
@@ -491,22 +499,41 @@ mod tests {
         assert!(!works(&store, 1, idle).await);
         assert!(gone(&store, &actor(alice, id), idle).await);
 
-        let touch = async |now: i64| {
-            let mut tx = store.begin().await.unwrap();
-            tx.touch_app_session(id, at(now)).await?;
-            tx.commit().await
-        };
         assert!(
-            missing(&touch(idle).await),
+            missing(&touch(&store, id, idle).await),
             "one that idled out isn't revived"
         );
         for day in [80, 160, 240, 320, 364] {
-            touch(START + day * DAY).await.unwrap();
+            touch(&store, id, START + day * DAY).await.unwrap();
         }
         let year = START + 365 * DAY;
         assert!(works(&store, 1, year - 1).await);
         assert!(!works(&store, 1, year).await);
         assert!(gone(&store, &actor(alice, id), year).await);
+    }
+
+    #[tokio::test]
+    async fn an_earlier_time_takes_no_use_and_no_expiry_back() {
+        let (_dir, store, alice, _) = open().await;
+        let id = in_use(&store, alice, 1).await;
+        for day in [10, 5, -5] {
+            touch(&store, id, START + day * DAY).await.unwrap();
+        }
+        let record = store
+            .find_live_app_session(&[1; 32], at(START + 10 * DAY))
+            .await
+            .unwrap();
+        assert_eq!(record.last_used_at, at(START + 10 * DAY), "the last use");
+        assert_eq!(record.idle_expires_at, at(START + 100 * DAY), "its end");
+    }
+
+    #[tokio::test]
+    async fn an_exchange_dated_before_the_approval_starts_nothing() {
+        let (_dir, store, alice, _) = open().await;
+        let id = waiting(&store, alice).await;
+        let early = start(&store, id, 1, START - 1).await;
+        assert!(missing(&early), "{early:?}");
+        assert!(start(&store, id, 1, START).await.is_ok(), "it still waits");
     }
 
     #[tokio::test]

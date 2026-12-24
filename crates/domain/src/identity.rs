@@ -310,9 +310,11 @@ label_type!(
     max = 64
 );
 
-/// [`parse_label`], refusing format characters too.
+/// [`parse_label`], refusing format characters too, and both kinds anywhere in `input`:
+/// none is trimmed away first.
 fn parse_app_label(input: &str, max: usize) -> Option<String> {
-    parse_label(input, max).filter(|label| !label.chars().any(is_format_char))
+    let hides = input.chars().any(|c| c.is_control() || is_format_char(c));
+    parse_label(input, max).filter(|_| !hides)
 }
 
 label_type!(
@@ -455,6 +457,10 @@ mod tests {
             ("text reversed", "a\u{202e}b"),
             ("a zero-width space", "a\u{200b}b"),
             ("a byte order mark at the end", "a\u{feff}"),
+            ("a new line at the start", "\nphone"),
+            ("a new line at the end", "phone\r\n"),
+            ("a tab at the edge", " phone\t "),
+            ("a next-line control at the edge", "phone\u{85}"),
         ] {
             assert_eq!(
                 AppLabel::parse(bad),
