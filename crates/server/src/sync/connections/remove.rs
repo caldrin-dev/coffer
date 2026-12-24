@@ -5,14 +5,13 @@ use std::sync::Arc;
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::ConnectionId;
-use coffer_domain::policy::{AccountLevel, Action, authorize};
 use coffer_store::{ConnectionRecord, ConnectionStatus, ConnectionStatusChange};
 use secrecy::SecretString;
 
 use super::{CONNECTION_CHANGED, audit};
 use crate::sync::SyncError;
 use crate::sync::apply::retire;
-use crate::sync::engine::{CONNECTION_REMOVED, SyncService, ensure_not_removed};
+use crate::sync::engine::{SyncService, ensure_not_removed};
 use crate::sync::provider::{Provider, ProviderError, ProviderKind};
 use crate::vault::{SealedCredentials, VaultError};
 
@@ -40,37 +39,36 @@ impl SyncService {
     /// [`SyncError::Conflict`] for a removed one, or one reconnected while
     /// its credentials were given up (retry); [`SyncError::Provider`] when
     /// the provider fails to give up the credentials, with nothing changed;
-    /// storage failures.
+    /// [`SyncError::Busy`] with nothing asked; [`SyncError::Interrupted`] after a panic; storage failures.
+    ///
+    /// From the provider call on, the work goes on if the caller is dropped, so
+    /// that what the provider gave up is removed here too.
     pub async fn remove_connection(
-        &self,
+        self: &Arc<Self>,
         actor: &Actor,
         id: ConnectionId,
     ) -> Result<(), SyncError> {
-        let actor = &self.asking_now(actor).await?;
-        authorize(actor, Action::ManageConnections)?;
-        self.authorize_every_account(actor, AccountLevel::Write)
-            .await?;
-        let current = self.store.get_connection(id).await?;
-        authorize(
-            actor,
-            Action::RemoveConnection {
-                owner: current.owner,
-            },
-        )?;
-        if current.status == ConnectionStatus::Removed {
-            return Err(SyncError::Conflict(CONNECTION_REMOVED));
-        }
-        let given_up = self.disconnect(&current).await?;
-        let saved = self.save_removal(actor, &current).await;
-        if given_up && saved.is_err() {
-            // What the provider did stands, so someone has to know that the connection
-            // still shown here is gone there.
-            tracing::warn!(
-                connection = %id,
-                "the provider disconnected a connection, but its removal was not saved"
-            );
-        }
-        saved
+        self.changeable(actor, id).await?;
+        let places = self.places.for_input(None);
+        let place = places.place().await.ok_or(SyncError::Busy)?;
+        let (actor, current) = self.changeable(actor, id).await?;
+        let service = Arc::clone(self);
+        let removing = async move {
+            let given_up = service.disconnect(&current).await?;
+            let saved = service.save_removal(&actor, &current).await;
+            if given_up && saved.is_err() {
+                // What the provider did stands, so someone has to know that the connection
+                // still shown here is gone there.
+                tracing::warn!(
+                    connection = %id,
+                    "the provider disconnected a connection, but its removal was not saved"
+                );
+            }
+            saved
+        };
+        place
+            .run("removing a connection", removing, async |_| {})
+            .await?
     }
 
     /// Erases the credentials of `current` and marks it `removed`, unless the actor no

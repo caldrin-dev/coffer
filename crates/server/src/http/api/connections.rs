@@ -134,6 +134,10 @@ pub(crate) fn connect_problem(err: SyncError) -> Problem {
         (status = 502, description = "`provider_error`: the bridge could not be reached or \
                                       failed.",
          body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "`busy`: too many setup tokens are being claimed, or the \
+                                      server is stopping. This one was not claimed: send it \
+                                      again after `Retry-After`.",
+         body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
 )]
@@ -193,6 +197,10 @@ pub(super) async fn create_simplefin(
          body = ProblemBody, content_type = "application/problem+json"),
         (status = 502, description = "`provider_error`: the bridge could not be reached or \
                                       failed.",
+         body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "`busy`: too many setup tokens are being claimed, or the \
+                                      server is stopping. This one was not claimed: send it \
+                                      again after `Retry-After`.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -341,6 +349,10 @@ pub(super) async fn list_runs(
          body = ProblemBody, content_type = "application/problem+json"),
         (status = 502, description = "`provider_error`: the provider could not give up the \
                                       access; nothing changed.",
+         body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "`busy`: too many connections are being changed, or the \
+                                      server is stopping. Nothing changed: send it again after \
+                                      `Retry-After`.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),

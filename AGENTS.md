@@ -139,7 +139,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   accounts it can't read and goal links it can't see); `fx` (the `RateProvider` interface,
   the ECB's data API over `egress`, and the two jobs `serve` starts: fetching the
   rates a household needs and filling the daily table forward); `tasks`
-  (supervision shared by the sync scheduler and these jobs: a panic is logged and the task restarts);
+  (supervision shared by the sync scheduler and these jobs: a panic is logged and the task restarts;
+  and `Outliving`, work that goes on when its request goes away and that the server waits for before it stops);
   `egress` (the one outbound
   HTTPS client: per-provider host allow-lists, public-address resolver,
   `HTTPS_PROXY` or an operator's relay, no redirects, time and size caps); `vault` (provider
@@ -149,7 +150,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   keeps a record reported again on its day after a change of zone; the
   `SimpleFin` provider and `sync::plaid` (`client.rs`, Plaid's API over
   `egress`; `provider.rs`, the `Provider` implementation; `kinds.rs`, what
-  Plaid says an account is); connections, sync requests and their rate limits,
+  Plaid says an account is); connections (`connections/keeping.rs`: credentials a provider just gave
+  are stored or given up, whoever still waits, and the few places that work goes on in, those that
+  claim setup tokens apart from the rest), sync requests and their rate limits,
   and provider account binding (`connections/binding.rs`) and its undoing (`connections/unbinding.rs`,
   whose `Plan` alone decides what leaves the account, for the preview and the unbind both, or that the
   history stays when the bank only gave the account a new id; an API call, no MCP tool); the engine that performs sync runs

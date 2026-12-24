@@ -9,6 +9,7 @@
 
 mod belonging;
 mod bind;
+mod closed_tab;
 mod dismiss;
 mod held;
 mod missing;

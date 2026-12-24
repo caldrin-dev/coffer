@@ -1,5 +1,7 @@
 //! Reconnecting a connection with new credentials, or confirming a provider-side reauthorization.
 
+use std::sync::Arc;
+
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::ConnectionId;
@@ -11,13 +13,14 @@ use coffer_store::{
 use jiff::Timestamp;
 use secrecy::SecretString;
 
+use super::keeping::store_or_give_up;
 use super::requests::check_limits;
 use super::{CONNECTION_CHANGED, ConnectionView, ProviderAccountView, audit, requester, visible};
 use crate::sync::SyncError;
 use crate::sync::engine::{
     CONNECTION_REMOVED, PROVIDER_NOT_OFFERED, SyncService, ensure_not_removed,
 };
-use crate::sync::provider::{Capabilities, ConnectInput, ProviderKind};
+use crate::sync::provider::{Capabilities, ConnectInput, Provider, ProviderKind};
 use crate::vault::SealedCredentials;
 
 /// Makes the connection `before` `active` with its error cleared, audits the
@@ -95,50 +98,51 @@ impl SyncService {
     /// when this server does not offer its provider;
     /// [`SyncError::Provider`] when the provider refuses the input, as Plaid
     /// refuses every input (see [`Self::confirm_reauthorized`]);
-    /// [`SyncError::Vault`] when the credentials cannot be sealed; storage
-    /// failures.
+    /// [`SyncError::Vault`] when the credentials cannot be sealed;
+    /// [`SyncError::Busy`] with nothing sent; [`SyncError::Interrupted`] after a panic; storage failures.
+    ///
+    /// From the provider call on, the work goes on if the caller is dropped:
+    /// the new credentials are stored, or given up.
     pub async fn reconnect(
-        &self,
+        self: &Arc<Self>,
         actor: &Actor,
         id: ConnectionId,
         input: ConnectInput,
     ) -> Result<ConnectionView, SyncError> {
-        let actor = &self.asking_now(actor).await?;
-        let current = self.reconnectable(actor, id).await?;
-        if current.status == ConnectionStatus::Removed {
-            return Err(SyncError::Conflict(CONNECTION_REMOVED));
-        }
+        self.changeable(actor, id).await?;
+        let places = self.places.for_input(Some(&input));
+        let place = places.place().await.ok_or(SyncError::Busy)?;
+        let (actor, current) = self.changeable(actor, id).await?;
         // Before the provider is asked: claiming a setup token spends it, so
         // nothing after that may turn the reconnect into a failure.
-        let access = self.access.resolve(actor).await?;
+        let access = self.access.resolve(&actor).await?;
         let provider = self
             .provider_of(&current)
             .ok_or(SyncError::Invalid(PROVIDER_NOT_OFFERED))?;
-        let credentials = provider
-            .reconnect(input)
-            .await
-            .map_err(SyncError::Provider)?;
-        let record = match self
-            .store_reconnect(actor, &current, &credentials, provider.capabilities())
-            .await
-        {
-            Ok(record) => record,
-            Err(err) => {
-                // Nothing stored the new credentials: give them up again
-                // rather than leave them live at the provider.
-                if let Err(disconnect) = provider.disconnect(&credentials).await {
-                    tracing::warn!(
-                        connection = %id,
-                        error = ?disconnect,
-                        "could not give up the credentials of a failed reconnect"
-                    );
+        let service = Arc::clone(self);
+        let reconnecting = async move {
+            let credentials = provider
+                .reconnect(input)
+                .await
+                .map_err(SyncError::Provider)?;
+            let credentials = Arc::new(credentials);
+            let storing = {
+                let (service, credentials) = (Arc::clone(&service), Arc::clone(&credentials));
+                let provider = Arc::clone(&provider);
+                async move {
+                    service
+                        .store_reconnect(&actor, &current, &credentials, provider.capabilities())
+                        .await
                 }
-                return Err(err);
-            }
+            };
+            let record = store_or_give_up(&*provider, &credentials, storing).await?;
+            service.queued.notify_one();
+            tracing::info!(connection = %id, "connection reconnected");
+            Ok::<_, SyncError>(record)
         };
-        drop(credentials);
-        self.queued.notify_one();
-        tracing::info!(connection = %id, "connection reconnected");
+        let record = place
+            .run("reconnecting a connection", reconnecting, async |_| {})
+            .await??;
         let accounts = self
             .store
             .list_provider_accounts(Some(id))
@@ -183,6 +187,23 @@ impl SyncService {
             },
         )?;
         Ok(current)
+    }
+
+    /// `actor` as they stand now and the connection `id`, once they may reconnect or remove
+    /// it, which take the same rights, and it isn't removed yet. Asked before waiting for a
+    /// place, so that nobody waits for what is refused, and again after, since access may
+    /// have ended meanwhile.
+    pub(super) async fn changeable(
+        &self,
+        actor: &Actor,
+        id: ConnectionId,
+    ) -> Result<(Actor, ConnectionRecord), SyncError> {
+        let actor = self.asking_now(actor).await?;
+        let current = self.reconnectable(&actor, id).await?;
+        if current.status == ConnectionStatus::Removed {
+            return Err(SyncError::Conflict(CONNECTION_REMOVED));
+        }
+        Ok((actor, current))
     }
 
     /// The Plaid connection `id`, once `actor` is authorized to reconnect it.
@@ -247,16 +268,41 @@ impl SyncService {
     /// has write access to every account; [`SyncError::NotFound`] for an
     /// unknown connection or one of another provider;
     /// [`SyncError::Conflict`] for a removed one; [`SyncError::Invalid`] when
-    /// this server does not offer Plaid; storage failures.
+    /// this server does not offer Plaid; [`SyncError::Busy`] with nothing
+    /// recorded; [`SyncError::Interrupted`] after a panic; storage failures.
+    ///
+    /// The member logged in already, so once authorized the work goes on if the
+    /// caller is dropped.
     pub async fn confirm_reauthorized(
-        &self,
+        self: &Arc<Self>,
         actor: &Actor,
         id: ConnectionId,
     ) -> Result<(), SyncError> {
+        self.plaid_reconnectable(actor, id).await?;
+        let places = self.places.for_input(None);
+        let place = places.place().await.ok_or(SyncError::Busy)?;
         let current = self.plaid_reconnectable(actor, id).await?;
         let provider = self
             .provider_of(&current)
             .ok_or(SyncError::Invalid(PROVIDER_NOT_OFFERED))?;
+        let (service, actor) = (Arc::clone(self), *actor);
+        let confirming = async move {
+            service
+                .store_reauthorized(&actor, id, provider.as_ref())
+                .await
+        };
+        place
+            .run("confirming a new login", confirming, async |_| {})
+            .await?
+    }
+
+    /// Stores what [`Self::confirm_reauthorized`] records.
+    async fn store_reauthorized(
+        &self,
+        actor: &Actor,
+        id: ConnectionId,
+        provider: &dyn Provider,
+    ) -> Result<(), SyncError> {
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
         let before = ensure_not_removed(&mut tx, id).await?;
