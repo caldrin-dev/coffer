@@ -53,7 +53,7 @@ mod unbinding;
 mod writer;
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use sqlx::SqlitePool;
@@ -64,8 +64,9 @@ pub use agent_tokens::{AgentTokenRecord, NewAgentToken};
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
 pub use bills::{
-    BillAmountRecord, BillAnswerRecord, BillNameRecord, BillNameState, BillPauseRecord,
-    BillPaymentRecord, BillRecords, BillRefusalRecord, LinkMadeBy, SaidBy,
+    BillAmountRecord, BillAnswerRecord, BillMatcher, BillNameRecord, BillNameState,
+    BillPauseRecord, BillPaymentRecord, BillPaymentScope, BillRecords, BillRefusalRecord,
+    BillsTouched, ItemBills, LinkMadeBy, PaymentRow, SaidBy,
 };
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
@@ -135,7 +136,12 @@ pub struct Store {
     pub(crate) pool: SqlitePool,
     /// The file whose lock says who is running a net worth rebuild.
     rebuild_claim: Arc<Path>,
+    /// Who matches payments with bills before each commit.
+    matcher: Matcher,
 }
+
+/// Shared by every clone of a [`Store`], and set once.
+type Matcher = Arc<OnceLock<Arc<dyn BillMatcher>>>;
 
 /// An open database transaction. Dropping it without [`StoreTx::commit`]
 /// rolls everything back.
@@ -143,6 +149,7 @@ pub struct Store {
 pub struct StoreTx {
     pub(crate) tx: sqlx::Transaction<'static, sqlx::Sqlite>,
     writer: Writer,
+    matcher: Matcher,
 }
 
 impl Store {
@@ -188,6 +195,7 @@ impl Store {
         Ok(Self {
             pool,
             rebuild_claim: Path::new(&rebuild_claim).into(),
+            matcher: Matcher::default(),
         })
     }
 
@@ -226,7 +234,12 @@ impl Store {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(StoreError::from_sqlx)?;
-        Ok(StoreTx { tx, writer })
+        let matcher = Arc::clone(&self.matcher);
+        Ok(StoreTx {
+            tx,
+            writer,
+            matcher,
+        })
     }
 
     /// Run the fixed statement `sql` with one bound text value while CHECK constraints are
@@ -569,12 +582,14 @@ impl Store {
 }
 
 impl StoreTx {
-    /// Commit the transaction.
+    /// Commit the transaction, once the bills and payments it touched are matched
+    /// ([`Store::match_bills_with`]).
     ///
     /// # Errors
     ///
     /// Fails if the database rejects the commit.
-    pub async fn commit(self) -> Result<(), StoreError> {
+    pub async fn commit(mut self) -> Result<(), StoreError> {
+        self.match_bills().await?;
         self.tx.commit().await.map_err(StoreError::from_sqlx)
     }
 }

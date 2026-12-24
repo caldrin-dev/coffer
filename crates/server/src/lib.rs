@@ -8,6 +8,7 @@ compile_error!("the testkit feature is for tests and must never be part of a rel
 pub mod appearance;
 pub mod assets;
 pub mod auth;
+pub mod bills;
 pub mod canonical;
 pub mod cli;
 pub mod config;

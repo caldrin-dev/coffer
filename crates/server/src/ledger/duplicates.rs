@@ -49,6 +49,7 @@ use super::transactions::{
 use super::transfer_links::discard_in_merge;
 use super::unseen::view_in_tx;
 use super::{Ledger, LedgerError, audit, complete_created};
+use crate::bills::SaidOfBills;
 use crate::canonical::by_hand::{ask_about_entered, hold_records, return_to_person};
 use crate::canonical::{
     apply_imported_fields, drop_candidate, drop_stale_candidates,
@@ -273,8 +274,13 @@ pub(crate) async fn absorb(
         entity_id: id.to_string(),
         changes,
     };
-    let discarded = merged_away(duplicate, target.id)?;
+    let said = SaidOfBills::read(tx, duplicate.id).await?;
+    let discarded = said.unset(merged_away(duplicate, target.id)?);
     let (changes, listers) = delete_into(tx, target, duplicate, changes).await?;
+    let own = SaidOfBills::read(tx, target.id).await?;
+    let paid = tx.get_transaction(target.id).await?.amount_minor;
+    said.carry(tx, target.id, &own, paid.saturating_neg())
+        .await?;
     tx.append_audit(now, &entry("transaction.merged", duplicate.id, discarded))
         .await?;
     tx.append_audit(now, &entry("transaction.merge", target.id, changes))
@@ -387,10 +393,16 @@ impl Ledger {
         };
         // Turned, what the caller agreed to discard is what stays: that is no word about the
         // other one's.
-        if duplicate.is_someones() && (turned || !discard_duplicate_state) {
+        // What was said of bills goes with the merge, unless both say something that can't stand
+        // together.
+        let said = SaidOfBills::read(&mut tx, target.id).await?;
+        let other = SaidOfBills::read(&mut tx, duplicate.id).await?;
+        let contradicts = said.contradicts(&other);
+        let has_state = duplicate.entered_by_hand || !duplicate.user_state().is_empty();
+        if (has_state || contradicts) && (turned || !discard_duplicate_state) {
             let conflict = if turned {
                 MERGE_INTO_ENTERED
-            } else if duplicate.user_state().is_empty() {
+            } else if duplicate.user_state().is_empty() && !contradicts {
                 MERGE_DROPS_ENTRY
             } else {
                 MERGE_CONFLICT

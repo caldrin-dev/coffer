@@ -35,7 +35,10 @@ macro_rules! columns {
          categorized_by_rule, categorized_at, assigned_by_member, assigned_by_agent, \
          assigned_by_system, assigned_by_rule, assigned_at, flag_possible_duplicate, flag_source_removed, flag_split_mismatch, created_at, \
          updated_at, origin = 'manual' OR EXISTS (SELECT 1 FROM entered_by_hand e \
-         WHERE e.transaction_id = transactions.id) AS entered_by_hand"
+         WHERE e.transaction_id = transactions.id) AS entered_by_hand, \
+         EXISTS (SELECT 1 FROM bill_payments l WHERE l.transaction_id = transactions.id \
+         AND l.made_by_member IS NOT NULL) OR EXISTS (SELECT 1 FROM bill_refusals r \
+         WHERE r.transaction_id = transactions.id) AS answered_of_bills"
     };
 }
 pub(crate) use columns;
@@ -72,6 +75,9 @@ pub struct TransactionRecord {
     /// A person entered it: it is a manual one, or one that holds a bank's record since they
     /// merged the two.
     pub entered_by_hand: bool,
+    /// Whether a member or an agent said that it paid a bill, or that it isn't an item's (bill
+    /// matching design §7).
+    pub answered_of_bills: bool,
     pub posted_on: Date,
     pub transacted_on: Option<Date>,
     pub pending: bool,
@@ -127,11 +133,11 @@ impl TransactionRecord {
         }
     }
 
-    /// Whether it holds anything a person did, entering it included: then nothing deletes it
-    /// but a person.
+    /// Whether it holds anything a person did, entering it and saying which bill it paid
+    /// included: then nothing deletes it but a person.
     #[must_use]
     pub fn is_someones(&self) -> bool {
-        self.entered_by_hand || !self.user_state().is_empty()
+        self.entered_by_hand || self.answered_of_bills || !self.user_state().is_empty()
     }
 
     /// What rules read of it.
@@ -429,6 +435,7 @@ pub(crate) fn transaction_from_row(row: &SqliteRow) -> Result<TransactionRecord,
         account: parsed(row, "account_id")?,
         origin: parsed(row, "origin")?,
         entered_by_hand: flag(row, "entered_by_hand")?,
+        answered_of_bills: flag(row, "answered_of_bills")?,
         posted_on: parsed(row, "posted_on")?,
         transacted_on: parsed_opt(row, "transacted_on")?,
         pending: flag(row, "pending")?,

@@ -35,6 +35,7 @@ use self::patch::{CheckedPatch, Planned};
 use super::settlements::{SettlementView, end_outdated, settlements_value};
 use super::transactions::{Patch, notes};
 use super::{Ledger, LedgerError, audit, complete_created};
+use crate::bills::PlanBefore;
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 
@@ -559,6 +560,7 @@ impl Ledger {
             let goal = GoalProgress::of(&current, &used, today);
             return Ok(PlannedItemView::new(&current, views_of(&settlements), goal));
         }
+        let before = PlanBefore::read(&mut tx, id, today, this_month).await?;
         if let Some(active) = changes.active {
             audited = pauses::record(&mut tx, id, this_month, active, audited).await?;
         }
@@ -577,6 +579,7 @@ impl Ledger {
                     .await?;
             }
         }
+        before.keep(&mut tx).await?;
         let record = tx.get_planned_item(id, this_month).await?;
         // A settlement was made on what its month then owed and when, so a change to either ends
         // it. It errs toward counting, and the member can settle again.

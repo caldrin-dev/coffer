@@ -84,6 +84,9 @@ impl Ledger {
         timezone: TimeZone,
         fx_provider: FxProviderKind,
     ) -> Self {
+        // Every clone of the store shares it, so a sync's writes are matched like the ledger's.
+        let matcher = crate::bills::Matcher::new(Arc::clone(&clock), timezone.clone());
+        store.match_bills_with(Arc::new(matcher));
         Self {
             time: HouseholdTime::new(store.clone(), Arc::clone(&clock), timezone),
             store,
