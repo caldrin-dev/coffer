@@ -20,13 +20,13 @@ use super::{
 };
 
 /// A connection whose provider account feeds "Checking".
-struct Feed {
-    connection: ConnectionId,
+pub(super) struct Feed {
+    pub(super) connection: ConnectionId,
     provider_account: ProviderAccountRecord,
-    account: AccountRecord,
+    pub(super) account: AccountRecord,
 }
 
-async fn feed(world: &World) -> Feed {
+pub(super) async fn feed(world: &World) -> Feed {
     let id = account(&world.server, &world.alice, "Checking", "USD").await;
     let account = world.server.store.get_account(id).await.unwrap();
     let now = world.server.clock.now();

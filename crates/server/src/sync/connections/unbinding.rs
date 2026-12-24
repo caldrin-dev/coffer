@@ -44,8 +44,8 @@ pub struct UnbindView {
     /// The account it feeds, or fed.
     pub account: AccountId,
     /// Its connection is removed, so nothing could bring its records back: every transaction
-    /// and balance stays in the account as it is, the counts below are 0, and the account
-    /// takes transactions entered by hand again once no other provider feeds it.
+    /// and balance stays in the account as it is and the counts below are 0. The account takes
+    /// transactions entered by hand since the removal, unless another connection feeds it.
     pub history_stays: bool,
     /// Its records, held again until it is bound.
     pub records_held: u32,

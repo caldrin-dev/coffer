@@ -2,9 +2,9 @@
 
 coffer is configured only through environment variables. Invalid values are
 rejected at startup with an error that names the variable and never echoes
-its value. The `serve`, `bootstrap-link`, `recover-admin` and `backup`
-commands read the same configuration; `healthcheck` reads only
-`COFFER_LISTEN`. When Plaid is configured, that includes reading the Plaid
+its value. The `serve`, `bootstrap-link`, `recover-admin`, `backup`,
+`rebuild-net-worth` and `replace-server-key` commands read the same
+configuration; `healthcheck` reads only `COFFER_LISTEN`. When Plaid is configured, that includes reading the Plaid
 secret file, so each of those commands needs it present and readable with the
 right mode, even `backup` and `recover-admin`. `healthcheck` and `openapi` do
 not read it. The container image and how to run it are described in
@@ -275,8 +275,13 @@ coffer bootstrap-link           # print a single-use first-admin link; exit 1 if
 coffer recover-admin <username> # print a re-enroll link for an admin who lost every passkey
 coffer backup <dest>            # consistent copy of the database, mode 0600; refuses an existing file
 coffer rebuild-net-worth        # recompute the daily net worth table up to today; prints rows written and last day
+coffer replace-server-key       # what stops working without a lost server key; --old-key-is-lost goes on without it
 coffer healthcheck              # exit 0 if the running server is healthy, 1 otherwise
 ```
+
+The database remembers which server key it goes with. `serve`, `bootstrap-link` and
+`recover-admin` refuse to run, with exit code 1, when that key is missing or another one is in
+its place; see [A missing or wrong server key](#a-missing-or-wrong-server-key).
 
 On first start with no admin yet, `serve` also logs the setup link. Every link
 issued this way, by `serve` at startup or by `bootstrap-link`, revokes the
@@ -330,11 +335,43 @@ directory or the server key.
 `coffer backup` produces a standalone SQLite file. It contains credential
 public keys, token hashes and all financial data, so store it as carefully as
 the live data directory. The server key (`secret.key`) is not part of the
-backup; without it, restored agent tokens and sessions no longer validate and
-must be recreated, and provider credentials (sealed under a key derived from
-it) cannot be opened, so every provider connection must be reconnected, while
-passkeys keep working. An older version refuses to start on a database a newer one has
+backup: back it up once, on its own, and restore the two together. An older version refuses to start on a database a newer one has
 migrated (v0.3.0 on one migrated by a later version, for example), so rolling back needs a
 backup taken before the upgrade. Restoring an older backup brings back agent tokens,
 their grants, areas and revocations as they were then, so check them on `/admin/members`
 afterwards.
+
+### A missing or wrong server key
+
+coffer makes a key only for a database that never used one. Beside any other it refuses to
+start and makes no key. `backup`, `rebuild-net-worth` and `healthcheck` don't use the key and go
+on working. By then the database has been brought to the new version's form, so going back to
+the version you updated from needs a backup taken before the update.
+
+Put back the `secret.key` that was in use when the database was last served, with mode 0600, at
+`COFFER_SECRET_KEY_FILE`. If another key file is there, move it aside and keep it: it may belong
+to a newer copy of the database. A database last served by 0.4.0 or before has no record of its key: the
+first start records the one it finds, unless the database holds provider credentials and that key
+opens none of them, which is refused as a wrong key. With agent tokens, sessions or links but no
+provider credentials, nothing tells one key from another: that database takes whichever valid key
+it finds at its first start, and what another key made stops working. So check the file before the
+first start after updating from such a version.
+
+If the key is lost for good, stop coffer and run `coffer replace-server-key`, with the same
+`COFFER_SECRET_KEY_FILE` as `serve`. It says which key file it looked at, whether it would make a
+new key or adopt the one there, and how many connections, agent tokens, sessions and links stop
+working, and ends nothing. Check that the file is the one `serve` reads: a key kept elsewhere is
+not lost. With `--old-key-is-lost` it goes on, in one transaction, and can't be undone. If it
+fails after making the key, run it again with the flag before starting coffer:
+
+- It adopts the key file that is there, or makes a new one. Back it up.
+- Every session, agent token and unused link ends. Sign in again with your passkey, which keeps
+  working, and create new tokens.
+- Every connection the key doesn't open asks to be connected again. SimpleFin takes a new setup
+  token and keeps its accounts bound. A Plaid connection has to be forgotten on the Connections
+  page and added anew. coffer can't end its billing without the lost token, so contact Plaid
+  or check your Plaid dashboard.
+- Accounts, transactions, balances and the plan stay.
+
+A key file that isn't 32 bytes or that others can read is refused by this command too: fix its
+mode, or move a damaged one away first.

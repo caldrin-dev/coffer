@@ -327,8 +327,9 @@ pub(super) async fn list_runs(
                    and marks it `removed`. Its accounts, posted transactions and provider \
                    accounts stay; it is never synced again. Nothing can report its pending \
                    transactions again, so they go, unless another connection reports them \
-                   too: one a person did something with stays, flagged `source_removed`. \
-                   Needs `write`; removing another member's \
+                   too: one a person did something with stays, flagged `source_removed`. An \
+                   account no other connection feeds takes transactions entered by hand from \
+                   then on. Needs `write`; removing another member's \
                    connection needs `admin`; a token with account grants also needs `all` at \
                    `write`.",
     security(("bearer" = [])),

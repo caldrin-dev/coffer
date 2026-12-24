@@ -14,14 +14,17 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::{Method, Request, StatusCode, Uri, header};
 use axum::response::{IntoResponse as _, Response};
+use coffer_domain::accounts::AccountKind;
 use coffer_domain::audit::AuditValue;
 use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
 use coffer_domain::ids::{AgentTokenId, ConnectionId};
+use coffer_domain::money::Currency;
 use coffer_domain::policy::{Action, DenyReason};
 use coffer_domain::sync::SyncRunStatus;
 use coffer_domain::sync::SyncTrigger;
 use coffer_domain::time::Clock as _;
 use coffer_server::http::router;
+use coffer_server::ledger::accounts::{AccountSource, NewAccountInput};
 use coffer_server::sync::SyncError;
 use coffer_server::sync::apply::{
     AccountBatch, Coverage, NormalizedTransaction, apply_account_batch,
@@ -567,6 +570,40 @@ async fn forgetting_ends_the_open_holds() {
         left.iter().all(|one| !one.fields.pending),
         "a hold nothing can report again is still held"
     );
+}
+
+/// Nothing feeds the account of a forgotten connection any more, as after a removal.
+#[tokio::test]
+async fn an_account_of_a_forgotten_connection_is_kept_by_hand() {
+    let (world, id) = synced_then_lost().await;
+    let store = &world.server.store;
+    let fed = store.list_provider_accounts(Some(id)).await.unwrap();
+    let input = NewAccountInput {
+        name: "Checking".into(),
+        kind: AccountKind::Checking,
+        currency: Currency::parse("USD").unwrap(),
+        liquidity: None,
+        include_in_net_worth: None,
+        include_in_forecast: None,
+        belongs_to: None,
+        beneficiary: None,
+        opening_balance: None,
+    };
+    let ledger = &world.server.ledger;
+    let created = ledger.create_account(&world.alice, input, None).await;
+    let account = created.unwrap().id;
+    let mut tx = store.begin().await.unwrap();
+    tx.bind_provider_account(fed[0].id, account).await.unwrap();
+    tx.commit().await.unwrap();
+    let before = ledger.get_account(&world.alice, account).await.unwrap();
+    assert_eq!(before.source, AccountSource::Linked);
+
+    let sync = &world.server.sync;
+    let forgotten = sync.forget_connection(&world.alice, id, LABEL).await;
+    forgotten.unwrap();
+
+    let after = ledger.get_account(&world.alice, account).await.unwrap();
+    assert_eq!(after.source, AccountSource::Manual);
 }
 
 /// A Plaid connection that synced once, unbound, and whose sealed token no longer opens.

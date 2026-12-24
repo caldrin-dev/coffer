@@ -137,60 +137,106 @@ impl std::fmt::Debug for ServerKey {
 }
 
 impl ServerKey {
-    /// Loads the key from `path`, creating it (atomically, mode 0600) when
-    /// absent. The parent directory must already exist.
+    /// A new random key, held in memory only until [`Self::write_new`].
     ///
     /// # Errors
     ///
-    /// Fails if the file cannot be read or created, is not exactly 32 bytes,
-    /// or is accessible to group or others.
-    pub fn load_or_create(path: &Path) -> Result<Self, SecretError> {
+    /// [`SecretError::Random`] when the operating system has no entropy to give.
+    pub(crate) fn generate() -> Result<Self, SecretError> {
+        let mut fresh = Zeroizing::new([0u8; KEY_LEN]);
+        getrandom::fill(fresh.as_mut_slice()).map_err(SecretError::Random)?;
+        Ok(Self(fresh))
+    }
+
+    /// Loads the key from `path`; `None` when there is no file. It never creates one: only a
+    /// caller that knows the database never used another key may.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the file cannot be read, is not exactly 32 bytes, or is accessible to group
+    /// or others.
+    pub(crate) fn load(path: &Path) -> Result<Option<Self>, SecretError> {
         let display = path.display().to_string();
         let io_err = |source| SecretError::Io {
             path: display.clone(),
             source,
         };
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(io_err(err)),
+        };
+        let metadata = file.metadata().map_err(io_err)?;
+        #[cfg(unix)]
+        if std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o077 != 0 {
+            return Err(SecretError::InsecurePermissions { path: display });
+        }
+        if metadata.len() != KEY_LEN as u64 {
+            return Err(SecretError::InvalidLength { path: display });
+        }
+        let mut bytes = Zeroizing::new([0u8; KEY_LEN]);
+        file.take(KEY_LEN as u64)
+            .read_exact(bytes.as_mut_slice())
+            .map_err(io_err)?;
+        Ok(Some(Self(bytes)))
+    }
 
-        // Generate before creating the file so a failure never leaves an empty key file.
-        let mut fresh = Zeroizing::new([0u8; KEY_LEN]);
-        getrandom::fill(fresh.as_mut_slice()).map_err(SecretError::Random)?;
-
+    /// Writes the key to a file created at `path` (mode 0600), never replacing one. The parent
+    /// directory must already exist.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the file exists or cannot be written.
+    pub(crate) fn write_new(&self, path: &Path) -> Result<(), SecretError> {
+        let io_err = |source| SecretError::Io {
+            path: path.display().to_string(),
+            source,
+        };
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-
-        match options.open(path) {
-            Ok(mut file) => {
-                if let Err(source) = file
-                    .write_all(fresh.as_slice())
-                    .and_then(|()| file.sync_all())
-                {
-                    drop(file);
-                    // Best effort: a partial key file would be rejected on the next start.
-                    let _ = std::fs::remove_file(path);
-                    return Err(io_err(source));
-                }
-                Ok(Self(fresh))
-            }
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                let file = std::fs::File::open(path).map_err(io_err)?;
-                let metadata = file.metadata().map_err(io_err)?;
-                #[cfg(unix)]
-                if std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o077 != 0 {
-                    return Err(SecretError::InsecurePermissions { path: display });
-                }
-                if metadata.len() != KEY_LEN as u64 {
-                    return Err(SecretError::InvalidLength { path: display });
-                }
-                let mut bytes = Zeroizing::new([0u8; KEY_LEN]);
-                file.take(KEY_LEN as u64)
-                    .read_exact(bytes.as_mut_slice())
-                    .map_err(io_err)?;
-                Ok(Self(bytes))
-            }
-            Err(err) => Err(io_err(err)),
+        let mut file = options.open(path).map_err(io_err)?;
+        if let Err(source) = file
+            .write_all(self.0.as_slice())
+            .and_then(|()| file.sync_all())
+        {
+            drop(file);
+            // Best effort: a partial key file would be rejected on the next start.
+            let _ = std::fs::remove_file(path);
+            return Err(io_err(source));
         }
+        // The database is about to remember this key, so its name in the directory should
+        // outlive a power cut too. Best effort: not every filesystem can sync a directory.
+        #[cfg(unix)]
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::File::open(parent).and_then(|dir| dir.sync_all());
+        }
+        Ok(())
+    }
+
+    /// Loads the key from `path`, creating it when absent, for tests: with no database to ask,
+    /// it can't tell a first start from a lost key.
+    ///
+    /// # Errors
+    ///
+    /// Those of loading and of creating the file.
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn load_or_create(path: &Path) -> Result<Self, SecretError> {
+        if let Some(key) = Self::load(path)? {
+            return Ok(key);
+        }
+        let key = Self::generate()?;
+        key.write_new(path)?;
+        Ok(key)
+    }
+
+    /// What the database keeps to recognise this key (spec §8.3): derived one way under a
+    /// context of its own, so it tells nothing of the key or of any other key derived from it.
+    /// Guessing the key from it takes as long as guessing 256 random bits. Never logged or
+    /// shown all the same.
+    pub(crate) fn check_value(&self) -> [u8; KEY_LEN] {
+        *self.derived("coffer 2026-12 server key check")
     }
 
     /// A key for one purpose, derived from the server key with BLAKE3
