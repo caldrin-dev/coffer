@@ -991,6 +991,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "422": {
             "description": "A submitted value is not acceptable.",
             "content": {
