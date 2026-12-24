@@ -157,7 +157,7 @@ fn recurring_inputs(
 ) -> Vec<ItemInput> {
     let versions = item.versions.timeline();
     let dated = item.schedules.timeline().iter().flat_map(|dated| {
-        versions.iter().filter_map(|one| {
+        versions.iter().filter_map(move |one| {
             let span = one.span.shared_with(dated.span)?;
             Some((span, one.version.values, dated))
         })
