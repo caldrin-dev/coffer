@@ -256,6 +256,10 @@ a throwaway server and seed. What holds it together:
   Dependabot bump fails the e2e job until someone runs
   `node support/install-browser.mjs --update` in `staging/e2e`, which refuses a browser younger
   than 7 days, reviews the versions and commits the file.
+- **Agent evals (`staging/evals/`, `scripts/staging.sh eval`) judge by code, never by a model:** what
+  coffer holds at the end and its audit log, with how the agent got there beside it. Run `eval --check`
+  after changing a chore, a tool or the audit log. Runs with models spend the owner's usage: only when
+  asked, with `--max-runs` and `--max-minutes`, never in CI.
 - **The seeded passkeys' private keys are public** (`staging/fixtures/passkeys.json`).
   `serve` refuses a database where an admin holds that key unless `COFFER_PUBLIC_URL` is
   localhost (`cli/staging_seed.rs`), and registering those keys is refused away from localhost

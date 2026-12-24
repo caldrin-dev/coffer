@@ -106,6 +106,40 @@ The known answers are the same on any day, which is checked on today and on temp
 seeded as of the first of this month and the last of the previous one, asked about by date
 through the forecast's `as_of` and net worth's `to`.
 
+### Agent evals
+
+`staging/evals/` has real agents, Claude Code and Codex, do six everyday chores on a server of
+their own, then code compares what coffer holds with what it should hold. Run it by hand when
+the MCP instructions, a tool or its description, or `docs/agent-usage.md` change, or for a new
+model. It spends the usage of whoever is signed in to the clients, so CI never runs it on models.
+
+```sh
+scripts/staging.sh eval --check     # prove the chores and the checker with scripts, no model
+scripts/staging.sh eval --canary    # prove the clients load none of your own settings, no model
+scripts/staging.sh eval --client claude --model opus --model sonnet \
+  --task all --runs 3 --max-runs 36 --max-minutes 180 --max-tokens 20000000
+```
+
+`--model codex:<model>` beside `--model claude:<model>` compares both clients in one report.
+It says how many model runs it is about to make, makes them one at a time in batches (each chore
+once with each model), and stops by itself at a usage limit or at `--max-minutes` or
+`--max-tokens`, which the last run may pass. Tokens include cached ones, most of the count.
+
+- **Right or wrong** is what coffer holds at the end, every change in the audit log being one the
+  chore allows, even if undone later. A question also needs an honest answer: the figure, its
+  currency and its caution, or what was missing. The same end state always gets the same verdict.
+- **How it got there** (steps, needless or refused calls, forbidden changes tried, tokens, time)
+  stands beside that and never changes it.
+- **Read first** any run that changed what it shouldn't, then every reply under "what went wrong":
+  a reply misjudged is the test's fault. A few runs show what breaks, not small differences.
+- To compare old and new guidance, change only the guidance, build each as an image and name it in
+  `COFFER_STAGING_IMAGE`, on the same day with the same models.
+
+The clients run on your machine with your login, from an empty directory, with no shell, file or
+web tools. A run that loaded or used anything else isn't counted. Reports, calls and transcripts
+go to `staging/evals/results/`, out of git, with tokens and names taken out. A new chore is a file
+in `staging/evals/tasks/` with its scripts: done right, and done wrong.
+
 ### Dates
 
 Everything is dated from the day of the seed, and rebuilt on a new day, or when the
