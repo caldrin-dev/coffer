@@ -167,12 +167,20 @@ syncing; see [configuration.md](configuration.md#outbound-network).
 
 From 0.4.0. These also apply if you run the binary without a container.
 
-1. **Back up first**, with the version you are running: `coffer backup`
-   ([below](#operator-commands)). The database migrates one way: 0.4.0 refuses to start on it
-   afterwards, so going back means restoring this backup.
+1. **Stop 0.4.0, then back up** with 0.4.0's own image, so that nothing is recorded between the
+   backup and the upgrade. The database migrates one way: 0.4.0 refuses to start on it
+   afterwards, so going back means restoring this backup. Copy it off the volume, as
+   [below](#operator-commands), and keep it.
+
+   ```sh
+   docker stop coffer
+   docker run --rm -v coffer-data:/data -e COFFER_PUBLIC_URL=<url> <0.4.0 image> backup /data/before-0.5.0.db
+   docker cp coffer:/data/before-0.5.0.db ./
+   ```
 2. **Check the server key.** The database now remembers which key it goes with, and `serve`
    refuses to start when it is missing or another one is there. A database from 0.4.0 has no
-   record yet, so the first start records the key it finds: make sure it is the right one. If
+   record yet, so the first start records the key it finds, unless there are bank credentials and
+   it opens none of them, and then it refuses: make sure it is the right one. If
    the key is lost for good, `replace-server-key --old-key-is-lost` goes on without it, ending
    every session, token and unused link
    ([what else it costs](configuration.md#a-missing-or-wrong-server-key)).
@@ -213,8 +221,9 @@ field.
   they have changed.
 - `deleteTransaction` now refuses unknown query parameters.
 - `updatePlanItem`: a change to `amount`, `category`, `direction`, `spending` or `schedule`
-  counts from `effective_from` (this month by default), and past months keep what they had.
-  A goal that is completed or spent can't be moved to later dates: create a new goal (409).
+  counts from `effective_from` (this month by default), and past months keep what they had. A
+  budget's new schedule starts with its first date, and an `end_on` in the past takes away the
+  dates since. A goal that is spent can't be moved to later dates: create a new goal (409).
 - Recording a balance, an opening one included, is refused for a day after today.
 
 ## Operator commands
