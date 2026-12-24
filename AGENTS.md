@@ -149,17 +149,19 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `egress`; `provider.rs`, the `Provider` implementation; `kinds.rs`, what
   Plaid says an account is); connections, sync requests and their rate limits,
   and provider account binding (`connections/binding.rs`) and its undoing (`connections/unbinding.rs`,
-  whose `Plan` alone decides what leaves the account, for the preview and the unbind both; an API
-  call, no MCP tool); the engine that performs sync runs
+  whose `Plan` alone decides what leaves the account, for the preview and the unbind both, or that the
+  history stays when the bank only gave the account a new id; an API call, no MCP tool); the engine that performs sync runs
   (`engine/coverage.rs` says up to which day an account's bank was heard from, which days are
   lost and which pending records an answer may remove); the
   provider-agnostic apply step (`apply.rs`; `apply/record.rs` checks and sanitizes an incoming
   record; `apply/holding.rs` keeps the records of an unbound provider account, a later form of a
   held one in its place; `apply/rejoining.rs` puts held records back at a bind;
-  `apply/retiring.rs` ends the open holds of a removed connection;
+  `apply/retiring.rs` ends the open holds of a removed connection, and of a provider account
+  dismissed or unbound with its history kept;
   `apply/relisted.rs` asks about a posted record a bank lists again under a new id;
   `apply/renamed.rs` joins them where it renamed everything, and undoes that once it lists both
   (the store's `renamed.rs` keeps which);
+  `apply/around.rs` reads the account's transactions around a fetch as `matching` needs them;
   `apply/matching.rs` carries out where
   `coffer_domain::matching::place` puts a whole fetch's new records, the one place the
   rules of spec §8.4 live);

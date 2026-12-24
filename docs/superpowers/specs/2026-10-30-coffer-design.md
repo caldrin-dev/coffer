@@ -967,7 +967,8 @@ the question or by un-merging them, is an answer about the provider records each
   - From then on the account can hold records of several provider accounts of one connection. Who reported
     a purchase is the provider account everywhere in §8.4 (M1 to M6, M8, stale questions, merging, who owns
     the imported fields), except in M7, which goes on by connection: one bank doesn't date its own
-    purchase in two ways, and each daily fare before the overlap would be asked about with one after it.
+    purchase in two ways, and beside a second provider daily fares only the old id reported would be asked
+    about with those only the new one does.
   - A new record never joins a purchase of an old id only by its looks (M3 to M5): it is asked about, or
     the next day's coffee would go into the last one unseen. The exception is a bank that lists its history
     again: when at least 5 purchases different in amount or description, of at least 2 days, come back in one
@@ -2133,7 +2134,8 @@ unbound, such as a custodial or charity account, dismisses it and the forecast s
 it. `provider_accounts.dismissed_at` holds when, and a CHECK keeps it NULL on a bound one. A
 dismissed account is still an unbound one in every other way: it stays on `/connections` under its
 connection, marked as dismissed, with an undo; sync keeps tracking its last report, holds its records
-and keeps its balances exactly as for any unbound account, and writes nothing more; if the provider
+and keeps its balances exactly as for any unbound account, and writes nothing more; dismissing ends the
+open holds it has then (§8.4); if the provider
 drops it, it is treated as an unbound one is. It raises no `unbound_provider_account` caution and
 isn't counted among the accounts to set up (the navigation notice), and `suggested_kind` is
 unchanged. It can still be bound, by either route, and binding clears the dismissal. Dismissing and

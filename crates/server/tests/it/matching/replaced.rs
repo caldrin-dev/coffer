@@ -410,7 +410,7 @@ async fn kept_history_is_not_split_between_two_accounts() {
     fed.bind(0).await;
     fed.unbind(0, UnbindHistory::Remove).await;
     fed.try_bind(0, &other).await.unwrap();
-    assert!(fed.all().await.is_empty());
+    assert_eq!(fed.all().await.len(), 0, "left behind");
     assert_eq!(transactions(&fed.world, other.id).await.len(), 1);
 }
 

@@ -2,7 +2,8 @@
 //!
 //! A dismissed account stays what an unbound one is: sync keeps its last report and holds its
 //! records as before. It only stops raising a forecast caution and stops counting as an account
-//! to set up. Binding it later clears the dismissal.
+//! to set up. The open holds it has at that moment end, so that no transaction waits for one the
+//! bank may never list again. Binding it later clears the dismissal.
 
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::Actor;

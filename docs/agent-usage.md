@@ -947,8 +947,10 @@ window of the first answer that lists it: older days were never promised and are
   provider account is meant to stay unbound, so it raises no forecast caution
   and is not counted as waiting to be set up; ask a member first. It stays in
   the list (`unbound=true` included) with `dismissed_at` set, sync keeps
-  tracking it, and binding it later clears the dismissal. `.../restore` takes
-  it back. Both need `write`, are audited as `provider_account.dismiss` and
+  tracking it, and binding it later clears the dismissal. Its open holds end
+  with the dismissal, since the bank may never list them again: a transaction
+  that waited for one can then be deleted. `.../restore` takes the dismissal
+  back, not that. Both need `write`, are audited as `provider_account.dismiss` and
   `provider_account.restore`, and answer 409 for a bound account, a state it
   is already in, or a removed connection.
 - `GET /api/v1/provider-accounts` (`unbound=true` for the unbound ones),

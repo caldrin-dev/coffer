@@ -7,7 +7,7 @@ use super::nearby::day_number;
 use super::{Candidate, DATE_TOLERANCE_DAYS, Incoming, MOST_CANDIDATES, Reported};
 use crate::ids::{ProviderAccountId, TransactionId};
 
-/// Transactions by who posted them: a household has few connections, so these are few
+/// Transactions by the provider accounts that posted them: few feed one account, so these are few
 /// groups however many transactions there are.
 type ByReporters = BTreeMap<BTreeSet<ProviderAccountId>, BTreeSet<TransactionId>>;
 

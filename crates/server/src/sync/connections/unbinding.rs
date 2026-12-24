@@ -8,6 +8,12 @@
 //! entered, the grouping or the answer. One another provider reports too stays with that
 //! provider, showing what it reports.
 //!
+//! With [`UnbindHistory::Keep`], for a bank account the bank gave a new id, only the binding ends,
+//! with the open holds: posted records stay in their transactions, and balances in the account.
+//! What a sync says of them later changes nothing until this one is bound again, and the new id's
+//! records are matched with them as another provider's (see `apply/renamed.rs`). A provider
+//! account of a removed connection is always unbound this way.
+//!
 //! [`Plan`] alone decides which is which. The preview is the plan, and the unbind carries it
 //! out, so the two can't differ.
 

@@ -373,7 +373,8 @@ pub(super) async fn create_account(
     description = "Says an unbound provider account is meant to stay unbound, such as a custodial \
                    or charity account: it then raises no forecast caution and is not counted as \
                    waiting to be set up. It stays listed, with `dismissed_at` set, and syncs and \
-                   holds its records as any unbound account does. It can still be bound, which \
+                   holds its records as any unbound account does; the open holds it has now end, \
+                   so a transaction that waited for one can be deleted. It can still be bound, which \
                    clears the dismissal, and `restoreProviderAccount` takes it back. Audited. \
                    Needs `write`; a token with account grants also needs `all` at `write`.",
     security(("bearer" = [])),
