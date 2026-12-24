@@ -118,7 +118,18 @@ Over MCP, `review` shows `review_transactions`, `merge_transactions`, `unmerge_t
 
 An area never widens what a token may do: its scope, its member's role and its
 [account grants](#account-grants) still apply. A change outside the token's
-areas is a 403 `forbidden`, on the API and over MCP, with one of these details:
+areas is a 403 `forbidden`, on the API and over MCP, with one of the details below.
+
+Some 403s carry `help`, which says who can change what the token may do, for the agent to pass on:
+
+- on the API and over MCP, one whose `detail` says the token isn't allowed to do something (its
+  areas), or that the action requires certain rights (its scope);
+- over MCP only, one that answers a call whose arguments coffer couldn't read or accept (instead
+  of the 400 or 422), when the tool is one whose every call the token would be refused.
+
+No other 403 carries `help`: not one that says what access this account, or every account, needs
+in answer to a call coffer could read, also when the token's scope is why. The details for areas
+are:
 
 | Needed | `detail` |
 |---|---|
@@ -1297,8 +1308,22 @@ API and MCP only when the API's body is byte for byte what the tool sends (compa
 members in the order of their names). Any other body is a 422 `idempotency_key_reuse`, and
 nothing is created.
 
-A writing tool is listed only when the token's scope and areas allow it, and is refused if
-called anyway.
+**A token is shown the tools it can use.** A tool is left out of `tools/list` when the token's
+scope, [areas](#areas) or [account grants](#account-grants) would refuse its every call: a
+`read` token sees no writing tool, and one limited to some accounts sees neither the forecast nor
+the other tools that need `all`. A tool that would answer with less, or with an empty list, is
+shown. So are the `review` and `balances` tools that change one account's data, to a token that
+holds the area but can write no account yet. Linking and unlinking a transfer write both its
+accounts, so those two tools need `write` on two. Leaving a tool out protects nothing: calling it anyway is refused as the
+API refuses it, and arguments that can't be read get that refusal too, since the agent never saw
+what the tool takes. The server's instructions end with what this token can't do, for the agent to
+tell the person who asks.
+
+A token's rights are read on every request, so changing them takes effect at the next call, and the
+next `tools/list` follows. No `list_changed` notice is sent, as there is no stream to send it on,
+and the list says it is stale at once (`ttlMs` 0). A client that keeps its first list needs to
+reconnect to see a tool that was opened.
+
 `list_transactions` takes the `rule` filter, and a transaction says which rule filled it in
 `categorized_by` and `assigned_by` with `view: "full"` or in `get_transaction`. No tool moves money, manages tokens,
 members, connections or secrets, or deletes an account, planned item or category, and a
