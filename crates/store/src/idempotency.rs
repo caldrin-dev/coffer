@@ -22,7 +22,7 @@ const KEY_LIFETIME: SignedDuration = SignedDuration::from_hours(24);
 /// How long a reservation may stay pending before it counts as abandoned.
 /// The create that reserved it rolled back (its completion would have
 /// committed with it), so another request may take the key over.
-const PENDING_LIFETIME: SignedDuration = SignedDuration::from_mins(5);
+pub const PENDING_LIFETIME: SignedDuration = SignedDuration::from_mins(5);
 
 /// The credential a key belongs to: a member's session, or one of their
 /// agent tokens.

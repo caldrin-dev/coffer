@@ -76,7 +76,9 @@ pub use forecast::{
 };
 pub use future::FutureData;
 pub use household::HouseholdSettingsRecord;
-pub use idempotency::{IdempotencyOwner, Reservation};
+pub use idempotency::{
+    IdempotencyOwner, PENDING_LIFETIME as IDEMPOTENCY_PENDING_LIFETIME, Reservation,
+};
 pub use invites::{Invite, InviteKind, NewInvite};
 pub use kept_apart::KeptApart;
 pub use kept_balances::{BroughtIn, KeptBalance, ReportedDays};

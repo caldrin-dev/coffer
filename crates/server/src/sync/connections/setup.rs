@@ -1,5 +1,7 @@
 //! Adding a connection: its first credentials sealed and stored, and link tokens for the providers that need one.
 
+use std::sync::Arc;
+
 use coffer_domain::accounts::ConnectionLabel;
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::Actor;
@@ -8,6 +10,7 @@ use coffer_domain::sync::SyncTrigger;
 use coffer_store::{NewConnection, NewSyncRun};
 use secrecy::SecretString;
 
+use super::keeping::store_or_give_up;
 use super::{ConnectionView, audit, complete_created, requester};
 use crate::http::idempotency::IdempotencySlot;
 use crate::sync::SyncError;
@@ -29,18 +32,24 @@ impl SyncService {
     /// [`SyncError::PlaidBudgetSpent`] when a public token is sent to Plaid
     /// too often;
     /// [`SyncError::Provider`] when the provider refuses the input;
-    /// [`SyncError::Vault`] when the credentials cannot be sealed; storage
-    /// failures.
+    /// [`SyncError::Vault`] when the credentials cannot be sealed;
+    /// [`SyncError::Busy`] with nothing sent; [`SyncError::Interrupted`] after a panic; storage failures.
+    ///
+    /// From the provider call on, the work goes on if the caller is dropped:
+    /// the connection is stored, or its credentials are given up and the key
+    /// of `slot` released.
     pub async fn create_connection(
-        &self,
+        self: &Arc<Self>,
         actor: &Actor,
         kind: ProviderKind,
         label: ConnectionLabel,
         input: ConnectInput,
         slot: Option<IdempotencySlot>,
     ) -> Result<ConnectionView, SyncError> {
-        let actor = &self.asking_now(actor).await?;
-        self.authorize_connect(actor).await?;
+        self.connecting_now(actor).await?;
+        let places = self.places.for_input(Some(&input));
+        let place = places.place().await.ok_or(SyncError::Busy)?;
+        let actor = self.connecting_now(actor).await?;
         let provider = self
             .registry
             .get(kind)
@@ -53,28 +62,41 @@ impl SyncService {
         ) {
             self.plaid_budget.spend(actor.member, self.clock.now())?;
         }
-        let credentials = provider.connect(input).await.map_err(SyncError::Provider)?;
-        let view = match self
-            .store_connection(actor, kind, label, &credentials, slot)
-            .await
-        {
-            Ok(view) => view,
-            Err(err) => {
-                // Nothing stored the credentials: give them up again rather
-                // than leave them live at the provider.
-                if let Err(disconnect) = provider.disconnect(&credentials).await {
-                    tracing::warn!(
-                        error = ?disconnect,
-                        "could not give up the credentials of a failed connection"
-                    );
+        let reserved = slot.clone();
+        let service = Arc::clone(self);
+        let connecting = async move {
+            let credentials = provider.connect(input).await.map_err(SyncError::Provider)?;
+            let credentials = Arc::new(credentials);
+            let storing = {
+                let (service, credentials) = (Arc::clone(&service), Arc::clone(&credentials));
+                async move {
+                    service
+                        .store_connection(&actor, kind, label, &credentials, slot)
+                        .await
                 }
-                return Err(err);
+            };
+            let view = store_or_give_up(&*provider, &credentials, storing).await?;
+            service.queued.notify_one();
+            tracing::info!(connection = %view.id, provider = kind.as_str(), "connection created");
+            Ok(view)
+        };
+        // In the place, so that the server waits for it too.
+        let unheard = async move |_| {
+            if let Some(slot) = &reserved {
+                slot.release().await;
             }
         };
-        drop(credentials);
-        self.queued.notify_one();
-        tracing::info!(connection = %view.id, provider = kind.as_str(), "connection created");
-        Ok(view)
+        place
+            .run("adding a connection", connecting, unheard)
+            .await?
+    }
+
+    /// `actor` as they stand now, once they may add a connection. Asked before waiting for a
+    /// place and again after, as [`Self::changeable`] is.
+    async fn connecting_now(&self, actor: &Actor) -> Result<Actor, SyncError> {
+        let actor = self.asking_now(actor).await?;
+        self.authorize_connect(&actor).await?;
+        Ok(actor)
     }
 
     /// Checks that `actor` may add a connection, whose first sync queues

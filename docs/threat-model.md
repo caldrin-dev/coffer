@@ -130,6 +130,19 @@
   `connection.remove`. Plaid's `error_message` and request id are deliberately not
   kept: its free text can quote credentials, so coffer keeps only Plaid's error
   type and code, which are restricted to capitals, digits and underscores.
+- **Credentials just given are stored or given up, whoever still waits** (spec §8.6). A public
+  token or setup token is spent once the provider answers, so the exchange, the storing and the
+  giving up run in a task that a dropped request doesn't stop. The write still checks the
+  credential that asked: a session or token that ended meanwhile stores nothing, and the new
+  credentials are given up. A panic while storing them gives them up too, and its message is never
+  logged. At most 8 such tasks run at once, for the whole server: 4 that claim setup tokens and 4 for
+  the rest, so that an agent sending setup tokens to a slow bridge holds up neither a removal nor
+  Plaid. Another request, once authorized, waits up to 10 seconds for a place, then answers
+  `503 busy`. It is authorized again once it has one. Nothing was asked of the provider yet, so
+  leaving then costs nothing: the token is unspent and the `Idempotency-Key` is freed. Each of a
+  task's provider calls is bounded by the egress client's limits, and its credentials stay in memory
+  only, wiped when dropped. A server told to stop starts none of the waiting ones, and waits for the
+  tasks under way, 160 seconds at most, which the longest one fits in.
 - **Exchange rates are untrusted input with no credential** (spec §8.10 N6, N7).
   `COFFER_FX_PROVIDER` is `ecb` or `none`; `ecb` reaches only
   `data-api.ecb.europa.eu`, through the same egress client as every provider
@@ -551,6 +564,11 @@
 
 ## Accepted residual risks
 
+- **A server killed while it stores new credentials loses them.** Between the provider's answer and
+  the commit they exist only in memory, never on disk in clear, so a crash, a power cut or a stop
+  that outlasts the container's grace period leaves a SimpleFin setup token spent for nothing, or a
+  Plaid Item alive with no record here, to be removed from the Plaid dashboard. The same goes for
+  credentials the provider fails to take back, which is logged with the provider's name.
 - **A rule for every account shows its text to a token limited to one.** A rule's pattern is a
   member's free text, and could say what another account's money goes on. It is shown to a token with
   `transactions` on any account, so that a token can always read a rule that could fill a transaction it

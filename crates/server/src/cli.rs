@@ -36,6 +36,7 @@ use crate::secrets::SecretError;
 use crate::sync::engine::SyncService;
 use crate::sync::provider::ProviderRegistry;
 use crate::sync::scheduler;
+use crate::tasks::within_limit_of_stop;
 use crate::vault::CredentialVault;
 
 mod healthcheck;
@@ -561,8 +562,8 @@ async fn serve(config: Config) -> Result<(), CliError> {
 }
 
 /// Serves `state` on `listener`, with the sync scheduler and the exchange rate
-/// jobs running, until `shutdown` resolves; then drains in-flight requests,
-/// stops them and returns.
+/// jobs running, until `shutdown` resolves; then drains in-flight requests, waits
+/// for the connections being added, reconnected or removed, stops the jobs and returns.
 ///
 /// Logs the setup link when no admin exists. That is the only place a setup
 /// link is logged: with no channel to the operator, and the link
@@ -592,31 +593,50 @@ pub async fn serve_with(
         let _ = stopped.wait_for(|stop| *stop).await;
     };
     let scheduler = scheduler::spawn(state.clone(), stop_with_the_server(stopped.clone()));
-    let rates = fx::spawn(Arc::clone(&state.fx), stop_with_the_server(stopped));
-    let served = axum::serve(listener, http::router(state))
-        .with_graceful_shutdown(async move {
-            shutdown.await;
-            // The background tasks stop once `stop` is dropped in any case.
-            let _ = stop.send(true);
-        })
-        .await;
-    // Not the error itself: its text holds the panic's message.
-    if let Err(err) = scheduler.await {
-        tracing::error!(
-            panicked = err.is_panic(),
-            "the sync scheduler ended abnormally"
-        );
+    let rates = fx::spawn(Arc::clone(&state.fx), stop_with_the_server(stopped.clone()));
+    let sync = Arc::clone(&state.sync);
+    let serving = async {
+        let stopping = Arc::clone(&sync);
+        let served = axum::serve(listener, http::router(state))
+            .with_graceful_shutdown(async move {
+                shutdown.await;
+                // Before anything is waited for: a token not yet spent stays unspent.
+                stopping.close_connection_places();
+                // The background tasks stop once `stop` is dropped in any case.
+                let _ = stop.send(true);
+            })
+            .await;
+        // A connection being added goes on after its request went away.
+        sync.connections_settled().await;
+        // Not the error itself: its text holds the panic's message.
+        if let Err(err) = scheduler.await {
+            tracing::error!(
+                panicked = err.is_panic(),
+                "the sync scheduler ended abnormally"
+            );
+        }
+        if let Err(err) = rates.await {
+            tracing::error!(
+                panicked = err.is_panic(),
+                "the exchange rate jobs ended abnormally"
+            );
+        }
+        served
+    };
+    if let Some(served) = within_limit_of_stop(stopped, STOP_WITHIN, serving).await {
+        served?;
+    } else {
+        tracing::error!("work was still going on at the time limit for stopping");
     }
-    if let Err(err) = rates.await {
-        tracing::error!(
-            panicked = err.is_panic(),
-            "the exchange rate jobs ended abnormally"
-        );
-    }
-    served?;
     tracing::info!("coffer stopped");
     Ok(())
 }
+
+/// How long stopping may take. The longest change of a connection fits: a provider asked (60 s,
+/// the egress client's limit), the write lock waited for (15 s), new credentials given up
+/// (60 s) and an idempotency key released (15 s). `docs/container.md` documents a grace period
+/// longer than this, so that the server ends by itself and is not killed.
+const STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(160);
 
 /// Resolves on ctrl-c or SIGTERM.
 async fn shutdown_signal() {
