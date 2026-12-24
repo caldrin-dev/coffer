@@ -121,4 +121,12 @@ impl Arguments {
         self.filled = Some(name);
         Ok(())
     }
+
+    /// Fills in `name` if it was left out or `null`.
+    pub(super) fn set_default(&mut self, name: &str, value: &str) {
+        if self.left.get(name).is_none_or(Value::is_null) {
+            self.left
+                .insert(name.to_owned(), Value::String(value.to_owned()));
+        }
+    }
 }

@@ -3,6 +3,7 @@
 use axum::extract::State;
 use utoipa::openapi::path::ParameterIn::{Path, Query};
 
+use super::super::schema::{COMPACT, VIEW};
 use super::{Needs, Row, as_operation, reply};
 use crate::http::api::extract::{TypedJson, TypedPath, TypedQuery};
 use crate::http::api::needs_a_look;
@@ -166,12 +167,15 @@ pub(super) const ROWS: &[Row] = &[
                `get_spending`. For more, send the answer's `next` as `after`; a sync between two \
                pages can move a transaction, so one can show twice or on none. Accounts whose \
                transactions this token can't read are left out without a word, so an empty page \
-               means nothing it can read. Use `amount`, never `amount_raw`, for which way money \
-               moved. `flag` finds what asks for a look, reviewed or not: a possible duplicate \
-               counts twice until a member settles it (see `list_review_queue`).",
-        input: as_operation,
+               means nothing it can read. The answer is short: `left_out` says what is missing, \
+               and `view` `full` gives all of it, with `amount_raw`, which never says which way \
+               money moved: `amount` does. `flag` finds what asks for a look, reviewed or not: a \
+               possible duplicate counts twice until a member settles it (see \
+               `list_review_queue`).",
+        input: |operation| operation.input_compact(None),
         call: |mut call| {
             Box::pin(async move {
+                call.arguments.set_default(VIEW, COMPACT);
                 let query = call.arguments.take(&Query)?;
                 call.arguments.finish()?;
                 reply(transactions::list(State(call.state), call.actor, TypedQuery(query)).await)
@@ -184,19 +188,24 @@ pub(super) const ROWS: &[Row] = &[
         operation: "listTransactions",
         needs: Needs::Read,
         lead: "The transactions nobody has reviewed, newest first: `list_transactions` with the \
-               same filters, held to unreviewed ones. `to` is not included. File them with \
-               `review_transactions`, and leave what you aren't sure of for a member. For more, \
-               send the answer's `next` as `after`, and end a pass by reading the first page \
-               again, since a sync can move a transaction between pages.\n\n\
+               same filters and short answer, held to unreviewed ones. `to` is not included. File \
+               them with `review_transactions`, and leave what you aren't sure of for a member. \
+               For more, send the answer's `next` as `after`, and end a pass by reading the first \
+               page again, since a sync can move a transaction between pages.\n\n\
+               Before you file one, check `categorized_by`, with `view` `full` or in \
+               `get_transaction`: empty `splits` may be a category a person cleared, and a \
+               category there a person's choice or a rule's guess. Ask before you change what a \
+               person chose or cleared.\n\n\
                A `possible_duplicate` may be the same purchase as its `duplicate_candidates`, and \
                both count until that is settled. No tool settles it, and reviewing it doesn't: it \
                keeps its flag, both still count, and it leaves this queue. Leave it unreviewed, \
                tell the member which ones look the same, and ask them to merge the two, or say \
                they are different, on the transaction's page in coffer.",
-        input: |operation| operation.input(Some(REVIEW_QUEUE_FILTER)),
+        input: |operation| operation.input_compact(Some(REVIEW_QUEUE_FILTER)),
         call: |mut call| {
             Box::pin(async move {
                 call.arguments.fill(REVIEW_QUEUE_FILTER, "unreviewed")?;
+                call.arguments.set_default(VIEW, COMPACT);
                 let query = call.arguments.take(&Query)?;
                 call.arguments.finish()?;
                 reply(transactions::list(State(call.state), call.actor, TypedQuery(query)).await)

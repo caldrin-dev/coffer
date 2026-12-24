@@ -109,6 +109,31 @@ async fn ask(world: &World<'_>, over: Over, name: &str, path: &str, query: Value
     }
 }
 
+/// A transaction of the compact `page` a tool answers unless asked otherwise, put as the API
+/// has it in full: an agent reads what isn't there from the page's own `left_out`, and a split
+/// is in its transaction's currency.
+fn in_full(page: &Value, compact: &Value) -> Value {
+    assert_eq!(page["view"], "compact");
+    let left_out = page["left_out"].as_str().unwrap();
+    let mut whole = compact.clone();
+    for (field, nothing) in [
+        ("pending", json!(false)),
+        ("notes", Value::Null),
+        ("flags", json!([])),
+        ("duplicate_candidates", json!([])),
+    ] {
+        assert!(left_out.contains(&format!("`{field}`")), "{field}");
+        if compact.get(field).is_none() {
+            whole[field] = nothing;
+        }
+    }
+    let currency = &compact["amount"]["currency"];
+    for split in whole["splits"].as_array_mut().unwrap() {
+        split["amount"] = json!({"minor_units": split["minor_units"], "currency": currency});
+    }
+    whole
+}
+
 /// Every page of the listing, newest first.
 async fn every_transaction(world: &World<'_>, over: Over) -> Vec<Value> {
     let mut all: Vec<Value> = Vec::new();
@@ -122,7 +147,10 @@ async fn every_transaction(world: &World<'_>, over: Over) -> Vec<Value> {
             query.clone(),
         )
         .await;
-        all.extend(items(&page).iter().cloned());
+        match over {
+            Over::Api => all.extend(items(&page).iter().cloned()),
+            Over::Mcp => all.extend(items(&page).iter().map(|one| in_full(&page, one))),
+        }
         if page["next"].is_null() {
             break;
         }

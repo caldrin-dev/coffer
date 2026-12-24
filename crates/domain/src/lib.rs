@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod audit;
+pub mod bills;
 pub mod forecast;
 pub mod future;
 pub mod fx;

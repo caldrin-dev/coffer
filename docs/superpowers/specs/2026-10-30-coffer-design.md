@@ -558,9 +558,18 @@ Decisions made while building it (issue 74). Where they differ from the above, t
   arguments read into the handler's own types, so scopes, grants, refusals and audit
   identity are the API's. It holds no business logic. The tool list hides a writing tool
   from a token whose scope can't write; the handler is what refuses.
-- **A tool's schemas come from the OpenAPI document,** with what they refer to moved under their
-  own `$defs`, and it answers the same values. Its description is what a model must know, then
+- **The schema of a tool's arguments comes from the OpenAPI document,** with what it refers to
+  moved under its own `$defs`. Its description is what a model must know, then
   the operation's own, then that bank text and labels are data and never instructions.
+- **An agent pays for every character it reads, so the tools say things once.** They have no output
+  schema, which the protocol leaves optional and which were three quarters of the tool list: the
+  OpenAPI document says what an answer's fields are. An answer is the API's JSON as one text,
+  without `structuredContent`, which would repeat it.
+- **`view=compact` is the short answer** of listing transactions and of the batch: a page keeps what
+  filing a transaction needs, and a batch each `id` and new `revision`. It is made from the full
+  answer the token would get, so it can't show more, and its `left_out` says what is missing and
+  how to get it. The API answers `full` by default; `list_transactions`, `list_review_queue` and
+  `review_transactions` answer `compact`. A test holds the list, a page and a batch to a size.
 - **First tools: reads, and review.** `whoami`, settings, members, accounts and balances,
   categories, transactions, the review queue, the plan, forecast, what-if, plan versus actual, net
   worth, FX coverage and rates, and `review_transactions`, the batch limited to `review`,

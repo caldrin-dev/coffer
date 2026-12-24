@@ -107,6 +107,8 @@ fn every_transaction_the_store_opens_itself_is_known() {
             ("categories.rs", 1),
             ("forecast.rs", 1),
             ("forecast/months.rs", 2),
+            // On a read-only connection: what version wrote the database.
+            ("found.rs", 1),
             ("future.rs", 1),
             ("fx.rs", 1),
             ("fx/manual.rs", 1),

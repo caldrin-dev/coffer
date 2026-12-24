@@ -9,8 +9,10 @@ with a bearer token a household member [creates](#create-a-token). A week's chor
    `request_sync` asks for one, `list_sync_runs` says when it is done. A bank that needs a new
    login is for a member, on the Connections page.
 3. **File what came in.** `list_review_queue`, `list_categories`, then
-   [`review_transactions`](#what-each-writing-tool-takes) for up to 200 at once. Leave what you
-   aren't sure of unreviewed, and ask.
+   [`review_transactions`](#what-each-writing-tool-takes) for up to 200 at once. Before
+   you file one, check `categorized_by` with `view: "full"` or in `get_transaction`: empty
+   `splits` may be a category a person cleared, and a category there a person's choice or a rule's
+   guess. Leave what you aren't sure of unreviewed, and ask.
 4. **Possible duplicates.** `list_transactions` with `flag: "possible_duplicate"`. **No tool
    settles one**, and reviewing one doesn't either: both purchases go on counting. Tell the
    member which look the same, and ask them to merge the two or say they are different, on the
@@ -22,9 +24,10 @@ with a bearer token a household member [creates](#create-a-token). A week's chor
 
 What goes wrong most:
 
-- **Amounts are whole minor units**: `-1234` in USD is -12.34, money out. A split is read as
-  `{"category": ..., "amount": {"minor_units": -1234, "currency": "USD"}}` and written as
-  `{"category": ..., "minor_units": -1234}`.
+- **Amounts are whole minor units**: `-1234` in USD is -12.34, money out. A split is written
+  `{"category": ..., "minor_units": -1234}`, as the short answers show it. `view: "full"` and
+  `get_transaction` show it as `{"category": ..., "amount": {"minor_units": -1234, "currency":
+  "USD"}}`.
 - **`to` isn't always included.** It is in `get_spending`, `get_net_worth` and `list_fx_rates`.
   It isn't in `list_transactions`, `list_review_queue` and `list_account_balances`. October is
   `2026-10-01` to `2026-10-31` in the first, and to `2026-11-01` in the second.
@@ -1160,10 +1163,19 @@ There is no OAuth, so a hosted client that insists on it can't connect.
 **A tool is its API operation.** Each one calls the same handler with the same token,
 so scopes, [areas](#areas), [account grants](#account-grants), refusals and the audit log
 can't differ:
-an account the token can't see answers `not_found` here as it does there. A tool's
-schemas are read from the OpenAPI document and it answers the same values, in
-`structuredContent` and as JSON text. Its description is its own, shorter than the operation's. Everything above about money, `status`, cautions and
-blockers applies word for word.
+an account the token can't see answers `not_found` here as it does there. The schema of a
+tool's arguments is read from the OpenAPI document, and it answers the same values, once, as JSON
+text. Its
+description is its own, shorter than the operation's. It has no output schema: what each field means is in `GET /api/v1/openapi.json`. Everything
+above about money, `status`, cautions and blockers applies word for word.
+
+**Three tools answer a short view unless asked otherwise.** `list_transactions`,
+`list_review_queue` and `review_transactions` answer `view=compact`; give `view: "full"` for all of
+it. `GET /api/v1/transactions` and `POST /api/v1/transactions/batch` take the same `view` as a
+query parameter, `full` when left out. A compact page leaves out what filing a transaction doesn't
+need, and any field that is false, `null` or empty; a compact batch answers each transaction's `id`
+and new `revision`. `left_out` says what is missing and how to get it.
+Ask for about 100 rows at most: a client may cut a longer answer before the model reads it.
 
 | Tool | Operation | Needs |
 |---|---|---|
@@ -1240,7 +1252,7 @@ nothing is created.
 A writing tool is listed only when the token's scope and areas allow it, and is refused if
 called anyway.
 `list_transactions` takes the `rule` filter, and a transaction says which rule filled it in
-`categorized_by` and `assigned_by`, as on the API. No tool moves money, manages tokens,
+`categorized_by` and `assigned_by` with `view: "full"` or in `get_transaction`. No tool moves money, manages tokens,
 members, connections or secrets, merges, or deletes an account, transaction, planned item or
 category (`unsettle_plan_item` and `update_plan_item` can remove paid and skipped marks, and
 `remove_account_balance` a balance entered by hand), and

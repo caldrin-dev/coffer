@@ -1,7 +1,10 @@
 //! `/api/v1/transactions`: listing and searching transactions, counting the
 //! review queue, creating
 //! manual ones, reviewing them one at a time or in atomic batches, and
-//! resolving possible duplicates (merge, unmerge, dismiss).
+//! resolving possible duplicates (merge, unmerge, dismiss). [`compact`] is the short view of
+//! a listing and of a batch.
+
+pub(super) mod compact;
 
 use std::str::FromStr;
 
@@ -18,6 +21,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use self::compact::{AnswerView, ViewedList, ViewedPage};
 use super::extract::{TypedJson, TypedJsonBytes, TypedPath, TypedQuery};
 use super::openapi::tags;
 use crate::http::AppState;
@@ -27,8 +31,8 @@ use crate::http::problem::{CommonProblems, Problem, ProblemBody};
 use crate::ledger::duplicates::MergedRevisions;
 use crate::ledger::review_count::ReviewCount;
 use crate::ledger::transactions::{
-    BatchOperation, NewManualTransactionInput, Revision, TransactionPage, TransactionPatch,
-    TransactionQueryInput, TransactionView,
+    BatchOperation, NewManualTransactionInput, Revision, TransactionPatch, TransactionQueryInput,
+    TransactionView,
 };
 
 /// The most ids a comma-separated query parameter may hold.
@@ -135,9 +139,23 @@ pub struct TransactionQuery {
     q: Option<SearchText>,
     /// The `next` cursor of the previous page.
     after: Option<String>,
-    /// The most transactions to return, clamped to 1 to 200 (default 50).
+    /// The most transactions to return, clamped to 1 to 200 (default 50). For an agent
+    /// about 100 is the practical most: a longer answer may be cut before it reads it.
     #[param(minimum = 0)]
     limit: Option<u32>,
+    /// How much of each transaction to answer.
+    #[param(schema_with = compact::page_view)]
+    view: Option<AnswerView>,
+}
+
+/// How much a batch answers.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct BatchQuery {
+    /// How much to answer of each transaction changed.
+    #[param(schema_with = compact::batch_view)]
+    pub view: Option<AnswerView>,
 }
 
 impl TransactionQuery {
@@ -280,7 +298,7 @@ pub struct TransactionList {
     security(("bearer" = [])),
     params(TransactionQuery),
     responses(
-        (status = 200, description = "One page of transactions.", body = TransactionPage),
+        (status = 200, description = "One page of transactions.", body = ViewedPage),
         CommonProblems,
     ),
 )]
@@ -288,13 +306,13 @@ pub(super) async fn list(
     State(state): State<AppState>,
     ApiActor(actor): ApiActor,
     TypedQuery(query): TypedQuery<TransactionQuery>,
-) -> Result<Json<TransactionPage>, Problem> {
-    Ok(Json(
-        state
-            .ledger
-            .list_transactions(&actor, query.into_input())
-            .await?,
-    ))
+) -> Result<Json<ViewedPage>, Problem> {
+    let view = query.view.unwrap_or_default();
+    let page = state
+        .ledger
+        .list_transactions(&actor, query.into_input())
+        .await?;
+    Ok(Json(ViewedPage::of(page, view)))
 }
 
 /// Counts the review queue.
@@ -511,10 +529,11 @@ pub(super) async fn delete(
                    Each patch takes the `expected_revision` of its own \
                    transaction. Needs `write` on every account involved.",
     security(("bearer" = [])),
+    params(BatchQuery),
     request_body = BatchRequest,
     responses(
         (status = 200, description = "The transactions as they now are, in operation order.",
-         body = TransactionList),
+         body = ViewedList),
         (status = 409, description = "`conflict`: a transaction isn't the `expected_revision` of \
                                       its patch any more. `detail` gives the operation's index and \
                                       the transaction's id, and nothing was applied. Read it \
@@ -526,10 +545,11 @@ pub(super) async fn delete(
 pub(super) async fn batch(
     State(state): State<AppState>,
     ApiActor(actor): ApiActor,
+    TypedQuery(query): TypedQuery<BatchQuery>,
     TypedJson(body): TypedJson<BatchRequest>,
-) -> Result<Json<TransactionList>, Problem> {
+) -> Result<Json<ViewedList>, Problem> {
     let items = state.ledger.apply_batch(&actor, body.operations).await?;
-    Ok(Json(TransactionList { items }))
+    Ok(Json(ViewedList::of(items, query.view.unwrap_or_default())))
 }
 
 /// Merges a duplicate into a transaction.

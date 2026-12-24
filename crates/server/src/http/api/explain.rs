@@ -428,10 +428,10 @@ impl Shape {
                 unrecognised(self.noun, &all)
             }
             FaultKind::Unknown(properties) => {
-                let names: Vec<&String> = properties.keys().collect();
+                let taken: Vec<&String> = properties.keys().collect();
                 format!(
                     "a field of `{path}` is not recognised: it takes {}",
-                    listed(&names)
+                    listed(&taken)
                 )
             }
         }

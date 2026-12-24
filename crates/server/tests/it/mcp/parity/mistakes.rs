@@ -25,7 +25,7 @@ const UNKNOWN: &str = "is not recognised";
 #[track_caller]
 fn assert_told(problem: &Value, told: Told, case: &str) {
     assert_eq!(problem["code"], "invalid", "{case}: {told:?}");
-    let detail = problem["detail"].as_str().expect("a detail");
+    let detail = problem["detail"].as_str().unwrap();
     for part in told {
         assert!(detail.contains(part), "{case} must be told {part}");
     }
@@ -48,6 +48,21 @@ fn mistakes_reading() -> Vec<Mistake> {
             "list_transactions",
             json!({"limit": 4_294_967_296_u64}),
             ["`limit` argument", INVALID, "from 0 to 4294967295"],
+        ),
+        (
+            "list_transactions",
+            json!({"view": SENT}),
+            ["`view` argument", INVALID, "`full`, `compact`"],
+        ),
+        (
+            "list_review_queue",
+            json!({"view": SENT}),
+            ["`view` argument", INVALID, "`full`, `compact`"],
+        ),
+        (
+            "review_transactions",
+            json!({"operations": [], "view": SENT}),
+            ["`view` argument", INVALID, "`full`, `compact`"],
         ),
         (
             "get_account",

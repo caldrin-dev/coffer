@@ -311,8 +311,8 @@ while no rebuild runs. Its lock needs a local filesystem, as SQLite's WAL mode a
 While another rebuild runs the command prints that it is waiting, for as long as that takes,
 and the server logs once, at `info`, that it is leaving the rebuild to the other process.
 The rows it prints are what it wrote, which can differ from what the table holds if a change
-starts it over or a balance arrives while it runs. Opening the database applies this version's migrations, as
-`backup` does, so run the same version as the server. It never creates a
+starts it over or a balance arrives while it runs. Opening the database applies this version's migrations,
+which `backup` never does, so run the same version as the server. It never creates a
 database: no database found, or an empty file, is exit code 1. You rarely need
 it: the first start after the upgrade that adds the table rebuilds it in the
 background while the server already answers, and until then a report says so
@@ -337,7 +337,9 @@ public keys, token hashes and all financial data, so store it as carefully as
 the live data directory. The server key (`secret.key`) is not part of the
 backup: back it up once, on its own, and restore the two together. An older version refuses to start on a database a newer one has
 migrated (v0.3.0 on one migrated by a later version, for example), so rolling back needs a
-backup taken before the upgrade. Restoring an older backup brings back agent tokens,
+backup taken before the upgrade. To put a backup back, stop
+coffer, delete the database's `-wal` and `-shm` files, which belong to the file it replaces and
+would damage it, then copy it over the database. Restoring an older backup brings back agent tokens,
 their grants, areas and revocations as they were then, so check them on `/admin/members`
 afterwards.
 

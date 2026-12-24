@@ -131,11 +131,16 @@ pub(super) fn operations_for_tests() -> Vec<(&'static str, &'static str)> {
 static CATALOGUE: LazyLock<Result<Vec<Tool>, MissingFromDocument>> =
     LazyLock::new(|| rows().map(tool_of).collect());
 
+/// A tool without an output schema, which the protocol leaves optional: they were three
+/// quarters of the list, which a client may put whole in a model's context, and an answer names
+/// its own fields. What each means is in the `OpenAPI` document.
 fn tool_of(row: &Row) -> Result<Tool, MissingFromDocument> {
     let operation = Operation::find(row.operation)?;
-    let output = operation.output()?;
-    let has_amounts = output.iter().any(|(_, schema)| mentions_amount(schema));
-    let money = if has_amounts { MONEY } else { "" };
+    let money = if operation.answers_amounts()? {
+        MONEY
+    } else {
+        ""
+    };
     let description = format!("{}\n\n{money} {UNTRUSTED}", row.lead);
     // A create only adds, and repeated without its key adds again.
     let creates = operation.creates();
@@ -148,13 +153,7 @@ fn tool_of(row: &Row) -> Result<Tool, MissingFromDocument> {
         .open_world(false);
     Ok(Tool::new(row.name, description, (row.input)(&operation)?)
         .with_title(row.title)
-        .with_raw_output_schema(operation.output()?.into())
         .with_annotations(annotations))
-}
-
-/// Whether an answer of this schema holds a money amount.
-fn mentions_amount(schema: &Value) -> bool {
-    schema.to_string().contains("\"minor_units\"")
 }
 
 /// The tools shown to `actor`: a token whose scope or areas can't write isn't shown a tool that
