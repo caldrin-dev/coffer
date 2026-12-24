@@ -924,7 +924,16 @@ the question or by un-merging them, is an answer about the provider records each
   moves with it to another account, that transaction and the bill's become one, as with a purchase the
   account has already: the one a person touched is kept, and both stay, flagged, when they touched both.
 - **A bind leaves no transaction unexplained.** After it, each transaction without a record was entered by
-  hand or is flagged `source_removed`: nothing else would ever remove it.
+  hand or is flagged `source_removed`: no sync would ever remove it.
+- **A person can delete an imported transaction that no bank record explains any more:** one flagged
+  `source_removed` that holds no record, whichever way it went (withdrawn, unbound or its connection
+  removed). It goes as one entered by hand does: its splits and their goal links with it, the questions about
+  it dropped and their other side looked at again, a leg only once its link is removed (T7). While a record
+  that left it at an unbind is still held, that is a 409 which says so, since the next bind would bring the
+  purchase back without what the person did to it. It can be deleted once the bank withdraws that record or
+  the connection is removed, after which no bind can bring it back. The check is made under the write lock,
+  so a sync or a bind that gives it a record first wins. What a person entered by hand is theirs to delete
+  even while the bank's record is held: that record then comes in as the bank's own.
 - **A hold that posts while unbound** is found as in a bound account's fetch. A record naming the
   hold takes its place. One naming nothing takes it if the usual rules place it on that hold alone,
   among the holds the same fetch takes back, so that the next bind puts it in the transaction the
@@ -2144,8 +2153,8 @@ treating it as a movement would owe the bill again on top of the fallen balance.
   needs `write` on the other leg's account. To keep a link, merge into the leg. A target flagged
   `source_removed` holds a record again, so a merge clears that flag too.
 - An un-merge leaves the link on the transaction that holds it; the new one starts with none.
-- A manual leg can't be deleted until its link is removed: 409, and the reference refuses it should
-  anything else try.
+- A leg a person could delete (entered by hand, or left without a bank record, §8.4) can't be until its link
+  is removed: 409, and the reference refuses it should anything else try.
 - A closed account may hold a leg, and links can still be made and removed on it: the last sweep out
   of an account is often what closed it. The forecast reads such a link as no movement and a report, for
 a leg posted before the close, as one (T5).

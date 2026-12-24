@@ -10,6 +10,7 @@
 
 mod alike_holds;
 mod answered;
+mod deleting;
 mod exactly_once;
 mod floods;
 mod kept_apart;

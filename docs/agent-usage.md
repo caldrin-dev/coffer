@@ -442,8 +442,12 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   and the audit log says so. A patch that changes nothing records nothing.
 - `DELETE /api/v1/transactions/{transaction_id}` (`write`) deletes a manual
   transaction (204), or one entered by hand whose bank records were all
-  withdrawn (`entered_by_hand` with empty `sources`); any other imported one is a
-  409 `conflict`, so one that still holds a record is un-merged first.
+  withdrawn (`entered_by_hand` with empty `sources`), or an imported one no bank
+  record explains any more (flagged `source_removed`, with empty `sources`). One that
+  holds a record is a 409 `conflict`, so one entered by hand is un-merged first. So is
+  an imported one whose record is held since its provider account was unbound:
+  binding again puts the record back in it, and it can be deleted once the bank
+  withdraws that record or the connection is removed. `detail` says which.
 - `POST /api/v1/transactions/batch` (`write`) applies
   `{"operations": [{"id": "<transaction id>", "patch": {...}}]}`: 1 to 200
   patches, each to a different transaction, in order and atomically. It
@@ -535,7 +539,7 @@ stops counting: the money counts as filed again, and the caution `transfer_leg_r
 look. A record attaching again restores it; otherwise remove the link, or merge the posted form into
 the leg (use the leg as the target). A merge discarding a leg's link needs
 `discard_duplicate_state` and `write` on the other account. An un-merge leaves the link on the
-transaction it was on. A manual leg can't be deleted until its link is removed.
+transaction it was on. A leg can't be deleted by hand until its link is removed.
 
 **Across currencies.** A link between legs in two currencies is checked against the exchange rate
 for the later of their two posted days, carried forward as usual and including a rate an admin

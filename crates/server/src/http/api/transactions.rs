@@ -424,7 +424,7 @@ pub(super) async fn update(
     ))
 }
 
-/// Deletes a manual transaction.
+/// Deletes a transaction no bank record explains.
 #[utoipa::path(
     delete,
     path = "/api/v1/transactions/{transaction_id}",
@@ -432,15 +432,19 @@ pub(super) async fn update(
     tag = tags::TRANSACTIONS,
     description = "Deletes a manual transaction and its splits, or one entered by hand \
                    (`entered_by_hand`) that holds no bank record any more, its `sources` \
-                   empty because the bank withdrew them. Other imported transactions are never \
-                   deleted by hand: one entered by hand that still holds a record is un-merged \
+                   empty because the bank withdrew them. Another imported one is deleted the same \
+                   way once no bank record explains it: it is flagged `source_removed`, its \
+                   `sources` are empty, and no record of it is held for when an unbound provider \
+                   account is bound again, since that bind would bring it back. One that still \
+                   holds a record is never deleted by hand: one entered by hand is un-merged \
                    first. One in a transfer link stays until the link is removed. Needs \
                    `write` on its account.",
     security(("bearer" = [])),
     params(TransactionPath),
     responses(
         (status = 204, description = "The transaction is deleted."),
-        (status = 409, description = "The transaction is imported, or in a transfer link.",
+        (status = 409, description = "A bank's record explains the transaction, one it holds or \
+                                      one held for it, or it is in a transfer link.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
