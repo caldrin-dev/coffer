@@ -140,6 +140,8 @@ pub enum BillSaid {
     PaidInFull,
     PaidAnotherWay,
     Skipped,
+    /// It holds what the links leave. Said of a bill that a payment closed, as after a refund,
+    /// whoever writes it refuses that payment too, so that the bill is held in full.
     StillOwed,
 }
 

@@ -41,8 +41,8 @@ fn a_payment_in_question_takes_no_more_than_the_bill_holds() {
     assert_eq!(need(&home), 500);
 }
 
-/// The one way found in which an answer about a held bill raises the need without being on the
-/// design's list (I5). The roof of 1 September is no longer held on 5 November, the rent of 1
+/// The fifth thing on the design's list that can raise the need (I5), and rightly: the rent is
+/// really still owed, and the roof turns out to be paid. The roof of 1 September is no longer held on 5 November, the rent of 1
 /// November is, both 1,000, and 1,000 were paid on 30 October. In question it takes 1,000 off a
 /// budget of 1,000: 1,000 are needed. "Not the rent's" leaves only the roof, 59 days before it, so
 /// coffer links it there. It is no spending then, and 2,000 are needed.
@@ -64,7 +64,7 @@ fn refusing_a_payment_can_show_that_it_paid_an_older_bill() {
     assert_eq!(need(&home), 2_000);
 }
 
-/// The other way. Two weeks of 80, and 160 paid of which a member linked 10 to the second. The
+/// The sixth thing on that list. Two weeks of 80, and 160 paid of which a member linked 10 to the second. The
 /// first lent 70 to a budget of 100. Held are 10 and 70, and the 150 not linked leave 20 of the
 /// budget's 170: 100 are needed. The second week ends, so the 160 are matched again and may be
 /// the first's, which holds 10: they take only 10 off, and 170 are needed.

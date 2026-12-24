@@ -159,9 +159,9 @@ fn answer(need: &Need, kind: usize, place: usize) -> Option<Need> {
     Some(next)
 }
 
-/// Whether the answer brought one of the new things that may raise the need: an older date turns
-/// out missed and is held again, or a bill paid in part has another payment in question. Or, which
-/// the design doesn't list, coffer then links the payment to a bill no longer held:
+/// Whether the answer brought one of the new things that may raise the need, as the design lists
+/// them (§8, I5): an older date turns out missed and is held again, or a bill paid in part has
+/// another payment in question. Or coffer then links the payment to a bill no longer held:
 /// `refusing_a_payment_can_show_that_it_paid_an_older_bill` has the amounts.
 fn brings_something_new(before: &Bills, after: &Bills) -> bool {
     after.iter().any(|bill| {
@@ -169,7 +169,7 @@ fn brings_something_new(before: &Bills, after: &Bills) -> bool {
         if !was.is_held && bill.paid_minor > was.paid_minor {
             return true;
         }
-        // Nor this one: the payment of a date that ended is in question for another.
+        // Or the payment of a date that ended is then in question for another bill.
         // `ending_a_date_can_put_its_payment_in_question` has the amounts.
         let mut linked = before.iter().flat_map(|one| &one.payments);
         let shown = &bill.may_be_paid_by.shown;

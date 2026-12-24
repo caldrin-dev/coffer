@@ -277,8 +277,8 @@ proptest! {
         prop_assert_eq!(crate::bills::Bills::new(&turned), crate::bills::Bills::new(&once));
     }
 
-    /// I7. An item that fails changes no other's bills, but for those that share its name, whose
-    /// payments wait (§5).
+    /// I7. An item that fails changes no other's bills, except that a payment which may be its own
+    /// waits (§5): one with a name that another item has too.
     #[test]
     fn a_failing_item_changes_no_other(input in home()) {
         let failing = input.items[0].clone();
