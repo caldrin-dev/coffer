@@ -1,22 +1,30 @@
 //! What the tools look like: their words, schemas and annotations, and how a refused argument
 //! is answered.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
+use coffer_server::http::api::openapi::document;
 use serde_json::{Value, json};
 
 use super::super::{Answer, tool};
-use super::{Household, SENT, UNTRUSTED_WORDS, household, listed_tools, names};
+use super::{
+    Case, Household, SENT, UNTRUSTED_WORDS, cases, covers, household, listed_tools, names,
+};
 
 /// The words a model relies on, since no type holds them.
 #[tokio::test]
 async fn every_tool_says_how_to_read_it() {
     let household = household().await;
+    let answers = documented_answers(&household).await;
     for tool in listed_tools(&household.server, &household.write).await {
         let name = tool["name"].as_str().unwrap();
         let description = tool["description"].as_str().unwrap();
         assert!(description.contains(UNTRUSTED_WORDS), "{name}");
-        let has_amounts = tool["outputSchema"].to_string().contains("\"minor_units\"");
+        let answer = answers[name].iter().copied();
+        let has_amounts = answer
+            .flat_map(with_what_it_refers_to)
+            .any(|schema| schema.to_string().contains("\"minor_units\""));
         assert_eq!(description.contains("minor units"), has_amounts, "{name}");
         let exception = "except a planned item's amount, a positive magnitude";
         assert_eq!(description.contains(exception), has_amounts, "{name}");
@@ -92,24 +100,118 @@ fn references(value: &Value, found: &mut Vec<String>) {
     }
 }
 
-/// A client gets nothing but the tool, so each schema has to stand alone.
+/// The OpenAPI document, the only place that says what the fields of an answer are.
+static DOCUMENT: LazyLock<Value> = LazyLock::new(|| serde_json::to_value(document()).unwrap());
+
+/// The operation the document has for a request, a literal path before a templated one.
+fn operation_of(case: &Case) -> &'static Value {
+    let path = case.uri.split('?').next().unwrap();
+    let asked: Vec<&str> = path.split('/').collect();
+    let templated = |part: &&str| part.starts_with('{');
+    let (_, item) = DOCUMENT["paths"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(template, _)| {
+            let parts: Vec<&str> = template.split('/').collect();
+            parts.len() == asked.len()
+                && parts
+                    .iter()
+                    .zip(&asked)
+                    .all(|(part, asked)| templated(part) || part == asked)
+        })
+        .min_by_key(|(template, _)| template.split('/').filter(templated).count())
+        .unwrap_or_else(|| panic!("{} has no path in the document", case.tool));
+    &item[case.method.as_str().to_lowercase()]
+}
+
+/// What each tool may answer, as the document has its operation answer it; nothing for one
+/// that answers a 204.
+async fn documented_answers(household: &Household) -> BTreeMap<&'static str, Vec<&'static Value>> {
+    let mut cases = cases(household);
+    cases.extend(covers::cover_cases(household).await);
+    cases
+        .iter()
+        .map(|case| {
+            let responses = operation_of(case)["responses"].as_object().unwrap();
+            let answered = responses
+                .iter()
+                .filter(|(status, _)| status.starts_with('2') && *status != "204");
+            let schemas: Vec<_> = answered
+                .map(|(_, response)| &response["content"]["application/json"]["schema"])
+                .collect();
+            assert!(
+                !schemas.is_empty() || responses.contains_key("204"),
+                "{}",
+                case.tool
+            );
+            (case.tool, schemas)
+        })
+        .collect()
+}
+
+/// The component a reference of the document names.
+fn component(target: &str) -> &'static Value {
+    let name = target.strip_prefix("#/components/schemas/");
+    let schema = name.and_then(|name| DOCUMENT["components"]["schemas"].get(name));
+    schema.unwrap_or_else(|| panic!("{target} isn't in the document"))
+}
+
+/// `schema` and every component it leads to, each of which must be there.
+fn with_what_it_refers_to(schema: &'static Value) -> Vec<&'static Value> {
+    let mut all = vec![schema];
+    let mut seen = BTreeSet::new();
+    let mut read = 0;
+    while let Some(next) = all.get(read) {
+        let mut found = Vec::new();
+        references(next, &mut found);
+        for target in found {
+            if seen.insert(target.clone()) {
+                all.push(component(&target));
+            }
+        }
+        read += 1;
+    }
+    all
+}
+
+/// A client gets nothing but the tool, so the schema of its arguments has to stand alone. What
+/// it answers is described by the document alone.
 #[tokio::test]
 async fn every_schema_stands_alone_and_is_an_object() {
     let household = household().await;
+    let answers = documented_answers(&household).await;
     for tool in listed_tools(&household.server, &household.write).await {
         let name = tool["name"].as_str().unwrap();
-        for key in ["inputSchema", "outputSchema"] {
-            let schema = &tool[key];
-            assert_eq!(schema["type"], "object", "{name} {key}");
-            let mut found = Vec::new();
-            references(schema, &mut found);
-            for target in found {
-                let def = target
-                    .strip_prefix("#/$defs/")
-                    .unwrap_or_else(|| panic!("{name} {key}: {target}"));
-                assert!(schema["$defs"].get(def).is_some(), "{name} {key}: {def}");
-            }
+        let schema = &tool["inputSchema"];
+        assert_eq!(schema["type"], "object", "{name}");
+        let mut found = Vec::new();
+        references(schema, &mut found);
+        for target in found {
+            let def = target
+                .strip_prefix("#/$defs/")
+                .unwrap_or_else(|| panic!("{name}: {target}"));
+            assert!(schema["$defs"].get(def).is_some(), "{name}: {def}");
         }
+
+        for &answer in &answers[name] {
+            with_what_it_refers_to(answer);
+            assert_is_an_object(answer, name);
+        }
+    }
+}
+
+/// Whether a schema says an object, or one of several in the `view` asked for.
+fn assert_is_an_object(schema: &Value, name: &str) {
+    if let Some(target) = schema["$ref"].as_str() {
+        assert_is_an_object(component(target), name);
+    } else if let Some(views) = schema["anyOf"].as_array() {
+        assert!(!views.is_empty(), "{name}");
+        for view in views {
+            assert_is_an_object(view, name);
+        }
+    } else {
+        assert_eq!(schema["type"], "object", "{name}");
     }
 }
 
@@ -151,6 +253,16 @@ async fn a_tools_arguments_are_its_operations_parameters() {
             .is_none()
     );
     assert_eq!(schema("whoami")["properties"], json!({}));
+    // The API's default is `full`, so each tool has to say its own.
+    for name in [
+        "list_transactions",
+        "list_review_queue",
+        "review_transactions",
+    ] {
+        let view = &schema(name)["properties"]["view"];
+        assert_eq!(view["default"], "compact", "{name}");
+        assert_eq!(view["enum"], json!(["full", "compact"]), "{name}");
+    }
 }
 
 #[tokio::test]
@@ -217,7 +329,10 @@ async fn a_refused_argument_is_named_and_what_was_sent_is_not_echoed() {
         panic!("a bad date must be refused");
     };
     assert_eq!(problem["code"], "invalid");
-    assert_eq!(problem["detail"], "the `from` parameter is not valid");
+    assert_eq!(
+        problem["detail"],
+        "the `from` argument is not valid: it must be a date written YYYY-MM-DD"
+    );
 
     let unknown = tool(server, read, "list_accounts", json!({SENT: true})).await;
     let Answer::Problem(problem) = unknown else {

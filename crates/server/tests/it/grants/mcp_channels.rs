@@ -65,11 +65,21 @@ fn sample(ids: &Ids) -> Vec<(&'static str, Value, String)> {
         (
             "list_transactions",
             json!({}),
+            "/api/v1/transactions?view=compact".to_owned(),
+        ),
+        (
+            "list_transactions",
+            json!({"view": "full"}),
             "/api/v1/transactions".to_owned(),
         ),
         (
             "list_transactions",
             json!({"account": hidden}),
+            format!("/api/v1/transactions?account={hidden}&view=compact"),
+        ),
+        (
+            "list_transactions",
+            json!({"account": hidden, "view": "full"}),
             format!("/api/v1/transactions?account={hidden}"),
         ),
         (
@@ -179,6 +189,7 @@ async fn a_hidden_account_answers_in_a_tool_as_it_does_in_the_api() {
     for (name, arguments) in [
         ("list_accounts", json!({})),
         ("list_transactions", json!({})),
+        ("list_transactions", json!({"view": "full"})),
         ("get_net_worth", json!({})),
         ("list_plan_items", json!({})),
     ] {
@@ -258,23 +269,19 @@ async fn a_review_is_held_to_each_accounts_grant() {
         (on_readable, StatusCode::FORBIDDEN),
         (on_hidden, StatusCode::NOT_FOUND),
     ] {
-        let (status, body) = world
-            .call(
-                Method::POST,
-                "/api/v1/transactions/batch",
-                &token,
-                Some(json!({"operations": [{"id": target, "patch": {"review": "unreviewed"}}]})),
-            )
-            .await;
-        assert_eq!(status, expected);
-        let answer = tool(
-            &world.server,
-            &token,
-            "review_transactions",
-            json!({"operations": [{"id": target, "review": "unreviewed"}]}),
-        )
-        .await;
-        assert_eq!(answer, as_answer(status, body));
+        let review = json!({"operations": [{"id": target, "review": "unreviewed"}]});
+        let mut in_full = review.clone();
+        in_full["view"] = json!("full");
+        for (arguments, uri) in [
+            (review, "/api/v1/transactions/batch?view=compact"),
+            (in_full, "/api/v1/transactions/batch"),
+        ] {
+            let body = json!({"operations": [{"id": target, "patch": {"review": "unreviewed"}}]});
+            let (status, body) = world.call(Method::POST, uri, &token, Some(body)).await;
+            assert_eq!(status, expected);
+            let answer = tool(&world.server, &token, "review_transactions", arguments).await;
+            assert_eq!(answer, as_answer(status, body));
+        }
     }
 }
 

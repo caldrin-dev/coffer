@@ -1,0 +1,286 @@
+//! `view=compact`: a listing or a batch answered with what whoever files transactions needs,
+//! for an agent, which pays for every character it reads. A compact answer says that it is one,
+//! what it leaves out and how to get that, so nothing is missing in silence.
+
+use std::borrow::Cow;
+
+use coffer_domain::ids::{AccountId, MemberId, TransactionId};
+use coffer_domain::money::Money;
+use coffer_domain::transactions::{ReviewStatus, SplitInput, TransactionFlag};
+use jiff::civil::Date;
+use serde::{Deserialize, Serialize};
+use utoipa::openapi::schema::{AnyOfBuilder, Object, ObjectBuilder, Schema, Type};
+use utoipa::openapi::{Ref, RefOr};
+use utoipa::{PartialSchema, ToSchema};
+
+use super::TransactionList;
+use crate::ledger::transactions::{Revision, TransactionPage, TransactionView, TransferLinkRef};
+
+/// What a compact page leaves out of each transaction, and how to get it.
+const LEFT_OUT_OF_A_PAGE: &str = "Each transaction also has `transacted_on`, `origin`, \
+    `entered_by_hand`, `sources`, `reviewed_by`, `categorized_by`, `assigned_by`, `created_at` \
+    and `updated_at`: read one by its id for them, or list again with `view` set to `full`. \
+    `pending`, `payee`, `memo`, `notes`, `assignee`, `flags`, `duplicate_candidates` and \
+    `transfer_link` are here only on a transaction where they aren't false, null or empty. A \
+    split's `minor_units` is in the currency of the transaction's `amount`; its `id`, and a \
+    `goal` that is null, aren't here.";
+
+/// What a compact batch answer leaves out, and how to get it without applying it twice.
+const LEFT_OUT_OF_A_BATCH: &str = "Every operation was applied. Only each transaction's `id` and \
+    new `revision` are here: read one by its id for the rest.";
+
+/// The `view` a compact answer says it is, which tells it from a full one.
+fn always_compact() -> Object {
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .enum_values(Some(["compact"]))
+        .description(Some("Always `compact`."))
+        .build()
+}
+
+/// How much of each transaction an answer holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerView {
+    /// All of it.
+    #[default]
+    Full,
+    /// What filing it needs. The answer's `left_out` says what is missing and how to get it.
+    Compact,
+}
+
+/// The schema of a `view` that is `default` when left out: one derived for an enum can't say its
+/// default without contradicting itself, and one written by hand has to describe itself.
+fn view_schema(default: &str, description: &str) -> Object {
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .enum_values(Some(["full", "compact"]))
+        .default(Some(default.into()))
+        .description(Some(description))
+        .build()
+}
+
+const VIEW_OF_A_BATCH: &str = "How much to answer of each transaction changed: `full` is all of \
+    it, and `compact` its `id` and new `revision` alone.";
+
+/// A listing's `view`.
+pub(super) fn page_view() -> Object {
+    view_schema(
+        "full",
+        "How much of each transaction to answer: `full` is all of it, and `compact` what filing \
+         it needs, about half as long. A compact page's `left_out` says what is missing and how \
+         to get it.",
+    )
+}
+
+/// A batch's `view`.
+pub(super) fn batch_view() -> Object {
+    view_schema("full", VIEW_OF_A_BATCH)
+}
+
+/// The `view` of the tool that sends a batch.
+pub(in crate::http::api) fn tool_batch_view() -> Object {
+    view_schema("compact", VIEW_OF_A_BATCH)
+}
+
+/// A transaction without what filing it doesn't need. A field that is false, `null` or empty
+/// on the transaction isn't there, but for `splits`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct CompactTransaction {
+    pub id: TransactionId,
+    /// Which version of the transaction this is, to send back as `expected_revision`: the
+    /// same value as in the full view.
+    #[schema(value_type = String)]
+    pub revision: Revision,
+    pub account: AccountId,
+    /// Negative is money out of the account.
+    pub amount: Money,
+    /// The calendar day it posted (ISO 8601).
+    pub posted_on: Date,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[schema(required = false)]
+    pub pending: bool,
+    /// The description as its source gave it.
+    pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    pub review: ReviewStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<MemberId>,
+    /// In order, as a patch takes them; empty when uncategorized.
+    pub splits: Vec<SplitInput>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(required = false)]
+    pub flags: Vec<TransactionFlag>,
+    /// The transactions it may duplicate while flagged `possible_duplicate`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(required = false)]
+    pub duplicate_candidates: Vec<TransactionId>,
+    /// The transfer link it is one leg of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transfer_link: Option<TransferLinkRef>,
+}
+
+impl From<TransactionView> for CompactTransaction {
+    /// Names every field, so that a new one is either kept or added to [`LEFT_OUT_OF_A_PAGE`].
+    fn from(view: TransactionView) -> Self {
+        let TransactionView {
+            id,
+            revision,
+            account,
+            amount,
+            posted_on,
+            transacted_on: _,
+            pending,
+            description,
+            payee,
+            memo,
+            notes,
+            review,
+            assignee,
+            splits,
+            flags,
+            origin: _,
+            entered_by_hand: _,
+            sources: _,
+            duplicate_candidates,
+            transfer_link,
+            reviewed_by: _,
+            categorized_by: _,
+            assigned_by: _,
+            created_at: _,
+            updated_at: _,
+        } = view;
+        Self {
+            id,
+            revision,
+            account,
+            amount,
+            posted_on,
+            pending,
+            description,
+            payee,
+            memo,
+            notes,
+            review,
+            assignee,
+            splits: splits
+                .into_iter()
+                .map(|split| SplitInput {
+                    category: split.category,
+                    minor_units: split.amount.minor_units,
+                    goal: split.goal,
+                })
+                .collect(),
+            flags,
+            duplicate_candidates,
+            transfer_link,
+        }
+    }
+}
+
+/// One page of transactions, each without what filing it doesn't need.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CompactTransactionPage {
+    #[schema(schema_with = always_compact)]
+    pub view: AnswerView,
+    /// What each transaction here lacks, and how to get it.
+    pub left_out: &'static str,
+    pub items: Vec<CompactTransaction>,
+    /// Pass as `after` for the next page; `null` on the last page.
+    #[schema(required)]
+    pub next: Option<String>,
+}
+
+/// A transaction a batch changed.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ChangedTransaction {
+    pub id: TransactionId,
+    /// Its version now, to send as `expected_revision` with the next change.
+    #[schema(value_type = String)]
+    pub revision: Revision,
+}
+
+/// The transactions a batch changed, in the order of the request's operations.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CompactTransactionList {
+    #[schema(schema_with = always_compact)]
+    pub view: AnswerView,
+    /// What is missing here, and how to get it.
+    pub left_out: &'static str,
+    pub items: Vec<ChangedTransaction>,
+}
+
+/// An answer in the view the request asked for.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Viewed<Full, Compact> {
+    Full(Full),
+    Compact(Compact),
+}
+
+/// A page of transactions, in the `view` asked for.
+pub type ViewedPage = Viewed<TransactionPage, CompactTransactionPage>;
+/// What a batch changed, in the `view` asked for.
+pub type ViewedList = Viewed<TransactionList, CompactTransactionList>;
+
+impl ViewedPage {
+    pub(super) fn of(page: TransactionPage, view: AnswerView) -> Self {
+        match view {
+            AnswerView::Full => Self::Full(page),
+            AnswerView::Compact => Self::Compact(CompactTransactionPage {
+                view,
+                left_out: LEFT_OUT_OF_A_PAGE,
+                items: page.items.into_iter().map(Into::into).collect(),
+                next: page.next,
+            }),
+        }
+    }
+}
+
+impl ViewedList {
+    pub(super) fn of(items: Vec<TransactionView>, view: AnswerView) -> Self {
+        match view {
+            AnswerView::Full => Self::Full(TransactionList { items }),
+            AnswerView::Compact => Self::Compact(CompactTransactionList {
+                view,
+                left_out: LEFT_OUT_OF_A_BATCH,
+                items: items
+                    .into_iter()
+                    .map(|TransactionView { id, revision, .. }| ChangedTransaction { id, revision })
+                    .collect(),
+            }),
+        }
+    }
+}
+
+/// `anyOf`, by hand: the derived `oneOf` would refuse a compact page with no items, which
+/// is a full one too.
+impl<Full: ToSchema, Compact: ToSchema> PartialSchema for Viewed<Full, Compact> {
+    fn schema() -> RefOr<Schema> {
+        AnyOfBuilder::new()
+            .item(Ref::from_schema_name(Full::name()))
+            .item(Ref::from_schema_name(Compact::name()))
+            .description(Some(
+                "The answer in the `view` asked for: full, or compact.",
+            ))
+            .into()
+    }
+}
+
+impl<Full: ToSchema, Compact: ToSchema> ToSchema for Viewed<Full, Compact> {
+    fn name() -> Cow<'static, str> {
+        Cow::Owned(format!("Viewed{}", Full::name()))
+    }
+
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        schemas.push((Full::name().into_owned(), Full::schema()));
+        schemas.push((Compact::name().into_owned(), Compact::schema()));
+        Full::schemas(schemas);
+        Compact::schemas(schemas);
+    }
+}

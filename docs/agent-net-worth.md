@@ -345,7 +345,7 @@ How to read it:
   rests on a rate entered by hand. `rate_stale` applies once it is over 7 days old, and then
   `status` is `provisional` as with any rate.
 - `rate_on` is the date of the rate used: the most recent rate on or before the
-  day, never a later one. A weekend or a holiday reports the Friday before. A
+  day, never a later one. A weekend or a holiday without one reports the last before it. A
   conversion between two currencies neither of which is the euro goes through
   the euro and reports the older of its two dates.
 - `through` is the last day the daily values hold. A job fills in each new day
@@ -571,9 +571,8 @@ nothing. Changing it:
   for a moment;
 - is audited with the old and new codes (`household.settings`).
 
-The currency is one of the codes coffer knows. An unknown one is 400 with the detail
-"the request body is not valid JSON for this operation": it reads that way because the
-code isn't in the type the body is read into. The
+The currency is one of the codes coffer knows. An unknown one is 400, with a detail that
+names `display_currency`. The
 settings answer shows all of them:
 
 ```json
@@ -628,7 +627,7 @@ an admin entered; such a currency may have no entry in `items`.
 `GET /api/v1/fx/rates?currency=USD&from=2026-10-26&to=2026-11-02` lists a
 currency's rates in a range of at most 1,000 days (both ends counted), newest
 first. `rate` is units of the currency **per one euro**, exact decimal text,
-never a number. A weekend or a holiday has no entry. The euro has no entries,
+never a number. Most weekends and holidays have no entry. The euro has no entries,
 being 1 on every day. A range too long or inverted is 422; an unknown code or a
 date not written `YYYY-MM-DD` is 400.
 

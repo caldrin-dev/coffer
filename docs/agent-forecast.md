@@ -117,7 +117,8 @@ curl -X POST -H "Authorization: Bearer $COFFER_TOKEN" -H "Content-Type: applicat
 ```
 
 It answers 201 with the item, which also has `id`, `active`, `spending`, `tier`,
-`settlements`, `created_at` and `updated_at`, and `end_on: null` in its schedule:
+`settlements`, `created_at` and `updated_at`, `end_on: null` in its schedule, and its
+`versions` and `schedules` by month, left out here:
 
 ```json
 {
@@ -311,6 +312,28 @@ reads, for each month, the version in force then, but a one-off as it is now. A 
 its fields to a change already pending for next month, as a second version for next month
 (audited with `next_month_` fields), so next month keeps its rise with the new values.
 
+A recurring item's `schedule` changes from `effective_from` too, and every month reads the
+schedule it had, so a new day or rhythm never moves a past month's dates. The item answers its
+`schedules` (each with `from`, `until` and `schedule`), and its top-level `schedule` is this
+month's. A change drops every schedule waiting to start in its month or later, and one asked for
+in the same month. A budget goes on
+as it was until the new schedule's first date, which may be months away: a quarterly one keeps
+repeating every 3 months, and its last `period` ends in the month before the new schedule starts and
+keeps its whole amount. What else the `PATCH` changes of its values starts with the new schedule. If
+you send another `schedule` before that day, those values move to its first date; if you send the
+one the budget has now, they are dropped. An `amount` sent alone also replaces the one planned with
+the new schedule. An item has one end, the last one said: an
+`end_on` in a past month takes away the dates since, and a later one gives them back, unless the
+new schedule's first date is after the old end: the item is then taken up again, and the months
+between stay empty. Moved from this month, a bill is matched again to its new day, so one already paid this month can read as
+unpaid: use `next_month` for it. A one-off and a goal have one schedule, changed in place.
+
+Any field sent counts from its month on, even when it says what is already in force: to take back
+a change that waits, send the value the item has now, which also drops an `end_on` that came with
+the change. A field left out keeps what waits, but for values that came with a budget's `schedule`. The
+answer's `versions` and `schedules` show what is left, and the audit entry says what was dropped,
+under names that start with `next_month_` or, for values of a month further on, with that month.
+
 ### Settling a month
 
 A bill can be paid in a way the forecast never sees: a transfer between accounts,
@@ -351,8 +374,8 @@ objects in its `settlements`, ordered by month.
   An item settled for this month can't become a budget or income this month: that
   `PATCH` is a 409 `conflict` until the settlement is deleted.
 - **Changing the item:** a settlement was made on what the item then owed and when.
-  A `PATCH` that really changes its `schedule` removes its settlements from the
-  household's current month on; one that really changes what a later month owes (its
+  A `PATCH` to its `schedule` removes its settlements of the months whose dates it changes,
+  from the household's current month on; one that really changes what a later month owes (its
   `amount`, currency included, or bill to budget or income) removes that month's, and a
   bill settled for this month stays paid. Each month is compared with what it held
   before, so sending this month's amount again can end next month's settlement when
@@ -1479,7 +1502,7 @@ per list.)
 
 - `planned` is the occurrences of today's active items that fall in the month,
   bucketed where they fall, not spread across months. Each month reads
-  the amount, category and spending kind the item had then, on today's schedule. `difference` is `planned` minus `actual`.
+  the amount, category, spending kind and schedule the item had then. `difference` is `planned` minus `actual`.
 - `actual` is posted splits on any of the household's accounts, counted or not
   (balance dates decide what a forecast may trust, not what happened): spending
   in an `expense` category, income in an `income` one, net of refunds, so a month

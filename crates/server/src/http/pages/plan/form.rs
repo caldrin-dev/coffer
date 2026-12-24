@@ -6,7 +6,7 @@
 use coffer_domain::ids::{AccountId, CategoryId};
 use coffer_domain::money::{Currency, DecimalAmount, Money, format_minor_units};
 use coffer_domain::plan::{
-    IntervalUnit, PlanDirection, PlanItemType, PlanSchedule, PlanSpending, PlanTier,
+    CalendarMonth, IntervalUnit, PlanDirection, PlanItemType, PlanSchedule, PlanSpending, PlanTier,
     spending_applies, strict_date,
 };
 use coffer_domain::transactions::CategoryKind;
@@ -14,12 +14,11 @@ use jiff::civil::Date;
 use maud::{Markup, html};
 use serde::Deserialize;
 
-use super::words::{tier_class, tier_hint, tier_word, unit_word};
+use super::words::{month, tier_class, tier_hint, tier_word, unit_word};
 use crate::http::pages::PageError;
 use crate::ledger::accounts::AccountView;
 use crate::ledger::categories::CategoryGroupView;
-use crate::ledger::plan_items::{PlannedItemInput, PlannedItemPatch, PlannedItemView};
-use crate::ledger::transactions::Patch;
+use crate::ledger::plan_items::{PlannedItemInput, PlannedItemView};
 
 /// What the form offers to choose from.
 pub(super) struct Choices<'a> {
@@ -90,23 +89,47 @@ pub(super) struct ItemForm {
     notes: String,
     #[serde(default)]
     active: String,
+    /// The month a change counts from, only on the form that changes a repeating item.
+    #[serde(default)]
+    effective_from: String,
+    /// What the form that changes an item showed of it.
+    #[serde(default)]
+    pub(super) shown: String,
 }
 
 /// An item as the form says it, read but not yet checked by the ledger.
 pub(super) struct ItemFields {
-    name: String,
-    category: CategoryId,
-    amount: Money,
-    direction: PlanDirection,
-    account_hint: Option<AccountId>,
-    notes: String,
-    active: bool,
-    schedule: PlanSchedule,
-    spending: Option<PlanSpending>,
-    tier: Option<PlanTier>,
+    pub(super) name: String,
+    pub(super) category: CategoryId,
+    pub(super) amount: Money,
+    pub(super) direction: PlanDirection,
+    pub(super) account_hint: Option<AccountId>,
+    pub(super) notes: String,
+    pub(super) active: bool,
+    pub(super) schedule: PlanSchedule,
+    pub(super) spending: Option<PlanSpending>,
+    pub(super) tier: Option<PlanTier>,
 }
 
 impl ItemFields {
+    /// What the form that changes `item` says when nothing in it is touched. A goal's has no tier
+    /// to choose.
+    pub(super) fn of(item: &PlannedItemView) -> Self {
+        let is_goal = matches!(item.schedule, PlanSchedule::Goal { .. });
+        Self {
+            name: item.name.clone(),
+            category: item.category,
+            amount: item.amount,
+            direction: item.direction,
+            account_hint: item.account_hint,
+            notes: item.notes.clone().unwrap_or_default(),
+            active: item.active,
+            schedule: item.schedule,
+            spending: item.spending,
+            tier: item.tier.filter(|_| !is_goal),
+        }
+    }
+
     pub(super) fn into_input(self) -> PlannedItemInput {
         PlannedItemInput {
             name: self.name,
@@ -119,25 +142,6 @@ impl ItemFields {
             schedule: self.schedule,
             spending: self.spending,
             tier: self.tier,
-        }
-    }
-
-    /// Every field, so the ledger changes what differs: empty notes clear them, and no
-    /// account clears the hint. No tier keeps the item's, or gives one becoming an outflow
-    /// its kind's default.
-    pub(super) fn into_patch(self) -> PlannedItemPatch {
-        PlannedItemPatch {
-            name: Some(self.name),
-            category: Some(self.category),
-            amount: Some(self.amount),
-            direction: Some(self.direction),
-            account_hint: self.account_hint.map_or(Patch::Clear, Patch::Set),
-            notes: Patch::Set(self.notes),
-            active: Some(self.active),
-            schedule: Some(self.schedule),
-            spending: self.spending,
-            tier: self.tier,
-            effective_from: None,
         }
     }
 }
@@ -197,6 +201,17 @@ fn schedule_of(form: &ItemForm) -> Result<PlanSchedule, PageError> {
 }
 
 impl ItemForm {
+    /// The month the change counts from, if the form asks.
+    pub(super) fn effective_month(&self) -> Result<Option<CalendarMonth>, PageError> {
+        match self.effective_from.as_str() {
+            "" => Ok(None),
+            text => text
+                .parse()
+                .map(Some)
+                .map_err(|_| PageError::invalid("not a month the form offers")),
+        }
+    }
+
     /// The item the form says, with the fixed refusal of the first field that can't be read.
     pub(super) fn fields(self) -> Result<ItemFields, PageError> {
         let direction: PlanDirection = self
@@ -272,6 +287,38 @@ fn tier_of(
     text.parse()
         .map(Some)
         .map_err(|_| PageError::invalid("not a tier the form offers"))
+}
+
+/// The choice of the month a repeating item's change counts from, last before the button that
+/// saves. A month is sent by its name, so a form sent after the month turned still means the one it
+/// said.
+pub(super) fn from_field(item: &PlannedItemView, this_month: CalendarMonth) -> Markup {
+    let next = this_month.next();
+    html! {
+        fieldset.choices aria-describedby="from-hint" {
+            legend { "When the change starts" }
+            label.choice {
+                input type="radio" name="effective_from" value=(this_month) required checked;
+                "From this month, " (month(this_month))
+            }
+            label.choice {
+                input type="radio" name="effective_from" value=(next);
+                "From next month, " (month(next))
+            }
+            p.fine id="from-hint" {
+                "A new name, account or note counts at once."
+                @match item.spending {
+                    Some(PlanSpending::Budget) => {
+                        " If it repeats differently, it goes on as it is until the new first day."
+                    }
+                    Some(PlanSpending::Bill) => {
+                        " Already paid this month? Choose next month, or it may show as unpaid."
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
 }
 
 /// The tiers a person chooses from: saving toward belongs to goals alone.
@@ -452,6 +499,9 @@ fn recurring_inputs(item: Option<&PlannedItemView>) -> Markup {
         label.field {
             "Last day it may fall on, if it ends"
             input.input type="date" name="end_on" value=[end_on.map(|day| day.to_string())];
+            @if item.is_some() {
+                span.fine { "A last day in the past removes the months after it." }
+            }
         }
         label.field {
             "For money going out, how it counts"

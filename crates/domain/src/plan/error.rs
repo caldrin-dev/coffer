@@ -65,6 +65,8 @@ pub enum PlanError {
     NextMonthNeedsRecurring,
     #[error("a one-off in a past month keeps its amount, category and tier")]
     PastOneOffKeepsValues,
+    #[error("only a recurring item's schedule changes by month")]
+    ScheduleChangeNeedsRecurring,
     #[error("a planned item needs at least one version")]
     EmptyVersions,
     #[error("the versions of a planned item must be numbered in order")]

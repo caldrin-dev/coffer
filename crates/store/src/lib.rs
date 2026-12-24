@@ -4,7 +4,6 @@
 mod accounts;
 mod agent_tokens;
 mod audit;
-mod backup;
 mod balances;
 mod categories;
 mod connections;
@@ -14,6 +13,7 @@ mod emergency_funds;
 mod entered_by_hand;
 mod error;
 mod forecast;
+mod found;
 mod future;
 mod fx;
 mod household;
@@ -21,6 +21,8 @@ mod idempotency;
 mod invites;
 mod kept_apart;
 mod kept_balances;
+#[cfg(any(test, feature = "testkit"))]
+mod left_by_version;
 mod members;
 mod needs_a_look;
 mod net_worth;
@@ -74,6 +76,7 @@ pub use forecast::{
     BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, GoalSpent, GoalsUsed,
     LooseEndsRow, MonthsToRead, NewerSpendingRow, SpentTransactionRow,
 };
+pub use found::{Form, FoundDatabase};
 pub use future::FutureData;
 pub use household::HouseholdSettingsRecord;
 pub use idempotency::{
@@ -82,6 +85,8 @@ pub use idempotency::{
 pub use invites::{Invite, InviteKind, NewInvite};
 pub use kept_apart::KeptApart;
 pub use kept_balances::{BroughtIn, KeptBalance, ReportedDays};
+#[cfg(any(test, feature = "testkit"))]
+pub use left_by_version::{LeftByVersion, VERSION_OF_0_4_0, contents_for_tests};
 pub use members::{Member, NewMember};
 pub use needs_a_look::NeedsALookData;
 pub use net_worth::{NetWorthData, NetWorthState, RebuildBatch, RunsThrough};
@@ -137,12 +142,23 @@ pub struct StoreTx {
 
 impl Store {
     /// Open (creating if missing) the database at `path` and apply pending
-    /// migrations.
+    /// migrations, which can't be undone. [`FoundDatabase::open`] looks at an existing one
+    /// without changing it.
     ///
     /// # Errors
     ///
-    /// Fails if the database cannot be opened or a migration cannot be applied.
+    /// [`StoreError::NotCoffer`] and [`StoreError::WrittenByNewer`] for a file that holds
+    /// something else or that a newer coffer wrote, which is left as it is; otherwise
+    /// fails if the database cannot be opened or a migration cannot be applied.
     pub async fn open(path: &Path) -> Result<Self, StoreError> {
+        // An empty file is what SQLite itself takes for a new database.
+        if std::fs::metadata(path).is_ok_and(|file| file.len() > 0) {
+            return FoundDatabase::open(path).await?.into_store().await;
+        }
+        Self::connect(path).await
+    }
+
+    async fn connect(path: &Path) -> Result<Self, StoreError> {
         let options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(true)
@@ -158,7 +174,7 @@ impl Store {
             .connect_with(options)
             .await
             .map_err(StoreError::from_sqlx)?;
-        sqlx::migrate!("./migrations")
+        found::MIGRATOR
             .run(&pool)
             .await
             .map_err(StoreError::backend)?;

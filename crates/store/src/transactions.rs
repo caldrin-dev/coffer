@@ -483,7 +483,9 @@ pub(crate) fn transaction_from_row(row: &SqliteRow) -> Result<TransactionRecord,
     })
 }
 
-async fn fetch_transaction(
+/// The transaction's own row, without what [`attach_children`] loads: the whole of one just
+/// created, which nothing refers to yet.
+async fn fetch_without_children(
     conn: &mut SqliteConnection,
     id: TransactionId,
 ) -> Result<TransactionRecord, StoreError> {
@@ -496,7 +498,14 @@ async fn fetch_transaction(
     .fetch_one(&mut *conn)
     .await
     .map_err(StoreError::from_sqlx)?;
-    let mut records = vec![transaction_from_row(&row)?];
+    transaction_from_row(&row)
+}
+
+async fn fetch_transaction(
+    conn: &mut SqliteConnection,
+    id: TransactionId,
+) -> Result<TransactionRecord, StoreError> {
+    let mut records = vec![fetch_without_children(conn, id).await?];
     attach_children(conn, &mut records).await?;
     let [record] = <[TransactionRecord; 1]>::try_from(records)
         .map_err(|_| corrupt("one transaction became several"))?;

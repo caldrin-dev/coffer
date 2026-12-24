@@ -83,7 +83,10 @@ async fn path_rejection_does_not_echo() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["detail"], "the `on` parameter is not valid");
+    assert_eq!(
+        body["detail"],
+        "the `on` parameter is not valid: it must be a date written YYYY-MM-DD"
+    );
     assert!(
         !body.to_string().contains("SECRET"),
         "the response must not contain the secret"

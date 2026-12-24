@@ -6,8 +6,9 @@ use coffer_domain::forecast::goal_draws;
 use coffer_domain::ids::{AccountId, CategoryId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
-    CalendarMonth, EffectiveFrom, GoalSpending, PlanDirection, PlanError, PlanSchedule,
-    PlanSpending, PlanTier, PlanValues, PlannedItemName, resolved_tier, validate_amount,
+    CalendarMonth, EffectiveFrom, GoalSpending, PlanDirection, PlanError, PlanItemType,
+    PlanSchedule, PlanSpending, PlanTier, PlanValues, PlanVersions, PlannedItemName,
+    ReplacedSchedules, ScheduleChange, resolved_tier, validate_amount,
 };
 use coffer_domain::transactions::Notes;
 use coffer_store::{PlannedItemChanges, PlannedItemRecord, StoreTx};
@@ -59,15 +60,26 @@ pub(super) struct CheckedPatch {
     effective_from: EffectiveFrom,
 }
 
-/// What a patch comes to: the item's own changes, the new version of its values if they
-/// change, and what the audit trail says.
+/// What a patch comes to: the item's own changes, the new version of its values and its new
+/// schedule if they change, and what the audit trail says.
 pub(super) struct Planned {
     pub(super) changes: PlannedItemChanges,
     /// The versions to write, in order: each with the month it takes effect from and its
-    /// values. A change from this month is followed by one for next month when a change is
-    /// already pending there, as the later write is the one that reads.
+    /// values. A change is followed by one for each later month a change is already pending
+    /// for, as the later write is the one that reads.
     pub(super) versions: Vec<(CalendarMonth, PlanValues)>,
+    /// A recurring item's new schedule. It is one value, so it also replaces another pending.
+    pub(super) schedule: Option<NewSchedule>,
     pub(super) audited: AuditChanges,
+}
+
+/// A schedule to give a recurring item.
+pub(super) struct NewSchedule {
+    /// The month it is asked for from.
+    pub(super) asked: CalendarMonth,
+    pub(super) schedule: PlanSchedule,
+    /// Whether the item is a budget then, which goes on as it was until the schedule's first date.
+    pub(super) of_budget: bool,
 }
 
 impl CheckedPatch {
@@ -114,21 +126,51 @@ impl CheckedPatch {
     ) -> Result<Planned, LedgerError> {
         let this_month = CalendarMonth::of(today).map_err(|_| LedgerError::Internal(NO_MONTH))?;
         let item_type = current.schedule.item_type();
-        // The values are changed from the month `effective_from` names, so they are compared
-        // with the version in force then. A month that can't be written only matters if the
-        // values do change.
+        // The values and the schedule are changed from the month `effective_from` names, so they
+        // are compared with those in force then. A month that can't be written only matters if
+        // they do change.
         let effective = self.effective_from.resolve(today, item_type);
-        let base = *current
-            .versions
-            .in_force(effective.as_ref().copied().unwrap_or(this_month));
+        let asked = effective.as_ref().copied().unwrap_or(this_month);
+        let dated = current.schedules.in_force(asked);
+        let of_budget = current.versions.in_force(asked).spending == Some(PlanSpending::Budget);
+        // A budget goes on as it was until its new schedule's first date, so what is sent with
+        // that schedule starts with it.
+        let from = match self.schedule {
+            Some(schedule) if of_budget && !schedule.has_dates_of(&dated) => {
+                schedule.first_month_since(asked)
+            }
+            _ => asked,
+        };
+        let replaced = self.schedule.filter(|_| of_budget).and_then(|schedule| {
+            current.schedules.replaced_by(&ScheduleChange {
+                effective_from: asked,
+                starts: from,
+                written_on: today,
+                schedule,
+            })
+        });
+        let unpatched = Unpatched {
+            versions: &current.versions,
+            from,
+            replaced,
+        };
+        let base = unpatched.in_force(from);
         let direction = self.direction.unwrap_or(base.direction);
         let category = self.category.unwrap_or(base.category);
-        let schedule = self.schedule.unwrap_or(current.schedule);
+        // A schedule sent counts from `asked` on, so even the one in force then says something
+        // when another waits: it takes that one back.
+        let taken_back =
+            self.schedule == Some(dated) && current.schedules.pending_after(asked).is_some();
+        let schedule = if taken_back {
+            current.schedules.without_waiting(asked)
+        } else {
+            self.schedule.unwrap_or(dated)
+        };
         if schedule.item_type() != item_type {
             return Err(LedgerError::Invalid(TYPE_CHANGED));
         }
         let direction_changed = direction != base.direction;
-        if direction_changed || schedule != current.schedule {
+        if direction_changed || schedule != dated {
             schedule.validate(direction).map_err(invalid)?;
         }
         if direction_changed || category != base.category {
@@ -143,28 +185,15 @@ impl CheckedPatch {
         )?;
         let tier = tier_left(self.tier, &base, direction, &schedule, spending)?;
         let amount = self.amount.unwrap_or(base.amount);
-        // A link promises the goal's currency is the transaction's in the month it posted. Earlier
-        // months keep theirs, so a change is safe when it is to the one every link is in.
-        if amount.currency != base.amount.currency
-            && tx
-                .goal_link_currencies(current.id)
-                .await?
-                .iter()
-                .any(|linked| *linked != amount.currency)
-        {
-            return Err(LedgerError::Conflict(
-                ProblemCode::Conflict,
-                GOAL_LINKED_CURRENCY,
-            ));
+        if amount.currency != base.amount.currency {
+            check_linked_currency(tx, current, amount).await?;
         }
 
-        if moves_goal_later(&current.schedule, &schedule)
-            && already_spent(tx, current, amount, today).await?
-        {
+        if moves_goal_later(&dated, &schedule) && already_spent(tx, current, amount, today).await? {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, GOAL_SPENT));
         }
 
-        let (changes, mut audited) = self.own_changes(tx, current, &schedule).await?;
+        let (mut changes, mut audited) = self.own_changes(tx, current).await?;
 
         let values = PlanValues {
             amount,
@@ -173,52 +202,91 @@ impl CheckedPatch {
             spending,
             tier,
         };
-        let mut versions = Vec::new();
-        if values != base {
-            let month = effective.map_err(invalid)?;
-            if let PlanSchedule::OneOff { on } = schedule
-                && on < this_month.first_day()
-            {
-                return Err(invalid(PlanError::PastOneOffKeepsValues));
+        let mut new_schedule = None;
+        let waits_already = from > asked && current.schedules.awaits(&schedule, from);
+        if taken_back || (schedule != dated && !waits_already) {
+            effective.as_ref().map_err(|&err| invalid(err))?;
+            audited = schedule_audited(audited, current, asked, &schedule)?;
+            if item_type == PlanItemType::Recurring {
+                new_schedule = Some(NewSchedule {
+                    asked,
+                    schedule,
+                    of_budget,
+                });
+            } else {
+                // A one-off and a goal have one schedule for every month.
+                changes.schedule = Some(schedule);
             }
-            audited = values_audited(audited, &base, &values, "")
-                .set("effective_from", month.to_string());
-            versions.push((month, values));
-            if month == this_month
-                && let Some((next, carried, pending)) = self
-                    .carried_to_next_month(tx, current, this_month, &schedule, &values)
-                    .await?
-            {
-                audited = values_audited(audited, &pending, &carried, "next_month_")
-                    .set("next_month_effective_from", next.to_string());
-                versions.push((next, carried));
-            }
+        }
+        let versions;
+        (audited, versions) = self
+            .versions_left(tx, &unpatched, values, &schedule, this_month, audited)
+            .await?;
+        if !versions.is_empty() {
+            effective.map_err(invalid)?;
+        }
+        if new_schedule.is_some() || !versions.is_empty() {
+            audited = audited.set("effective_from", from.to_string());
         }
         Ok(Planned {
             changes,
             versions,
+            schedule: new_schedule,
             audited,
         })
     }
 }
 
 impl CheckedPatch {
-    /// What a patch from this month leaves a change already pending for next month with: its
-    /// values with the fields the patch names, unless that is what next month reads anyway (`new`
-    /// being what this month's version gives it, as its sequence is higher than the pending one's).
-    /// Equal to the pending values still writes: the new row re-asserts them over `new`.
-    async fn carried_to_next_month(
+    /// The versions that leave the item with `values` from the month they start in, with what
+    /// holds until then and what still waits after, and `audited` with what they change.
+    async fn versions_left(
         &self,
         tx: &mut StoreTx,
-        current: &PlannedItemRecord,
-        this_month: CalendarMonth,
+        unpatched: &Unpatched<'_>,
+        values: PlanValues,
         schedule: &PlanSchedule,
-        new: &PlanValues,
-    ) -> Result<Option<(CalendarMonth, PlanValues, PlanValues)>, LedgerError> {
-        let next = this_month.next();
-        let Some(pending) = current.versions.starting_in(next).map(|one| one.values) else {
-            return Ok(None);
-        };
+        this_month: CalendarMonth,
+        mut audited: AuditChanges,
+    ) -> Result<(AuditChanges, Vec<(CalendarMonth, PlanValues)>), LedgerError> {
+        let from = unpatched.from;
+        let mut versions = Vec::new();
+        let first = unpatched.replaced.map(|one| one.first);
+        if let Some(first) = first.filter(|first| *first < from) {
+            let pending = *unpatched.versions.in_force(first);
+            let kept = unpatched.in_force(first);
+            (audited, versions) =
+                replacing_waiting(audited, versions, this_month, (first, pending), kept);
+        }
+        let read = *unpatched.versions.in_force(from);
+        if values != versions.last().map_or(read, |(_, written)| *written) {
+            if let PlanSchedule::OneOff { on } = *schedule
+                && on < this_month.first_day()
+            {
+                return Err(invalid(PlanError::PastOneOffKeepsValues));
+            }
+            audited = values_audited(audited, &read, &values, "");
+            versions.push((from, values));
+        }
+        for (later, pending) in pending_after(unpatched.versions, from) {
+            let carried = self
+                .carried(tx, &unpatched.in_force(later), schedule)
+                .await?;
+            (audited, versions) =
+                replacing_waiting(audited, versions, this_month, (later, pending), carried);
+        }
+        Ok((audited, versions))
+    }
+
+    /// What a patch leaves `pending`, a change already waiting for a later month, with: its values
+    /// with the fields the patch names. They are written again even when they are what was pending,
+    /// since the patch's own version has a higher sequence and would read for that month too.
+    async fn carried(
+        &self,
+        tx: &mut StoreTx,
+        pending: &PlanValues,
+        schedule: &PlanSchedule,
+    ) -> Result<PlanValues, LedgerError> {
         let direction = self.direction.unwrap_or(pending.direction);
         let category = self.category.unwrap_or(pending.category);
         schedule.validate(direction).map_err(invalid)?;
@@ -231,24 +299,22 @@ impl CheckedPatch {
             direction,
             schedule,
         )?;
-        let tier = tier_left(self.tier, &pending, direction, schedule, spending)?;
-        let carried = PlanValues {
+        let tier = tier_left(self.tier, pending, direction, schedule, spending)?;
+        Ok(PlanValues {
             amount: self.amount.unwrap_or(pending.amount),
             direction,
             category,
             spending,
             tier,
-        };
-        Ok((carried != *new).then_some((next, carried, pending)))
+        })
     }
 
-    /// What the patch changes of the item itself, apart from the values that have versions:
-    /// its name, hint, notes, whether it is active and its `schedule`.
+    /// What the patch changes of the item itself, whatever the month: its name, hint, notes and
+    /// whether it is active.
     async fn own_changes(
         &self,
         tx: &mut StoreTx,
         current: &PlannedItemRecord,
-        schedule: &PlanSchedule,
     ) -> Result<(PlannedItemChanges, AuditChanges), LedgerError> {
         let mut changes = PlannedItemChanges::default();
         let mut audited = AuditChanges::new();
@@ -285,16 +351,118 @@ impl CheckedPatch {
             audited = audited.change("active", current.active, active);
             changes.active = Some(active);
         }
-        if *schedule != current.schedule {
-            audited = audited.change(
-                "schedule",
-                schedule_text(&current.schedule)?,
-                schedule_text(schedule)?,
-            );
-            changes.schedule = Some(*schedule);
-        }
         Ok((changes, audited))
     }
+}
+
+/// An item's values by month before a patch changes any. Those that came with a budget's schedule
+/// start when that one does, so when a patch replaces it they move to `from`, the month the new one
+/// starts in, or go when the budget goes on as it was. Until then what was in force before holds.
+struct Unpatched<'a> {
+    versions: &'a PlanVersions,
+    from: CalendarMonth,
+    replaced: Option<ReplacedSchedules>,
+}
+
+impl Unpatched<'_> {
+    fn in_force(&self, month: CalendarMonth) -> PlanValues {
+        *match self.replaced {
+            Some(one) if !one.undone && month >= self.from => {
+                self.versions.in_force(month.max(one.last))
+            }
+            Some(one) if month >= one.first && one.first_began_when_asked => {
+                self.versions.at_the_start_of(one.first)
+            }
+            Some(one) if month >= one.first => self.versions.before(one.first),
+            _ => self.versions.in_force(month),
+        }
+    }
+}
+
+/// `audited` with `item`'s schedule changed to `schedule` from `asked`, unless that is the one it
+/// has then, and the one waiting for a later month that it drops.
+fn schedule_audited(
+    audited: AuditChanges,
+    item: &PlannedItemRecord,
+    asked: CalendarMonth,
+    schedule: &PlanSchedule,
+) -> Result<AuditChanges, LedgerError> {
+    let before = schedule_text(&item.schedules.in_force(asked))?;
+    let after = schedule_text(schedule)?;
+    let audited = if after == before {
+        audited
+    } else {
+        audited.change("schedule", before, after.clone())
+    };
+    let Some(dropped) = item.schedules.pending_after(asked) else {
+        return Ok(audited);
+    };
+    Ok(audited.change("next_month_schedule", schedule_text(&dropped)?, after))
+}
+
+/// `versions` and `audited` with what the change `waiting` for a later month becomes, unless that
+/// month reads `carried` already. A value sent counts from its month on, so it replaces the one
+/// that waits even when it is the one already in force.
+fn replacing_waiting(
+    audited: AuditChanges,
+    mut versions: Vec<(CalendarMonth, PlanValues)>,
+    this_month: CalendarMonth,
+    (later, pending): (CalendarMonth, PlanValues),
+    carried: PlanValues,
+) -> (AuditChanges, Vec<(CalendarMonth, PlanValues)>) {
+    // A version just written has the higher sequence, so it reads there too.
+    let reads = versions.last().map_or(pending, |(_, written)| *written);
+    if carried == reads {
+        return (audited, versions);
+    }
+    versions.push((later, carried));
+    let audited = carried_audited(audited, this_month, later, &pending, &carried);
+    (audited, versions)
+}
+
+/// `audited` with what a change waiting for `later` becomes, under names that say the month.
+fn carried_audited(
+    audited: AuditChanges,
+    this_month: CalendarMonth,
+    later: CalendarMonth,
+    pending: &PlanValues,
+    carried: &PlanValues,
+) -> AuditChanges {
+    let prefix = if later == this_month.next() {
+        "next_month_".to_owned()
+    } else {
+        format!("{later}_")
+    };
+    values_audited(audited, pending, carried, &prefix)
+        .set(&format!("{prefix}effective_from"), later.to_string())
+}
+
+/// The changes in `versions` that wait for a month after `from`, soonest first.
+fn pending_after(versions: &PlanVersions, from: CalendarMonth) -> Vec<(CalendarMonth, PlanValues)> {
+    let timeline = versions.timeline();
+    let waiting = timeline.iter().filter_map(|one| {
+        let starts = one.span.from.filter(|starts| *starts > from)?;
+        Some((starts, one.version.values))
+    });
+    waiting.collect()
+}
+
+/// Refuses `amount`'s currency when something linked to `item` is in another. A link promises the
+/// goal's currency is the transaction's in the month it posted. Earlier months keep theirs, so a
+/// change is safe when it is to the one every link is in.
+async fn check_linked_currency(
+    tx: &mut StoreTx,
+    item: &PlannedItemRecord,
+    amount: Money,
+) -> Result<(), LedgerError> {
+    let linked = tx.goal_link_currencies(item.id).await?;
+    if linked.iter().any(|linked| *linked != amount.currency) {
+        return Err(LedgerError::Conflict(
+            ProblemCode::Conflict,
+            GOAL_LINKED_CURRENCY,
+        ));
+    }
+    Ok(())
 }
 
 /// Whether `to` gives a goal a later start or a later due date than `from`.

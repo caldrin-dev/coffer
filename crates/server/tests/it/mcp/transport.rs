@@ -9,7 +9,7 @@ use coffer_server::testkit::browser::with_admin;
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 
-use super::{CURRENT_REVISION, HOST, OLDER_REVISION, PATH, request_to_mcp, rpc, send};
+use super::{CURRENT_REVISION, HOST, OLDER_REVISION, PATH, request_to_mcp, rpc, send, value_of};
 
 async fn server_and_token() -> (TestServer, Actor, SecretToken) {
     let server = TestServer::new().await;
@@ -148,8 +148,8 @@ async fn a_client_at_the_current_revision_needs_no_handshake() {
     assert_eq!(called.status, StatusCode::OK, "{}", called.text);
     assert_eq!(called.headers[header::CONTENT_TYPE], "application/json");
     assert!(!called.headers.contains_key("mcp-session-id"));
-    let result = &called.json()["result"];
-    assert_eq!(result["structuredContent"]["agent"]["name"], "claude");
+    let answer = value_of(&called.json()["result"]);
+    assert_eq!(answer["agent"]["name"], "claude");
 }
 
 #[tokio::test]

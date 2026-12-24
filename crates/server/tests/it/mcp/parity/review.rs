@@ -70,7 +70,7 @@ async fn a_review_categorizes_assigns_and_is_audited_to_its_token() {
             "review": "reviewed",
             "assignee": member,
             "splits": [{"category": category, "minor_units": -1234}],
-        }]}),
+        }], "view": "full"}),
     )
     .await;
 
@@ -240,7 +240,12 @@ async fn a_review_of_a_version_someone_changed_since_is_refused_as_the_api_refus
         reviewing(&now["revision"]),
     )
     .await;
-    assert!(matches!(again, Answer::Value(ref done) if done["items"][0]["review"] == "reviewed"));
+    let Answer::Value(done) = again else {
+        panic!("a review of the version there is must be taken");
+    };
+    let (_, reviewed) = api(server, write, Method::GET, &uri, None).await;
+    assert_eq!(reviewed["review"], "reviewed");
+    assert_eq!(done["items"][0]["revision"], reviewed["revision"]);
 }
 
 /// A prompt injected through a bank's text could ask for these. The token could change them
@@ -347,6 +352,11 @@ async fn a_transaction_a_rule_filled_reads_the_same_through_a_tool_and_can_be_li
             (
                 "list_transactions",
                 json!({"rule": rule}),
+                format!("/api/v1/transactions?rule={rule}&view=compact"),
+            ),
+            (
+                "list_transactions",
+                json!({"rule": rule, "view": "full"}),
                 format!("/api/v1/transactions?rule={rule}"),
             ),
         ] {
@@ -356,7 +366,9 @@ async fn a_transaction_a_rule_filled_reads_the_same_through_a_tool_and_can_be_li
         }
     }
 
-    let listed = tool(server, read, "list_transactions", json!({"rule": rule})).await;
+    // Which rule filled it is in the full view alone.
+    let in_full = json!({"rule": rule, "view": "full"});
+    let listed = tool(server, read, "list_transactions", in_full).await;
     let Answer::Value(page) = listed else {
         panic!("a page of what the rule filled");
     };

@@ -16,6 +16,7 @@ mod kept_apart;
 mod ledger;
 mod net_worth;
 mod plan;
+mod plan_schedules;
 mod plan_tiers;
 mod plan_version_triggers;
 mod plan_versions;

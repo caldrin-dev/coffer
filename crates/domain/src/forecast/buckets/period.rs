@@ -17,8 +17,6 @@ use crate::money::Money;
 use crate::plan::{CalendarMonth, IntervalUnit, PlanSchedule};
 
 const SHORTEST_MONTH_DAYS: u16 = 28;
-const LONGEST_MONTH_DAYS: u16 = 31;
-const DAYS_PER_WEEK: u16 = 7;
 
 /// Whole calendar months.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -100,16 +98,7 @@ pub(super) fn possible_duplicates(
 
 /// Whether `item` is a stored budget whose occurrences are always further apart than a month.
 pub(in crate::forecast) fn is_long_budget(item: &ItemInput) -> bool {
-    let PlanSchedule::Recurring { every, unit, .. } = item.schedule else {
-        return false;
-    };
-    let longer = match unit {
-        IntervalUnit::Days => every > LONGEST_MONTH_DAYS,
-        IntervalUnit::Weeks => every.saturating_mul(DAYS_PER_WEEK) > LONGEST_MONTH_DAYS,
-        IntervalUnit::Months => every > 1,
-        IntervalUnit::Years => true,
-    };
-    longer && is_stored_budget(item)
+    item.schedule.repeats_less_than_monthly() && is_stored_budget(item)
 }
 
 /// Whether `item` is a stored budget of 29 to 31 days whose occurrences pass over `month` while it
@@ -128,8 +117,8 @@ pub(in crate::forecast) fn skips_a_month(item: &ItemInput, month: CalendarMonth)
 
 /// The period of `item`, a budget [`is_long_budget`] is true of, that holds `month`, and the
 /// occurrence it starts from. `None` before its first occurrence and once it has ended. That
-/// occurrence may be older than the values in force in `month`, so it is read from the schedule
-/// alone.
+/// occurrence may be older than the values in force in `month`, so it is read whatever months they
+/// are in force for. A new schedule of the item ends the period in the month before it starts.
 fn period_of(
     item: &ItemInput,
     month: CalendarMonth,
@@ -160,22 +149,20 @@ fn period_of(
         .map_err(|_| ForecastError::OutOfRange)?;
     // One step back holds the latest occurrence, wherever in its month it is clamped to.
     let one_step_back = next_month.checked_sub(step).unwrap_or(Date::MIN);
-    let Some(latest) = item
-        .schedule
-        .occurrences(one_step_back, next_month)
-        .last()
-        .copied()
-    else {
+    let latest = item.schedule.occurrences(one_step_back, next_month);
+    let Some(&started) = latest.last() else {
         return Ok(None);
     };
-    let next = latest
+    let next = started
         .checked_add(step)
-        .map_err(|_| ForecastError::OutOfRange)?;
+        .map_err(|_| ForecastError::OutOfRange)?
+        .first_of_month();
+    let rescheduled = item.rescheduled_in.map(CalendarMonth::first_day);
     Ok(Some((
-        latest,
+        started,
         BucketPeriod {
-            from: latest.first_of_month(),
-            until_exclusive: next.first_of_month(),
+            from: started.first_of_month(),
+            until_exclusive: rescheduled.map_or(next, |on| next.min(on)),
         },
     )))
 }

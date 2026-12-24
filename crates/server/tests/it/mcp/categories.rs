@@ -294,7 +294,7 @@ async fn update_category_answers_about_the_id_it_cannot_read() {
         (
             "missing",
             json!({"name": "Meals"}),
-            "the arguments are not valid for this tool",
+            "the `category_id` argument is missing",
         ),
         (
             "malformed",

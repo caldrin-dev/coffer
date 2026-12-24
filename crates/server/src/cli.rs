@@ -13,7 +13,7 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 use coffer_domain::identity::Username;
 use coffer_domain::time::{Clock as _, SystemClock};
-use coffer_store::{Store, StoreError};
+use coffer_store::{Form, FoundDatabase, Store, StoreError};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tracing::Subscriber;
@@ -273,8 +273,8 @@ async fn execute(
             }
         }
         ConfiguredCommand::Backup { dest } => {
-            let store = open_existing_store(&config).await?;
-            backup(&store, &dest).await?;
+            let found = find_database(&config).await?;
+            backup(&found, &dest).await?;
             writeln!(out, "backup written to {}", dest.display())?;
             Ok(ExitCode::SUCCESS)
         }
@@ -316,7 +316,8 @@ async fn execute(
 }
 
 /// Opens the database, creating the data directory (mode 0700) if needed
-/// and refusing one that group or others can access.
+/// and refusing one that group or others can access. Logs the migration of a
+/// database an older version wrote, before and after, since it can't be undone.
 async fn open_store(config: &Config) -> Result<Store, CliError> {
     let mut dir = std::fs::DirBuilder::new();
     dir.recursive(true);
@@ -324,13 +325,34 @@ async fn open_store(config: &Config) -> Result<Store, CliError> {
     std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
     dir.create(&config.data_dir)?;
     check_private_dir(&config.data_dir)?;
-    Ok(Store::open(&config.database_path()).await?)
+    let path = config.database_path();
+    if !path.try_exists()? || std::fs::metadata(&path)?.len() == 0 {
+        return Ok(Store::open(&path).await?);
+    }
+    let found = FoundDatabase::open(&path).await?;
+    if found.form() != Form::Older {
+        return Ok(found.into_store().await?);
+    }
+    let (from, to) = (found.version(), Store::newest_version());
+    tracing::info!(
+        from,
+        to,
+        "migrating the database to this version of coffer; only a backup made before goes back"
+    );
+    let store = found.into_store().await?;
+    tracing::info!(from, to, "database migrated");
+    Ok(store)
 }
 
-/// Opens the database of a command that has no use for an empty one: it never
-/// creates a database or a data directory. No database found is a failure, and
-/// so is an empty file, which opening would migrate into an empty database.
+/// Opens the database of a command that has no use for an empty one, and migrates it.
 async fn open_existing_store(config: &Config) -> Result<Store, CliError> {
+    Ok(find_database(config).await?.into_store().await?)
+}
+
+/// Finds the database of a command that has no use for an empty one, and changes nothing: it
+/// never creates a database or a data directory. No database found is a failure, and
+/// so is an empty one, which opening for use would migrate.
+async fn find_database(config: &Config) -> Result<FoundDatabase, CliError> {
     if config.data_dir.try_exists()? {
         check_private_dir(&config.data_dir)?;
     }
@@ -340,12 +362,15 @@ async fn open_existing_store(config: &Config) -> Result<Store, CliError> {
             "no database found in the data directory".to_owned(),
         ));
     }
+    let empty = || CliError::Failed("the database file in the data directory is empty".to_owned());
     if std::fs::metadata(&path)?.len() == 0 {
-        return Err(CliError::Failed(
-            "the database file in the data directory is empty".to_owned(),
-        ));
+        return Err(empty());
     }
-    Ok(Store::open(&path).await?)
+    let found = FoundDatabase::open(&path).await?;
+    if found.form() == Form::Empty {
+        return Err(empty());
+    }
+    Ok(found)
 }
 
 /// Refuses a data directory that group or others can access: it holds the
@@ -451,11 +476,11 @@ pub async fn open_state(config: Config) -> Result<AppState, CliError> {
     })
 }
 
-/// Copies the database to `dest` with mode 0600 and without ever replacing
-/// an existing file. The copy is staged in a private (0700) directory next
+/// Copies the database to `dest`, in the version it has, with mode 0600 and without ever
+/// replacing an existing file. The copy is staged in a private (0700) directory next
 /// to `dest`, then copied into a `dest` created exclusively with mode 0600,
 /// so it is never readable by others and needs no hard-link support.
-async fn backup(store: &Store, dest: &Path) -> Result<(), CliError> {
+async fn backup(found: &FoundDatabase, dest: &Path) -> Result<(), CliError> {
     let exists = || CliError::Failed("backup destination already exists".to_owned());
     if dest.try_exists()? {
         return Err(exists());
@@ -468,7 +493,7 @@ async fn backup(store: &Store, dest: &Path) -> Result<(), CliError> {
         .prefix(".coffer-backup-")
         .tempdir_in(parent)?;
     let staged = staging.path().join("backup.db");
-    store.backup_to(&staged).await?;
+    found.copy_to(&staged).await?;
 
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);

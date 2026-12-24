@@ -4,7 +4,7 @@
 //! There is no second way in. A request is authenticated exactly as `/api/v1` is
 //! ([`ApiActor`], a bearer token and never the session cookie), and every tool calls the
 //! handler of its API operation, so scopes, grants, audit and what a hidden account looks
-//! like can't differ. Each tool's schemas are read from the `OpenAPI` document.
+//! like can't differ. The schema of each tool's arguments is read from the `OpenAPI` document.
 //!
 //! Each request stands alone: no session is kept, as the protocol's current revision asks
 //! (older clients are answered the same way), so a token is read on every request and
@@ -78,6 +78,12 @@ const INSTRUCTIONS: &str = "coffer holds one household's accounts, balances, tra
     `isError` set, holding a problem with a stable `code`.\n\n\
     A description may name an operation of coffer's REST API in camelCase, such as \
     `settlePlanItem`: it is a tool here only if it is listed.";
+
+/// Each tool's name with the `operationId` of its row.
+#[cfg(feature = "testkit")]
+pub(in crate::http) fn operations_for_tests() -> Vec<(&'static str, &'static str)> {
+    tools::operations_for_tests()
+}
 
 /// The router of the endpoint.
 pub(in crate::http) fn router(state: &AppState) -> Router<AppState> {
@@ -186,7 +192,10 @@ fn tools_for(context: &RequestContext<RoleServer>) -> Result<ListToolsResult, Er
         tracing::error!(%error, "the tool list could not be built");
         ErrorData::internal_error("the tool list could not be built", None)
     })?;
-    Ok(ListToolsResult::with_all_items(listed))
+    let mut result = ListToolsResult::with_all_items(listed);
+    // A client takes a list that doesn't say for one any caller may be shown.
+    result.cache_scope = Some(rmcp::model::CacheScope::Private);
+    Ok(result)
 }
 
 impl rmcp::ServerHandler for Handler {
@@ -219,7 +228,7 @@ impl rmcp::ServerHandler for Handler {
             return Err(ErrorData::invalid_params("no such tool", None));
         };
         let result = match guarded(&self.running, context.ct.cancelled(), TOOL_LIMIT, work).await {
-            Ok(value) => CallToolResult::structured(value),
+            Ok(value) => answered(&value),
             Err(problem) => refused(&problem),
         };
         Ok(result.into())
@@ -228,6 +237,13 @@ impl rmcp::ServerHandler for Handler {
     fn get_tool(&self, name: &str) -> Option<Tool> {
         tools::definition(name)
     }
+}
+
+/// An answer as the model reads it: the API's JSON as text, which every client reads, and
+/// once. `structuredContent` would carry the same again, since the protocol asks for the text
+/// beside it, and a client may hand a model both.
+fn answered(value: &Value) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(value.to_string())])
 }
 
 /// A problem as the model reads it: the API's body, as a result with `isError` set, since
