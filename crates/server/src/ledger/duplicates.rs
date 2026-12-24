@@ -101,6 +101,22 @@ fn listed(ids: &[TransactionId]) -> Option<String> {
     })
 }
 
+/// What a merge may do with the `review` area alone: only answer a question coffer asked, and
+/// discard only what was read.
+fn merge_by_area(
+    flagged: bool,
+    discard_duplicate_state: bool,
+    expected: &MergedRevisions,
+) -> Result<(), LedgerError> {
+    if !flagged {
+        return Err(LedgerError::BeyondArea(MERGE_NOT_FLAGGED));
+    }
+    if discard_duplicate_state && (expected.target.is_none() || expected.duplicate.is_none()) {
+        return Err(LedgerError::Invalid(DISCARD_UNREAD));
+    }
+    Ok(())
+}
+
 /// The imported fields `record` shows.
 fn imported_fields(record: &TransactionRecord) -> ImportedFields {
     ImportedFields {
@@ -383,14 +399,7 @@ impl Ledger {
         // The area answers the questions coffer asks, as they stand under this lock. Merging any
         // other pair removes a purchase nobody doubted.
         if authorize_account(actor, &access, target.account, AccountLevel::Write).is_err() {
-            if !flagged {
-                return Err(LedgerError::BeyondArea(MERGE_NOT_FLAGGED));
-            }
-            if discard_duplicate_state
-                && (expected.target.is_none() || expected.duplicate.is_none())
-            {
-                return Err(LedgerError::Invalid(DISCARD_UNREAD));
-            }
+            merge_by_area(flagged, discard_duplicate_state, expected)?;
         }
         // One un-merged or dismissed by mistake can be merged as when it was asked about.
         let asked = flagged || tx.told_apart_from(target.id).await?.contains(&duplicate.id);

@@ -146,7 +146,8 @@ impl World {
         let events = self.server.store.list_audit(&filter, &page).await;
         let events = events.unwrap().items.into_iter();
         let found = events.filter(|event| event.action == action && event.entity_id == s(id));
-        found.map(|event| format!("{event:?}")).collect()
+        let entries: Vec<String> = found.map(|event| format!("{event:?}")).collect();
+        entries.concat()
     }
 
     /// A transaction of `amount` on `account`, entered by a token that may do everything.
@@ -432,6 +433,8 @@ enum Filed {
     /// On this goal, if any.
     ByAPerson(Option<PlannedItemId>),
     ByARule,
+    /// By a person, then linked as one movement, which holds no goal.
+    AsALeg,
 }
 
 /// A goal link the token can't see isn't its to lose: it goes to the split of the one kept that
@@ -463,6 +466,7 @@ async fn a_merge_keeps_a_goal_link_it_cannot_see() {
         ),
         // Taking back what the rule filled would take the link too.
         ("filed by a rule", Filed::ByARule, false),
+        ("a transfer leg", Filed::AsALeg, false),
     ] {
         let (kept, duplicate) = world.flagged(seen).await;
         world.link_split(duplicate, expense, -2_500, goal).await;
@@ -474,6 +478,12 @@ async fn a_merge_keeps_a_goal_link_it_cannot_see() {
             }
             Filed::ByARule => {
                 world.filed_by(rule, kept, expense, -2_500).await;
+                None
+            }
+            Filed::AsALeg => {
+                world.file(kept, expense, -2_500, None).await;
+                let into = world.entry(hidden, 2_500).await;
+                world.link(&s(kept), &into).await;
                 None
             }
         };
