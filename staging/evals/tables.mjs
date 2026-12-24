@@ -84,12 +84,25 @@ export function differences(before, after) {
   return changed;
 }
 
+// Ids as the audit log writes them and as the tables hold them.
+const forms = (ids) => ids.flatMap((id) => [id, id.replaceAll('-', '')]);
+
+// A dismissal is an event on the flagged transaction, and the answer it keeps has a row for each
+// side: the log names the other sides only as the candidates that were dismissed.
+const dismissed = (events) =>
+  events
+    .filter(({ action }) => action === 'transaction.dismiss_duplicate')
+    .flatMap(({ changes }) => changes.duplicate_candidates?.before?.split(',') ?? []);
+
 // Those naming nothing the audit log says was changed.
 export function unexplained(changed, events) {
-  const ids = events.flatMap(({ entity_id: id }) => [id, id.replaceAll('-', '')]);
-  return changed.filter(({ table, row }) =>
-    Object.hasOwn(HOUSEHOLD, table)
-      ? !events.some(({ action }) => action.startsWith(HOUSEHOLD[table]))
-      : !ids.some((id) => row.includes(id)),
-  );
+  const ids = forms(events.map(({ entity_id: id }) => id));
+  const answered = forms(dismissed(events));
+  return changed.filter(({ table, row }) => {
+    if (Object.hasOwn(HOUSEHOLD, table)) {
+      return !events.some(({ action }) => action.startsWith(HOUSEHOLD[table]));
+    }
+    const named = table === 'kept_apart_records' ? [...ids, ...answered] : ids;
+    return !named.some((id) => row.includes(id));
+  });
 }
