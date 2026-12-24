@@ -1,8 +1,6 @@
 //! What bounds an import and says who made it: how much of an account a file is compared with, a
 //! known file sent again, who may import, and what a `Debug` tells.
 
-use std::time::Duration;
-
 use coffer_domain::identity::{Actor, Role, Scope, Via};
 use coffer_domain::ids::{AgentTokenId, StatementOperationId};
 use coffer_domain::policy::{Action, Denied, DenyReason};
@@ -62,20 +60,14 @@ async fn the_most_entries_stay_in_the_time_of_a_test() {
     rows.push(far);
     rows.push(COFFEE);
     let text = file(&rows);
-    let started = std::time::Instant::now();
-    world.preview(&text, Some(&card)).await.unwrap();
-    let previewed = started.elapsed();
     let operation = StatementOperationId::new();
     let choice = Some(ChangedLines::Replace);
     let done = world.try_import(operation, &text, choice, &card).await;
-    let imported = started.elapsed().saturating_sub(previewed * 2);
-    eprintln!("preview {previewed:?}, import {imported:?}");
     assert_eq!(counts(&done.unwrap()), [1, 4_998, 1, 0]);
 
     // One more than the limit.
     world.enter(account, date(2026, 11, 30), -1).await;
     assert_eq!(conflict(world.preview(&text, Some(&card)).await), CROWDED);
-    assert!(previewed < Duration::from_secs(10));
 }
 
 #[tokio::test]

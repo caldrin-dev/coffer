@@ -27,6 +27,7 @@
 //! | Read a connection's sync runs            | `Transactions`                |
 //! | Create an account                        | `Write`                       |
 //! | Bind a provider account                  | `Write`                       |
+//! | Import a card statement or preview one   | `Write`                       |
 //! | Trigger a sync                           | `Write`                       |
 //! | Add, reconnect or remove a connection    | `Write`                       |
 //! | Create or change a category or group     | `Write`                       |

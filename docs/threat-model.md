@@ -621,8 +621,19 @@
   computed when read, for a member to confirm, and is never stored, logged or audited,
   and never applied by itself.
 
+- **A card statement is untrusted input that a person hands in.** Its size, lines, fields and days are bounded before
+  anything is stored, it is read with no guess, and an error names a column and a line, never a value. The file is neither
+  kept nor logged: its lines are, as a bank's records are. Only a member signed in with a passkey imports or previews one
+  (`Action::ImportStatements`), never an agent token, and it needs write access to every account. How many entries of the
+  account it is compared with is bounded too, since an import holds the write lock. Each import is audited, and so is a
+  known file sent again. The file doesn't prove which card it is from: a person confirms the card. No route offers this yet.
+
 ## Accepted residual risks
 
+- **The name of who bought stays in the audit log.** A statement names the buyer, who may be a child. The name goes with the
+  purchase's description and amount into the audit entries of an import, a replaced line and an un-merge, and stays there
+  after the purchase is deleted. Whoever reads the audit log reads it: members, and tokens with `transactions` on every
+  account. No log line, error or `Debug` holds it.
 - **A server killed while it stores new credentials loses them.** Between the provider's answer and
   the commit they exist only in memory, never on disk in clear, so a crash, a power cut or a stop
   that outlasts the container's grace period leaves a SimpleFin setup token spent for nothing, or a

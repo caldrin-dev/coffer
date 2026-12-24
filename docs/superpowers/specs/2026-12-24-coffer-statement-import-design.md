@@ -108,6 +108,7 @@ id is `s1:<digest in hex>:<number>`, where the number fits 32 bits: 78 character
   currency; before any, a new credit card account named "Apple Card". The list has every open credit card in the file's currency that takes statements.
 - **The file never proves which card it is,** so its name is always shown and the tap always asked for. One hint, when the
   account has statement entries on the file's days and the file lists none: "Apple Card has others. Is it the right card?"
+- **Lines another card already holds are told:** "Old card has 2 of these entries."
 - Then the receipt: "2 added to Apple Card. 1 to check.", with **Show them** and **Undo**. If the answer is lost, "coffer
   didn't answer. It may have been added. **Try again**", which is safe (§7).
 
@@ -123,8 +124,13 @@ Nothing is preselected, and the import waits for the choice. It covers them all:
 that are one. Each new line is compared with the account's statement purchases of which this file lists no record. Same
 direction, clearing dates at most 4 days apart, and **two of transaction date, description and amount agree**. If the
 purchase's clearing date is outside the file's first and last, where the file had no reason to list it, those two must be
-the transaction date and the amount. They are paired one for one: those agreeing on all three first, then the fewest days
-apart, then in file order.
+the transaction date and the amount. They are paired one for one: those agreeing on all three first; then those of the same
+buyer, then those that name nobody, then any other; then the fewest days apart; then in file order.
+
+**Where nothing says which is whose and a person's work is on one of the purchases, the preview asks.** Ada's two purchases
+of 12.00 are alike, one has a note, and the file has one line of 14.40: the preview shows the line with both purchases, and
+to replace, the person says which it is, or neither. It asks nothing when each purchase would get the same line whichever
+way. "Keep both" needs no answer.
 
 **Replace** puts the new record in the old purchase, which then shows the new line. Its note and category stay. The old
 record stays too, so the old file adds nothing when it comes again, undoing the new import brings the old amount back, and
@@ -179,6 +185,7 @@ no credentials and isn't in `ProviderRegistry`, so the scheduler passes over it.
 |---|---|
 | Importing into an account that a live bank or phone connection feeds, or with an imported purchase that holds no statement record (a bank fed it before) | "A bank feeds this account, or did. A statement needs an account of its own." |
 | A first statement for an account that isn't a credit card. One that took statements goes on taking them, whatever its kind is since | "a statement goes to a credit card account" |
+| A file around whose days the account holds over 20,000 records or transactions: all are read, under the write lock in an import | "This account already holds too many entries around the days of this file. Export a file of fewer days." |
 | Binding a bank to an account with a statement record | "Statements feed this account. Undo its imports and delete what they kept, or choose another account." |
 
 All are checked under the write lock, in the import and in `bind_in`. Triggers hold the same whatever the code does, but
@@ -192,11 +199,13 @@ lock. Then, in one `Store::begin_for(actor)`:
 2. **This operation id is known:** answer its receipt, also when that import was undone or the account closed since. With
    another file: 409.
 3. A closed account or another currency is refused. **The same lines are active,** in any account, by a digest over the sorted prints of the final lines. In the chosen
-   account: note the operation id and answer that receipt. In another, or for a new one: 409, "This file is already in
+   account: note the operation id, audit `statement.import_known` and answer that receipt. In another, or for a new one: 409, "This file is already in
    <name>. Undo that import first."
-4. Compare the preview's `plan`, a digest of the account, the lines to add and the pairs of §5. If it differs, 409
-   `conflict`, and the phone shows the new preview. For a new account the digest also holds the accounts that take
-   statements in the file's currency: two files previewed before there was a card never make two of them.
+4. Compare the preview's `plan`, **a digest of everything the preview showed or relied on**: the account and its name, the
+   preselected card, the lines to add, each purchase of §5 with its buyer and the record it shows, the questions of §5, the
+   counts and hints, and how many of the file's lines each other card holds. If it differs, 409 `conflict`, and the phone
+   shows the new preview. For a new account the digest also holds the accounts that take statements in the file's
+   currency: two files previewed before there was a card never make two of them.
 5. Create the account if asked (`Ledger::insert_account`), and the connection the first time.
 6. Add the missing lines (below). Write the import and what it lists. Audit `statement.import` by the person. Whatever
    fails, nothing is left, as when `listed` isn't `new + already_there + replaced + not_final`: a bug, so a 500.
@@ -228,9 +237,9 @@ nowhere but in the import's list. `to_check` is how many of the purchases it lis
 
 ## 9. The API
 
-It ships after the app's sign-in (branch `app-sessions`). A new `Action::ImportStatements`, `SessionWithScope(Write)` in
+It ships after the app's sign-in (branch `app-sessions`). `Action::ImportStatements`, `SessionWithScope(Write)` in
 `policy.rs`, needs write access to every account, as a bind does. No token meets it, `everything` included; the app's
-session is admitted by name. Until then the service itself refuses an actor that is an agent. No MCP tool.
+session is to be admitted there by name. No MCP tool.
 
 - **Rights are checked before the body is read.** Bodies here may be 3 MiB and 64 KiB, since JSON can triple a text; other
   routes keep their limit. Pace and places are the request limits design's (branch `request-limits`).
@@ -241,7 +250,8 @@ A preview can also name a new account (`"into"` as in the import): `null` means 
 
 Besides the two below, `GET /api/v1/statement-imports` and `GET .../{id}` give receipts, and `GET .../{id}/undo-preview` and
 `POST .../{id}/undo` do §6 (an import already undone answers its receipt). `changed` is `replace` or `keep_both`, required
-when the preview counted any. The phone makes `operation` at the tap, and keeps it with the file until it has a receipt or
+when the preview counted any or has `unclear` ones; with `replace`, `picks` says for each unclear entry which purchase it
+replaces, or none. The phone makes `operation` at the tap, and keeps it with the file until it has a receipt or
 a refusal.
 
 ```json

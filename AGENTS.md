@@ -87,7 +87,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
   which the domain's one rule for the saving (`future/saving.rs`) reads, and `needs_a_look.rs`,
   the one read transaction for what needs a look (buckets, thresholds and the review count), and with
-  `statements.rs`, card statements: the connection an account takes them through (provider `statement`, which
+  `statements.rs`, card statements (with `statements/around.rs`, what is there around a file's lines): the connection an account takes them through (provider `statement`, which
   `Store`'s reads of connections and provider accounts leave out), what each import lists and the operations asked for.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
@@ -196,7 +196,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   rules of spec §8.4 live);
   `statements/`, the import of a card statement a person shares, once however often it is shared, which nothing
   offers yet (`mod.rs` previews and imports in one transaction, `types.rs` what it takes and answers,
-  `changed.rs` pairs lines with the purchases they look like changed versions of, `apply/statements.rs` adds them);
+  `worked.rs` works out what a file would do and the plan, a digest of all a preview showed or relied on,
+  `changed.rs` pairs lines with the purchases they look like changed versions of or says a person must, `apply/statements.rs` adds them);
   the scheduler, whose worker performs queued runs and whose ticker queues
   scheduled ones, started by `serve`); `canonical` (changes to
   canonical transactions shared by `sync` and `ledger`: imported fields and
