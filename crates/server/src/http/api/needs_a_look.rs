@@ -43,8 +43,8 @@ use crate::http::problem::{CommonProblems, Problem};
                    - `transactions_to_check`: how many transactions wait for a review, as \
                    `countReviewQueue` counts them.\n\
                    - `possible_duplicates`: how many transactions are flagged \
-                   `possible_duplicate`, reviewed or not, as `listTransactions` finds them with \
-                   `flag`. Each may count twice until it is merged (`mergeTransactions`) or told \
+                   `possible_duplicate`, of any date, reviewed or not, as `listTransactions` \
+                   finds them with `flag`. One purchase may count twice until it is merged (`mergeTransactions`) or told \
                    apart (`dismissDuplicate`).\n\
                    - `auto_covered`: an overspend at or below the threshold, which free money \
                    absorbed. It needs no action.\n\n\

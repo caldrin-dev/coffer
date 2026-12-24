@@ -625,8 +625,8 @@ async fn every_tool_answers_as_its_operation_does() {
                 answer = without_identity(answer);
             }
             if pairs::ANSWER_WITH_IDS.contains(&case.tool) {
-                over_the_api = pairs::without_ids(over_the_api);
-                answer = pairs::without_ids(answer);
+                over_the_api = pairs::with_roles(over_the_api, pairs::Named::by_api(case));
+                answer = pairs::with_roles(answer, pairs::Named::by_tool(case));
             }
             assert_eq!(answer, over_the_api, "{}", case.tool);
         }

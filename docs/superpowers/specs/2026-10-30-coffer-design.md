@@ -893,6 +893,7 @@ into another it was told apart from, asks about each side left with its next nea
 - **Merging keeps the one entered by hand, whichever way it is asked,** with its category, splits, notes,
   review, assignee, goal, transfer link and payee. If the bank's side holds work of a person too, that is a 409
   `merge_conflict`, and it is discarded only by a merge into the one entered by hand that says so.
+  Of two entered by hand, the one named as the target is kept.
 - It then holds the bank's records, shows what they say, and is an imported transaction to every rule
   here. What was entered is kept (`entered_by_hand`, migration 0043) and no record that goes deletes it.
 - **When a sync withdraws its last record, it is a hold a person worked on, like any other:** it stays as

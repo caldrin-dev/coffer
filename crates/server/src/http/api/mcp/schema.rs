@@ -130,8 +130,7 @@ impl Operation {
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[!-~]+$",
-            "description": "1 to 128 visible ASCII characters. Give each new thing its own, and \
-                            repeat it to retry: within 24 hours that gets the first answer and \
+            "description": "Give each new thing its own, and repeat it to retry: within 24 hours that gets the first answer and \
                             creates nothing more.",
         });
         input

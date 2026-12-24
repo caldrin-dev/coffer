@@ -133,8 +133,8 @@ pub enum LookEntry {
     },
     /// Transactions waiting for a review.
     TransactionsToCheck { count: u64 },
-    /// Transactions flagged `possible_duplicate`, reviewed or not. Each may count twice until it
-    /// is merged or told apart.
+    /// Transactions flagged `possible_duplicate`, of any date, reviewed or not. One purchase may
+    /// count twice until it is merged or told apart.
     PossibleDuplicates { count: u64 },
     /// An overspend at or below the auto-cover threshold, which free money absorbed.
     AutoCovered {

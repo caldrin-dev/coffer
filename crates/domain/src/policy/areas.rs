@@ -11,8 +11,8 @@ use crate::identity::Scope;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum WriteArea {
     /// Categorize, split, assign and review transactions, edit their payee and notes, merge
-    /// possible duplicates, take a merge back or tell them apart, and link or unlink the two
-    /// sides of a transfer.
+    /// two flagged as possible duplicates or tell them apart, take a merge back, and link or
+    /// unlink the two sides of a transfer.
     Review,
     /// Create and change categories and category groups.
     Categories,

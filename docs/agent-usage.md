@@ -97,7 +97,7 @@ A `write` or `admin` token names what it may change: one or more areas, or
 
 | Area | On the pages | Operations |
 |---|---|---|
-| `review` | Review transactions | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee and notes), `POST /api/v1/transactions/batch`, `POST /api/v1/transactions/{transaction_id}/merge`, `.../unmerge` and `.../dismiss-duplicate`, `POST /api/v1/transfer-links` and `DELETE /api/v1/transfer-links/{transfer_link_id}`. A merge takes any two transactions of one account, flagged or not, and removes the duplicate. Not deleting a transaction. |
+| `review` | Review transactions, merge flagged duplicates (not always undoable), undo merges, link and unlink transfers | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee and notes), `POST /api/v1/transactions/batch`, `POST /api/v1/transactions/{transaction_id}/merge`, `.../unmerge` and `.../dismiss-duplicate`, `POST /api/v1/transfer-links` and `DELETE /api/v1/transfer-links/{transfer_link_id}`. A merge takes only two of which one lists the other in `duplicate_candidates`, and removes the duplicate; any other pair, one told apart included, needs `everything`. Discarding a person's work needs both revisions. Not deleting a transaction. |
 | `categories` | Change categories | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}`, `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` |
 | `plan` | Change the plan | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}`, `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}`, `POST /api/v1/covers`, `DELETE /api/v1/covers/{cover_id}`, and `PATCH /api/v1/future/settings`. Not deleting a planned item. |
 | `balances` | Record balances | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` |
@@ -525,6 +525,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   transaction holding the notes, splits and review as the target; a
   duplicate with user state of its own, a transfer link included, is a 409
   `merge_conflict` unless `discard_duplicate_state` is `true`.
+  **A token without `everything`** merges only two of which one lists the other in `duplicate_candidates`
+  (403 otherwise), and sends both revisions with `discard_duplicate_state` (422 otherwise).
+  If both were entered by hand, the one you name as the target is kept, and the other can't come back.
   Two that each hold a posted record of one connection are two purchases and are refused (422), unless its
   bank never listed the two side by side. A bank can leave out a **posted record and list the purchase under
   a new id**: the new transaction is flagged with the earlier one, and both count until it is answered. Merge
@@ -551,7 +554,7 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   dismissal that went through is a 200 that changes nothing. The answer is remembered: no sync asks about the pair again, unless a
   provider takes back a record of one of the two or gives it a new id, which may ask once more. Another
   transaction can still be flagged with either: if one was entered by hand, each is asked about at once with
-  the next nearest of the amount, so read `flags` and `duplicate_candidates` in the answer. You can still merge a dismissed pair.
+  the next nearest of the amount, so read `flags` and `duplicate_candidates` in the answer. You can still merge a dismissed pair, with `everything`.
   Dismissals from before coffer remembered them may be asked about once more.
 - `POST /api/v1/transactions/{transaction_id}/unmerge` (`write`) moves one
   source record back into a transaction of its own. No sync asks about the two
@@ -1298,7 +1301,9 @@ in a merge. `candidates` are all of the transaction's `duplicate_candidates`:
 ```json
 [
   {"name": "merge_transactions", "arguments": {
-    "transaction_id": "<transaction kept>", "duplicate": "<its duplicate>"}},
+    "transaction_id": "<transaction kept>", "duplicate": "<its duplicate>",
+    "expected_revision": "<revision of the one kept>",
+    "expected_duplicate_revision": "<revision of its duplicate>"}},
   {"name": "unmerge_transaction", "arguments": {
     "transaction_id": "<transaction kept>", "source": "<source id>",
     "idempotency_key": "unmerge-shop"}},

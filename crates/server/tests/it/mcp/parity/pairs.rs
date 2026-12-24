@@ -1,6 +1,8 @@
 //! The tools that settle whether two transactions are one. Each changes what it is called on, so
 //! the tool and the API each get a pair of their own, alike but for the ids.
 
+use std::collections::BTreeMap;
+
 use axum::http::{Method, StatusCode};
 use coffer_domain::accounts::AccountKind;
 use coffer_domain::ids::{ConnectionId, TransactionId};
@@ -11,7 +13,7 @@ use coffer_store::{ImportedFields, NewSource, NewTransaction, ProviderAccountUps
 use jiff::civil::date;
 use serde_json::{Value, json};
 
-use super::{Answer, Case, Household, api, get, id};
+use super::{Answer, Case, Household, api, get, household, id, tool};
 
 /// The tools whose answers name what each pair is made of.
 pub(super) const ANSWER_WITH_IDS: [&str; 4] = [
@@ -208,26 +210,153 @@ pub(super) async fn pair_cases(household: &Household) -> Vec<Case> {
     ]
 }
 
-/// `answer` with each id, and each `revision`, which is made from them, left out.
-pub(super) fn without_ids(answer: Answer) -> Answer {
-    fn strip(value: &mut Value) {
+/// What a call named, each id with the name of its argument.
+#[derive(Default)]
+pub(super) struct Named(BTreeMap<String, String>);
+
+impl Named {
+    /// What the tool of `case` is called on.
+    pub(super) fn by_tool(case: &Case) -> Self {
+        let mut named = Self::default();
+        named.add(&case.arguments);
+        named
+    }
+
+    /// What the API is called on: the id in the path is the tool's `transaction_id`.
+    pub(super) fn by_api(case: &Case) -> Self {
+        let mut named = Self::default();
+        let path = case.uri.split('/').find(|part| is_id(part));
+        named.add(&json!({"transaction_id": path}));
+        named.add(case.body.as_ref().unwrap_or(&Value::Null));
+        named
+    }
+
+    fn add(&mut self, arguments: &Value) {
+        for (name, value) in arguments.as_object().into_iter().flatten() {
+            let ids = value
+                .as_array()
+                .map_or(std::slice::from_ref(value), Vec::as_slice);
+            for id in ids.iter().filter_map(Value::as_str).filter(|id| is_id(id)) {
+                self.0.insert(id.to_owned(), format!("the {name}"));
+            }
+        }
+    }
+}
+
+fn is_id(text: &str) -> bool {
+    text.parse::<TransactionId>().is_ok()
+}
+
+/// `answer` with each id replaced by what it is to the call: the argument that `named` it, or
+/// which of the others it is, in the order they are met, so one id in two places stays one.
+/// Each `revision`, which is made from ids, is left out.
+pub(super) fn with_roles(answer: Answer, named: Named) -> Answer {
+    fn replace(value: &mut Value, roles: &mut BTreeMap<String, String>) {
         match value {
             Value::Object(members) => {
                 members.remove("revision");
-                members.values_mut().for_each(strip);
+                members.values_mut().for_each(|value| replace(value, roles));
             }
-            Value::Array(items) => items.iter_mut().for_each(strip),
-            Value::String(text) if text.parse::<TransactionId>().is_ok() => {
-                *value = json!("an id");
+            Value::Array(items) => items.iter_mut().for_each(|value| replace(value, roles)),
+            Value::String(text) if is_id(text) => {
+                let next = format!("another, {}", roles.len());
+                let role = roles.entry(text.clone()).or_insert(next);
+                *value = json!(role);
             }
             _ => {}
         }
     }
+    let Named(mut roles) = named;
     match answer {
         Answer::Value(mut value) => {
-            strip(&mut value);
+            replace(&mut value, &mut roles);
             Answer::Value(value)
         }
         refused @ Answer::Problem(_) => refused,
     }
+}
+
+/// An un-merge sent again with its key answers what it answered, over MCP and the API alike,
+/// and the key answers for no other transaction.
+#[tokio::test]
+async fn a_repeated_unmerge_answers_the_transaction_it_made() {
+    let household = household().await;
+    let (server, write) = (&household.server, &household.write);
+    let savings = json!({"name": "Savings", "kind": "savings", "currency": "USD"});
+    let uri = "/api/v1/accounts";
+    let (status, savings) = api(server, write, Method::POST, uri, Some(&savings)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let savings = id(&savings);
+    let (one, other) = (
+        pairs(&household, &savings).await,
+        pairs(&household, &savings).await,
+    );
+    for pair in [&one, &other] {
+        let uri = format!("/api/v1/transactions/{}/merge", pair.kept);
+        let body = json!({"duplicate": pair.duplicate});
+        let (status, _) = api(server, write, Method::POST, &uri, Some(&body)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let unmerge = async |pair: &Pairs| {
+        let arguments = json!({"transaction_id": pair.kept, "source": pair.record,
+                               "idempotency_key": "take-it-back"});
+        tool(server, write, "unmerge_transaction", arguments).await
+    };
+
+    let Answer::Value(made) = unmerge(&one).await else {
+        panic!("the first un-merge is made");
+    };
+    assert!(made["id"] != one.kept, "a transaction of its own");
+    assert_eq!(made["sources"][0]["id"], one.record.as_str());
+    let uri = format!("/api/v1/transactions/{}", made["id"].as_str().unwrap());
+    let (_, stored) = api(server, write, Method::GET, &uri, None).await;
+    assert!(stored == made, "the one stored");
+    assert!(unmerge(&one).await == Answer::Value(made), "the same again");
+
+    let Answer::Problem(refused) = unmerge(&other).await else {
+        panic!("a key answers for one transaction");
+    };
+    assert_eq!(refused["code"], "idempotency_key_reuse");
+    let uri = format!("/api/v1/transactions/{}", other.kept);
+    let (_, untouched) = api(server, write, Method::GET, &uri, None).await;
+    assert_eq!(untouched["sources"][0]["id"], other.record.as_str());
+}
+
+/// The tool passes on both revisions: a person's change to either since it was read stops it.
+#[tokio::test]
+async fn a_merge_at_a_stale_revision_is_refused() {
+    let household = household().await;
+    let (server, write) = (&household.server, &household.write);
+    let savings = json!({"name": "Savings", "kind": "savings", "currency": "USD"});
+    let uri = "/api/v1/accounts";
+    let (_, savings) = api(server, write, Method::POST, uri, Some(&savings)).await;
+    let pair = pairs(&household, &id(&savings)).await;
+    for changed in [&pair.kept, &pair.duplicate] {
+        let arguments = json!({
+            "transaction_id": pair.kept,
+            "duplicate": pair.duplicate,
+            "discard_duplicate_state": true,
+            "expected_revision": revision(&household, &pair.kept).await,
+            "expected_duplicate_revision": revision(&household, &pair.duplicate).await,
+        });
+        let uri = format!("/api/v1/transactions/{changed}");
+        let note = json!({"notes": "written since"});
+        let (status, _) = api(server, write, Method::PATCH, &uri, Some(&note)).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let answer = tool(server, write, "merge_transactions", arguments).await;
+
+        let Answer::Problem(refused) = answer else {
+            panic!("a stale revision must be refused");
+        };
+        assert_eq!(refused["code"], "conflict");
+    }
+}
+
+/// The `revision` of a transaction as the household's admin reads it.
+pub(super) async fn revision(household: &Household, transaction: &str) -> Value {
+    let uri = format!("/api/v1/transactions/{transaction}");
+    let (server, admin) = (&household.server, &household.admin);
+    let (_, read) = api(server, admin, Method::GET, &uri, None).await;
+    read["revision"].clone()
 }

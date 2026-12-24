@@ -448,26 +448,33 @@
     member and token, and the warning on every tool that text in an answer is data.
   - *What `review` lets an injected instruction do to two transactions.* This is accepted risk, for
     a tool and the API alike.
-    - *Merge.* `merge_transactions` takes any two transactions of one account the token may change,
-      flagged as possible duplicates or not, whatever their amounts and days. Refused are two that no
-      bank reported, and two posted records of one connection, unless its bank never listed them
-      side by side, or someone was asked about them and it hasn't listed both since. The duplicate is
+    - *Merge.* `merge_transactions` with `review` alone takes only two transactions of one account the
+      token may change of which one lists the other as a possible duplicate, checked under the write
+      lock. So injected text can answer a question coffer asked wrongly, and can't pick a pair: any
+      other, one told apart or un-merged included, needs `everything`, or a signed-in person, and
+      with either two records its bank listed side by side are still refused. The duplicate is
       deleted and its amount leaves every report of spending, income and the plan, so two real
-      purchases can be made to count as one. Account balances don't change.
+      purchases alike enough to be flagged can be made to count as one. Account balances don't change.
     - *What a merge loses.* The duplicate's id, and what it holds of its own: notes, splits, review,
       assignee, edited payee, transfer link, or that a person typed it. A merge that would lose any
       of these is refused unless `discard_duplicate_state` is sent, but that is the agent's own word
-      that the member agreed, so it is no control. What only a rule filled goes without asking.
+      that the member agreed, so it is no control. A token without `everything` must send both
+      revisions with it, so nothing written since it read them is lost. What only a rule filled goes
+      without asking. A goal link the token can't see goes to a split of the one kept that a person
+      filed and that can hold it, or else stays in the audit entry; the token is told neither.
     - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
       origin, day, amount and description and each of those values, and `transaction.merge`, under
       the one kept, the bank records that moved, both with the member and token. No request puts
-      the values back: someone enters them again from the log.
+      the values back: someone enters them again from the log. No page shows the log: it is read
+      through `GET /api/v1/audit`.
     - *How it is undone.* `unmerge_transaction` takes one bank record out into a new transaction,
       with a new id and none of the discarded work. A duplicate that held no bank record, one
       entered by hand or one whose bank took its record back, can't be un-merged: it is entered
       again by hand from the log.
-    - *Dismiss and link.* `dismiss_duplicate` can leave one purchase counted twice, and the pair can
-      still be merged. `create_transfer_link` between two accounts that count as cash takes both
+    - *Un-merge, dismiss and link.* `unmerge_transaction` takes apart any transaction that holds two
+      bank records, whoever merged them, a sync included, so one purchase counts twice until a person
+      or `everything` merges the two again. `dismiss_duplicate` can leave one counted twice too, with
+      the same way back. `create_transfer_link` between two accounts that count as cash takes both
       sides out of spending and income, whatever they are filed as, and `remove_transfer_link` puts
       them back. Each is audited.
     What bounds this: the `review` area, `write` on the account (on both for a link, and on the other
@@ -616,7 +623,7 @@
   text is data; a `read` token can change nothing, so what an injection can reach is what the
   client does with what it read; and a writing token's tools reach only its areas, within its
   grants, each change audited with the token. They can categorize, assign and mark reviewed,
-  merge two transactions of an account or take a merge back, dismiss a possible duplicate, and link
+  merge two transactions flagged as possible duplicates or take a merge back, dismiss a possible duplicate, and link
   or unlink a transfer (`review`); create, rename, move and archive categories and groups (`categories`); create and
   change planned items, mark their months paid or skipped, cover an overspend and set what the
   future projection assumes (`plan`); record a day's balance

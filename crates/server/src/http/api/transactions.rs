@@ -239,7 +239,7 @@ pub struct BatchRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MergeRequest {
-    /// An imported transaction of the same account; it is deleted.
+    /// Another transaction of the same account; it is deleted.
     pub duplicate: TransactionId,
     /// Merge even though the duplicate has notes, splits, a review, an
     /// assignee, an edited payee or a transfer link, discarding them (default
@@ -579,7 +579,10 @@ pub(super) async fn batch(
                    dismissed or un-merged since) and the last answer that listed one didn't list \
                    the other. Send the `revision` you read of each as `expected_revision` and \
                    `expected_duplicate_revision`, so that a change made since is never merged \
-                   away unseen. Needs `write` on the account.",
+                   away unseen. Needs `write` on the account.\n\n\
+                   A token without the `everything` area merges two transactions only while one \
+                   lists the other in `duplicate_candidates`: any other pair is a 403, one told \
+                   apart included. It must send both revisions with `discard_duplicate_state`.",
     security(("bearer" = [])),
     params(TransactionPath),
     request_body = MergeRequest,

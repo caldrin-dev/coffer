@@ -48,7 +48,10 @@ const EVERYTHING_HINT: &str = "Every change above, and those no choice above cov
 
 const fn label(area: WriteArea) -> &'static str {
     match area {
-        WriteArea::Review => "Review transactions",
+        WriteArea::Review => {
+            "Review transactions, merge flagged duplicates (not always undoable), undo merges, link \
+             and unlink transfers"
+        }
         WriteArea::Categories => "Change categories",
         WriteArea::Plan => "Change the plan",
         WriteArea::Balances => "Record balances",
@@ -59,9 +62,12 @@ const fn label(area: WriteArea) -> &'static str {
 const fn hint(area: WriteArea) -> &'static str {
     match area {
         WriteArea::Review => {
-            "Categorize, split, assign and review transactions, edit their payee and notes, merge \
-             possible duplicates or tell them apart, and link transfers between accounts. A merge \
-             removes the duplicate."
+            "Categorize, split, assign and review transactions and edit their payee and notes. \
+             Merge two that coffer flagged as possible duplicates, tell them apart, or undo a \
+             merge, anyone's. Link and unlink transfers between accounts. A merge deletes the \
+             duplicate. Undoing it brings back what the bank reported, but not notes, splits or \
+             other work the merge discarded, nor a transaction someone entered by hand: only the \
+             audit log keeps those."
         }
         WriteArea::Categories => "Create, change and archive categories and their groups.",
         WriteArea::Plan => {

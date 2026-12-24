@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::super::{Answer, tool};
 use super::covers::cover_cases;
-use super::pairs::pair_cases;
+use super::pairs::{pair_cases, revision};
 use super::{api, household, listed_tools};
 
 const GUIDE: &str = include_str!("../../../../../../docs/agent-usage.md");
@@ -85,6 +85,7 @@ async fn the_guide_shows_a_call_that_works_for_every_writing_tool() {
         let case = pairs.iter().find(|case| case.tool == name).unwrap();
         case.arguments[argument].clone()
     };
+    let of_revision = async |id: Value| revision(&household, id.as_str().unwrap()).await;
     let ids = BTreeMap::from([
         ("<transaction id>", json!(household.transaction)),
         ("<revision>", read["revision"].clone()),
@@ -104,6 +105,14 @@ async fn the_guide_shows_a_call_that_works_for_every_writing_tool() {
         (
             "<its duplicate>",
             of_pair("merge_transactions", "duplicate"),
+        ),
+        (
+            "<revision of the one kept>",
+            of_revision(of_pair("merge_transactions", "transaction_id")).await,
+        ),
+        (
+            "<revision of its duplicate>",
+            of_revision(of_pair("merge_transactions", "duplicate")).await,
         ),
         ("<source id>", of_pair("unmerge_transaction", "source")),
         (

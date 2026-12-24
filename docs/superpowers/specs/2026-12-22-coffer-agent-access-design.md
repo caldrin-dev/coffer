@@ -128,10 +128,14 @@ the API.
 2026-12-22). Not chosen: a person approving every change, and adding tools under today's scopes.
 
 **Agents settle duplicates and transfers** (owner's decision, 2026-12-24, cof-1526). `review` also opens
-possible duplicates and transfer links, and taking either back. A token that held `review` gains them. A
-merge takes any two transactions of one account that can be merged, flagged or not, and removes the
-duplicate. Its bank records move, and un-merging gives each a new transaction. What a merge discards of a
-person's work, only when told to, stays in the audit log and is entered again by hand. A duplicate without
+possible duplicates and transfer links, and taking either back. A token that held `review` gains them, and
+the token list, the permission form and the upgrade notes say so. With `review` alone a merge takes only two
+transactions that coffer asks about, one listing the other as a possible duplicate, checked under the write
+lock. Any other pair, one told apart or un-merged included, takes `everything` or a signed-in person. The
+duplicate is removed. Its bank records move, and un-merging gives each a new transaction. What a merge
+discards of a person's work, only when told to and at both revisions the token read, stays in the audit log
+and is entered again by hand. A goal link the token can't see goes to a split of the one kept that a person
+filed and that can hold it, or stays in the audit entry alone. The token is told neither. A duplicate without
 a bank record can't be un-merged. Rules stay with `everything`, and no tool changes one.
 
 Designer's calls, open to override:
