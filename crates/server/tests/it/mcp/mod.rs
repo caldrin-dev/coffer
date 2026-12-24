@@ -11,6 +11,7 @@ mod categories;
 mod emergency_fund;
 mod parity;
 mod plan;
+mod sizes;
 mod sync;
 mod transport;
 mod writer;
@@ -116,10 +117,8 @@ pub(crate) async fn tool(
     let result = &answer["result"];
     let text: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
     if result["isError"] == true {
-        assert!(result.get("structuredContent").is_none());
         Answer::Problem(text)
     } else {
-        assert_eq!(result["structuredContent"], text);
         Answer::Value(text)
     }
 }

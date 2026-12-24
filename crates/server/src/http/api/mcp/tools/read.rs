@@ -3,6 +3,7 @@
 use axum::extract::State;
 use utoipa::openapi::path::ParameterIn::{Path, Query};
 
+use super::super::schema::{COMPACT, VIEW};
 use super::{Needs, Row, as_operation, reply};
 use crate::http::api::extract::{TypedJson, TypedPath, TypedQuery};
 use crate::http::api::needs_a_look;
@@ -156,9 +157,10 @@ pub(super) const ROWS: &[Row] = &[
         lead: "Search transactions. Accounts this token sees only at `balances` are left out \
                without a word, so an empty page means nothing it can read. Pages with the \
                `next` cursor. Use `amount`, never `amount_raw`, for which way money moved.",
-        input: as_operation,
+        input: |operation| operation.input_compact(None),
         call: |mut call| {
             Box::pin(async move {
+                call.arguments.set_default(VIEW, COMPACT);
                 let query = call.arguments.take(&Query)?;
                 call.arguments.finish()?;
                 reply(transactions::list(State(call.state), call.actor, TypedQuery(query)).await)
@@ -177,13 +179,14 @@ pub(super) const ROWS: &[Row] = &[
                transaction's page. With the \
                owner, settle them through `review_transactions`. Don't review what you aren't \
                sure of: ask a member.",
-        input: |operation| operation.input(Some(REVIEW_QUEUE_FILTER)),
+        input: |operation| operation.input_compact(Some(REVIEW_QUEUE_FILTER)),
         call: |mut call| {
             Box::pin(async move {
                 if call.arguments.has(REVIEW_QUEUE_FILTER) {
                     return Err(Problem::invalid_request("an argument is not recognised"));
                 }
                 call.arguments.set(REVIEW_QUEUE_FILTER, "unreviewed");
+                call.arguments.set_default(VIEW, COMPACT);
                 let query = call.arguments.take(&Query)?;
                 call.arguments.finish()?;
                 reply(transactions::list(State(call.state), call.actor, TypedQuery(query)).await)

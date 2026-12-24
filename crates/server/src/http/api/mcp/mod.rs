@@ -4,7 +4,7 @@
 //! There is no second way in. A request is authenticated exactly as `/api/v1` is
 //! ([`ApiActor`], a bearer token and never the session cookie), and every tool calls the
 //! handler of its API operation, so scopes, grants, audit and what a hidden account looks
-//! like can't differ. Each tool's schemas are read from the `OpenAPI` document.
+//! like can't differ. The schema of each tool's arguments is read from the `OpenAPI` document.
 //!
 //! Each request stands alone: no session is kept, as the protocol's current revision asks
 //! (older clients are answered the same way), so a token is read on every request and
@@ -219,7 +219,7 @@ impl rmcp::ServerHandler for Handler {
             return Err(ErrorData::invalid_params("no such tool", None));
         };
         let result = match guarded(&self.running, context.ct.cancelled(), TOOL_LIMIT, work).await {
-            Ok(value) => CallToolResult::structured(value),
+            Ok(value) => answered(&value),
             Err(problem) => refused(&problem),
         };
         Ok(result.into())
@@ -230,7 +230,14 @@ impl rmcp::ServerHandler for Handler {
     }
 }
 
-/// A problem as the model reads it: the API's body, as a result with `isError` set, since
+/// An answer as the model reads it: the API's JSON as text, which every client reads, and
+/// once. `structuredContent` would carry the same again, since the protocol asks for the text
+/// beside it, and a client may hand a model both.
+fn answered(value: &Value) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(value.to_string())])
+}
+
+/// A problem as the model reads it:the API's body, as a result with `isError` set, since
 /// a refusal is something it can act on and not a failure of the protocol.
 fn refused(problem: &Problem) -> CallToolResult {
     let text = serde_json::to_string(&problem.body()).unwrap_or_default();
