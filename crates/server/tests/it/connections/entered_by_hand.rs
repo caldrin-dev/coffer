@@ -214,17 +214,17 @@ async fn an_answer_in_the_account_a_bound_one_left_ends_with_its_removed_hold() 
     let checking = world.account("Checking", "USD").await;
     let euros = world.account("Euro account", "EUR").await;
     let entered = world.enter(checking, -400).await;
-    let mut hold = txn("a", "-4.00");
-    hold.pending = true;
+    let mut coffee = txn("a", "-4.00");
+    coffee.pending = true;
     world
-        .sync_once(vec![reported("acct-1", "USD", None, vec![hold])])
+        .sync_once(vec![reported("acct-1", "USD", None, vec![coffee])])
         .await;
     world.bind_answer(checking).await;
     let all = world.transactions(checking).await;
-    let held = all.iter().find(|one| one.id != entered).unwrap().id;
+    let imported = all.iter().find(|one| one.id != entered).unwrap().id;
     let ledger = &world.server.ledger;
     let answered = ledger
-        .dismiss_duplicate(&world.alice, held, &[entered])
+        .dismiss_duplicate(&world.alice, imported, &[entered])
         .await;
     answered.unwrap();
     let fed = world.provider_account("acct-1").await.id;

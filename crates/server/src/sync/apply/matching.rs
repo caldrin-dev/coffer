@@ -227,9 +227,14 @@ impl Apply<'_> {
     pub(super) async fn place_new(
         &mut self,
         account: &AccountRecord,
-        new: Vec<Unplaced>,
+        mut new: Vec<Unplaced>,
         repriced: Vec<Repriced>,
     ) -> Result<(), SyncError> {
+        for one in &mut new {
+            if let Some(relisted) = self.relisted.get(&one.record.provider_id) {
+                one.apart.extend(&relisted.apart);
+            }
+        }
         let named = self.named_replacements(&new).await?;
         let incoming: Vec<Incoming> = new
             .iter()
@@ -500,36 +505,10 @@ impl Apply<'_> {
                     && source.connection == self.connection
                     && !self.is_vanished(&source.id)
             });
-            let joins = free
-                && !self
-                    .lost_what_it_was_told_from(transaction, &one.record)
-                    .await?;
+            let joins = free && !one.apart.contains(&transaction);
             found.push(joins.then_some(Replaced::Transaction(transaction)));
         }
         Ok(found)
-    }
-
-    /// Whether someone said `transaction` is another purchase than one that loses, in this
-    /// fetch, a record naming what `record` names: `record` is that one under a new id.
-    async fn lost_what_it_was_told_from(
-        &mut self,
-        transaction: TransactionId,
-        record: &Record,
-    ) -> Result<bool, SyncError> {
-        let told = self.told.iter();
-        let told = told.filter(|side| side.transaction == transaction);
-        let others: Vec<TransactionId> = told.map(|side| side.from).collect();
-        for other in others {
-            let sources = self.tx.sources_of(other).await?;
-            if sources.iter().any(|source| {
-                source.connection == self.connection
-                    && source.replaces == record.replaces
-                    && self.is_vanished(&source.id)
-            }) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     /// The account's imported transactions near the days from `first` to `last`.

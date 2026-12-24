@@ -24,6 +24,7 @@ use super::{
 
 mod any_order;
 mod batches;
+mod lasting;
 mod merged;
 mod named;
 mod new_account_id;

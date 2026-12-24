@@ -730,9 +730,11 @@ it replaces, and a record joins at most one transaction.
   another record of the fetch took it, the record goes on to M3. When the one named is
   new in the same fetch, it joins the transaction the naming record goes to. A name says
   nothing where a person said the two are two purchases, nor when the bill they said it of
-  is gone from the same fetch and this one, a new id for it, names the same record. Accepted: the
-  answer isn't kept for that new id, so an unbind and a bind after it can join the two, and so can
-  such a new id listed while the account is unbound.
+  is gone from the same fetch and this one, a new id for it, names the same record. What was said of
+  the bill is then said of the new id, whether the account is bound or not, and while unbound the new
+  id takes the bill's place, not the hold's. Where several bills are gone or several new ids name the
+  hold, nobody knows which is which: each new id keeps only that it isn't the hold. Two that a person
+  merged since are one purchase, and the name counts.
 - **M3 Same amount, same non-empty key.** Records and candidates of one amount and
   key pair one for one: as many pairs as the 4 days allow, then the fewest days
   apart in total, then the earliest. A posted record goes to a hold of its connection

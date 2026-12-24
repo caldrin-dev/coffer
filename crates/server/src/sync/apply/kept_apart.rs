@@ -4,16 +4,16 @@
 //! there. Once one is gone the answer has ended, and what it kept from being asked is looked
 //! at again. It is never merged by itself.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use coffer_domain::ids::{ConnectionId, TransactionId};
+use coffer_domain::ids::{ConnectionId, SourceRecordId, TransactionId};
 use coffer_domain::matching::{DATE_TOLERANCE_DAYS, REGROUPED_DAYS};
 use coffer_store::{AccountRecord, KeptApart, ProviderAccountRecord, SourceRecord, StoreTx};
 use jiff::civil::Date;
 use jiff::{Span, Timestamp};
 
-use super::Apply;
 use super::regrouping::{Changed, Reporter};
+use super::{Apply, Record};
 use crate::sync::SyncError;
 
 /// How many days past a purchase a provider may be and still report it: it dates one a day
@@ -193,7 +193,84 @@ pub(super) async fn flag_beside(
     apply.flag_regroupable(&account).await
 }
 
+/// What a new record of a fetch is under a new id: a bill the fetch takes back, which named the
+/// same hold and which someone said is another purchase than that hold.
+#[derive(Debug, Clone)]
+pub(super) struct Relisted {
+    /// The bills taken back. With several, nobody knows which one it is.
+    pub(super) bills: Vec<SourceRecordId>,
+    /// The transaction of the hold it names, which it isn't.
+    hold: TransactionId,
+    /// It is the only new record for the only bill, so all that was said of that is said of it.
+    alone: bool,
+    /// The transactions it was told apart from.
+    pub(super) apart: Vec<TransactionId>,
+}
+
 impl Apply<'_> {
+    /// Finds which of `records`, those of this fetch, are [`Relisted`] ones.
+    pub(super) async fn find_relisted(&mut self, records: &[Record]) -> Result<(), SyncError> {
+        if self.vanished.is_empty() && self.vanishing.is_empty() {
+            return Ok(());
+        }
+        let mut naming: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for record in records {
+            if let Some(named) = record.replaces.as_deref() {
+                naming.entry(named).or_default().push(&record.provider_id);
+            }
+        }
+        for (named, by) in naming {
+            let Some(hold) = self.tx.find_source(self.connection, named).await? else {
+                continue;
+            };
+            if hold.provider_account != self.provider_account {
+                continue;
+            }
+            let mut told = self.tx.told_apart_naming(hold.id).await?;
+            told.retain(|(bill, _)| self.is_vanished(bill));
+            let Some(&(_, hold)) = told.first() else {
+                continue;
+            };
+            let bills: Vec<SourceRecordId> = told.into_iter().map(|(bill, _)| bill).collect();
+            let mut new = Vec::new();
+            for id in by {
+                if self.tx.find_source(self.connection, id).await?.is_none() {
+                    new.push(id);
+                }
+            }
+            let mut apart = vec![hold];
+            let mut alone = false;
+            if let ([bill], [_]) = (bills.as_slice(), new.as_slice()) {
+                alone = true;
+                apart.extend(self.tx.told_apart_from_record(*bill).await?);
+            }
+            let relisted = Relisted {
+                bills,
+                hold,
+                alone,
+                apart,
+            };
+            let new = new.into_iter();
+            self.relisted
+                .extend(new.map(|id| (id.to_owned(), relisted.clone())));
+        }
+        Ok(())
+    }
+
+    /// What someone said of the bills that `source`, just stored, is under a new id is said of
+    /// it too.
+    pub(super) async fn tell_of_relisted(
+        &mut self,
+        source: SourceRecordId,
+        relisted: &Relisted,
+    ) -> Result<(), SyncError> {
+        let from = (!relisted.alone).then_some(relisted.hold);
+        for bill in &relisted.bills {
+            self.tx.tell_of_too(*bill, source, from).await?;
+        }
+        Ok(())
+    }
+
     /// The answers of `account` that stand without the records about to vanish.
     pub(super) async fn standing(
         &mut self,
