@@ -516,15 +516,15 @@ impl Ledger {
         // A manual transaction has no imported payee: the one given is the
         // member's own.
         if let Some(chosen) = chosen_payee {
-            record = tx
-                .update_user_fields(
-                    record.id,
-                    UserFieldChanges {
-                        payee: Some(PayeeChange::Set(chosen)),
-                        ..UserFieldChanges::new(now)
-                    },
-                )
-                .await?;
+            tx.update_user_fields(
+                record.id,
+                UserFieldChanges {
+                    payee: Some(PayeeChange::Set(chosen)),
+                    ..UserFieldChanges::new(now)
+                },
+            )
+            .await?;
+            record = tx.get_transaction(record.id).await?;
         }
         let changes = AuditChanges::new()
             .set("account", record.account)
