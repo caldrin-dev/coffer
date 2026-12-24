@@ -92,8 +92,9 @@ pub(super) fn terms(item: &PlannedItemRecord) -> PlanTerms<'_> {
 
 /// Removes those of `settlements` that no longer say what their month owes now that the item went
 /// from `before` to `after`, as [`settlement_after`] decides. Returns what is left and what went.
-/// The answers given about each bill stay either way, on the dates they were given for: a change of
-/// plan never changes what was said to be paid (bill matching design §7).
+/// The answers given about each bill stay either way, on the dates they were given for or with what
+/// was paid of it: a change of plan never changes what was said to be paid (bill matching design
+/// §7).
 ///
 /// # Errors
 ///

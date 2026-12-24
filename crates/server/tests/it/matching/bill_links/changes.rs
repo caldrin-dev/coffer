@@ -3,8 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use coffer_domain::bills::LinkBasis;
+use coffer_domain::bills::{BillAnswer, BillSaid, LinkBasis};
 use coffer_domain::plan::{CalendarMonth, PlanItemType, PlanSpending};
+use coffer_store::BillAnswerRecord;
 
 use super::*;
 
@@ -39,7 +40,7 @@ struct Shown {
     planned: i64,
     kept: Option<i64>,
     links: Links,
-    is_answered: bool,
+    said: Option<BillSaid>,
 }
 
 impl Shown {
@@ -67,6 +68,8 @@ struct Item {
     bills: BTreeMap<Date, Shown>,
     /// The amounts kept on days without a bill.
     left: BTreeMap<Date, i64>,
+    /// How many there are, on days without a bill too.
+    answers: usize,
 }
 
 impl Item {
@@ -105,9 +108,10 @@ impl Item {
         }
         for one in &stored.records.answers {
             if let Some(bill) = bills.get_mut(&one.answer.bill.on) {
-                bill.is_answered = true;
+                bill.said = Some(one.answer.said);
             }
         }
+        let answers = stored.records.answers.len();
         let mut left = BTreeMap::new();
         for one in &stored.records.amounts {
             match bills.get_mut(&one.bill.on) {
@@ -121,7 +125,36 @@ impl Item {
             is_one_off,
             bills,
             left,
+            answers,
         }
+    }
+
+    /// What a change of plan that made `after` of this did wrong to the answers.
+    fn words_wrong_after(&self, after: &Self) -> Option<&'static str> {
+        if self.answers != after.answers {
+            return Some("an answer was lost");
+        }
+        for (on, was) in &self.bills {
+            let Some(to) = self.went(*on, after) else {
+                continue;
+            };
+            let now = &after.bills[&to];
+            if was.said.is_none() || was.links.is_empty() {
+                continue;
+            }
+            if now.said != was.said {
+                return Some("an answer left what was paid");
+            }
+            let is_closed = was.said != Some(BillSaid::StillOwed);
+            if is_closed && now.links != was.links {
+                return Some("a bill closed by an answer lost its payment");
+            }
+            let is_paid = is_closed && was.said != Some(BillSaid::Skipped);
+            if is_paid && now.amount() != was.amount() {
+                return Some("a bill closed by an answer shows another amount");
+            }
+        }
+        None
     }
 
     fn of_month(&self, on: Date) -> Vec<Date> {
@@ -168,7 +201,7 @@ impl Item {
                 Some(from) => self.bills[&from].amount(),
                 None => self.left.get(on).copied().unwrap_or(now.planned),
             };
-            let is_answered = self.bills.get(on).is_some_and(|was| was.is_answered);
+            let is_answered = self.bills.get(on).is_some_and(|was| was.said.is_some());
             if kept != own && !is_answered {
                 return Some("a bill shows the amount of another");
             }
@@ -334,8 +367,45 @@ impl Life {
         let at = chance.below(2);
         let before = self.read().await;
         let patch = patch(chance, before[at].is_one_off);
-        self.send(Method::PATCH, at, "", Some(&patch), &before)
+        let sent = self.send(Method::PATCH, at, "", Some(&patch), &before);
+        if let Some(wrong) = sent.await {
+            return Some(wrong);
+        }
+        let after = self.read().await;
+        let mut both = before.iter().zip(&after);
+        both.find_map(|(before, after)| before.words_wrong_after(after))
+    }
+
+    /// A member says that what was paid of some bill was all of it, or that the rest is owed.
+    async fn answer(&self, chance: &mut Chance) {
+        let at = chance.below(2);
+        let read = self.read().await;
+        let linked = read[at]
+            .bills
+            .iter()
+            .filter(|(_, bill)| !bill.links.is_empty());
+        let linked: Vec<Date> = linked.map(|(on, _)| *on).collect();
+        if linked.is_empty() {
+            return;
+        }
+        let answer = BillAnswer {
+            bill: BillId {
+                item: self.items[at],
+                on: chance.of(&linked),
+            },
+            said: chance.of(&[
+                BillSaid::PaidInFull,
+                BillSaid::PaidInFull,
+                BillSaid::StillOwed,
+            ]),
+        };
+        let mut tx = self.rent.world.server.store.begin().await.unwrap();
+        let by = self.rent.by();
+        let at = self.rent.world.server.clock.now();
+        tx.put_bill_answer(&BillAnswerRecord { answer, by, at })
             .await
+            .unwrap();
+        tx.commit().await.unwrap();
     }
 
     async fn settle(&self, chance: &mut Chance) -> Option<&'static str> {
@@ -375,6 +445,7 @@ impl Life {
 
 async fn a_life_holds(seed: u64) -> Result<usize, String> {
     let mut chance = Chance(seed);
+    let mut words = Chance(!seed);
     let mut life = Life::new(seed.is_multiple_of(3)).await;
     let mut done: Vec<String> = Vec::new();
     let mut linked = 0;
@@ -382,6 +453,10 @@ async fn a_life_holds(seed: u64) -> Result<usize, String> {
         let (what, wrong) = match chance.below(10) {
             0 | 1 => {
                 life.pay(&mut chance).await;
+                // Their own chance, so that the other households live as they would without.
+                if !seed.is_multiple_of(2) {
+                    life.answer(&mut words).await;
+                }
                 ("pay", None)
             }
             2 => {
