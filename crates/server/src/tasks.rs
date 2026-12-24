@@ -3,12 +3,102 @@
 //! panic happened and never what it said, since a [`JoinError`]'s text holds
 //! the panic's message (the panic hook has logged where it was).
 //!
+//! [`Outliving`] is for work a request asked for and that may not stop halfway:
+//! it goes on when the request goes away, and is never started again.
+//!
 //! [`JoinError`]: tokio::task::JoinError
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::watch;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
+use tracing::Instrument as _;
+
+/// How many pieces of [`Outliving`] work go on at once. A household needs one or
+/// two; the limit keeps a caller who leaves again and again from piling them up.
+const OUTLIVING_AT_ONCE: u32 = 8;
+
+/// The work ended in a panic, so it has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Panicked;
+
+/// Runs `work` in a task of its own, so that a panic in it ends nothing else. The
+/// work goes on if the caller is dropped.
+pub(crate) async fn run_apart<F>(task: &'static str, work: F) -> Result<F::Output, Panicked>
+where
+    F: Future<Output: Send + 'static> + Send + 'static,
+{
+    tokio::spawn(work.in_current_span()).await.map_err(|err| {
+        tracing::error!(task, panicked = err.is_panic(), "a task ended abnormally");
+        Panicked
+    })
+}
+
+/// Work that outlives the request that asked for it, a bounded number at a time,
+/// and that the server waits for before it stops.
+#[derive(Debug, Clone)]
+pub(crate) struct Outliving {
+    places: Arc<Semaphore>,
+}
+
+impl Default for Outliving {
+    fn default() -> Self {
+        Self {
+            places: Arc::new(Semaphore::new(OUTLIVING_AT_ONCE as usize)),
+        }
+    }
+}
+
+impl Outliving {
+    /// Waits for a place to work in. Nothing has started yet, so a caller dropped
+    /// here leaves nothing behind.
+    pub(crate) async fn place(&self) -> Place {
+        Place {
+            // An error means the semaphore is closed, and nothing closes it.
+            _held: Arc::clone(&self.places).acquire_owned().await.ok(),
+        }
+    }
+
+    /// Resolves once no work goes on. Call it when no request can start any.
+    pub(crate) async fn finished(&self) {
+        // Every place is free only when nobody works; they are given back at once.
+        drop(self.places.acquire_many(OUTLIVING_AT_ONCE).await);
+    }
+}
+
+/// A place among the work that goes on at once, free again when it is dropped.
+#[derive(Debug)]
+pub(crate) struct Place {
+    _held: Option<OwnedSemaphorePermit>,
+}
+
+impl Place {
+    /// Runs `work` to its end in this place, and answers what it answers. When the
+    /// caller is dropped first, `unheard` gets the answer instead.
+    pub(crate) async fn run<F, U>(
+        self,
+        task: &'static str,
+        work: F,
+        unheard: impl FnOnce(Result<F::Output, Panicked>) -> U + Send + 'static,
+    ) -> Result<F::Output, Panicked>
+    where
+        F: Future<Output: Send + 'static> + Send + 'static,
+        U: Future<Output = ()> + Send + 'static,
+    {
+        let (answer, heard) = oneshot::channel();
+        let outliving = async move {
+            let _place = self;
+            if let Err(result) = answer.send(run_apart(task, work).await) {
+                tracing::info!(task, "finished after its request went away");
+                unheard(result).await;
+            }
+        };
+        // Not joined: it ends by itself, and `Outliving::finished` waits for it.
+        drop(tokio::spawn(outliving.in_current_span()));
+        heard.await.unwrap_or(Err(Panicked))
+    }
+}
 
 /// The first and the longest wait after an error.
 const BACKOFF_START: Duration = Duration::from_secs(1);
@@ -85,10 +175,69 @@ impl Backoff {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+    use std::time::Duration;
 
-    use tokio::sync::watch;
+    use tokio::sync::{oneshot, watch};
 
-    use super::{BACKOFF_MAX, BACKOFF_START, Backoff, supervise};
+    use super::{
+        BACKOFF_MAX, BACKOFF_START, Backoff, OUTLIVING_AT_ONCE, Outliving, Panicked, supervise,
+    };
+
+    /// Longer than anything here takes; the clock is paused, so it costs nothing.
+    const LONG: Duration = Duration::from_secs(60);
+
+    #[tokio::test(start_paused = true)]
+    async fn work_goes_on_without_its_caller_and_is_waited_for() {
+        let outliving = Outliving::default();
+        let (release, released) = oneshot::channel::<()>();
+        let (tell, told) = oneshot::channel();
+        let place = outliving.place().await;
+        let calling = place.run(
+            "test",
+            async {
+                released.await.unwrap();
+                "finished"
+            },
+            async move |result| tell.send(result).unwrap(),
+        );
+        assert!(tokio::time::timeout(LONG, calling).await.is_err());
+        assert!(
+            tokio::time::timeout(LONG, outliving.finished())
+                .await
+                .is_err(),
+            "the work still goes on"
+        );
+        release.send(()).unwrap();
+        outliving.finished().await;
+        assert_eq!(told.await.unwrap(), Ok("finished"));
+    }
+
+    #[tokio::test]
+    async fn a_panic_is_an_answer_and_frees_the_place() {
+        let outliving = Outliving::default();
+        let result: Result<(), Panicked> = outliving
+            .place()
+            .await
+            .run("test", async { panic!("scripted panic") }, async |_| {})
+            .await;
+        assert_eq!(result, Err(Panicked));
+        outliving.finished().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_so_much_work_goes_on_at_once() {
+        let outliving = Outliving::default();
+        let mut places = Vec::new();
+        for _ in 0..OUTLIVING_AT_ONCE {
+            places.push(outliving.place().await);
+        }
+        assert!(
+            tokio::time::timeout(LONG, outliving.place()).await.is_err(),
+            "one more waits"
+        );
+        places.pop();
+        outliving.place().await;
+    }
 
     #[tokio::test]
     async fn supervise_starts_a_panicked_task_again_and_says_so() {

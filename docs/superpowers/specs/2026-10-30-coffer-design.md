@@ -1187,6 +1187,15 @@ a new login goes through Link's update mode, which keeps the access token and
 the cursor; it is never reconnected with new credentials, which would orphan a
 billing Item.
 
+A public token, like a SimpleFin setup token, is spent once the provider has answered.
+So from the exchange on, adding or reconnecting a connection no longer depends on the
+request: a closed tab changes nothing, and the credentials end up either stored or given
+up at the provider, as they are when the session ended meanwhile or storing them
+failed. The same holds for confirming a new login and for removing a connection. Eight
+such changes go on at once at most, and another waits before its token is spent. The
+server waits for them before it stops. One killed in between still loses the
+credentials, which exist only in memory until they are sealed.
+
 A delta is reported once, so the cursor moves on only when every record it
 covers was stored or can never be. An account that fails while its records are
 in the fetch holds the saved cursor, and the next sync fetches them again; the

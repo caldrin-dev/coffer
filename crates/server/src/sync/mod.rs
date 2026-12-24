@@ -20,6 +20,7 @@ use jiff::SignedDuration;
 use crate::auth::{AuthError, denied_message};
 use crate::http::problem::{Problem, ProblemCode};
 use crate::ledger::LedgerError;
+use crate::tasks::Panicked;
 use crate::vault::VaultError;
 use provider::ProviderError;
 
@@ -52,6 +53,9 @@ pub enum SyncError {
     /// The data provider failed or refused the request.
     #[error("{0}")]
     Provider(#[source] ProviderError),
+    /// The work ended in a panic, logged where it happened.
+    #[error("the work ended abnormally")]
+    Interrupted,
     /// Too many syncs of the connection; retry after `retry_after`.
     #[error("too many syncs of this connection")]
     RateLimited { retry_after: SignedDuration },
@@ -114,6 +118,12 @@ impl From<LedgerError> for SyncError {
 impl From<AuthError> for SyncError {
     fn from(err: AuthError) -> Self {
         Self::from(LedgerError::from(err))
+    }
+}
+
+impl From<Panicked> for SyncError {
+    fn from(Panicked: Panicked) -> Self {
+        Self::Interrupted
     }
 }
 
@@ -186,7 +196,7 @@ impl From<SyncError> for Problem {
                 ProblemCode::InvalidCursor,
                 "Invalid pagination cursor",
             ),
-            SyncError::Store(_) | SyncError::Vault(_) => {
+            SyncError::Store(_) | SyncError::Vault(_) | SyncError::Interrupted => {
                 tracing::error!(error = ?err, "sync failed");
                 Self::new(
                     StatusCode::INTERNAL_SERVER_ERROR,

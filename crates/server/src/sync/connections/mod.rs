@@ -39,6 +39,7 @@ mod binding;
 mod dismissal;
 mod forget;
 mod held;
+mod keeping;
 pub(super) mod plaid_budget;
 mod reconnect;
 mod remove;

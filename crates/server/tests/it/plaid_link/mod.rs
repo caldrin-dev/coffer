@@ -7,6 +7,7 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod closed_tab;
 mod exchange;
 mod page;
 mod reconnect;

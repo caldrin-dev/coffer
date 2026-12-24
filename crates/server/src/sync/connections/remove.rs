@@ -40,19 +40,24 @@ impl SyncService {
     /// [`SyncError::Conflict`] for a removed one, or one reconnected while
     /// its credentials were given up (retry); [`SyncError::Provider`] when
     /// the provider fails to give up the credentials, with nothing changed;
-    /// storage failures.
+    /// [`SyncError::Interrupted`] after a panic; storage failures.
+    ///
+    /// From the provider call on, the work goes on if the caller is dropped, so
+    /// that what the provider gave up is removed here too.
     pub async fn remove_connection(
-        &self,
+        self: &Arc<Self>,
         actor: &Actor,
         id: ConnectionId,
     ) -> Result<(), SyncError> {
-        let actor = &self.asking_now(actor).await?;
-        authorize(actor, Action::ManageConnections)?;
-        self.authorize_every_account(actor, AccountLevel::Write)
+        // First, so that nothing checked below grows old while waiting.
+        let place = self.outliving.place().await;
+        let actor = self.asking_now(actor).await?;
+        authorize(&actor, Action::ManageConnections)?;
+        self.authorize_every_account(&actor, AccountLevel::Write)
             .await?;
         let current = self.store.get_connection(id).await?;
         authorize(
-            actor,
+            &actor,
             Action::RemoveConnection {
                 owner: current.owner,
             },
@@ -60,17 +65,23 @@ impl SyncService {
         if current.status == ConnectionStatus::Removed {
             return Err(SyncError::Conflict(CONNECTION_REMOVED));
         }
-        let given_up = self.disconnect(&current).await?;
-        let saved = self.save_removal(actor, &current).await;
-        if given_up && saved.is_err() {
-            // What the provider did stands, so someone has to know that the connection
-            // still shown here is gone there.
-            tracing::warn!(
-                connection = %id,
-                "the provider disconnected a connection, but its removal was not saved"
-            );
-        }
-        saved
+        let service = Arc::clone(self);
+        let removing = async move {
+            let given_up = service.disconnect(&current).await?;
+            let saved = service.save_removal(&actor, &current).await;
+            if given_up && saved.is_err() {
+                // What the provider did stands, so someone has to know that the connection
+                // still shown here is gone there.
+                tracing::warn!(
+                    connection = %id,
+                    "the provider disconnected a connection, but its removal was not saved"
+                );
+            }
+            saved
+        };
+        place
+            .run("removing a connection", removing, async |_| {})
+            .await?
     }
 
     /// Erases the credentials of `current` and marks it `removed`, unless the actor no

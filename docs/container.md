@@ -76,7 +76,9 @@ volumes:
   coffer-data:
 ```
 
-`docker stop` sends SIGTERM; coffer finishes in-flight requests and exits.
+`docker stop` sends SIGTERM; coffer finishes in-flight requests, and any connection
+being added, reconnected or removed, and exits. Keep the grace period: a stop that cuts
+a new connection short can lose the access the bank just gave.
 
 ### The data volume
 

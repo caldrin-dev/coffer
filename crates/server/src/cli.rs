@@ -561,8 +561,8 @@ async fn serve(config: Config) -> Result<(), CliError> {
 }
 
 /// Serves `state` on `listener`, with the sync scheduler and the exchange rate
-/// jobs running, until `shutdown` resolves; then drains in-flight requests,
-/// stops them and returns.
+/// jobs running, until `shutdown` resolves; then drains in-flight requests, waits
+/// for the connections being added, reconnected or removed, stops the jobs and returns.
 ///
 /// Logs the setup link when no admin exists. That is the only place a setup
 /// link is logged: with no channel to the operator, and the link
@@ -593,6 +593,7 @@ pub async fn serve_with(
     };
     let scheduler = scheduler::spawn(state.clone(), stop_with_the_server(stopped.clone()));
     let rates = fx::spawn(Arc::clone(&state.fx), stop_with_the_server(stopped));
+    let sync = Arc::clone(&state.sync);
     let served = axum::serve(listener, http::router(state))
         .with_graceful_shutdown(async move {
             shutdown.await;
@@ -600,6 +601,8 @@ pub async fn serve_with(
             let _ = stop.send(true);
         })
         .await;
+    // A connection being added goes on after its request went away.
+    sync.connections_settled().await;
     // Not the error itself: its text holds the panic's message.
     if let Err(err) = scheduler.await {
         tracing::error!(

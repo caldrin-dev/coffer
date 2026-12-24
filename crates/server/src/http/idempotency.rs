@@ -17,7 +17,7 @@ use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse as _, Response};
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::policy::{Action, authorize};
-use coffer_store::{IdempotencyOwner, Reservation};
+use coffer_store::{IdempotencyOwner, Reservation, Store};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
@@ -210,9 +210,9 @@ pub async fn reserve(
 /// Releases `slot` after its create failed, so a retry is performed rather
 /// than refused as in progress. A failure to release is logged: the key
 /// then frees itself once the reservation counts as abandoned.
-pub async fn release(state: &AppState, slot: &IdempotencySlot) {
+pub async fn release(store: &Store, slot: &IdempotencySlot) {
     let released = async {
-        let mut tx = state.store.begin().await?;
+        let mut tx = store.begin().await?;
         tx.release_idempotency(slot.owner, &slot.key).await?;
         tx.commit().await
     }
@@ -274,7 +274,7 @@ where
         Ok(view) => Ok((StatusCode::CREATED, Json(view)).into_response()),
         Err(err) => {
             if let Some(slot) = &slot {
-                release(state, slot).await;
+                release(&state.store, slot).await;
             }
             Err(err.into())
         }
