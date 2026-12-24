@@ -124,6 +124,8 @@ pub(super) fn convert(
             description: record.description,
             payee: record.payee,
             memo: record.memo,
+            // No provider coffer asks gives one it reads.
+            buyer: None,
             pending: record.pending,
             replaces_provider_id: record.replaces_provider_id,
             dating: Some(RecordDating {

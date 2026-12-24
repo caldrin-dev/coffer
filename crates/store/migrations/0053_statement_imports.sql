@@ -57,6 +57,14 @@ CREATE TABLE statement_versions (
     line      TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
+-- The bank's name for who bought (docs/superpowers/specs/2026-12-24-coffer-buyers-design.md §3):
+-- on the record as given, and on the transaction from the record it shows. `buyer_key` is what
+-- two names are compared by.
+ALTER TABLE transaction_sources ADD COLUMN buyer TEXT CHECK (length(buyer) BETWEEN 1 AND 100);
+ALTER TABLE transactions ADD COLUMN buyer TEXT CHECK (length(buyer) BETWEEN 1 AND 100);
+ALTER TABLE transactions ADD COLUMN buyer_key TEXT
+    CHECK ((buyer_key IS NULL) = (buyer IS NULL));
+
 -- An account fed by statements takes no bank feed, nor the reverse. The code refuses each with
 -- words; these hold whatever the code does. A provider account is always created unbound, so
 -- binding one is always an update.

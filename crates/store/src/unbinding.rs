@@ -124,7 +124,8 @@ impl StoreTx {
                      WHERE t.id = s.transaction_id AND t.posted_on = s.posted_on \
                      AND t.transacted_on IS s.transacted_on AND t.pending = s.pending \
                      AND t.amount_minor = s.amount_minor AND t.raw_description = s.description \
-                     AND t.imported_payee IS s.payee AND t.memo IS s.memo) \
+                     AND t.imported_payee IS s.payee AND t.memo IS s.memo \
+                     AND t.buyer IS s.buyer) \
              WHERE provider_account_ref = ? AND transaction_id IS NOT NULL",
         )
         .bind(id.to_string())

@@ -5,13 +5,16 @@ use coffer_domain::accounts::AccountKind;
 use coffer_domain::ids::{AccountId, CategoryId, StatementOperationId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::rules::RuleMatchKind;
-use coffer_domain::transactions::{CategoryKind, Notes, ReviewStatus, SplitInput, TransactionFlag};
+use coffer_domain::transactions::{
+    Buyer, CategoryKind, Notes, ReviewStatus, SplitInput, TransactionFlag,
+};
 use coffer_server::ledger::accounts::{NewAccountInput, OpeningBalance};
 use coffer_server::ledger::categories::{CategoryGroupInput, CategoryInput};
 use coffer_server::ledger::rules::RuleInput;
 use coffer_server::ledger::transactions::{Patch, TransactionPatch};
 use coffer_server::sync::statements::{ChangedLines, ImportError, ImportRequest, Target};
 use coffer_server::testkit::{captured_log_text, log_marker};
+use coffer_store::TransactionRecord;
 use jiff::civil::date;
 
 use super::guards::{account, contents};
@@ -138,6 +141,51 @@ async fn replacing_a_purchase_entered_by_hand_keeps_it_the_persons() {
     assert!(after.entered_by_hand);
     assert_eq!(after.notes, Some(Notes::parse("by hand").unwrap()));
     assert_eq!(after.sources.len(), 2);
+}
+
+fn buyer(one: &TransactionRecord) -> Option<&str> {
+    one.buyer.as_ref().map(Buyer::as_str)
+}
+
+#[tokio::test]
+async fn a_replaced_line_names_the_new_buyer() {
+    let world = world().await;
+    let card = world.card(&[STORE]).await;
+    let other = STORE.replace("Ada", "Bea  B");
+    assert_eq!(world.replace(&[&other], card).await, [0, 1, 0, 0]);
+    let after = &world.purchases(card).await[0];
+    assert_eq!((buyer(after), &after.memo), (Some("Bea  B"), &None));
+    let mut named: Vec<_> = after.sources.iter().map(|one| &one.fields.buyer).collect();
+    named.sort_by_key(|one| one.as_ref().map(Buyer::as_str));
+    let named: Vec<_> = named.into_iter().flatten().map(Buyer::as_str).collect();
+    assert_eq!(named, ["Ada", "Bea  B"]);
+    let compared = contents(&world).await;
+    let compared = compared
+        .iter()
+        .any(|line| line.starts_with("transactions:") && line.contains("bea b"));
+    assert!(compared, "the key follows the buyer");
+}
+
+#[tokio::test]
+async fn a_purchase_a_person_entered_has_a_buyer_only_while_it_holds_a_line() {
+    let world = world().await;
+    let card = world.card(&[COFFEE]).await;
+    let entered = world.enter(card, date(2026, 11, 30), -1200).await;
+    world.import(&file(&[STORE]), &Target::Account(card)).await;
+    let line = world.purchases(card).await[1].id;
+    let ledger = &world.server.ledger;
+    let merged = ledger.merge(&world.alice, entered, line, false).await;
+    merged.unwrap();
+    let store = &world.server.store;
+    let held = store.get_transaction(entered).await.unwrap();
+    assert_eq!(buyer(&held), Some("Ada"));
+
+    let record = held.sources[0].id;
+    let parted = ledger.unmerge(&world.alice, entered, record, None).await;
+    let parted = store.get_transaction(parted.unwrap().id).await.unwrap();
+    assert_eq!(buyer(&parted), Some("Ada"));
+    let entered = store.get_transaction(entered).await.unwrap();
+    assert_eq!(buyer(&entered), None);
 }
 
 #[tokio::test]

@@ -20,7 +20,7 @@ use coffer_domain::ids::{AccountId, StatementOperationId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::policy::AccountScope;
 use coffer_domain::time::Clock as _;
-use coffer_domain::transactions::{Description, Memo, Notes, Payee, TransactionOrigin};
+use coffer_domain::transactions::{Buyer, Description, Notes, Payee, TransactionOrigin};
 use coffer_server::statement::{DateForm, DateOrder, Flow, Layout, Sign, TypeRow};
 use coffer_server::sync::statements::{
     ChangedLines, ImportError, ImportRequest, Imported, Preview, StatementImports, Target,
@@ -212,6 +212,7 @@ impl World {
                 raw_description: Description::parse("by hand").unwrap(),
                 imported_payee: None,
                 memo: None,
+                buyer: None,
                 notes: None,
                 created_at: self.server.clock.now(),
             })
@@ -294,10 +295,12 @@ async fn a_file_lands_once_however_often_it_is_shared() {
     let purchases = world.purchases(account).await;
     let store = &purchases[1];
     let payee = store.imported_payee.as_ref().map(Payee::as_str);
-    let memo = store.memo.as_ref().map(Memo::as_str);
-    assert_eq!((payee, memo), (Some("Acme"), Some("Purchased by Ada")));
+    let buyer = store.buyer.as_ref().map(Buyer::as_str);
+    assert_eq!((payee, buyer), (Some("Acme"), Some("Ada")));
+    assert_eq!(store.sources[0].fields.buyer, store.buyer);
+    assert_eq!((&store.memo, &store.sources[0].fields.memo), (&None, &None));
     assert_eq!(purchases[2].imported_payee, None);
-    assert_eq!(purchases[2].memo, None);
+    assert_eq!(purchases[2].buyer, None);
 }
 
 #[tokio::test]

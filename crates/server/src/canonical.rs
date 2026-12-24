@@ -163,9 +163,18 @@ pub(crate) async fn apply_imported_fields(
         && current.amount_minor == fields.amount_minor
         && current.raw_description == fields.description
         && current.imported_payee == fields.payee
-        && current.memo == fields.memo;
+        && current.memo == fields.memo
+        && current.buyer == fields.buyer;
     if unchanged {
         return Ok(changes);
+    }
+    if current.buyer != fields.buyer {
+        let name = coffer_domain::transactions::Buyer::as_str;
+        changes = changes.change(
+            "buyer",
+            current.buyer.as_ref().map(name),
+            fields.buyer.as_ref().map(name),
+        );
     }
     if current.posted_on != fields.posted_on {
         changes = changes.change("posted_on", current.posted_on, fields.posted_on);

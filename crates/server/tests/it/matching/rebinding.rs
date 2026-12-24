@@ -24,6 +24,7 @@ use super::{
 
 mod any_order;
 mod batches;
+mod buyers;
 mod lasting;
 mod merged;
 mod named;

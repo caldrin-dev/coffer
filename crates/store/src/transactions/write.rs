@@ -2,7 +2,9 @@
 
 use coffer_domain::ids::{AccountId, MemberId, PlannedItemId, SplitId, TransactionId};
 use coffer_domain::money::Currency;
-use coffer_domain::transactions::{Description, Memo, Notes, Payee, SplitInput, TransactionOrigin};
+use coffer_domain::transactions::{
+    Buyer, Description, Memo, Notes, Payee, SplitInput, TransactionOrigin,
+};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use sqlx::{QueryBuilder, Sqlite};
@@ -26,6 +28,8 @@ pub struct NewTransaction {
     pub raw_description: Description,
     pub imported_payee: Option<Payee>,
     pub memo: Option<Memo>,
+    /// The bank's name for who bought; `None` for a manual transaction.
+    pub buyer: Option<Buyer>,
     /// Empty notes are stored as none.
     pub notes: Option<Notes>,
     pub created_at: Timestamp,
@@ -106,9 +110,9 @@ impl StoreTx {
             "INSERT INTO transactions (id, account_id, origin, posted_on, transacted_on, \
              pending, amount_minor, currency, raw_description, imported_payee, payee, \
              payee_edited, memo, notes, review, flag_possible_duplicate, flag_source_removed, \
-             flag_split_mismatch, created_at, updated_at, began_as_hold) \
+             flag_split_mismatch, created_at, updated_at, began_as_hold, buyer, buyer_key) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, 0, ?11, ?12, \
-             'unreviewed', 0, 0, 0, ?13, ?13, ?6)",
+             'unreviewed', 0, 0, 0, ?13, ?13, ?6, ?14, ?15)",
         )
         .bind(id.to_string())
         .bind(new.account.to_string())
@@ -123,6 +127,8 @@ impl StoreTx {
         .bind(new.memo.as_ref().map(Memo::as_str))
         .bind(stored_notes(new.notes.as_ref()))
         .bind(at)
+        .bind(new.buyer.as_ref().map(Buyer::as_str))
+        .bind(new.buyer.as_ref().map(Buyer::key))
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;

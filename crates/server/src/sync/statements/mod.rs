@@ -320,8 +320,10 @@ impl Worked {
     }
 }
 
-/// A line as a provider's record. The household sees who bought it, in the memo.
+/// A line as a provider's record.
 fn record_of(line: &Line, provider_id: String) -> NormalizedTransaction {
+    use coffer_domain::transactions::Buyer;
+
     NormalizedTransaction {
         provider_id,
         posted_on: line.cleared_on,
@@ -331,10 +333,8 @@ fn record_of(line: &Line, provider_id: String) -> NormalizedTransaction {
         amount_raw: line.amount_raw.clone(),
         description: line.description.clone(),
         payee: line.merchant.clone(),
-        memo: line
-            .buyer
-            .as_ref()
-            .map(|name| format!("Purchased by {name}")),
+        memo: None,
+        buyer: line.buyer.as_deref().and_then(Buyer::from_provider),
         pending: false,
         replaces_provider_id: None,
         dating: None,

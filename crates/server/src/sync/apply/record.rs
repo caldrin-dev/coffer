@@ -49,6 +49,7 @@ impl Record {
                 description: Description::from_provider(&normalized.description),
                 payee: normalized.payee.as_deref().and_then(Payee::from_provider),
                 memo: normalized.memo.as_deref().and_then(Memo::from_provider),
+                buyer: normalized.buyer,
             },
             provider_id: normalized.provider_id,
             dated_in: normalized

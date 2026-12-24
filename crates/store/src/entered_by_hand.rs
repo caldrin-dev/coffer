@@ -279,6 +279,8 @@ impl StoreTx {
                     .map_err(StoreError::backend)?,
                 payee: None,
                 memo: memo.map_err(StoreError::backend)?,
+                // Only a bank names one.
+                buyer: None,
             })
         })
         .transpose()
