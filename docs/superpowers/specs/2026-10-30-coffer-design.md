@@ -502,8 +502,11 @@ March?").
   taxes or school: its spending is beside the `everyday`, in every period at once, and the two
   add up to the whole. Outflows with no category have their own figure. An earlier period that
   begins before the household's first posted transaction has no figures, with `history_from`:
-  too short a history isn't 0. Narrowed to a category, each period has its 10 largest
-  purchases. Its access is the spending report's.
+  too short a history isn't 0. The figures of a period stay when only some accounts' histories
+  begin after it does, and a caution names each such account money is spent from with the day
+  of its first posted transaction: it may be new, or its bank gave only its last months.
+  Narrowed to a category, each period has its 10 largest purchases. Its access is the spending
+  report's.
 - **Plan vs. actual** per category per month: planned (occurrences normalized
   into months), actual, difference; and a rolling average of actuals per
   category over a window. This is the data the future self-correcting plan

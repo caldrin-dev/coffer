@@ -13,7 +13,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::forecast::{ForecastError, money};
-use crate::ids::{CategoryId, TransactionId};
+use crate::ids::{AccountId, CategoryId, TransactionId, TransferLinkId};
 use crate::money::{Currency, Money};
 use crate::plan_report::ReportCaution;
 use crate::spending::{
@@ -68,26 +68,26 @@ pub struct ComparedPeriod {
     pub history_too_short: bool,
 }
 
-/// One period and what the spending report reads for its dates, by category and with no limit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PeriodRead {
-    pub period: ComparedPeriod,
-    /// `None` when the history is too short.
-    pub input: Option<SpendingInput>,
+/// Where the transactions of one of the household's accounts begin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountHistory {
+    pub account: AccountId,
+    /// The day of its first posted transaction.
+    pub first_on: Date,
+    /// Spending may be on it: it is cash or a card, or something on it is in an `expense`
+    /// category.
+    pub spends: bool,
 }
 
-/// Everything one comparison reads, gathered by the caller at one moment.
+/// Everything one comparison is made of, gathered by the caller at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComparisonInput {
     pub span: ComparisonSpan,
-    /// The day of the first posted transaction on the household's accounts.
-    pub history_from: Option<Date>,
-    /// The periods of [`compared_periods`], in its order.
-    pub reads: Vec<PeriodRead>,
-    /// The categories set apart now, whichever period is read.
-    pub set_apart: BTreeSet<CategoryId>,
-    /// Whether to list each period's largest purchases.
-    pub purchases: bool,
+    /// Every account of the household's with a posted transaction.
+    pub accounts: Vec<AccountHistory>,
+    /// The periods of [`compared_periods`], in its order, each with its [`summarize`]d
+    /// spending; `None` when the history is too short.
+    pub periods: Vec<(ComparedPeriod, Option<PeriodSummary>)>,
 }
 
 /// The answer.
@@ -101,8 +101,58 @@ pub struct SpendingComparison {
     pub periods: Vec<ComparedPeriod>,
     /// One per currency with spending or uncategorized outflows, ordered by it.
     pub currencies: Vec<CurrencyComparison>,
-    /// What a person should look at, which changes no amount.
-    pub cautions: Vec<ReportCaution>,
+    /// What to say with the figures, or a person should look at. It changes no amount.
+    pub cautions: Vec<ComparisonCaution>,
+}
+
+/// What a comparison can't settle by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ComparisonCaution {
+    /// The first posted transaction coffer has on this account is on `first_on`, after an
+    /// earlier period begins. Every period whose `from` is before `first_on` leaves out
+    /// whatever the account spent until then, so it may look cheaper than it was. The account
+    /// may be new, or its bank may have given only its last months: coffer can't tell.
+    AccountHistoryStartsLater { account: AccountId, first_on: Date },
+    /// The legs of this transfer link between counted accounts in two currencies differ by
+    /// more than the tolerance at the rate for the day they posted, such as for a slipped
+    /// decimal point. The link still counts as moved money, so spending may be missing until a
+    /// person checks it.
+    TransferLinkRateMismatch {
+        link: TransferLinkId,
+        /// What left, negative.
+        outflow: Money,
+        /// What arrived.
+        inflow: Money,
+        /// What the outflow comes to in the inflow's currency at the rate used.
+        expected_inflow: Money,
+        /// The date of the older rate used.
+        rate_on: Date,
+        /// An admin entered a rate used.
+        manual_rate: bool,
+    },
+}
+
+impl From<&ReportCaution> for ComparisonCaution {
+    fn from(caution: &ReportCaution) -> Self {
+        let ReportCaution::TransferLinkRateMismatch {
+            link,
+            outflow,
+            inflow,
+            expected_inflow,
+            rate_on,
+            manual_rate,
+        } = *caution;
+        Self::TransferLinkRateMismatch {
+            link,
+            outflow,
+            inflow,
+            expected_inflow,
+            rate_on,
+            manual_rate,
+        }
+    }
 }
 
 /// One currency's answer.
@@ -242,26 +292,49 @@ pub fn compared_periods(
     Ok(periods)
 }
 
+/// The day the household's history begins, from the histories of its accounts.
+#[must_use]
+pub fn history_from(accounts: &[AccountHistory]) -> Option<Date> {
+    accounts.iter().map(|account| account.first_on).min()
+}
+
+/// The accounts that may have spent before their first transaction in an earlier period with
+/// figures, earliest first.
+fn late_accounts(
+    accounts: &[AccountHistory],
+    periods: &[(ComparedPeriod, Option<PeriodSummary>)],
+) -> Vec<ComparisonCaution> {
+    let earliest = periods
+        .iter()
+        .filter(|(period, side)| period.covers != PeriodCovers::SoFar && side.is_some())
+        .map(|(period, _)| period.from)
+        .min();
+    let mut late: Vec<&AccountHistory> = accounts
+        .iter()
+        .filter(|account| account.spends && earliest.is_some_and(|from| from < account.first_on))
+        .collect();
+    late.sort_by_key(|account| (account.first_on, account.account));
+    late.into_iter()
+        .map(|late| ComparisonCaution::AccountHistoryStartsLater {
+            account: late.account,
+            first_on: late.first_on,
+        })
+        .collect()
+}
+
 /// Computes the comparison for `input`.
 ///
 /// # Errors
 /// Returns [`ForecastError::OutOfRange`] when a total does not fit in `i64`.
 pub fn compare(input: ComparisonInput) -> Result<SpendingComparison, ForecastError> {
-    let periods: Vec<ComparedPeriod> = input.reads.iter().map(|read| read.period).collect();
-    let mut sides = Vec::with_capacity(periods.len());
-    for read in input.reads {
-        sides.push(
-            read.input
-                .map(|read| side(read, &input.set_apart, input.purchases))
-                .transpose()?,
-        );
-    }
-    let mut cautions: Vec<ReportCaution> = Vec::new();
+    let mut cautions = late_accounts(&input.accounts, &input.periods);
+    let (periods, sides): (Vec<ComparedPeriod>, Vec<Option<PeriodSummary>>) =
+        input.periods.into_iter().unzip();
     let mut currencies = BTreeSet::new();
     for side in sides.iter().flatten() {
-        for caution in &side.all.cautions {
-            if !cautions.contains(caution) {
-                cautions.push(caution.clone());
+        for caution in side.all.cautions.iter().map(ComparisonCaution::from) {
+            if !cautions.contains(&caution) {
+                cautions.push(caution);
             }
         }
         currencies.extend(
@@ -274,35 +347,42 @@ pub fn compare(input: ComparisonInput) -> Result<SpendingComparison, ForecastErr
     }
     Ok(SpendingComparison {
         span: input.span,
-        history_from: input.history_from,
+        history_from: history_from(&input.accounts),
         periods,
         currencies: currencies
             .into_iter()
-            .map(|currency| currency_comparison(currency, &sides, input.purchases))
+            .map(|currency| currency_comparison(currency, &sides))
             .collect::<Result<_, _>>()?,
         cautions,
     })
 }
 
-/// One period, reported three times by the same calculation: all of it, and each part alone.
-struct Side {
+/// One period's spending without its transactions, reported three times by the same
+/// calculation: all of it, and each part alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeriodSummary {
     all: SpendingReport,
     everyday: SpendingReport,
     set_apart: SpendingReport,
-    purchases: BTreeMap<Currency, Vec<LargePurchase>>,
+    /// `None` when not asked for.
+    purchases: Option<BTreeMap<Currency, Vec<LargePurchase>>>,
 }
 
-fn side(
+/// Sums up what the spending report reads for one period, by category and with no limit, so
+/// that its transactions needn't be kept until every period is read. `set_apart` holds the
+/// categories set apart now, whichever period it is, and `purchases` asks for its largest.
+///
+/// # Errors
+/// Returns [`ForecastError::OutOfRange`] when a total does not fit in `i64`.
+pub fn summarize(
     input: SpendingInput,
     set_apart: &BTreeSet<CategoryId>,
     purchases: bool,
-) -> Result<Side, ForecastError> {
+) -> Result<PeriodSummary, ForecastError> {
     let all = spending(&input)?;
-    let purchases = if purchases {
-        largest_purchases(&input.splits)?
-    } else {
-        BTreeMap::new()
-    };
+    let purchases = purchases
+        .then(|| largest_purchases(&input.splits))
+        .transpose()?;
     // Only the splits differ between the parts: the rest is in neither.
     let part = |splits: Vec<SpendingSplit>| {
         spending(&SpendingInput {
@@ -324,7 +404,7 @@ fn side(
         .splits
         .into_iter()
         .partition(|split| set_apart.contains(&split.category));
-    Ok(Side {
+    Ok(PeriodSummary {
         all,
         everyday: part(everyday)?,
         set_apart: part(apart)?,
@@ -372,14 +452,13 @@ fn largest_purchases(
 
 fn currency_comparison(
     currency: Currency,
-    sides: &[Option<Side>],
-    purchases: bool,
+    sides: &[Option<PeriodSummary>],
 ) -> Result<CurrencyComparison, ForecastError> {
     Ok(CurrencyComparison {
         currency,
         figures: sides
             .iter()
-            .map(|side| side.as_ref().map(|side| figures(currency, side, purchases)))
+            .map(|side| side.as_ref().map(|side| figures(currency, side)))
             .collect(),
         everyday_lines: lines(currency, sides, |side| &side.everyday)?,
         set_apart_lines: lines(currency, sides, |side| &side.set_apart)?,
@@ -397,7 +476,7 @@ fn spent(report: &SpendingReport, currency: Currency) -> Option<&SpendingList> {
     found(report, currency).map(|found| &found.spending)
 }
 
-fn figures(currency: Currency, side: &Side, purchases: bool) -> PeriodFigures {
+fn figures(currency: Currency, side: &PeriodSummary) -> PeriodFigures {
     let zero = Money {
         minor_units: 0,
         currency,
@@ -426,8 +505,10 @@ fn figures(currency: Currency, side: &Side, purchases: bool) -> PeriodFigures {
             },
             |found| found.uncategorized,
         ),
-        largest_purchases: purchases
-            .then(|| side.purchases.get(&currency).cloned().unwrap_or_default()),
+        largest_purchases: side
+            .purchases
+            .as_ref()
+            .map(|purchases| purchases.get(&currency).cloned().unwrap_or_default()),
     }
 }
 
@@ -447,8 +528,8 @@ impl From<&SpendingSums> for ComparedSums {
 /// The lines of one part, each with its amount in every period, 0 where it has none.
 fn lines(
     currency: Currency,
-    sides: &[Option<Side>],
-    part: impl Fn(&Side) -> &SpendingReport,
+    sides: &[Option<PeriodSummary>],
+    part: impl Fn(&PeriodSummary) -> &SpendingReport,
 ) -> Result<Vec<ComparedLine>, ForecastError> {
     let empty: Vec<Option<Money>> = sides
         .iter()

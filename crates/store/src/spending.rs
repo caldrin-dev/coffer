@@ -10,8 +10,8 @@ use coffer_domain::spending::{
 };
 use coffer_domain::transfer_rate::CrossCurrencyLink;
 use jiff::civil::Date;
-use sqlx::sqlite::{SqliteArguments, SqliteRow};
-use sqlx::{Sqlite, SqliteConnection, query::Query};
+use sqlx::SqliteConnection;
+use sqlx::sqlite::SqliteRow;
 
 use crate::convert::{int, parsed, parsed_opt, text, text_opt};
 use crate::spending_sql::{
@@ -264,79 +264,86 @@ impl Store {
     ) -> Result<SpendingData, StoreError> {
         // One read transaction: a sync committing midway can't split a report.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let data = read(&mut tx, from, to_exclusive, filter).await?;
+        let narrowed = Narrowed {
+            from,
+            to_exclusive,
+            filter,
+        };
+        let splits = narrowed.splits(&mut tx).await?;
+        let not_household = narrowed
+            .rows(&mut tx, ELSEWHERE, elsewhere_from_row)
+            .await?;
+        let uncategorized = narrowed.uncategorized(&mut tx).await?;
+        let moved = if filter.category.is_some() || filter.group.is_some() {
+            MOVED_IN_CATEGORY
+        } else {
+            MOVED
+        };
+        let moved = narrowed.rows(&mut tx, moved, moved_from_row).await?;
+        let (cross_currency_links, rates) =
+            transfer_rates::for_report(&mut tx, from, to_exclusive).await?;
         tx.commit().await.map_err(StoreError::from_sqlx)?;
-        Ok(data)
+        Ok(SpendingData {
+            splits,
+            not_household,
+            uncategorized,
+            moved,
+            cross_currency_links,
+            rates,
+        })
     }
 }
 
-/// Everything a spending report over `[from, to_exclusive)` reads, narrowed by `filter`, in
-/// the caller's read transaction.
-pub(crate) async fn read(
-    conn: &mut SqliteConnection,
-    from: Date,
-    to_exclusive: Date,
-    filter: SpendingFilter,
-) -> Result<SpendingData, StoreError> {
-    let (from_date, to_date) = (from, to_exclusive);
-    let (from, to_exclusive) = (from.to_string(), to_exclusive.to_string());
-    let account = filter.account.map(|id| id.to_string());
-    let assignee = filter.assignee.map(|assignee| match assignee {
-        AssigneeFilter::Member(member) => member.to_string(),
-        AssigneeFilter::Unassigned => String::new(),
-    });
-    let category = filter.category.map(|id| id.to_string());
-    let group = filter.group.map(|id| id.to_string());
-    let narrowed = |sql: &'static str| -> Query<'_, Sqlite, SqliteArguments> {
+/// The days `[from, to_exclusive)` narrowed by `filter`: what every query here binds.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Narrowed {
+    pub(crate) from: Date,
+    pub(crate) to_exclusive: Date,
+    pub(crate) filter: SpendingFilter,
+}
+
+impl Narrowed {
+    /// What `of` makes of each row of `sql` as it arrives, in the caller's read transaction: a
+    /// row takes far more memory than what is made of it.
+    async fn rows<T: Send + Unpin>(
+        &self,
+        conn: &mut SqliteConnection,
+        sql: &'static str,
+        of: fn(&SqliteRow) -> Result<T, StoreError>,
+    ) -> Result<Vec<T>, StoreError> {
+        let filter = self.filter;
+        let assignee = filter.assignee.map(|assignee| match assignee {
+            AssigneeFilter::Member(member) => member.to_string(),
+            AssigneeFilter::Unassigned => String::new(),
+        });
         sqlx::query(sql)
-            .bind(from.clone())
-            .bind(to_exclusive.clone())
-            .bind(account.clone())
-            .bind(assignee.clone())
-            .bind(category.clone())
-            .bind(group.clone())
-    };
-    let splits = narrowed(SPLITS)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(StoreError::from_sqlx)?
-        .iter()
-        .map(split_from_row)
-        .collect::<Result<_, _>>()?;
-    let not_household = narrowed(ELSEWHERE)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(StoreError::from_sqlx)?
-        .iter()
-        .map(elsewhere_from_row)
-        .collect::<Result<_, _>>()?;
-    let uncategorized = narrowed(UNCATEGORIZED)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(StoreError::from_sqlx)?
-        .iter()
-        .map(uncategorized_from_row)
-        .collect::<Result<_, _>>()?;
-    let moved_sql = if category.is_some() || group.is_some() {
-        MOVED_IN_CATEGORY
-    } else {
-        MOVED
-    };
-    let moved = narrowed(moved_sql)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(StoreError::from_sqlx)?
-        .iter()
-        .map(moved_from_row)
-        .collect::<Result<_, _>>()?;
-    let (cross_currency_links, rates) =
-        transfer_rates::for_report(conn, from_date, to_date).await?;
-    Ok(SpendingData {
-        splits,
-        not_household,
-        uncategorized,
-        moved,
-        cross_currency_links,
-        rates,
-    })
+            .bind(self.from.to_string())
+            .bind(self.to_exclusive.to_string())
+            .bind(filter.account.map(|id| id.to_string()))
+            .bind(assignee)
+            .bind(filter.category.map(|id| id.to_string()))
+            .bind(filter.group.map(|id| id.to_string()))
+            .map(|row: SqliteRow| of(&row))
+            .fetch_all(conn)
+            .await
+            .map_err(StoreError::from_sqlx)?
+            .into_iter()
+            .collect()
+    }
+
+    /// See [`SpendingData::splits`].
+    pub(crate) async fn splits(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> Result<Vec<SpendingSplit>, StoreError> {
+        self.rows(conn, SPLITS, split_from_row).await
+    }
+
+    /// See [`SpendingData::uncategorized`].
+    pub(crate) async fn uncategorized(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> Result<Vec<SpendingUncategorized>, StoreError> {
+        self.rows(conn, UNCATEGORIZED, uncategorized_from_row).await
+    }
 }

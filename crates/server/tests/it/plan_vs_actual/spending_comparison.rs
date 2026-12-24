@@ -136,6 +136,144 @@ async fn two_years() -> (World, CategoryId, CategoryId) {
     (world, food, taxes)
 }
 
+/// What a sum says besides its currency.
+const SUMS: [&str; 6] = [
+    "amount",
+    "count",
+    "for_goals",
+    "left_out",
+    "possible_duplicate",
+    "possible_duplicate_lowering",
+];
+
+fn codes(report: &Value) -> Vec<&str> {
+    let currencies = report["currencies"].as_array().unwrap().iter();
+    currencies
+        .map(|found| found["currency"].as_str().unwrap())
+        .collect()
+}
+
+/// The answer of the currency `code`.
+fn of<'a>(report: &'a Value, code: &str) -> &'a Value {
+    let mut currencies = report["currencies"].as_array().unwrap().iter();
+    currencies.find(|found| found["currency"] == code).unwrap()
+}
+
+/// This year and the same dates of the last, worked out by hand from [`two_years`]: a goal's
+/// spending, what a bank took back and a possible duplicate are all of the everyday.
+#[tokio::test]
+async fn each_part_has_its_own_goals_duplicates_and_what_is_left_out() {
+    let (world, _, _) = two_years().await;
+
+    let report = world.compared("span=year").await;
+
+    let dollars = of(&report, "USD");
+    for (part, years) in [
+        (
+            "total",
+            [[275_650, 8, 900, 210, 220], [93_630, 8, 900, 210, 220]],
+        ),
+        (
+            "everyday",
+            [[5_250, 7, 900, 210, 220], [3_230, 7, 900, 210, 220]],
+        ),
+        ("set_apart", [[270_400, 2, 0, 0, 0], [90_400, 2, 0, 0, 0]]),
+    ] {
+        for (index, [amount, count, goals, left_out, copies]) in years.into_iter().enumerate() {
+            let expected = json!({
+                "amount": usd(amount),
+                "count": count,
+                "for_goals": usd(goals),
+                "left_out": usd(left_out),
+                "possible_duplicate": usd(copies),
+                "possible_duplicate_lowering": usd(0),
+            });
+            assert_eq!(
+                dollars["figures"][index][part], expected,
+                "{part} of period {index}"
+            );
+        }
+    }
+    let uncategorized =
+        [0, 1].map(|index: usize| dollars["figures"][index]["uncategorized"].clone());
+    assert_eq!(
+        uncategorized,
+        [999, 333].map(|minor| json!({"count": 1, "total": usd(minor)}))
+    );
+    let euros = of(&report, "EUR");
+    assert_eq!(amounts(euros, "everyday"), [Some(2_430), Some(810)]);
+    assert_eq!(amounts(euros, "set_apart"), [Some(0), Some(0)]);
+}
+
+/// On 31 December both sides of a past year have the same days: only `covers` tells them apart.
+#[tokio::test]
+async fn a_past_year_says_whether_it_is_to_the_same_day_or_whole() {
+    let (world, _, _) = two_years().await;
+    for (today, same_day, amounts_then) in [
+        ("2026-11-15", "2025-11-15", [93_630, 93_690]),
+        ("2026-12-31", "2025-12-31", [93_690, 93_690]),
+    ] {
+        world.server.clock.set(super::noon(today));
+
+        let report = world.compared("span=years").await;
+
+        let covers: Vec<&str> = report["periods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|period| period["covers"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            covers,
+            ["so_far", "same_dates", "whole", "same_dates"],
+            "{today}"
+        );
+        assert_eq!(
+            periods(&report)[1..3],
+            [
+                format!("2025-01-01..{same_day}"),
+                "2025-01-01..2025-12-31".to_owned()
+            ],
+            "{today}"
+        );
+        assert_eq!(
+            amounts(of(&report, "USD"), "total")[1..],
+            [Some(amounts_then[0]), Some(amounts_then[1]), None],
+            "{today}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn each_currency_has_its_own_ten_largest_purchases() {
+    let world = world().await;
+    let checking = world.checking().await;
+    let euros = world.holding_in("Euros", "checking", "EUR").await;
+    let food = world.expense("Food").await;
+    let mut expected = Vec::new();
+    for (account, unit) in [(euros, 1), (checking, 1_000)] {
+        let mut ids = Vec::new();
+        for n in (1..=11).rev() {
+            ids.push(world.posted(account, "2026-11-02", -unit * n, food).await);
+        }
+        // The eleventh is the smallest.
+        ids.truncate(10);
+        expected.push(ids);
+    }
+
+    let report = world.compared(&format!("span=month&category={food}")).await;
+
+    for (code, expected) in ["EUR", "USD"].into_iter().zip(expected) {
+        let listed: Vec<&str> = of(&report, code)["figures"][0]["largest_purchases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| one["transaction"].as_str().unwrap())
+            .collect();
+        assert_eq!(listed, expected, "{code}");
+    }
+}
+
 #[tokio::test]
 async fn every_figure_is_the_spending_reports_for_the_same_dates() {
     let (world, food, _) = two_years().await;
@@ -151,7 +289,7 @@ async fn every_figure_is_the_spending_reports_for_the_same_dates() {
         let narrowed = query
             .split_once('&')
             .map_or(String::new(), |(_, rest)| format!("&{rest}"));
-        let currencies = compared["currencies"].as_array().unwrap();
+        assert_eq!(codes(&compared), ["EUR", "USD"], "{query}");
         let mut read = 0;
         for (index, period) in compared["periods"].as_array().unwrap().iter().enumerate() {
             if period["history_too_short"] == true {
@@ -165,21 +303,22 @@ async fn every_figure_is_the_spending_reports_for_the_same_dates() {
             );
             let report = world.spending(&dates).await;
             read += 1;
-            assert_eq!(currencies.len(), 2, "{query}");
-            for (compared, reported) in currencies
-                .iter()
-                .zip(report["currencies"].as_array().unwrap())
-            {
-                assert_eq!(compared["currency"], reported["currency"], "{query}");
+            assert_eq!(codes(&report), ["EUR", "USD"], "{query}");
+            for code in ["EUR", "USD"] {
+                let (compared, reported) = (of(&compared, code), of(&report, code));
                 let figures = &compared["figures"][index];
-                for (field, value) in figures["total"].as_object().unwrap() {
+                for field in SUMS {
                     let expected = &reported["spending"]["total"][field];
-                    assert_eq!(value, expected, "{query}: {field}");
+                    assert!(!expected.is_null(), "{query}: {code} {field}");
+                    let found = &figures["total"][field];
+                    assert_eq!(found, expected, "{query}: {code} {field}");
                 }
-                assert_eq!(
-                    figures["uncategorized"], reported["uncategorized"],
-                    "{query}"
-                );
+                for field in ["count", "total"] {
+                    let expected = &reported["uncategorized"][field];
+                    assert!(!expected.is_null(), "{query}: {code} {field}");
+                    let found = &figures["uncategorized"][field];
+                    assert_eq!(found, expected, "{query}: {code} uncategorized {field}");
+                }
                 let mut lines: Vec<(&Value, &Value)> = ["everyday_lines", "set_apart_lines"]
                     .iter()
                     .flat_map(|part| compared[part].as_array().unwrap())
@@ -316,6 +455,62 @@ async fn a_history_too_short_gives_no_figure_and_says_where_it_starts() {
     // The quarter's dates are all in the history.
     let quarter = world.compared("span=quarter").await;
     assert_eq!(amounts(only(&quarter), "total"), [Some(300), Some(0)]);
+}
+
+/// A card connected in March makes last year look cheaper: the figures stay, and the answer
+/// names it.
+#[tokio::test]
+async fn accounts_whose_history_starts_after_an_earlier_period_are_named() {
+    let world = world().await;
+    let checking = world.checking().await;
+    let card = world.holding("Card", "credit_card").await;
+    let mortgage = world.holding("Mortgage", "mortgage").await;
+    let brokerage = world.holding("Brokerage", "brokerage").await;
+    let grants = world.college_fund().await;
+    world.holding("Never used", "checking").await;
+    let food = world.expense("Food").await;
+    let interest = world.expense("Interest").await;
+    let dividends = world.category("Dividends", "income").await;
+    world.posted(checking, "2024-12-30", -1, food).await;
+    world.posted(checking, "2025-02-01", -100_000, food).await;
+    world.posted(checking, "2026-02-01", -100_000, food).await;
+    world.posted(card, "2026-03-04", -200_000, food).await;
+    world.posted(mortgage, "2026-05-01", -700, interest).await;
+    // None of these says where spending starts: a charge still pending, money no one spends
+    // from, and an account that isn't the household's.
+    let pending = world.manual(card, "2025-01-02", -5).await;
+    world.plant(PENDING, &pending).await;
+    world.posted(brokerage, "2026-03-05", 900, dividends).await;
+    world.posted(grants, "2026-03-06", -800, food).await;
+    let starts = |account, first_on: &str| {
+        json!({
+            "kind": "account_history_starts_later",
+            "account": account,
+            "first_on": first_on,
+        })
+    };
+    let both = json!([starts(card, "2026-03-04"), starts(mortgage, "2026-05-01")]);
+
+    let year = world.compared("span=year").await;
+
+    assert_eq!(year["history_from"], "2024-12-30");
+    assert_eq!(
+        amounts(only(&year), "total"),
+        [Some(300_700), Some(100_000)],
+        "the figures stay"
+    );
+    assert_eq!(year["cautions"], both);
+    for query in [
+        "span=month".to_owned(),
+        format!("span=year&category={food}"),
+    ] {
+        assert_eq!(world.compared(&query).await["cautions"], both, "{query}");
+    }
+
+    // A year on, last November is known in full, and last year still isn't.
+    world.server.clock.set(super::noon("2027-11-15"));
+    assert_eq!(world.compared("span=month").await["cautions"], json!([]));
+    assert_eq!(world.compared("span=year").await["cautions"], both);
 }
 
 /// 03:00 on 1 January in UTC is still the last evening of the year in New York.

@@ -45,8 +45,15 @@ pub struct SpendingComparisonQuery {
                    `history_from` is the day of the household's first posted transaction. An \
                    earlier period that begins before it has `history_too_short` and `null` \
                    figures: there is nothing to compare with, which isn't 0. `years` ends with \
-                   the first such year. An account connected later than the first has a shorter \
-                   history of its own, which nothing here says.\n\n\
+                   the first such year.\n\n\
+                   Each account has a history of its own, often only a bank's last months when \
+                   it was connected. `cautions` has an `account_history_starts_later` for each \
+                   account money is spent from whose first posted transaction, `first_on`, is \
+                   after an earlier period with figures begins. Every period whose `from` is \
+                   before `first_on` leaves out what the account spent until then, so say it \
+                   with the figures, which stay as they are: last year may only look cheaper. \
+                   The account may also be new: coffer can't tell. With `category` it is named \
+                   whether or not it ever spent in it.\n\n\
                    `everyday` and `set_apart` add up to `total`, except `count`. A category is \
                    set apart with `updateCategory`, for every period at once, past ones \
                    included. `everyday_lines` and `set_apart_lines` have a line for each \

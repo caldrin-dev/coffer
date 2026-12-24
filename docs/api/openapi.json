@@ -7225,7 +7225,7 @@
           "reports"
         ],
         "summary": "Spending compared.",
-        "description": "Spending so far this month, quarter or year against the same dates a year earlier, with what is big and not monthly kept apart. What counts, and how, is what `getSpending` counts: a period's `total` is its `spending.total` for the same dates. There is one entry per currency, never converted or added to another.\n\n`periods` says the dates, both included, the current one first, through the household's today. 29 February compares with the 28th. `years` goes back up to 10 calendar years, each to the same day of the year (`same_dates`) and then whole (`whole`), so a year is in it twice: never add the two. Every `figures` and `amounts` has one entry per period, in that order.\n\n`history_from` is the day of the household's first posted transaction. An earlier period that begins before it has `history_too_short` and `null` figures: there is nothing to compare with, which isn't 0. `years` ends with the first such year. An account connected later than the first has a shorter history of its own, which nothing here says.\n\n`everyday` and `set_apart` add up to `total`, except `count`. A category is set apart with `updateCategory`, for every period at once, past ones included. `everyday_lines` and `set_apart_lines` have a line for each category with something in any period. `uncategorized` counts the outflows with no category yet, never in `total`. The other figures are those of `getSpending`, as are the `cautions`, for any of the periods.\n\nWith `category`, everything is narrowed to it, `uncategorized` is empty, and each period has `largest_purchases`: the 10 transactions that spent the most in it, by their splits there alone, less what was taken back in the same transaction. A refund by itself is in the total and isn't a purchase. An unknown category is 422, and so is a total too large to represent.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "Spending so far this month, quarter or year against the same dates a year earlier, with what is big and not monthly kept apart. What counts, and how, is what `getSpending` counts: a period's `total` is its `spending.total` for the same dates. There is one entry per currency, never converted or added to another.\n\n`periods` says the dates, both included, the current one first, through the household's today. 29 February compares with the 28th. `years` goes back up to 10 calendar years, each to the same day of the year (`same_dates`) and then whole (`whole`), so a year is in it twice: never add the two. Every `figures` and `amounts` has one entry per period, in that order.\n\n`history_from` is the day of the household's first posted transaction. An earlier period that begins before it has `history_too_short` and `null` figures: there is nothing to compare with, which isn't 0. `years` ends with the first such year.\n\nEach account has a history of its own, often only a bank's last months when it was connected. `cautions` has an `account_history_starts_later` for each account money is spent from whose first posted transaction, `first_on`, is after an earlier period with figures begins. Every period whose `from` is before `first_on` leaves out what the account spent until then, so say it with the figures, which stay as they are: last year may only look cheaper. The account may also be new: coffer can't tell. With `category` it is named whether or not it ever spent in it.\n\n`everyday` and `set_apart` add up to `total`, except `count`. A category is set apart with `updateCategory`, for every period at once, past ones included. `everyday_lines` and `set_apart_lines` have a line for each category with something in any period. `uncategorized` counts the outflows with no category yet, never in `total`. The other figures are those of `getSpending`, as are the `cautions`, for any of the periods.\n\nWith `category`, everything is narrowed to it, `uncategorized` is empty, and each period has `largest_purchases`: the 10 transactions that spent the most in it, by their splits there alone, less what was taken back in the same transaction. A refund by itself is in the total and isn't a purchase. An unknown category is 422, and so is a total too large to represent.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getSpendingComparison",
         "parameters": [
           {
@@ -12670,6 +12670,80 @@
             "description": "How much `amount` is lowered by transactions flagged as possible duplicates."
           }
         }
+      },
+      "ComparisonCaution": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The first posted transaction coffer has on this account is on `first_on`, after an\nearlier period begins. Every period whose `from` is before `first_on` leaves out\nwhatever the account spent until then, so it may look cheaper than it was. The account\nmay be new, or its bank may have given only its last months: coffer can't tell.",
+            "required": [
+              "account",
+              "first_on",
+              "kind"
+            ],
+            "properties": {
+              "account": {
+                "$ref": "#/components/schemas/AccountId"
+              },
+              "first_on": {
+                "type": "string",
+                "format": "date"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "account_history_starts_later"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The legs of this transfer link between counted accounts in two currencies differ by\nmore than the tolerance at the rate for the day they posted, such as for a slipped\ndecimal point. The link still counts as moved money, so spending may be missing until a\nperson checks it.",
+            "required": [
+              "link",
+              "outflow",
+              "inflow",
+              "expected_inflow",
+              "rate_on",
+              "manual_rate",
+              "kind"
+            ],
+            "properties": {
+              "expected_inflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What the outflow comes to in the inflow's currency at the rate used."
+              },
+              "inflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What arrived."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transfer_link_rate_mismatch"
+                ]
+              },
+              "link": {
+                "$ref": "#/components/schemas/TransferLinkId"
+              },
+              "manual_rate": {
+                "type": "boolean",
+                "description": "An admin entered a rate used."
+              },
+              "outflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What left, negative."
+              },
+              "rate_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date of the older rate used."
+              }
+            }
+          }
+        ],
+        "description": "What a comparison can't settle by itself."
       },
       "ComparisonSpan": {
         "type": "string",
@@ -18987,9 +19061,9 @@
           "cautions": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ReportCaution"
+              "$ref": "#/components/schemas/ComparisonCaution"
             },
-            "description": "What a person should look at, which changes no amount."
+            "description": "What to say with the figures, or a person should look at. It changes no amount."
           },
           "currencies": {
             "type": "array",

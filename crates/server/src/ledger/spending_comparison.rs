@@ -8,14 +8,70 @@ use coffer_domain::identity::Actor;
 use coffer_domain::ids::CategoryId;
 use coffer_domain::spending::{SpendingBy, SpendingInput};
 use coffer_domain::spending_comparison::{
-    ComparisonInput, ComparisonSpan, PeriodRead, SpendingComparison, compare, compared_periods,
+    ComparedPeriod, ComparisonInput, ComparisonSpan, PeriodSummary, SpendingComparison, compare,
+    compared_periods, history_from, summarize,
 };
-use coffer_store::{SpendingFilter, StoreError};
+use coffer_store::{SpendingComparisonRead, SpendingFilter, StoreError};
+use jiff::civil::Date;
 
 use super::spending::TOO_LARGE;
 use super::{Ledger, LedgerError};
 
 const OUTSIDE_THE_CALENDAR: &str = "a period to compare is outside the calendar";
+
+/// The day after `day`.
+fn after(day: Date) -> Result<Date, LedgerError> {
+    day.tomorrow()
+        .map_err(|_| LedgerError::Invalid(OUTSIDE_THE_CALENDAR))
+}
+
+/// `periods`, which all begin on `from`, each with what its days add up to. Their splits are
+/// read once, for the longest of them, and are gone when this returns.
+async fn summaries(
+    read: &mut SpendingComparisonRead,
+    from: Date,
+    periods: &[ComparedPeriod],
+    today: Date,
+    purchases: bool,
+) -> Result<Vec<(ComparedPeriod, Option<PeriodSummary>)>, LedgerError> {
+    let known = periods.iter().filter(|period| !period.history_too_short);
+    let splits = match known.map(|period| period.to).max() {
+        Some(last) => read.splits(from, after(last)?).await?,
+        None => Vec::new(),
+    };
+    let mut summed = Vec::with_capacity(periods.len());
+    for &period in periods {
+        if period.history_too_short {
+            summed.push((period, None));
+            continue;
+        }
+        let rest = read.without_splits(from, after(period.to)?).await?;
+        let input = SpendingInput {
+            from,
+            to: period.to,
+            today,
+            by: SpendingBy::Category,
+            monthly: false,
+            // Every category: a line left out would hide money.
+            limit: usize::MAX,
+            splits: splits
+                .iter()
+                .filter(|split| split.posted_on <= period.to)
+                .cloned()
+                .collect(),
+            // In no figure compared.
+            not_household: Vec::new(),
+            moved: Vec::new(),
+            uncategorized: rest.uncategorized,
+            cross_currency_links: rest.cross_currency_links,
+            rates: rest.rates,
+        };
+        let summary = summarize(input, read.set_apart(), purchases)
+            .map_err(|_| LedgerError::Invalid(TOO_LARGE))?;
+        summed.push((period, Some(summary)));
+    }
+    Ok(summed)
+}
 
 impl Ledger {
     /// `span` so far, compared with the same dates of earlier years, narrowed to `category`
@@ -38,56 +94,27 @@ impl Ledger {
         };
         self.check_filter(filter).await?;
         let today = self.today().await?;
-        let data = self
-            .store
-            .spending_comparison_data(filter, |history_from| {
-                let outside = |_| LedgerError::Invalid(OUTSIDE_THE_CALENDAR);
-                compared_periods(span, today, history_from)
-                    .map_err(|_| LedgerError::Invalid(OUTSIDE_THE_CALENDAR))?
-                    .into_iter()
-                    .map(|period| {
-                        let dates = if period.history_too_short {
-                            None
-                        } else {
-                            Some((period.from, period.to.tomorrow().map_err(outside)?))
-                        };
-                        Ok((period, dates))
-                    })
-                    .collect::<Result<_, LedgerError>>()
-            })
-            .await
-            .map_err(|err| match err {
-                LedgerError::Store(StoreError::SumTooLarge) => LedgerError::Invalid(TOO_LARGE),
-                other => other,
-            })?;
-        let reads = data
-            .periods
-            .into_iter()
-            .map(|(period, data)| PeriodRead {
-                period,
-                input: data.map(|data| SpendingInput {
-                    from: period.from,
-                    to: period.to,
-                    today,
-                    by: SpendingBy::Category,
-                    monthly: false,
-                    // Every category: a line left out would hide money.
-                    limit: usize::MAX,
-                    splits: data.splits,
-                    not_household: data.not_household,
-                    uncategorized: data.uncategorized,
-                    moved: data.moved,
-                    cross_currency_links: data.cross_currency_links,
-                    rates: data.rates,
-                }),
-            })
-            .collect();
+        let mut read = self.store.read_spending_comparison(filter).await?;
+        let periods = compared_periods(span, today, history_from(read.accounts()))
+            .map_err(|_| LedgerError::Invalid(OUTSIDE_THE_CALENDAR))?;
+        let mut compared = Vec::with_capacity(periods.len());
+        // A past year is in it twice, to the same day and whole, one after the other.
+        for alike in periods.chunk_by(|one, next| one.from == next.from) {
+            let Some(first) = alike.first() else {
+                continue;
+            };
+            let summed = summaries(&mut read, first.from, alike, today, category.is_some())
+                .await
+                .map_err(|err| match err {
+                    LedgerError::Store(StoreError::SumTooLarge) => LedgerError::Invalid(TOO_LARGE),
+                    other => other,
+                })?;
+            compared.extend(summed);
+        }
         compare(ComparisonInput {
             span,
-            history_from: data.history_from,
-            reads,
-            set_apart: data.set_apart,
-            purchases: category.is_some(),
+            accounts: read.accounts().to_vec(),
+            periods: compared,
         })
         .map_err(|_| LedgerError::Invalid(TOO_LARGE))
     }

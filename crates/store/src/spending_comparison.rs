@@ -1,80 +1,158 @@
-//! What the spending comparison reads (spec §6.9): the spending report's own read, once for
-//! each period, in one read transaction so that every period is seen at the same moment.
+//! What the spending comparison reads (spec §6.9): the spending report's own reads, in one read
+//! transaction so that every period is seen at the same moment. The caller reads one stretch of
+//! days after the other and keeps only their sums: ten years of transactions never sit in memory.
 
 use std::collections::BTreeSet;
 
+use coffer_domain::fx::RateBook;
 use coffer_domain::ids::CategoryId;
+use coffer_domain::spending::{SpendingSplit, SpendingUncategorized};
+use coffer_domain::spending_comparison::AccountHistory;
+use coffer_domain::transfer_rate::CrossCurrencyLink;
 use jiff::civil::Date;
+use sqlx::sqlite::SqliteRow;
+use sqlx::{Sqlite, Transaction};
 
-use crate::convert::{parsed, parsed_opt};
-use crate::spending::read;
-use crate::spending_sql::the_households;
-use crate::{SpendingData, SpendingFilter, Store, StoreError};
+use crate::convert::{int, parsed};
+use crate::spending::Narrowed;
+use crate::spending_sql::{spendable, the_households};
+use crate::transfer_rates;
+use crate::{SpendingFilter, Store, StoreError};
 
-/// The day of the first posted transaction on the household's accounts, whatever it is.
-const HISTORY_FROM: &str = concat!(
-    "SELECT MIN(t.posted_on) AS history_from \
-     FROM transactions t JOIN accounts a ON a.id = t.account_id \
-     WHERE t.pending = 0 AND ",
-    the_households!()
+/// Each of the household's accounts with a posted transaction, whatever it is, with the day of
+/// the first and whether spending may be on it.
+const HISTORIES: &str = concat!(
+    "SELECT account, first_on, spends FROM (SELECT a.id AS account, \
+     (SELECT t.posted_on FROM transactions t WHERE t.account_id = a.id AND t.pending = 0 \
+      ORDER BY t.posted_on LIMIT 1) AS first_on, \
+     (",
+    spendable!(),
+    " OR EXISTS (SELECT 1 FROM transactions t \
+      JOIN transaction_splits s ON s.transaction_id = t.id \
+      JOIN categories c ON c.id = s.category_id \
+      WHERE t.account_id = a.id AND t.pending = 0 AND c.kind = 'expense')) AS spends \
+     FROM accounts a WHERE ",
+    the_households!(),
+    ") WHERE first_on IS NOT NULL ORDER BY account"
 );
 
 const SET_APART: &str = "SELECT id FROM categories WHERE set_apart = 1";
 
-/// Everything a spending comparison reads.
+fn history_from_row(row: &SqliteRow) -> Result<AccountHistory, StoreError> {
+    Ok(AccountHistory {
+        account: parsed(row, "account")?,
+        first_on: parsed(row, "first_on")?,
+        spends: int(row, "spends")? != 0,
+    })
+}
+
+/// A spending comparison being read, everything as it was when it began.
+#[derive(Debug)]
+pub struct SpendingComparisonRead {
+    tx: Transaction<'static, Sqlite>,
+    filter: SpendingFilter,
+    accounts: Vec<AccountHistory>,
+    set_apart: BTreeSet<CategoryId>,
+}
+
+/// What a period's figures need besides its splits, as [`crate::SpendingData`] has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpendingComparisonData<P> {
-    /// The day of the first posted transaction on the household's accounts.
-    pub history_from: Option<Date>,
-    /// The categories set apart now.
-    pub set_apart: BTreeSet<CategoryId>,
-    /// Each period asked for, with what a spending report over its dates reads; `None` for one
-    /// asked for without dates.
-    pub periods: Vec<(P, Option<SpendingData>)>,
+pub struct WithoutSplitsData {
+    pub uncategorized: Vec<SpendingUncategorized>,
+    pub cross_currency_links: Vec<CrossCurrencyLink>,
+    pub rates: RateBook,
 }
 
 impl Store {
-    /// What a spending comparison narrowed by `filter` reads, seen at one moment. `periods`
-    /// says which to read once it is told the first day of the history, each with its dates,
-    /// the last excluded.
+    /// Begins reading a spending comparison narrowed by `filter`.
     ///
     /// # Errors
     ///
-    /// What `periods` answers; [`StoreError::SumTooLarge`] for a sum too large for the
-    /// database; backend failures, including a row that no longer parses.
-    pub async fn spending_comparison_data<P, E: From<StoreError>>(
+    /// Backend failures, including a row that no longer parses.
+    pub async fn read_spending_comparison(
         &self,
         filter: SpendingFilter,
-        periods: impl FnOnce(Option<Date>) -> Result<Vec<(P, Option<(Date, Date)>)>, E>,
-    ) -> Result<SpendingComparisonData<P>, E> {
+    ) -> Result<SpendingComparisonRead, StoreError> {
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let first = sqlx::query(HISTORY_FROM)
-            .fetch_one(&mut *tx)
+        let accounts = sqlx::query(HISTORIES)
+            .fetch_all(&mut *tx)
             .await
-            .map_err(StoreError::from_sqlx)?;
-        let history_from = parsed_opt(&first, "history_from")?;
+            .map_err(StoreError::from_sqlx)?
+            .iter()
+            .map(history_from_row)
+            .collect::<Result<_, _>>()?;
         let set_apart = sqlx::query(SET_APART)
             .fetch_all(&mut *tx)
             .await
             .map_err(StoreError::from_sqlx)?
             .iter()
             .map(|row| parsed(row, "id"))
-            .collect::<Result<_, StoreError>>()?;
-        let mut found = Vec::new();
-        for (period, dates) in periods(history_from)? {
-            let data = match dates {
-                Some((from, to_exclusive)) => {
-                    Some(read(&mut tx, from, to_exclusive, filter).await?)
-                }
-                None => None,
-            };
-            found.push((period, data));
-        }
-        tx.commit().await.map_err(StoreError::from_sqlx)?;
-        Ok(SpendingComparisonData {
-            history_from,
+            .collect::<Result<_, _>>()?;
+        Ok(SpendingComparisonRead {
+            tx,
+            filter,
+            accounts,
             set_apart,
-            periods: found,
         })
+    }
+}
+
+impl SpendingComparisonRead {
+    /// The household's accounts with a posted transaction, ordered by id, whatever the filter.
+    #[must_use]
+    pub fn accounts(&self) -> &[AccountHistory] {
+        &self.accounts
+    }
+
+    /// The categories set apart now.
+    #[must_use]
+    pub fn set_apart(&self) -> &BTreeSet<CategoryId> {
+        &self.set_apart
+    }
+
+    /// The splits a spending report over `[from, to_exclusive)` reads. Those of a part of these
+    /// days are the ones posted in it.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including a row that no longer parses.
+    pub async fn splits(
+        &mut self,
+        from: Date,
+        to_exclusive: Date,
+    ) -> Result<Vec<SpendingSplit>, StoreError> {
+        self.narrowed(from, to_exclusive).splits(&mut self.tx).await
+    }
+
+    /// The rest of what the figures of `[from, to_exclusive)` need.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::SumTooLarge`] for a sum too large for the database; backend failures,
+    /// including a row that no longer parses.
+    pub async fn without_splits(
+        &mut self,
+        from: Date,
+        to_exclusive: Date,
+    ) -> Result<WithoutSplitsData, StoreError> {
+        let uncategorized = self
+            .narrowed(from, to_exclusive)
+            .uncategorized(&mut self.tx)
+            .await?;
+        let (cross_currency_links, rates) =
+            transfer_rates::for_report(&mut self.tx, from, to_exclusive).await?;
+        Ok(WithoutSplitsData {
+            uncategorized,
+            cross_currency_links,
+            rates,
+        })
+    }
+
+    fn narrowed(&self, from: Date, to_exclusive: Date) -> Narrowed {
+        Narrowed {
+            from,
+            to_exclusive,
+            filter: self.filter,
+        }
     }
 }

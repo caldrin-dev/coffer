@@ -77,7 +77,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   with `found.rs`, an existing database looked at and copied read-only, before anything migrates it,
   `writer.rs`, who a write transaction is for (`Store::begin_for` checks the actor's session or
   token again under the write lock), and with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
-  (`spending.rs`, called once per period by `spending_comparison.rs`) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
+  (`spending.rs`, whose queries `spending_comparison.rs` runs a year at a time) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
   which the domain's one rule for the saving (`future/saving.rs`) reads, and `needs_a_look.rs`,
   the one read transaction for what needs a look (buckets, thresholds and the review count).

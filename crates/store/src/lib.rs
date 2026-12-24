@@ -103,7 +103,7 @@ pub use sessions::{NewSession, SessionRecord};
 pub use settlements::SettlementRecord;
 pub use sources::{CandidateRow, ImportedFields, NewSource, SourceRecord, SourceUpdate};
 pub use spending::{SpendingData, SpendingFilter};
-pub use spending_comparison::SpendingComparisonData;
+pub use spending_comparison::{SpendingComparisonRead, WithoutSplitsData};
 pub use sync_runs::{NewSyncRun, QueuedRun, RunCounts, SyncRunRecord};
 pub use transactions::{
     AssigneeChange, AssigneeFilter, Attribution, NewTransaction, PayeeChange, ReviewChange,

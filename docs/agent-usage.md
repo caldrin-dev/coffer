@@ -834,9 +834,11 @@ short:
   entry per currency, and `figures` and `amounts` follow the order of `periods`. Compare
   `everyday`, and give `set_apart` beside it: what is big and not monthly, such as taxes or
   school. Say how much is `uncategorized`, since it is in no total. A `null` figure means the
-  history is too short, not 0: say it starts at `history_from`. That is the first posted
-  transaction on any of the household's accounts, so an account connected later makes the
-  earlier period look cheaper. With `category`, `largest_purchases` lists each period's 10
+  history is too short, not 0: say it starts at `history_from`, the first posted transaction on
+  any of the household's accounts. An `account_history_starts_later` in `cautions` names an
+  account whose own first one, `first_on`, is later than an earlier period's `from`: that period
+  leaves out what the account spent before, so say "last year leaves out this card before March"
+  with any increase. The account may also be new; coffer can't tell. With `category`, `largest_purchases` lists each period's 10
   largest, what explains a gap.
 - A forecast, a what-if, free money, the cash projection, the buckets, what needs a look and
   the three reports need `all` at `transactions`; there is
