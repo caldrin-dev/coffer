@@ -58,7 +58,8 @@ here stands in its way.
 ### 3.2 The flow
 
 1. The person types the server's address, `https` only. The app keeps its origin (scheme, host, and port if not 443)
-   and asks `GET /api/v1/server` (§8), which says it is a coffer and whether the two fit.
+   and asks `GET /api/v1/server` (§8), which says it is a coffer and whether the two fit. It asks again just before
+   opening the page: once the sheet is open, an unreachable server looks to the app exactly like a person closing it.
 2. The app makes a verifier and a `state`, each 32 random bytes written in base64url, and opens, in an ephemeral
    session, `/app/sign-in?challenge=…&state=…&device=…` with the **begin header** `X-Coffer-App: 1`. `challenge` is the
    base64url SHA-256 of the verifier's ASCII text, not of its 32 raw bytes [4]. `device` is a label, never trusted.
@@ -78,7 +79,10 @@ here stands in its way.
 - **Why `iss`:** a false server the person was led to type could pass the sheet on to the real one. The page and the
   passkey would be genuine, and the app would hand code and verifier to the false one (RFC 9700 §4.4, RFC 9207 [4]).
 - **Why the begin header:** a link sent to a member can't carry it. Without it the page offers no passkey and says to
-  start in the app; the request that begins the ceremony must be same-origin. It needs iOS 17.4 [3], the app's minimum.
+  start in the app. It needs iOS 17.4 [3], the app's minimum. Only the page's own request carries it, not its scripts'
+  requests, so serving the page binds the ceremony to it with a one-use value the page sends back, same-origin only.
+  A reload carries it again and starts over; going back doesn't, so the page has no links away. **It follows
+  redirects, even to another server,** so it stops sent links and nothing else: `iss` alone stops a false server.
 - **Why the session starts with the passkey:** a code must not outlive an end. Whatever ends app sessions (§3.3) ends
   the waiting one too. One never exchanged expires with its code, is never listed, and is deleted at a later sign-in.
 - **Forms:** `challenge` is exactly 43 base64url characters and `state` 22 to 64, or there is no page. `device` is 1 to
@@ -92,8 +96,12 @@ here stands in its way.
 - A wrong, used or expired code and a wrong verifier get one same answer, and a wrong verifier spends the code.
 - The page's address is left out of `PAGES` in `browser_reports/fields.rs`; its script never puts the code in an error.
 - The default content security policy stands. `form-action 'self'` rules out redirecting a form to the callback, so
-  the script navigates to it. No document promises that a page may open a private scheme after an awaited passkey
-  prompt, so **step 0 tries it on a real phone before any session code** (§10).
+  the script navigates to it. Tried in the iOS 27.3 simulator on 2026-12-24 with real simulated passkeys: the script
+  reaches the app with no extra tap under coffer's own policy, and a form redirect is blocked. The person taps three
+  times (the app's button, the page's, the passkey's) and shows their face. **A real phone still has to confirm it**
+  with a synced passkey, a public certificate and a private network (§10).
+- **Giving up:** a cancelled passkey tells only the page, which offers to try again. Closing the sheet tells the app
+  "closed", which it must not show as a refusal.
 
 ### 3.3 What the app holds
 
@@ -441,13 +449,14 @@ with the last release's and fails on anything else. What must break goes to `/ap
 
 ## 10. Build steps
 
-Step 0 comes first and alone. Each other step is one pull request with its documentation, API snapshot and tests.
+Step 0 comes first. Its simulator half is done and passed, which is enough to start step 1; its phone half is part of
+accepting step 2. Each other step is one pull request with its documentation, API snapshot and tests.
 Steps 1 to 3 let work on the app start against a real server; 5 to 9 don't depend on each other, but for 9 on 8's area.
 
 0. **The trial on a real phone,** with a throwaway page and test app, never merged. *Accepted when*, on a private
    network with a passkey made in a browser, the begin header reaches the server, the page opens the callback after
    the passkey prompt, and the app reads `code`, `state` and `iss` from it. The result is written in §3.2. If the page
-   can't navigate by itself, try a button the person taps; if that or the header fails, stop and revise §3 first.
+   can't navigate by itself, use a button the person taps (it works too); if the header fails, revise §3 first.
 1. **App sessions, and the promise of `/api/v1` checked in CI** (§8). The table, `Via::App`, the token kind, the
    ceremony and its code, the policy, the audit column and entries, `createAppSession`, `getAppSession`, sign-out and
    `/api/v1/server`. *Accepted when* an app session reads and writes as its member; every credential operation,
@@ -469,8 +478,8 @@ Steps 1 to 3 let work on the app start against a real server; 5 to 9 don't depen
    session answers `401`, and a grant taken away `403`; the server stops at once with 32 waiting, some in their last
    second; an unwoken change, midnight among them, shows by the deadline.
 5. **Spending compared**, with `set_apart` on categories, its box on the categories page and its MCP tool. *Accepted
-   when* its totals equal `getSpending`'s for the same dates, read through the same store fragments; `everyday` and `set_apart` add up to the whole; a leap
-   day, a short history and two currencies are covered.
+   when* its totals equal `getSpending`'s for the same dates, read through the same store fragments; `everyday` and
+   `set_apart` add up to the whole; a leap day, a short history and two currencies are covered.
 6. **What is coming, by date.** *Accepted when*, for each bill, income and one-off, the dates to come add up to its
    forecast line's `gross` and the late ones to its `unpaid`, over the same window; a settled bill is absent; a
    household with only budgets and goals has no dated payment, while its forecast still needs money.
@@ -505,7 +514,7 @@ value reads as "other".
 ## Sources
 
 Read on 2026-12-24, the RFCs only as extracted passages, RFC 7636 not at all. Nothing
-official was found on changes to these parts in iOS 27: the trial on a phone (step 0) is what confirms them.
+official was found on changes to these parts in iOS 27: the simulator trial covers 27.3, and a phone confirms the rest.
 
 1. Apple, [Supporting passkeys](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys)
 2. Apple, [Associated Domains Entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.associated-domains) and [Supporting associated domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
