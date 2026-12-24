@@ -61,7 +61,10 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   type, so a different database backend changes only this crate. It holds
   transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
   counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
-  its first in `planned_items/schedules.rs`, both append-only) and their settlements, the household settings (with the
+  its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
+  bills (`bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/settled.rs` the
+  answers each settlement writes and takes back, and their copy when the server first starts on an upgraded database, and in
+  `bills/pauses.rs` the months an item was paused through), the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),
@@ -124,7 +127,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `balances` (every balance entered by hand, an opening one included, goes
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
   `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
-  every page naming members go through; managing them stays in `auth`), `plan_items`,
+  every page naming members go through; managing them stays in `auth`), `plan_items` (its
+  `pauses.rs` writes the pause a change of `active` begins or ends),
   `settlements` (one month of a planned item marked paid or skipped), `covers` (an overspend of
   this month taken from another bucket, a goal or the emergency fund, checked against the month's
   buckets under the write lock, and taken back), the

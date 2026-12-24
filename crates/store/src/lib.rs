@@ -5,6 +5,7 @@ mod accounts;
 mod agent_tokens;
 mod audit;
 mod balances;
+mod bills;
 mod categories;
 mod connections;
 mod convert;
@@ -63,6 +64,10 @@ pub use accounts::{AccountChanges, AccountRecord, NewAccount};
 pub use agent_tokens::{AgentTokenRecord, NewAgentToken};
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
+pub use bills::{
+    BillAmountRecord, BillAnswerRecord, BillNameRecord, BillNameState, BillPauseRecord,
+    BillPaymentRecord, BillRecords, BillRefusalRecord, LinkMadeBy, SaidBy,
+};
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
     NewCategoryGroup,

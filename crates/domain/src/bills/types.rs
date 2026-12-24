@@ -1,10 +1,15 @@
 //! What the rules read: items with their dates, payments, links, and what people said.
 
+use std::str::FromStr;
+
 use jiff::civil::Date;
+use serde::{Deserialize, Serialize};
 
 use super::names::{BillName, PaymentWords};
 use crate::ids::{CategoryId, PlannedItemId, TransactionId};
 use crate::money::Money;
+use crate::plan::SettlementKind;
+use crate::transactions::string_enum;
 
 /// A bill: one due date of an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -39,7 +44,7 @@ pub struct BillItem {
     pub dates: Vec<DueDate>,
     /// Dates before this one are history: they owe nothing and are never linked.
     pub owed_from: Date,
-    /// The names a member confirmed. A proposed one does nothing, so it isn't given.
+    /// The confirmed names. A proposed one does nothing, so it isn't given.
     pub names: Vec<BillName>,
     /// From this date on nobody can see this item's payments here.
     pub paid_outside_from: Option<Date>,
@@ -54,6 +59,10 @@ pub enum BillsInputError {
     NotPositive,
     #[error("a payment needs at least one part")]
     NoPart,
+    #[error("unknown reason for a link")]
+    UnknownBasis,
+    #[error("unknown answer about a bill")]
+    UnknownAnswer,
 }
 
 fn positive(amount: Money) -> Result<Money, BillsInputError> {
@@ -155,16 +164,18 @@ pub struct BillLink {
     pub basis: LinkBasis,
 }
 
-/// Why a link was made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinkBasis {
-    Member,
-    Agent,
-    /// coffer read a confirmed name.
-    Name,
-    /// coffer read the amount, to the cent.
-    Exact,
-}
+string_enum!(
+    /// Why a link was made.
+    LinkBasis, BillsInputError::UnknownBasis,
+    {
+        Member => "member",
+        Agent => "agent",
+        /// coffer read a confirmed name.
+        Name => "name",
+        /// coffer read the amount, to the cent.
+        Exact => "exact",
+    }
+);
 
 /// Whose word something is, the lightest first (rule 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -215,15 +226,28 @@ pub struct BillAnswer {
     pub said: BillSaid,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BillSaid {
-    /// What was paid in part was all of it. It closes nothing while no payment counts.
-    PaidInFull,
-    PaidAnotherWay,
-    Skipped,
-    /// It holds what the links leave. Said of a bill that a payment closed, as after a refund,
-    /// whoever writes it refuses that payment too, so that the bill is held in full.
-    StillOwed,
+string_enum!(
+    /// What an answer says.
+    BillSaid, BillsInputError::UnknownAnswer,
+    {
+        /// What was paid in part was all of it. It closes nothing while no payment counts.
+        PaidInFull => "paid_in_full",
+        PaidAnotherWay => "paid_another_way",
+        Skipped => "skipped",
+        /// It holds what the links leave. Said of a bill that a payment closed, as after a refund,
+        /// whoever writes it refuses that payment too, so that the bill is held in full.
+        StillOwed => "still_owed",
+    }
+);
+
+/// What settling a month says of each bill in it (design §12).
+impl From<SettlementKind> for BillSaid {
+    fn from(kind: SettlementKind) -> Self {
+        match kind {
+            SettlementKind::Paid => Self::PaidAnotherWay,
+            SettlementKind::Skipped => Self::Skipped,
+        }
+    }
 }
 
 /// "This payment isn't that item's." A link of the two that is a lighter word counts for nothing:
