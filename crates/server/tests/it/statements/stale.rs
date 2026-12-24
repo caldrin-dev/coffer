@@ -119,7 +119,7 @@ async fn a_buyer_counts_before_the_days_apart() {
         ("Bea", -1200, ""),
     ];
     let expected = expected.map(|(buyer, amount, note)| (buyer.into(), amount, note.into()));
-    assert!(after == expected);
+    assert_eq!(after, expected);
 }
 
 /// What happens between the preview and the tap to a card that was closed or open.
@@ -184,7 +184,7 @@ async fn another_buyer_since_the_preview_refuses_the_plan() {
     let stale = world.as_shown(&preview, &tipped, replace, &into).await;
     assert!(plan_changed(&stale));
     let after = told(&world.purchases(card).await);
-    assert!(after == [("Bea".into(), -1200, String::new())]);
+    assert_eq!(after, [("Bea".into(), -1200, String::new())]);
 
     // The new preview holds.
     let preview = world.preview(&tipped, Some(&into)).await.unwrap();
