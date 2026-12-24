@@ -412,8 +412,10 @@
   arguments read into the handler's own types, so there is no second authorization path:
   scopes, areas, grants, what a hidden account looks like, refusals and audit attribution are
   the API's, and a test compares tool and API answers directly, across every tool and with
-  grants. The tool list hides a writing tool from a token whose scope or areas can't write, as
-  a convenience: the handler is what refuses.
+  grants. The tool list leaves out the tools whose every call the token's scope, areas or
+  grants would refuse, as a convenience: the handler is what refuses. The list, the
+  instructions' sentence on what the token can't do and a refusal's `help` are made from the token's
+  own rights and fixed words, so they name no member, account or anything stored.
   - *Tools are few, and narrow.* No tool moves money, manages tokens, members, connections or
     secrets, or deletes an account, planned item, category or rule. A transaction goes only by being
     merged into another (below). Paid and skipped marks, balances entered by hand, covers and

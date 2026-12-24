@@ -3,7 +3,7 @@
 
 use axum::extract::State;
 use axum::http::Method;
-use coffer_domain::policy::WriteArea;
+use coffer_domain::policy::{AccountLevel, WriteArea};
 use utoipa::openapi::path::ParameterIn::Path;
 
 use super::create::{created, creation, creation_on};
@@ -118,7 +118,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "list_transfer_candidates",
         title: "The other side of a transfer",
         operation: "listTransferCandidates",
-        needs: Needs::Read,
+        needs: Needs::ReadOne(AccountLevel::Transactions),
         lead: "What may be the other side of one transaction, for a transfer between the \
                household's own accounts: the opposite amount in the same currency on another \
                account, within 5 days, nearest first. `list_transactions` with \

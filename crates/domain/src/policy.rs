@@ -618,6 +618,21 @@ fn decide_account(
     })
 }
 
+/// Decides whether [`authorize_account`] could allow `needed` on any account at all, for saying
+/// ahead what a token can't do. It allows nothing itself: the account named is still decided.
+///
+/// # Errors
+/// Returns [`Denied`] with [`DenyReason::AccountLevel`] when no account is granted `needed`.
+pub fn authorize_some_account(access: &AccountAccess, needed: AccountLevel) -> Result<(), Denied> {
+    if access.some_account_at(needed) {
+        return Ok(());
+    }
+    Err(Denied {
+        action: Action::AccessAccount { needed },
+        reason: DenyReason::AccountLevel { needed },
+    })
+}
+
 /// Whether using an account at `needed` is a change `actor`'s areas leave out.
 fn lacks_area(actor: &Actor, needed: AccountLevel, area: Option<WriteArea>) -> bool {
     needed == AccountLevel::Write && !actor.areas().allow(area)

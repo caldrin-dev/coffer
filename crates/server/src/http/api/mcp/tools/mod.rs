@@ -18,6 +18,7 @@
 
 mod categories;
 mod create;
+mod needs;
 mod pairs;
 mod plan;
 mod read;
@@ -29,7 +30,8 @@ use std::sync::LazyLock;
 use axum::Json;
 use axum::http::StatusCode;
 use coffer_domain::identity::Actor;
-use coffer_domain::policy::{Action, WriteArea, authorize, authorize_change};
+use coffer_domain::policy::AccountAccess;
+use needs::Needs;
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -61,34 +63,11 @@ struct Call {
     arguments: Arguments,
 }
 
-/// What a tool does to the household's data, which decides who is shown it. It decides
-/// nothing about who may call it: that is the handler's.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Needs {
-    /// Changes nothing.
-    Read,
-    /// Replaces values a person may have set, in this area, recorded in the audit log.
-    Area(WriteArea),
-    /// Changes the household's settings, recorded in the audit log.
-    Household,
-}
-
-impl Needs {
-    /// Whether `actor`'s scope and areas allow it. Its account access is left to the
-    /// handler.
-    fn met_by(self, actor: &Actor) -> bool {
-        match self {
-            Self::Read => true,
-            Self::Area(area) => authorize_change(actor, Action::WriteHousehold, area).is_ok(),
-            Self::Household => authorize(actor, Action::ManageHousehold).is_ok(),
-        }
-    }
-}
-
 struct Row {
     name: &'static str,
     title: &'static str,
     operation: &'static str,
+    /// Who is shown it. It decides nothing about who may call it: that is the handler's.
     needs: Needs,
     /// What the tool does, when to use it and what surprises, in place of the operation's
     /// own description, which is written for a developer and far longer.
@@ -154,9 +133,9 @@ fn tool_of(row: &Row) -> Result<Tool, MissingFromDocument> {
     // One made out of something that exists, such as an un-merge, changes that too.
     let on_something = operation.path().contains('{');
     let annotations = ToolAnnotations::new()
-        .read_only(row.needs == Needs::Read)
+        .read_only(row.needs.changes_nothing())
         // Replacing a value a person set isn't additive, which is what `false` promises.
-        .destructive(row.needs != Needs::Read && (!creates || on_something))
+        .destructive(!row.needs.changes_nothing() && (!creates || on_something))
         // Asked again once its run is done, a queued operation queues another.
         .idempotent(!creates && !operation.queues())
         .open_world(false);
@@ -165,15 +144,46 @@ fn tool_of(row: &Row) -> Result<Tool, MissingFromDocument> {
         .with_annotations(annotations))
 }
 
-/// The tools shown to `actor`: a token whose scope or areas can't write isn't shown a tool that
-/// does (spec §6.12). Calling one anyway is the handler's to refuse.
-pub(super) fn listed_for(actor: &Actor) -> Result<Vec<Tool>, MissingFromDocument> {
+/// The tools shown to `actor`, holding `access`: one that would refuse its every call is left out
+/// (spec §6.12). Calling it anyway is the handler's to refuse.
+pub(super) fn listed_for(
+    actor: &Actor,
+    access: &AccountAccess,
+) -> Result<Vec<Tool>, MissingFromDocument> {
     let catalogue = CATALOGUE.as_ref().map_err(Clone::clone)?;
     Ok(rows()
         .zip(catalogue)
-        .filter(|(row, _)| row.needs.met_by(actor))
+        .filter(|(row, _)| row.needs.shown_to(actor, access))
         .map(|(_, tool)| tool.clone())
         .collect())
+}
+
+/// What the tools not shown to `actor`, holding `access`, would have done, in a sentence for
+/// the model to tell a person, or nothing if all are shown. It speaks of the token alone.
+pub(super) fn not_open_to(actor: &Actor, access: &AccountAccess) -> Option<String> {
+    let shown = |needs: Needs| needs.shown_to(actor, access);
+    let changes = rows().any(|row| !row.needs.changes_nothing() && shown(row.needs));
+    let mut hidden: Vec<&str> = Vec::new();
+    if !changes {
+        hidden.push("change anything");
+    }
+    for needs in rows().map(|row| row.needs).filter(|needs| !shown(*needs)) {
+        // Each change it can't make is in "change anything" already.
+        if !changes && !needs.changes_nothing() {
+            continue;
+        }
+        if let Some(words) = needs.words().filter(|words| !hidden.contains(words)) {
+            hidden.push(words);
+        }
+    }
+    (!hidden.is_empty()).then(|| {
+        format!(
+            "This token can't: {}. No tool is listed for that. Asked for it, say so, and that \
+             the member who made it, or an admin, can change what it may do in coffer: don't \
+             guess or look for another way.",
+            hidden.join("; ")
+        )
+    })
 }
 
 /// The definition of the tool called `name`.
@@ -190,10 +200,29 @@ pub(super) fn prepare(
     arguments: Option<JsonObject>,
 ) -> Option<Work> {
     let row = rows().find(|row| row.name == name)?;
-    Some((row.call)(Call {
+    let (access, asking) = (state.access.clone(), actor.0);
+    let work = (row.call)(Call {
         operation: row.operation,
         state,
         actor,
         arguments: Arguments::new(arguments),
+    });
+    Some(Box::pin(async move {
+        let problem = match work.await {
+            Err(problem) if about_the_call(&problem) => problem,
+            answer => return answer,
+        };
+        let access = access.resolve(&asking).await?;
+        match row.needs.met_by(&asking, &access) {
+            Ok(()) => Err(problem),
+            Err(denied) => Err(Problem::from(denied).with_token_help()),
+        }
     }))
+}
+
+/// Whether a refusal is about how the arguments were written. A model that was never shown the
+/// tool can't mend that, so it is told what its token lacks instead, which no argument changes.
+/// A `not_found` stays, as the API answers it.
+fn about_the_call(problem: &Problem) -> bool {
+    [StatusCode::BAD_REQUEST, StatusCode::UNPROCESSABLE_ENTITY].contains(&problem.status)
 }

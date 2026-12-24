@@ -1,6 +1,7 @@
 //! The tools that change nothing.
 
 use axum::extract::State;
+use coffer_domain::policy::AccountLevel;
 use utoipa::openapi::path::ParameterIn::{Path, Query};
 
 use super::super::schema::{COMPACT, VIEW};
@@ -54,7 +55,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "list_thresholds",
         title: "Thresholds per currency",
         operation: "listThresholds",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "How large an overspend free money absorbs in each currency without asking the \
                member (`auto_cover`). `is_default` means nobody set it. A token limited to some \
                accounts is refused.",
@@ -103,7 +104,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "get_account",
         title: "One account",
         operation: "getAccount",
-        needs: Needs::Read,
+        needs: Needs::ReadOne(AccountLevel::Balances),
         lead: "One account with its latest balance. One this token can't see answers \
                `not_found`, the same as one that doesn't exist.",
         input: as_operation,
@@ -119,7 +120,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "list_account_balances",
         title: "An account's balances",
         operation: "listBalances",
-        needs: Needs::Read,
+        needs: Needs::ReadOne(AccountLevel::Balances),
         lead: "An account's daily balances, newest first, at most one a day. `from` is included \
                and `to` is not. For more, send the answer's `next` as `after`.",
         input: as_operation,
@@ -230,7 +231,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "get_transaction",
         title: "One transaction",
         operation: "getTransaction",
-        needs: Needs::Read,
+        needs: Needs::ReadOne(AccountLevel::Transactions),
         lead: "One transaction with its splits, its bank records and the `revision` to send back \
                with a change. Use `amount`, never `amount_raw`, for which way money moved.",
         input: as_operation,
@@ -266,7 +267,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "get_plan_item",
         title: "One planned item",
         operation: "getPlanItem",
-        needs: Needs::Read,
+        needs: Needs::ReadOne(AccountLevel::Transactions),
         lead: "One planned item, with the months marked paid or skipped. One this token can't \
                see answers `not_found`, the same as one that doesn't exist.",
         input: as_operation,
@@ -282,7 +283,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "get_forecast",
         title: "Cash forecast",
         operation: "getForecast",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "How much cash the plan needs over the coming months and how much is left over to \
                invest: `surplus` is `cash_available` less `cash_needed`, which holds the planned \
                outflows, the goals and the emergency fund. A negative `surplus` is a shortfall. \
@@ -312,7 +313,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "what_if_forecast",
         title: "Cash forecast with imagined changes",
         operation: "whatIfForecast",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "`get_forecast` with other settings or with items that aren't in the plan, such as \
                a new roof. It saves nothing. Say that it is imagined. `items` are written as in \
                `create_plan_item`, but a category is optional. Read `status` as in `get_forecast`: never \
@@ -330,7 +331,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "get_free_money",
         title: "Free money",
         operation: "getFreeMoney",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "How much cash is free today in each currency: the cash, less what the plan still \
                needs, what goals have set aside and the emergency fund, never below 0. \
                `shortfall` says how much the cash lacks. Must pay bills are held back for the \
@@ -353,7 +354,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "get_buckets",
         title: "A month's buckets",
         operation: "getBuckets",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "What each bill and budget planned, spent and has left in one month (this one, or \
                one of the 36 before), and what goals have set aside. `left` is what a bucket \
                still needs and `over` how far spending went past the plan, neither below 0; one's \
@@ -383,7 +384,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "get_needs_a_look",
         title: "What needs a look this month",
         operation: "getNeedsALook",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "What needs a look this month. Each entry has its bucket's name \
                and amounts. By `kind`:\n\
                - `needs_a_source`: overspent past what free money absorbs. Tell the member its \
@@ -417,7 +418,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "list_covers",
         title: "A month's covers",
         operation: "listCovers",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "The overspends of one month, this one by default, that were taken from another \
                bucket, a goal or the emergency fund instead of from free money. Items are named \
                by id, which `list_plan_items` resolves. A token limited to some accounts is \
@@ -435,7 +436,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "get_cash_projection",
         title: "Cash projection",
         operation: "getCashProjection",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "Where each currency's cash is heading over the next 3 months if the plan holds, \
                and its `low_point` with what `causes` it. Send `days: false` unless you need the \
                line day by day: it is long, and the low point comes either way. `projected` is \
@@ -461,7 +462,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "get_future",
         title: "Where net worth is heading",
         operation: "getFuture",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "Where net worth is heading over 25 years, in today's money, and when it reaches \
                the target. Give the range with the likely date (`earliest`, `likely`, `latest`), \
                never the likely date alone, and never report it as a promise or advice. A `null` \
@@ -486,7 +487,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "get_plan_vs_actual",
         title: "Plan versus actual",
         operation: "getPlanVsActual",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "What the plan said against what happened, per category and month. `from` is the \
                first month, YYYY-MM, and `months` how many, 3 by default. `difference` is \
                `planned` less `actual`. `actual` is posted, categorized money, net of refunds, \
@@ -513,7 +514,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "get_spending",
         title: "Spending",
         operation: "getSpending",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "Where the money went, with income beside it, by category, group, payee or \
                assignee. `from` and `to` are required and both included, unlike in \
                `list_transactions`: October is 2026-10-01 to 2026-10-31. `monthly` makes a long \
@@ -566,7 +567,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "get_fx_coverage",
         title: "Exchange rate coverage",
         operation: "getFxCoverage",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Balances),
         lead: "Why a net worth caution says a rate is missing: for each currency, whether its \
                rates are fetched, from which day to which, and the last error. `manual` lists \
                currencies with rates an admin entered. A token limited to some accounts is \
@@ -583,7 +584,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "list_fx_rates",
         title: "Exchange rates",
         operation: "getFxRates",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Balances),
         lead: "A currency's stored rates, newest first: units of it per euro. `from` and `to` are \
                both included, at most 1,000 days. A day without an entry, as most weekends and \
                holidays are, takes the rate before it in reports. A token limited to some accounts is refused.",
@@ -617,7 +618,7 @@ pub(super) const ROWS: &[Row] = &[
         name: "list_sync_runs",
         title: "A connection's sync runs",
         operation: "listSyncRuns",
-        needs: Needs::Read,
+        needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "What each sync of one connection did, newest first, and who asked for it. For \
                more, send the answer's `next` as `after`. A token limited to some accounts is \
                refused.",

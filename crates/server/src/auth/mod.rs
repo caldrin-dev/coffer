@@ -160,15 +160,19 @@ pub(crate) fn denied_message(denied: Denied) -> String {
         }
         DenyReason::Area { needed } => format!(
             "this token isn't allowed to {}",
-            match needed {
-                Some(WriteArea::Review) => "review transactions",
-                Some(WriteArea::Categories) => "change categories",
-                Some(WriteArea::Plan) => "change the plan",
-                Some(WriteArea::Balances) => "record balances",
-                Some(WriteArea::Sync) => "ask for a sync",
-                None => "do this",
-            }
+            needed.map_or("do this", area_words)
         ),
+    }
+}
+
+/// What an area opens, as a person says it.
+pub(crate) fn area_words(area: WriteArea) -> &'static str {
+    match area {
+        WriteArea::Review => "review transactions",
+        WriteArea::Categories => "change categories",
+        WriteArea::Plan => "change the plan",
+        WriteArea::Balances => "record balances",
+        WriteArea::Sync => "ask for a sync",
     }
 }
 

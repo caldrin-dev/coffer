@@ -17375,6 +17375,13 @@
             ],
             "description": "A human-readable explanation of this occurrence. Never echoes input\nor a credential, but for the rate `unusual_rate` has to compare, once it has\nbeen read as a valid rate."
           },
+          "help": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who can allow what the token's scope or areas leave out, to tell the person asking.\nAbsent otherwise."
+          },
           "retry_after": {
             "type": [
               "integer",
