@@ -362,7 +362,13 @@ impl Story<'_> {
                 let two: BTreeSet<_> = two.iter().map(|other| pair(one.id, *other)).collect();
                 let left: BTreeSet<_> = questions(&all).difference(&two).copied().collect();
                 let asks = questions(&self.with_entered(card).await);
-                assert!(asks == left, "a dismissal answers another question");
+                assert!(asks.is_superset(&left), "it answers another question");
+                assert!(asks.is_disjoint(&two), "it is still asked");
+                // Told that one entered by hand isn't this line, coffer asks about the next.
+                let by_hand = |id| self.entered.contains_key(id);
+                let mut more = asks.difference(&left);
+                let next = more.all(|(one, other)| by_hand(one) || by_hand(other));
+                assert!(next, "it asks about two that no person entered");
                 self.apart.extend(two);
                 self.happened.dismissed += 1;
             }
