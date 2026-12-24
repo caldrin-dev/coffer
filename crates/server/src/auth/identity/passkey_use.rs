@@ -1,13 +1,16 @@
-//! A member's own passkeys, added and removed, and signing in with one.
+//! A member's own passkeys, added and removed, and signing in with one. What a sign-in in the
+//! browser and one for the phone app (`app_sign_in.rs`) ask of the passkey is the same, and is
+//! here: [`Identity::ask_member`], [`Identity::verify_member`] and [`Proven::record`].
 
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::{Actor, TokenName, Username};
-use coffer_domain::ids::PasskeyId;
+use coffer_domain::ids::{MemberId, PasskeyId};
 use coffer_domain::policy::{Action, authorize};
-use coffer_store::StoreError;
+use coffer_store::{StoreError, StoreTx};
+use jiff::Timestamp;
 use webauthn_rs::prelude::{
-    CreationChallengeResponse, PublicKeyCredential, RegisterPublicKeyCredential,
-    RequestChallengeResponse, WebauthnError,
+    AuthenticationResult, CreationChallengeResponse, PasskeyAuthentication, PublicKeyCredential,
+    RegisterPublicKeyCredential, RequestChallengeResponse, WebauthnError,
 };
 
 use super::{Identity, add_passkey, member_actor};
@@ -16,6 +19,45 @@ use crate::auth::credentials::{decode_passkey, record_use, warn_counter_regressi
 use crate::auth::passkeys::{Ceremony, CeremonyId};
 use crate::auth::sessions::{self, SignedIn};
 use crate::auth::{AuthError, audit};
+
+/// A challenge for any passkey of a member who may sign in.
+pub(super) struct Asked {
+    pub(super) member: MemberId,
+    /// How many passkeys may answer, all held in `state`.
+    pub(super) passkeys: usize,
+    pub(super) state: PasskeyAuthentication,
+    pub(super) options: RequestChallengeResponse,
+}
+
+/// A member whose passkey verified. It counts only once [`Proven::record`] accepted it, in the
+/// transaction of what it is for.
+pub(super) struct Proven {
+    pub(super) member: MemberId,
+    pub(super) passkey: PasskeyId,
+    result: AuthenticationResult,
+}
+
+impl Proven {
+    /// Stores the credential's new state in `tx`, once the member and the passkey were read
+    /// again there.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::LoginFailed`] for a member disabled or a passkey removed meanwhile; storage
+    /// failures.
+    pub(super) async fn record(&self, tx: &mut StoreTx, now: Timestamp) -> Result<(), AuthError> {
+        match tx.get_member(self.member).await {
+            Ok(current) if current.disabled_at.is_none() => {}
+            Ok(_) | Err(StoreError::NotFound) => return Err(AuthError::LoginFailed),
+            Err(err) => return Err(err.into()),
+        }
+        if record_use(tx, self.member, self.passkey, &self.result, now).await? {
+            Ok(())
+        } else {
+            Err(AuthError::LoginFailed)
+        }
+    }
+}
 
 impl Identity {
     /// Starts registering another passkey for the actor. Finishing it needs a check for
@@ -147,28 +189,13 @@ impl Identity {
         username: &Username,
     ) -> Result<(CeremonyId, RequestChallengeResponse), AuthError> {
         let now = self.clock.now();
-        let member = match self.store.get_member_by_username(username).await {
-            Ok(member) if member.disabled_at.is_none() => member,
-            Ok(_) | Err(StoreError::NotFound) => return Err(AuthError::LoginFailed),
-            Err(err) => return Err(err.into()),
-        };
-        let passkeys = self
-            .store
-            .list_passkeys(member.id)
-            .await?
-            .iter()
-            .map(decode_passkey)
-            .collect::<Result<Vec<_>, _>>()?;
-        if passkeys.is_empty() {
-            return Err(AuthError::LoginFailed);
-        }
-        let (options, state) = self.passkeys.start_authentication(&passkeys)?;
+        let asked = self.ask_member(username).await?;
         let ceremony = Ceremony::Login {
-            member: member.id,
-            passkeys: passkeys.len(),
-            state: Box::new(state),
+            member: asked.member,
+            passkeys: asked.passkeys,
+            state: Box::new(asked.state),
         };
-        Ok((self.passkeys.insert(ceremony, now)?, options))
+        Ok((self.passkeys.insert(ceremony, now)?, asked.options))
     }
 
     /// Verifies a sign-in assertion and, in one transaction, stores the
@@ -190,6 +217,67 @@ impl Identity {
         let Ceremony::Login { member, state, .. } = self.passkeys.take(&ceremony, now)? else {
             return Err(AuthError::CeremonyExpired);
         };
+        let proven = self.verify_member(member, &state, &cred).await?;
+
+        let mut tx = self.store.begin_ceremony().await?;
+        proven.record(&mut tx, now).await?;
+        audit(
+            &mut tx,
+            now,
+            &member_actor(member),
+            "session.login",
+            "member",
+            member,
+            AuditChanges::new().set("passkey", proven.passkey),
+        )
+        .await?;
+        let cookie = sessions::start(&mut tx, &self.key, &self.config, now, member).await?;
+        tx.commit().await?;
+        Ok(SignedIn { member, cookie })
+    }
+
+    /// A challenge for the passkeys of `username`.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Identity::begin_login`].
+    pub(super) async fn ask_member(&self, username: &Username) -> Result<Asked, AuthError> {
+        let member = match self.store.get_member_by_username(username).await {
+            Ok(member) if member.disabled_at.is_none() => member,
+            Ok(_) | Err(StoreError::NotFound) => return Err(AuthError::LoginFailed),
+            Err(err) => return Err(err.into()),
+        };
+        let passkeys = self
+            .store
+            .list_passkeys(member.id)
+            .await?
+            .iter()
+            .map(decode_passkey)
+            .collect::<Result<Vec<_>, _>>()?;
+        if passkeys.is_empty() {
+            return Err(AuthError::LoginFailed);
+        }
+        let (options, state) = self.passkeys.start_authentication(&passkeys)?;
+        Ok(Asked {
+            member: member.id,
+            passkeys: passkeys.len(),
+            state,
+            options,
+        })
+    }
+
+    /// Verifies the answer of one of `member`'s passkeys to the challenge of `state`.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::LoginFailed`] for one that does not verify; [`AuthError::Webauthn`] for a
+    /// failure on the server's side; storage failures.
+    pub(super) async fn verify_member(
+        &self,
+        member: MemberId,
+        state: &PasskeyAuthentication,
+        cred: &PublicKeyCredential,
+    ) -> Result<Proven, AuthError> {
         let records = self.store.list_passkeys(member).await;
         let named = |credential: &[u8]| {
             records
@@ -198,7 +286,7 @@ impl Identity {
                 .find(|record| record.credential_id.as_slice() == credential)
                 .map(|record| record.id)
         };
-        let result = match self.passkeys.finish_authentication(&cred, &state) {
+        let result = match self.passkeys.finish_authentication(cred, state) {
             Ok(result) => result,
             Err(AuthError::PasskeyRejected(cause)) => {
                 if matches!(cause, WebauthnError::CredentialPossibleCompromise) {
@@ -211,28 +299,10 @@ impl Identity {
         let passkey = named(result.cred_id().as_ref());
         records?;
         let passkey = passkey.ok_or(AuthError::LoginFailed)?;
-
-        let mut tx = self.store.begin_ceremony().await?;
-        match tx.get_member(member).await {
-            Ok(current) if current.disabled_at.is_none() => {}
-            Ok(_) | Err(StoreError::NotFound) => return Err(AuthError::LoginFailed),
-            Err(err) => return Err(err.into()),
-        }
-        if !record_use(&mut tx, member, passkey, &result, now).await? {
-            return Err(AuthError::LoginFailed);
-        }
-        audit(
-            &mut tx,
-            now,
-            &member_actor(member),
-            "session.login",
-            "member",
+        Ok(Proven {
             member,
-            AuditChanges::new().set("passkey", passkey),
-        )
-        .await?;
-        let cookie = sessions::start(&mut tx, &self.key, &self.config, now, member).await?;
-        tx.commit().await?;
-        Ok(SignedIn { member, cookie })
+            passkey,
+            result,
+        })
     }
 }

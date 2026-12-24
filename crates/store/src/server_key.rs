@@ -5,12 +5,14 @@ use jiff::Timestamp;
 use sqlx::SqliteExecutor;
 
 use crate::convert::corrupt;
-use crate::{Store, StoreError, StoreTx};
+use crate::{EndedAppSession, Store, StoreError, StoreTx};
 
 /// What [`StoreTx::end_key_bound_access`] ended that still worked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndedAccess {
     pub sessions: usize,
+    /// Each one, since each is audited by itself.
+    pub app_sessions: Vec<EndedAppSession>,
     pub agent_tokens: usize,
     /// Setup, invite and re-enroll links.
     pub links: usize,
@@ -105,6 +107,7 @@ impl StoreTx {
     pub async fn server_key_was_used(&mut self) -> Result<bool, StoreError> {
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM sessions) OR EXISTS (SELECT 1 FROM agent_tokens) \
+             OR EXISTS (SELECT 1 FROM app_sessions) \
              OR EXISTS (SELECT 1 FROM invites) OR EXISTS (SELECT 1 FROM idempotency_keys) \
              OR EXISTS (SELECT 1 FROM connections WHERE credentials IS NOT NULL)",
         )
@@ -113,8 +116,9 @@ impl StoreTx {
         .map_err(StoreError::from_sqlx)
     }
 
-    /// End every session, agent token and unused link, whose stored hashes only the lost key
-    /// could match. The counts are of those that still worked at `now`. Idempotency keys stay:
+    /// End every session, app session, agent token and unused link, whose stored hashes only
+    /// the lost key could match, and every app session still waiting for its code. What is
+    /// answered is what still worked at `now`. Idempotency keys stay:
     /// one sent again is refused as reused, where forgetting it could create something twice,
     /// and they go after a day.
     ///
@@ -125,6 +129,7 @@ impl StoreTx {
         &mut self,
         now: Timestamp,
     ) -> Result<EndedAccess, StoreError> {
+        let app_sessions = self.end_app_sessions(None, now).await?;
         let now = now.as_millisecond();
         let mut ended = [0; 3];
         for (count, sql) in ended.iter_mut().zip([
@@ -145,6 +150,7 @@ impl StoreTx {
         let [sessions, agent_tokens, links] = ended;
         Ok(EndedAccess {
             sessions,
+            app_sessions,
             agent_tokens,
             links,
         })

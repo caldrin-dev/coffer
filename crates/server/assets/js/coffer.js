@@ -264,11 +264,16 @@
   const setupLogin = () => {
     const button = document.getElementById('login');
     if (!button) return;
+    // On the page the phone app opens, the passkey signs that app in and not this browser. The
+    // answer then leads back to the app and holds its code: it goes nowhere else.
+    const page = button.dataset.appPage;
+    const ceremony = page ? '/auth/app' : '/auth/login';
     guarded(button, 'sign-in', async () => {
-      const begun = await post('/auth/login/begin', { username: value('username') });
+      const begun = await post(`${ceremony}/begin`, { page, username: value('username') });
       show('Confirm with your passkey…', true);
       const credential = await getAssertion(begun.options);
-      const done = await post('/auth/login/finish', { ceremony: begun.ceremony, credential });
+      const done = await post(`${ceremony}/finish`, { ceremony: begun.ceremony, credential });
+      if (page) show('Signed in. Going back to the app…', true);
       go(done);
     });
   };

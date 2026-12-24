@@ -17,6 +17,7 @@ use std::sync::Arc;
 use coffer_domain::accounts::AccountKind;
 use coffer_domain::ids::MemberId;
 use coffer_domain::money::{Currency, DecimalAmount};
+use coffer_domain::text::is_format_char;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -519,35 +520,6 @@ fn redact_word(word: &str) -> std::borrow::Cow<'_, str> {
         return Cow::Borrowed(word);
     }
     Cow::Owned(format!("{}***{}", &word[..start], &word[at..]))
-}
-
-/// Whether `c` is a Unicode format character (general category Cf, as of
-/// Unicode 15.1).
-pub(crate) fn is_format_char(c: char) -> bool {
-    matches!(
-        c,
-        '\u{ad}'
-            | '\u{600}'..='\u{605}'
-            | '\u{61c}'
-            | '\u{6dd}'
-            | '\u{70f}'
-            | '\u{890}'..='\u{891}'
-            | '\u{8e2}'
-            | '\u{180e}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206f}'
-            | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}'
-            | '\u{110bd}'
-            | '\u{110cd}'
-            | '\u{13430}'..='\u{1343f}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0001}'
-            | '\u{e0020}'..='\u{e007f}'
-    )
 }
 
 #[cfg(test)]

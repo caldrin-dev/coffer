@@ -1,4 +1,6 @@
-//! Sign-in and sign-out.
+//! Sign-in and sign-out; `app.rs` is the page that signs the phone app in.
+
+mod app;
 
 use std::str::FromStr as _;
 
@@ -21,6 +23,7 @@ use crate::http::problem::Problem;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(app::routes())
         .route("/login", get(login_page))
         .route("/auth/login/begin", post(begin))
         .route("/auth/login/finish", post(finish))

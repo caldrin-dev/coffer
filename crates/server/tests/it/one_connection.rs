@@ -97,6 +97,12 @@ fn undoing_a_binding_and_its_preview() {
     passes("connections::unbinding_api::");
 }
 
+/// Its sign-in, its own session, and every operation it may ask for.
+#[test]
+fn the_phone_app() {
+    passes("app_sessions::sign_in::an_app_");
+}
+
 #[test]
 fn a_rule_and_trying_it() {
     passes("rules::access::");

@@ -54,6 +54,10 @@ pub enum TokenKind {
     Invite,
     /// Agent API token.
     Agent,
+    /// The phone app's token.
+    App,
+    /// The one-use code the phone app exchanges for its token.
+    AppCode,
 }
 
 impl TokenKind {
@@ -62,8 +66,20 @@ impl TokenKind {
             Self::Session => "session",
             Self::Invite => "invite",
             Self::Agent => "agent",
+            Self::App => "app",
+            Self::AppCode => "app code",
         }
     }
+}
+
+const APP_PREFIX: &str = "coffer_app_";
+/// The prefix, then 32 bytes in base64url.
+const APP_TOKEN_LEN: usize = APP_PREFIX.len() + 43;
+
+/// Whether `token` is written as the phone app's tokens are. An agent token can begin with the
+/// same letters by chance, and is then shorter.
+pub(crate) fn is_app_token(token: &str) -> bool {
+    token.len() == APP_TOKEN_LEN && token.starts_with(APP_PREFIX)
 }
 
 /// A freshly minted secret token. The value is only reachable through
@@ -83,7 +99,7 @@ impl std::fmt::Debug for SecretToken {
 }
 
 /// Mints a token: 32 random bytes, base64url without padding. Agent tokens
-/// carry the `coffer_` prefix.
+/// carry the `coffer_` prefix, the phone app's `coffer_app_`.
 ///
 /// # Panics
 ///
@@ -98,7 +114,8 @@ pub fn mint(kind: TokenKind) -> SecretToken {
     let encoded = URL_SAFE_NO_PAD.encode(bytes.as_slice());
     let token = match kind {
         TokenKind::Agent => format!("{AGENT_PREFIX}{encoded}"),
-        TokenKind::Session | TokenKind::Invite => encoded,
+        TokenKind::App => format!("{APP_PREFIX}{encoded}"),
+        TokenKind::Session | TokenKind::Invite | TokenKind::AppCode => encoded,
     };
     SecretToken(SecretString::from(token))
 }

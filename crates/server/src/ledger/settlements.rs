@@ -186,7 +186,7 @@ impl Ledger {
             kind,
             member: actor.member,
             agent: match actor.via {
-                Via::Session(_) => None,
+                Via::Session(_) | Via::App(_) => None,
                 Via::Agent { token, .. } => Some(token),
             },
             settled_at: now,

@@ -3,6 +3,7 @@
 //! document describes exactly what is routed.
 
 mod accounts;
+mod app_sessions;
 mod audit;
 mod buckets;
 mod categories;
@@ -53,6 +54,8 @@ pub(super) fn router() -> Router<AppState> {
 /// Every API operation, routed and documented.
 fn routes() -> ApiRouter {
     ApiRouter::new()
+        .op(routes!(app_sessions::create))
+        .op(routes!(app_sessions::get, app_sessions::end))
         .op(routes!(me::me))
         .op(routes!(household::get, household::update))
         .op(routes!(

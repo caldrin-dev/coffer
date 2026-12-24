@@ -46,7 +46,7 @@ photographs the code first is signed in unless a confirmation is added. More to 
 
 **B is chosen,** as RFC 8252 asks of native apps: the system's browser, never a view of the app's own, with PKCE [4].
 The RFC prefers a claimed `https` callback, which needs an associated domain, so the callback is a private scheme, the
-reverse domain name of the app's maker. PKCE, the issuer and the begin header (§3.2) cover its weakness.
+reverse domain name of the app's maker: `dev.caldrin.coffer:/signed-in`. PKCE, the issuer and the begin header (§3.2) cover its weakness.
 **How native it feels:** the page is seen once. After that Face ID, in the app itself, opens it each time.
 
 **Native passkeys later.** A household that signs its own build can have them, if the relying party id (the domain a
@@ -63,9 +63,10 @@ here stands in its way.
 2. The app makes a verifier and a `state`, each 32 random bytes written in base64url, and opens, in an ephemeral
    session, `/app/sign-in?challenge=…&state=…&device=…` with the **begin header** `X-Coffer-App: 1`. `challenge` is the
    base64url SHA-256 of the verifier's ASCII text, not of its 32 raw bytes [4]. `device` is a label, never trusted.
-3. The page says what is about to happen: *"An app that calls itself 'Ada's phone' will see and change what you can in
-   this household. Only continue if you just started this in the coffer app."* It asks for the username and the
-   passkey. One prompt does it: the assertion is made for this app sign-in and nothing else.
+3. The page says what is about to happen: *"An app asks to be signed in as you. It will see and change what you can in
+   this household until you sign it out."*, then on a line of its own *"Name it gives itself: Ada's phone"*, so the
+   app's words are never part of a sentence of coffer's, then *"Only continue if you just started this in the coffer
+   app."* It asks for the username and the passkey. One prompt does it: the assertion is made for this app sign-in and nothing else.
 4. When it verifies, **one transaction** records the passkey's use, reads the member again, inserts the app session
    **not yet usable**, and audits it. The server then makes a code: 32 random bytes, kept in memory as a hash with
    that session's id and the challenge, for 60 seconds, usable once. The page goes to the callback with `code`,
@@ -86,13 +87,14 @@ here stands in its way.
 - **Why the session starts with the passkey:** a code must not outlive an end. Whatever ends app sessions (§3.3) ends
   the waiting one too. One never exchanged expires with its code, is never listed, and is deleted at a later sign-in.
 - **Forms:** `challenge` is exactly 43 base64url characters and `state` 22 to 64, or there is no page. `device` is 1 to
-  64 characters with no control or Unicode format character, which could make text read as something else: move
+  64 characters with at least one visible and no control or Unicode format character, which could make text read as something else: move
   `is_format_char` from `sync/provider.rs` to the domain and share it. Existing labels keep their rule.
 - **The callback is a constant of the server**, never a parameter, and its query is written by a URL encoder.
 - **No browser session is started.** The page sets no cookie, and one that is there is never enough: it always asks
   for the passkey, by the rule of §6.3 for what outlives a session.
-- It is a new kind of ceremony with its own budget, as the four others have, so neither can use up the other's. At
-  most 4 codes wait per member and 32 in all.
+- It is a new kind of ceremony, kept with the browser sign-ins, which anyone can also begin: many, with no share for a
+  username, so a stranger can't push out a member's by naming them. A flood large enough to push out one kind pushes
+  out both. At most 4 codes wait per member and 32 in all, the oldest dropped for a new one.
 - A wrong, used or expired code and a wrong verifier get one same answer, and a wrong verifier spends the code.
 - The page's address is left out of `PAGES` in `browser_reports/fields.rs`; its script never puts the code in an error.
 - The default content security policy stands. `form-action 'self'` rules out redirecting a form to the callback, so

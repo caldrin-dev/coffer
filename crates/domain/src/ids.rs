@@ -128,6 +128,10 @@ id_type!(
     SessionId
 );
 id_type!(
+    /// Identifies an app session, one sign-in of the phone app.
+    AppSessionId
+);
+id_type!(
     /// Identifies an agent token.
     AgentTokenId
 );

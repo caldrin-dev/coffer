@@ -1,9 +1,11 @@
 //! The identity service: bootstrap, invites, enrollment, re-enroll and member
 //! management here, a member's passkeys and signing in with them in
-//! `passkey_use.rs`. Every mutation and its audit entry share one
-//! [`StoreTx`]. What could outlive the session asking for it needs a
-//! [`Check`].
+//! `passkey_use.rs`, issuing enrollment links in `links.rs` and signing the phone app in in
+//! `app_sign_in.rs`. Every mutation and its audit entry share one [`StoreTx`]. What could
+//! outlive the session asking for it needs a [`Check`].
 
+mod app_sign_in;
+mod links;
 mod passkey_use;
 
 use std::sync::Arc;
@@ -15,16 +17,14 @@ use coffer_domain::identity::{
 use coffer_domain::ids::{InviteId, MemberId, PasskeyId};
 use coffer_domain::policy::{Action, Denied, DenyReason, authorize};
 use coffer_domain::time::Clock;
-use coffer_store::{
-    Invite, InviteKind, NewInvite, NewMember, NewPasskey, Store, StoreError, StoreTx,
-};
+use coffer_store::{Invite, InviteKind, NewMember, NewPasskey, Store, StoreError, StoreTx};
 use jiff::Timestamp;
-use secrecy::ExposeSecret as _;
 use url::Url;
 use webauthn_rs::prelude::{
     CreationChallengeResponse, CredentialID, Passkey, RegisterPublicKeyCredential,
 };
 
+use super::app_sessions::AppSessions;
 use super::checks::{Check, Guarded, PasskeyChecks};
 use super::credentials::{decode_passkey, encode_passkey};
 use super::passkeys::{Ceremony, CeremonyId, EnrollTarget, Passkeys};
@@ -32,7 +32,7 @@ use super::sessions::{self, SignedIn};
 use super::staging_fixture::{is_staging_fixture, on_localhost};
 use super::{AuthError, audit};
 use crate::config::Config;
-use crate::secrets::{SecretToken, ServerKey, TokenKind, mint};
+use crate::secrets::{ServerKey, TokenKind};
 
 const BOOTSTRAP_REASON: &str = "system:bootstrap";
 const CLI_REASON: &str = "system:cli";
@@ -60,7 +60,12 @@ pub struct Identity {
     checks: Arc<PasskeyChecks>,
     clock: Arc<dyn Clock>,
     config: Config,
+    apps: AppSessions,
+    spent_pages: app_sign_in::SpentPages,
 }
+
+pub use app_sign_in::AppRequest;
+pub(crate) use app_sign_in::OpenPage;
 
 impl std::fmt::Debug for Identity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -87,6 +92,7 @@ impl Identity {
             Arc::clone(&passkeys),
             Arc::clone(&clock),
         ));
+        let apps = AppSessions::new(store.clone(), Arc::clone(&key), Arc::clone(&clock));
         Ok(Self {
             store,
             key,
@@ -94,7 +100,15 @@ impl Identity {
             checks,
             clock,
             config,
+            apps,
+            spent_pages: app_sign_in::SpentPages::default(),
         })
+    }
+
+    /// The phone app's sessions, which this service approves.
+    #[must_use]
+    pub fn apps(&self) -> &AppSessions {
+        &self.apps
     }
 
     /// The passkey checks, whose challenges this service and the agent token
@@ -612,6 +626,7 @@ impl Identity {
         }
         tx.set_member_disabled(member, now).await?;
         tx.delete_sessions_for_member(member, None, now).await?;
+        sessions::end_apps(&mut tx, now, &actor.into(), member).await?;
         tx.revoke_tokens_for_member(member, now).await?;
         revoke_invites_created_by(&mut tx, now, &actor.into(), member).await?;
         audit(
@@ -626,55 +641,6 @@ impl Identity {
         .await?;
         tx.commit().await?;
         Ok(())
-    }
-
-    /// Mints an invite token, stores its hash with `kind`, audits
-    /// `invite.create` and returns `<public_url>/<path>/<token>`.
-    async fn issue_invite(
-        &self,
-        tx: &mut StoreTx,
-        now: Timestamp,
-        kind: InviteKind,
-        created_by: Option<MemberId>,
-        actor: &AuditActor,
-        path: &str,
-    ) -> Result<Url, AuthError> {
-        let token = mint(TokenKind::Invite);
-        let expires_at = now
-            .checked_add(self.config.invite_ttl)
-            .map_err(|_| AuthError::Internal("invite expiry out of range"))?;
-        let changes = invite_changes(&kind).set("expires_at", expires_at);
-        let invite = tx
-            .insert_invite(NewInvite {
-                token_hash: self.key.hash(TokenKind::Invite, token.expose_secret()),
-                kind,
-                created_by,
-                created_at: now,
-                expires_at,
-            })
-            .await?;
-        audit(
-            tx,
-            now,
-            actor,
-            "invite.create",
-            "invite",
-            invite.id,
-            changes,
-        )
-        .await?;
-        self.link(path, &token)
-    }
-
-    fn link(&self, path: &str, token: &SecretToken) -> Result<Url, AuthError> {
-        // The configured public URL is a bare origin (see `Config`).
-        let mut url = self.config.public_url.clone();
-        url.path_segments_mut()
-            .map_err(|()| AuthError::Internal("public URL cannot carry a path"))?
-            .pop_if_empty()
-            .push(path)
-            .push(token.expose_secret());
-        Ok(url)
     }
 
     /// Credential ids `member` already has, to exclude from registration.

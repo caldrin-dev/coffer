@@ -200,6 +200,23 @@ impl StoreTx {
         Ok(())
     }
 
+    /// When a token was last used, revoked or expired or not; `None` if it never was.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the token does not exist.
+    pub async fn agent_token_last_used(
+        &mut self,
+        id: AgentTokenId,
+    ) -> Result<Option<Timestamp>, StoreError> {
+        let row = sqlx::query("SELECT last_used_at FROM agent_tokens WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        time_opt(&row, "last_used_at")
+    }
+
     /// Record that a live (unrevoked) token was just used.
     ///
     /// # Errors

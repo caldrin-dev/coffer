@@ -204,7 +204,7 @@ pub(super) fn attribution(actor: &Actor, at: Timestamp) -> Attribution {
     Attribution {
         member: Some(actor.member),
         agent: match actor.via {
-            Via::Session(_) => None,
+            Via::Session(_) | Via::App(_) => None,
             Via::Agent { token, .. } => Some(token),
         },
         system: None,
