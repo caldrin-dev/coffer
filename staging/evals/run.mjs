@@ -119,11 +119,13 @@ async function runAgents(options) {
   const secrets = [];
   let used = 0;
   let stopped;
+  let report;
   const save = () => {
     ranOn.to = new Date().toISOString();
-    const { files, key } = blindReplies(tasks, runs);
+    const { files, key, toRead } = blindReplies(tasks, runs);
+    report = scrub(writeReport({ tasks, runs, planned, stopped, ranOn, toRead }), secrets);
     write('results.json', scrub(JSON.stringify({ planned, stopped, used, ranOn, runs }, null, 2), secrets));
-    write('report.txt', scrub(writeReport({ tasks, runs, planned, stopped, ranOn }), secrets));
+    write('report.txt', report);
     write('replies-key.json', JSON.stringify(key, null, 2));
     for (const [name, text] of Object.entries(files)) write(join('replies', name), scrub(text, secrets));
   };
@@ -167,7 +169,7 @@ async function runAgents(options) {
   if (runs.length === planned) stopped = undefined;
   if (runs.length > 0) {
     save();
-    console.log(scrub(writeReport({ tasks, runs, planned, stopped, ranOn }), secrets));
+    console.log(report);
     console.log(`The replies, calls and transcripts are in ${folder}`);
   }
   return !stopped;

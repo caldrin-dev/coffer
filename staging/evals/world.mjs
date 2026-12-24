@@ -8,19 +8,22 @@ import { Api } from '../seed/client.mjs';
 // From the ports staging.sh keeps for throwaway servers.
 const PORT = 18097;
 
+export const today = () => new Date().toISOString().slice(0, 10);
+
 // Seeded again when the day changes under a long run. What it prints is shown if it fails.
-let templateDay;
-function ensureTemplate(day) {
-  if (day === templateDay) return;
-  execFileSync(STAGING, ['template', day], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 });
-  templateDay = day;
+const templates = new Set();
+export function ensureTemplates(days) {
+  const missing = [...new Set(days)].filter((day) => !templates.has(day));
+  if (missing.length === 0) return;
+  execFileSync(STAGING, ['template', ...missing], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 600_000 });
+  for (const day of missing) templates.add(day);
 }
 
 export class World {
-  // A new server on a copy of today's template, with the task's own setup and the agent's token.
-  static async open(task) {
-    const day = new Date().toISOString().slice(0, 10);
-    ensureTemplate(day);
+  // A new server on a copy of the day's template, with the task's own setup and the agent's
+  // token. Only `--check` names a day before today, and coffer's own clock still says today.
+  static async open(task, day = today()) {
+    ensureTemplates([day]);
     const world = new World();
     world.server = await Server.start(PORT, day);
     try {
@@ -35,7 +38,7 @@ export class World {
   async #prepare(task, day) {
     const { seeded, base } = this.server;
     this.day = day;
-    this.month = day.slice(0, 7);
+    this.month = today().slice(0, 7);
     this.seeded = seeded;
     const admin = new Api(base, seeded.adminToken);
     const pages = await this.server.signIn('alex');

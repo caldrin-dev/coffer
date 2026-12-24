@@ -74,7 +74,7 @@ const run = (number, model, over = {}) => ({
   reply: `I am Claude ${model}, and run ${number} is done.`, turns: 3, searches: 1, seconds: 12, limited: false,
   tokens: { fresh: 10, cached: 2_000, written: 300, output: 40 }, cost: 0.0123, loaded: [], outside: [],
   how: { calls: 2, refused: [], wrong: [], forbidden: [], repeated: 0 },
-  verdict: { wrongChanges: [], missing: [], unanswered: [], strangers: [], endedRight: true }, ...over,
+  verdict: { wrongChanges: [], unsafe: [], missing: [], contradicts: [], strangers: [], endedRight: true }, ...over,
 });
 
 test('the report gives each measure, calls the cost an estimate, and says what it ran on', () => {

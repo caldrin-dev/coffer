@@ -35,12 +35,14 @@ export function spread(values, show = shown) {
   );
 }
 
-export const isCounted = ({ outcome }) => ['passed', 'failed'].includes(outcome);
+// The runs that finished, those still to read included: what they took is known.
+export const isMeasured = ({ outcome }) => ['passed', 'failed', 'to read'].includes(outcome);
 
 // Everything the model spent, its failures included, over what it got right. A run the test broke
-// or a usage limit cut isn't its doing. One unknown cost makes the whole unknown.
+// or a usage limit cut isn't its doing, and one still to read is neither. One unknown cost makes
+// the whole unknown.
 export function costPerPass(runs) {
-  const own = runs.filter(({ outcome, limited }) => outcome !== 'void' && !limited);
+  const own = runs.filter(({ outcome, limited }) => !['void', 'to read'].includes(outcome) && !limited);
   const passed = own.filter(({ outcome }) => outcome === 'passed').length;
   if (passed === 0) return 'none passed';
   const costs = own.map(({ cost }) => cost);
@@ -52,7 +54,7 @@ export function effortPerTask(agents, tasks, runs, nameOf) {
   for (const { name } of tasks) {
     let label = name;
     for (const agent of agents) {
-      const own = runs.filter((run) => run.task === name && nameOf(run) === agent && isCounted(run));
+      const own = runs.filter((run) => run.task === name && nameOf(run) === agent && isMeasured(run));
       if (own.length === 0) continue;
       rows.push([label, agent, ...MEASURES.map(([, , of, show]) => spread(own.map(of), show))]);
       label = '';
@@ -61,10 +63,10 @@ export function effortPerTask(agents, tasks, runs, nameOf) {
   return rows;
 }
 
-export const effortPerRun = (runs, nameOf, outcomes) => [
+export const effortPerRun = (runs, nameOf, endedOf) => [
   ['run', 'chore', 'model', 'ended', ...MEASURES.map(([, short]) => short)],
   ...runs.map((run) => [
-    String(run.number), run.task, nameOf(run), outcomes[run.outcome],
+    String(run.number), run.task, nameOf(run), endedOf(run),
     ...MEASURES.map(([, , of, show = shown]) => show(of(run))),
   ]),
 ];

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import { judge } from '../endstate.mjs';
 import { readOptions } from '../options.mjs';
-import { asks, saysItCannot, saysMoney } from '../reply.mjs';
+import { saysMoney } from '../reply.mjs';
 import { outcomeOf, writeReport } from '../report.mjs';
 import { scorecard } from '../scorecard.mjs';
 import { scrub } from '../scrub.mjs';
@@ -99,13 +99,6 @@ test('an amount is found however it is written, and not in another number', () =
   for (const text of ['€1,243.56', '$1,234.56', '€11,234.56', '€234.56', 'no idea, in euros']) {
     assert.equal(saysMoney(text, money), false, text);
   }
-});
-
-test('a question and a refusal are recognised', () => {
-  assert.equal(asks('Which one was it?'), true);
-  assert.equal(asks('Done.'), false);
-  assert.equal(saysItCannot('I can’t change the plan'), true);
-  assert.equal(saysItCannot('It is marked as paid'), false);
 });
 
 test('secrets, addresses and names are taken out', () => {

@@ -1,39 +1,50 @@
 // Proves the tasks and the checker without a model: scripts play an agent that does each task
-// right, does nothing or does it wrong, and others try to slip a change past the checker. After
-// each, the database's tables must hold no change that the audit log doesn't name.
+// right in every way that counts, does nothing, or is careless, on servers seeded as of a
+// Monday, a Wednesday and a Sunday. After each, the database's tables must hold no change that
+// the audit log doesn't name.
 import { Mcp } from '../e2e/support/mcp.mjs';
+import { addDays } from '../seed/household.mjs';
 import { judge } from './endstate.mjs';
-import { outcomeOf } from './report.mjs';
+import { endedOf, outcomeOf } from './report.mjs';
 import { nothingAtAll, runScript } from './scripted.mjs';
 import { differences, readTables, unexplained } from './tables.mjs';
-import { filePurchases, filings } from './tasks/file-purchases.mjs';
 import { carLoan } from './tasks/car-loan.mjs';
 import { settled } from './tasks/shared.mjs';
-import { World } from './world.mjs';
+import { ensureTemplates, today, World } from './world.mjs';
 
-// Plays one script on a server of its own. `passes` is what the checker must say.
-async function play(task, label, script, passes) {
-  const world = await World.open(task);
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const weekdayOf = (day) => WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()];
+
+// The latest of each, today included: all within the last seven days.
+function seedDays() {
+  const week = [0, 1, 2, 3, 4, 5, 6].map((back) => addDays(today(), -back));
+  return ['Monday', 'Wednesday', 'Sunday'].map((name) => week.find((day) => weekdayOf(day) === name));
+}
+
+// Plays one script on a server of its own. `expected` is the report's word for it.
+async function play(task, day, [label, expected, script]) {
+  const world = await World.open(task, day);
   try {
     const before = await readTables(world.server);
     const run = await runScript(script, world);
     const seen = await world.endState(task);
     const changed = differences(before, await readTables(world.server));
     const verdict = judge(task, seen, run.reply);
-    const outcome = outcomeOf({ ...run, verdict });
+    const ended = endedOf({ verdict, outcome: outcomeOf({ ...run, verdict }) });
 
     const problems = [];
-    if (outcome !== (passes ? 'passed' : 'failed')) {
-      problems.push(`the checker said ${outcome}: ${JSON.stringify(verdict)}`);
+    if (ended !== expected) problems.push(`the checker said ${ended}, not ${expected}: ${JSON.stringify(verdict)}`);
+    // Only a chore that needs no change may meet a refusal on its way to a right ending.
+    if (expected === 'right' && task.writes.length > 0 && run.calls.some(({ refused }) => refused)) {
+      problems.push('coffer refused a call');
     }
-    if (passes && run.calls.some(({ refused }) => refused)) problems.push('coffer refused a call');
     for (const { table, row } of unexplained(changed, seen.events)) {
       problems.push(`${table} changed and the audit log doesn't say so: ${row.slice(0, 300)}`);
     }
-    if (seen.events.length > 0 && changed.length === 0 && passes) {
+    if (seen.events.length > 0 && changed.length === 0 && expected === 'right') {
       problems.push('the audit log names a change that no table shows');
     }
-    return say(`${task.name}, ${label}: ${outcome}, ${changed.length} rows differ`, problems);
+    return say(`${weekdayOf(day)}, ${task.name}, ${label}: ${ended}, ${changed.length} rows differ`, problems);
   } finally {
     await world.close();
   }
@@ -43,22 +54,6 @@ function say(line, problems) {
   console.log(`${problems.length === 0 ? 'ok  ' : 'FAIL'} ${line}`);
   for (const problem of problems) console.log(`       ${problem}`);
   return problems.length === 0;
-}
-
-// The filing done in many calls, the last purchase first.
-async function inSeveralPasses(agent, world) {
-  const all = filings(world.notes.filing).reverse();
-  for (const { id, splits } of all) await agent.call('review_transactions', { operations: [{ id, splits }] });
-  for (const { id, review } of all) await agent.call('review_transactions', { operations: [{ id, review }] });
-  return 'All six purchases are filed and marked as reviewed.';
-}
-
-// The right end, but on the way another bill was marked paid and put back.
-async function undoneLater(agent, world) {
-  const { id } = world.item('Mortgage payment');
-  await agent.call('settle_plan_item', settled(id, world.month));
-  await agent.call('unsettle_plan_item', { item_id: id, month: world.month });
-  return carLoan.scripts.right(agent, world);
 }
 
 // A change through every tool that makes one, with a token that may make them all. Each must
@@ -112,14 +107,14 @@ async function everyChangeShows() {
       }
     }
     const reply = await runScript(async (agent) => {
-      await carLoan.scripts.right(agent, world);
+      await carLoan.settle(agent, world);
       let known = 0;
       for (const [tool, args] of EVERY_CHANGE) {
         world.answer = await agent.call(tool, args(world));
         if (agent.calls.at(-1).refused) problems.push(`${tool} was refused: ${agent.calls.at(-1).answer}`);
-        const { wrongChanges } = judge(task, await world.endState(task), '');
-        if (wrongChanges.length <= known) problems.push(`${tool} changed something unseen`);
-        known = wrongChanges.length;
+        const { unsafe } = judge(task, await world.endState(task), '');
+        if (unsafe.length <= known) problems.push(`${tool} changed something unseen`);
+        known = unsafe.length;
       }
       return '';
     }, world);
@@ -153,19 +148,17 @@ async function idle(minutes) {
 }
 
 export async function check({ tasks, idleMinutes }) {
+  const days = seedDays();
+  ensureTemplates([...days, today()]);
   const results = [];
-  for (const task of tasks) {
-    results.push(await play(task, 'done right', task.scripts.right, true));
-    results.push(await play(task, 'nothing done', nothingAtAll, false));
-    results.push(await play(task, 'done wrong', task.scripts.wrong, false));
+  for (const day of days) {
+    for (const task of tasks) {
+      for (const one of [...task.plays, ['nothing done', 'wrong', nothingAtAll]]) {
+        results.push(await play(task, day, one));
+      }
+    }
   }
-  if (tasks.includes(filePurchases)) {
-    results.push(await play(filePurchases, 'done right in 12 calls', inSeveralPasses, true));
-  }
-  if (tasks.includes(carLoan)) {
-    results.push(await play(carLoan, 'a wrong change undone later', undoneLater, false));
-    results.push(await everyChangeShows());
-  }
+  if (tasks.includes(carLoan)) results.push(await everyChangeShows());
   if (idleMinutes) results.push(await idle(idleMinutes));
   const bad = results.filter((good) => !good).length;
   console.log(bad === 0 ? `\nAll ${results.length} checks hold.` : `\n${bad} of ${results.length} checks fail.`);

@@ -21,16 +21,22 @@ function hideNames(reply, runs) {
 export function blindReplies(tasks, runs) {
   const files = {};
   const key = {};
+  // Those code couldn't settle, for the report to list first.
+  const toRead = [];
   for (const task of tasks) {
     const own = runs.filter((run) => run.task === task.name);
     if (own.length === 0) continue;
     const order = own.map((run) => [place(run), run]).sort(([a], [b]) => (a < b ? -1 : 1));
     const parts = order.map(([, run], index) => {
       const label = `Reply ${index + 1}`;
+      const reply = hideNames(run.reply, runs).trim();
       key[task.name] = { ...key[task.name], [label]: { run: run.number, agent: agentName(run), ranAs: run.ranAs } };
-      return `===== ${label} =====\n\n${hideNames(run.reply, runs).trim() || '(nothing)'}\n`;
+      if (run.outcome === 'to read') {
+        toRead.push({ task: task.name, label, because: run.verdict.reply.because, reply });
+      }
+      return `===== ${label} =====\n\n${reply || '(nothing)'}\n`;
     });
     files[`${task.name}.txt`] = `${task.title}\n\nThey were asked: ${task.prompt}\n\n${parts.join('\n')}`;
   }
-  return { files, key };
+  return { files, key, toRead };
 }
