@@ -390,7 +390,7 @@
   - *Tools are few, and narrow.* No tool moves money, manages tokens, members, connections or
     secrets, merges, or deletes an account, transaction, planned item, category or rule (paid
     and skipped marks and balances entered by hand can be removed, below). `review_transactions` takes only
-    `review`, `assignee` and `splits`, not a payee or notes, which an injected instruction could
+    `review`, `assignee` and `splits`, with the revision it read, not a payee or notes, which an injected instruction could
     use to plant text for the next reader.
     `set_emergency_fund` and `set_currency_thresholds` need `admin` and `everything`. The four category tools create, rename,
     move and archive categories and groups, which every account shares, and need the
