@@ -23,17 +23,18 @@ so can a person. coffer has the first and doesn't read it, and has no place to k
 **A bill** is one due date of a recurring bill or of a one-off: item and date.
 
 1. **Only a link or somebody's word closes a bill.** A link says that this transaction paid this much of this
-   bill. It is stored, and made by a member, by an agent, or by coffer as rule 4 says.
+   bill. It is stored, and made by a member, by an agent, or by coffer as rule 4 says. Links close a bill once they
+   add up to its full amount, whoever made them: of 1,000 owed and 999 paid, 1 stays held and said.
 2. **What is left of an open bill is held for 60 days from its date.** After that it is held only if somebody
    said it is still owed, or if a later date of the item was paid under a confirmed name: then coffer does see
    this biller's payments, and this one is missing.
 3. **An open bill is said from the 5th day after its date until it is closed,** held or not, in one caution for
    each item. Once one date is that old, the caution counts every open one. One answer can close all its dates.
 4. **coffer links a posted payment by itself in two cases,** to an open date of the item, from 7 days before that
-   date to 60 days after. It takes first the date whose rest the payment fits, to the cent before within the limits
-   below, then one it pays a part of, and among those the nearest. A day early counts as two days late. Example: of a
+   date to 60 days after. It takes first the date whose rest the payment is to the cent, then one whose rest it is about,
+   from a tenth less up to the limits below, then one it pays a part of, and among those the nearest. A day early counts as two days late. Example: of a
    rent of 1,000, 800 are paid on 1 September. 200 on 26 September pay the rest of it, not a part of October's.
-   - *Confirmed name.* The bank's text has a name that a member confirmed for the item (§4). 90 % of the bill or
+   - *Confirmed name.* The bank's text has a name that a member confirmed for the item (§4). All of the bill or
      more closes it. Less pays a part, and the rest stays open until it is paid or somebody says "that was all".
      More than twice the bill, or over a tenth more than the rest of one paid in part, is asked about. With no
      open date in those days, it pays the oldest open one.
@@ -44,15 +45,21 @@ so can a person. coffer has the first and doesn't read it, and has no place to k
      is linked. If several items have the name, only the exact amount of one of them.
 5. **Otherwise coffer asks.** The bill stays open, shown with the payments that may be its own.
 6. **A member's word stands above an agent's, and an agent's above coffer's.** None is replaced by a lower one.
+   So "not this payment" takes off coffer's links of that payment and item, and a member's takes off an agent's too.
 7. **A payment in question takes no more off a budget than the bill it may be still holds,** the smallest if it
-   may be one of several. Once none of them is held, it is spending.
+   may be one of several. Once none of them is held, it is spending. This goes for each payment in question: of twenty
+   purchases of 30 at the shop that a held bill of 10 is paid to, each takes 10 off until somebody answers.
 
-A payment **may be** a bill's when it is linked to nothing, was not refused for the item, was posted from 7 days
+A payment **may be** a bill's when it, or a rest of it, is linked to nothing, was not refused for the item, was posted from 7 days
 before the bill's date on, however late, and either has the item's name, at any amount, or is in the bill's category
 or not filed, at half to double what is left of it. Of a bill of 100, 60 are paid: 40 more are offered. The five closest
 in amount are shown, each with why it wasn't linked: `amount_differs`, `several_bills`, `also_sells`, `out_of_days`,
-`no_name`, `may_be_duplicate` or `not_matched_yet`. How many others of the category were left out is said too, and any
+`no_name`, `may_be_duplicate`, `partly_linked` or `not_matched_yet`. How many others of the category were left out is said too, and any
 payment can be linked by hand.
+
+Of a debit of 100, 40 are linked to one policy: the other 60 are compared, offered and counted like a payment of 60, but
+coffer never links them by itself. One limit: when an agent made that link, the rest isn't offered for another date of
+the same item, because a member's "not this payment" would take off the agent's link too.
 
 Rule 7 makes a question safe. Take a budget of 500, a bill of 450 and a payment of 480 that may be either. If it
 was the bill's, 500 are needed. If it was spending, 450 + 20 = 470. coffer holds the bill's 450 and lets the
@@ -76,13 +83,14 @@ question: does this biller also sell you other things? An item may have several,
 
 **It fits a payment** when each of its words is a whole word of the payee or the description *as the bank sent
 them* (`imported_payee`, `raw_description`). A payee that somebody edited is never read, since editing one needs no
-access to the plan. Case and accents are folded, for every script, and words with a digit are left out. A name
-needs a word of three letters or more.
+access to the plan. Case is folded for every script. Accents are folded in Latin, Greek and Cyrillic, and kept elsewhere,
+where a mark makes another letter: バス is no ハス. Words with a digit are left out. A name needs a word of three letters
+or more.
 
 **Set up once, for all bills:**
 
 - `GET /api/v1/bill-names` lists every bill with its names and, to help fill the form, the most common words among
-  the payments of the last 12 months that are linked to it or may be its own: in how many of them each word is, and in
+  the payments of the last 12 months that are linked to it or may be its own, for its dates before `owed_from` too: in how many of them each word is, and in
   how many of the household's other payments.
 - `PUT /api/v1/bill-names` takes them all in one request. From a member they are confirmed. From an agent they are
   kept as proposed, do nothing, and wait for a member.
@@ -129,8 +137,9 @@ CREATE TABLE bill_payments (
 transaction before it.
 
 A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
-can be linked: one debit for two policies is two links. The links of a transaction never add up to more than it. Links
-made by hand, a member's or an agent's, close a bill at 90 % too.
+can be linked: one debit for two policies is two links. The links of a transaction never add up to more than it. A link
+that counts for nothing is listed with the reason: its payment doesn't count, may be a duplicate or was refused, other
+links take all of it, the date is gone, or the bill is in another currency.
 
 **Who writes.** One function in the server, `bills::match_touched`, the only caller of the domain's
 `match_payments`. `StoreTx` notes in `bills_to_match` every transaction, link, item, name and answer its methods
@@ -161,13 +170,14 @@ that this bill now costs 41.
 
 **An agent has less weight, on purpose.** Agents read texts that a bank or a shop wrote. So:
 
-- An agent's link closes a bill from 90 %. Below that it counts for what the payment paid. It teaches no name.
+- An agent's link counts for what the payment paid, no more. It teaches no name.
 - Whatever an agent closes beyond what was paid is reported for 30 days in one caution, `bill_closed_by_agent`, with
-  the way to undo it. Example: it links 92 to a bill of 100. The bill is closed, and the caution names the missing 8.
+  the way to undo it. Example: 92 of 100 are paid and it says "that was all". The bill is closed, and the caution names
+  the missing 8.
 - What works by itself on payments or bills to come waits for a member.
 - An agent can't change or take back a member's answer: 409 `answered_by_member`.
-- Bank text that coffer reads by itself closes at most one bill for each payment, by at least 90 % of what is left of
-  it, and only under a name a member confirmed.
+- Bank text that coffer reads by itself pays at most one bill with each payment, closes it only once its full amount
+  is paid, and by a name only under one that a member confirmed.
 
 **API.** All of it asks for the forecast's access to read, and with it the `plan` area to write, so nobody can link
 a transaction they can't read. A token that doesn't see every account can no longer settle a month, as it already
@@ -247,8 +257,7 @@ as it is above what the bill holds. Until it is answered only this caution says 
 **What always holds,** as property tests:
 
 - **I1. Nothing goes in silence.** On every day each bill from `owed_from` on is closed by a link or by somebody's
-  word, held, or named in its item's caution. For the first 5 days it is held without a word. One thing is lost: when a
-  link closes a bill at 90 % or more, the missing tenth is shown on the bill and in no caution.
+  word, held, or named in its item's caution. For the first 5 days it is held without a word.
 - **I2. The turn of a month changes nothing.** Between two days with no write, a bill changes only because its date
   came, its 60 days are over, or a newer balance now shows its payment.
 - **I3. One owner.** A transaction's links never add up to more than it, and what is linked is in no budget's
@@ -266,7 +275,9 @@ answers in a row each. None failed. Six things can raise the need, because they 
 
 - "still owed" after the 60 days;
 - any other answer about a bill no longer held;
-- a part payment while another payment is in question for the same bill;
+- a part payment while another payment is in question for the same bill, or is then linked to it. Films of 100 lent 60 to
+  a budget that has 360 with them, and 70 and 30 are in question. Linking the 70 makes coffer link the 30, which are
+  the rest to the cent: neither is spending then, and the need goes from 330 to 360;
 - a payment or name that shows an older date of the item was missed (rule 2);
 - "not this payment", when coffer then links it to an older bill. A rent and a roof are both 1,000, the roof is no
   longer held, and 1,000 were paid. If that wasn't the rent, it was the roof. The rent is really still owed, and the
@@ -290,6 +301,9 @@ paid at once, 2 % are paid short, by 50 to 97 %, and the rest never comes. A bil
 and neither held nor named, or over a tenth of it more is owed than is said. Names are *clear* (each biller has its
 own), *mixed* (65 % have, 20 % share a text with purchases, 15 % have none) or absent. All of these shares are assumed.
 
+**To be measured again:** the rows marked † are from before the owner's decision that only the full amount closes a bill
+(§15). They were measured with 90 %. Runs of the same rules differ a little, since ids are made anew and break ties.
+
 Per household and year, and for what is held, a day:
 
 | | Never paid, silent (of 2.5) | Late, silent while unpaid (of 17) | Paid short, the rest silent (of 1.2) | Linked to a purchase / another bill | Days with a needless warning | Answers given | Held too much | Held too little |
@@ -297,22 +311,22 @@ Per household and year, and for what is held, a day:
 | **Nobody answers** | | | | | | | | |
 | Main | 2.33 (93 %) | 2.05 | 1.02 | 3.8 / 3.4 | 45 % | 0 | 253 | 208 |
 | Patched branch | 2.15 (85 %) | 1.32 | 1.01 | 3.7 / 1.8 | 50 % | 0 | 255 | 207 |
-| **New,** nothing confirmed | **0.01 (0.6 %)** | 0.06 | 0.14 | 0.3 / 0.1 | **61 %** | 0 | **358** | 174 |
-| **New,** names confirmed once, clear | 0.04 (1.5 %) | 0.07 | 0.04 | 0.1 / 0.0 | 34 % | 0 | 203 | 6 |
-| **New,** the same, mixed | 0.04 (1.5 %) | 0.07 | 0.07 | 0.2 / 0.0 | 44 % | 0 | 260 | 69 |
+| **New,** † nothing confirmed | **0.01 (0.6 %)** | 0.06 | 0.14 | 0.3 / 0.1 | **61 %** | 0 | **358** | 174 |
+| **New,** † names confirmed once, clear | 0.04 (1.5 %) | 0.07 | 0.04 | 0.1 / 0.0 | 34 % | 0 | 203 | 6 |
+| **New,** † the same, mixed | 0.04 (1.5 %) | 0.07 | 0.07 | 0.2 / 0.0 | 44 % | 0 | 260 | 69 |
 | **Answered within a week** | | | | | | | | |
 | Main | 2.50 (100 %) | 2.62 | 1.02 | 2.5 / 2.5 | 26 % | 31 | 91 | 256 |
 | Patched branch | 2.47 (98 %) | 1.80 | 1.02 | 2.4 / 1.2 | 26 % | 35 | 93 | 247 |
-| **New,** a member, clear names | **0.03 (1.3 %)** | 0.06 | 0.03 | 0.0 / 0.0 | **5 %** | **15** | **6** | 4 |
-| **New,** a member, mixed names | 0.04 (1.6 %) | 0.07 | 0.05 | 0.1 / 0.0 | 12 % | 21 | 30 | 4 |
-| **New,** a member, no names | 0.04 (1.8 %) | 0.11 | 0.11 | 0.2 / 0.0 | 24 % | 33 | 78 | 4 |
-| **New,** only an agent, no name confirmed | 0.04 (1.8 %) | 0.10 | 0.11 | 0.2 / 0.1 | 31 % | 40 | 107 | 3 |
+| **New,** † a member, clear names | **0.03 (1.3 %)** | 0.06 | 0.03 | 0.0 / 0.0 | **5 %** | **15** | **6** | 4 |
+| **New,** † a member, mixed names | 0.04 (1.6 %) | 0.07 | 0.05 | 0.1 / 0.0 | 12 % | 21 | 30 | 4 |
+| **New,** † a member, no names | 0.04 (1.8 %) | 0.11 | 0.11 | 0.2 / 0.0 | 24 % | 33 | 78 | 4 |
+| **New,** † only an agent, no name confirmed | 0.04 (1.8 %) | 0.10 | 0.11 | 0.2 / 0.1 | 31 % | 40 | 107 | 3 |
 | **Answered after 45 days** | | | | | | | | |
 | Main | 2.49 (99 %) | 2.24 | 1.02 | 3.1 / 3.0 | 40 % | 12 | 189 | 223 |
-| **New,** mixed names | 0.06 (2.3 %) | 0.09 | 0.08 | 0.1 / 0.1 | 30 % | 17 | 106 | 4 |
+| **New,** † mixed names | 0.06 (2.3 %) | 0.09 | 0.08 | 0.1 / 0.1 | 30 % | 17 | 106 | 4 |
 | **One answer in ten wrong** | | | | | | | | |
 | Main | 2.50 (100 %) | 2.80 | 1.02 | 2.5 / 2.4 | 26 % | 30 | 89 | 262 |
-| **New,** mixed names | 0.32 (13 %) | 0.53 | 0.17 | 0.1 / 0.0 | 12 % | 20 | 28 | 43 |
+| **New,** † mixed names | 0.32 (13 %) | 0.53 | 0.17 | 0.1 / 0.0 | 12 % | 20 | 28 | 43 |
 
 The new design's rows can be run again on the same households:
 `cargo test -p coffer-domain --lib the_whole_table -- --ignored --nocapture`.
@@ -327,16 +341,17 @@ carry over.
 - With nothing confirmed and nobody answering, it warns on more days than main (61 against 45 %) and holds more than
   is owed (358 against 253 a day), because it doesn't forget the cleaner and the electricity. It holds 174 a day too
   little, against main's 208.
-- A bill paid at 90 % or more closes, and the missing tenth is in no caution: 0.2 bills a household and year.
+- A bill paid a little short, or planned a little too high, stays open for the rest until somebody answers.
 - A wrong "paid another way" hides a bill, and nothing can catch that: with one wrong answer in ten, 13 % of the bills
   never paid.
 - Paying the oldest open date closes a missed bill a little more often: 1.3 % silent instead of 1.0.
 
-**What decided the rules** (clear names, answered within a week, unless it says otherwise):
+**What decided the rules** (clear names, answered within a week, unless it says otherwise; measured with 90 % but
+for the first row):
 
 | Question | Result |
 |---|---|
-| From what share a confirmed name closes a bill | 75 %: 13 answers, 3 % needless days, and one short payment in three loses its rest in silence. 90 %: 15, 5 %, and one in forty, plus one in six that loses a tenth or less. 95 %: 17 and 8 %. 100 %: 20 and 11 % |
+| From what share a confirmed name closes a bill | 75 %: 13 answers, 3 % needless days, and one short payment in three loses its rest in silence. 90 %: 15, 5 %, and one in forty, plus one in six that loses a tenth or less. 95 %: 17 and 8 %. **100 %: 20 and 11 %,** the owner's choice (§15) |
 | Upper limit | With none, unrelated later payments close what is left of a bill: 0.13 short bills silent instead of 0.03. Twice the bill costs no answer, but no payment here is above 140 %, so the figure is a choice |
 | Linking parts | Without, unanswered: 486 a day held too much instead of 203 |
 | Does the biller sell other things | Not asked: 4.4 % silent. Counted by coffer from past payments: 2.3 %. Told by the member: 1.3 % |
@@ -397,7 +412,7 @@ Each step is one pull request. Main may release after every step but 8, which wa
 
 | Step | What changes for a person |
 |---|---|
-| 0. **Look at real data,** read-only, on a copy, with the owner's consent (§15). Counts only: for each bill the share of past payments with a word of its own and the share filed by the day they posted, how far amounts swing, and each budget's rollover by the old and the new rule. If fewer than half of the bills get a name, return to §4 | Nothing |
+| 0. **Look at real data,** read-only, on a copy, as decided in §15. Counts only: for each bill the share of past payments with a word of its own and the share filed by the day they posted, how far amounts swing, and each budget's rollover by the old and the new rule. If fewer than half of the bills get a name, return to §4 | Nothing |
 | 1. **The rules, pure:** `coffer-domain::bills` with names, `match_payments`, `Bills` and rule 7; I3, I5 and I7; the households of §9 with a ceiling on silent bills | Nothing |
 | 2. **The schedule by month** | A new day no longer rewrites past dates |
 | 3. **Tables and migration.** Settlements are copied, and a settlement now writes the old row and the answer | Nothing, but going back needs the backup |
@@ -405,33 +420,30 @@ Each step is one pull request. Main may release after every step but 8, which wa
 | 5. **The first matching,** as a job, and the openings of budgets | Nothing |
 | 6. **Names:** API, the agent's proposals and the form. Security review. The new bills can now be compared with today's answers on a real household, which is a gate | The form, which says that names count from a later version |
 | 7. **Every reader reads `Bills`,** still built by today's rules: forecast, free money, projection, buckets, needs a look, closed months, rollovers, plan report | Nothing: every existing test passes unchanged |
-| 8. **Answers:** the bills API. Security review. **No release** | Answers that the forecast doesn't read yet |
+| 8. **Answers:** the bills API, whose writer refuses an agent's change of a member's link, answer or refusal. Security review. **No release** | Answers that the forecast doesn't read yet |
 | 9. **The builder is swapped:** `Bills` comes from links and answers, with covers by date. The cautions and the forecast page change (a breaking API change), and the new MCP tools replace the settlement tools. I1, I2, I4 and I6 run over the whole | The new rules |
 | 10. **Clean up.** The old matching, the settlement endpoints and their table go, R9a to R9c are rewritten, the agent guide says how to answer | The old endpoints are gone |
 
 ## 15. The owner's decisions
 
-1. **Who may confirm a name.** Recommended: only a member, once for all bills, on the plan page. Example: an agent finds
-   that "edf" is the electricity. Until the owner presses the button, that name does nothing. The cost while they haven't:
-   about 40 answers a year for the agent instead of 15, and a needless warning on 31 % of days instead of 5 %. Letting
-   agents confirm saves that visit, but a shop's text that misleads an agent once can then close a bill every month.
-2. **From what share a payment closes a bill.** Recommended: 90 %. Example: of a rent of 1,000, 800 are paid: 200 stay
-   held and said until paid or "that was all". If 920 are paid, the bill closes, and the missing 80 are shown on it but in
-   no caution. Asking for every cent loses almost nothing and costs about 5 more answers a year.
-3. **How long an unanswered bill is held.** Recommended: 60 days, then only said, unless someone answers "still owed" or a
-   later date was paid under a confirmed name. Example: a gym of 40 a month, cancelled in June and never ended in coffer,
-   holds 80 in October and not 160, and the caution still names all four. A rent missed in September stays held, because
-   October's was paid. The cost: a bill without a name that really is owed leaves free money after 60 days, though not
-   the list.
-4. **An agent's "paid another way" and "skipped".** Recommended: they count at once and are reported for 30 days.
-   Example: an agent marks September's gym as skipped, free money rises by 40, and the forecast names it for 30 days. The
-   stricter choice holds the bill until a member agrees: safer, and one more visit for each such answer.
-5. **Consent to look at the household's real bank texts** before building. Recommended: yes, on a copy that stays on the
-   owner's machine, reporting only counts, such as "14 of 19 bills have a word of their own". Without it a poor fit shows
-   only at the gate of step 6, after most of the work.
-6. **Bills before the upgrade.** Recommended: only those of the month of the upgrade and the month before are judged.
-   Example: upgrading in March, a rent missed in January is never brought up, and one missed in February is. Going back a
-   year would find it, and would ask at once about every variable bill of that year.
+1. **Only a member confirms a name,** once for all bills, on the plan page. Example: an agent finds that "edf" is the
+   electricity. Until the owner presses the button, that name does nothing. The cost while they haven't: more answers for
+   the agent and more needless warnings (§9). If agents could confirm, a shop's text that misleads one once could close a
+   bill every month.
+2. **A bill is paid when its full amount is.** Example: of a rent of 1,000, 920 are paid: 80 stay held and said until they
+   are paid or somebody says "that was all". It costs about 5 more answers a year than closing at 90 %. Still open with
+   the owner: a tick "amount changes" for bills like electricity, under which one payment with the name pays the bill at
+   any amount.
+3. **An unanswered bill is held for 60 days,** then only said, unless someone answers "still owed" or a later date was paid
+   under a confirmed name. Example: a gym of 40 a month, cancelled in June and never ended in coffer, holds 80 in October
+   and not 160, and the caution still names all four. A rent missed in September stays held, because October's was paid.
+   The cost: a bill without a name that really is owed leaves free money after 60 days, though not the list.
+4. **An agent's "paid another way", "skipped" and "that was all" count at once** and are reported for 30 days. Example: an
+   agent marks September's gym as skipped, free money rises by 40, and the forecast names it for 30 days.
+5. **The household's real bank texts are looked at before building,** on a copy that stays on the owner's machine, and only
+   counts are reported, such as "14 of 19 bills have a word of their own".
+6. **Of the bills before the upgrade, only those of its month and the month before are judged.** Example: upgrading in
+   March, a rent missed in January is never brought up, and one missed in February is.
 7. **An answer is for a date, not a month.** Example: of four weeks of the cleaner, three can be paid and one still owed.
    One button still answers for all that is open.
 8. **The unmerged branch isn't merged,** so today's rules stay until step 9.
