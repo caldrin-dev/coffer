@@ -305,8 +305,7 @@ impl utoipa::PartialSchema for EffectiveFrom {
             .schema_type(Type::String)
             .pattern(Some("^(this_month|next_month|[0-9]{4}-(0[1-9]|1[0-2]))$"))
             .description(Some(
-                "From when the change applies: this_month (the default), next_month, or a \
-                 month written YYYY-MM that is this month or next.",
+                "`this_month`, `next_month`, or either of them written `YYYY-MM`.",
             ))
             .into()
     }

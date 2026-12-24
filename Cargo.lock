@@ -522,6 +522,7 @@ name = "coffer-store"
 version = "0.5.0"
 dependencies = [
  "coffer-domain",
+ "futures-util",
  "jiff",
  "proptest",
  "serde_json",

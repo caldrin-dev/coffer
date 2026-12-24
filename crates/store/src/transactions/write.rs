@@ -1,6 +1,6 @@
 //! Creating, changing and deleting canonical transactions, and what a caller says a change is.
 
-use coffer_domain::ids::{AccountId, MemberId, SplitId, TransactionId};
+use coffer_domain::ids::{AccountId, MemberId, PlannedItemId, SplitId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::transactions::{Description, Memo, Notes, Payee, SplitInput, TransactionOrigin};
 use jiff::Timestamp;
@@ -254,6 +254,26 @@ impl StoreTx {
             .map_err(StoreError::from_sqlx)?;
         }
         Ok(())
+    }
+
+    /// Links one split to `goal`. Who categorized the transaction stays as it was.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the split does not exist; backend failures, including a goal that does
+    /// not exist.
+    pub async fn set_split_goal(
+        &mut self,
+        split: SplitId,
+        goal: PlannedItemId,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query("UPDATE transaction_splits SET goal_id = ? WHERE id = ?")
+            .bind(goal.to_string())
+            .bind(split.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
     }
 
     /// Takes back what a rule filed: no splits, and nobody having categorized it, so the

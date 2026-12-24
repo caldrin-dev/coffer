@@ -11,6 +11,7 @@ mod held;
 mod invites;
 mod login;
 mod members;
+mod sign_in_flood;
 
 use coffer_domain::identity::{Actor, DisplayName, Role, TokenName, Username, Via};
 use coffer_domain::ids::MemberId;

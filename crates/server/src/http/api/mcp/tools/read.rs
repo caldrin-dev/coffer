@@ -170,8 +170,7 @@ pub(super) const ROWS: &[Row] = &[
                means nothing it can read. The answer is short: `left_out` says what is missing, \
                and `view` `full` gives all of it, with `amount_raw`, which never says which way \
                money moved: `amount` does. `flag` finds what asks for a look, reviewed or not: a \
-               possible duplicate counts twice until a member settles it (see \
-               `list_review_queue`).",
+               possible duplicate may count twice until settled (see `list_review_queue`).",
         input: |operation| operation.input_compact(None),
         call: |mut call| {
             Box::pin(async move {
@@ -188,7 +187,7 @@ pub(super) const ROWS: &[Row] = &[
         operation: "listTransactions",
         needs: Needs::Read,
         lead: "The transactions nobody has reviewed, newest first: `list_transactions` with the \
-               same filters and short answer, held to unreviewed ones. `to` is not included. File \
+               same filters and short answer, held to unreviewed ones. File \
                them with `review_transactions`, and leave what you aren't sure of for a member. \
                For more, send the answer's `next` as `after`, and end a pass by reading the first \
                page again, since a sync can move a transaction between pages.\n\n\
@@ -197,10 +196,10 @@ pub(super) const ROWS: &[Row] = &[
                category there a person's choice or a rule's guess. Ask before you change what a \
                person chose or cleared.\n\n\
                A `possible_duplicate` may be the same purchase as its `duplicate_candidates`, and \
-               both count until that is settled. No tool settles it, and reviewing it doesn't: it \
-               keeps its flag, both still count, and it leaves this queue. Leave it unreviewed, \
-               tell the member which ones look the same, and ask them to merge the two, or say \
-               they are different, on the transaction's page in coffer.",
+               both count until that is settled. Reviewing it doesn't: it keeps its flag and \
+               leaves this queue. Compare the two with `get_transaction`, then use \
+               `merge_transactions` for one purchase or `dismiss_duplicate` for two. When you \
+               aren't sure or may not, leave it unreviewed and ask the member.",
         input: |operation| operation.input_compact(Some(REVIEW_QUEUE_FILTER)),
         call: |mut call| {
             Box::pin(async move {
@@ -316,8 +315,7 @@ pub(super) const ROWS: &[Row] = &[
         needs: Needs::Read,
         lead: "`get_forecast` with other settings or with items that aren't in the plan, such as \
                a new roof. It saves nothing. Say that it is imagined. `items` are written as in \
-               `create_plan_item`, but a category is optional. `emergency_funds` replaces the \
-               whole set: a currency left out has none. Read `status` as in `get_forecast`: never \
+               `create_plan_item`, but a category is optional. Read `status` as in `get_forecast`: never \
                give a `provisional` number without its `cautions`, nor one that `blockers` \
                prevent, and go by each one's `kind`.",
         input: as_operation,
@@ -364,9 +362,11 @@ pub(super) const ROWS: &[Row] = &[
                What surprises: when `period` isn't `null` the numbers cover those months, not \
                this one alone. `pace` `ahead` means the budget is spent faster than the month \
                goes by. When budgets share a category, each purchase counts on one of them only, \
-               the earliest dated with room left. A bucket doesn't name its transactions: \
-               `list_transactions` by category does, and for a bill `payments` in \
-               `get_forecast`.\n\n\
+               the earliest dated with room left. A bill's `payments` name the transaction that \
+               paid each occurrence, but for one marked paid or skipped: none listed doesn't mean \
+               unpaid. Their `amount` is what was spent after refunds, positive, not the \
+               transaction's own. For a budget's purchases, use `list_transactions` by \
+               category.\n\n\
                Never give a number that `status` calls `provisional` without its `cautions`. When \
                it is `unavailable`, what was spent isn't known, and `blockers` say why. Go by \
                each one's `kind`. A token limited to some accounts is refused.",
@@ -384,8 +384,8 @@ pub(super) const ROWS: &[Row] = &[
         title: "What needs a look this month",
         operation: "getNeedsALook",
         needs: Needs::Read,
-        lead: "The answer to \"what needs a look this month?\". Each entry has its bucket's name \
-               and amounts, so this call is enough to say \"Groceries is 40 over\". By `kind`:\n\
+        lead: "What needs a look this month. Each entry has its bucket's name \
+               and amounts. By `kind`:\n\
                - `needs_a_source`: overspent past what free money absorbs. Tell the member its \
                `sources` and let them choose; never choose for them. Send the one they choose to \
                `create_cover` with its `takes` as the amount, and `confirmed: true` only once \
@@ -394,8 +394,12 @@ pub(super) const ROWS: &[Row] = &[
                can leave it, or take back a cover this item gave (`list_covers`, \
                `remove_cover`), which uncovers as much elsewhere. Never do that unasked.\n\
                - `cover_not_needed`: ask to take that cover back before the month ends.\n\
-               - `covered_from_free_money`, `ahead_of_pace`, `bill_differs`: tell the member.\n\
+               - `covered_from_free_money`, `ahead_of_pace`: tell the member.\n\
+               - `bill_differs`: tell the member; `transaction` is what paid it.\n\
                - `transactions_to_check`: how many wait in `list_review_queue`.\n\
+               - `possible_duplicates`: how many `list_transactions` finds with `flag` \
+               `possible_duplicate`, of any date, reviewed or not. Until settled, one purchase \
+               may count twice.\n\
                - `auto_covered`: no action.\n\n\
                With `cover_limit_reached` the month takes no new cover. Never report a \
                `provisional` `status` without its `cautions`; when it is `unavailable`, \
@@ -511,8 +515,8 @@ pub(super) const ROWS: &[Row] = &[
         operation: "getSpending",
         needs: Needs::Read,
         lead: "Where the money went, with income beside it, by category, group, payee or \
-               assignee. `from` and `to` are required and both included: October is `from` \
-               2026-10-01 `to` 2026-10-31, unlike in `list_transactions`. `monthly` makes a long \
+               assignee. `from` and `to` are required and both included, unlike in \
+               `list_transactions`: October is 2026-10-01 to 2026-10-31. `monthly` makes a long \
                answer: ask for it with a small `limit` or a short period. Give each currency on \
                its own, never added together.\n\n\
                What surprises: `uncategorized` outflows are in no line: say how much. While \

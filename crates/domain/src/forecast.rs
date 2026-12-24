@@ -38,8 +38,8 @@ pub use bill_matching::{
     REFUND_UNDOES_FROM_PERCENT, REFUND_UNDOES_TO_PERCENT, bills_looked_at_from, payments_read_from,
 };
 pub use buckets::{
-    Bucket, BucketKind, BucketPeriod, BucketTotals, Buckets, BucketsInput, EmergencyFundBucket,
-    GoalBucket, LongBudget, Pace, compute_buckets, long_budgets,
+    Bucket, BucketKind, BucketPayment, BucketPeriod, BucketTotals, Buckets, BucketsInput,
+    EmergencyFundBucket, GoalBucket, LongBudget, Pace, compute_buckets, long_budgets,
 };
 pub use covers::{CoverInput, covers_read_from, goal_draws};
 pub use free_money::{FreeMoney, FreeMoneyCurrency, MUST_PAY_DAYS, StillNeed, compute_free_money};

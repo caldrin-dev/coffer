@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::pace::Pace;
 use super::period::BucketPeriod;
 use crate::forecast::{Blocker, Caution, ForecastInput, ForecastStatus, FreeMoney, MonthsRecord};
-use crate::ids::{AccountId, CategoryId, CoverId, PlannedItemId};
+use crate::ids::{AccountId, CategoryId, CoverId, PlannedItemId, TransactionId};
 use crate::money::{Currency, Money};
 use crate::plan::{CalendarMonth, PlanTier};
 
@@ -115,6 +115,9 @@ pub struct Bucket {
     /// The covers it gave to or got from, in the order they were made: `month`'s, or all of
     /// `period`'s so far.
     pub covers: Vec<CoverId>,
+    /// For a bill or a one-off, what paid each occurrence that a transaction paid, by date. An
+    /// occurrence a person settled isn't here, nor what a budget was spent on.
+    pub payments: Vec<BucketPayment>,
     /// The whole months `planned` and `spent` cover, for a budget that repeats less often than
     /// monthly; null for any other bucket, which covers `month`. A new schedule that starts within
     /// the period cuts it short, and `planned` stays whole.
@@ -123,6 +126,18 @@ pub struct Bucket {
     /// Only for this month's budgets that repeat monthly or more often.
     #[cfg_attr(feature = "openapi", schema(required))]
     pub pace: Option<Pace>,
+}
+
+/// The transaction that paid one occurrence of a bill or a one-off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct BucketPayment {
+    /// The day the occurrence was planned for.
+    pub on: Date,
+    pub transaction: TransactionId,
+    pub posted_on: Date,
+    /// What it spent in the item's category, a positive magnitude, after any refund of it.
+    pub amount: Money,
 }
 
 /// One goal, at `as_of`.

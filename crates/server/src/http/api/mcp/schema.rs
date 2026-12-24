@@ -130,9 +130,7 @@ impl Operation {
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[!-~]+$",
-            "description": "The `Idempotency-Key` of this create: 1 to 128 visible ASCII \
-                            characters. Give each new thing its own key and repeat it when \
-                            retrying: a retry within 24 hours gets the first answer and \
+            "description": "Give each new thing its own, and repeat it to retry: within 24 hours that gets the first answer and \
                             creates nothing more.",
         });
         input

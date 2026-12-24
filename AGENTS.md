@@ -78,6 +78,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
   with `found.rs`, an existing database looked at and copied read-only, before anything migrates it,
+  `write_line.rs`, the one fair line every write transaction waits in before it takes a connection,
+  `open_tx.rs`, an open transaction, whose turn and connection stay together until it is committed or
+  rolled back, even when its request is gone,
   `writer.rs`, who a write transaction is for (`Store::begin_for` checks the actor's session or
   token again under the write lock), and with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
   (`spending.rs`, whose queries `spending_comparison.rs` runs a year at a time) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
@@ -88,7 +91,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `Store`'s reads of connections and provider accounts leave out), what each import lists and the operations asked for.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
-  ceremonies, identity (`identity/passkey_use.rs`: a member's passkeys and signing in),
+  ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per
+  username), identity (`identity/passkey_use.rs`: a member's passkeys and signing in),
   sessions, agent tokens, and in `checks.rs` the passkey asked for again before what outlives
   a session (`checks/allowed.rs` is the one place that says what such a change is refused for,
   before the prompt and again when it is made), with `credentials.rs`, how a stored passkey is read and marked used; the pages
@@ -96,7 +100,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   extractors, problem bodies, idempotency keys, `api/` JSON v1 (`transactions/compact.rs`, the short
   `view` of a page of transactions and of a batch, the default of the tools) and, in `api/mcp/`, its tools over
   MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
-  then by what they change `write.rs`, `categories.rs` and `plan.rs`, with what creates share in
+  then by what they change `write.rs`, `pairs.rs` (duplicates and transfer links), `categories.rs` and `plan.rs`, with what creates share in
   `create.rs`, each row with its own short description; `schema.rs`, the schema of a tool's
   arguments read from the OpenAPI document), `api/explain.rs` (why a request was refused, from the
   schema's names alone), `health`,
@@ -345,6 +349,10 @@ a throwaway server and seed. What holds it together:
   signing out. `append_audit` refuses an actor the transaction didn't check, and
   `tests/it/write_openings.rs` lists every other opening with its reason. Ask a provider for
   something only after `SyncService::asking_now`.
+- **Work that holds a transaction asks the database only through it**: never `self.store`, which
+  takes a second connection, and never another write transaction, which waits for itself for
+  15 s. `tests/it/one_connection.rs` runs the operations and tools on one connection to catch
+  it; `COFFER_TEST_ONE_CONNECTION=1` does so for any test.
 - Every handler authorizes through `coffer_domain::policy`: `authorize` for
   household actions, `authorize_account` for anything tied to an account,
   `authorize_every_account` for what spans every account (the rule table in

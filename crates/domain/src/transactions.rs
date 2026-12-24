@@ -158,11 +158,11 @@ pub struct SplitInput {
     /// This part in the transaction currency's minor units, with the
     /// transaction's sign convention; never zero.
     pub minor_units: i64,
-    /// The goal this part counts towards, which must exist, with its target in the
-    /// transaction's currency in the month it posted, on a split in an `expense` category: moving money to
-    /// savings for a goal isn't spending it. A completed or inactive goal may be named. One
-    /// the token can't see answers as missing. Left out, the part counts towards none,
-    /// but for a link the token can't see, which stays on a part of its amount.
+    /// The goal this part counts towards, on a split in an `expense` category: moving money to
+    /// savings for a goal isn't spending it. Its target is in the transaction's currency in the
+    /// month it posted; it may be completed or inactive. One the token can't see answers as
+    /// missing. Left out, the part counts towards none, but for a link the token can't see,
+    /// which stays on a part of its amount.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<PlannedItemId>,
 }
