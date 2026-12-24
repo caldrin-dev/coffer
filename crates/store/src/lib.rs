@@ -110,8 +110,8 @@ pub use sources::{CandidateRow, ImportedFields, NewSource, SourceRecord, SourceU
 pub use spending::{SpendingData, SpendingFilter};
 pub use sync_runs::{NewSyncRun, QueuedRun, RunCounts, SyncRunRecord};
 pub use transactions::{
-    AssigneeChange, AssigneeFilter, Attribution, NewTransaction, PayeeChange, ReviewChange,
-    SplitRecord, TransactionFilter, TransactionRecord, UserFieldChanges,
+    AssigneeChange, AssigneeFilter, Attribution, BillsWord, NewTransaction, PayeeChange,
+    ReviewChange, SplitRecord, TransactionFilter, TransactionRecord, UserFieldChanges,
 };
 pub use transfer_links::{NewTransferLink, TransferLinkRecord, TransferLinkSide};
 pub use unbinding::LeftRecord;

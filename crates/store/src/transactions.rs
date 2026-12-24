@@ -38,7 +38,7 @@ macro_rules! columns {
          WHERE e.transaction_id = transactions.id) AS entered_by_hand, \
          EXISTS (SELECT 1 FROM bill_payments l WHERE l.transaction_id = transactions.id \
          AND l.made_by_member IS NOT NULL) OR EXISTS (SELECT 1 FROM bill_refusals r \
-         WHERE r.transaction_id = transactions.id) AS answered_of_bills"
+         WHERE r.transaction_id = transactions.id) AS said_of_bills"
     };
 }
 pub(crate) use columns;
@@ -66,6 +66,14 @@ pub struct SplitRecord {
     pub goal: Option<PlannedItemId>,
 }
 
+/// Whether a member or an agent said of a transaction that it paid a bill, or that it isn't an
+/// item's (bill matching design §7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BillsWord {
+    Nothing,
+    Something,
+}
+
 /// A stored transaction with its splits, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransactionRecord {
@@ -75,9 +83,7 @@ pub struct TransactionRecord {
     /// A person entered it: it is a manual one, or one that holds a bank's record since they
     /// merged the two.
     pub entered_by_hand: bool,
-    /// Whether a member or an agent said that it paid a bill, or that it isn't an item's (bill
-    /// matching design §7).
-    pub answered_of_bills: bool,
+    pub said_of_bills: BillsWord,
     pub posted_on: Date,
     pub transacted_on: Option<Date>,
     pub pending: bool,
@@ -137,7 +143,9 @@ impl TransactionRecord {
     /// included: then nothing deletes it but a person.
     #[must_use]
     pub fn is_someones(&self) -> bool {
-        self.entered_by_hand || self.answered_of_bills || !self.user_state().is_empty()
+        self.entered_by_hand
+            || self.said_of_bills == BillsWord::Something
+            || !self.user_state().is_empty()
     }
 
     /// What rules read of it.
@@ -435,7 +443,11 @@ pub(crate) fn transaction_from_row(row: &SqliteRow) -> Result<TransactionRecord,
         account: parsed(row, "account_id")?,
         origin: parsed(row, "origin")?,
         entered_by_hand: flag(row, "entered_by_hand")?,
-        answered_of_bills: flag(row, "answered_of_bills")?,
+        said_of_bills: if flag(row, "said_of_bills")? {
+            BillsWord::Something
+        } else {
+            BillsWord::Nothing
+        },
         posted_on: parsed(row, "posted_on")?,
         transacted_on: parsed_opt(row, "transacted_on")?,
         pending: flag(row, "pending")?,

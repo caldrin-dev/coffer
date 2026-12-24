@@ -8,7 +8,9 @@ use coffer_domain::bills::{
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanItemType, PlanSpending};
-use coffer_store::{BillNameState, ItemBills, PaymentRow, StoreError, StoreTx};
+use coffer_store::{
+    BillNameState, BillPauseRecord, BillPaymentRecord, ItemBills, PaymentRow, StoreError, StoreTx,
+};
 use jiff::Span;
 use jiff::civil::Date;
 
@@ -61,7 +63,7 @@ pub(super) async fn read_items(
                         paid_outside_from: None,
                         matching_failed: true,
                     },
-                    links: left.links.iter().map(|one| one.link()).collect(),
+                    links: left.links.iter().map(BillPaymentRecord::link).collect(),
                     paying: left.paying,
                 }
             }
@@ -136,7 +138,7 @@ pub(super) fn at_kept_amounts(bills: &ItemBills, dates: Vec<DueDate>) -> Vec<Due
 /// and neither do the months it was paused through.
 pub(super) fn bill_item(bills: &ItemBills, dates: Vec<DueDate>) -> BillItem {
     let paused = bills.records.pauses.iter();
-    let paused: Vec<_> = paused.filter_map(|pause| pause.months()).collect();
+    let paused: Vec<_> = paused.filter_map(BillPauseRecord::months).collect();
     let is_owed = |due: &DueDate| {
         bills.item.active
             && !paused.iter().any(|(first, last)| {
