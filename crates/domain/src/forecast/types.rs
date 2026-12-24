@@ -147,6 +147,9 @@ pub struct ItemInput {
     pub direction: PlanDirection,
     pub account_hint: Option<AccountId>,
     pub schedule: PlanSchedule,
+    /// For a stored recurring item whose schedule changed by the months this input is in force
+    /// for, the dates it had before: `schedule` says none of the item's from then.
+    pub earlier: Option<EarlierSchedule>,
     /// Whether this month's spending reduces it: `None` unless a recurring
     /// outflow, and a recurring outflow without one is a bill.
     pub spending: Option<PlanSpending>,

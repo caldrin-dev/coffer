@@ -5,8 +5,8 @@
 use jiff::civil::Date;
 
 use super::{
-    CalendarMonth, PlanDirection, PlanError, PlanSchedule, PlanSpending, PlanVersions,
-    validate_as_of,
+    CalendarMonth, PlanDirection, PlanError, PlanSchedule, PlanSchedules, PlanSpending,
+    PlanVersions, validate_as_of,
 };
 
 /// The most settlements one item may hold, five years of a monthly bill. Replacing a
@@ -38,7 +38,7 @@ pub fn settlement_applies(
 /// When an item is due and what it is, by month: what a settlement of it is judged on.
 #[derive(Debug, Clone, Copy)]
 pub struct PlanTerms<'a> {
-    pub schedule: &'a PlanSchedule,
+    pub schedules: &'a PlanSchedules,
     pub versions: &'a PlanVersions,
 }
 
@@ -48,13 +48,15 @@ impl PlanTerms<'_> {
     /// ([`PlanSchedule::read_in`]).
     #[must_use]
     pub fn may_settle(self, month: CalendarMonth, this_month: CalendarMonth) -> bool {
-        self.applies_in(self.schedule.read_in(month, this_month))
+        let schedule = self.schedules.in_force(month);
+        self.applies_in(schedule.read_in(month, this_month))
     }
 
     /// Whether the item is something a person settles in `month`.
     fn applies_in(self, month: CalendarMonth) -> bool {
         let values = self.versions.in_force(month);
-        settlement_applies(values.direction, self.schedule, values.spending)
+        let schedule = self.schedules.in_force(month);
+        settlement_applies(values.direction, &schedule, values.spending)
     }
 }
 
@@ -71,9 +73,9 @@ pub enum SettlementAfter {
 }
 
 /// What becomes of the settlement of `month` when its item goes from `before` to `after`: each
-/// month is compared with itself, at the version in force in it. A new schedule ends those from
-/// `this_month` on, and a new amount or currency those after it, since a bill paid this month
-/// stays paid. A month before `this_month` is history, but for a one-off that moves: it has only one
+/// month is compared with itself, at the version and the schedule in force in it. A new schedule
+/// ends those of the months it is in force for, from `this_month` on, and a new amount or currency
+/// those after it, since a bill paid this month stays paid. A month before `this_month` is history, but for a one-off that moves: it has only one
 /// occurrence, so moved back later, perhaps at another amount, it would find itself settled.
 #[must_use]
 pub fn settlement_after(
@@ -82,9 +84,12 @@ pub fn settlement_after(
     before: PlanTerms,
     after: PlanTerms,
 ) -> SettlementAfter {
+    let (dated, now_dated) = (
+        before.schedules.in_force(month),
+        after.schedules.in_force(month),
+    );
     if month < this_month {
-        let one_off_moved = matches!(before.schedule, PlanSchedule::OneOff { .. })
-            && before.schedule != after.schedule;
+        let one_off_moved = matches!(dated, PlanSchedule::OneOff { .. }) && dated != now_dated;
         return if one_off_moved {
             SettlementAfter::Ends
         } else {
@@ -98,7 +103,7 @@ pub fn settlement_after(
         before.versions.in_force(month),
         after.versions.in_force(month),
     );
-    let owes_another_way = before.schedule != after.schedule
+    let owes_another_way = dated != now_dated
         || was.direction != is.direction
         || was.spending != is.spending;
     if owes_another_way || (month > this_month && was.amount != is.amount) {

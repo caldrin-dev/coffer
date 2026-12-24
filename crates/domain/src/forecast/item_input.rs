@@ -33,10 +33,20 @@ impl ItemInput {
 }
 
 impl ItemInput {
-    /// The occurrences of the schedule alone, past the months this input is in force for. Only
-    /// for telling which occurrence a payment is nearest, never for counting one.
+    /// The occurrences of the item, past the months this input is in force for: those of its
+    /// schedule since it holds, and the last one before that. Only for telling which occurrence a
+    /// payment is nearest or a period starts from, never for counting one.
     pub(super) fn neighbours(&self, from: Date, until_exclusive: Date) -> Vec<Date> {
-        self.schedule.occurrences(from, until_exclusive)
+        let Some(earlier) = self.earlier else {
+            return self.schedule.occurrences(from, until_exclusive);
+        };
+        let starts = earlier.until.first_day();
+        let last = earlier
+            .last_on
+            .filter(|on| (from..until_exclusive).contains(on));
+        last.into_iter()
+            .chain(self.schedule.occurrences(from.max(starts), until_exclusive))
+            .collect()
     }
 
     /// The other amounts, in minor units, the item held during the month `on` falls in.

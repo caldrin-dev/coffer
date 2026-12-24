@@ -62,6 +62,19 @@ impl MonthSpan {
         self.from.is_none_or(|from| from <= month) && self.until.is_none_or(|until| month < until)
     }
 
+    /// The months in both spans; `None` when they share none.
+    #[must_use]
+    pub fn shared_with(self, other: Self) -> Option<Self> {
+        let until = match (self.until, other.until) {
+            (Some(one), Some(two)) => Some(one.min(two)),
+            (one, two) => one.or(two),
+        };
+        self.overlaps(other).then_some(Self {
+            from: self.from.max(other.from),
+            until,
+        })
+    }
+
     /// Whether the two spans share a month.
     #[must_use]
     pub fn overlaps(self, other: Self) -> bool {

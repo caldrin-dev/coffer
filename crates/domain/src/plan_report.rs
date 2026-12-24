@@ -84,6 +84,7 @@ pub struct ReportItem {
     /// The category, amount (a positive magnitude) and spending kind (a budget has a
     /// rollover; a bill doesn't) by month: a month reads the version in force then.
     pub versions: PlanVersions,
+    /// The schedule it began with, and the only one unless `earlier_schedules` has some.
     pub schedule: PlanSchedule,
     /// An inactive item plans and accrues nothing, but money linked to an inactive goal
     /// keeps its line, since it counts nowhere else.

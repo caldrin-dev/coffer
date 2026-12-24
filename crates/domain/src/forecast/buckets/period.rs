@@ -17,8 +17,6 @@ use crate::money::Money;
 use crate::plan::{CalendarMonth, IntervalUnit, PlanSchedule};
 
 const SHORTEST_MONTH_DAYS: u16 = 28;
-const LONGEST_MONTH_DAYS: u16 = 31;
-const DAYS_PER_WEEK: u16 = 7;
 
 /// Whole calendar months.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -100,16 +98,7 @@ pub(super) fn possible_duplicates(
 
 /// Whether `item` is a stored budget whose occurrences are always further apart than a month.
 pub(in crate::forecast) fn is_long_budget(item: &ItemInput) -> bool {
-    let PlanSchedule::Recurring { every, unit, .. } = item.schedule else {
-        return false;
-    };
-    let longer = match unit {
-        IntervalUnit::Days => every > LONGEST_MONTH_DAYS,
-        IntervalUnit::Weeks => every.saturating_mul(DAYS_PER_WEEK) > LONGEST_MONTH_DAYS,
-        IntervalUnit::Months => every > 1,
-        IntervalUnit::Years => true,
-    };
-    longer && is_stored_budget(item)
+    item.schedule.repeats_less_than_monthly() && is_stored_budget(item)
 }
 
 /// Whether `item` is a stored budget of 29 to 31 days whose occurrences pass over `month` while it
@@ -128,8 +117,9 @@ pub(in crate::forecast) fn skips_a_month(item: &ItemInput, month: CalendarMonth)
 
 /// The period of `item`, a budget [`is_long_budget`] is true of, that holds `month`, and the
 /// occurrence it starts from. `None` before its first occurrence and once it has ended. That
-/// occurrence may be older than the values in force in `month`, so it is read from the schedule
-/// alone.
+/// occurrence may be older than the values in force in `month`, so it is read whatever months they
+/// are in force for. After a change of schedule the period under way runs until the new one's first
+/// date, and a budget that was monthly or more often until then has none before that date.
 fn period_of(
     item: &ItemInput,
     month: CalendarMonth,
@@ -160,22 +150,56 @@ fn period_of(
         .map_err(|_| ForecastError::OutOfRange)?;
     // One step back holds the latest occurrence, wherever in its month it is clamped to.
     let one_step_back = next_month.checked_sub(step).unwrap_or(Date::MIN);
-    let Some(latest) = item
+    let since = item.earlier.map(|earlier| earlier.until.first_day());
+    let latest = item
         .schedule
-        .occurrences(one_step_back, next_month)
+        .occurrences(since.map_or(one_step_back, |day| day.max(one_step_back)), next_month)
         .last()
-        .copied()
-    else {
-        return Ok(None);
+        .copied();
+    let (started, next) = match (latest, item.earlier) {
+        (Some(latest), _) => (
+            latest,
+            latest
+                .checked_add(step)
+                .map_err(|_| ForecastError::OutOfRange)?,
+        ),
+        (None, Some(earlier)) => {
+            let Some(last_on) = earlier.last_on.filter(|_| earlier.less_than_monthly) else {
+                return Ok(None);
+            };
+            (last_on, first_from(&item.schedule, next_month, step)?)
+        }
+        (None, None) => return Ok(None),
     };
-    let next = latest
-        .checked_add(step)
-        .map_err(|_| ForecastError::OutOfRange)?;
     Ok(Some((
-        latest,
+        started,
         BucketPeriod {
-            from: latest.first_of_month(),
+            from: started.first_of_month(),
             until_exclusive: next.first_of_month(),
         },
     )))
+}
+
+/// The first date from `from` on of `schedule`, whose dates are a `step` apart, wherever it ends:
+/// an end stops the periods after it and shortens none.
+fn first_from(schedule: &PlanSchedule, from: Date, step: Span) -> Result<Date, ForecastError> {
+    let mut endless = *schedule;
+    let PlanSchedule::Recurring {
+        anchor_on, end_on, ..
+    } = &mut endless
+    else {
+        return Err(ForecastError::OutOfRange);
+    };
+    *end_on = None;
+    let anchor_on = *anchor_on;
+    if anchor_on >= from {
+        return Ok(anchor_on);
+    }
+    // One step on holds the next, and the day after it one that a short month clamped.
+    let until = from
+        .checked_add(step)
+        .and_then(|day| day.checked_add(Span::new().months(1)))
+        .map_err(|_| ForecastError::OutOfRange)?;
+    let found = endless.occurrences(from, until).first().copied();
+    found.ok_or(ForecastError::OutOfRange)
 }

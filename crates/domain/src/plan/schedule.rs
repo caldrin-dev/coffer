@@ -6,6 +6,7 @@ use jiff::civil::Date;
 use crate::plan::{CalendarMonth, IntervalUnit, PlanSchedule, days_between};
 
 const DAYS_PER_WEEK: i64 = 7;
+const LONGEST_MONTH_DAYS: u16 = 31;
 const MONTHS_PER_YEAR: i64 = 12;
 
 impl PlanSchedule {
@@ -40,6 +41,47 @@ impl PlanSchedule {
             }
             Self::OneOff { on } if (from..to_exclusive).contains(&on) => vec![on],
             Self::OneOff { .. } | Self::Goal { .. } => Vec::new(),
+        }
+    }
+
+    /// The last occurrence before `until_exclusive`, never after an end date.
+    #[must_use]
+    pub(super) fn last_before(&self, until_exclusive: Date) -> Option<Date> {
+        let Self::Recurring {
+            every,
+            unit,
+            anchor_on,
+            end_on,
+        } = *self
+        else {
+            return None;
+        };
+        let every = i64::from(every);
+        if every == 0 {
+            return None;
+        }
+        let fits = |at: &Date| *at < until_exclusive && end_on.is_none_or(|end| *at <= end);
+        let latest = end_on.map_or(until_exclusive, |end| end.min(until_exclusive));
+        // The walk starts at most one occurrence before `latest`, or on it.
+        let start = steps_before(every, unit, anchor_on, latest);
+        (0..=start)
+            .rev()
+            .take(2)
+            .filter_map(|k| kth(every, unit, anchor_on, k))
+            .find(fits)
+    }
+
+    /// Whether its occurrences are always further apart than a month.
+    #[must_use]
+    pub fn repeats_less_than_monthly(&self) -> bool {
+        let Self::Recurring { every, unit, .. } = *self else {
+            return false;
+        };
+        match unit {
+            IntervalUnit::Days => every > LONGEST_MONTH_DAYS,
+            IntervalUnit::Weeks => i64::from(every) * DAYS_PER_WEEK > i64::from(LONGEST_MONTH_DAYS),
+            IntervalUnit::Months => every > 1,
+            IntervalUnit::Years => true,
         }
     }
 
