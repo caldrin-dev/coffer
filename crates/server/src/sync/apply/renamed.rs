@@ -151,21 +151,21 @@ impl Apply<'_> {
     ) -> Option<BTreeMap<Purchase<'r>, Vec<(TransactionId, &'r str)>>> {
         let mut lost: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for row in rows {
-            let Some(last) = self.last_listed(row) else {
+            let Some(listing) = self.last_listed(row) else {
                 continue;
             };
-            if last.last_seen_at >= self.now
+            if listing.last_seen_at >= self.now
                 || row.sources.iter().any(|one| self.listed.is_unread(one))
-                || !self.listed.covered(last, self.now)
+                || !self.listed.covered(listing, self.now)
             {
                 continue;
             }
-            if self.listed.knew_at(last.last_seen_at) {
+            if self.listed.knew_at(listing.last_seen_at) {
                 return None;
             }
-            lost.entry(purchase_of(last))
+            lost.entry(purchase_of(listing))
                 .or_default()
-                .push((row.transaction, last.provider_txn_id.as_str()));
+                .push((row.transaction, listing.provider_txn_id.as_str()));
         }
         Some(lost)
     }

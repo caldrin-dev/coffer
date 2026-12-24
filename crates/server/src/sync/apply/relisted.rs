@@ -268,10 +268,10 @@ impl Apply<'_> {
             let alike = row.posted_on == other.posted_on && row.description == other.description;
             let same_day = row.posted_on == other.posted_on;
             let may_be_one = gone.gone_before(came) || (same_day && gone.swapped_with(came));
-            let last = self.last_listed(other);
+            let listing = self.last_listed(other);
             new == lost
                 || !may_be_one
-                || !last.is_some_and(|last| self.listed.covered(last, came.first))
+                || !listing.is_some_and(|one| self.listed.covered(one, came.first))
                 || apart.of(new).any(|one| one == lost)
                 || (asked.contains(&lost) && !alike)
         });
