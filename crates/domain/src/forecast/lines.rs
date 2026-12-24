@@ -7,7 +7,6 @@ use super::book::{Book, Window};
 use super::covers::Moves;
 use super::free_money::set_aside;
 use super::reduction::{self, ItemAdjustment};
-use super::settled;
 use super::{
     AccountInput, AccountLine, ForecastError, GoalLine, ItemInput, ItemLine, NotCountedReason,
     count, money,
@@ -122,7 +121,7 @@ pub(super) fn still_needed(
 ) -> Result<Need, ForecastError> {
     let mut dates = item.occurrences(reduction::counts_from(item, as_of), until_exclusive);
     dates.retain(|&on| {
-        !settled::is_settled(item, on) && adjustment.paid_ahead.binary_search(&on).is_err()
+        !adjustment.is_settled(on) && adjustment.paid_ahead.binary_search(&on).is_err()
     });
     let occurrences = count(&dates)?;
     let gross = i128::from(item.amount.minor_units) * i128::from(occurrences);
@@ -159,6 +158,7 @@ pub(super) fn dated_line(
     let amount = i128::from(item.amount.minor_units);
     let currency = item.amount.currency;
     let ItemAdjustment {
+        bills: _,
         reduced_by,
         lowered_by: _,
         unpaid,
