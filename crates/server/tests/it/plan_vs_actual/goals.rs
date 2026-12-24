@@ -46,6 +46,7 @@ async fn goal_split_counts_against_the_goal_not_the_category() {
             "accrued": usd(84_932),
             "spent_against": usd(300_000),
             "left_out": usd(0),
+            "possible_duplicate_lowering": usd(0),
             "other_currencies": [],
         }])
     );

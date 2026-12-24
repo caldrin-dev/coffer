@@ -57,6 +57,34 @@ macro_rules! left_out_of_category {
 }
 pub(crate) use left_out_of_category;
 
+/// Money a category counts that raises its total and may be the same money again. What is left
+/// out isn't counted, so it is no part of this.
+macro_rules! duplicate_raising {
+    () => {
+        concat!(
+            "(t.flag_possible_duplicate = 1 AND ",
+            adds_to_category!(),
+            " AND ",
+            splits_hold!(),
+            ")"
+        )
+    };
+}
+pub(crate) use duplicate_raising;
+
+/// Money a category counts that lowers its total and may be the same money again, such as a
+/// refund. It counts whether or not its splits still hold ([`left_out_of_category`]).
+macro_rules! duplicate_lowering {
+    () => {
+        concat!(
+            "(t.flag_possible_duplicate = 1 AND NOT ",
+            adds_to_category!(),
+            ")"
+        )
+    };
+}
+pub(crate) use duplicate_lowering;
+
 /// Money counted against a goal (R10a): a charge the provider removed or revised away
 /// from its splits, or that may be another charge again, doesn't count. An inflow on such
 /// a transaction keeps counting, since leaving a refund out would lower the need.
