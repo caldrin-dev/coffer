@@ -14,6 +14,8 @@ testkit = []
 
 [dependencies]
 coffer-domain.workspace = true
+# The one already locked for sqlx: reading a statement's results needs its stream methods.
+futures-util = { version = "0.3.34", default-features = false }
 jiff.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

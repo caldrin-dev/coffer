@@ -141,7 +141,7 @@ impl Identity {
     /// # Errors
     ///
     /// [`AuthError::LoginFailed`] for an unknown or disabled member, or one
-    /// without passkeys; [`AuthError::Busy`]; storage failures.
+    /// without passkeys; storage failures.
     pub async fn begin_login(
         &self,
         username: &Username,
@@ -165,6 +165,7 @@ impl Identity {
         let (options, state) = self.passkeys.start_authentication(&passkeys)?;
         let ceremony = Ceremony::Login {
             member: member.id,
+            passkeys: passkeys.len(),
             state: Box::new(state),
         };
         Ok((self.passkeys.insert(ceremony, now)?, options))
@@ -186,7 +187,7 @@ impl Identity {
         cred: PublicKeyCredential,
     ) -> Result<SignedIn, AuthError> {
         let now = self.clock.now();
-        let Ceremony::Login { member, state } = self.passkeys.take(&ceremony, now)? else {
+        let Ceremony::Login { member, state, .. } = self.passkeys.take(&ceremony, now)? else {
             return Err(AuthError::CeremonyExpired);
         };
         let records = self.store.list_passkeys(member).await;
