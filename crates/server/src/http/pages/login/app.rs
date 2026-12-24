@@ -40,7 +40,6 @@ struct Asked {
     challenge: String,
     state: String,
     device: String,
-    return_to: Option<String>,
 }
 
 /// The page, only for a request that carries [`BEGIN_HEADER`] and says everything as it must.
@@ -68,14 +67,7 @@ async fn sign_in_page(
     }
     let request = asked
         .ok()
-        .and_then(|Query(asked)| {
-            AppRequest::parse(
-                &asked.challenge,
-                &asked.state,
-                &asked.device,
-                asked.return_to.as_deref(),
-            )
-        })
+        .and_then(|Query(asked)| AppRequest::parse(&asked.challenge, &asked.state, &asked.device))
         .ok_or_else(PageError::not_found)?;
     let opened = state.identity.open_app_page(&request)?;
     let look = state.appearance.look(None).await;

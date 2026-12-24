@@ -46,7 +46,7 @@ photographs the code first is signed in unless a confirmation is added. More to 
 
 **B is chosen,** as RFC 8252 asks of native apps: the system's browser, never a view of the app's own, with PKCE [4].
 The RFC prefers a claimed `https` callback, which needs an associated domain, so the callback is a private scheme, the
-reverse domain name of the app's maker. PKCE, the issuer and the begin header (§3.2) cover its weakness.
+reverse domain name of the app's maker: `dev.caldrin.coffer:/signed-in`. PKCE, the issuer and the begin header (§3.2) cover its weakness.
 **How native it feels:** the page is seen once. After that Face ID, in the app itself, opens it each time.
 
 **Native passkeys later.** A household that signs its own build can have them, if the relying party id (the domain a
@@ -91,8 +91,9 @@ here stands in its way.
 - **The callback is a constant of the server**, never a parameter, and its query is written by a URL encoder.
 - **No browser session is started.** The page sets no cookie, and one that is there is never enough: it always asks
   for the passkey, by the rule of §6.3 for what outlives a session.
-- It is a new kind of ceremony with its own budget, as the four others have, so neither can use up the other's. At
-  most 4 codes wait per member and 32 in all.
+- It is a new kind of ceremony, kept with the browser sign-ins, which anyone can also begin: many, with no share for a
+  username, so a stranger can't push out a member's by naming them. A flood large enough to push out one kind pushes
+  out both. At most 4 codes wait per member and 32 in all, the oldest dropped for a new one.
 - A wrong, used or expired code and a wrong verifier get one same answer, and a wrong verifier spends the code.
 - The page's address is left out of `PAGES` in `browser_reports/fields.rs`; its script never puts the code in an error.
 - The default content security policy stands. `form-action 'self'` rules out redirecting a form to the callback, so

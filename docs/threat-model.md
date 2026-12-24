@@ -213,7 +213,7 @@
   sentence, refused if it holds control or format characters, and proves nothing, as the page says.
   Pending approvals are kept with the browser sign-ins, so a stranger can't push out a member's by
   naming them; a flood large enough to push out one kind pushes out both.
-  The code goes only to an address compiled into coffer, matched whole. It lives 60 seconds in memory
+  The code goes only to one address compiled into coffer, which no request can change. It lives 60 seconds in memory
   as a hash, any try spends it, and it is worth nothing without the verifier the app kept, compared by
   its SHA-256 in constant time. Every failed exchange answers the same. **What remains:** another app
   on the phone can register the same private scheme, which the system's sign-in sheet and the

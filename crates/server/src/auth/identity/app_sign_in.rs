@@ -26,9 +26,9 @@ use crate::auth::passkeys::{Ceremony, CeremonyId};
 use crate::auth::{AuthError, audit};
 use crate::secrets::{ServerKey, mint_nonce};
 
-/// Every address a code may be handed to, matched whole. A request can only name one of these,
-/// and naming none means the first.
-const RETURN_ADDRESSES: [&str; 1] = ["dev.caldrin.coffer:/signed-in"];
+/// Where the page hands the code over: a private scheme of the app's maker, which no request
+/// can change.
+const CALLBACK: &str = "dev.caldrin.coffer:/signed-in";
 
 /// How long an opened page may be used.
 const PAGE_TTL: SignedDuration = SignedDuration::from_mins(10);
@@ -46,7 +46,6 @@ pub struct AppRequest {
     /// Handed back as it came, for the app to know its own request.
     state: String,
     label: AppLabel,
-    return_to: &'static str,
 }
 
 impl std::fmt::Debug for AppRequest {
@@ -57,15 +56,9 @@ impl std::fmt::Debug for AppRequest {
 
 impl AppRequest {
     /// Reads what the app sent: `challenge` is 32 bytes in 43 base64url characters, `state` 22
-    /// to 64 base64url characters, `device` an [`AppLabel`], and `return_to` one of the
-    /// compiled-in addresses, exactly, or nothing.
+    /// to 64 base64url characters, and `device` an [`AppLabel`].
     #[must_use]
-    pub fn parse(
-        challenge: &str,
-        state: &str,
-        device: &str,
-        return_to: Option<&str>,
-    ) -> Option<Self> {
+    pub fn parse(challenge: &str, state: &str, device: &str) -> Option<Self> {
         let challenge = URL_SAFE_NO_PAD.decode(challenge).ok()?.try_into().ok()?;
         let base64url = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
         if !STATE_CHARS.contains(&state.len()) || !state.bytes().all(base64url) {
@@ -75,7 +68,6 @@ impl AppRequest {
             challenge,
             state: state.to_owned(),
             label: AppLabel::parse(device).ok()?,
-            return_to: allowed_return(&RETURN_ADDRESSES, return_to)?,
         })
     }
 
@@ -86,33 +78,14 @@ impl AppRequest {
     }
 }
 
-fn allowed_return(allowed: &'static [&'static str], asked: Option<&str>) -> Option<&'static str> {
-    match asked {
-        None => allowed.first().copied(),
-        Some(asked) => allowed.iter().find(|known| **known == asked).copied(),
-    }
-}
-
-/// Where the page goes with the code: in the query for an app's own scheme, and in the fragment
-/// for a web address, which a browser never sends to the web server there.
-fn return_url(
-    return_to: &'static str,
-    code: &str,
-    state: &str,
-    issuer: &str,
-) -> Result<Url, AuthError> {
-    let mut url = Url::parse(return_to)
-        .map_err(|_| AuthError::Internal("an app's return address is not a URL"))?;
-    let answer = url::form_urlencoded::Serializer::new(String::new())
+/// [`CALLBACK`] with what the app is told.
+fn callback(code: &str, state: &str, issuer: &str) -> Result<Url, AuthError> {
+    let mut url =
+        Url::parse(CALLBACK).map_err(|_| AuthError::Internal("the app's callback is not a URL"))?;
+    url.query_pairs_mut()
         .append_pair("code", code)
         .append_pair("state", state)
-        .append_pair("iss", issuer)
-        .finish();
-    if matches!(url.scheme(), "https" | "http") {
-        url.set_fragment(Some(&answer));
-    } else {
-        url.set_query(Some(&answer));
-    }
+        .append_pair("iss", issuer);
     Ok(url)
 }
 
@@ -122,7 +95,6 @@ struct Sealed {
     challenge: String,
     state: String,
     device: String,
-    return_to: String,
     /// Milliseconds since the epoch.
     expires_at: i64,
     /// Tells two pages for the same request apart.
@@ -173,7 +145,6 @@ fn seal(key: &ServerKey, request: &AppRequest, now: Timestamp) -> Result<String,
         challenge: URL_SAFE_NO_PAD.encode(request.challenge),
         state: request.state.clone(),
         device: request.label.as_str().to_owned(),
-        return_to: request.return_to.to_owned(),
         expires_at: expires_at.as_millisecond(),
         nonce: mint_nonce(),
     };
@@ -194,12 +165,7 @@ fn unseal(key: &ServerKey, presented: &str, now: Timestamp) -> Option<OpenPage> 
     }
     let sealed: Sealed = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(text).ok()?).ok()?;
     let expires_at = Timestamp::from_millisecond(sealed.expires_at).ok()?;
-    let request = AppRequest::parse(
-        &sealed.challenge,
-        &sealed.state,
-        &sealed.device,
-        Some(&sealed.return_to),
-    )?;
+    let request = AppRequest::parse(&sealed.challenge, &sealed.state, &sealed.device)?;
     (expires_at > now).then_some(OpenPage {
         request,
         expires_at,
@@ -277,7 +243,6 @@ impl Identity {
             challenge,
             state,
             label,
-            return_to,
         } = page.request;
         let waits_until = now
             .checked_add(APP_CODE_TTL)
@@ -311,7 +276,7 @@ impl Identity {
             .apps
             .issue_code(session, member, challenge, now, waits_until)?;
         let issuer = self.config.public_url.origin().ascii_serialization();
-        return_url(return_to, code.expose_secret(), &state, &issuer)
+        callback(code.expose_secret(), &state, &issuer)
     }
 }
 
@@ -323,7 +288,7 @@ mod tests {
     const STATE: &str = "abcdefghijklmnopqrstuv";
 
     fn request() -> AppRequest {
-        AppRequest::parse(CHALLENGE, STATE, "Ada's phone", None).unwrap()
+        AppRequest::parse(CHALLENGE, STATE, "Ada's phone").unwrap()
     }
 
     fn key(dir: &tempfile::TempDir, name: &str) -> ServerKey {
@@ -331,48 +296,12 @@ mod tests {
     }
 
     #[test]
-    fn only_a_whole_address_of_the_list_is_allowed() {
-        const ALLOWED: &[&str] = &["dev.example.app:/in", "https://app.example/in"];
-        assert_eq!(allowed_return(ALLOWED, None), Some(ALLOWED[0]));
-        assert_eq!(allowed_return(ALLOWED, Some(ALLOWED[1])), Some(ALLOWED[1]));
-        for near in [
-            "",
-            "dev.example.app:/",
-            "dev.example.app:/in/",
-            "DEV.example.app:/in",
-            "dev.example.app:/in?x=1",
-            "https://app.example/in#x",
-            "https://app.example/in/..",
-            "https://app.example.evil/in",
-            "http://app.example/in",
-        ] {
-            assert_eq!(allowed_return(ALLOWED, Some(near)), None, "{near}");
-        }
-    }
-
-    #[test]
-    fn a_web_address_gets_the_code_where_its_server_never_sees_it() {
-        let web = return_url("https://app.example/in", "c-_0", "s", "https://a.example:8").unwrap();
-        assert_eq!(web.query(), None);
+    fn the_app_is_told_in_the_query_of_its_own_address() {
+        let url = callback("c-_0", "s", "https://a.example:8").unwrap();
         assert_eq!(
-            web.fragment(),
-            Some("code=c-_0&state=s&iss=https%3A%2F%2Fa.example%3A8")
+            url.as_str(),
+            "dev.caldrin.coffer:/signed-in?code=c-_0&state=s&iss=https%3A%2F%2Fa.example%3A8"
         );
-
-        let app = return_url("dev.example.app:/in", "c", "s", "https://a.example").unwrap();
-        assert_eq!(
-            app.as_str(),
-            "dev.example.app:/in?code=c&state=s&iss=https%3A%2F%2Fa.example"
-        );
-    }
-
-    #[test]
-    fn every_address_of_the_list_is_a_url_that_survives_its_answer() {
-        for address in RETURN_ADDRESSES {
-            let url = return_url(address, "c", "s", "https://a.example").unwrap();
-            let after = url.as_str().strip_prefix(address).unwrap();
-            assert!(after.starts_with(['?', '#']), "{address}");
-        }
     }
 
     #[test]
