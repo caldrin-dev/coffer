@@ -57,7 +57,8 @@ impl Standing<'_> {
 
     /// Whether links or an answer closed it (rule 1).
     pub fn closed(&self) -> Option<Closed> {
-        if self.paid_minor >= self.amount() {
+        let is_paid_whole = self.due.is_approximate && self.paid_minor > 0;
+        if is_paid_whole || self.paid_minor >= self.amount() {
             return Some(Closed::Paid);
         }
         match self.said? {

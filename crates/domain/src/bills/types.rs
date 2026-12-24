@@ -70,20 +70,26 @@ pub struct DueDate {
     pub(super) on: Date,
     pub(super) amount: Money,
     pub(super) category: Option<CategoryId>,
+    pub(super) is_approximate: bool,
 }
 
 impl DueDate {
+    /// `is_approximate` when `amount` is only about what will be paid, as for electricity: one
+    /// payment then pays the bill whole, and nothing is held for what it leaves of the amount.
+    ///
     /// # Errors
     /// [`BillsInputError::NotPositive`] when `amount` isn't above 0.
     pub fn new(
         on: Date,
         amount: Money,
         category: Option<CategoryId>,
+        is_approximate: bool,
     ) -> Result<Self, BillsInputError> {
         Ok(Self {
             on,
             amount: positive(amount)?,
             category,
+            is_approximate,
         })
     }
 }

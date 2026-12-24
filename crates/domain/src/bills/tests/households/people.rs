@@ -150,6 +150,7 @@ impl<'a> Home<'a> {
                     on: owed.on,
                     amount: usd(one.amount),
                     category: Some(categories[one.category]),
+                    is_approximate: false,
                 })
                 .collect(),
             owed_from: FROM,
@@ -177,14 +178,19 @@ impl<'a> Home<'a> {
         }
     }
 
-    /// Confirms the item's name if a member can tell it: one of a biller's own.
+    /// Confirms the item's name if a member can tell it: one of a biller's own. With it they say
+    /// whether its amount is approximate.
     fn confirm_name(&mut self, item: usize) {
         let one = &self.life.items[item];
-        let names = &mut self.input.items[item].names;
+        let bill = &mut self.input.items[item];
+        let names = &mut bill.names;
         let own = one.name.filter(|&name| name >= BILLERS);
         if let Some(name) = own.filter(|_| one.kind != Kind::Cash && names.is_empty()) {
             let sells_more = one.kind == Kind::Subscription;
             names.push(BillName::new(&text(name), sells_more).unwrap());
+            for due in &mut bill.dates {
+                due.is_approximate = matches!(one.kind, Kind::Electricity | Kind::Water);
+            }
         }
     }
 

@@ -141,7 +141,8 @@ fn why(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> NotLinked {
         return NotLinked::PartlyLinked;
     }
     if !paid.has_name_of(bill.item.item) {
-        if !bill.item.names.is_empty() {
+        // Only a name says that a payment is an approximate bill's.
+        if !bill.item.names.is_empty() || bill.due.is_approximate {
             return NotLinked::NoName;
         }
         if paid.payment.amount != bill.due.amount || !is_in_category(paid, bill.due) {

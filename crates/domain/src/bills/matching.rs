@@ -118,6 +118,7 @@ enum Fit {
     ToTheCent,
     /// From a tenth less than it to the most a name may pay.
     About,
+    /// Of an approximate bill, all of it.
     PaysAPart,
 }
 
@@ -157,6 +158,8 @@ fn by_amount(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
     }
     let open = alike()
         .filter(|bill| is_in_category(paid, bill.due))
+        // That it is exactly what was only about to be paid says nothing.
+        .filter(|bill| !bill.due.is_approximate)
         // One paid in part is owed only its rest, which is asked about.
         .filter(|bill| bill.takes_payments() && bill.left() == paid.amount())
         .filter(|bill| bill.is_near(posted_on));

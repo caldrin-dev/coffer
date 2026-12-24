@@ -31,6 +31,8 @@ struct ItemPlan {
     every: i64,
     count: i64,
     elsewhere: bool,
+    /// The first of its dates that is approximate, if there is one.
+    approximate_from: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -68,9 +70,10 @@ fn item() -> impl Strategy<Value = ItemPlan> {
         prop_oneof![Just(7_i64), Just(30)],
         1_i64..=3,
         proptest::bool::weighted(0.2),
+        option::weighted(0.4, prop_oneof![3 => Just(0_i64), 1 => 1_i64..3]),
     )
         .prop_map(
-            |(tens, name, sells_more, first, every, count, elsewhere)| ItemPlan {
+            |(tens, name, sells_more, first, every, count, elsewhere, approximate_from)| ItemPlan {
                 amount: tens * 10,
                 name,
                 sells_more,
@@ -78,6 +81,7 @@ fn item() -> impl Strategy<Value = ItemPlan> {
                 every,
                 count,
                 elsewhere,
+                approximate_from,
             },
         )
 }
@@ -113,6 +117,9 @@ fn build(items: &[ItemPlan], payments: &[PaymentPlan], on: i64) -> Home {
         let item = home.bill(plan.amount, &dates);
         if let Some(name) = plan.name {
             home.confirm(item, NAMES[name], plan.sells_more);
+        }
+        if let Some(from) = plan.approximate_from {
+            home.mark(item, day(plan.first + from * plan.every), true);
         }
         if plan.elsewhere {
             for due in &mut home.item(item).dates {
@@ -252,13 +259,39 @@ proptest! {
                     prop_assert!(age >= 0 && (is_said || age < SAID_FROM_DAYS));
                     prop_assert!(bill.is_held || age >= 60);
                     prop_assert!(bill.left_minor > 0);
+                    prop_assert!(!bill.is_approximate || bill.paid_minor == 0, "paid in part");
                 }
                 BillState::Paid | BillState::Skipped => {
                     prop_assert!(!bill.is_held && bill.held_minor == 0);
                     let has_word = input.answers.iter().any(|one| one.bill == bill.id);
-                    prop_assert!(has_word || bill.paid_minor >= bill.amount.minor_units);
+                    let is_whole = bill.is_approximate && bill.paid_minor > 0;
+                    prop_assert!(has_word || is_whole || bill.paid_minor >= bill.amount.minor_units);
                 }
             }
+        }
+    }
+
+    /// What was paid stays paid when an item becomes approximate, and when it no longer is.
+    #[test]
+    fn marking_or_unmarking_an_item_opens_no_paid_bill(
+        input in home(),
+        place in 0_usize..4,
+        from in 0_i64..120,
+        is_approximate: bool,
+    ) {
+        let mut input = matched(input);
+        let before = crate::bills::Bills::new(&input);
+        let place = place % input.items.len();
+        let item = &mut input.items[place];
+        let from = if is_approximate { day(from) } else { before.exact_from(item.item, day(from)) };
+        for due in item.dates.iter_mut().filter(|due| due.on >= from) {
+            due.is_approximate = is_approximate;
+        }
+        let after = crate::bills::Bills::new(&matched(input));
+        for bill in before.iter().filter(|bill| bill.state == BillState::Paid) {
+            let now = after.get(bill.id).unwrap();
+            prop_assert_eq!(now.state, BillState::Paid);
+            prop_assert_eq!(&now.payments, &bill.payments);
         }
     }
 

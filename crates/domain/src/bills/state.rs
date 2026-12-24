@@ -28,8 +28,10 @@ pub struct Bill {
     pub state: BillState,
     pub amount: Money,
     pub category: Option<CategoryId>,
-    /// What its payments paid, which may be more than its amount, or less when somebody's word
-    /// closed it.
+    /// Its amount is only about what will be paid, so one payment pays it whole.
+    pub is_approximate: bool,
+    /// What its payments paid, which may be more than its amount, or less when it is approximate
+    /// or somebody's word closed it.
     pub paid_minor: i64,
     /// What is left to pay: 0 once it is paid or skipped.
     pub left_minor: i64,
@@ -96,6 +98,22 @@ impl Bills {
         self.by_id.get(&id)
     }
 
+    /// The first day from which `item` can stop being approximate, asked for from `from` on: the
+    /// first of that month, or of the one after the last bill that is paid only because it is
+    /// approximate. So what was paid stays paid.
+    #[must_use]
+    pub fn exact_from(&self, item: PlannedItemId, from: Date) -> Date {
+        let from = from.first_of_month();
+        let mut closed = self.by_id.values().filter(|bill| {
+            let is_less = (1..bill.amount.minor_units).contains(&bill.paid_minor);
+            bill.id.item == item && bill.is_approximate && is_less
+        });
+        // Bills are in the order of their dates.
+        let last = closed.next_back().map(|bill| bill.id.on.last_of_month());
+        let after = last.and_then(|last| last.tomorrow().ok());
+        after.map_or(from, |after| after.max(from))
+    }
+
     /// The caution of each item that has one.
     #[must_use]
     pub fn unpaid(&self) -> &[BillUnpaid] {
@@ -157,6 +175,7 @@ fn read(book: &Book<'_>, bill: &Standing<'_>, day: Date, is_seen: bool, lent: i1
         state,
         amount: bill.due.amount,
         category: bill.due.category,
+        is_approximate: bill.due.is_approximate,
         paid_minor: to_minor(bill.paid_minor),
         left_minor: to_minor(unpaid),
         is_held,

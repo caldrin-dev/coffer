@@ -134,10 +134,10 @@ fn nothing_of_no_amount_and_no_payment_without_a_part_can_be_built() {
     };
     for amount in [0, -1] {
         let refused = BillsInputError::NotPositive;
-        assert_eq!(DueDate::new(NOV, usd(amount), None), Err(refused));
+        assert_eq!(DueDate::new(NOV, usd(amount), None, false), Err(refused));
         assert_eq!(payment(amount, vec![part]), Err(refused));
     }
-    assert!(DueDate::new(NOV, usd(1), None).is_ok());
+    assert!(DueDate::new(NOV, usd(1), None, false).is_ok());
     assert_eq!(payment(1, vec![part]), Ok(()));
     assert_eq!(payment(1, Vec::new()), Err(BillsInputError::NoPart));
 }

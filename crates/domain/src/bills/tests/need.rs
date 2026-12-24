@@ -238,12 +238,14 @@ fn brings_something_new(before: &Bills, after: &Bills) -> bool {
         }
         // A part payment while another is in question for the bill, whether or not coffer then
         // links that one too: `a_part_payment_beside_another_in_question_can_raise_the_need`.
+        // An approximate bill has no part payments.
         let is_known = |link: &BillLink| {
             let mut links = was.payments.iter();
             links.any(|old| old.transaction == link.transaction)
         };
         let mut links = bill.payments.iter();
-        let is_part = links.any(|link| !is_known(link) && link.amount_minor < was.left_minor);
+        let is_part = !bill.is_approximate
+            && links.any(|link| !is_known(link) && link.amount_minor < was.left_minor);
         let has_another =
             was.may_be_paid_by.shown.len() > 1 || !bill.may_be_paid_by.shown.is_empty();
         // Or an older date turns out missed and is held again.

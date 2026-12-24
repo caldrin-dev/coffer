@@ -10,6 +10,7 @@ use super::{
 use crate::ids::{CategoryId, PlannedItemId, TransactionId};
 use crate::money::{Currency, Money};
 
+mod approximate;
 mod asked;
 mod budgets;
 mod held;
@@ -58,6 +59,7 @@ impl Home {
             on,
             amount: usd(amount),
             category,
+            is_approximate: false,
         };
         self.input.items.push(BillItem {
             item,
@@ -80,6 +82,15 @@ impl Home {
     fn confirm(&mut self, item: PlannedItemId, name: &str, sells_more: bool) {
         let name = BillName::new(name, sells_more).unwrap();
         self.item(item).names.push(name);
+    }
+
+    /// Marks its dates from `from` on as approximate, or takes the mark off them.
+    fn mark(&mut self, item: PlannedItemId, from: Date, is_approximate: bool) {
+        for due in &mut self.item(item).dates {
+            if due.on >= from {
+                due.is_approximate = is_approximate;
+            }
+        }
     }
 
     fn item(&mut self, item: PlannedItemId) -> &mut BillItem {
