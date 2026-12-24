@@ -16,7 +16,7 @@ plus an emergency fund in each currency), so that everything above that can be i
 > transactions with SimpleFin and Plaid sync, and per-account limits for agent
 > tokens, and a spending plan, a cash forecast with what-if, and a plan-versus-actual
 > report, and net worth history in one display currency with exchange rates from the
-> ECB, through the API, MCP and two pages. The API, the database schema and
+> ECB, through the API, MCP and web pages. The API, the database schema and
 > the configuration will change without migration paths between 0.x releases. Do not
 > put financial data you care about in it yet.
 
@@ -49,8 +49,20 @@ What exists and what comes next:
   rebuilds in short steps; an MCP endpoint giving agents the forecast, what-if, plan, net
   worth and review queue as tools under their token's own access; and end-to-end tests
   on a staging stack with made-up data.
-- **Next:** a spending report over any period, by category, group, payee or assignee, with
-  income beside it, over the API and MCP; a forecast across currencies and more MCP tools. Planned work is
+- **0.5.0:** a plan you can follow month by month. Planned items have tiers, and a change
+  to one, its schedule included, counts from this month or next and leaves past months as they
+  were. An emergency fund per currency replaces the safety floor. Over the API and MCP only:
+  what is free today, what is left in each budget, what needs a look, covering an overspend,
+  a 3-month cash projection, where net worth is heading, and a spending report over any period.
+  Web pages for accounts, transactions and review, categories, the plan and rules. Agent
+  tokens name the areas they may change, agents can change much more over MCP, and lasting
+  access asks for your passkey again. Bank sync is more careful: a whole fetch is matched at
+  once, purchases entered by hand or listed again under a new id are asked about, a wrong bank
+  account link can be undone, and days a bank's history may be missing are named. The server
+  refuses to start without the server key its database needs. Read
+  [Upgrading to 0.5.0](docs/container.md#upgrading-to-050) first.
+- **Next:** agents settling which payment paid which bill, letting what is left of a budget
+  accumulate, and a weekly audit for agents. Planned work is
   tracked in beads, not in the [issues](https://github.com/caldrin-dev/coffer/issues), which
   are open for reports.
 
