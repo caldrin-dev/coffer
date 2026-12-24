@@ -13,6 +13,8 @@ use crate::sync::provider::{FetchMode, FetchRequest, FetchResult, ProviderError,
 use crate::vault::SealedCredentials;
 
 const FETCH_TOO_SLOW: &str = "the provider did not finish within the time one sync may take";
+const CREDENTIALS_LOST: &str = "coffer holds no access it can open for this connection any more: \
+                                connect the bank again";
 
 /// How long a fetch of the whole window is enough: less than a day, so that a daily sync
 /// always asks for one, whatever minute it starts.
@@ -29,6 +31,15 @@ pub(super) enum Asked {
     Changes,
 }
 
+/// The connection has no credentials that open, and no later sync will find any: it waits for
+/// a member, not for the schedule.
+fn credentials_lost() -> Failure {
+    Failure::Connection {
+        status: ConnectionStatus::ReauthRequired,
+        text: CREDENTIALS_LOST.to_owned(),
+    }
+}
+
 impl SyncService {
     /// Calls the provider with the connection's credentials, opened only
     /// for the call, for at most [`super::FETCH_DEADLINE`]. `first_seen` is when each provider
@@ -41,7 +52,9 @@ impl SyncService {
         now: Timestamp,
     ) -> Result<(FetchResult, Asked), Failure> {
         let sealed = match (&connection.credentials, connection.status) {
-            (_, ConnectionStatus::Removed) | (None, _) => return Err(Failure::Removed),
+            (_, ConnectionStatus::Removed) => return Err(Failure::Removed),
+            // Erased when the server key they were sealed under was lost.
+            (None, _) => return Err(credentials_lost()),
             (Some(sealed), _) => SealedCredentials::from(sealed.clone()),
         };
         let provider = connection
@@ -69,7 +82,7 @@ impl SyncService {
             let credentials = self
                 .vault
                 .open(connection.id, &sealed)
-                .map_err(|err| failure(&SyncError::Vault(err)))?;
+                .map_err(|_| credentials_lost())?;
             let request = provider.fetch(FetchRequest {
                 credentials: &credentials,
                 window_start,
@@ -85,7 +98,7 @@ impl SyncService {
         };
         fetched
             .map(|result| (result, asked))
-            .map_err(|err| failure(&SyncError::Provider(err)))
+            .map_err(|err| failure(&err))
     }
 
     pub(super) async fn record_failure(

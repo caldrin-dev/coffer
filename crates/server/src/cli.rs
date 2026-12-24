@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 use coffer_domain::identity::Username;
-use coffer_domain::time::SystemClock;
+use coffer_domain::time::{Clock as _, SystemClock};
 use coffer_store::{Store, StoreError};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -32,7 +32,7 @@ use crate::household_time::HouseholdTime;
 use crate::http::idempotency::RequestHasher;
 use crate::http::{self, AppState};
 use crate::ledger::Ledger;
-use crate::secrets::{SecretError, ServerKey};
+use crate::secrets::SecretError;
 use crate::sync::engine::SyncService;
 use crate::sync::provider::ProviderRegistry;
 use crate::sync::scheduler;
@@ -40,6 +40,7 @@ use crate::vault::CredentialVault;
 
 mod healthcheck;
 mod panic_report;
+mod server_key;
 mod staging_seed;
 
 pub use panic_report::install_panic_hook;
@@ -98,6 +99,18 @@ enum ConfiguredCommand {
     /// Rebuild the daily net worth table from balances, rates and the display
     /// currency. Safe while the server runs: other writes take turns with it.
     RebuildNetWorth,
+    /// Go on without a server key that is lost for good.
+    ///
+    /// Says which key file it looked at and how many bank connections, agent
+    /// tokens, sessions and links stop working, and ends nothing unless told
+    /// that the old key is lost.
+    /// Then it ends them and adopts the key file that is there, or a new one.
+    /// Passkeys and all financial data stay. Stop the server first.
+    ReplaceServerKey {
+        /// Confirm that the old key can't be restored. This can't be undone.
+        #[arg(long)]
+        old_key_is_lost: bool,
+    },
 }
 
 /// Why a command failed, and with which exit code.
@@ -292,6 +305,12 @@ async fn execute(
             writeln!(out, "net worth rebuilt through {last}: {rows} rows written")?;
             Ok(ExitCode::SUCCESS)
         }
+        ConfiguredCommand::ReplaceServerKey { old_key_is_lost } => {
+            let store = open_existing_store(&config).await?;
+            let now = SystemClock.now();
+            server_key::replace(&store, &config.secret_key_file, old_key_is_lost, now, out).await?;
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 
@@ -364,11 +383,12 @@ fn restrict_umask() {
 /// # Errors
 ///
 /// [`CliError`] when the database, the key, the egress client or a
-/// provider's configuration cannot be set up.
+/// provider's configuration cannot be set up, or when the database goes with
+/// a key that is missing or another one.
 pub async fn open_state(config: Config) -> Result<AppState, CliError> {
     let store = open_store(&config).await?;
-    let key = Arc::new(ServerKey::load_or_create(&config.secret_key_file)?);
     let clock = Arc::new(SystemClock);
+    let key = Arc::new(server_key::open(&store, &config.secret_key_file, clock.now()).await?);
     let identity = Arc::new(Identity::new(
         store.clone(),
         Arc::clone(&key),

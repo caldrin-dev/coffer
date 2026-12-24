@@ -7,7 +7,6 @@ use jiff::civil::Date;
 use std::collections::BTreeSet;
 
 use super::CONNECTION_REMOVED;
-use crate::sync::SyncError;
 use crate::sync::apply::ApplyReport;
 use crate::sync::provider::{MAX_PROVIDER_MESSAGE_CHARS, ProviderError, sanitize_provider_message};
 
@@ -170,19 +169,15 @@ pub(super) fn outcome(
     }
 }
 /// Maps a provider-call error to the failure recorded for it.
-pub(super) fn failure(err: &SyncError) -> Failure {
+pub(super) fn failure(err: &ProviderError) -> Failure {
     match err {
-        SyncError::Provider(ProviderError::ReauthRequired) => Failure::Connection {
+        ProviderError::ReauthRequired => Failure::Connection {
             status: ConnectionStatus::ReauthRequired,
-            text: ProviderError::ReauthRequired.to_string(),
+            text: err.to_string(),
         },
-        SyncError::Provider(err) => Failure::Connection {
+        err => Failure::Connection {
             status: ConnectionStatus::Error,
             text: err.record_text(),
-        },
-        other => Failure::Connection {
-            status: ConnectionStatus::Error,
-            text: other.to_string(),
         },
     }
 }
