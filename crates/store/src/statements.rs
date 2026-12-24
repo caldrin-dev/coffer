@@ -17,6 +17,43 @@ use crate::{ProviderAccountRecord, StoreError, StoreTx};
 
 pub use around::{HeldElsewhere, StatementPurchase};
 
+/// Whether the transaction `$t` shows what its record `$s` says, all of it: a record of another
+/// buyer is another purchase's.
+macro_rules! shows {
+    ($t:literal, $s:literal) => {
+        concat!(
+            $s,
+            ".posted_on = ",
+            $t,
+            ".posted_on AND ",
+            $s,
+            ".transacted_on IS ",
+            $t,
+            ".transacted_on AND ",
+            $s,
+            ".amount_minor = ",
+            $t,
+            ".amount_minor AND ",
+            $s,
+            ".description = ",
+            $t,
+            ".raw_description AND ",
+            $s,
+            ".buyer IS ",
+            $t,
+            ".buyer AND ",
+            $s,
+            ".payee IS ",
+            $t,
+            ".imported_payee AND ",
+            $s,
+            ".memo IS ",
+            $t,
+            ".memo"
+        )
+    };
+}
+
 mod around;
 
 /// The provider of a connection that statements feed. No bank is behind it, so
@@ -326,7 +363,9 @@ impl StoreTx {
             .collect()
     }
 
-    /// Whether one import that isn't undone lists a record of `one` and a record of `other`.
+    /// Whether one import that isn't undone lists a record of `one` and a record of `other`. A
+    /// record that its purchase no longer shows doesn't count if another purchase shows an equal
+    /// one that the import doesn't list: the line is that purchase's.
     ///
     /// # Errors
     ///
@@ -339,12 +378,27 @@ impl StoreTx {
         if one.is_empty() || other.is_empty() {
             return Ok(false);
         }
-        let mut query = QueryBuilder::<Sqlite>::new(
-            "SELECT EXISTS (SELECT 1 FROM statement_import_records a \
-             JOIN statement_import_records b ON b.import_id = a.import_id \
-             JOIN statement_imports i ON i.id = a.import_id \
-             WHERE i.undone_at IS NULL AND a.source_id IN (",
-        );
+        // Without its number, a record's id is its print and a colon, which a semicolon follows.
+        let mut query = QueryBuilder::<Sqlite>::new(concat!(
+            "WITH standing AS NOT MATERIALIZED (SELECT l.import_id, l.source_id FROM statement_import_records l \
+                 JOIN statement_imports i ON i.id = l.import_id \
+                 JOIN transaction_sources s ON s.id = l.source_id \
+                 JOIN transactions t ON t.id = s.transaction_id \
+                 WHERE i.undone_at IS NULL AND ((",
+            shows!("t", "s"),
+            ") OR NOT EXISTS (SELECT 1 FROM transaction_sources e \
+                 JOIN transactions u ON u.id = e.transaction_id \
+                 WHERE e.connection_id = s.connection_id \
+                 AND e.provider_txn_id > rtrim(s.provider_txn_id, '0123456789') \
+                 AND e.provider_txn_id < \
+                     rtrim(rtrim(s.provider_txn_id, '0123456789'), ':') || ';' \
+                 AND e.transaction_id <> s.transaction_id AND ",
+            shows!("u", "e"),
+            " AND NOT EXISTS (SELECT 1 FROM statement_import_records k \
+                 WHERE k.import_id = l.import_id AND k.source_id = e.id)))) \
+             SELECT EXISTS (SELECT 1 FROM standing a \
+             JOIN standing b ON b.import_id = a.import_id WHERE a.source_id IN (",
+        ));
         let mut listed = query.separated(", ");
         for id in one {
             listed.push_bind(id.to_string());
@@ -525,29 +579,23 @@ impl StoreTx {
         u32::try_from(count).map_err(StoreError::backend)
     }
 
-    /// The purchases that hold several of the records `import` lists, in id order: the file
-    /// says they are more than one.
+    /// The provider ids of the records that `import` lists.
     ///
     /// # Errors
     ///
-    /// Backend failures, or an id that no longer parses.
-    pub async fn merged_in_statement(
+    /// Backend failures.
+    pub async fn statement_import_lines(
         &mut self,
         import: StatementImportId,
-    ) -> Result<Vec<TransactionId>, StoreError> {
-        let ids: Vec<String> = sqlx::query_scalar(
-            "SELECT s.transaction_id FROM statement_import_records r \
-             JOIN transaction_sources s ON s.id = r.source_id \
-             WHERE r.import_id = ? GROUP BY s.transaction_id HAVING COUNT(*) > 1 \
-             ORDER BY s.transaction_id",
+    ) -> Result<Vec<String>, StoreError> {
+        sqlx::query_scalar(
+            "SELECT s.provider_txn_id FROM statement_import_records r \
+             JOIN transaction_sources s ON s.id = r.source_id WHERE r.import_id = ?",
         )
         .bind(import.to_string())
         .fetch_all(&mut *self.tx)
         .await
-        .map_err(StoreError::from_sqlx)?;
-        ids.iter()
-            .map(|id| id.parse().map_err(StoreError::backend))
-            .collect()
+        .map_err(StoreError::from_sqlx)
     }
 
     /// The account of the latest import that isn't undone, among the open ones in `currency`.

@@ -13,6 +13,7 @@ use jiff::civil::Date;
 use serde::Serialize;
 
 use super::changed::{MOST_DAYS_APART, Resembles, Texts, compare, later};
+use super::standing::{Held, Standing, by_print, key_of};
 use super::types::{
     ChangedEntry, ChangedLines, ChangedSummary, Elsewhere, ImportError, Preview, Shown,
 };
@@ -64,29 +65,20 @@ impl<'a> Listing<'a> {
         })
     }
 
-    /// Of `held`, those the file lists: for each print, as many of the lowest-numbered as it has
-    /// lines.
-    fn listed<'r>(&self, held: &Held<'r>) -> impl Iterator<Item = &'r StatementRecord> {
-        let mut listed = Vec::new();
-        for (print, lines) in &self.prints {
-            let records = held.get(&key_of(*print)).into_iter();
-            listed.extend(
-                records
-                    .flat_map(BTreeMap::values)
-                    .copied()
-                    .take(lines.len()),
-            );
-        }
-        listed.into_iter()
-    }
-
-    /// The ids of those of `records` that the file lists.
+    /// The ids of those of `records` that an import of the file lists: for each print, as many of
+    /// the lowest-numbered as it has lines, whichever purchases hold them (the design, §3).
     pub(super) fn listed_in(
         &self,
         records: &[StatementRecord],
     ) -> Result<Vec<SourceRecordId>, ImportError> {
         let held = by_print(records)?;
-        Ok(self.listed(&held).map(|record| record.id).collect())
+        let mut listed = Vec::new();
+        for (print, lines) in &self.prints {
+            let records = held.get(&key_of(*print)).into_iter();
+            let records = records.flat_map(BTreeMap::values);
+            listed.extend(records.take(lines.len()).map(|record| record.id));
+        }
+        Ok(listed)
     }
 
     /// Its lines that `held` doesn't have, in file order, each with the id of its record.
@@ -108,12 +100,15 @@ impl<'a> Listing<'a> {
         Ok(missing)
     }
 
-    /// What each of `missing` may be among `purchases`, given the records `held` around its days.
+    /// What each of `missing` may be among `purchases`, given the records `held` around its days
+    /// and those that lines of the file stand for already. No line replaces one of these: they
+    /// would be two lines of one file in one purchase.
     fn compared(
         &self,
         missing: &[(usize, String)],
         purchases: &[StatementPurchase],
         held: &Held<'_>,
+        standing: &Standing,
     ) -> Vec<Resembles> {
         let mut texts = Texts::default();
         let lines = missing.iter().filter_map(|(at, _)| {
@@ -125,37 +120,13 @@ impl<'a> Listing<'a> {
         let alone = held.values().filter(|records| records.len() == 1);
         let alone = alone.flat_map(BTreeMap::values).map(|record| record.id);
         let alone: std::collections::HashSet<SourceRecordId> = alone.collect();
-        let purchases = purchases
-            .iter()
-            .map(|one| texts.purchase(one, self.days, alone.contains(&one.shown)));
+        let purchases = purchases.iter().map(|one| {
+            let alone = alone.contains(&one.shown) && !standing.has(one.transaction);
+            texts.purchase(one, self.days, alone)
+        });
         let purchases: Vec<_> = purchases.collect();
         compare(&lines, &purchases)
     }
-}
-
-/// Statement records by the part of their id that names the print, then by number.
-type Held<'r> = HashMap<String, BTreeMap<u32, &'r StatementRecord>>;
-
-/// The part of a record's id that names its print.
-fn key_of(print: Print) -> String {
-    let mut id = print.record_id(NonZeroU32::MIN);
-    let end = id.rfind(':').unwrap_or(id.len());
-    id.truncate(end);
-    id
-}
-
-fn by_print(records: &[StatementRecord]) -> Result<Held<'_>, ImportError> {
-    let mut held: Held<'_> = HashMap::new();
-    for record in records {
-        let (print, number) = record
-            .provider_txn_id
-            .rsplit_once(':')
-            .and_then(|(print, number)| Some((print, number.parse().ok()?)))
-            .ok_or_else(|| internal("a statement record whose id isn't one"))?;
-        let numbers = held.entry(print.to_owned()).or_default();
-        numbers.insert(number, record);
-    }
-    Ok(held)
 }
 
 /// A line to add: its position, its record's id and what it may be, by the positions in
@@ -172,7 +143,7 @@ pub(super) struct Worked {
     pub(super) preview: Preview,
     /// In file order.
     pub(super) to_add: Vec<ToAdd>,
-    /// The purchases around the file's days that it lists no record of.
+    /// The purchases around the file's days that show no line of it.
     purchases: Vec<StatementPurchase>,
     /// The card that is proposed when nobody chose one.
     preselected: Option<AccountId>,
@@ -260,13 +231,10 @@ impl Worked {
         let others = others.ok_or(SyncError::Conflict(CROWDED_ELSEWHERE))?;
 
         let held = by_print(&records)?;
-        let mut listed: BTreeMap<TransactionId, usize> = BTreeMap::new();
-        for record in listing.listed(&held) {
-            *listed.entry(record.transaction).or_default() += 1;
-        }
-        purchases.retain(|one| !listed.contains_key(&one.transaction));
+        let standing = Standing::of(&lines, &held, &purchases);
+        purchases.retain(|one| !standing.shows(one.transaction));
         let missing = listing.missing(&held)?;
-        let resembles = listing.compared(&missing, &purchases, &held);
+        let resembles = listing.compared(&missing, &purchases, &held, &standing);
         let to_add: Vec<ToAdd> = missing
             .into_iter()
             .zip(resembles)
@@ -280,7 +248,6 @@ impl Worked {
             .iter()
             .filter(|one| matches!(one.resembles, Resembles::AnyOf(_)));
         let on_its_days = |one: &StatementPurchase| (from..=until).contains(&one.posted_on);
-        let merged = listed.iter().filter(|(_, records)| **records > 1);
         let statement = listing.statement;
         Ok(Self {
             preview: Preview {
@@ -291,12 +258,13 @@ impl Worked {
                 until,
                 currency,
                 listed: count(statement.lines.len()) + statement.not_final,
-                already_there: count(listed.values().sum()),
+                already_there: count(standing.lines()),
                 to_add: count(to_add.len()),
                 to_check: count(to_check.count()),
                 not_final: statement.not_final,
-                looks_like_another: listed.is_empty() && purchases.iter().any(on_its_days),
-                merged_but_two: merged.map(|(transaction, _)| *transaction).collect(),
+                looks_like_another: standing.is_empty() && purchases.iter().any(on_its_days),
+                merged_but_two: standing.merged_but_two(),
+                listed_as_before: standing.listed_as_before(),
                 changed: summary(listing, &to_add, &purchases),
                 elsewhere: elsewhere(others, &lines),
             },

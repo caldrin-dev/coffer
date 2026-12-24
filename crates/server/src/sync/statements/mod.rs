@@ -26,6 +26,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tokio::sync::Mutex;
 
+use self::standing::{Standing, by_print, lines_of};
 pub use self::types::{
     ChangedEntry, ChangedLines, ChangedSummary, Elsewhere, ImportError, ImportRequest, Imported,
     Preview, Receipt, Shown, Target,
@@ -40,6 +41,7 @@ use crate::ledger::{Ledger, LedgerError};
 use crate::statement::{Layout, Statement, read};
 
 mod changed;
+mod standing;
 mod types;
 mod worked;
 
@@ -137,6 +139,15 @@ async fn receipt(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Rec
         already_there,
         not_final,
     } = import.counts;
+    let days = (import.first_cleared_on, import.last_cleared_on);
+    let feed = tx.statement_feed(import.account).await?;
+    let feed = feed.ok_or_else(|| internal("an import into an account without statements"))?;
+    let feed = feed.id;
+    let lines = lines_of(&tx.statement_import_lines(import.id).await?)?;
+    let records = tx.statement_records(feed, days).await?;
+    // What shows a line of the file shows one of its days.
+    let purchases = tx.statement_purchases(import.account, feed, days).await?;
+    let standing = Standing::of(&lines, &by_print(&records)?, &purchases);
     Ok(Receipt {
         id: import.id,
         account: import.account,
@@ -149,7 +160,8 @@ async fn receipt(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Rec
         already_there,
         not_final,
         to_check: tx.flagged_in_statement(import.id).await?,
-        merged_but_two: tx.merged_in_statement(import.id).await?,
+        merged_but_two: standing.merged_but_two(),
+        listed_as_before: standing.listed_as_before(),
         imported_at: import.imported_at,
         undone_at: import.undone.map(|(at, _)| at),
     })

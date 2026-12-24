@@ -123,7 +123,11 @@ A line with another date, wording, buyer or amount is another print. Added besid
 
 Nothing is preselected, and the import waits for the choice.
 
-**What resembles.** A new line is compared with the account's statement purchases that this file doesn't list. The two
+**Which purchases a file lists.** A purchase keeps the records of what it showed before. So a line stands first for a
+purchase that shows it, and only without one for a purchase that did. What an import lists (§3) stays the lowest-numbered
+records, whoever holds them.
+
+**What resembles.** A new line is compared with the account's statement purchases that show no line of this file. The two
 resemble each other with the same direction, clearing dates at most 4 days apart, and **two of transaction date,
 description and amount equal**. If the purchase's clearing date is outside the file's first and last, where the file had no
 reason to list it, those two must be the transaction date and the amount.
@@ -133,7 +137,7 @@ only when all three are equal, which is a correction of the buyer alone.
 
 **What can be replaced.** The line fits that purchase only, and the purchase fits that line only. Neither has a twin: the
 file has the line's print once, and the account holds one record of the print the purchase shows, counting those the file
-lists unchanged. With two purchases of 12.00 and a file with 12.00 and 14.40, nothing says which of the two changed.
+lists unchanged. Nor does the file list the purchase as it was before: two lines of one file are never one purchase. With two purchases of 12.00 and a file with 12.00 and 14.40, nothing says which of the two changed.
 
 **Every other line that resembles a purchase is added beside it, and the two go on coffer's list of possible duplicates.** A
 person merges or dismisses them there, whenever they like, and until then both count and every note stays where it is. A
@@ -157,6 +161,7 @@ correction of 14.40, is 14.40 with the note. Two purchases of a bank merge as be
 | 12.00 with a note and 14.00 at a café, one day; then 14.00 and 13.00 at the first shop | No, 14.00 fits both. 53.00, and both new lines to check |
 | Two of 12.00, one with a note; then 12.00 and 14.40 | No. 38.40, and 14.40 to check |
 | Ada's 12.00 and Bea's 12.00; then Bea's 14.40 and Ada's 13.20 | Yes, each with its own buyer's. 27.60, 51.60 |
+| 1.00 with a note; it is corrected to 16.80, and an equal one of 1.00 is bought; then a file with both | No, the file still lists 1.00. 17.80. **Coffer can't know** that the note was about the one now at 16.80: it stays at 1.00 |
 | 45.00 `CAFE` becomes 54.00 `CAFE BAR` | **No.** 99.00, until someone sees it and merges the two |
 
 ### 5.1 When a file shows that a merge was wrong
@@ -167,7 +172,16 @@ together. The preview and the receipt say "1 purchase in coffer is two in this f
 un-merge parts them. The receipt works this out when it is read, so it says so until it is done.
 
 **Two statement purchases can't be merged while a record of each is listed by one import.** For the provider `statement`,
-`reported_as_two` (`canonical/side_by_side.rs`) goes by that instead of the sighting times. Banks keep their rules.
+`reported_as_two` (`canonical/side_by_side.rs`) goes by that instead of the sighting times. A record that its purchase no
+longer shows doesn't count if another purchase shows an equal one that the import doesn't list. Banks keep their rules.
+
+### 5.2 When a file lists a purchase only as it was before
+
+12.00 cleared on 30 November was corrected to 1 December, and the person chose "replace". Then a file lists 12.00 cleared on
+30 November. Either it is an older file, or another purchase, equal to the first as it was: the lines are the same, so
+**coffer can't know, and adds nothing. It says so.** The preview and the receipt say "1 entry is there as it was before a
+later file changed it. If it is another purchase, take it apart", and link to it, where the existing un-merge makes the
+line a purchase of its own. The receipt works this out when it is read, as in §5.1.
 
 ## 6. Undo
 
@@ -272,12 +286,12 @@ a refusal.
 ```json
 POST /api/v1/statement-imports/preview    { "content": "Transaction Date,…", "account": null }
 200 { "plan": "…", "from": "2026-11-01", "until": "2026-11-30", "currency": "USD", "listed": 42, "already_there": 26,
-      "to_add": 14, "to_check": 0, "not_final": 2, "suggested": { "account": "<id>", "name": "Apple Card" }, "looks_like_another": false,
+      "to_add": 14, "to_check": 0, "listed_as_before": [], "not_final": 2, "suggested": { "account": "<id>", "name": "Apple Card" }, "looks_like_another": false,
       "changed": { "count": 12, "replacing_adds_minor": 900, "keeping_adds_minor": 130400, "first": [ … up to 50 ] } }
 POST /api/v1/statement-imports    { "operation": "<uuid>", "plan": "…", "content": "…", "changed": "replace",
                                     "into": { "account": "<id>" } }        or  { "new_account": { "name": "Apple Card" } }
 201 { "id": "<id>", "account": "<id>", "listed": 42, "new": 2, "replaced": 12, "already_there": 26, "not_final": 2,
-      "to_check": 1, "merged_but_two": [], "kept": [], "undone_at": null, … }                    200 for a known one
+      "to_check": 1, "merged_but_two": [], "listed_as_before": [], "kept": [], "undone_at": null, … }                    200 for a known one
 422 { "code": "statement_refused", "reason": "sign_disagrees", "column": "Amount", "line": 17, … }
 ```
 

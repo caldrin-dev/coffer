@@ -87,21 +87,18 @@ impl StoreTx {
     ) -> Result<Vec<StatementPurchase>, StoreError> {
         // The plus keeps SQLite from looking through every record of the feed for each purchase,
         // which took 10 s for 5,000 purchases beside 20,000 others.
-        // The record it shows says all that it does: one of another buyer is another purchase's.
-        let rows = sqlx::query(
+        let rows = sqlx::query(concat!(
             "SELECT q.*, coalesce(v.line, q.shown) AS line FROM (SELECT t.id, t.posted_on, \
                  t.transacted_on, t.amount_minor, t.raw_description, t.buyer, \
                  (SELECT s.id FROM transaction_sources s \
                      WHERE s.transaction_id = t.id AND +s.provider_account_ref = ?4 \
-                     ORDER BY (s.posted_on = t.posted_on AND s.transacted_on IS t.transacted_on \
-                         AND s.amount_minor = t.amount_minor \
-                         AND s.description = t.raw_description AND s.buyer IS t.buyer \
-                         AND s.payee IS t.imported_payee AND s.memo IS t.memo) DESC, \
-                         s.id DESC LIMIT 1) AS shown \
+                     ORDER BY (",
+            shows!("t", "s"),
+            ") DESC, s.id DESC LIMIT 1) AS shown \
                  FROM transactions t WHERE t.account_id = ?1 AND t.posted_on BETWEEN ?2 AND ?3) q \
              LEFT JOIN statement_versions v ON v.source_id = q.shown \
              WHERE q.shown IS NOT NULL ORDER BY q.id",
-        )
+        ))
         .bind(account.to_string())
         .bind(days.0.to_string())
         .bind(days.1.to_string())

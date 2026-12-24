@@ -9,6 +9,8 @@ use coffer_store::TransactionRecord;
 
 use super::{COFFEE, STORE, World, counts, file, world};
 
+mod as_before;
+
 const CAFE: &str = "2026-11-29,2026-11-30,CAFE,,Bought,14.00,Ada";
 
 fn costing(amount: &str) -> String {

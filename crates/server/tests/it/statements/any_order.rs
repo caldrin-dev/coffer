@@ -171,7 +171,12 @@ impl Card {
             _ => new.2 = chance.amount(),
         }
         if self.is_new(&new) {
-            self.bank[at].versions.push(new);
+            let meant = &mut self.bank[at];
+            if meant.landed.is_none() {
+                // Nobody ever saw what it said before.
+                meant.versions.clear();
+            }
+            meant.versions.push(new);
         }
     }
 
@@ -194,6 +199,63 @@ impl Card {
     fn rows(&self, listed: &[usize]) -> Vec<String> {
         let rows = listed.iter().map(|at| row(self.bank[*at].now()));
         rows.collect()
+    }
+
+    /// The version of a purchase that files brought last, with one that lists `listed`.
+    fn brought(&self, at: usize, listed: &[usize]) -> Option<usize> {
+        let meant = &self.bank[at];
+        if listed.contains(&at) {
+            return Some(meant.versions.len() - 1);
+        }
+        meant.landed
+    }
+
+    /// Whether coffer shows `look` more often than the bank's purchases have it, by the files so
+    /// far and one that lists `listed`.
+    fn spare(&self, all: &Purchases, look: &Says, listed: &[usize]) -> bool {
+        let shown = all.values().filter(|one| says(one) == *look).count();
+        let has = (0..self.bank.len()).filter(|at| {
+            let brought = self.brought(*at, listed);
+            brought.is_some_and(|version| self.bank[*at].versions[version] == *look)
+        });
+        shown > has.count()
+    }
+
+    /// Whether a purchase that shows `old` can be what coffer still has of the bank's purchase
+    /// `at`, which says something else now. A person who bought two of `old` and sees one knows
+    /// that it isn't, and so does one who sees what the bank said of it later.
+    fn is_its_old(&self, all: &Purchases, at: usize, old: &Says, listed: &[usize]) -> bool {
+        let versions = &self.bank[at].versions;
+        let was = versions.iter().position(|one| one == old).unwrap();
+        let later = was + 1..self.brought(at, listed).unwrap_or_default();
+        let mut later = later.map(|version| &versions[version]);
+        self.spare(all, old, listed) && !later.any(|one| self.spare(all, one, listed))
+    }
+
+    /// Whether two purchases in coffer, which say `one` and `other`, can both be the bank's
+    /// purchase `at`.
+    fn is_twice(&self, all: &Purchases, at: usize, one: &Says, other: &Says) -> bool {
+        if one == other {
+            return self.spare(all, one, &[]);
+        }
+        let brought = self.brought(at, &[]);
+        let brought = brought.map(|version| &self.bank[at].versions[version]);
+        let mut old = [one, other]
+            .into_iter()
+            .filter(|says| brought != Some(says));
+        old.all(|old| self.is_its_old(all, at, old, &[]))
+    }
+
+    /// How many purchases that show `look` the files so far say there are. Those that no file
+    /// ever listed side by side count once: all that a file lists of them is there, and only one
+    /// that lists them together can tell.
+    fn told_of(&self, look: &Says) -> usize {
+        let landed = self.bank.iter().filter(|meant| {
+            let landed = meant.landed.map(|version| &meant.versions[version]);
+            landed == Some(look)
+        });
+        let together = self.most.get(&row(look)).copied().unwrap_or_default();
+        landed.count().min(together)
     }
 
     /// Which of the bank's purchases were ever what both say.
@@ -226,6 +288,7 @@ struct Happened {
     dismissed: usize,
     by_hand: usize,
     parted: usize,
+    told: usize,
     stale: usize,
 }
 
@@ -306,13 +369,19 @@ impl Story<'_> {
         let first = preview.changed.iter().flat_map(|changed| &changed.first);
         let pairs: BTreeMap<TransactionId, Says> =
             first.map(|one| (one.purchase, shown(&one.new))).collect();
-        let right = |id: &TransactionId, new: &Says| {
-            let old = before.get(id).map(says);
-            old.map_or_else(BTreeSet::new, |old| {
-                self.same(card, (*id, &old), (None, new))
+        // The bank's purchases that each pair may be, none for a wrong pair.
+        let right: BTreeMap<TransactionId, BTreeSet<usize>> = pairs
+            .iter()
+            .map(|(id, new)| {
+                let mut same = BTreeSet::new();
+                if let Some(old) = before.get(id).map(says) {
+                    same = self.same(card, (*id, &old), (None, new));
+                    same.retain(|at| self.cards[card].is_its_old(&before, *at, &old, listed));
+                }
+                (*id, same)
             })
-        };
-        let all_right = pairs.iter().all(|(id, new)| !right(id, new).is_empty());
+            .collect();
+        let all_right = right.values().all(|same| !same.is_empty());
         let replace = all_right && !chance.one_in(4);
         let text: Vec<_> = rows.iter().map(String::as_str).collect();
         let text = file(&text);
@@ -354,10 +423,21 @@ impl Story<'_> {
             let meant = &mut its.bank[*at];
             meant.landed = Some(meant.versions.len() - 1);
         }
+        let receipt = &done.receipt;
+        let told: Vec<TransactionId> = receipt
+            .merged_but_two
+            .iter()
+            .chain(&receipt.listed_as_before)
+            .copied()
+            .collect();
         if done.known {
             assert!(after == before, "a known file changed something");
+            self.part(card, &told).await;
             return true;
         }
+        let shown = (&preview.merged_but_two, &preview.listed_as_before);
+        let same = shown == (&receipt.merged_but_two, &receipt.listed_as_before);
+        assert!(same, "the receipt says other purchases are two");
         for (id, new) in &pairs {
             let old = says(&before[id]);
             let records = before.values().flat_map(|one| &one.sources);
@@ -384,16 +464,64 @@ impl Story<'_> {
         self.happened.replaced += replaced;
         if !replace {
             for (id, new) in &pairs {
-                let same = self.same(card, (*id, &says(&before[id])), (None, new));
+                let same = &right[id];
                 let mut landed = after.values().filter(|one| !before.contains_key(&one.id));
                 let new = landed.find(|one| says(one) == *new).unwrap().id;
                 if !same.is_empty() {
-                    assert!(self.merge(*id, new, &same).await, "kept both, then merged");
+                    assert!(self.merge(*id, new, same).await, "kept both, then merged");
                 }
                 self.happened.kept += 1;
             }
         }
+        self.part(card, &told).await;
+        self.follow_the_lines(card).await;
         true
+    }
+
+    /// A receipt says that `told` may be two purchases each: the person, who bought them, takes
+    /// out the line of a purchase that coffer doesn't show, if there is one.
+    async fn part(&mut self, card: usize, told: &[TransactionId]) {
+        let ledger = &self.world.server.ledger;
+        for id in told {
+            let one = self.all(card).await.remove(id).unwrap();
+            for record in &one.sources {
+                let look = recorded(&record.fields);
+                let all = self.all(card).await;
+                let shown = all.values().filter(|one| says(one) == look).count();
+                if shown >= self.cards[card].told_of(&look) {
+                    continue;
+                }
+                let parted = ledger.unmerge(&self.world.alice, *id, record.id, None);
+                let parted = parted.await.unwrap().id;
+                let after = self.all(card).await;
+                assert!(says(&after[id]) == says(&one), "it lost its line");
+                assert!(says(&after[&parted]) == look, "the other lost its line");
+                self.happened.told += 1;
+            }
+        }
+    }
+
+    /// Two equal purchases are the same to a person until the bank corrects one. If a file lists
+    /// the corrected one beside a line that the entry with a note still shows, the entry and its
+    /// note are the other one's from then on: both are there, and nothing in either says which
+    /// of the two was corrected.
+    async fn follow_the_lines(&mut self, card: usize) {
+        let all = self.all(card).await;
+        let its = &self.cards[card];
+        for (id, (_, about)) in &mut self.notes {
+            let Some(look) = all.get(id).map(says) else {
+                continue;
+            };
+            let now: BTreeSet<usize> = (0..its.bank.len())
+                .filter(|at| {
+                    let brought = its.brought(*at, &[]);
+                    brought.is_some_and(|version| its.bank[*at].versions[version] == look)
+                })
+                .collect();
+            if about.is_disjoint(&now) && !now.is_empty() && !its.spare(&all, &look, &[]) {
+                *about = now;
+            }
+        }
     }
 
     async fn write(&mut self, chance: &mut Chance, card: usize) {
@@ -455,7 +583,11 @@ impl Story<'_> {
                 let mine = says(&one);
                 let its = if by_hand { mine.clone() } else { says(&other) };
                 maybe |= by_hand || !self.cards[card].both(&mine, &its).is_empty();
-                let same = self.same(card, (one.id, &mine), (Some(other.id), &its));
+                let mut same = self.same(card, (one.id, &mine), (Some(other.id), &its));
+                if !by_hand {
+                    let all = self.all(card).await;
+                    same.retain(|at| self.cards[card].is_twice(&all, *at, &mine, &its));
+                }
                 if !same.is_empty() && self.merge(other.id, one.id, &same).await {
                     self.happened.settled += 1;
                     maybe = true;
@@ -541,13 +673,13 @@ impl Story<'_> {
         for one in all.values() {
             *beyond.entry(says(one)).or_default() += 1;
         }
-        for meant in &its.bank {
-            if let Some(landed) = meant.landed {
-                let left = beyond.get_mut(&meant.versions[landed]);
-                let left = left.filter(|left| **left > 0);
-                assert!(left.is_some(), "a purchase is lost");
-                *left.unwrap() -= 1;
-            }
+        let landed = its.bank.iter();
+        let landed = landed.filter_map(|meant| Some(&meant.versions[meant.landed?]));
+        for look in landed.collect::<BTreeSet<_>>() {
+            let shown = beyond.entry(look.clone()).or_default();
+            let left = shown.checked_sub(its.told_of(look));
+            assert!(left.is_some(), "a purchase is lost");
+            *shown = left.unwrap();
         }
         let listed = on_the_list(&all);
         for (look, _) in beyond.iter().filter(|(_, left)| **left > 0) {
@@ -691,13 +823,20 @@ async fn live(seed: u64) -> Happened {
     story.happened
 }
 
-fn seeds() -> std::ops::Range<u64> {
+/// Beside the first ones, some that failed once: a person who took an equal purchase for the old
+/// form of another (1046, 1094) or merged it with the wrong one (1157), equal ones that no file
+/// lists together (1139), a line that coffer took for a purchase that no longer showed it (1857,
+/// 2309) or passed over for what a purchase said before (1656), and a note on one of two equal
+/// ones (1747).
+const FAILED_ONCE: [u64; 8] = [1046, 1094, 1139, 1157, 1656, 1747, 1857, 2309];
+
+fn seeds() -> Vec<u64> {
     let asked = std::env::var("STATEMENT_SEEDS").ok();
     let asked = asked.as_deref().and_then(|asked| {
         let (first, last) = asked.split_once("..")?;
-        Some(first.parse().ok()?..last.parse().ok()?)
+        Some((first.parse().ok()?..last.parse().ok()?).collect())
     });
-    asked.unwrap_or(0..30)
+    asked.unwrap_or_else(|| (0..30).chain(FAILED_ONCE).collect())
 }
 
 #[tokio::test]
@@ -717,6 +856,7 @@ async fn whatever_the_order_each_purchase_lands_once_with_its_notes() {
         all.dismissed += one.dismissed;
         all.by_hand += one.by_hand;
         all.parted += one.parted;
+        all.told += one.told;
         all.stale += one.stale;
     }
     assert!(failed.is_empty(), "seeds {failed:?}");

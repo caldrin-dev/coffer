@@ -141,6 +141,10 @@ pub struct Preview {
     pub looks_like_another: bool,
     /// Purchases that are several in this file.
     pub merged_but_two: Vec<TransactionId>,
+    /// Purchases that this file lists only as they were before another file changed them. It is
+    /// an older file, or the line is another purchase, equal to what they were: only the person
+    /// knows, and un-merging parts them.
+    pub listed_as_before: Vec<TransactionId>,
     pub changed: Option<ChangedSummary>,
     /// The other cards that hold lines of this file: it may be theirs.
     pub elsewhere: Vec<Elsewhere>,
@@ -174,6 +178,8 @@ pub struct Receipt {
     pub to_check: u32,
     /// Its purchases that are several in the file.
     pub merged_but_two: Vec<TransactionId>,
+    /// Its purchases that the file lists only as they were before another file changed them.
+    pub listed_as_before: Vec<TransactionId>,
     pub imported_at: Timestamp,
     pub undone_at: Option<Timestamp>,
 }
