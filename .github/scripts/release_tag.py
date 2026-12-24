@@ -64,7 +64,7 @@ def check_migrations(tag: str, root: Path) -> None:
     ).splitlines()  # fmt: skip
     if changed:
         msg = (
-            f"{tag} is a patch but changes migrations since {base},so it must be "
+            f"{tag} is a patch but changes migrations since {base}, so it must be "
             f"a minor release: {', '.join(changed)}"
         )
         raise RefusedError(msg)
