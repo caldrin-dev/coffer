@@ -465,7 +465,7 @@ async fn query_rejection_does_not_echo() {
     for (uri, detail) in [
         (
             "/api/v1/audit?limit=SECRETVALUE",
-            "the `limit` parameter is not valid: it must be a whole number of 0 or more",
+            "the `limit` parameter is not valid: it must be a whole number from 0 to 4294967295",
         ),
         (
             "/api/v1/audit?SECRETNAME=1",
@@ -572,7 +572,7 @@ struct Body1 {
 async fn json_rejection_does_not_echo() {
     let details = [
         "a field is not recognised: this operation takes `count`, `kind`",
-        "`count` is not valid: it must be a whole number of 0 or more",
+        "`count` is not valid: it must be a whole number from 0 to 4294967295",
         "`kind` is not valid: it must be `plain`",
         "the request body is not valid JSON, at line 1 column 13",
         "`kind` is not valid: it must be `plain`",

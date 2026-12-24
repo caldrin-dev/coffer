@@ -18,6 +18,9 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::openapi;
 
+#[cfg(test)]
+mod tests;
+
 const COMPONENT_PREFIX: &str = "#/components/schemas/";
 
 /// The patterns of the document's schemas, in words.
@@ -57,18 +60,58 @@ enum Step {
     Index(usize),
 }
 
-/// Something the schema doesn't allow.
-struct Fault {
+/// Something the schema doesn't allow. It borrows from the schema: only the one a refusal
+/// tells is put in words.
+struct Fault<'a> {
     at: Vec<Step>,
-    /// Whether the schema says it is refused, rather than only leaving it out.
-    certain: bool,
-    kind: FaultKind,
+    kind: FaultKind<'a>,
 }
 
-enum FaultKind {
-    Missing { expected: String },
-    Unknown { names: Vec<String> },
-    Invalid { expected: String },
+enum FaultKind<'a> {
+    Missing(Expected<'a>),
+    /// A name that isn't one of these properties.
+    Unknown(&'a Map<String, Value>),
+    Invalid(Expected<'a>),
+}
+
+enum Expected<'a> {
+    Schema(&'a Value),
+    OneOf(Vec<&'a str>),
+}
+
+/// The faults worth telling, never more than two: a body can hold one in every element, so
+/// what is kept must not grow with what was sent.
+struct Faults<'a, 'at> {
+    /// Where the parser stopped: a fault elsewhere isn't why it did.
+    under: &'at [Step],
+    /// The first the schema says is refused.
+    certain: Option<Fault<'a>>,
+    /// The first the schema only leaves out.
+    uncertain: Option<Fault<'a>>,
+}
+
+impl<'a> Faults<'a, '_> {
+    /// Whether nothing at `at` or inside it can change which fault is told.
+    fn settled(&self, at: &[Step]) -> bool {
+        self.certain.is_some() || at.iter().zip(self.under).any(|(one, other)| one != other)
+    }
+
+    fn certain(&mut self, at: &[Step], kind: FaultKind<'a>) {
+        Self::keep(&mut self.certain, self.under, at, kind);
+    }
+
+    fn uncertain(&mut self, at: &[Step], kind: FaultKind<'a>) {
+        Self::keep(&mut self.uncertain, self.under, at, kind);
+    }
+
+    fn keep(first: &mut Option<Fault<'a>>, under: &[Step], at: &[Step], kind: FaultKind<'a>) {
+        if first.is_none() && at.starts_with(under) {
+            *first = Some(Fault {
+                at: at.to_vec(),
+                kind,
+            });
+        }
+    }
 }
 
 /// The shape a request must have.
@@ -132,21 +175,25 @@ impl Shape {
     /// Why `sent` was refused at `path`, or `None` when the schema has no answer.
     pub(super) fn explain(&self, sent: &Value, path: &serde_path_to_error::Path) -> Option<String> {
         let (at, schema) = self.known(sent, path);
-        let mut faults = Vec::new();
-        self.check(&self.root, sent, &mut Vec::new(), &mut faults);
-        faults.retain(|fault| fault.at.starts_with(&at));
-        let found = faults
-            .iter()
-            .find(|fault| fault.certain)
-            .or_else(|| faults.first());
-        if let Some(fault) = found {
+        let faults = self.faults(sent, &at);
+        if let Some(fault) = faults.certain.or(faults.uncertain) {
             return Some(self.words(&fault.at, &fault.kind));
         }
         if at.is_empty() {
             return None;
         }
-        let expected = self.expected(schema?);
-        Some(self.words(&at, &FaultKind::Invalid { expected }))
+        Some(self.words(&at, &FaultKind::Invalid(Expected::Schema(schema?))))
+    }
+
+    /// What `sent` has wrong at `under` or inside it.
+    fn faults<'a, 'at>(&'a self, sent: &Value, under: &'at [Step]) -> Faults<'a, 'at> {
+        let mut faults = Faults {
+            under,
+            certain: None,
+            uncertain: None,
+        };
+        self.check(&self.root, sent, &mut Vec::new(), &mut faults);
+        faults
     }
 
     /// Why a query string or a path was refused at `path`: its values are text, so only
@@ -159,13 +206,12 @@ impl Shape {
         let (at, schema) = self.known(&Value::Null, path);
         let schema = schema?;
         if !at.is_empty() {
-            let expected = self.expected(schema);
-            return Some(self.words(&at, &FaultKind::Invalid { expected }));
+            return Some(self.words(&at, &FaultKind::Invalid(Expected::Schema(schema))));
         }
         let missing = required(schema).find(|name| !given.iter().any(|one| one == name))?;
-        let expected = self.expected(&schema["properties"][missing]);
+        let expected = Expected::Schema(&schema["properties"][missing]);
         let at = [Step::Name(missing.to_owned())];
-        Some(self.words(&at, &FaultKind::Missing { expected }))
+        Some(self.words(&at, &FaultKind::Missing(expected)))
     }
 
     /// As much of `path` as the schema has names for, and the schema there.
@@ -252,35 +298,34 @@ impl Shape {
             .collect()
     }
 
-    fn check(&self, schema: &Value, value: &Value, at: &mut Vec<Step>, faults: &mut Vec<Fault>) {
+    fn check<'a>(
+        &'a self,
+        schema: &'a Value,
+        value: &Value,
+        at: &mut Vec<Step>,
+        faults: &mut Faults<'a, '_>,
+    ) {
+        if faults.settled(at) {
+            return;
+        }
         let asked = match self.asked(schema, value) {
             Asked::Nothing => return,
             Asked::Tag(tag, options, sent) => {
-                let expected = one_of(&options);
+                let expected = Expected::OneOf(options);
                 let kind = if sent {
-                    FaultKind::Invalid { expected }
+                    FaultKind::Invalid(expected)
                 } else {
-                    FaultKind::Missing { expected }
+                    FaultKind::Missing(expected)
                 };
                 at.push(Step::Name(tag.to_owned()));
-                faults.push(Fault {
-                    at: at.clone(),
-                    certain: true,
-                    kind,
-                });
+                faults.certain(at, kind);
                 at.pop();
                 return;
             }
             Asked::Schema(asked) => asked,
         };
         if !allows(asked, value) {
-            faults.push(Fault {
-                at: at.clone(),
-                certain: true,
-                kind: FaultKind::Invalid {
-                    expected: self.expected(schema),
-                },
-            });
+            faults.certain(at, FaultKind::Invalid(Expected::Schema(schema)));
             return;
         }
         match value {
@@ -296,34 +341,28 @@ impl Shape {
         }
     }
 
-    fn check_members(
-        &self,
-        asked: &Value,
+    fn check_members<'a>(
+        &'a self,
+        asked: &'a Value,
         sent: &Map<String, Value>,
         at: &mut Vec<Step>,
-        faults: &mut Vec<Fault>,
+        faults: &mut Faults<'a, '_>,
     ) {
         let Some(properties) = asked["properties"].as_object() else {
             return;
         };
         if sent.keys().any(|name| !properties.contains_key(name)) {
-            faults.push(Fault {
-                at: at.clone(),
-                certain: asked["additionalProperties"] == false,
-                kind: FaultKind::Unknown {
-                    names: properties.keys().cloned().collect(),
-                },
-            });
+            let kind = FaultKind::Unknown(properties);
+            if asked["additionalProperties"] == false {
+                faults.certain(at, kind);
+            } else {
+                faults.uncertain(at, kind);
+            }
         }
         for name in required(asked).filter(|name| !sent.contains_key(*name)) {
+            let expected = Expected::Schema(&asked["properties"][name]);
             at.push(Step::Name(name.to_owned()));
-            faults.push(Fault {
-                at: at.clone(),
-                certain: true,
-                kind: FaultKind::Missing {
-                    expected: self.expected(&properties[name]),
-                },
-            });
+            faults.certain(at, FaultKind::Missing(expected));
             at.pop();
         }
         for (name, schema) in properties {
@@ -365,27 +404,36 @@ impl Shape {
             (Noun::Argument, [_]) => format!("the `{path}` argument"),
             _ => format!("`{path}`"),
         };
+        let expected = |expected: &Expected| match expected {
+            Expected::Schema(schema) => self.expected(schema),
+            Expected::OneOf(options) => one_of(options),
+        };
         match kind {
-            FaultKind::Missing { expected } => format!("{named} is missing: it must be {expected}"),
-            FaultKind::Invalid { expected } if at.is_empty() => {
-                format!("the request must be {expected}")
+            FaultKind::Missing(what) => {
+                format!("{named} is missing: it must be {}", expected(what))
             }
-            FaultKind::Invalid { expected } => {
-                format!("{named} is not valid: it must be {expected}")
+            FaultKind::Invalid(what) if at.is_empty() => {
+                format!("the request must be {}", expected(what))
             }
-            FaultKind::Unknown { names } if at.is_empty() => {
+            FaultKind::Invalid(what) => {
+                format!("{named} is not valid: it must be {}", expected(what))
+            }
+            FaultKind::Unknown(properties) if at.is_empty() => {
                 let all: Vec<&str> = self
                     .beside
                     .iter()
-                    .chain(names)
+                    .chain(properties.keys())
                     .map(String::as_str)
                     .collect();
                 unrecognised(self.noun, &all)
             }
-            FaultKind::Unknown { names } => format!(
-                "a field of `{path}` is not recognised: it takes {}",
-                listed(names)
-            ),
+            FaultKind::Unknown(properties) => {
+                let names: Vec<&String> = properties.keys().collect();
+                format!(
+                    "a field of `{path}` is not recognised: it takes {}",
+                    listed(&names)
+                )
+            }
         }
     }
 }
@@ -435,22 +483,20 @@ fn allows(schema: &Value, value: &Value) -> bool {
     if schema.get("oneOf").is_some() {
         return value.is_object();
     }
-    let within = |bound: &str, holds: fn(i128, i128) -> bool| {
-        let bound = schema[bound].as_i64().map(i128::from);
+    let within_bounds = || {
         let number = value.as_i64().map(i128::from);
-        let number = number.or_else(|| value.as_u64().map(i128::from));
-        bound.is_none_or(|bound| number.is_some_and(|number| holds(number, bound)))
+        let Some(number) = number.or_else(|| value.as_u64().map(i128::from)) else {
+            return false;
+        };
+        let (least, most) = bounds(schema);
+        least.is_none_or(|least| number >= least) && most.is_none_or(|most| number <= most)
     };
     let is = |kind: &str| match kind {
         "null" => value.is_null(),
         "object" => value.is_object(),
         "array" => value.is_array(),
         "boolean" => value.is_boolean(),
-        "integer" => {
-            (value.is_i64() || value.is_u64())
-                && within("minimum", |number, bound| number >= bound)
-                && within("maximum", |number, bound| number <= bound)
-        }
+        "integer" => within_bounds(),
         "string" => value.as_str().is_some_and(|text| in_format(schema, text)),
         _ => true,
     };
@@ -459,6 +505,26 @@ fn allows(schema: &Value, value: &Value) -> bool {
         Value::Array(kinds) => kinds.iter().filter_map(Value::as_str).any(is),
         _ => true,
     }
+}
+
+const I64: (i128, i128) = (i64::MIN as i128, i64::MAX as i128);
+
+/// The least and the most a whole number of this schema can be: what it says, or else what
+/// the type its format stands for holds. The document gives an unsigned type a minimum.
+fn bounds(schema: &Value) -> (Option<i128>, Option<i128>) {
+    let said = |bound: &str| schema[bound].as_i64().map(i128::from);
+    let unsigned = said("minimum").is_some_and(|least| least >= 0);
+    let held = match (schema["format"].as_str(), unsigned) {
+        (Some("int32"), true) => Some((0, i128::from(u32::MAX))),
+        (Some("int32"), false) => Some((i128::from(i32::MIN), i128::from(i32::MAX))),
+        (Some("int64"), true) => Some((0, i128::from(u64::MAX))),
+        (Some("int64"), false) => Some(I64),
+        _ => None,
+    };
+    (
+        said("minimum").or(held.map(|(least, _)| least)),
+        said("maximum").or(held.map(|(_, most)| most)),
+    )
 }
 
 fn in_format(schema: &Value, text: &str) -> bool {
@@ -491,10 +557,14 @@ fn plain(asked: &Value, described: &Value) -> String {
         }
         Some("array") => "a list".to_owned(),
         Some("boolean") => "`true` or `false`".to_owned(),
-        Some("integer") => match (asked["minimum"].as_i64(), asked["maximum"].as_i64()) {
+        Some("integer") => match bounds(asked) {
+            (Some(least), Some(most)) if least == I64.0 && most == I64.1 => {
+                "a whole number of at most 64 bits".to_owned()
+            }
             (Some(least), Some(most)) => format!("a whole number from {least} to {most}"),
             (Some(least), None) => format!("a whole number of {least} or more"),
-            _ => "a whole number".to_owned(),
+            (None, Some(most)) => format!("a whole number of {most} or less"),
+            (None, None) => "a whole number".to_owned(),
         },
         Some("string") => text(asked, described),
         _ => "what the operation documents".to_owned(),

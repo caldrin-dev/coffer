@@ -324,9 +324,9 @@ pub(super) const ROWS: &[Row] = &[
         needs: Needs::Read,
         lead: "How much cash is free today in each currency: the cash, less what the plan still \
                needs, what goals have set aside and the emergency fund, never below 0. \
-               `shortfall` says how much the cash lacks. Bills due in the next 30 days are held \
-               back; budgets for this month only; planned income never counts. Give each currency \
-               on its own, never added together.\n\n\
+               `shortfall` says how much the cash lacks. Must pay bills are held back for the \
+               next 30 days, essentials and flexible for this month only, and planned income \
+               never counts. Give each currency on its own, never added together.\n\n\
                Never give a number that `status` calls `provisional` without its `cautions`, nor \
                one for a currency whose `free_money` is `null`: its `blockers` say why. Go by \
                each one's `kind`. With `emergency_fund_not_set`, say that all of it counts as \
@@ -570,8 +570,8 @@ pub(super) const ROWS: &[Row] = &[
         operation: "getFxRates",
         needs: Needs::Read,
         lead: "A currency's stored rates, newest first: units of it per euro. `from` and `to` are \
-               both included, at most 1,000 days. A weekend or holiday has no entry, and reports \
-               then use the rate before it. A token limited to some accounts is refused.",
+               both included, at most 1,000 days. A day without an entry, as most weekends and \
+               holidays are, takes the rate before it in reports. A token limited to some accounts is refused.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {

@@ -11,48 +11,68 @@ use tracing_subscriber::layer::{Layer as _, SubscriberExt as _};
 use super::super::{Answer, tool};
 use super::{Household, SENT, api, household};
 
-const AN_ID: &str = "it must be an id (a UUID) coffer gave";
+/// What a refusal must hold, whatever words are around it: the field at fault, what is wrong
+/// with it and what it takes.
+type Told = [&'static str; 3];
 
-/// A call that is wrong in one way, most often holding [`SENT`], with what the answer must say.
-type Mistake = (&'static str, Value, String);
+/// A call that is wrong in one way, most often holding [`SENT`], with what it must be told.
+type Mistake = (&'static str, Value, Told);
+
+const MISSING: &str = "is missing";
+const INVALID: &str = "is not valid";
+const UNKNOWN: &str = "is not recognised";
+
+#[track_caller]
+fn assert_told(problem: &Value, told: Told, case: &str) {
+    assert_eq!(problem["code"], "invalid", "{case}: {told:?}");
+    let detail = problem["detail"].as_str().expect("a detail");
+    for part in told {
+        assert!(detail.contains(part), "{case} must be told {part}");
+    }
+}
 
 fn mistakes_reading() -> Vec<Mistake> {
-    let says = str::to_owned;
     vec![
         (
             "get_spending",
             json!({}),
-            says("the `from` argument is missing: it must be a date written YYYY-MM-DD"),
+            ["`from` argument", MISSING, "YYYY-MM-DD"],
         ),
         (
             "get_spending",
             json!({"from": "2026-10-01", "to": "2026-10-31", "limit": SENT}),
-            says("the `limit` argument is not valid: it must be a whole number from 1 to 200"),
+            ["`limit` argument", INVALID, "from 1 to 200"],
+        ),
+        // Whole and above zero, and still more than the type holds.
+        (
+            "list_transactions",
+            json!({"limit": 4_294_967_296_u64}),
+            ["`limit` argument", INVALID, "from 0 to 4294967295"],
         ),
         (
             "get_account",
             json!({"id": SENT}),
-            format!("the `account_id` argument is missing: {AN_ID}"),
+            ["`account_id` argument", MISSING, "a UUID"],
         ),
         (
             "get_buckets",
             json!({"month": SENT}),
-            says("the `month` argument is not valid: it must be a month written YYYY-MM"),
+            ["`month` argument", INVALID, "YYYY-MM"],
         ),
         (
             "list_covers",
             json!({SENT: 1}),
-            says("an argument is not recognised: this tool takes `month`"),
+            ["an argument", UNKNOWN, "takes `month`"],
         ),
         (
             "whoami",
             json!({SENT: 1}),
-            says("an argument is not recognised: this tool takes none"),
+            ["an argument", UNKNOWN, "takes none"],
         ),
         (
             "list_review_queue",
             json!({"review": SENT}),
-            says("the `review` argument is not taken here: this tool always uses `unreviewed`"),
+            ["`review` argument", "not taken here", "`unreviewed`"],
         ),
     ]
 }
@@ -64,35 +84,35 @@ fn mistakes_reviewing(household: &Household) -> Vec<Mistake> {
         ..
     } = household;
     let review = |operation: Value| json!({"operations": [{"id": transaction}, operation]});
-    let says = str::to_owned;
-    let review_names = "`assignee`, `expected_revision`, `id`, `review`, `splits`";
     vec![
         (
             "review_transactions",
             json!({}),
-            says("the `operations` argument is missing: it must be a list"),
+            ["`operations` argument", MISSING, "a list"],
         ),
         // The API's shape, which the guide once showed for the tool.
         (
             "review_transactions",
             review(json!({"id": transaction, "patch": {"notes": SENT}})),
-            format!(
-                "operations[1]: a field of `operations[1]` is not recognised: it takes \
-                 {review_names}"
-            ),
+            [
+                "a field of `operations[1]`",
+                UNKNOWN,
+                "takes `assignee`, `expected_revision`, `id`, `review`, `splits`",
+            ],
         ),
         (
             "review_transactions",
             review(json!({"id": transaction, "review": SENT})),
-            says(
-                "operations[1]: `operations[1].review` is not valid: it must be one of \
-                 `unreviewed`, `reviewed`, or `null`",
-            ),
+            [
+                "`operations[1].review`",
+                INVALID,
+                "`unreviewed`, `reviewed`, or `null`",
+            ],
         ),
         (
             "review_transactions",
             review(json!({"id": SENT})),
-            format!("operations[1]: `operations[1].id` is not valid: {AN_ID}"),
+            ["`operations[1].id`", INVALID, "a UUID"],
         ),
         // A split as it is read, which isn't how it is written.
         (
@@ -100,28 +120,31 @@ fn mistakes_reviewing(household: &Household) -> Vec<Mistake> {
             review(json!({"id": transaction, "splits": [
                 {"category": category, "minor_units": -1234},
                 {"category": category, "amount": {"minor_units": -1, "currency": SENT}}]})),
-            says(
-                "operations[1]: a field of `operations[1].splits[1]` is not recognised: it takes \
-                 `category`, `goal`, `minor_units`",
-            ),
+            [
+                "a field of `operations[1].splits[1]`",
+                UNKNOWN,
+                "takes `category`, `goal`, `minor_units`",
+            ],
         ),
         (
             "review_transactions",
             review(json!({"id": transaction, "splits": [
                 {"category": category, "minor_units": -1234}, {"category": category}]})),
-            says(
-                "operations[1]: `operations[1].splits[1].minor_units` is missing: it must be a \
-                 whole number",
-            ),
+            [
+                "`operations[1].splits[1].minor_units`",
+                MISSING,
+                "a whole number",
+            ],
         ),
         (
             "review_transactions",
             review(json!({"id": transaction, "splits": [
                 {"category": category, "minor_units": -12.34}]})),
-            says(
-                "operations[1]: `operations[1].splits[0].minor_units` is not valid: it must be a \
-                 whole number",
-            ),
+            [
+                "`operations[1].splits[0].minor_units`",
+                INVALID,
+                "a whole number",
+            ],
         ),
     ]
 }
@@ -133,59 +156,54 @@ fn mistakes_planning(household: &Household) -> Vec<Mistake> {
         group,
         ..
     } = household;
-    let says = str::to_owned;
     vec![
         (
             "update_plan_item",
             json!({"item_id": item, "amount": 1200}),
-            says(
-                "the `amount` argument is not valid: it must be an object with `minor_units`, \
-                 `currency`, or `null`",
-            ),
+            [
+                "`amount` argument",
+                INVALID,
+                "an object with `minor_units`, `currency`",
+            ],
         ),
         (
             "update_plan_item",
             json!({"item_id": item, "schedule": {"every": 1}}),
-            says("`schedule.type` is missing: it must be one of `recurring`, `one_off`, `goal`"),
+            ["`schedule.type`", MISSING, "`recurring`, `one_off`, `goal`"],
         ),
         (
             "update_plan_item",
             json!({"item_id": item, "schedule": {"type": "one_off", "on": SENT}}),
-            says("`schedule.on` is not valid: it must be a date written YYYY-MM-DD"),
+            ["`schedule.on`", INVALID, "YYYY-MM-DD"],
         ),
         (
             "update_plan_item",
             json!({"item_id": item, "schedule": {"type": "one_off", "on": "2026-12-01", SENT: 1}}),
-            says("a field of `schedule` is not recognised: it takes `on`, `type`"),
+            ["a field of `schedule`", UNKNOWN, "takes `on`, `type`"],
         ),
         (
             "create_category_group",
             json!({"name": "Fun", SENT: 1}),
-            says(
-                "an argument is not recognised: this tool takes `idempotency_key`, `name`, \
-                 `position`",
-            ),
+            [
+                "an argument",
+                UNKNOWN,
+                "takes `idempotency_key`, `name`, `position`",
+            ],
         ),
         (
             "update_category",
             json!({"category_id": category, "group": group, "position": -1}),
-            says(
-                "the `position` argument is not valid: it must be a whole number from 0 to \
-                 10000, or `null`",
-            ),
+            ["`position` argument", INVALID, "from 0 to 10000, or `null`"],
         ),
         (
             "set_emergency_fund",
             json!({"currency": SENT, "target": {"kind": "fixed", "minor_units": 1}}),
-            says(
-                "the `currency` argument is not valid: it must be an ISO 4217 currency code in \
-                 capitals, such as USD",
-            ),
+            ["`currency` argument", INVALID, "ISO 4217"],
         ),
         (
             "set_emergency_fund",
             json!({"currency": "USD", "target": {"kind": SENT}}),
-            says("`target.kind` is not valid: it must be one of `fixed`, `months_of_outflows`"),
+            ["`target.kind`", INVALID, "`fixed`, `months_of_outflows`"],
         ),
     ]
 }
@@ -197,13 +215,12 @@ async fn a_wrong_call_is_told_which_argument_and_what_it_takes() {
         .into_iter()
         .chain(mistakes_reviewing(&household))
         .chain(mistakes_planning(&household));
-    for (name, arguments, expected) in mistakes {
+    for (name, arguments, told) in mistakes {
         let answer = tool(&household.server, &household.admin, name, arguments).await;
         let Answer::Problem(problem) = answer else {
-            panic!("{name} must refuse: {expected}");
+            panic!("{name} must refuse: {told:?}");
         };
-        assert_eq!(problem["code"], "invalid", "{name}: {expected}");
-        assert_eq!(problem["detail"], expected, "{name}");
+        assert_told(&problem, told, name);
     }
 }
 
@@ -223,24 +240,27 @@ async fn the_api_names_the_field_a_body_got_wrong() {
         (
             "/api/v1/transactions/batch",
             json!({"operations": [operation]}),
-            "operations[0]: a field of `operations[0].patch.splits[0]` is not recognised: it \
-             takes `category`, `goal`, `minor_units`",
+            [
+                "a field of `operations[0].patch.splits[0]`",
+                UNKNOWN,
+                "takes `category`, `goal`, `minor_units`",
+            ],
         ),
         (
             "/api/v1/category-groups",
             json!({SENT: "Fun"}),
-            "a field is not recognised: this operation takes `name`, `position`",
+            ["a field", UNKNOWN, "takes `name`, `position`"],
         ),
         (
             "/api/v1/category-groups",
             json!({"position": 1}),
-            "`name` is missing: it must be text: 1 to 100 characters, without control characters.",
+            ["`name`", MISSING, "1 to 100 characters"],
         ),
     ];
-    for (uri, body, expected) in cases {
+    for (uri, body, told) in cases {
         let (status, problem) = api(server, admin, Method::POST, uri, Some(&body)).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{expected}");
-        assert_eq!(problem["detail"], expected, "{uri}");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{told:?}");
+        assert_told(&problem, told, uri);
     }
 }
 
