@@ -74,7 +74,7 @@ pub(super) async fn edit_page(
         (waiting::card(&item, &names, &viewer.csrf).map_err(refused)?)
         (change_card(
             &item,
-            &Shown::of(&item, this_month)?.text()?,
+            &Shown::of(&item, this_month)?.text(),
             &loaded.choices(),
             &viewer.csrf,
             &html! {

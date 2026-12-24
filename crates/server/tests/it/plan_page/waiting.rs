@@ -240,6 +240,55 @@ async fn a_change_planned_after_the_form_was_opened_is_not_dropped_unseen() {
     assert!(rent.list().await.contains(MOVED));
 }
 
+#[tokio::test]
+async fn a_form_the_page_did_not_make_is_refused() {
+    let mut rent = Rent::planned().await;
+    let shown = rent.opened().await;
+    let before = rent.read().await;
+    let (short, last) = shown.rsplit_once('.').unwrap();
+
+    for (case, made_up) in [
+        ("not digests", "MARKER".to_owned()),
+        ("the values themselves", json!({"fields": {}}).to_string()),
+        ("one missing", short.to_owned()),
+        ("one too many", format!("{shown}.{last}")),
+        ("one cut short", shown[..shown.len() - 1].to_owned()),
+        (
+            "one with another character",
+            format!("{short}.{}!", &last[1..]),
+        ),
+        ("all empty", ".".repeat(shown.matches('.').count())),
+    ] {
+        let reply = rent.save(&made_up, &[("name", "Housing")]).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{case}");
+        assert!(reply.body.contains("not a form this page made"), "{case}");
+        assert!(!reply.body.contains("MARKER"), "{case}");
+    }
+    assert_eq!(rent.read().await, before, "nothing written");
+}
+
+/// The name and the notes hold the same text, and still neither's digest stands for the other's.
+#[tokio::test]
+async fn a_digest_of_another_field_is_not_this_ones() {
+    let mut rent = Rent::planned_as(&[("anchor_on", "2026-11-05"), ("notes", "Rent")]).await;
+    let shown = rent.opened().await;
+    let before = rent.read().await;
+    let digests: Vec<&str> = shown.split('.').collect();
+    let changes = [("notes", "Rent"), ("amount", "1300")];
+
+    for place in 1..digests.len() {
+        let mut mixed = digests.clone();
+        mixed[place] = digests[0];
+        let reply = rent.save(&mixed.join("."), &changes).await;
+        assert_eq!(reply.status, StatusCode::CONFLICT, "place {place}");
+        assert!(reply.body.contains(REFUSED), "place {place}");
+    }
+    assert_eq!(rent.read().await, before, "nothing written");
+
+    let reply = rent.save(&shown, &changes).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "as the page made it");
+}
+
 /// Rent due on the 5th, which an agent plans on the 28th from December, ending in June 2027.
 /// Dropped, it is due on the 5th with no end again.
 #[tokio::test]

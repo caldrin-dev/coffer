@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::{CalendarMonth, EffectiveFrom};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::edit::{item_id, may_write};
 use super::form::{ItemFields, ItemForm};
@@ -20,9 +20,9 @@ use super::{PAGE, back_to, refused, this_month, waiting};
 use crate::http::AppState;
 use crate::http::pages::{PageError, PageForm, PageSession};
 use crate::http::problem::{Problem, ProblemCode};
-use crate::ledger::LedgerError;
 use crate::ledger::plan_items::{PlannedItemPatch, PlannedItemView};
 use crate::ledger::transactions::Patch;
+use crate::ledger::{LedgerError, digest_of, is_digest};
 
 const CHANGED: &str = "Someone changed this item, or a new month began, since you opened it. \
                        Nothing was saved.";
@@ -57,35 +57,51 @@ impl IntoResponse for Refusal {
     }
 }
 
-/// What the page showed of an item, carried by its form.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Between the digests a form carries. No digest holds it.
+const SEPARATOR: char = '.';
+
+/// What the page showed of an item, carried by its form as digests: they are only ever compared,
+/// so the form never gives a value back.
 pub(super) struct Shown {
-    fields: ItemFields,
-    /// The [`waiting::key`] of what waited.
+    fields: FieldDigests,
+    /// The digest of the [`waiting::key`] of what waited.
     waiting: String,
 }
 
 impl Shown {
     pub(super) fn of(item: &PlannedItemView, this_month: CalendarMonth) -> Result<Self, PageError> {
+        let waiting = waiting::key(item, this_month).map_err(refused)?;
         Ok(Self {
-            fields: ItemFields::of(item),
-            waiting: waiting::key(item, this_month).map_err(refused)?,
+            fields: FieldDigests::of(&ItemFields::of(item))?,
+            waiting: digest_of(&("waiting", waiting)).map_err(refused)?,
         })
     }
 
-    /// As the form carries it.
-    pub(super) fn text(&self) -> Result<String, PageError> {
-        serde_json::to_string(self).map_err(|_| {
-            refused(LedgerError::Internal(
-                "a planned item's form can't be written",
-            ))
+    /// As the form carries it: the digest of each of [`FIELDS`], then of what waited.
+    pub(super) fn text(&self) -> String {
+        let mut text = String::new();
+        for digest in &self.fields.0 {
+            text.push_str(digest);
+            text.push(SEPARATOR);
+        }
+        text + &self.waiting
+    }
+
+    /// What [`Shown::text`] wrote, or none for a text of another shape.
+    fn read(text: &str) -> Option<Self> {
+        let mut digests: Vec<String> = text.split(SEPARATOR).map(str::to_owned).collect();
+        let whole =
+            digests.len() == FIELDS.len() + 1 && digests.iter().all(|digest| is_digest(digest));
+        let waiting = digests.pop().filter(|_| whole)?;
+        Some(Self {
+            fields: FieldDigests(digests),
+            waiting,
         })
     }
 }
 
 /// A field of an item's form. How often it repeats and its days are one: they make one schedule.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 enum Field {
     Name,
     Category,
@@ -109,25 +125,62 @@ const DATED: [Field; 6] = [
     Field::Tier,
 ];
 
+/// Every field, in the order a form carries their digests.
+const FIELDS: [Field; 10] = [
+    Field::Name,
+    Field::Category,
+    Field::Amount,
+    Field::Direction,
+    Field::AccountHint,
+    Field::Notes,
+    Field::Active,
+    Field::Schedule,
+    Field::Spending,
+    Field::Tier,
+];
+
+impl Field {
+    /// The digest of this field's value in `fields`, and of which field it is, so that the same
+    /// value in two fields never has the same one.
+    fn digest(self, fields: &ItemFields) -> Result<String, LedgerError> {
+        match self {
+            Self::Name => digest_of(&(self, &fields.name)),
+            Self::Category => digest_of(&(self, fields.category)),
+            Self::Amount => digest_of(&(self, fields.amount)),
+            Self::Direction => digest_of(&(self, fields.direction)),
+            Self::AccountHint => digest_of(&(self, fields.account_hint)),
+            Self::Notes => digest_of(&(self, &fields.notes)),
+            Self::Active => digest_of(&(self, fields.active)),
+            Self::Schedule => digest_of(&(self, fields.schedule)),
+            Self::Spending => digest_of(&(self, fields.spending)),
+            Self::Tier => digest_of(&(self, fields.tier)),
+        }
+    }
+}
+
+/// The digest of each of [`FIELDS`], in their order.
+struct FieldDigests(Vec<String>);
+
+impl FieldDigests {
+    fn of(fields: &ItemFields) -> Result<Self, PageError> {
+        let digests = FIELDS.into_iter().map(|field| field.digest(fields));
+        digests.collect::<Result<_, _>>().map(Self).map_err(refused)
+    }
+}
+
 /// The fields that differ between two of an item's forms.
 struct Differing(BTreeSet<Field>);
 
 impl Differing {
-    fn between(one: &ItemFields, other: &ItemFields) -> Self {
-        let fields = [
-            (Field::Name, one.name != other.name),
-            (Field::Category, one.category != other.category),
-            (Field::Amount, one.amount != other.amount),
-            (Field::Direction, one.direction != other.direction),
-            (Field::AccountHint, one.account_hint != other.account_hint),
-            (Field::Notes, one.notes != other.notes),
-            (Field::Active, one.active != other.active),
-            (Field::Schedule, one.schedule != other.schedule),
-            (Field::Spending, one.spending != other.spending),
-            (Field::Tier, one.tier != other.tier),
-        ];
-        let differing = fields.into_iter().filter(|(_, differs)| *differs);
-        Self(differing.map(|(field, _)| field).collect())
+    fn between(one: &FieldDigests, other: &FieldDigests) -> Self {
+        let digests = one.0.iter().zip(&other.0);
+        let differing = FIELDS.into_iter().zip(digests);
+        Self(
+            differing
+                .filter(|(_, (one, other))| one != other)
+                .map(|(field, _)| field)
+                .collect(),
+        )
     }
 
     fn has(&self, field: Field) -> bool {
@@ -189,10 +242,9 @@ pub(super) async fn update(
     let from = form.effective_month()?;
     let shown: Option<Shown> = match form.shown.as_str() {
         "" => None,
-        text => Some(
-            serde_json::from_str(text)
-                .map_err(|_| PageError::invalid("not a form this page made"))?,
-        ),
+        text => {
+            Some(Shown::read(text).ok_or_else(|| PageError::invalid("not a form this page made"))?)
+        }
     };
     let sent = form.fields()?;
     let item = state
@@ -203,7 +255,7 @@ pub(super) async fn update(
     let this_month = this_month(&state).await?;
     let current = Shown::of(&item, this_month)?;
     let shown = shown.as_ref().unwrap_or(&current);
-    let asked = Differing::between(&sent, &shown.fields);
+    let asked = Differing::between(&FieldDigests::of(&sent)?, &shown.fields);
     let moved = Differing::between(&current.fields, &shown.fields);
     let later_moved =
         shown.waiting != current.waiting || from.is_some_and(|from| from < this_month);

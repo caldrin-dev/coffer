@@ -12,7 +12,7 @@ use coffer_domain::plan::{
 use coffer_domain::transactions::CategoryKind;
 use jiff::civil::Date;
 use maud::{Markup, html};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::words::{month, tier_class, tier_hint, tier_word, unit_word};
 use crate::http::pages::PageError;
@@ -98,8 +98,6 @@ pub(super) struct ItemForm {
 }
 
 /// An item as the form says it, read but not yet checked by the ledger.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct ItemFields {
     pub(super) name: String,
     pub(super) category: CategoryId,
