@@ -168,7 +168,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   purchases; `canonical/by_hand.rs` asks about purchases entered by hand that a bank
   reports too, paired by `coffer_domain::matching::pair_by_hand`, and gives one back to the person
   when its last record is gone); `cli` and
-  the `coffer` binary (`src/main.rs`). It never imports `sqlx`.
+  the `coffer` binary (`src/main.rs`); `cli/server_key.rs` alone decides whether a key goes with
+  the database, makes one only for an unused database, and replaces a lost one. It never imports `sqlx`.
 
 ## Commands
 
@@ -178,6 +179,7 @@ cargo run -p coffer-server -- bootstrap-link            # first-admin setup link
 cargo run -p coffer-server -- recover-admin <username>  # re-enroll link for a locked-out admin
 cargo run -p coffer-server -- backup <dest>             # consistent database copy, mode 0600
 cargo run -p coffer-server -- rebuild-net-worth         # recompute the daily net worth table
+cargo run -p coffer-server -- replace-server-key        # what a lost server key costs; --old-key-is-lost goes on
 cargo run -p coffer-server -- healthcheck               # probe GET /healthz on COFFER_LISTEN
 cargo run -p coffer-server -- openapi > docs/api/openapi.json  # regenerate the OpenAPI snapshot
 

@@ -19,13 +19,13 @@ use coffer_server::testkit::{TestServer, capture_logs, captured_log_text};
 use coffer_store::{BalanceSnapshot, NewAccount, Store};
 use jiff::civil::{Date, date};
 
-struct Outcome {
-    code: ExitCode,
-    out: String,
-    err: String,
+pub(crate) struct Outcome {
+    pub(crate) code: ExitCode,
+    pub(crate) out: String,
+    pub(crate) err: String,
 }
 
-async fn run(args: &[&str], env: &HashMap<&str, String>) -> Outcome {
+pub(crate) async fn run(args: &[&str], env: &HashMap<&str, String>) -> Outcome {
     let args: Vec<OsString> = std::iter::once("coffer")
         .chain(args.iter().copied())
         .map(OsString::from)
@@ -42,7 +42,7 @@ async fn run(args: &[&str], env: &HashMap<&str, String>) -> Outcome {
 
 /// The environment for a data directory in `dir`, which is made private
 /// (mode 0700) as coffer requires; `tempfile` creates it with the umask.
-fn env(dir: &tempfile::TempDir) -> HashMap<&'static str, String> {
+pub(crate) fn env(dir: &tempfile::TempDir) -> HashMap<&'static str, String> {
     #[cfg(unix)]
     std::fs::set_permissions(
         dir.path(),

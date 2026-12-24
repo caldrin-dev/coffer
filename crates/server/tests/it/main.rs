@@ -48,6 +48,7 @@ mod rules;
 mod rules_page;
 mod scheduler_clock;
 mod serve;
+mod server_key;
 mod sessions;
 mod simplefin;
 mod staging_seed;

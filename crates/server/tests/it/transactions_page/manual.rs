@@ -1,10 +1,13 @@
 //! Entering a transaction by hand and deleting it.
 
 use axum::http::StatusCode;
+use coffer_domain::time::Clock as _;
 use coffer_server::ledger::accounts::AccountPatch;
+use coffer_store::{ConnectionStatus, ConnectionStatusChange};
 use jiff::civil::date;
 use serde_json::json;
 
+use super::duplicates::feed;
 use super::{LIST, account, assert_redirect, assert_refused, detail, signed_in, world};
 
 #[tokio::test]
@@ -151,6 +154,45 @@ async fn what_cannot_be_entered_is_refused_in_fixed_words() {
     );
     let listed = world.api("/api/v1/transactions", StatusCode::OK).await;
     assert_eq!(listed["items"], json!([]), "nothing was entered");
+}
+
+/// The form offers what the service takes: an account a live connection feeds isn't there, and
+/// it is once that connection is removed.
+#[tokio::test]
+async fn an_account_of_a_removed_connection_is_offered_and_taken() {
+    let mut world = world().await;
+    let feed = feed(&world).await;
+    let checking = feed.account.id.to_string();
+    let coffee = [
+        ("account", checking.as_str()),
+        ("posted_on", "2026-10-05"),
+        ("direction", "out"),
+        ("amount", "4.50"),
+        ("description", "Coffee"),
+    ];
+    let page = world.page(LIST).await;
+    assert!(page.body.contains("Cash, USD"), "the form is there");
+    assert!(!page.body.contains("Checking, USD"), "fed by its bank");
+    let reply = world.post(LIST, &coffee).await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "fed by its bank");
+
+    let mut tx = world.server.store.begin().await.unwrap();
+    let removal = ConnectionStatusChange {
+        status: ConnectionStatus::Removed,
+        last_error: None,
+        attempted_at: None,
+        succeeded_at: None,
+        at: world.server.clock.now(),
+    };
+    tx.update_connection_status(feed.connection, removal)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let page = world.page(LIST).await;
+    assert!(page.body.contains("Checking, USD"), "nothing feeds it");
+    let reply = world.post(LIST, &coffee).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "nothing feeds it");
 }
 
 #[tokio::test]

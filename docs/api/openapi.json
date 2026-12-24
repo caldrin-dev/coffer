@@ -2111,7 +2111,7 @@
           "connections"
         ],
         "summary": "Removes a connection.",
-        "description": "Gives up the connection's access at the provider, erases its credentials and marks it `removed`. Its accounts, posted transactions and provider accounts stay; it is never synced again. Nothing can report its pending transactions again, so they go, unless another connection reports them too: one a person did something with stays, flagged `source_removed`. Needs `write`; removing another member's connection needs `admin`; a token with account grants also needs `all` at `write`.",
+        "description": "Gives up the connection's access at the provider, erases its credentials and marks it `removed`. Its accounts, posted transactions and provider accounts stay; it is never synced again. Nothing can report its pending transactions again, so they go, unless another connection reports them too: one a person did something with stays, flagged `source_removed`. An account no other connection feeds takes transactions entered by hand from then on. Needs `write`; removing another member's connection needs `admin`; a token with account grants also needs `all` at `write`.",
         "operationId": "removeConnection",
         "parameters": [
           {
@@ -8319,7 +8319,7 @@
           "transactions"
         ],
         "summary": "Creates a manual transaction.",
-        "description": "Creates a manual transaction, unreviewed and uncategorized, in an open account no bank feeds. If a bank reported the same amount within 4 days of it, while the account was linked, it comes back flagged `possible_duplicate`: ask the member whether the two are one purchase, then `mergeTransactions` or `dismissDuplicate`. Both count until then. Needs `write` on the account. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response instead of creating again.",
+        "description": "Creates a manual transaction, unreviewed and uncategorized, in an open account no bank feeds: its `source` is `manual`, as it is once its connection is removed. If a bank reported the same amount within 4 days of it, while the account was linked, it comes back flagged `possible_duplicate`: ask the member whether the two are one purchase, then `mergeTransactions` or `dismissDuplicate`. Both count until then. Needs `write` on the account. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response instead of creating again.",
         "operationId": "createTransaction",
         "parameters": [
           {
@@ -10272,7 +10272,8 @@
             "type": "string"
           },
           "source": {
-            "$ref": "#/components/schemas/AccountSource"
+            "$ref": "#/components/schemas/AccountSource",
+            "description": "`linked` while a connection that isn't removed feeds it, even one that fails now: only\nsyncs bring its transactions. `manual` otherwise: they are entered by hand."
           }
         }
       },
@@ -19369,7 +19370,7 @@
           },
           "history_stays": {
             "type": "boolean",
-            "description": "Its connection is removed, so nothing could bring its records back: every transaction\nand balance stays in the account as it is, the counts below are 0, and the account\ntakes transactions entered by hand again once no other provider feeds it."
+            "description": "Its connection is removed, so nothing could bring its records back: every transaction\nand balance stays in the account as it is and the counts below are 0. The account takes\ntransactions entered by hand since the removal, unless another connection feeds it."
           },
           "oldest_deleted_on": {
             "type": [

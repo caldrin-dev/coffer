@@ -131,8 +131,8 @@ those at startup. Do not loosen the check; provide a file with the right mode:
 
 A symlink is followed and the mode of its target is checked, so a mount that
 links to a 0444 file is refused too. Every command that reads the
-configuration needs the file: run `bootstrap-link`, `recover-admin` and
-`backup` with `docker exec`, which uses the running container's environment
+configuration needs the file: run `bootstrap-link`, `recover-admin`,
+`backup` and `rebuild-net-worth` with `docker exec`, which uses the running container's environment
 and mounts. A throwaway `docker run` for them must mount the file and set the
 variables as well; `healthcheck` needs neither.
 
@@ -180,3 +180,25 @@ docker run --rm -v coffer-data:/data alpine rm /data/backup-2026-01-31.db
 
 A backup contains credential public keys, token hashes and all financial
 data, and not the server key; see [configuration.md](configuration.md#backups).
+Without the key it goes with, the restored database is refused and the container
+exits. `docker logs coffer` shows why, in a plain text line starting `coffer:`;
+with `restart: unless-stopped`, as in the Compose file above, the container
+restarts in a loop and repeats it. If that key is lost for good, `docker exec`
+has nothing to run in: stop the container and use a throwaway one with the same
+volumes and variables, first without the flag to read what stops working (see
+[configuration.md](configuration.md#a-missing-or-wrong-server-key)):
+
+```sh
+docker run --rm -v coffer-data:/data -e COFFER_PUBLIC_URL=<url> <image> replace-server-key
+```
+
+If the server's key is not in the data volume, the command needs the same
+`COFFER_SECRET_KEY_FILE` and the mount that holds it, or it looks at another file
+and reports a key as lost that isn't. For a key kept in a host directory:
+
+```sh
+docker run --rm -v coffer-data:/data \
+  -v /srv/coffer-key:/run/coffer-key \
+  -e COFFER_SECRET_KEY_FILE=/run/coffer-key/secret.key \
+  -e COFFER_PUBLIC_URL=<url> <image> replace-server-key
+```

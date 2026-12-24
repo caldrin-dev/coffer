@@ -244,8 +244,10 @@ money owed or going out.
 
 - `GET /api/v1/accounts` lists accounts with their latest balance;
   `include_closed=true` adds closed ones. An account's `source` is `manual`
-  (kept by hand) or `linked` (bound to a provider account: syncs bring its
-  transactions and balances).
+  (kept by hand) or `linked` (a connection feeds it: syncs bring its
+  transactions and balances, and entering a transaction by hand is a 409). One
+  that fails or needs a new login still counts; a removed one doesn't, so the
+  account is `manual` once its last connection is removed.
 - `POST /api/v1/accounts` (`write`) creates a manual account from `name`,
   `kind` (`checking`, `savings`, `credit_card`, `loan`, `mortgage`, `brokerage`,
   `retirement`, `education`, `custodial`, `charitable`, `equity_comp`, `property`,
@@ -1035,7 +1037,9 @@ reports, often about three months. Older history comes back only when the old on
 `oldest_deleted_on` says how far back it goes: tell the member before they decide.
 
 When the connection was removed, unbinding only ends the binding (`history_stays: true`): every
-transaction and balance stays, and the account takes transactions entered by hand again.
+transaction and balance stays. The account takes transactions entered by hand without it, since the
+removal, unless another connection feeds it. If the same bank is connected again later, the bind asks
+about what was entered meanwhile (`possible_duplicates`).
 
 ## Connecting over MCP
 
