@@ -8,7 +8,7 @@
 //! the response against it. Ceremonies live in memory only.
 //!
 //! What can be begun without a credential, a sign-in, is kept apart in
-//! [`SignIns`]: many, with no share for a username, since a stranger could use
+//! `sign_ins`: many, with no share for a username, since a stranger could use
 //! up a member's. The other kinds each have a budget of their own here, which
 //! no flood of sign-ins touches. A session has at most [`MAX_PER_SESSION`]
 //! checks and as many added passkeys. The oldest is dropped for a new one, so a
