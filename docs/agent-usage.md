@@ -310,10 +310,11 @@ money owed or going out.
 - `GET /api/v1/accounts/{account_id}/balances` pages the daily balances,
   newest first (`from` inclusive, `to` exclusive, `after`, `limit`).
 - `PUT /api/v1/accounts/{account_id}/balances/{on}` (`write`) records
-  `{"minor_units": n}` as that day's balance. A day holds one balance: the
-  last write wins, so a linked account's next sync replaces a manual value
-  for the same day. A day after the household's today is a 422 `invalid`, as it is
-  for a new account's `opening_balance`.
+  `{"minor_units": n}` as that day's balance. A day holds one balance, and
+  this replaces it. A new balance from a linked account's bank for the same day
+  then replaces a manual value; one the bank repeats, or an older one, doesn't. The
+  first sync after linking a feed over a manual value counts as new. A day after the
+  household's today is a 422 `invalid`, as it is for a new account's `opening_balance`.
 - `DELETE /api/v1/accounts/{account_id}/balances/{on}` (`write`) takes back a
   balance entered by hand, one stored for a day to come included, and answers 204.
   The balance before it carries on, in net worth too. An imported balance is a 409

@@ -176,11 +176,7 @@ async fn replaces(
         (Some(by), _, _) if by == provider_account => true,
         (Some(_), Some(at), Some(held)) => at > held,
         (None, Some(at), Some(held)) if at < held => false,
-        _ => {
-            !tx.get_provider_account(provider_account)
-                .await?
-                .balance_judged
-        }
+        _ => !tx.balance_judged(provider_account).await?,
     })
 }
 

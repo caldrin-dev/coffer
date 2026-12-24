@@ -1,4 +1,4 @@
-//! Daily balance snapshots: one per account per day, the last write wins.
+//! Daily balance snapshots: one per account per day. A write replaces the day's.
 
 use coffer_domain::accounts::BalanceSource;
 use coffer_domain::ids::{AccountId, ProviderAccountId};

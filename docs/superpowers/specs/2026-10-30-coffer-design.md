@@ -160,7 +160,7 @@ Entities (names indicative; the builder chooses exact schema):
   external id | `manual`), include-in-net-worth flag,
   include-in-forecast flag, closed flag.
 - **BalanceSnapshot** — account, date, balance, source (`sync` | `manual`).
-  One per account per day (last write wins for that day).
+  One per account per day (which report a day keeps: §8.6).
 - **Transaction** — account, external id (if imported), posted date,
   transacted date (if provided), pending flag, amount, raw description, payee
   (cleaned/user-editable), memo, review status (`unreviewed` | `reviewed`),
@@ -1230,6 +1230,40 @@ an older date on a bound account:
    because an account taken under rule 1 goes on reporting its real, earlier date.
 3. **Anything else** would add or change history at or before the latest snapshot.
    It is refused, and the provider account shows a fixed note, `old_balance_note`.
+
+**A repeated or older report doesn't replace a later balance.** A provider that stopped
+updating goes on giving the balance it last knew, at every sync. When a day already holds a
+balance, what a report for it does depends on whose that balance is:
+
+1. **This provider account's own:** the report is written. A provider's last word counts,
+   even when it goes back to an older figure.
+2. **Another provider account's, both with an instant:** the report is written only if its
+   instant is strictly later.
+3. **Entered by hand:** a repeat isn't written, nor is a report whose instant is before that
+   of the report the entry replaced.
+4. **Another provider account's, an instant missing:** a repeat isn't written.
+
+A repeat has the amount, the currency and the instant of the provider account's previous
+report, or its day where there is no instant, and that report was already judged for the
+account it feeds now: a sync wrote it or left it out, or the day a bind brought it in for
+holds it as this provider account's own. So a feed just bound over another's balance, or
+over one entered by hand, is believed at its first sync, even if it says what it said
+before. After a bind that gave the day its balance, that first sync is a repeat, and a
+balance entered by hand in between stays. An instant that has yet to come counts as none.
+A day that holds no balance is always filled, so a bank reporting an unchanged balance for
+weeks has one on each day. Past today (§8.7) a report replaces a provider-written balance
+by the same rule.
+
+What this accepts:
+
+- Where a provider gives no instant and another's older report is first heard after it, the
+  older one stays until the first says something new.
+- A provider that stopped, bound late, can replace another's balance once where an instant
+  isn't known. A balance brought in by a bind from those kept has none until the next sync.
+- A provider that gives a new amount with an old instant loses to a later one of another's.
+- At the upgrade no balance has an instant and no report is known to be judged, so each
+  provider account's first sync after it counts as new. A day already wrong stays so until
+  a new report.
 
 A bind judges the balance last reported the same way, never over a snapshot already
 there. An unbound account's balance is kept only if its date is believed, as #77 set.
