@@ -44,7 +44,7 @@ fn measure_on(threads: u64, households: u64, names: Names, who: Who, pace: Pace)
 /// rules this design replaces it was 93 % of the first.
 ///
 /// The margin is small on purpose: of the 58 never paid in these households at most one is silent
-/// now, and a second fails the test. Of the 414 paid late one is, and a fifth fails it.
+/// now, and a second fails the test. Of the 414 paid late none is, and a fifth fails it.
 fn assert_said(tally: &Tally) {
     let report = tally.report();
     assert!(tally.never.owed >= 40, "too few to say anything: {report}");
@@ -52,25 +52,25 @@ fn assert_said(tally: &Tally) {
     assert!(tally.late.silent_permille() <= 10, "{report}");
 }
 
-/// The design's table: 0.6 % silent.
+/// The design's table: 0.5 % silent.
 #[test]
 fn with_nothing_confirmed_few_bills_go_silent() {
     assert_said(&measure(Names::None, Who::Nobody));
 }
 
-/// The design's table: 1.5 % silent.
+/// The design's table: 1.2 % silent.
 #[test]
 fn with_names_confirmed_once_few_bills_go_silent() {
     assert_said(&measure(Names::Clear, Who::NamesOnly));
 }
 
-/// The design's table: 1.3 % silent.
+/// The design's table: 0.9 % silent.
 #[test]
 fn with_a_member_who_answers_few_bills_go_silent() {
     assert_said(&measure(Names::Clear, Who::Weekly));
 }
 
-/// The design's table: 1.6 % silent.
+/// The design's table: 1.3 % silent.
 #[test]
 fn with_mixed_names_few_bills_go_silent() {
     assert_said(&measure(Names::Mixed, Who::Weekly));

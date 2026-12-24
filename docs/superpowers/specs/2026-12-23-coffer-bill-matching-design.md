@@ -25,6 +25,9 @@ so can a person. coffer has the first and doesn't read it, and has no place to k
 1. **Only a link or somebody's word closes a bill.** A link says that this transaction paid this much of this
    bill. It is stored, and made by a member, by an agent, or by coffer as rule 4 says. Links close a bill once they
    add up to its full amount, whoever made them: of 1,000 owed and 999 paid, 1 stays held and said.
+   **An approximate bill,** one that a member marked so because its amount is only about what will be paid, is paid whole
+   by one link of any amount. Electricity is planned at 100 and 85 are paid: it is paid, nothing holds the 15 any more, and
+   next month is planned at 100 again. With 112 paid it is paid too, and 112 were spent on it.
 2. **What is left of an open bill is held for 60 days from its date.** After that it is held only if somebody
    said it is still owed, or if a later date of the item was paid under a confirmed name: then coffer does see
    this biller's payments, and this one is missing.
@@ -37,12 +40,15 @@ so can a person. coffer has the first and doesn't read it, and has no place to k
    - *Confirmed name.* The bank's text has a name that a member confirmed for the item (§4). All of the bill or
      more closes it. Less pays a part, and the rest stays open until it is paid or somebody says "that was all".
      More than twice the bill, or over a tenth more than the rest of one paid in part, is asked about. With no
-     open date in those days, it pays the oldest open one.
-   - *Exact amount.* The item has no confirmed name, the payment is in its category or not filed yet, it is the
+     open date in those days, it pays the oldest open one. An approximate bill is paid whole by up to twice its amount, so
+     it is never paid in part. A second payment in the month pays an older date that is open, or one due within 7 days.
+     Otherwise it is spending.
+   - *Exact amount.* The item has no confirmed name, the bill isn't approximate, the payment is in its category or not filed yet, it is the
      bill's amount to the cent with nothing paid of it yet, and no other item has a bill of that amount in its category
      from 60 days before the payment to 60 days after.
    - *Two kinds of name do less.* If the biller also sells other things, only a payment within 10 % and in those days
-     is linked. If several items have the name, only the exact amount of one of them.
+     is linked, an approximate bill's too: 85 at a shop may be anything. If several items have the name, only the exact
+     amount of one of them.
 5. **Otherwise coffer asks.** The bill stays open, shown with the payments that may be its own.
 6. **A member's word stands above an agent's, and an agent's above coffer's.** None is replaced by a lower one.
    So "not this payment" takes off coffer's links of that payment and item, and a member's takes off an agent's too.
@@ -83,6 +89,7 @@ answers a year. Working these rules out on each read lets a late record change w
 
 **A name is one or more words that a member confirmed for an item,** such as "edf", with the answer to one
 question: does this biller also sell you other things? An item may have several, since a bank may change its texts.
+Beside the name the member can mark the bill **approximate** (§2). That is said of the item, not of the name.
 
 **It fits a payment** when each of its words is a whole word of the payee or the description *as the bank sent
 them* (`imported_payee`, `raw_description`). A payee that somebody edited is never read, since editing one needs no
@@ -92,17 +99,18 @@ or more.
 
 **Set up once, for all bills:**
 
-- `GET /api/v1/bill-names` lists every bill with its names and, to help fill the form, the most common words among
+- `GET /api/v1/bill-names` lists every bill with its names, whether it is approximate and, to help fill the form, the most common words among
   the payments of the last 12 months that are linked to it or may be its own, for its dates before `owed_from` too: in how many of them each word is, and in
   how many of the household's other payments.
-- `PUT /api/v1/bill-names` takes them all in one request. From a member they are confirmed. From an agent they are
-  kept as proposed, do nothing, and wait for a member.
+- `PUT /api/v1/bill-names` takes them all in one request, each with the mark "approximate" if it has one. From a member
+  they are confirmed. From an agent they are kept as proposed, the mark too, do nothing, and wait for a member.
 - The plan page gets one form, "Who your bills pay": a line for each bill with an agent's proposal if there is one,
-  those words, a tick for "also sells other things", and one button.
+  those words, a tick for "also sells other things", one beside the name for "approximate: the amount changes, and one
+  payment pays it", and one button.
 
 When a member links a payment, the same answer can confirm its name.
 
-**Before anyone confirms,** bills of a fixed amount link by the cent. Variable bills, and those whose price rose,
+**Before anyone confirms,** bills of a fixed amount link by the cent. Approximate bills, others that vary, and those whose price rose,
 are asked about, held for 60 days and then only said.
 
 ## 5. What is stored
@@ -128,7 +136,8 @@ CREATE TABLE bill_payments (
 |---|---|
 | `bill_answers (item_id, due_on)` | What was said of a bill: `paid_in_full`, `paid_another_way`, `skipped`, `still_owed`; by whom and when |
 | `bill_refusals (transaction_id, item_id)` | "This payment isn't that bill's", by whom and when |
-| `bill_names (item_id, words)` | A name, `sells_more`, `proposed` or `confirmed`, by whom and when |
+| `bill_names (item_id, words)` | A name, `sells_more`, `proposed` or `confirmed`, by whom and when. A proposed one also holds whether the agent proposes that the bill is approximate |
+| `planned_item_versions.is_approximate` | The mark. It is the item's, and counts from a month on, like its amount |
 | `cover_dates (cover_id, due_on, minor_units)` | What a cover takes from each date of a bill (§8) |
 | `planned_items.paid_outside_from` | From this date on, coffer can't see this item's payments (§6) |
 | `planned_items.owed_from` | Bills before it are history and owe nothing. Replaces `before_history` and `bill_history_missing` |
@@ -138,6 +147,11 @@ CREATE TABLE bill_payments (
 
 `owed_from` is the first of the month before the item is created, or of that month when the household had no
 transaction before it.
+
+**From which month the mark counts.** Marking counts from the month of the item's first open bill, so what was paid of it in
+part is then all of it. Taking the mark off counts from the month asked for, but never from one up to the last bill that is
+paid only because it is approximate: what was paid stays paid. October's 100 were paid with 85, and November's are open:
+the mark can come off from November on. A bill still open in an earlier month stays approximate.
 
 A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
 can be linked: one debit for two policies is two links. The links of a transaction never add up to more than it. A link
@@ -173,7 +187,9 @@ that this bill now costs 41.
 
 **An agent has less weight, on purpose.** Agents read texts that a bank or a shop wrote. So:
 
-- An agent's link counts for what the payment paid, no more. It teaches no name.
+- An agent's link counts for what the payment paid, no more. It teaches no name. Of an approximate bill it pays all, as any
+  link does, and that isn't reported: the member who marked it said that what is left is free.
+- An agent can propose that a bill is approximate. The mark does nothing until a member confirms it.
 - Whatever an agent closes beyond what was paid is reported for 30 days in one caution, `bill_closed_by_agent`, with
   the way to undo it. Example: 92 of 100 are paid and it says "that was all". The bill is closed, and the caution names
   the missing 8.
@@ -216,6 +232,8 @@ Each write is audited with member and agent, and coffer's own links as `system:b
 | It becomes a transfer between counted accounts | The link counts for nothing while that stands (T6) |
 | The bill's amount, currency or category changes | It counts from a month on. coffer's links from that month on are judged again |
 | The schedule changes | Earlier months keep their dates. In the first month of the new one, links, answers and covers move by order, the first to the first. What has no date left ends, its payment is matched again, and the answer to the `PATCH` lists it |
+| An item is marked approximate | Open bills with a link are paid, from the month of §5 on. Links stay. The others are matched again |
+| The mark is taken off | It counts from the month of §5 on, so no paid bill opens and no link goes |
 | A name is confirmed | What is linked stays. Open bills are matched again |
 | A name, or its "also sells", is changed or removed | coffer's links by name of that item are judged again. The answer lists the bills this opens |
 | The item is paused | It owes nothing. Its links and names stay, so its payments aren't taken for another's. Resuming moves `owed_from` to that month |
@@ -280,7 +298,8 @@ with 100,000 households each. Six things can raise the need, because they bring 
 
 - "still owed" after the 60 days;
 - any other answer about a bill no longer held;
-- a part payment while another payment is in question for the same bill, or is then linked to it. Films of 100 lent 60 to
+- a part payment while another payment is in question for the same bill, or is then linked to it. An approximate bill has
+  no part payments. Films of 100 lent 60 to
   a budget that has 360 with them, and 70 and 30 are in question. Linking the 70 makes coffer link the 30, which are
   the rest to the cent: neither is spending then, and the need goes from 330 to 360;
 - a payment or name that shows an older date of the item was missed (rule 2);
@@ -295,7 +314,8 @@ with 100,000 households each. Six things can raise the need, because they bring 
 over the whole year, every owed bill however old. About 85 bills a household and year. In each household some of:
 
 - rent, phone, internet, a bill every two months, a yearly one, a weekly one, and two bills of one biller;
-- electricity that swings by up to 10, 20 or 40 %; price rises of 5 to 30 % that nobody puts in the plan;
+- electricity that swings by up to 10, 20 or 40 %, and water by up to 10 %, which whoever confirms their names marks
+  approximate; price rises of 5 to 30 % that nobody puts in the plan;
 - a subscription at a shop that also sells other things; a bill paid in two parts, the first anywhere from 20 to 90 %;
 - a cleaner paid in cash each week; a gym cancelled during the year and not in coffer;
 - 0 to 2 purchases a month in each category without a budget and 3 to 7 in the one with;
@@ -306,8 +326,8 @@ paid at once, 2 % are paid short, by 50 to 97 %, and the rest never comes. A bil
 and neither held nor named, or over a tenth of it more is owed than is said. Names are *clear* (each biller has its
 own), *mixed* (65 % have, 20 % share a text with purchases, 15 % have none) or absent. All of these shares are assumed.
 
-**To be measured again:** the rows marked † are from before the owner's decision that only the full amount closes a bill
-(§15). They were measured with 90 %. Runs of the same rules differ a little, since ids are made anew and break ties.
+The new design's rows are for the rules as decided (§15): the full amount closes a bill, and one payment an approximate one.
+Runs of the same rules differ a little, since ids are made anew and break ties.
 
 Per household and year, and for what is held, a day:
 
@@ -316,22 +336,39 @@ Per household and year, and for what is held, a day:
 | **Nobody answers** | | | | | | | | |
 | Main | 2.33 (93 %) | 2.05 | 1.02 | 3.8 / 3.4 | 45 % | 0 | 253 | 208 |
 | Patched branch | 2.15 (85 %) | 1.32 | 1.01 | 3.7 / 1.8 | 50 % | 0 | 255 | 207 |
-| **New,** † nothing confirmed | **0.01 (0.6 %)** | 0.06 | 0.14 | 0.3 / 0.1 | **61 %** | 0 | **358** | 174 |
-| **New,** † names confirmed once, clear | 0.04 (1.5 %) | 0.07 | 0.04 | 0.1 / 0.0 | 34 % | 0 | 203 | 6 |
-| **New,** † the same, mixed | 0.04 (1.5 %) | 0.07 | 0.07 | 0.2 / 0.0 | 44 % | 0 | 260 | 69 |
+| **New,** nothing confirmed | **0.01 (0.5 %)** | 0.06 | 0.14 | 0.3 / 0.1 | **61 %** | 0 | **358** | 174 |
+| **New,** names confirmed once, clear | 0.03 (1.2 %) | 0.06 | 0.04 | 0.1 / 0.0 | 21 % | 0 | 178 | 4 |
+| **New,** the same, mixed | 0.03 (1.2 %) | 0.06 | 0.07 | 0.2 / 0.0 | 37 % | 0 | 244 | 69 |
 | **Answered within a week** | | | | | | | | |
 | Main | 2.50 (100 %) | 2.62 | 1.02 | 2.5 / 2.5 | 26 % | 31 | 91 | 256 |
 | Patched branch | 2.47 (98 %) | 1.80 | 1.02 | 2.4 / 1.2 | 26 % | 35 | 93 | 247 |
-| **New,** † a member, clear names | **0.03 (1.3 %)** | 0.06 | 0.03 | 0.0 / 0.0 | **5 %** | **15** | **6** | 4 |
-| **New,** † a member, mixed names | 0.04 (1.6 %) | 0.07 | 0.05 | 0.1 / 0.0 | 12 % | 21 | 30 | 4 |
-| **New,** † a member, no names | 0.04 (1.8 %) | 0.11 | 0.11 | 0.2 / 0.0 | 24 % | 33 | 78 | 4 |
-| **New,** † only an agent, no name confirmed | 0.04 (1.8 %) | 0.10 | 0.11 | 0.2 / 0.1 | 31 % | 40 | 107 | 3 |
+| **New,** a member, clear names | **0.02 (0.9 %)** | 0.04 | 0.02 | 0.0 / 0.0 | **2 %** | **13** | **7** | 1 |
+| **New,** a member, mixed names | 0.03 (1.3 %) | 0.06 | 0.04 | 0.1 / 0.0 | 10 % | 19 | 31 | 1 |
+| **New,** a member, no names | 0.04 (1.7 %) | 0.10 | 0.08 | 0.2 / 0.0 | 24 % | 33 | 79 | 2 |
+| **New,** only an agent, no name confirmed | 0.04 (1.7 %) | 0.10 | 0.08 | 0.2 / 0.0 | 30 % | 39 | 106 | 1 |
 | **Answered after 45 days** | | | | | | | | |
 | Main | 2.49 (99 %) | 2.24 | 1.02 | 3.1 / 3.0 | 40 % | 12 | 189 | 223 |
-| **New,** † mixed names | 0.06 (2.3 %) | 0.09 | 0.08 | 0.1 / 0.1 | 30 % | 17 | 106 | 4 |
+| **New,** mixed names | 0.05 (2.0 %) | 0.09 | 0.07 | 0.1 / 0.0 | 26 % | 16 | 105 | 2 |
 | **One answer in ten wrong** | | | | | | | | |
 | Main | 2.50 (100 %) | 2.80 | 1.02 | 2.5 / 2.4 | 26 % | 30 | 89 | 262 |
-| **New,** † mixed names | 0.32 (13 %) | 0.53 | 0.17 | 0.1 / 0.0 | 12 % | 20 | 28 | 43 |
+| **New,** mixed names | 0.34 (14 %) | 0.52 | 0.14 | 0.1 / 0.0 | 10 % | 19 | 29 | 40 |
+
+**What the owner's two decisions did,** on the same households. Asking for the full amount alone made coffer ask more and
+warn on more days for nothing, because electricity is rarely exactly what was planned. Approximate bills take that back
+and more. Without confirmed names neither changes anything, since both work through a name:
+
+| | Closed at 90 % (before) | Full amount only | **Full amount, and approximate bills** |
+|---|---|---|---|
+| A member answers, clear names: answers a year | 15 | 20 | **13** |
+| – days with a needless warning | 5 % | 10 % | **2 %** |
+| A member answers, mixed names: answers a year | 21 | 24 | **19** |
+| – days with a needless warning | 12 % | 15 % | **10 %** |
+| Names confirmed once and nobody answers, clear: days with a needless warning | 34 % | 49 % | **21 %** |
+| – the same, mixed | 44 % | 53 % | **37 %** |
+| A member answers, no names: answers, needless days | 33, 24 % | 33, 24 % | 33, 24 % |
+
+This is the best case for approximate bills: every bill that varies is marked on the day its name is confirmed, and none is
+ever above 140 % of its plan or paid in two parts.
 
 The new design's rows can be run again on the same households:
 `cargo test -p coffer-domain --lib the_whole_table -- --ignored --nocapture`.
@@ -346,17 +383,19 @@ carry over.
 - With nothing confirmed and nobody answering, it warns on more days than main (61 against 45 %) and holds more than
   is owed (358 against 253 a day), because it doesn't forget the cleaner and the electricity. It holds 174 a day too
   little, against main's 208.
-- A bill paid a little short, or planned a little too high, stays open for the rest until somebody answers.
-- A wrong "paid another way" hides a bill, and nothing can catch that: with one wrong answer in ten, 13 % of the bills
+- A bill paid a little short, or planned a little too high, stays open for the rest until somebody answers, unless it is
+  approximate.
+- An approximate bill of which only a part was paid is closed without a word: with 5 paid of 100, nothing is held.
+- A wrong "paid another way" hides a bill, and nothing can catch that: with one wrong answer in ten, 14 % of the bills
   never paid.
-- Paying the oldest open date closes a missed bill a little more often: 1.3 % silent instead of 1.0.
+- Paying the oldest open date closes a missed bill a little more often: 1.3 % silent instead of 1.0 (measured when 90 % closed a bill).
 
-**What decided the rules** (clear names, answered within a week, unless it says otherwise; measured with 90 % but
-for the first row):
+**What decided the rules** (clear names, answered within a week, unless it says otherwise; measured when 90 % closed a
+bill and none was approximate, but for the first row):
 
 | Question | Result |
 |---|---|
-| From what share a confirmed name closes a bill | 75 %: 13 answers, 3 % needless days, and one short payment in three loses its rest in silence. 90 %: 15, 5 %, and one in forty, plus one in six that loses a tenth or less. 95 %: 17 and 8 %. **100 %: 20 and 11 %,** the owner's choice (§15) |
+| From what share a confirmed name closes a bill | 75 %: 13 answers, 3 % needless days, and one short payment in three loses its rest in silence. 90 %: 15, 5 %, and one in forty, plus one in six that loses a tenth or less. 95 %: 17 and 8 %. **100 %: 20 and 10 %,** the owner's choice, and 13 and 2 % with approximate bills (§15) |
 | Upper limit | With none, unrelated later payments close what is left of a bill: 0.13 short bills silent instead of 0.03. Twice the bill costs no answer, but no payment here is above 140 %, so the figure is a choice |
 | Linking parts | Without, unanswered: 486 a day held too much instead of 203 |
 | Does the biller sell other things | Not asked: 4.4 % silent. Counted by coffer from past payments: 2.3 %. Told by the member: 1.3 % |
@@ -409,6 +448,7 @@ part of `months.rs`, about 1,000 lines. An estimate of what is added, without te
   "also sells". The form shows the plain counts, and a member or an agent chooses.
 - **Refunds linked to the bill they undo.** Until then today's caution says so.
 - **One name on several bills** linked by nearness of amount. Until then coffer asks.
+- **Letting what is left of a bill accumulate** from month to month, instead of being free: separate work.
 - Links for planned income, and raising a planned amount without being asked.
 
 ## 14. Plan
@@ -436,9 +476,11 @@ Each step is one pull request. Main may release after every step but 8, which wa
    the agent and more needless warnings (§9). If agents could confirm, a shop's text that misleads one once could close a
    bill every month.
 2. **A bill is paid when its full amount is.** Example: of a rent of 1,000, 920 are paid: 80 stay held and said until they
-   are paid or somebody says "that was all". It costs about 5 more answers a year than closing at 90 %. Still open with
-   the owner: a tick "amount changes" for bills like electricity, under which one payment with the name pays the bill at
-   any amount.
+   are paid or somebody says "that was all". By itself it costs about 5 more answers a year than closing at 90 %.
+   **A bill marked approximate is paid by one payment,** at any amount up to twice the plan under its confirmed name, or by
+   any link by hand. Example: electricity is planned at 100 and 85 are paid. It is paid, the 15 are free, and next month is
+   planned at 100 again. A member marks it, in the form for names, and an agent may propose it. With it a year takes about
+   13 answers instead of 20 (§9). The cost: if the biller takes the money in two parts, the first closes the bill.
 3. **An unanswered bill is held for 60 days,** then only said, unless someone answers "still owed" or a later date was paid
    under a confirmed name. Example: a gym of 40 a month, cancelled in June and never ended in coffer, holds 80 in October
    and not 160, and the caution still names all four. A rent missed in September stays held, because October's was paid.
