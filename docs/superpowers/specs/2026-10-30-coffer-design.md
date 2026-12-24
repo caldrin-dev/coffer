@@ -168,7 +168,7 @@ Entities (names indicative; the builder chooses exact schema):
   more **splits** (category, amount, optional goal link) summing to the
   amount. An uncategorized transaction has zero splits.
 - **CategoryGroup / Category** — user-defined, ordered, archivable. Category
-  kind: `expense` | `income` | `transfer`. Ships with no categories (an
+  kind: `expense` | `income` | `transfer`. Category `set_apart` mark (§6.9). Ships with no categories (an
   optional, generic starter set may be offered via an API call; the builder
   decides).
 - **Rule** — ordered; conditions on the description (contains or starts with,
@@ -494,6 +494,19 @@ March?").
   excluding `transfer` categories; income separately. What it counts, and how it differs
   from plan vs. actual, is in
   [the plan 9 document](../plans/2026-12-22-coffer-09-spending-report.md).
+- **Spending against the same time last year:** the month, quarter or year so far, through
+  the household's today, against the same dates a year earlier (29 February against the
+  28th), or up to 10 calendar years, each to the same day and, once over, whole. Every figure
+  is the spending report's for those dates, from the same read, per currency. A category has a
+  `set_apart` mark, the household's, off by default, for what is big and not monthly, such as
+  taxes or school: its spending is beside the `everyday`, in every period at once, and the two
+  add up to the whole. Outflows with no category have their own figure. An earlier period that
+  begins before the household's first posted transaction has no figures, with `history_from`:
+  too short a history isn't 0. The figures of a period stay when only some accounts' histories
+  begin after it does, and a caution names each such account money is spent from with the day
+  of its first posted transaction: it may be new, or its bank gave only its last months.
+  Narrowed to a category, each period has its 10 largest purchases. Its access is the spending
+  report's.
 - **Plan vs. actual** per category per month: planned (occurrences normalized
   into months), actual, difference; and a rolling average of actuals per
   category over a window. This is the data the future self-correcting plan

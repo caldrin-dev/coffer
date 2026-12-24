@@ -20,7 +20,7 @@ const MAX_MONTHS: i64 = 36;
 const PERIOD_REVERSED: &str = "from must not be after to";
 const PERIOD_TOO_LONG: &str = "a report covers at most 36 months";
 const LIMIT_OUT_OF_RANGE: &str = "limit must be 1 to 200";
-const TOO_LARGE: &str = "the report's totals are too large to represent";
+pub(super) const TOO_LARGE: &str = "the report's totals are too large to represent";
 const UNKNOWN_ACCOUNT: &str = "the account does not exist";
 const UNKNOWN_CATEGORY: &str = "the category does not exist";
 const UNKNOWN_GROUP: &str = "the category group does not exist";
@@ -108,7 +108,7 @@ impl Ledger {
     }
 
     /// Refuses a filter that names nothing, which would answer as if nothing was spent.
-    async fn check_filter(&self, filter: SpendingFilter) -> Result<(), LedgerError> {
+    pub(super) async fn check_filter(&self, filter: SpendingFilter) -> Result<(), LedgerError> {
         if let Some(account) = filter.account {
             match self.store.get_account(account).await {
                 Ok(_) => {}

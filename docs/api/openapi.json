@@ -1506,7 +1506,7 @@
           "categories"
         ],
         "summary": "Changes a category.",
-        "description": "Changes the fields given: name, kind, position, group (moving it) or archived. An archived category takes no new splits; its existing splits stay. Its kind can't change while a planned item uses it. Needs `write`; a token with account grants also needs `all` at `write`.",
+        "description": "Changes the fields given: name, kind, position, group (moving it), archived or `set_apart`, one mark for the whole household that keeps its spending apart from the everyday in `getSpendingComparison`, past periods included. An archived category takes no new splits; its existing splits stay. Its kind can't change while a planned item uses it. Needs `write`; a token with account grants also needs `all` at `write`.",
         "operationId": "updateCategory",
         "parameters": [
           {
@@ -7219,6 +7219,130 @@
         ]
       }
     },
+    "/api/v1/reports/spending-comparison": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Spending compared.",
+        "description": "Spending so far this month, quarter or year against the same dates a year earlier, with what is big and not monthly kept apart. What counts, and how, is what `getSpending` counts: a period's `total` is its `spending.total` for the same dates. There is one entry per currency, never converted or added to another.\n\n`periods` says the dates, both included, the current one first, through the household's today. 29 February compares with the 28th. `years` goes back up to 10 calendar years, each to the same day of the year (`same_dates`) and then whole (`whole`), so a year is in it twice: never add the two. Every `figures` and `amounts` has one entry per period, in that order.\n\n`history_from` is the day of the household's first posted transaction. An earlier period that begins before it has `history_too_short` and `null` figures: there is nothing to compare with, which isn't 0. `years` ends with the first such year.\n\nEach account has a history of its own, often only a bank's last months when it was connected. `cautions` has an `account_history_starts_later` for each account money is spent from whose first posted transaction, `first_on`, is after an earlier period with figures begins. Every period whose `from` is before `first_on` leaves out what the account spent until then, so say it with the figures, which stay as they are: last year may only look cheaper. The account may also be new: coffer can't tell. With `category` it is named whether or not it ever spent in it.\n\n`everyday` and `set_apart` add up to `total`, except `count`. A category is set apart with `updateCategory`, for every period at once, past ones included. `everyday_lines` and `set_apart_lines` have a line for each category with something in any period. `uncategorized` counts the outflows with no category yet, never in `total`. The other figures are those of `getSpending`, as are the `cautions`, for any of the periods.\n\nWith `category`, everything is narrowed to it, `uncategorized` is empty, and each period has `largest_purchases`: the 10 transactions that spent the most in it, by their splits there alone, less what was taken back in the same transaction. A refund by itself is in the total and isn't a purchase. An unknown category is 422, and so is a total too large to represent.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "operationId": "getSpendingComparison",
+        "parameters": [
+          {
+            "name": "span",
+            "in": "query",
+            "description": "This calendar month, quarter or year so far, or up to 10 `years`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "What is compared, always so far, through the household's today.",
+              "enum": [
+                "month",
+                "quarter",
+                "year",
+                "years"
+              ]
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Only this category, with its largest purchases.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The comparison.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpendingComparison"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/rules": {
       "get": {
         "tags": [
@@ -11420,6 +11544,13 @@
             "description": "0 to 10000.",
             "maximum": 10000,
             "minimum": 0
+          },
+          "set_apart": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true` keeps its spending apart from the everyday when periods are compared, past ones\nincluded. For what is big and not monthly, such as taxes or school."
           }
         },
         "additionalProperties": false
@@ -11448,7 +11579,8 @@
           "name",
           "kind",
           "position",
-          "archived"
+          "archived",
+          "set_apart"
         ],
         "properties": {
           "archived": {
@@ -11473,6 +11605,10 @@
             "format": "int32",
             "description": "Its place within its group: lower first, ties oldest first.",
             "minimum": 0
+          },
+          "set_apart": {
+            "type": "boolean",
+            "description": "`true` for what is big and not monthly, such as taxes or school: `getSpendingComparison`\nkeeps its spending apart from the everyday."
           }
         }
       },
@@ -12473,6 +12609,188 @@
           }
         }
       },
+      "ComparedLine": {
+        "type": "object",
+        "description": "One category.",
+        "required": [
+          "category",
+          "name",
+          "amounts"
+        ],
+        "properties": {
+          "amounts": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Money"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "One per entry of `periods`, in its order; `null` where the history is too short."
+          },
+          "category": {
+            "$ref": "#/components/schemas/CategoryId"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ComparedPeriod": {
+        "type": "object",
+        "description": "One period compared.",
+        "required": [
+          "from",
+          "to",
+          "covers",
+          "history_too_short"
+        ],
+        "properties": {
+          "covers": {
+            "$ref": "#/components/schemas/PeriodCovers"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "history_too_short": {
+            "type": "boolean",
+            "description": "It begins before `history_from`, so its figures are `null`: there is nothing to compare\nwith."
+          },
+          "to": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day, included."
+          }
+        }
+      },
+      "ComparedSums": {
+        "type": "object",
+        "description": "What spending adds up to, positive for money spent and net of refunds.",
+        "required": [
+          "amount",
+          "count",
+          "for_goals",
+          "left_out",
+          "possible_duplicate",
+          "possible_duplicate_lowering"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many transactions `amount` is made of.",
+            "minimum": 0
+          },
+          "for_goals": {
+            "$ref": "#/components/schemas/Money",
+            "description": "How much of `amount` is linked to goals."
+          },
+          "left_out": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Money left out of `amount` because its provider removed the transaction or revised it\naway from its splits."
+          },
+          "possible_duplicate": {
+            "$ref": "#/components/schemas/Money",
+            "description": "How much of `amount` is on transactions flagged as possible duplicates."
+          },
+          "possible_duplicate_lowering": {
+            "$ref": "#/components/schemas/Money",
+            "description": "How much `amount` is lowered by transactions flagged as possible duplicates."
+          }
+        }
+      },
+      "ComparisonCaution": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The first posted transaction coffer has on this account is on `first_on`, after an\nearlier period begins. Every period whose `from` is before `first_on` leaves out\nwhatever the account spent until then, so it may look cheaper than it was. The account\nmay be new, or its bank may have given only its last months: coffer can't tell.",
+            "required": [
+              "account",
+              "first_on",
+              "kind"
+            ],
+            "properties": {
+              "account": {
+                "$ref": "#/components/schemas/AccountId"
+              },
+              "first_on": {
+                "type": "string",
+                "format": "date"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "account_history_starts_later"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The legs of this transfer link between counted accounts in two currencies differ by\nmore than the tolerance at the rate for the day they posted, such as for a slipped\ndecimal point. The link still counts as moved money, so spending may be missing until a\nperson checks it.",
+            "required": [
+              "link",
+              "outflow",
+              "inflow",
+              "expected_inflow",
+              "rate_on",
+              "manual_rate",
+              "kind"
+            ],
+            "properties": {
+              "expected_inflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What the outflow comes to in the inflow's currency at the rate used."
+              },
+              "inflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What arrived."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transfer_link_rate_mismatch"
+                ]
+              },
+              "link": {
+                "$ref": "#/components/schemas/TransferLinkId"
+              },
+              "manual_rate": {
+                "type": "boolean",
+                "description": "An admin entered a rate used."
+              },
+              "outflow": {
+                "$ref": "#/components/schemas/Money",
+                "description": "What left, negative."
+              },
+              "rate_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date of the older rate used."
+              }
+            }
+          }
+        ],
+        "description": "What a comparison can't settle by itself."
+      },
+      "ComparisonSpan": {
+        "type": "string",
+        "description": "What is compared, always so far, through the household's today.",
+        "enum": [
+          "month",
+          "quarter",
+          "year",
+          "years"
+        ]
+      },
       "ConnectionId": {
         "type": "string",
         "format": "uuid",
@@ -12763,6 +13081,49 @@
         "type": "string",
         "description": "An active ISO 4217 currency code; its exponent gives the minor unit (USD 2, JPY 0).",
         "pattern": "^[A-Z]{3}$"
+      },
+      "CurrencyComparison": {
+        "type": "object",
+        "description": "One currency's answer.",
+        "required": [
+          "currency",
+          "figures",
+          "everyday_lines",
+          "set_apart_lines"
+        ],
+        "properties": {
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "everyday_lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComparedLine"
+            },
+            "description": "The lines `everyday` is made of. Largest first in the current period, then in each\nearlier one, then by name."
+          },
+          "figures": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/PeriodFigures"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "One per entry of `periods`, in its order; `null` where the history is too short."
+          },
+          "set_apart_lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComparedLine"
+            },
+            "description": "The lines `set_apart` is made of, in the same order."
+          }
+        }
       },
       "CurrencyProjection": {
         "type": "object",
@@ -14793,6 +15154,44 @@
           }
         }
       },
+      "LargePurchase": {
+        "type": "object",
+        "description": "A transaction that spent in the category compared.",
+        "required": [
+          "transaction",
+          "posted_on",
+          "description",
+          "amount",
+          "possible_duplicate"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What it spent in the category, positive: only its splits there."
+          },
+          "description": {
+            "type": "string"
+          },
+          "payee": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The payee members see."
+          },
+          "possible_duplicate": {
+            "type": "boolean",
+            "description": "It may be a copy of another transaction."
+          },
+          "posted_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "transaction": {
+            "$ref": "#/components/schemas/TransactionId"
+          }
+        }
+      },
       "LineSource": {
         "oneOf": [
           {
@@ -16630,6 +17029,53 @@
           },
           "transaction": {
             "$ref": "#/components/schemas/TransactionId"
+          }
+        }
+      },
+      "PeriodCovers": {
+        "type": "string",
+        "description": "Which dates of its month, quarter or year a period covers.",
+        "enum": [
+          "so_far",
+          "same_dates",
+          "whole"
+        ]
+      },
+      "PeriodFigures": {
+        "type": "object",
+        "description": "One period's figures in one currency.",
+        "required": [
+          "total",
+          "everyday",
+          "set_apart",
+          "uncategorized"
+        ],
+        "properties": {
+          "everyday": {
+            "$ref": "#/components/schemas/ComparedSums",
+            "description": "Spending in the categories not set apart."
+          },
+          "largest_purchases": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/LargePurchase"
+            },
+            "description": "Up to 10, largest first, when the comparison is narrowed to a category."
+          },
+          "set_apart": {
+            "$ref": "#/components/schemas/ComparedSums",
+            "description": "Spending in the categories set apart, such as taxes or school."
+          },
+          "total": {
+            "$ref": "#/components/schemas/ComparedSums",
+            "description": "All the spending: `everyday` plus `set_apart`, except `count`, since a transaction\nsplit over both is one here."
+          },
+          "uncategorized": {
+            "$ref": "#/components/schemas/SpendingWithoutSplits",
+            "description": "Outflows with no category yet. Never in `total`."
           }
         }
       },
@@ -18661,6 +19107,50 @@
           },
           "provider_account": {
             "$ref": "#/components/schemas/ProviderAccountId"
+          }
+        }
+      },
+      "SpendingComparison": {
+        "type": "object",
+        "description": "The answer.",
+        "required": [
+          "span",
+          "periods",
+          "currencies",
+          "cautions"
+        ],
+        "properties": {
+          "cautions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComparisonCaution"
+            },
+            "description": "What to say with the figures, or a person should look at. It changes no amount."
+          },
+          "currencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CurrencyComparison"
+            },
+            "description": "One per currency with spending or uncategorized outflows, ordered by it."
+          },
+          "history_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day of the household's first posted transaction; `null` when it has none."
+          },
+          "periods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComparedPeriod"
+            },
+            "description": "The current one first, then back in time."
+          },
+          "span": {
+            "$ref": "#/components/schemas/ComparisonSpan"
           }
         }
       },
