@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
 
-use super::{OccurrenceId, Pool, occurrence_of};
+use super::{OccurrenceId, occurrence_of};
+use crate::bills::TakenFromBudgets;
 use crate::forecast::bill_matching::{Bill, Seen};
 use crate::forecast::reduction::{PoolKey, reduce};
 use crate::forecast::{ForecastError, ForecastInput, ItemInput, SpentTransaction, months_after};
@@ -24,8 +25,10 @@ pub(super) struct ThisMonth {
     paid_with: BTreeSet<RowId>,
     /// Every payment the forecast took for a bill, whichever month's.
     took: BTreeSet<RowId>,
-    /// What its bills leave to its budgets.
-    pub(super) pools: BTreeMap<PoolKey, Pool>,
+    /// What each category and currency spent in it.
+    pub(super) spent: BTreeMap<PoolKey, i128>,
+    /// What its bills take of that.
+    pub(super) taken: TakenFromBudgets,
 }
 
 impl ThisMonth {
@@ -39,7 +42,8 @@ impl ThisMonth {
             paid_early: BTreeSet::new(),
             paid_with: BTreeSet::new(),
             took: BTreeSet::new(),
-            pools: BTreeMap::new(),
+            spent: reduction.spent,
+            taken: reduction.answers.taken().clone(),
         };
         for (position, (bill, seen)) in reduction.bills.iter().zip(&matching.seen).enumerate() {
             let at = match *seen {
@@ -58,21 +62,6 @@ impl ThisMonth {
                 }
                 read.paid_with.insert(id_of(row));
             }
-        }
-        for (&key, &spent) in &reduction.spent {
-            let of_key = |pools: &BTreeMap<PoolKey, i128>| pools.get(&key).copied().unwrap_or(0);
-            // Bills claim no more than there is, where the forecast's budgets just find nothing
-            // left.
-            let on_budgets =
-                of_key(&reduction.left_to_budgets).max(of_key(&reduction.unclaimed).min(0));
-            read.pools.insert(
-                key,
-                Pool {
-                    spent,
-                    on_budgets,
-                    claimed: 0,
-                },
-            );
         }
         Ok(read)
     }

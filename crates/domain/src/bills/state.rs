@@ -9,9 +9,11 @@ use super::book::{Book, Closed, Standing, days_from};
 use super::budgets::{BudgetSpending, spending};
 use super::caution::{BillUnpaid, unpaid};
 use super::may_be::{Candidates, candidates};
+use super::todays::{ByTodaysRules, TakenFromBudgets};
 use super::types::{BillId, BillLink, BillSaid, BillsInput, LinkNotCounted};
-use crate::ids::{CategoryId, PlannedItemId};
+use crate::ids::{CategoryId, PlannedItemId, TransactionId};
 use crate::money::Money;
+use crate::plan::SettlementKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BillState {
@@ -42,10 +44,33 @@ pub struct Bill {
     pub held_minor: i64,
     /// Somebody said it is still owed, so it isn't asked about again.
     pub is_said_owed: bool,
-    /// The links that count, in a fixed order.
+    /// The links that count, in a fixed order. Today's rules make none.
     pub payments: Vec<BillLink>,
+    /// What paid it, by whichever rules.
+    pub paid_by: Vec<PaidWith>,
     /// The payments that may be its own.
     pub may_be_paid_by: Candidates,
+    pub by_todays_rules: ByTodaysRules,
+}
+
+/// What one payment paid of a bill, in the bill's currency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaidWith {
+    pub transaction: TransactionId,
+    pub posted_on: Date,
+    pub amount_minor: i64,
+}
+
+impl Bill {
+    /// How somebody's word closed it, when no payment did.
+    #[must_use]
+    pub fn closed_by_word(&self) -> Option<SettlementKind> {
+        match self.state {
+            BillState::Skipped => Some(SettlementKind::Skipped),
+            BillState::Paid if self.paid_by.is_empty() => Some(SettlementKind::Paid),
+            BillState::Paid | BillState::Open | BillState::ToCome => None,
+        }
+    }
 }
 
 /// Every bill from its item's `owed_from` on, and what follows from them.
@@ -55,9 +80,27 @@ pub struct Bills {
     unpaid: Vec<BillUnpaid>,
     spending: Vec<BudgetSpending>,
     not_counted: Vec<LinkNotCounted>,
+    taken: TakenFromBudgets,
 }
 
 impl Bills {
+    /// What today's rules say (step 7 of the design's plan), until [`Bills::new`] takes over in
+    /// step 9. Of the bills it holds only those that these rules look at or that somebody
+    /// settled: any other is still to come. They have no links and no cautions of their own, and
+    /// say what bills take off budgets in [`Bills::taken`], so the other answers are empty.
+    pub(crate) fn by_todays_rules(
+        bills: impl IntoIterator<Item = Bill>,
+        taken: TakenFromBudgets,
+    ) -> Self {
+        Self {
+            by_id: bills.into_iter().map(|bill| (bill.id, bill)).collect(),
+            unpaid: Vec::new(),
+            spending: Vec::new(),
+            not_counted: Vec::new(),
+            taken,
+        }
+    }
+
     /// Reads the links as they are. It makes none: [`match_payments`](super::match_payments)
     /// does.
     #[must_use]
@@ -85,7 +128,22 @@ impl Bills {
             unpaid,
             spending,
             not_counted: book.not_counted,
+            taken: TakenFromBudgets::default(),
         }
+    }
+
+    /// The bills of `item`, by date.
+    pub fn of(&self, item: PlannedItemId) -> impl Iterator<Item = &Bill> {
+        let on = |on| BillId { item, on };
+        let dates = on(Date::MIN)..=on(Date::MAX);
+        self.by_id.range(dates).map(|(_, bill)| bill)
+    }
+
+    /// What bills take off budgets by today's rules. Empty by the new ones, which say it in
+    /// [`Bills::spending`].
+    #[must_use]
+    pub fn taken(&self) -> &TakenFromBudgets {
+        &self.taken
     }
 
     /// Every bill, by item and then date.
@@ -170,7 +228,16 @@ fn read(book: &Book<'_>, bill: &Standing<'_>, day: Date, is_seen: bool, lent: i1
     let is_unpaid = matches!(state, BillState::ToCome | BillState::Open);
     let unpaid = if is_unpaid { bill.left() } else { 0 };
     let held = if is_held { (unpaid - lent).max(0) } else { 0 };
+    let paid_by = bill.links.iter().filter_map(|link| {
+        Some(PaidWith {
+            transaction: link.transaction,
+            posted_on: book.payment(link.transaction)?.payment.posted_on,
+            amount_minor: link.amount_minor,
+        })
+    });
     Bill {
+        paid_by: paid_by.collect(),
+        by_todays_rules: ByTodaysRules::default(),
         id: bill.id(),
         state,
         amount: bill.due.amount,
