@@ -7,6 +7,7 @@ mod app_sessions;
 mod audit;
 mod balances;
 mod bills;
+mod busy;
 mod categories;
 mod connections;
 mod convert;
@@ -74,6 +75,7 @@ pub use bills::{
     BillAmountRecord, BillAnswerRecord, BillNameRecord, BillNameState, BillPauseRecord,
     BillPaymentRecord, BillRecords, BillRefusalRecord, LinkMadeBy, SaidBy,
 };
+pub use busy::{AtOnce, Busiest, BusyCredential, Credential, Going};
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
     NewCategoryGroup,

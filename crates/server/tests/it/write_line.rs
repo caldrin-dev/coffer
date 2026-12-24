@@ -18,11 +18,11 @@ use axum::http::{Request, StatusCode, header};
 use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
 use coffer_domain::ids::AgentTokenId;
 use coffer_domain::time::Clock as _;
-use coffer_server::auth::{AuthError, Check, NewToken};
+use coffer_server::auth::{AuthError, COOKIE_NAME, Check, NewToken};
 use coffer_server::http::router;
 use coffer_server::secrets::{SecretToken, TokenKind};
 use coffer_server::testkit::{TestServer, session_of, unlimited_areas};
-use coffer_store::{SessionRecord, Store, StoreTx};
+use coffer_store::{Credential as AskedWith, SessionRecord, Store, StoreTx};
 use jiff::SignedDuration;
 use secrecy::ExposeSecret as _;
 use serde_json::json;
@@ -243,6 +243,49 @@ async fn waiting_writes_leave_reads_and_the_health_check_alone() {
     for write in writes {
         assert_eq!(write.await.unwrap(), StatusCode::CREATED);
     }
+}
+
+/// What the busiest moment is told from: a request is its credential's, by API, MCP or page,
+/// from its credential's check to its answer, and one in line for the write lock waits.
+#[tokio::test]
+async fn requests_are_counted_for_their_credential_and_those_in_line_apart() {
+    let world = world().await;
+    let store = &world.server.store;
+    let app = router(world.server.app_state());
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}).to_string();
+    let mut mcp = with_token(&world.token, "POST", "/mcp", Body::from(list));
+    let accept = "application/json, text/event-stream".parse().unwrap();
+    mcp.headers_mut().insert(header::ACCEPT, accept);
+    let cookie = format!("{COOKIE_NAME}={}", world.cookie.expose_secret());
+    let page = Request::get("/more").header(header::COOKIE, cookie);
+    assert_eq!(status(&app, mcp).await, StatusCode::OK);
+    let page = status(&app, page.body(Body::empty()).unwrap()).await;
+    let nobody = Request::get("/api/v1/me").body(Body::empty()).unwrap();
+    assert_eq!(status(&app, nobody).await, StatusCode::UNAUTHORIZED);
+
+    let before = store.take_busiest().credentials;
+    assert_eq!(page, StatusCode::OK);
+    assert_eq!(before.len(), 2, "one token and one session");
+    assert!(before.iter().all(|one| one.requests == 1));
+
+    let held = store.begin().await.unwrap();
+    let body = Body::from(json!({"name": "Group"}).to_string());
+    let write = with_token(&world.token, "POST", "/api/v1/category-groups", body);
+    let write = tokio::spawn(app.clone().oneshot(write));
+    writers_in_line(store, 1).await;
+    let me = with_token(&world.token, "GET", "/api/v1/me", Body::empty());
+    assert_eq!(status(&app, me).await, StatusCode::OK);
+    drop(held);
+    assert_eq!(write.await.unwrap().unwrap().status(), StatusCode::CREATED);
+
+    let busiest = store.take_busiest();
+    let [one] = busiest.credentials.as_slice() else {
+        panic!("only the token asked")
+    };
+    assert_eq!(one.credential, AskedWith::Agent(world.token_id));
+    assert_eq!((one.requests, one.waiting.peak), (2, 1));
+    assert_eq!(busiest.writers_in_line, 1);
+    assert_eq!(store.take_busiest().credentials, [], "all ended");
 }
 
 /// Behind a long write a request goes on unrecorded after its second in line, and the next one

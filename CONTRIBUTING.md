@@ -106,6 +106,15 @@ The known answers are the same on any day, which is checked on today and on temp
 seeded as of the first of this month and the last of the previous one, asked about by date
 through the forecast's `as_of` and net worth's `to`.
 
+After them, `staging/e2e/baseline/` replays the most a household does at once: three agents, the
+phone app opening, a browser, 500 purchases entered one by one and a bank's first sync, on one
+processor and 512 MiB. It fails when any of these requests is refused or fails, never for how long
+one took, and prints how many each credential had running and waiting. To run it alone:
+
+```sh
+scripts/staging.sh test --project=baseline --no-deps
+```
+
 ### Agent evals
 
 `staging/evals/` has real agents, Claude Code and Codex, do six everyday chores on a server of
