@@ -44,7 +44,8 @@ pub struct Line {
     pub amount: Money,
     /// The amount as the file wrote it, in the file's sign.
     pub amount_raw: String,
-    /// Without surrounding whitespace; never empty.
+    /// Without format characters or surrounding whitespace, like the two
+    /// texts below; never empty.
     pub description: String,
     pub merchant: Option<String>,
     /// Who bought it.

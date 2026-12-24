@@ -310,29 +310,58 @@ fn refuses_a_file_with_no_final_line_and_checks_the_lines_that_are_not() {
 
 #[test]
 fn takes_what_is_at_a_limit() {
-    for (name, rows) in [
-        ("description", vec![row(WORDING, &"é".repeat(500))]),
-        ("merchant", vec![row(SHOP, &"é".repeat(200))]),
-        ("buyer", vec![row(HOLDER, &"é".repeat(100))]),
-        ("tomorrow", vec![row(SETTLED, "12/25/2026")]),
-        ("400 days", vec![GOOD.to_owned(), row(MADE, "10/27/2025")]),
-        ("5,000 lines", vec![GOOD.to_owned(); 5000]),
-    ] {
-        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
-        assert!(read_text(&file(&rows)).is_ok(), "{name}");
-    }
+    let description = one_line(&row(WORDING, &"é".repeat(500))).description;
+    assert_eq!(description, "é".repeat(500));
+    let merchant = one_line(&row(SHOP, &"é".repeat(200))).merchant;
+    assert_eq!(merchant, Some("é".repeat(200)));
+    let buyer = one_line(&row(HOLDER, &"é".repeat(100))).buyer;
+    assert_eq!(buyer, Some("é".repeat(100)));
+    let tomorrow = one_line(&row(SETTLED, "12/25/2026"));
+    assert_eq!(tomorrow.cleared_on, date(2026, 12, 25));
+
+    let statement = read_text(&file(&[GOOD, &row(MADE, "10/27/2025")])).unwrap();
+    assert_eq!(statement.lines.len(), 2, "400 days");
+    assert_eq!(statement.lines[1].made_on, date(2025, 10, 27));
+
+    // Each row differs, so the last one kept is known to be the file's last.
+    let rows: Vec<String> = (1..=5000)
+        .map(|n| row(WORDING, &format!("ROW {n}")))
+        .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    let statement = read_text(&file(&rows)).unwrap();
+    assert_eq!((statement.lines.len(), statement.not_final), (5000, 0));
+    assert!(
+        statement.lines.last()
+            == Some(&Line {
+                number: 5001,
+                made_on: date(2026, 11, 30),
+                cleared_on: date(2026, 12, 1),
+                amount: usd(-1200),
+                amount_raw: "12.00".to_owned(),
+                description: "ROW 5000".to_owned(),
+                merchant: Some("Acme".to_owned()),
+                buyer: Some("Ada".to_owned()),
+            }),
+        "the last of 5,000 lines"
+    );
+
     // Lines that are not final don't count toward the 400 days.
     let old = row(MADE, "01/01/2020").replace("12/01/2026", "");
-    assert!(read_text(&file(&[GOOD, &old])).is_ok());
+    let statement = read_text(&file(&[GOOD, &old])).unwrap();
+    assert_eq!((statement.lines.len(), statement.not_final), (1, 1));
     let columns = format!("{HEADER}{}\n{GOOD}{}\n", ",x".repeat(25), ",".repeat(25));
-    assert!(read_text(&columns).is_ok(), "32 columns");
+    let statement = read_text(&columns).unwrap();
+    assert_eq!(statement.lines.len(), 1, "32 columns");
+    assert_eq!(statement.lines[0].buyer.as_deref(), Some("Ada"));
 }
 
 #[test]
 fn refuses_what_is_too_large() {
     let mut largest = file(&[GOOD]);
     largest.push_str(&"\n".repeat(1_048_576 - largest.len()));
-    assert!(read_text(&largest).is_ok(), "exactly 1 MiB");
+    let statement = read_text(&largest).unwrap();
+    assert_eq!(statement.lines.len(), 1, "exactly 1 MiB");
+    assert_eq!(statement.lines[0], one_line(GOOD), "exactly 1 MiB");
     let columns = format!("{HEADER}{}\n", ",x".repeat(26));
     let commas = file(&[&",".repeat(1_000_000)]);
     for (name, text, code, line) in [
@@ -474,6 +503,166 @@ fn the_print_does_not_change() {
         "s1:650b27b52833d7a8d79bed8411d2ea2f1db96efe4779d7f3c4d89ed5205aeba0:9999"
     );
     assert_eq!(id.len(), 72);
+
+    let largest = one_line(GOOD).print().record_id(NonZeroU32::MAX);
+    assert!(largest.ends_with(":4294967295"), "the largest number");
+    assert_eq!(largest.len(), 78);
+}
+
+/// Format characters show nothing, so they can't tell two purchases apart or
+/// count toward a length.
+#[test]
+fn hidden_characters_are_removed_from_the_text() {
+    let base = one_line(GOOD);
+    for hidden in [
+        "\u{200b}", "\u{200d}", "\u{202e}", "\u{2066}", "\u{ad}", "\u{feff}",
+    ] {
+        let name = hidden.escape_unicode().to_string();
+        for (field, value) in [
+            (WORDING, format!("{hidden}ACME{hidden} STORE 12 {hidden}")),
+            (SHOP, format!("Ac{hidden}me{hidden}")),
+            (HOLDER, format!("{hidden}A{hidden}da")),
+        ] {
+            let line = one_line(&row(field, &value));
+            assert_eq!(
+                (&line.description, &line.merchant, &line.buyer),
+                (&base.description, &base.merchant, &base.buyer),
+                "{name}"
+            );
+            assert_eq!(line.print(), base.print(), "{name}");
+        }
+    }
+    // Removing one between two spaces leaves two, which a print takes as one.
+    let between = one_line(&row(WORDING, "ACME \u{200b} STORE 12"));
+    assert_eq!(between.description, "ACME  STORE 12");
+    assert_eq!(between.print(), base.print(), "between spaces");
+    // One before a surrounding space doesn't keep the space.
+    let edge = one_line(&row(HOLDER, "\u{200b} Ada \u{200b}"));
+    assert_eq!(edge.buyer.as_deref(), Some("Ada"));
+
+    let empty = one_line(&row(SHOP, "\u{200b} \u{200d}"));
+    assert_eq!(empty.merchant, None);
+    let long = format!("{}{}", "é".repeat(500), "\u{200b}".repeat(10));
+    assert_eq!(
+        one_line(&row(WORDING, &long)).description,
+        "é".repeat(500),
+        "the length counts what is left"
+    );
+    assert_refused([
+        bad_field(
+            "a description of hidden characters",
+            WORDING,
+            "\u{200b} \u{202e}",
+            Code::BadText,
+            "Wording",
+        ),
+        bad_field(
+            "a control beside a hidden character",
+            WORDING,
+            "A\u{200b}\tB",
+            Code::BadText,
+            "Wording",
+        ),
+    ]);
+}
+
+#[test]
+fn composed_and_decomposed_text_have_one_print_and_stay_as_read() {
+    for (field, composed, decomposed) in [
+        (WORDING, "CAF\u{c9}", "CAFE\u{301}"),
+        (WORDING, "CAF\u{c9}", "CAFE\u{200d}\u{301}"),
+        (HOLDER, "Ren\u{e9}e", "Rene\u{301}e"),
+    ] {
+        let one = one_line(&row(field, composed));
+        let other = one_line(&row(field, decomposed));
+        assert_eq!(one.print(), other.print(), "{composed}");
+        assert_ne!(
+            (one.description, one.buyer),
+            (other.description, other.buyer),
+            "{composed}"
+        );
+    }
+}
+
+/// The parser drops a second mark itself, after the quotes were checked.
+#[test]
+fn refuses_a_second_byte_order_mark() {
+    let marks = "\u{feff}\u{feff}";
+    let plain = format!("{marks}{}", file(&[GOOD]));
+    let unclosed = format!("{marks}\"{}", file(&[GOOD]));
+    assert_refused([
+        ("two marks", plain.into(), Code::NotText, None, Some(1)),
+        (
+            "two marks and a quote",
+            unclosed.into(),
+            Code::NotText,
+            None,
+            Some(1),
+        ),
+    ]);
+}
+
+#[test]
+fn a_quote_inside_an_unquoted_field_is_read_as_it_is() {
+    let line = one_line(&row(WORDING, "12\" PIZZA"));
+    assert_eq!(line.description, "12\" PIZZA");
+    assert_eq!(line.merchant.as_deref(), Some("Acme"));
+    assert_eq!(line.buyer.as_deref(), Some("Ada"));
+}
+
+/// A valid row and what reading it gives: its description, amount and buyer.
+fn known_row() -> impl Strategy<Value = (String, String, i64, Option<String>)> {
+    let description = "[A-Z0-9é][A-Z0-9é ,\"]{0,20}[A-Z0-9é\"]";
+    let buyer = proptest::option::of("[A-Z][a-z]{0,8}");
+    (description, 1..100_000_000_i64, any::<bool>(), buyer).prop_map(
+        |(description, cents, returned, buyer)| {
+            let (kind, sign, minor) = if returned {
+                ("Returned", "-", cents)
+            } else {
+                ("Bought", "", -cents)
+            };
+            let row = format!(
+                "11/30/2026,12/01/2026,\"{}\",Acme,{kind},{sign}{}.{:02},{}",
+                description.replace('"', "\"\""),
+                cents / 100,
+                cents % 100,
+                buyer.as_deref().unwrap_or_default(),
+            );
+            (row, description, minor, buyer)
+        },
+    )
+}
+
+proptest! {
+    #[test]
+    fn a_valid_file_is_read_as_written(
+        rows in proptest::collection::vec(known_row(), 1..20),
+        end in prop_oneof![Just("\n"), Just("\r\n"), Just("\r")],
+        ended in any::<bool>(),
+    ) {
+        let mut text = HEADER.to_owned();
+        for (row, ..) in &rows {
+            text.push_str(end);
+            text.push_str(row);
+        }
+        if ended {
+            text.push_str(end);
+        }
+        let statement = read_text(&text).unwrap();
+        prop_assert_eq!(statement.not_final, 0);
+        let read: Vec<_> = statement
+            .lines
+            .into_iter()
+            .map(|line| (line.number, line.description, line.amount, line.buyer))
+            .collect();
+        let written: Vec<_> = (2_u32..)
+            .zip(rows)
+            .map(|(number, (_, description, minor, buyer))| {
+                (number, description, usd(minor), buyer)
+            })
+            .collect();
+        prop_assert_eq!(read, written);
+    }
 }
 
 /// Text made of what the reader looks for, so that garbage gets past the header.

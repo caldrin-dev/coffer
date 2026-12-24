@@ -6,6 +6,7 @@ use csv::StringRecord;
 use jiff::civil::Date;
 
 use super::{DateOrder, Flow, Layout, Line, Sign, Statement};
+use crate::sync::provider::is_format_char;
 
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_LINES: u32 = 5_000;
@@ -109,7 +110,13 @@ pub fn read(text: &[u8], layout: &Layout, today: Date) -> Result<Statement, Read
             LineNumbers::new(text).at(error.valid_up_to()),
         )
     })?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text).as_bytes();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // The parser would drop a second mark itself, and read another text than
+    // the one whose quotes were checked.
+    if text.starts_with('\u{feff}') {
+        return Err(ReadError::at(Code::NotText, 1));
+    }
+    let text = text.as_bytes();
     check_quotes(text)?;
 
     let mut records = Records {
@@ -346,10 +353,12 @@ impl Rules<'_> {
             _ => Some(date(columns.cleared_on, layout.cleared_on)?),
         };
 
-        // A text without surrounding whitespace, `None` when nothing is left.
+        // A text without format characters, which show nothing, and then
+        // without surrounding whitespace; `None` when nothing is left.
         let text = |index, column, max| {
             let value: &str = field(index);
-            let trimmed = value.trim();
+            let shown: String = value.chars().filter(|&c| !is_format_char(c)).collect();
+            let trimmed = shown.trim();
             if value.chars().any(char::is_control) || trimmed.chars().count() > max {
                 return Err(refuse(Code::BadText, column));
             }
