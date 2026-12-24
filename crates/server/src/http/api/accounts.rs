@@ -306,9 +306,10 @@ pub(super) async fn list_balances(
     operation_id = "setBalance",
     tag = tags::ACCOUNTS,
     description = "Records the account's balance at the end of `on`, replacing that day's \
-                   balance whatever its source. A linked account's next sync replaces it in \
-                   turn. A day after the household's today is refused with 422 `invalid`. \
-                   Needs `write` on the account.",
+                   balance whatever its source. A new balance from a linked account's bank for \
+                   that day replaces it in turn; a repeated or older one doesn't. A day after \
+                   the household's today is refused with 422 `invalid`. Needs `write` on the \
+                   account.",
     security(("bearer" = [])),
     params(BalancePath),
     request_body = BalanceRequest,

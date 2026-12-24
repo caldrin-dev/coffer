@@ -54,7 +54,9 @@ async fn report(store: &Store, from: &ProviderAccountRecord, day: i8, minor: i64
     let account = from.account.unwrap();
     let balance = snapshot(account, oct(day), minor, BalanceSource::Sync);
     let mut tx = store.begin().await.unwrap();
-    tx.upsert_reported_balance(balance, from.id).await.unwrap();
+    tx.upsert_reported_balance(balance, from.id, None)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 }
 

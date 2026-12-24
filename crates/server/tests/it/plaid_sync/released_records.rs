@@ -3,6 +3,7 @@
 
 use super::{ACCOUNTS, GET_ACCOUNTS, SYNC, World, accounts_answer, page, record, world};
 use axum::http::StatusCode;
+use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::SplitInput;
 use coffer_server::ledger::transactions::TransactionPatch;
 use coffer_server::sync::connections::HELD_AFTER_SYNCS;
@@ -393,6 +394,42 @@ async fn a_pass_stops_saying_the_records_are_fetched_again() {
 
     let passed = world.provider_account(LINE).await.error.unwrap();
     assert!(passed.contains("given up"));
+}
+
+/// The balance of a released account is written in another transaction than the one that
+/// stores its report. A repeat still replaces nothing there, and news still does.
+#[tokio::test]
+async fn a_released_sync_tells_a_repeated_balance_from_news() {
+    for (case, heard_before, expected) in [("a repeat", true, 30_000), ("news", false, 11_050)] {
+        let world = world().await;
+        let checking = world.bound(LINE).await;
+        if heard_before {
+            world.script.page(page(&[], &[], &[], "cursor-0", false));
+            world.sync().await;
+        }
+        let zone = world.server.config.default_timezone.clone();
+        let today = world.server.clock.now().to_zoned_datetime(zone).date();
+        world
+            .server
+            .ledger
+            .set_manual_balance(&world.alice, checking, today, 30_000)
+            .await
+            .unwrap();
+        world.server.inject_source_insert_failure().await;
+        let failing = [record(INJECTED_FAILURE_RECORD_ID, LINE, "9")];
+        let answer = page(&failing, &[], &[], "cursor-1", false);
+        world.script.always(SYNC, StatusCode::OK, answer);
+        world.holds_then_releases().await;
+
+        world.sync().await;
+
+        assert_eq!(world.audits("connection.cursor_passed").await.len(), 1);
+        let latest = world.server.store.latest_balance(checking).await.unwrap();
+        assert!(
+            latest.is_some_and(|latest| latest.balance_minor == expected),
+            "{case}"
+        );
+    }
 }
 
 /// A released account is applied record by record, and if it is unbound its
