@@ -1,10 +1,15 @@
 //! A bank that lists by windows leaves out a posted record it listed before and lists the same
 //! purchase under a new id (spec §8.4, M8). Every case goes through whole sync runs.
 
+mod beside;
+mod covered;
+mod renamed;
+mod returned;
+
 use std::collections::BTreeSet;
 
 use super::{World, fetched, provider_account, txn, world};
-use coffer_domain::ids::{AccountId, TransactionId};
+use coffer_domain::ids::{AccountId, ConnectionId, TransactionId};
 use coffer_domain::sync::SyncRunStatus;
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::Notes;
@@ -22,10 +27,42 @@ struct Bank {
 
 impl Bank {
     async fn new() -> Self {
+        let bank = Self::unbound().await;
+        let account = bank.account;
+        bank.world.bound("acct-1", "USD", account).await;
+        bank
+    }
+
+    /// Nothing the bank lists reaches `account` until it is bound.
+    async fn unbound() -> Self {
         let world = world().await;
         let account = world.account("Checking", "USD").await;
-        world.bound("acct-1", "USD", account).await;
         Self { world, account }
+    }
+
+    async fn bind(&self) {
+        let feed = self.world.provider_account("acct-1").await.id;
+        let syncs = &self.world.server.sync;
+        let bound = syncs.bind(&self.world.alice, feed, self.account).await;
+        bound.unwrap();
+    }
+
+    async fn unbind(&self) {
+        let feed = self.world.provider_account("acct-1").await.id;
+        let syncs = &self.world.server.sync;
+        let unbound = syncs.unbind(&self.world.alice, feed, self.account).await;
+        unbound.unwrap();
+    }
+
+    /// Another connection, the world's from now on, whose account `feed` is bound to
+    /// `account` too.
+    async fn also_fed_by(&mut self, kind: ProviderKind, feed: &str) -> ConnectionId {
+        let member = self.world.alice.member;
+        let server = &self.world.server;
+        let other = server.seed_connection(kind, "Other", member, "https://o");
+        self.world.connection = other.await;
+        self.world.bound(feed, "USD", self.account).await;
+        self.world.connection
     }
 
     /// The bank lists `records` for the last `days` days, a day later than it last did.
@@ -34,10 +71,26 @@ impl Bank {
             .server
             .clock
             .advance(SignedDuration::from_hours(24));
+        self.lists_as("acct-1", days, records).await;
+    }
+
+    /// The same for its account `feed`, on the day it is.
+    async fn lists_as(&self, feed: &str, days: i64, records: &[ProviderTransaction]) {
+        let ended = self.answers(feed, days, records).await;
+        assert_eq!(ended, SyncRunStatus::Succeeded);
+    }
+
+    /// The same, and how the run ended.
+    async fn answers(
+        &self,
+        feed: &str,
+        days: i64,
+        records: &[ProviderTransaction],
+    ) -> SyncRunStatus {
         let start = self.world.days_ago(days);
-        let listed = provider_account("acct-1", "USD", start, records.to_vec());
+        let listed = provider_account(feed, "USD", start, records.to_vec());
         self.world.fake.push(Ok(fetched(vec![listed])));
-        assert_eq!(self.world.sync().await.status, SyncRunStatus::Succeeded);
+        self.world.sync().await.status
     }
 
     async fn lists(&self, records: &[ProviderTransaction]) {
@@ -94,6 +147,16 @@ impl Bank {
         let ledger = self.world.server.app_state().ledger;
         let merged = ledger.merge(&self.world.alice, target, duplicate, false);
         merged.await.map(|_| ())
+    }
+
+    /// A person takes the record the bank calls `id` out of its transaction.
+    async fn unmerge(&self, id: &str) {
+        let from = self.holding(id).await;
+        let mut sources = from.sources.iter();
+        let source = sources.find(|one| one.provider_txn_id == id).unwrap().id;
+        let ledger = self.world.server.app_state().ledger;
+        let parted = ledger.unmerge(&self.world.alice, from.id, source, None);
+        parted.await.unwrap();
     }
 
     async fn dismiss(&self, one: &TransactionRecord) {
