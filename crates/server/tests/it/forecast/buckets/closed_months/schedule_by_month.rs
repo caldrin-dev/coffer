@@ -9,6 +9,7 @@ use super::super::super::{ITEMS, line, monthly, one_off_on, outflow, usd, with};
 use super::{Household, caution_kinds, figures, quarterly};
 
 mod around_a_change;
+mod until_the_new_start;
 
 const REPORT: &str = "/api/v1/reports/plan-vs-actual";
 

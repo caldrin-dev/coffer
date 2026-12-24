@@ -10939,7 +10939,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/BucketPeriod",
-                "description": "The whole months `planned` and `spent` cover, for a budget that repeats less often than\nmonthly; null for any other bucket, which covers `month`."
+                "description": "The whole months `planned` and `spent` cover, for a budget that repeats less often than\nmonthly; null for any other bucket, which covers `month`. A new schedule that starts within\nthe period cuts it short, and `planned` stays whole."
               },
               {
                 "type": "null"
@@ -16893,7 +16893,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/EffectiveFrom",
-                "description": "From when `category`, `amount`, `direction`, `spending`, `tier` and `schedule` change:\n`this_month` (the default), `next_month` (only on a recurring item), or a month written\n`YYYY-MM` that is this month or next. A past month's plan and dates never change, so any\nother month is refused, and so is a change to a one-off dated in a past month, but for its\ndate. Only `end_on` reaches back, as an item has one end, the last one said: a past one takes\naway the dates since, and one put right gives them back. A field\nsent counts from its month on, even when it says what is already in force, so it replaces\nwhat waits for a later month; a field left out keeps what waits. A budget goes on as it was until its new\n`schedule`'s first date, and values sent with it start then too. A bill already paid stays\npaid when its amount changes; when its `schedule` changes from this month, this month's is\nmatched again to the new dates, so use `next_month` for one already paid. Ignored when none\nof those six changes."
+                "description": "From when `category`, `amount`, `direction`, `spending`, `tier` and `schedule` change:\n`this_month` (the default), `next_month` (only on a recurring item), or a month written\n`YYYY-MM` that is this month or next. A past month's plan and dates never change, so any\nother month is refused, and so is a change to a one-off dated in a past month, but for its\ndate. Only `end_on` reaches back, as an item has one end, the last one said: a past one takes\naway the dates since, and one put right gives them back. A field\nsent counts from its month on, even when it says what is already in force, so it replaces\nwhat waits for a later month; a field left out keeps what waits. A budget goes on as it was until its new\n`schedule`'s first date, and values sent with it start then too. Sending another `schedule`\nbefore that moves those values to its first date, and sending the one the budget has now\ndrops them. A bill already paid stays\npaid when its amount changes; when its `schedule` changes from this month, this month's is\nmatched again to the new dates, so use `next_month` for one already paid. Ignored when none\nof those six changes."
               },
               {
                 "type": "null"

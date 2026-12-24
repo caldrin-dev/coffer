@@ -28,11 +28,10 @@ pub struct ScheduleSpan {
 /// first change, and its changes in the order they were written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanSchedules {
-    /// By month, each with its end as [`ended`] leaves it, and no two in a row the same.
+    /// By month, each with its end as [`ended`] leaves it, and no two in a row on the same dates.
     timeline: Vec<ScheduleSpan>,
-    /// Each month a budget's period made to last until its next schedule starts in, with the
-    /// schedule asked for before that.
-    stretches: Vec<(CalendarMonth, PlanSchedule)>,
+    /// The schedule of each span of `timeline` as it was asked for, with the end it had then.
+    asked_for: Vec<PlanSchedule>,
 }
 
 impl PlanSchedules {
@@ -45,10 +44,10 @@ impl PlanSchedules {
         if !changes.is_empty() && !may_change {
             return Err(PlanError::ScheduleChangeNeedsRecurring);
         }
-        let (spans, stretches) = in_force(first, changes);
+        let spans = in_force(first, changes);
         Ok(Self {
-            timeline: merged(ended(spans)),
-            stretches,
+            asked_for: spans.iter().map(|one| one.schedule).collect(),
+            timeline: ended(spans),
         })
     }
 
@@ -60,7 +59,7 @@ impl PlanSchedules {
                 span: MonthSpan::ALWAYS,
                 schedule,
             }],
-            stretches: Vec::new(),
+            asked_for: vec![schedule],
         }
     }
 
@@ -74,31 +73,44 @@ impl PlanSchedules {
     /// The schedule that says the dates of `month`.
     #[must_use]
     pub fn in_force(&self, month: CalendarMonth) -> PlanSchedule {
-        self.span_of(month).schedule
+        self.timeline[self.index_in(month)].schedule
     }
 
-    fn span_of(&self, month: CalendarMonth) -> &ScheduleSpan {
+    fn index_in(&self, month: CalendarMonth) -> usize {
         let after = self
             .timeline
             .partition_point(|one| one.span.from.is_none_or(|from| from <= month));
-        &self.timeline[after.saturating_sub(1)]
+        after.saturating_sub(1)
     }
 
     /// The schedule `month` goes back to when what waits after it is taken back: the one in force,
-    /// or, for a budget's period made to last until its next schedule, the one asked for, which
-    /// ends when the item now does.
+    /// with the end it had before what waits said another.
     #[must_use]
     pub fn without_waiting(&self, month: CalendarMonth) -> PlanSchedule {
-        let now = self.span_of(month);
-        let mut kept = asked_for(&self.stretches, now.span.from, now.schedule);
-        if let (
-            PlanSchedule::Recurring { end_on, .. },
-            PlanSchedule::Recurring { end_on: last, .. },
-        ) = (&mut kept, now.schedule)
-        {
-            *end_on = last;
-        }
-        kept
+        self.asked_for[self.index_in(month)]
+    }
+
+    /// What `schedule` replaces when it is asked for from `asked`: every schedule that starts from
+    /// then on, but for one it goes on with. `None` when there is none.
+    #[must_use]
+    pub fn replaced_by(
+        &self,
+        schedule: &PlanSchedule,
+        asked: CalendarMonth,
+    ) -> Option<ReplacedSchedules> {
+        let goes_on = self.in_force(asked).has_dates_of(schedule);
+        let gone = |from: CalendarMonth| from > asked || (from == asked && !goes_on);
+        let at = self
+            .timeline
+            .iter()
+            .position(|one| one.span.from.is_some_and(gone))?;
+        Some(ReplacedSchedules {
+            first: self.timeline[at].span.from?,
+            last: self.timeline.last()?.span.from?,
+            undone: self.timeline[at.checked_sub(1)?]
+                .schedule
+                .has_dates_of(schedule),
+        })
     }
 
     /// The days of `month` the item falls on.
@@ -158,33 +170,32 @@ pub struct EarlierSchedule {
     pub last_on: Option<Date>,
 }
 
+/// The schedules a new one replaces ([`PlanSchedules::replaced_by`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplacedSchedules {
+    /// The month the first of them starts in.
+    pub first: CalendarMonth,
+    /// The month the last of them starts in.
+    pub last: CalendarMonth,
+    /// Whether the new one only goes on with the dates the item had before them.
+    pub undone: bool,
+}
+
 /// The schedules that are ever in force, with the months they are. Each change replaces what was to
-/// start from the month it was asked for on, and until it starts the one before goes on: a longer
-/// budget's period under way then runs until that month, whenever it would have ended.
-///
-/// Also answers each month a period made to last starts in, with the schedule that was asked for.
-fn in_force(
-    first: PlanSchedule,
-    changes: &[ScheduleChange],
-) -> (Vec<ScheduleSpan>, Vec<(CalendarMonth, PlanSchedule)>) {
+/// start from the month it was asked for on, and until it starts the one before goes on. One on the
+/// same dates as the one before goes on with it, so a change undone leaves no trace, and its end is
+/// the item's from then on.
+fn in_force(first: PlanSchedule, changes: &[ScheduleChange]) -> Vec<ScheduleSpan> {
     let mut held: Vec<(Option<CalendarMonth>, PlanSchedule)> = vec![(None, first)];
-    let mut stretches: Vec<(CalendarMonth, PlanSchedule)> = Vec::new();
     for change in changes {
-        let asked = change.effective_from;
-        held.retain(|(from, _)| from.is_none_or(|from| from < asked));
-        stretches.retain(|(from, _)| *from < asked);
-        if change.starts > asked
-            && let Some(&(from, before)) = held.last()
-            && let Some(stretched) = before.stretched(asked, change.starts)
-        {
-            stretches.push((asked, asked_for(&stretches, from, before)));
-            held.push((Some(asked), stretched));
+        held.retain(|(from, _)| from.is_none_or(|from| from < change.effective_from));
+        match held.last_mut() {
+            Some((_, last)) if last.has_dates_of(&change.schedule) => *last = change.schedule,
+            _ => held.push((Some(change.starts), change.schedule)),
         }
-        held.push((Some(change.starts), change.schedule));
     }
     let starts: Vec<Option<CalendarMonth>> = held.iter().map(|(from, _)| *from).collect();
-    let spans = held
-        .into_iter()
+    held.into_iter()
         .enumerate()
         .map(|(index, (from, schedule))| ScheduleSpan {
             span: MonthSpan {
@@ -193,27 +204,14 @@ fn in_force(
             },
             schedule,
         })
-        .collect();
-    (spans, stretches)
-}
-
-/// What was asked for of `schedule`, in force since `from`: another only when `stretches` says it
-/// is a period made to last.
-fn asked_for(
-    stretches: &[(CalendarMonth, PlanSchedule)],
-    from: Option<CalendarMonth>,
-    schedule: PlanSchedule,
-) -> PlanSchedule {
-    stretches
-        .iter()
-        .find(|(starts, _)| Some(*starts) == from)
-        .map_or(schedule, |(_, asked)| *asked)
+        .collect()
 }
 
 /// `spans` with the item's end as last said. When an item ends is one fact about it, not about a
-/// schedule, so each takes the end of the one after it: a past end takes away the dates since, and
-/// one put right gives them back. Only a schedule whose first date is after the end is the item
-/// taken up again, and what ended before it stays ended.
+/// schedule, so the last word counts for the months before it too: a past end takes away the dates
+/// since, and one put right gives them back. A span neither end takes a date from keeps its own.
+/// Only a schedule whose first date is after the end is the item taken up again, and what ended
+/// before it stays ended.
 fn ended(mut spans: Vec<ScheduleSpan>) -> Vec<ScheduleSpan> {
     let mut later: Option<(Date, Option<Date>)> = None;
     for one in spans.iter_mut().rev() {
@@ -223,26 +221,20 @@ fn ended(mut spans: Vec<ScheduleSpan>) -> Vec<ScheduleSpan> {
         else {
             continue;
         };
-        if let Some((first_on, last_word)) = later
+        let mut last_word = *end_on;
+        if let Some((first_on, said)) = later
             && end_on.is_none_or(|end| first_on <= end)
         {
-            *end_on = last_word;
+            last_word = said;
+            let until = one.span.until.map_or(Date::MAX, CalendarMonth::first_day);
+            let cuts = |end: Option<Date>| end.is_some_and(|end| end < until);
+            if cuts(*end_on) || cuts(said) {
+                *end_on = said;
+            }
         }
-        later = Some((*anchor_on, *end_on));
+        later = Some((*anchor_on, last_word));
     }
     spans
-}
-
-/// `spans` with each run of one schedule as one span, so a change undone leaves no trace.
-fn merged(spans: Vec<ScheduleSpan>) -> Vec<ScheduleSpan> {
-    let mut found: Vec<ScheduleSpan> = Vec::with_capacity(spans.len());
-    for one in spans {
-        match found.last_mut() {
-            Some(last) if last.schedule == one.schedule => last.span.until = one.span.until,
-            _ => found.push(one),
-        }
-    }
-    found
 }
 
 #[cfg(test)]

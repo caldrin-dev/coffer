@@ -138,13 +138,13 @@ async fn a_quarter_under_way_is_kept_by_sending_it_again() {
     }
 }
 
-/// Made monthly from March, the quarter under way lasts five months until then. Sent back as the
-/// item answers it, it is a quarter again and not a budget every five months.
+/// Made monthly from March, it is every three months until then, and stays so when what the item
+/// answers is sent back.
 #[tokio::test]
-async fn a_quarter_made_to_last_is_a_quarter_again_once_taken_back() {
+async fn a_quarter_cut_short_is_whole_again_once_taken_back() {
     let (world, id) = quarter_under_way("2027-03-01").await;
     let shown = world.patch(&id, &json!({})).await["schedule"].clone();
-    assert_eq!(shown, every(5, "2026-10-01"), "until March");
+    assert_eq!(shown, every(3, "2026-10-01"), "until March");
 
     let item = world.patch(&id, &json!({"schedule": shown})).await;
 

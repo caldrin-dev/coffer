@@ -245,20 +245,121 @@ fn every_answer_agrees_across_a_change_of_schedule() {
     let of_december = forecast.months.iter().find(|one| one.month == december);
     assert_eq!(of_december.unwrap().lines[0].projected_cash, usd(999_000));
 
-    let mut clothes_reported = in_report(&clothes, clothes_days);
-    let mut from_january = *clothes_reported.versions.in_force(december);
-    from_january.amount = usd(100);
-    clothes_reported.versions = PlanVersions::new(vec![
-        version(1, "2026-01", *clothes_reported.versions.in_force(december)),
-        version(2, "2027-01", from_january),
-    ])
-    .unwrap();
+    let clothes = made_100_from("2027-01", in_report(&clothes, clothes_days));
+    assert_eq!(
+        planned_since_october(4, in_report(&rent, rent_days)),
+        [
+            ("2026-10".to_owned(), 1_000),
+            ("2026-11".to_owned(), 1_000),
+            ("2026-12".to_owned(), 1_000),
+            ("2027-01".to_owned(), 1_000)
+        ]
+    );
+    assert_eq!(
+        planned_since_october(4, clothes),
+        [("2026-10".to_owned(), 300), ("2027-01".to_owned(), 100)]
+    );
+}
+
+/// Asked on 10 November, two budgets of 300 a quarter from October. Clothes, 350 spent, become 100
+/// a month from 1 December, so their quarter ends with November and keeps its 300. Travel becomes
+/// 100 a month from 1 March, so it has another 300 in January first.
+#[test]
+fn every_answer_agrees_on_a_quarter_cut_short_and_one_that_repeats() {
+    let (wardrobe, away) = (CategoryId::new(), CategoryId::new());
+    let clothes = quarterly(date(2026, 10, 1), wardrobe);
+    let clothes_days = changed(&clothes, date(2026, 12, 1), "2026-11", "2026-12");
+    let travel = ItemInput {
+        name: "Travel".to_owned(),
+        ..quarterly(date(2026, 10, 1), away)
+    };
+    let travel_days = changed(&travel, date(2027, 3, 1), "2026-11", "2027-03");
+    let mut items = Vec::new();
+    for (item, days) in [(&clothes, &clothes_days), (&travel, &travel_days)] {
+        items.extend(by_schedule(item, days));
+        items.last_mut().unwrap().amount = usd(100);
+    }
+    let rows = [
+        paid_on(wardrobe, usd(200), date(2026, 10, 12)),
+        paid_on(wardrobe, usd(150), date(2026, 11, 5)),
+    ];
+
+    let periods = |of: &str| -> Vec<(i64, Date, Date)> {
+        let long = long_budgets(&items, of.parse().unwrap()).unwrap();
+        let of_each = long.iter().map(|one| {
+            let period = one.period;
+            (one.amount.minor_units, period.from, period.until_exclusive)
+        });
+        of_each.collect()
+    };
+    let october = date(2026, 10, 1);
+    let new_year = date(2027, 1, 1);
+    let both = [(300, october, date(2026, 12, 1)), (300, october, new_year)];
+    assert_eq!(periods("2026-10"), both);
+    assert_eq!(periods("2026-11"), both);
+    assert_eq!(periods("2026-12"), [(300, october, new_year)]);
+    assert_eq!(periods("2027-02"), [(300, new_year, date(2027, 3, 1))]);
+    assert_eq!(periods("2027-03"), []);
+
+    let october = compute_buckets(&gathered(LAST_OF_OCTOBER, items.clone(), &rows)).unwrap();
+    assert_eq!(figures(&october, "Clothes"), [300, 200, 100, 0]);
+    let input = gathered(TODAY, items, &rows);
+    let november = compute_buckets(&input).unwrap();
+    assert_eq!(figures(&november, "Clothes"), [300, 350, 0, 50]);
+    assert_eq!(figures(&november, "Travel"), [300, 0, 300, 0]);
+
+    let projection = compute_cash_projection(&input.forecast).unwrap();
+    for (on, planned) in [
+        (date(2026, 11, 30), 0),
+        (date(2026, 12, 1), 100),
+        (new_year, 500),
+        (date(2027, 2, 1), 600),
+    ] {
+        let mut days = projection.currencies[0].days.iter();
+        let day = days.find(|day| day.on == on).unwrap();
+        assert_eq!(day.projected, usd(1_000_000 - planned), "{on}");
+    }
+
+    let months = |planned: &[(&str, i64)]| -> Vec<(String, i64)> {
+        let planned = planned.iter();
+        planned.map(|&(of, minor)| (of.to_owned(), minor)).collect()
+    };
+    assert_eq!(
+        planned_since_october(
+            4,
+            made_100_from("2026-12", in_report(&clothes, clothes_days))
+        ),
+        months(&[("2026-10", 300), ("2026-12", 100), ("2027-01", 100)])
+    );
+    assert_eq!(
+        planned_since_october(6, made_100_from("2027-03", in_report(&travel, travel_days))),
+        months(&[("2026-10", 300), ("2027-01", 300), ("2027-03", 100)])
+    );
+}
+
+/// `item` with an amount of 100 from the month `from`.
+fn made_100_from(from: &str, item: ReportItem) -> ReportItem {
+    let first = *item.versions.in_force(month(LAST_OF_OCTOBER));
+    let then = PlanValues {
+        amount: usd(100),
+        ..first
+    };
+    ReportItem {
+        versions: PlanVersions::new(vec![version(1, "2026-01", first), version(2, from, then)])
+            .unwrap(),
+        ..item
+    }
+}
+
+/// What the report plans for `item` in each of `months` months since October, but for those with
+/// nothing.
+fn planned_since_october(months: u8, item: ReportItem) -> Vec<(String, i64)> {
     let report = plan_vs_actual(&PlanReportInput {
         from: month(LAST_OF_OCTOBER),
-        months: 4,
+        months,
         average_months: 1,
         today: TODAY,
-        items: vec![in_report(&rent, rent_days), clothes_reported],
+        items: vec![item],
         actuals: Vec::new(),
         bills_paid: Vec::new(),
         uncategorized: Vec::new(),
@@ -268,29 +369,10 @@ fn every_answer_agrees_across_a_change_of_schedule() {
         rates: RateBook::default(),
     })
     .unwrap();
-    let planned = |category| -> Vec<(String, i64)> {
-        let rows = report.rows.iter().filter(|row| row.category == category);
-        rows.map(|row| (row.month.to_string(), row.planned.minor_units))
-            .filter(|(_, planned)| *planned != 0)
-            .collect()
-    };
-    let said = |months: &[(&str, i64)]| -> Vec<(String, i64)> {
-        let months = months.iter();
-        months.map(|&(of, minor)| (of.to_owned(), minor)).collect()
-    };
-    assert_eq!(
-        planned(home),
-        said(&[
-            ("2026-10", 1_000),
-            ("2026-11", 1_000),
-            ("2026-12", 1_000),
-            ("2027-01", 1_000)
-        ])
-    );
-    assert_eq!(
-        planned(wardrobe),
-        said(&[("2026-10", 300), ("2027-01", 100)])
-    );
+    let rows = report.rows.iter();
+    rows.map(|row| (row.month.to_string(), row.planned.minor_units))
+        .filter(|(_, planned)| *planned != 0)
+        .collect()
 }
 
 /// The schedules of `item` once it is made monthly from `anchor_on`: asked for from `asked`, it
@@ -312,6 +394,7 @@ fn by_schedule(item: &ItemInput, schedules: &PlanSchedules) -> Vec<ItemInput> {
             schedule: one.schedule,
             in_force: one.span,
             earlier: one.span.from.and_then(|from| schedules.before(from)),
+            rescheduled_in: one.span.until,
             ..item.clone()
         })
         .collect()

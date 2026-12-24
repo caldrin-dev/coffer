@@ -1875,8 +1875,8 @@ earlier date: rent moved in October from the 5th to the 28th was due on 5 Septem
 - Of two changes for one month the last written holds, and a change drops every one waiting to start
   in its month or later. A change undone leaves no trace.
 - A value sent counts from the month asked for on, even when it is the one in force: that takes back
-  what waits, for a budget whose period under way was made to last too. A value left out keeps what
-  waits. The audit entry says what was dropped.
+  what waits, and an end that came with it. A value left out keeps what waits, but for what came
+  with a budget's schedule (below). The audit entry says what was dropped.
 - The plan page says what waits and from when, sends only the fields a person changed, says before
   saving that a new value replaces what waits for it, and can drop all that waits. It refuses a form
   that shows a changed field, or what waits, as it no longer is, a month that ended included.
@@ -1884,9 +1884,12 @@ earlier date: rent moved in October from the 5th to the 28th was due on 5 Septem
   away the dates since, and one put right gives them back. Only a schedule whose first date is after
   the end takes the item up again, and the months between stay empty.
 - A bill's new schedule holds from the month asked for. A budget goes on as it was until the new
-  schedule's first date, and values sent in the same change start with it. If it repeats less often
-  than monthly, the period under way is made to last until then, and its rollover counts the same
-  months.
+  schedule's first date: one that repeats less often than monthly keeps repeating, and its last
+  period ends in the month before the new schedule starts. A period cut short keeps its whole
+  amount: made monthly from 1 March, a budget of 300 a quarter has 300 for January and February.
+- Values that come with a budget's schedule start with it. Another schedule sent before then moves
+  them to its own first date, and the values in force before the first change hold until that day.
+  Sending the schedule the budget has now, with another end or not, drops them.
 - Moving this month's day matches this month again, so one paid on its old day can read as unpaid.
   A change from next month doesn't.
 - A one-off and a goal have one schedule, which changes in place.

@@ -23,13 +23,15 @@ struct Rent {
 
 impl Rent {
     async fn planned() -> Self {
+        Self::planned_as(&[("anchor_on", "2026-11-05")]).await
+    }
+
+    /// The same with `fields` instead of its own.
+    async fn planned_as(fields: &[(&str, &str)]) -> Self {
         let world = world().await;
         let mut browser = admin(&world).await;
         let category = world.expense("Rent").await.to_string();
-        let fields = with_all(
-            monthly_bill("Rent", &category),
-            &[("anchor_on", "2026-11-05")],
-        );
+        let fields = with_all(monthly_bill("Rent", &category), fields);
         post(&mut browser, PAGE, &fields).await;
         let id = item(&world, "Rent").await["id"]
             .as_str()
@@ -58,9 +60,13 @@ impl Rent {
     async fn agent_moves_it_to(&self, day: &str) {
         let schedule = json!({"type": "recurring", "every": 1, "unit": "months",
                               "anchor_on": format!("2026-11-{day}")});
-        let patch = json!({"schedule": schedule, "effective_from": "next_month"});
+        self.agent_sends(&json!({"schedule": schedule, "effective_from": "next_month"}))
+            .await;
+    }
+
+    async fn agent_sends(&self, patch: &Value) {
         let uri = format!("/api/v1/plan-items/{}", self.id);
-        self.world.admin_send(Method::PATCH, &uri, &patch).await;
+        self.world.admin_send(Method::PATCH, &uri, patch).await;
     }
 
     /// The value of the hidden field `shown` of the form that posts to `action`.
@@ -231,6 +237,75 @@ async fn a_change_planned_after_the_form_was_opened_is_not_dropped_unseen() {
     assert_eq!(reply.status, StatusCode::CONFLICT);
     assert!(reply.body.contains(REFUSED));
     assert!(rent.list().await.contains(MOVED));
+}
+
+/// Rent due on the 5th, which an agent plans on the 28th from December, ending in June 2027.
+/// Dropped, it is due on the 5th with no end again.
+#[tokio::test]
+async fn dropping_what_waits_drops_the_last_day_that_came_with_it() {
+    let mut rent = Rent::planned().await;
+    let schedule = json!({"type": "recurring", "every": 1, "unit": "months",
+                          "anchor_on": "2026-11-28", "end_on": "2027-06-30"});
+    rent.agent_sends(&json!({"schedule": schedule, "effective_from": "next_month"}))
+        .await;
+    assert!(
+        rent.list()
+            .await
+            .contains(&format!("{MOVED}, until 30 June 2027"))
+    );
+
+    let drop = format!("{}/planned-later/drop", rent.path());
+    let shown = rent.shown(&drop).await;
+    let reply = post(&mut rent.browser, &drop, &[("shown", &shown)]).await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let item = rent.read().await;
+    assert_eq!(first_days(&item), [(&Value::Null, &json!("2026-11-05"))]);
+    assert_eq!(item["schedule"]["end_on"], Value::Null);
+}
+
+/// 300 a quarter from October, which an agent makes 100 a month from March. The page still says
+/// every 3 months, and a last day added there leaves a quarter of 300 with a last day.
+#[tokio::test]
+async fn a_quarter_that_waits_for_another_rhythm_is_still_a_quarter() {
+    let quarter = [
+        ("amount", "300"),
+        ("every", "3"),
+        ("anchor_on", "2026-10-01"),
+        ("spending", "budget"),
+        ("tier", "flexible"),
+    ];
+    let mut clothes = Rent::planned_as(&quarter).await;
+    let monthly = json!({"type": "recurring", "every": 1, "unit": "months",
+                         "anchor_on": "2027-03-01"});
+    let amount = json!({"minor_units": 10_000, "currency": "USD"});
+    clothes
+        .agent_sends(&json!({"schedule": monthly, "amount": amount}))
+        .await;
+
+    let list = clothes.list().await;
+    assert!(list.contains("Every 3 months from 1 October 2026"));
+    assert!(list.contains("From March 2027: 100.00 USD, every month from 1 March 2027"));
+    let form = text_of(&clothes.browser.get(&clothes.path()).await.body);
+    assert!(form.contains("goes if the budget keeps the schedule it has"));
+    let shown = clothes.opened().await;
+    let changes = [&quarter[..], &[("end_on", "2027-06-30")]].concat();
+    let reply = clothes.save(&shown, &changes).await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let item = clothes.read().await;
+    let schedule = json!({"type": "recurring", "every": 3, "unit": "months",
+                          "anchor_on": "2026-10-01", "end_on": "2027-06-30"});
+    assert_eq!(
+        item["schedules"],
+        json!([{"from": null, "until": null, "schedule": schedule}])
+    );
+    let versions = item["versions"].as_array().unwrap();
+    let amounts: Vec<&Value> = versions
+        .iter()
+        .map(|one| &one["amount"]["minor_units"])
+        .collect();
+    assert_eq!(amounts, [30_000], "the 100 came with the monthly rhythm");
 }
 
 #[tokio::test]

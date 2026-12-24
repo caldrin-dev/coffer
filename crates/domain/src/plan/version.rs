@@ -142,6 +142,13 @@ impl PlanVersions {
         &self.row_in_force(month).values
     }
 
+    /// The values in force in the month before `month`.
+    #[must_use]
+    pub fn before(&self, month: CalendarMonth) -> &PlanValues {
+        let row = self.0.iter().rev().find(|row| row.effective_from < month);
+        &row.unwrap_or(&self.0[0]).values
+    }
+
     /// The row that takes effect in `month` and is in force there, if any: a change written
     /// ahead of that month. The first row never is, as it also reads for the months before it.
     #[must_use]
@@ -150,29 +157,31 @@ impl PlanVersions {
         (row.effective_from == month && row.seq != self.0[0].seq).then_some(row)
     }
 
-    /// Each row that is ever in force, with the months it is.
+    /// Each row that is ever in force, with the months it is. One that says what the row in force
+    /// before it did goes on with it, so a change undone leaves no trace.
     #[must_use]
     pub fn timeline(&self) -> Vec<VersionSpan<'_>> {
-        self.0
-            .iter()
-            .enumerate()
-            .filter_map(|(index, version)| {
-                let until = self.0[index + 1..]
-                    .iter()
-                    .map(|later| later.effective_from)
-                    .min();
-                let from = (index > 0).then_some(version.effective_from);
-                if let (Some(from), Some(until)) = (from, until)
-                    && until <= from
-                {
-                    return None;
-                }
-                Some(VersionSpan {
+        let mut found: Vec<VersionSpan<'_>> = Vec::new();
+        for (index, version) in self.0.iter().enumerate() {
+            let until = self.0[index + 1..]
+                .iter()
+                .map(|later| later.effective_from)
+                .min();
+            let from = (index > 0).then_some(version.effective_from);
+            if let (Some(from), Some(until)) = (from, until)
+                && until <= from
+            {
+                continue;
+            }
+            match found.last_mut() {
+                Some(last) if last.version.values == version.values => last.span.until = until,
+                _ => found.push(VersionSpan {
                     span: MonthSpan { from, until },
                     version,
-                })
-            })
-            .collect()
+                }),
+            }
+        }
+        found
     }
 
     /// Every row in force for `month` at some moment of it: the one in force when the month

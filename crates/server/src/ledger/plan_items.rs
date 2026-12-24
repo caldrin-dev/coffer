@@ -277,7 +277,9 @@ pub struct PlannedItemPatch {
     /// away the dates since, and one put right gives them back. A field
     /// sent counts from its month on, even when it says what is already in force, so it replaces
     /// what waits for a later month; a field left out keeps what waits. A budget goes on as it was until its new
-    /// `schedule`'s first date, and values sent with it start then too. A bill already paid stays
+    /// `schedule`'s first date, and values sent with it start then too. Sending another `schedule`
+    /// before that moves those values to its first date, and sending the one the budget has now
+    /// drops them. A bill already paid stays
     /// paid when its amount changes; when its `schedule` changes from this month, this month's is
     /// matched again to the new dates, so use `next_month` for one already paid. Ignored when none
     /// of those six changes.

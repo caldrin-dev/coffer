@@ -79,6 +79,22 @@ fn before_the_first_row_the_first_is_in_force() {
     assert_eq!(minor(versions.in_force(month("2025-06"))), 1000);
 }
 
+/// A at first, B from December, taken back by A from December: one span, and nothing waits.
+#[test]
+fn timeline_shows_no_trace_of_a_change_undone() {
+    let category = CategoryId::new();
+    let first = row(1, "2026-01", date(2026, 1, 5), values(category, 1000));
+    let risen = row(2, "2026-12", date(2026, 11, 5), values(category, 1200));
+    let undone = row(3, "2026-12", date(2026, 11, 6), values(category, 1000));
+    let versions = PlanVersions::new(vec![first, risen, undone]).unwrap();
+
+    let timeline = versions.timeline();
+
+    assert_eq!(timeline.len(), 1);
+    assert_eq!(timeline[0].span, MonthSpan::ALWAYS);
+    assert_eq!(*versions.before(month("2026-12")), first.values);
+}
+
 #[test]
 fn timeline_drops_a_row_never_in_force() {
     let category = CategoryId::new();

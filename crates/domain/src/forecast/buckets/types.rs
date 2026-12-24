@@ -116,7 +116,8 @@ pub struct Bucket {
     /// `period`'s so far.
     pub covers: Vec<CoverId>,
     /// The whole months `planned` and `spent` cover, for a budget that repeats less often than
-    /// monthly; null for any other bucket, which covers `month`.
+    /// monthly; null for any other bucket, which covers `month`. A new schedule that starts within
+    /// the period cuts it short, and `planned` stays whole.
     #[cfg_attr(feature = "openapi", schema(required))]
     pub period: Option<BucketPeriod>,
     /// Only for this month's budgets that repeat monthly or more often.

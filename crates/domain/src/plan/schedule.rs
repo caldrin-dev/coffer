@@ -103,30 +103,16 @@ impl PlanSchedule {
             .unwrap_or(asked)
     }
 
-    /// The period of a longer budget under way in `asked`, as a schedule whose next date is in
-    /// `starts`, the month another takes over in. `None` when that is when it ends anyway, and for
-    /// a budget that isn't a longer one or has no period then.
-    pub(super) fn stretched(&self, asked: CalendarMonth, starts: CalendarMonth) -> Option<Self> {
-        let Self::Recurring { end_on, .. } = *self else {
-            return None;
+    /// Whether it falls on the dates of `other`, whenever either ends.
+    #[must_use]
+    pub fn has_dates_of(&self, other: &Self) -> bool {
+        let endless = |mut one: Self| {
+            if let Self::Recurring { end_on, .. } = &mut one {
+                *end_on = None;
+            }
+            one
         };
-        let ended = end_on.is_some_and(|end| end < asked.first_day());
-        if ended || !self.repeats_less_than_monthly() {
-            return None;
-        }
-        let started = self.last_before(asked.next().first_day())?;
-        let of = CalendarMonth::of(started).ok()?;
-        let next = self.first_since(of.next().first_day());
-        if next.and_then(|on| CalendarMonth::of(on).ok()) == Some(starts) {
-            return None;
-        }
-        let every = u16::try_from(starts.months_from(of)).ok()?;
-        Some(Self::Recurring {
-            every,
-            unit: IntervalUnit::Months,
-            anchor_on: started,
-            end_on,
-        })
+        endless(*self) == endless(*other)
     }
 
     /// Whether its occurrences are always further apart than a month.

@@ -106,6 +106,10 @@ pub(super) fn card(item: &PlannedItemView, lines: &[String], key: &str, csrf: &s
                     "later for the same field, whichever month you choose. How often it repeats, "
                     "its first day and its last day count as one field. What you leave alone "
                     "stays planned."
+                    @if item.spending == Some(PlanSpending::Budget) {
+                        " An amount planned to start with this budget's new schedule moves with "
+                        "it, and goes if the budget keeps the schedule it has."
+                    }
                 }
                 form method="post" action={ (PAGE) "/" (item.id) "/planned-later/drop" } {
                     (csrf_field(csrf))

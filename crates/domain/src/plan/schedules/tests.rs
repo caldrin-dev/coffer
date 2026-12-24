@@ -1,7 +1,7 @@
 use jiff::Span;
 use jiff::civil::{Date, date};
 
-use super::{EarlierSchedule, PlanSchedules, ScheduleChange};
+use super::{EarlierSchedule, PlanSchedules, ReplacedSchedules, ScheduleChange};
 use crate::plan::{CalendarMonth, IntervalUnit, PlanError, PlanSchedule};
 
 fn month(text: &str) -> CalendarMonth {
@@ -180,74 +180,106 @@ fn the_last_word_on_the_end_counts_unless_the_item_starts_anew() {
     }
 }
 
-/// A quarter from October, changed in November and again in December or the same month: the months
-/// each schedule holds from, how many months apart its dates are, and its first date.
+/// A quarter from October, changed in November and maybe again: the schedule in force until the
+/// last change starts is always the quarter itself.
 #[test]
-fn a_period_under_way_runs_to_the_first_date_of_the_last_change() {
+fn a_budget_repeats_as_it_did_until_its_last_change_starts() {
     let quarter = quarterly(date(2026, 10, 1));
-    let monthly_from = |on| monthly(on);
-    let october = date(2026, 10, 1);
-    for (what, changes, expected) in [
-        (
-            "to where it ended anyway",
-            vec![("2026-11", monthly_from(date(2027, 1, 1)))],
-            vec![(None, 3, october), (Some("2027-01"), 1, date(2027, 1, 1))],
-        ),
-        (
-            "to an earlier month",
-            vec![("2026-11", monthly_from(date(2026, 12, 1)))],
-            vec![
-                (None, 3, october),
-                (Some("2026-11"), 2, october),
-                (Some("2026-12"), 1, date(2026, 12, 1)),
-            ],
-        ),
-        (
-            "to a later month",
-            vec![("2026-11", monthly_from(date(2027, 3, 1)))],
-            vec![
-                (None, 3, october),
-                (Some("2026-11"), 5, october),
-                (Some("2027-03"), 1, date(2027, 3, 1)),
-            ],
-        ),
-        (
-            "changed again before it started",
-            vec![
-                ("2026-11", monthly_from(date(2027, 1, 1))),
-                ("2026-12", quarterly(date(2027, 2, 1))),
-            ],
-            vec![
-                (None, 3, october),
-                (Some("2026-12"), 4, october),
-                (Some("2027-02"), 3, date(2027, 2, 1)),
-            ],
-        ),
-        (
-            "changed again the same month",
-            vec![
-                ("2026-11", monthly_from(date(2027, 3, 1))),
-                ("2026-11", monthly_from(date(2027, 1, 1))),
-            ],
-            vec![(None, 3, october), (Some("2027-01"), 1, date(2027, 1, 1))],
-        ),
+    let new_year = ("2026-11", monthly(date(2027, 1, 1)));
+    let march = ("2026-11", monthly(date(2027, 3, 1)));
+    let february = ("2026-12", quarterly(date(2027, 2, 1)));
+    for (changes, starts) in [
+        (vec![new_year], "2027-01"),
+        (vec![march], "2027-03"),
+        (vec![new_year, february], "2027-02"),
+        (vec![march, new_year], "2027-01"),
     ] {
         let held = budget_changed(quarter, &changes);
         let held: Vec<_> = held
             .timeline()
             .iter()
-            .map(|one| match one.schedule {
-                PlanSchedule::Recurring {
-                    every, anchor_on, ..
-                } => (one.span.from, every, anchor_on),
-                _ => panic!("a recurring schedule"),
-            })
+            .map(|one| (one.span.from, one.schedule))
             .collect();
-        let expected: Vec<_> = expected
-            .into_iter()
-            .map(|(from, every, on): (Option<&str>, u16, Date)| (from.map(month), every, on))
-            .collect();
-        assert_eq!(held, expected, "{what}");
+        let last = changes.last().unwrap().1;
+        assert_eq!(held, [(None, quarter), (Some(month(starts)), last)]);
+    }
+}
+
+/// The 28th waits from December, with an end or without: until then each month shows the end it
+/// had, unless the new one takes a date from it or gives one back, and taking the 28th back
+/// restores it either way.
+#[test]
+fn an_end_that_waits_goes_with_what_waits() {
+    let rent = monthly(date(2026, 1, 5));
+    let october = month("2026-10");
+    let ended = ending(rent, date(2026, 6, 30));
+    let later = ending(rent, date(2027, 3, 31));
+    let june = |schedule| ending(schedule, date(2027, 6, 30));
+    let moved = monthly(date(2026, 1, 28));
+    for (what, first, then, shown) in [
+        ("an end to come", rent, june(moved), rent),
+        ("no end", later, moved, later),
+        (
+            "an end long past",
+            rent,
+            ending(moved, date(2026, 6, 30)),
+            ended,
+        ),
+        ("months given back", ended, moved, rent),
+    ] {
+        let held = changed(first, &[("2026-12", then)]);
+        assert_eq!(held.in_force(october), shown, "{what}");
+        assert_eq!(held.without_waiting(october), first, "{what}");
+    }
+}
+
+#[test]
+fn a_new_schedule_replaces_what_starts_from_its_month_on() {
+    let quarter = quarterly(date(2026, 10, 1));
+    let monthly_now = monthly(date(2026, 11, 1));
+    let february = quarterly(date(2027, 2, 1));
+    let held = budget_changed(quarter, &[("2026-11", monthly_now), ("2026-12", february)]);
+    let replaced = |first: &str, undone| {
+        Some(ReplacedSchedules {
+            first: month(first),
+            last: month("2027-02"),
+            undone,
+        })
+    };
+    let ending = |schedule| ending(schedule, date(2027, 6, 30));
+    for (what, schedule, asked, expected) in [
+        ("another", february, "2026-11", replaced("2026-11", false)),
+        (
+            "the first again",
+            quarter,
+            "2026-11",
+            replaced("2026-11", true),
+        ),
+        (
+            "this month's",
+            monthly_now,
+            "2026-11",
+            replaced("2027-02", true),
+        ),
+        (
+            "this month's with an end",
+            ending(monthly_now),
+            "2026-11",
+            replaced("2027-02", true),
+        ),
+        (
+            "from next month",
+            quarter,
+            "2026-12",
+            replaced("2027-02", false),
+        ),
+        ("once all have started", quarter, "2027-03", None),
+    ] {
+        assert_eq!(
+            held.replaced_by(&schedule, month(asked)),
+            expected,
+            "{what}"
+        );
     }
 }
 

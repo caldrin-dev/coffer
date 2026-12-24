@@ -7,8 +7,8 @@ use coffer_domain::ids::{AccountId, CategoryId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
     CalendarMonth, EffectiveFrom, GoalSpending, PlanDirection, PlanError, PlanItemType,
-    PlanSchedule, PlanSpending, PlanTier, PlanValues, PlannedItemName, resolved_tier,
-    validate_amount,
+    PlanSchedule, PlanSpending, PlanTier, PlanValues, PlanVersions, PlannedItemName,
+    ReplacedSchedules, resolved_tier, validate_amount,
 };
 use coffer_domain::transactions::Notes;
 use coffer_store::{PlannedItemChanges, PlannedItemRecord, StoreTx};
@@ -136,10 +136,21 @@ impl CheckedPatch {
         // A budget goes on as it was until its new schedule's first date, so what is sent with
         // that schedule starts with it.
         let from = match self.schedule {
-            Some(schedule) if of_budget && schedule != dated => schedule.first_month_since(asked),
+            Some(schedule) if of_budget && !schedule.has_dates_of(&dated) => {
+                schedule.first_month_since(asked)
+            }
             _ => asked,
         };
-        let base = *current.versions.in_force(from);
+        let replaced = self
+            .schedule
+            .filter(|_| of_budget)
+            .and_then(|schedule| current.schedules.replaced_by(&schedule, asked));
+        let unpatched = Unpatched {
+            versions: &current.versions,
+            from,
+            replaced,
+        };
+        let base = unpatched.in_force(from);
         let direction = self.direction.unwrap_or(base.direction);
         let category = self.category.unwrap_or(base.category);
         // A schedule sent counts from `asked` on, so even the one in force then says something
@@ -203,21 +214,10 @@ impl CheckedPatch {
                 changes.schedule = Some(schedule);
             }
         }
-        let mut versions = Vec::new();
-        if values != base {
-            if let PlanSchedule::OneOff { on } = schedule
-                && on < this_month.first_day()
-            {
-                return Err(invalid(PlanError::PastOneOffKeepsValues));
-            }
-            audited = values_audited(audited, &base, &values, "");
-            versions.push((from, values));
-        }
-        for (later, pending) in pending_after(current, from) {
-            let carried = self.carried(tx, &pending, &schedule).await?;
-            (audited, versions) =
-                replacing_waiting(audited, versions, this_month, (later, pending), carried);
-        }
+        let versions;
+        (audited, versions) = self
+            .versions_left(tx, &unpatched, values, &schedule, this_month, audited)
+            .await?;
         if !versions.is_empty() {
             effective.map_err(invalid)?;
         }
@@ -234,6 +234,46 @@ impl CheckedPatch {
 }
 
 impl CheckedPatch {
+    /// The versions that leave the item with `values` from the month they start in, with what
+    /// holds until then and what still waits after, and `audited` with what they change.
+    async fn versions_left(
+        &self,
+        tx: &mut StoreTx,
+        unpatched: &Unpatched<'_>,
+        values: PlanValues,
+        schedule: &PlanSchedule,
+        this_month: CalendarMonth,
+        mut audited: AuditChanges,
+    ) -> Result<(AuditChanges, Vec<(CalendarMonth, PlanValues)>), LedgerError> {
+        let from = unpatched.from;
+        let mut versions = Vec::new();
+        let first = unpatched.replaced.map(|one| one.first);
+        if let Some(first) = first.filter(|first| *first < from) {
+            let pending = *unpatched.versions.in_force(first);
+            let kept = unpatched.in_force(first);
+            (audited, versions) =
+                replacing_waiting(audited, versions, this_month, (first, pending), kept);
+        }
+        let read = *unpatched.versions.in_force(from);
+        if values != versions.last().map_or(read, |(_, written)| *written) {
+            if let PlanSchedule::OneOff { on } = *schedule
+                && on < this_month.first_day()
+            {
+                return Err(invalid(PlanError::PastOneOffKeepsValues));
+            }
+            audited = values_audited(audited, &read, &values, "");
+            versions.push((from, values));
+        }
+        for (later, pending) in pending_after(unpatched.versions, from) {
+            let carried = self
+                .carried(tx, &unpatched.in_force(later), schedule)
+                .await?;
+            (audited, versions) =
+                replacing_waiting(audited, versions, this_month, (later, pending), carried);
+        }
+        Ok((audited, versions))
+    }
+
     /// What a patch leaves `pending`, a change already waiting for a later month, with: its values
     /// with the fields the patch names. They are written again even when they are what was pending,
     /// since the patch's own version has a higher sequence and would read for that month too.
@@ -311,6 +351,27 @@ impl CheckedPatch {
     }
 }
 
+/// An item's values by month before a patch changes any. Those that came with a budget's schedule
+/// start when that one does, so when a patch replaces it they move to `from`, the month the new one
+/// starts in, or go when the budget goes on as it was. Until then what was in force before holds.
+struct Unpatched<'a> {
+    versions: &'a PlanVersions,
+    from: CalendarMonth,
+    replaced: Option<ReplacedSchedules>,
+}
+
+impl Unpatched<'_> {
+    fn in_force(&self, month: CalendarMonth) -> PlanValues {
+        *match self.replaced {
+            Some(one) if !one.undone && month >= self.from => {
+                self.versions.in_force(month.max(one.last))
+            }
+            Some(one) if month >= one.first => self.versions.before(one.first),
+            _ => self.versions.in_force(month),
+        }
+    }
+}
+
 /// `audited` with `item`'s schedule changed to `schedule` from `asked`, unless that is the one it
 /// has then, and the one waiting for a later month that it drops.
 fn schedule_audited(
@@ -369,12 +430,9 @@ fn carried_audited(
         .set(&format!("{prefix}effective_from"), later.to_string())
 }
 
-/// The changes to `item`'s values that wait for a month after `from`, soonest first.
-fn pending_after(
-    item: &PlannedItemRecord,
-    from: CalendarMonth,
-) -> Vec<(CalendarMonth, PlanValues)> {
-    let timeline = item.versions.timeline();
+/// The changes in `versions` that wait for a month after `from`, soonest first.
+fn pending_after(versions: &PlanVersions, from: CalendarMonth) -> Vec<(CalendarMonth, PlanValues)> {
+    let timeline = versions.timeline();
     let waiting = timeline.iter().filter_map(|one| {
         let starts = one.span.from.filter(|starts| *starts > from)?;
         Some((starts, one.version.values))

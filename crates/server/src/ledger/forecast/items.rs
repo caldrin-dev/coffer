@@ -168,6 +168,7 @@ fn recurring_inputs(
             let mut stored = ItemInput {
                 schedule: dated.schedule,
                 earlier: dated.span.from.and_then(|from| item.schedules.before(from)),
+                rescheduled_in: dated.span.until,
                 ..input_of(item, &values, span, settled)
             };
             for &month in months {
@@ -211,6 +212,7 @@ fn input_of(
         account_hint: item.account_hint,
         schedule: item.schedule,
         earlier: None,
+        rescheduled_in: None,
         spending: values.spending,
         tier: values.tier,
         goal_spent_minor: 0,

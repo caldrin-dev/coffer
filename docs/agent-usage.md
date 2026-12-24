@@ -742,7 +742,8 @@ short:
   `tier` and `schedule` from `effective_from`: `this_month` (the default), `next_month`
   (recurring items only) or a `YYYY-MM` month that is this month or next. The past never
   changes, but for a past `end_on`, which takes away the dates since until it is put right. A
-  budget's new `schedule` starts with its first date. A field sent counts from then on, even when
+  budget's new `schedule` starts with its first date, and values sent with it move or go with it.
+  A field sent counts from then on, even when
   it says what is already in force, so it drops what waits for a later month: send only what the
   member asked to change. A field left out keeps what waits. The item answers its `versions`, and
   its `schedules` by month.

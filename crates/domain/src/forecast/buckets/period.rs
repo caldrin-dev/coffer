@@ -118,8 +118,7 @@ pub(in crate::forecast) fn skips_a_month(item: &ItemInput, month: CalendarMonth)
 /// The period of `item`, a budget [`is_long_budget`] is true of, that holds `month`, and the
 /// occurrence it starts from. `None` before its first occurrence and once it has ended. That
 /// occurrence may be older than the values in force in `month`, so it is read whatever months they
-/// are in force for. A change of schedule that cuts a period short, or makes it last longer, is a
-/// schedule of its own until the new one starts ([`PlanSchedules`](crate::plan::PlanSchedules)).
+/// are in force for. A new schedule of the item ends the period in the month before it starts.
 fn period_of(
     item: &ItemInput,
     month: CalendarMonth,
@@ -156,12 +155,14 @@ fn period_of(
     };
     let next = started
         .checked_add(step)
-        .map_err(|_| ForecastError::OutOfRange)?;
+        .map_err(|_| ForecastError::OutOfRange)?
+        .first_of_month();
+    let rescheduled = item.rescheduled_in.map(CalendarMonth::first_day);
     Ok(Some((
         started,
         BucketPeriod {
             from: started.first_of_month(),
-            until_exclusive: next.first_of_month(),
+            until_exclusive: rescheduled.map_or(next, |on| next.min(on)),
         },
     )))
 }

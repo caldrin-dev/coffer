@@ -208,6 +208,7 @@ impl Ledger {
                 account_hint: item.account_hint,
                 schedule: item.schedule,
                 earlier: None,
+                rescheduled_in: None,
                 spending,
                 tier,
                 goal_spent_minor: 0,
