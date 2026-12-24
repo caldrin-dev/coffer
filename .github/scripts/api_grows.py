@@ -165,10 +165,13 @@ class Document:
 def merged(one: Schema, other: Schema) -> Schema:
     """Return a schema asking what both ask, where that needs no intersecting of schemas."""
     for closed, open_ in ((one, other), (other, one)):
-        if "additionalProperties" in closed and "properties" in open_:
-            if open_["properties"] != closed.get("properties"):
-                msg = "cannot combine additionalProperties with the properties of another part"
-                raise UnreadableError(msg)
+        if (
+            "additionalProperties" in closed
+            and "properties" in open_
+            and open_["properties"] != closed.get("properties")
+        ):
+            msg = "cannot combine additionalProperties with the properties of another part"
+            raise UnreadableError(msg)
     out = {**other, **one}
     for key in one.keys() & other.keys():
         if key == "required":
