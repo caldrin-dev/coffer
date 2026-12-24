@@ -463,9 +463,12 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   Two that each hold a posted record of one connection are two purchases and are refused (422), unless its
   bank never listed the two side by side. A bank can leave out a **posted record and list the purchase under
   a new id**: the new transaction is flagged with the earlier one, and both count until it is answered. Merge
-  the new one into the earlier if they are one purchase, dismiss it if not. The question ends by itself if the
-  bank lists both later. A bank that gives all its records new ids at once raises no question: each joins
-  the transaction it had, which then lists two sources.
+  the new one into the earlier if they are one purchase, dismiss it if not. The question ends by itself only
+  if one later answer of the bank lists both; until then the two can be merged, even if the bank goes back to
+  the old id, and so can two dismissed or un-merged by mistake. A bank that gives all its records new ids at
+  once raises no question: each joins the transaction it had, which then lists two sources. If the bank then
+  lists both ids in one answer, the new one gets a transaction of its own, and the notes, splits and review
+  stay on the first.
   A purchase **entered by hand** that a bank reports too is flagged, one question for each, and both
   count until it is answered: merge the two if they are one purchase, dismiss it if not. The one
   entered by hand is kept whichever you name as the target, so read the `id` in the answer. It keeps the

@@ -11,13 +11,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use coffer_domain::ids::{SourceRecordId, TransactionId};
-use coffer_domain::matching::{DATE_TOLERANCE_DAYS, Shown, pair_by_hand, words_of};
+use coffer_domain::matching::{
+    DATE_TOLERANCE_DAYS, MOST_CANDIDATES, Shown, pair_by_hand, words_of,
+};
 use coffer_store::{AccountRecord, CandidateRow, SourceRecord};
 use jiff::civil::Date;
 use jiff::{Span, Timestamp};
 
 use super::kept_apart::Pairs;
 use super::{Apply, Coverage, Record};
+use crate::canonical::by_hand::ask;
 use crate::canonical::side_by_side::listed_by_windows;
 use crate::sync::SyncError;
 use crate::sync::dating::Zones;
@@ -272,9 +275,15 @@ impl Apply<'_> {
                 || apart.of(new).any(|one| one == lost)
                 || (asked.contains(&lost) && !alike)
         });
-        for (new, lost) in pairs {
-            self.flag_apart(new, [lost].into_iter()).await?;
-        }
+        // All at once: a bank that renames some of years of them asks about as many. None of the
+        // pairs is asked about yet, either way.
+        let has_room = |id: &TransactionId| {
+            let one = current.get(id);
+            one.is_some_and(|one| one.duplicate_candidates.len() < MOST_CANDIDATES)
+        };
+        let pairs: Vec<_> = pairs.into_iter().filter(|(new, _)| has_room(new)).collect();
+        let flagged = ask(self.tx, self.now, &super::sync_actor(), account.id, &pairs).await?;
+        self.report.possible_duplicates += flagged;
         Ok(())
     }
 }

@@ -303,7 +303,7 @@ async fn the_first_day_of_the_window_is_asked_about_too() {
     let day = bank.world.days_ago(5);
     bank.lists(&[txn("p-1", day, "-42.10")]).await;
     // Each answer comes a day later, so by then it is seven days ago, and the window starts there.
-    bank.lists_since(7,&[txn("p-2", day, "-42.10")]).await;
+    bank.lists_since(7, &[txn("p-2", day, "-42.10")]).await;
     assert_eq!(bank.counts().await, (2, 1));
 }
 
