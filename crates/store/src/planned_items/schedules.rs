@@ -18,7 +18,7 @@ use crate::{StoreError, StoreTx};
 
 macro_rules! columns {
     () => {
-        "item_id, effective_from, starts_in, every, unit, anchor_on, end_on"
+        "item_id, effective_from, starts_in, written_on, every, unit, anchor_on, end_on"
     };
 }
 
@@ -27,6 +27,7 @@ fn change_from_row(row: &SqliteRow) -> Result<(PlannedItemId, ScheduleChange), S
     let change = ScheduleChange {
         effective_from: parsed(row, "effective_from")?,
         starts: parsed(row, "starts_in")?,
+        written_on: parsed(row, "written_on")?,
         schedule: PlanSchedule::Recurring {
             every: u16::try_from(every)
                 .map_err(|_| corrupt("planned item interval out of range"))?,

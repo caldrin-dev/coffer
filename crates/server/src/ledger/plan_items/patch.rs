@@ -8,7 +8,7 @@ use coffer_domain::money::Money;
 use coffer_domain::plan::{
     CalendarMonth, EffectiveFrom, GoalSpending, PlanDirection, PlanError, PlanItemType,
     PlanSchedule, PlanSpending, PlanTier, PlanValues, PlanVersions, PlannedItemName,
-    ReplacedSchedules, resolved_tier, validate_amount,
+    ReplacedSchedules, ScheduleChange, resolved_tier, validate_amount,
 };
 use coffer_domain::transactions::Notes;
 use coffer_store::{PlannedItemChanges, PlannedItemRecord, StoreTx};
@@ -141,10 +141,14 @@ impl CheckedPatch {
             }
             _ => asked,
         };
-        let replaced = self
-            .schedule
-            .filter(|_| of_budget)
-            .and_then(|schedule| current.schedules.replaced_by(&schedule, asked));
+        let replaced = self.schedule.filter(|_| of_budget).and_then(|schedule| {
+            current.schedules.replaced_by(&ScheduleChange {
+                effective_from: asked,
+                starts: from,
+                written_on: today,
+                schedule,
+            })
+        });
         let unpatched = Unpatched {
             versions: &current.versions,
             from,
@@ -365,6 +369,9 @@ impl Unpatched<'_> {
         *match self.replaced {
             Some(one) if !one.undone && month >= self.from => {
                 self.versions.in_force(month.max(one.last))
+            }
+            Some(one) if month >= one.first && one.first_began_when_asked => {
+                self.versions.at_the_start_of(one.first)
             }
             Some(one) if month >= one.first => self.versions.before(one.first),
             _ => self.versions.in_force(month),

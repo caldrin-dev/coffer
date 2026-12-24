@@ -381,6 +381,7 @@ fn changed(item: &ItemInput, anchor_on: Date, asked: &str, starts: &str) -> Plan
     let change = ScheduleChange {
         effective_from: asked.parse().unwrap(),
         starts: starts.parse().unwrap(),
+        written_on: format!("{asked}-01").parse().unwrap(),
         schedule: every(1, IntervalUnit::Months, anchor_on),
     };
     PlanSchedules::new(item.schedule, &[change]).unwrap()

@@ -95,6 +95,26 @@ fn timeline_shows_no_trace_of_a_change_undone() {
     assert_eq!(*versions.before(month("2026-12")), first.values);
 }
 
+/// 1,000 raised to 1,200 for December in November, then to 1,300 in December: December began with
+/// 1,200, and the month the item was made in began with its first values.
+#[test]
+fn a_month_began_with_what_was_written_before_it() {
+    let category = CategoryId::new();
+    let versions = PlanVersions::new(vec![
+        row(1, "2026-10", date(2026, 10, 5), values(category, 1000)),
+        row(2, "2026-12", date(2026, 11, 5), values(category, 1200)),
+        row(3, "2026-12", date(2026, 12, 6), values(category, 1300)),
+    ])
+    .unwrap();
+    for (of, began_with) in [("2026-10", 1000), ("2026-11", 1000), ("2026-12", 1200)] {
+        assert_eq!(
+            minor(versions.at_the_start_of(month(of))),
+            began_with,
+            "{of}"
+        );
+    }
+}
+
 #[test]
 fn timeline_drops_a_row_never_in_force() {
     let category = CategoryId::new();

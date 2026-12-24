@@ -9,13 +9,14 @@ use std::collections::BTreeSet;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::Redirect;
+use axum::response::{IntoResponse, Redirect, Response};
+use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::{CalendarMonth, EffectiveFrom};
 use serde::{Deserialize, Serialize};
 
 use super::edit::{item_id, may_write};
 use super::form::{ItemFields, ItemForm};
-use super::{back_to, refused, this_month, waiting};
+use super::{PAGE, back_to, refused, this_month, waiting};
 use crate::http::AppState;
 use crate::http::pages::{PageError, PageForm, PageSession};
 use crate::http::problem::{Problem, ProblemCode};
@@ -23,19 +24,37 @@ use crate::ledger::LedgerError;
 use crate::ledger::plan_items::{PlannedItemPatch, PlannedItemView};
 use crate::ledger::transactions::Patch;
 
-const CHANGED: &str = "This item isn't as the page showed it any more: someone changed the same \
-                       field or what is planned for later, or a new month began. This save \
-                       wasn't applied. Open the item again to see it as it is.";
+const CHANGED: &str = "Someone changed this item, or a new month began, since you opened it. \
+                       Nothing was saved.";
 
-pub(super) fn changed_meanwhile() -> PageError {
-    PageError(
-        Problem::new(
-            StatusCode::CONFLICT,
-            ProblemCode::Conflict,
-            "Changed meanwhile",
-        )
-        .with_detail(CHANGED.to_owned()),
-    )
+/// Why a form of an item's page isn't carried out.
+pub(super) enum Refusal {
+    Page(PageError),
+    /// The item isn't as the form showed it, so the answer links to its page.
+    ChangedMeanwhile(PlannedItemId),
+}
+
+impl<E: Into<PageError>> From<E> for Refusal {
+    fn from(err: E) -> Self {
+        Self::Page(err.into())
+    }
+}
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Page(err) => err.into_response(),
+            Self::ChangedMeanwhile(id) => PageError(
+                Problem::new(
+                    StatusCode::CONFLICT,
+                    ProblemCode::Conflict,
+                    "Changed meanwhile",
+                )
+                .with_detail(CHANGED.to_owned()),
+            )
+            .linking_back(format!("{PAGE}/{id}")),
+        }
+    }
 }
 
 /// What the page showed of an item, carried by its form.
@@ -162,7 +181,7 @@ pub(super) async fn update(
     session: PageSession,
     Path(id): Path<String>,
     form: Result<PageForm<ItemForm>, PageError>,
-) -> Result<Redirect, PageError> {
+) -> Result<Redirect, Refusal> {
     may_write(&state, &session).await?;
     let PageForm(form) = form?;
     let actor = session.verify(&state, &form.csrf)?;
@@ -189,7 +208,7 @@ pub(super) async fn update(
     let later_moved =
         shown.waiting != current.waiting || from.is_some_and(|from| from < this_month);
     if asked.overlaps(&moved) || (asked.has_dated() && later_moved) {
-        return Err(changed_meanwhile());
+        return Err(Refusal::ChangedMeanwhile(id));
     }
     let patch = patch_of(sent, &asked, from.map(EffectiveFrom::Month));
     state

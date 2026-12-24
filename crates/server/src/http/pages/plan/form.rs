@@ -292,13 +292,9 @@ fn tier_of(
 }
 
 /// The choice of the month a repeating item's change counts from, last before the button that
-/// saves, with the `waiting` lines a new value may replace. A month is sent by its name, so a form
-/// sent after the month turned still means the one it said.
-pub(super) fn from_field(
-    item: &PlannedItemView,
-    this_month: CalendarMonth,
-    waiting: &[String],
-) -> Markup {
+/// saves. A month is sent by its name, so a form sent after the month turned still means the one it
+/// said.
+pub(super) fn from_field(item: &PlannedItemView, this_month: CalendarMonth) -> Markup {
     let next = this_month.next();
     html! {
         fieldset.choices aria-describedby="from-hint" {
@@ -311,28 +307,16 @@ pub(super) fn from_field(
                 input type="radio" name="effective_from" value=(next);
                 "From next month, " (month(next))
             }
-            div id="from-hint" {
-                p.fine {
-                    "This is for the amount, the category, which way the money goes, how it "
-                    "counts, its bucket and when it falls due. The rest changes at once. Earlier "
-                    "months stay as they were, but a last day in the past counts from that day."
-                }
+            p.fine id="from-hint" {
+                "A new name, account or note counts at once."
                 @match item.spending {
-                    Some(PlanSpending::Budget) => p.fine {
-                        "A budget with a new schedule goes on as it was until the first day of "
-                        "the new one."
-                    },
-                    Some(PlanSpending::Bill) => p.fine {
-                        "If this month's bill is already paid, move its day from next month, or "
-                        "it may read as unpaid."
-                    },
-                    None => {}
-                }
-                @if !waiting.is_empty() {
-                    p {
-                        "Saving a new value replaces what is planned later for that field. "
-                        (waiting.join(". ")) "."
+                    Some(PlanSpending::Budget) => {
+                        " If it repeats differently, it goes on as it is until the new first day."
                     }
+                    Some(PlanSpending::Bill) => {
+                        " Already paid this month? Choose next month, or it may show as unpaid."
+                    }
+                    None => {}
                 }
             }
         }
@@ -517,6 +501,9 @@ fn recurring_inputs(item: Option<&PlannedItemView>) -> Markup {
         label.field {
             "Last day it may fall on, if it ends"
             input.input type="date" name="end_on" value=[end_on.map(|day| day.to_string())];
+            @if item.is_some() {
+                span.fine { "A last day in the past removes the months after it." }
+            }
         }
         label.field {
             "For money going out, how it counts"

@@ -1874,6 +1874,10 @@ earlier date: rent moved in October from the 5th to the 28th was due on 5 Septem
 
 - Of two changes for one month the last written holds, and a change drops every one waiting to start
   in its month or later. A change undone leaves no trace.
+- A budget's schedule asked for in an earlier month that has begun keeps its months, and the values
+  that came with it, until the next one starts: 100 a month from January, made 200 every 2 months
+  from February on 10 January, is still 100 in January. One asked for in the same month is a
+  mistake put right, and the new one replaces it.
 - A value sent counts from the month asked for on, even when it is the one in force: that takes back
   what waits, and an end that came with it. A value left out keeps what waits, but for what came
   with a budget's schedule (below). The audit entry says what was dropped.

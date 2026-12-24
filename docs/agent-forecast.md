@@ -315,12 +315,14 @@ its fields to a change already pending for next month, as a second version for n
 A recurring item's `schedule` changes from `effective_from` too, and every month reads the
 schedule it had, so a new day or rhythm never moves a past month's dates. The item answers its
 `schedules` (each with `from`, `until` and `schedule`), and its top-level `schedule` is this
-month's. A change drops every schedule waiting to start in its month or later. A budget goes on
+month's. A change drops every schedule waiting to start in its month or later, and one asked for
+in the same month. A budget goes on
 as it was until the new schedule's first date, which may be months away: a quarterly one keeps
 repeating every 3 months, and its last `period` ends in the month before the new schedule starts and
 keeps its whole amount. What else the `PATCH` changes of its values starts with the new schedule. If
 you send another `schedule` before that day, those values move to its first date; if you send the
-one the budget has now, they are dropped. An item has one end, the last one said: an
+one the budget has now, they are dropped. An `amount` sent alone also replaces the one planned with
+the new schedule. An item has one end, the last one said: an
 `end_on` in a past month takes away the dates since, and a later one gives them back, unless the
 new schedule's first date is after the old end: the item is then taken up again, and the months
 between stay empty. Moved from this month, a bill is matched again to its new day, so one already paid this month can read as

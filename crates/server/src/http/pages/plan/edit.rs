@@ -68,23 +68,27 @@ pub(super) async fn edit_page(
     let viewer = viewer(&state, &session).await;
     let frame = frame(&state, &session, &viewer).await;
     let title = format!("Change {}", item.name);
-    let waiting = waiting::lines(&item, &Names::new(&loaded, this_month));
+    let names = Names::new(&loaded, this_month);
     let content = html! {
         h1 { "Change " (item.name) }
-        (waiting::card(&item, &waiting, &waiting::key(&item, this_month).map_err(refused)?, &viewer.csrf))
+        (waiting::card(&item, &names, &viewer.csrf).map_err(refused)?)
         (change_card(
             &item,
             &Shown::of(&item, this_month)?.text()?,
             &loaded.choices(),
             &viewer.csrf,
-            &form::from_field(&item, this_month, &waiting),
+            &html! {
+                (form::from_field(&item, this_month))
+                (waiting::reminder(&item, this_month))
+            },
         ))
     };
     Ok(page(&frame, &title, &content).into_response())
 }
 
 /// The form that changes `item`, carrying what it `shown`. Only a repeating item can change from
-/// next month, so only its form asks `from` when.
+/// next month, so only its form asks `from` when. A one-off and a goal are read as they are now in
+/// every month, so only a repeating item's past is said to stay.
 fn change_card(
     item: &PlannedItemView,
     shown: &str,
@@ -96,14 +100,13 @@ fn change_card(
     html! {
         section.card id="change-item" {
             p {
-                "Saving changes only what you changed. "
-                @if item_type == PlanItemType::OneOff {
-                    "A new date undoes what was settled for it, in any month. A new amount undoes "
-                    "what was settled for a later month; this month stays as it was."
-                } @else {
-                    "A month marked paid or skipped keeps its mark while its own days and amount "
-                    "stay. This month keeps it when only the amount changes, and earlier months "
-                    "always do."
+                "Only what you change is saved."
+                @match item_type {
+                    PlanItemType::Recurring => " Past months stay as they were.",
+                    PlanItemType::OneOff => {
+                        " A new day or amount can remove its paid or skipped mark."
+                    }
+                    PlanItemType::Goal => {}
                 }
             }
             form method="post" action={ (PAGE) "/" (item.id) } {

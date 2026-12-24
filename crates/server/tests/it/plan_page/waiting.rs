@@ -10,8 +10,8 @@ use super::{PAGE, admin, item, monthly_bill, post, with_all};
 use crate::forecast::{World, world};
 use crate::pages::forecast::text_of;
 
-const REFUSED: &str = "This save wasn't applied.";
-const MOVED: &str = "From December 2026: every month from 28 November 2026";
+const REFUSED: &str = "Nothing was saved.";
+const MOVED: &str = "From December 2026: 1,234.56 USD every month, first on 28 December 2026";
 
 /// A rent of 1,234.56 due on the 5th from November, on 15 November 2026, and its page's browser.
 struct Rent {
@@ -131,11 +131,10 @@ async fn the_list_and_the_form_say_what_waits_and_from_when() {
     assert!(rent.list().await.contains(MOVED), "on the list");
     let form = text_of(&rent.browser.get(&rent.path()).await.body);
     assert!(form.contains(&format!("Planned for later {MOVED}")));
+    assert!(form.contains("If you change the same thing below, your change replaces this."));
     assert!(
-        form.contains(&format!(
-            "Saving a new value replaces what is planned later for that field. {MOVED}."
-        )),
-        "said beside the choice of the month, before the button"
+        form.contains("Later change planned from December 2026: see the top of this page"),
+        "said before the button that saves"
     );
 }
 
@@ -236,6 +235,8 @@ async fn a_change_planned_after_the_form_was_opened_is_not_dropped_unseen() {
 
     assert_eq!(reply.status, StatusCode::CONFLICT);
     assert!(reply.body.contains(REFUSED));
+    let again = format!("href=\"{}\">Open it again<", rent.path());
+    assert!(reply.body.contains(&again), "a way back to the item");
     assert!(rent.list().await.contains(MOVED));
 }
 
@@ -285,9 +286,11 @@ async fn a_quarter_that_waits_for_another_rhythm_is_still_a_quarter() {
 
     let list = clothes.list().await;
     assert!(list.contains("Every 3 months from 1 October 2026"));
-    assert!(list.contains("From March 2027: 100.00 USD, every month from 1 March 2027"));
+    assert!(list.contains("From March 2027: 100.00 USD every month, first on 1 March 2027"));
     let form = text_of(&clothes.browser.get(&clothes.path()).await.body);
-    assert!(form.contains("goes if the budget keeps the schedule it has"));
+    assert!(form.contains(
+        "If you change the amount or how often it repeats below, your change replaces this."
+    ));
     let shown = clothes.opened().await;
     let changes = [&quarter[..], &[("end_on", "2027-06-30")]].concat();
     let reply = clothes.save(&shown, &changes).await;

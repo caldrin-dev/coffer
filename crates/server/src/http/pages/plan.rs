@@ -342,7 +342,7 @@ fn item_row(
                 }
                 span.item-meta { (schedule_words(&item.schedule)) }
                 @for later in waiting::lines(item, names) {
-                    span.item-meta { (later) }
+                    p.status { (later) }
                 }
                 @if let Some(goal) = goal_spent {
                     span.item-meta { "Spent from it so far " (magnitude(goal.spent)) }

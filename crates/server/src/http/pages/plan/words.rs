@@ -4,6 +4,7 @@
 use coffer_domain::plan::{
     CalendarMonth, IntervalUnit, PlanDirection, PlanSchedule, PlanSpending, PlanTier,
 };
+use jiff::civil::Date;
 
 use crate::http::pages::amounts::day;
 
@@ -82,6 +83,41 @@ pub(super) fn month(month: CalendarMonth) -> String {
     month.first_day().strftime("%B %Y").to_string()
 }
 
+/// How far apart its days are, after "every": "month", "3 months".
+fn interval(every: u16, unit: IntervalUnit) -> String {
+    if every == 1 {
+        unit_word(unit, false).to_owned()
+    } else {
+        format!("{every} {}", unit_word(unit, true))
+    }
+}
+
+fn until(end_on: Option<Date>) -> String {
+    end_on.map_or_else(String::new, |end| format!(", until {}", day(end)))
+}
+
+/// What a recurring item is from the month `since` on, `amount` being its amount then: how often,
+/// and the first day it falls on from then.
+pub(super) fn due_words(amount: &str, schedule: &PlanSchedule, since: CalendarMonth) -> String {
+    match *schedule {
+        PlanSchedule::Recurring {
+            every,
+            unit,
+            end_on,
+            ..
+        } => match schedule.first_since(since.first_day()) {
+            Some(first) => format!(
+                "{amount} every {}, first on {}{}",
+                interval(every, unit),
+                day(first),
+                until(end_on)
+            ),
+            None => "nothing more falls due".to_owned(),
+        },
+        PlanSchedule::OneOff { .. } | PlanSchedule::Goal { .. } => amount.to_owned(),
+    }
+}
+
 /// When it falls due, in words.
 pub(super) fn schedule_words(schedule: &PlanSchedule) -> String {
     match *schedule {
@@ -90,15 +126,12 @@ pub(super) fn schedule_words(schedule: &PlanSchedule) -> String {
             unit,
             anchor_on,
             end_on,
-        } => {
-            let every = if every == 1 {
-                format!("Every {}", unit_word(unit, false))
-            } else {
-                format!("Every {every} {}", unit_word(unit, true))
-            };
-            let until = end_on.map_or_else(String::new, |end| format!(", until {}", day(end)));
-            format!("{every} from {}{until}", day(anchor_on))
-        }
+        } => format!(
+            "Every {} from {}{}",
+            interval(every, unit),
+            day(anchor_on),
+            until(end_on)
+        ),
         PlanSchedule::OneOff { on } => format!("On {}", day(on)),
         PlanSchedule::Goal {
             start_on,

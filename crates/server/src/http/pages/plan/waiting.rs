@@ -2,7 +2,7 @@
 //! page that changes it, and the button that drops it. A change that replaces it, or drops it,
 //! carries what the page showed, so it never takes away something the person didn't see.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use axum::extract::{Path, State};
 use axum::response::Redirect;
@@ -10,9 +10,9 @@ use coffer_domain::plan::{CalendarMonth, EffectiveFrom, PlanDirection, PlanSpend
 use maud::{Markup, html};
 use serde::Deserialize;
 
-use super::change::changed_meanwhile;
+use super::change::Refusal;
 use super::edit::{item_id, may_write};
-use super::words::{month, schedule_words, tier_word};
+use super::words::{due_words, month, tier_word};
 use super::{Names, PAGE, back_to, refused, this_month};
 use crate::http::AppState;
 use crate::http::pages::amounts::magnitude;
@@ -24,39 +24,51 @@ use crate::ledger::plan_items::{
 };
 use crate::ledger::transactions::Patch;
 
-/// One line for each month after `names.this_month` in which something of `item` changes, soonest
-/// first, each saying only what is new then.
-pub(super) fn lines(item: &PlannedItemView, names: &Names<'_>) -> Vec<String> {
-    let later = |from: Option<CalendarMonth>| from.filter(|from| *from > names.this_month);
-    let mut months: BTreeMap<CalendarMonth, Vec<String>> = BTreeMap::new();
-    for pair in item.versions.windows(2) {
-        if let [before, after] = pair
-            && let Some(from) = later(after.from)
-        {
-            let new = values_words(before, after, names);
-            months.entry(from).or_default().extend(new);
-        }
-    }
-    for one in &item.schedules {
-        if let Some(from) = later(one.from) {
-            let words = schedule_words(&one.schedule).replacen("Every", "every", 1);
-            months.entry(from).or_default().push(words);
-        }
-    }
-    months
-        .into_iter()
-        .map(|(from, new)| format!("From {}: {}", month(from), new.join(", ")))
+/// The months after `this_month` in which something of `item` changes.
+fn later_months(item: &PlannedItemView, this_month: CalendarMonth) -> BTreeSet<CalendarMonth> {
+    let versions = item.versions.iter().filter_map(|one| one.from);
+    let schedules = item.schedules.iter().filter_map(|one| one.from);
+    versions
+        .chain(schedules)
+        .filter(|from| *from > this_month)
         .collect()
 }
 
-/// What `after` says that `before` didn't, in words.
-fn values_words(
-    before: &PlanVersionView,
-    after: &PlanVersionView,
-    names: &Names<'_>,
-) -> Vec<String> {
+/// The values that start in `from`, after those in force before them.
+fn values_from(
+    item: &PlannedItemView,
+    from: CalendarMonth,
+) -> Option<(&PlanVersionView, &PlanVersionView)> {
+    let mut pairs = item.versions.windows(2);
+    pairs.find_map(|pair| match pair {
+        [before, after] if after.from == Some(from) => Some((before, after)),
+        _ => None,
+    })
+}
+
+fn has_new_schedule(item: &PlannedItemView, from: CalendarMonth) -> bool {
+    item.schedules.iter().any(|one| one.from == Some(from))
+}
+
+/// One line for each month after `names.this_month` in which something of `item` changes, soonest
+/// first, each saying only what is new then. An amount and when it falls due go together: one
+/// without the other could be read with this month's.
+pub(super) fn lines(item: &PlannedItemView, names: &Names<'_>) -> Vec<String> {
+    let months = later_months(item, names.this_month).into_iter();
+    months
+        .map(|from| {
+            let new = words_from(item, from, names);
+            format!("From {}: {}", month(from), new.join(", "))
+        })
+        .collect()
+}
+
+fn words_from(item: &PlannedItemView, from: CalendarMonth, names: &Names<'_>) -> Vec<String> {
+    let values = values_from(item, from);
     let mut words = Vec::new();
-    if (after.direction, after.spending) != (before.direction, before.spending) {
+    if let Some((before, after)) = values
+        && (after.direction, after.spending) != (before.direction, before.spending)
+    {
         words.push(
             match (after.direction, after.spending) {
                 (PlanDirection::Inflow, _) => "income",
@@ -66,14 +78,26 @@ fn values_words(
             .to_owned(),
         );
     }
-    if after.amount != before.amount {
-        words.push(magnitude(after.amount));
+    let new_amount = values.is_some_and(|(before, after)| after.amount != before.amount);
+    if new_amount || has_new_schedule(item, from) {
+        let by_then = |one: Option<CalendarMonth>| one.is_none_or(|one| one <= from);
+        let mut versions = item.versions.iter().rev();
+        let mut schedules = item.schedules.iter().rev();
+        let amount = versions.find(|one| by_then(one.from));
+        let schedule = schedules.find(|one| by_then(one.from));
+        words.push(due_words(
+            &magnitude(amount.map_or(item.amount, |one| one.amount)),
+            &schedule.map_or(item.schedule, |one| one.schedule),
+            from,
+        ));
     }
-    if after.category != before.category {
-        words.push(format!("in {}", names.category(after.category)));
-    }
-    if let Some(tier) = after.tier.filter(|_| after.tier != before.tier) {
-        words.push(format!("bucket {}", tier_word(tier)));
+    if let Some((before, after)) = values {
+        if after.category != before.category {
+            words.push(format!("in {}", names.category(after.category)));
+        }
+        if let Some(tier) = after.tier.filter(|_| after.tier != before.tier) {
+            words.push(format!("bucket {}", tier_word(tier)));
+        }
     }
     words
 }
@@ -92,31 +116,59 @@ pub(super) fn key(
         .map_err(|_| LedgerError::Internal("what waits for a planned item can't be written"))
 }
 
-/// The card of the page that changes an item, when `lines` says something waits.
-pub(super) fn card(item: &PlannedItemView, lines: &[String], key: &str, csrf: &str) -> Markup {
-    html! {
+/// Whether a budget's new schedule waits with an amount of its own: changing either then replaces
+/// both.
+fn amount_came_with_schedule(item: &PlannedItemView, this_month: CalendarMonth) -> bool {
+    let both = |from: &CalendarMonth| {
+        has_new_schedule(item, *from)
+            && values_from(item, *from).is_some_and(|(before, after)| after.amount != before.amount)
+    };
+    item.spending == Some(PlanSpending::Budget) && later_months(item, this_month).iter().any(both)
+}
+
+/// The card of the page that changes an item, when something waits.
+pub(super) fn card(
+    item: &PlannedItemView,
+    names: &Names<'_>,
+    csrf: &str,
+) -> Result<Markup, LedgerError> {
+    let lines = lines(item, names);
+    let key = key(item, names.this_month)?;
+    Ok(html! {
         @if !lines.is_empty() {
             section.card id="planned-later" {
                 h2 { "Planned for later" }
                 ul {
-                    @for line in lines { li { (line) } }
+                    @for line in &lines { li { (line) } }
                 }
                 p {
-                    "The form below shows this month. A new value there replaces what is planned "
-                    "later for the same field, whichever month you choose. How often it repeats, "
-                    "its first day and its last day count as one field. What you leave alone "
-                    "stays planned."
-                    @if item.spending == Some(PlanSpending::Budget) {
-                        " An amount planned to start with this budget's new schedule moves with "
-                        "it, and goes if the budget keeps the schedule it has."
+                    @if amount_came_with_schedule(item, names.this_month) {
+                        "If you change the amount or how often it repeats below, your change "
+                        "replaces this."
+                    } @else {
+                        "If you change the same thing below, your change replaces this."
                     }
                 }
                 form method="post" action={ (PAGE) "/" (item.id) "/planned-later/drop" } {
                     (csrf_field(csrf))
                     input type="hidden" name="shown" value=(key);
-                    button.btn type="submit" { "Drop what is planned for later" }
-                    p.fine { "The item then goes on as it is this month." }
+                    button.btn type="submit" {
+                        @if lines.len() == 1 { "Cancel this later change" }
+                        @else { "Cancel these later changes" }
+                    }
                 }
+            }
+        }
+    })
+}
+
+/// The reminder above the button that saves, when something waits.
+pub(super) fn reminder(item: &PlannedItemView, this_month: CalendarMonth) -> Markup {
+    html! {
+        @if let Some(first) = later_months(item, this_month).first() {
+            p {
+                "Later change planned from " (month(*first)) ": see the "
+                a href="#planned-later" { "top of this page" } "."
             }
         }
     }
@@ -140,7 +192,7 @@ pub(super) async fn drop_waiting(
     session: PageSession,
     Path(id): Path<String>,
     form: Result<PageForm<DropForm>, PageError>,
-) -> Result<Redirect, PageError> {
+) -> Result<Redirect, Refusal> {
     may_write(&state, &session).await?;
     let PageForm(form) = form?;
     let actor = session.verify(&state, &form.csrf)?;
@@ -152,7 +204,7 @@ pub(super) async fn drop_waiting(
         .map_err(refused)?;
     let this_month = this_month(&state).await?;
     if key(&item, this_month).map_err(refused)? != form.shown {
-        return Err(changed_meanwhile());
+        return Err(Refusal::ChangedMeanwhile(id));
     }
     let patch = PlannedItemPatch {
         name: None,

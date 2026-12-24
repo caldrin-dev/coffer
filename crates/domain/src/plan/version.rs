@@ -149,6 +149,21 @@ impl PlanVersions {
         &row.unwrap_or(&self.0[0]).values
     }
 
+    /// The values `month` began with: those in force in it before anything was written during it.
+    #[must_use]
+    pub fn at_the_start_of(&self, month: CalendarMonth) -> &PlanValues {
+        &self
+            .opening_row(month)
+            .unwrap_or_else(|| self.row_in_force(month))
+            .values
+    }
+
+    fn opening_row(&self, month: CalendarMonth) -> Option<&PlanVersion> {
+        let written_before = |row: &&PlanVersion| row.written_on < month.first_day();
+        let mut rows = self.0.iter().rev().filter(written_before);
+        rows.find(|row| row.effective_from <= month)
+    }
+
     /// The row that takes effect in `month` and is in force there, if any: a change written
     /// ahead of that month. The first row never is, as it also reads for the months before it.
     #[must_use]
@@ -188,14 +203,9 @@ impl PlanVersions {
     /// opened and each row written during it.
     #[must_use]
     pub fn held_during(&self, month: CalendarMonth) -> Vec<&PlanValues> {
-        let opened = month.first_day();
         let started = |row: &&PlanVersion| row.effective_from <= month;
         let mut held: Vec<&PlanValues> = self
-            .0
-            .iter()
-            .rev()
-            .filter(started)
-            .find(|row| row.written_on < opened)
+            .opening_row(month)
             .map(|row| &row.values)
             .into_iter()
             .collect();

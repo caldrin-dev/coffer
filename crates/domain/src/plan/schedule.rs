@@ -72,7 +72,8 @@ impl PlanSchedule {
     }
 
     /// The first occurrence from `from` on, never after an end date.
-    fn first_since(&self, from: Date) -> Option<Date> {
+    #[must_use]
+    pub fn first_since(&self, from: Date) -> Option<Date> {
         let Self::Recurring {
             every,
             unit,

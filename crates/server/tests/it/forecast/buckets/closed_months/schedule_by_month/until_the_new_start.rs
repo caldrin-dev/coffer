@@ -130,6 +130,126 @@ async fn an_amount_follows_the_schedule_it_came_with() {
     }
 }
 
+/// Every 2 months from `anchor_on`.
+fn every_two_months(anchor_on: &str) -> Value {
+    with(monthly(anchor_on), "every", json!(2))
+}
+
+/// 100 a month since January, planned in November. On 10 January it becomes 200 every 2 months
+/// from February, then from March: January keeps the 100 it began with, whatever is put right in
+/// between.
+#[tokio::test]
+async fn a_change_that_already_started_keeps_its_month() {
+    let (home, clothes) = made_monthly_from(&["2027-01-01"]).await;
+    home.on_day("2027-01-10", "2027-01-09", &[("2027-01-05", 4_000)])
+        .await;
+    let two_months = |first: &str| json!({"schedule": every_two_months(first), "amount": usd(20_000), "effective_from": "this_month"});
+
+    let item = home.change(&clothes, &two_months("2027-02-01")).await;
+
+    assert_eq!(home.clothes_in("2027-01").await, [10_000, 4_000, 6_000, 0]);
+    assert_eq!(
+        amounts(&item),
+        [
+            (None, 30_000),
+            (Some("2027-01"), 10_000),
+            (Some("2027-02"), 20_000)
+        ]
+    );
+    assert_eq!(item["schedule"]["every"], 1, "January's rhythm");
+
+    let corrected = json!({"schedule": monthly("2027-01-05"), "amount": usd(15_000)});
+    home.change(&clothes, &corrected).await;
+    assert_eq!(
+        home.clothes_in("2027-01").await,
+        [15_000, 4_000, 11_000, 0],
+        "a correction for January itself"
+    );
+
+    let item = home.change(&clothes, &two_months("2027-03-01")).await;
+    assert_eq!(home.clothes_in("2027-01").await, [10_000, 4_000, 6_000, 0]);
+    assert_eq!(
+        amounts(&item),
+        [
+            (None, 30_000),
+            (Some("2027-01"), 10_000),
+            (Some("2027-03"), 20_000)
+        ]
+    );
+    home.on_day("2027-03-10", "2027-03-09", &[]).await;
+    assert_eq!(
+        home.planned("2026-10", 6).await,
+        months(&[
+            ("2026-10", 30_000),
+            ("2027-01", 10_000),
+            ("2027-02", 10_000),
+            ("2027-03", 20_000)
+        ])
+    );
+}
+
+/// The monthly rhythm, asked for and begun in November, is put right the same month: the quarter
+/// goes on until the new first day, as if the first change was never made.
+#[tokio::test]
+async fn a_correction_in_the_same_month_replaces_the_change() {
+    let (home, clothes) = made_monthly_from(&["2026-11-01"]).await;
+    assert_eq!(home.clothes_in("2026-11").await, [10_000, 0, 10_000, 0]);
+
+    let later = json!({"schedule": every_two_months("2027-02-01"), "amount": usd(20_000)});
+    let item = home.change(&clothes, &later).await;
+
+    assert_eq!(home.clothes_in("2026-11").await, [30_000, 0, 30_000, 0]);
+    assert_eq!(amounts(&item), [(None, 30_000), (Some("2027-02"), 20_000)]);
+}
+
+/// 100 a month from January, asked for in November. On 10 January the quarter is sent again, and
+/// it has a date that month: it counts from January on, with its own amount.
+#[tokio::test]
+async fn a_rhythm_that_began_can_still_be_taken_back_for_its_own_month() {
+    let (home, clothes) = made_monthly_from(&["2027-01-01"]).await;
+    home.on_day("2027-01-10", "2027-01-09", &[]).await;
+
+    let item = home
+        .change(&clothes, &json!({"schedule": quarterly("2026-10-01")}))
+        .await;
+
+    assert_eq!(home.clothes_in("2027-01").await, [30_000, 0, 30_000, 0]);
+    assert_eq!(amounts(&item), [(None, 30_000)]);
+    assert_eq!(item["schedules"].as_array().unwrap().len(), 1);
+}
+
+/// A bill's change says the dates of the month it is asked for, so 100 a month since December
+/// becomes 200 every 2 months from February with December kept only when asked from next month.
+/// Neither gives a month back to the quarter it had before.
+#[tokio::test]
+async fn a_bill_changed_again_keeps_the_months_before_the_one_asked_for() {
+    for (from, december) in [("next_month", 10_000), ("this_month", 0)] {
+        let home = Household::on("2026-11-10", &["2026-11-09"]).await;
+        let water = home.bill("Water", 30_000, &quarterly("2026-09-01")).await;
+        let sooner = json!({"schedule": monthly("2026-12-01"), "amount": usd(10_000),
+                            "effective_from": "next_month"});
+        home.change(&water, &sooner).await;
+        home.on_day("2026-12-10", "2026-12-09", &[]).await;
+
+        let later = json!({"schedule": every_two_months("2027-02-01"), "amount": usd(20_000),
+                           "effective_from": from});
+        home.change(&water, &later).await;
+
+        home.on_day("2027-02-10", "2027-02-09", &[]).await;
+        let mut expected = vec![
+            ("2026-09", 30_000),
+            ("2026-12", december),
+            ("2027-02", 20_000),
+        ];
+        expected.retain(|(_, planned)| *planned != 0);
+        assert_eq!(
+            home.planned("2026-09", 6).await,
+            months(&expected),
+            "{from}"
+        );
+    }
+}
+
 /// The same when only the first date is sent, and what waits for a month before it stays.
 #[tokio::test]
 async fn an_amount_not_sent_again_follows_too() {

@@ -50,13 +50,19 @@ fn changed_as(
 ) -> PlanSchedules {
     let changes: Vec<ScheduleChange> = changes
         .iter()
-        .map(|&(from, schedule)| ScheduleChange {
-            effective_from: month(from),
-            starts: starts(&schedule, month(from)),
-            schedule,
-        })
+        .map(|&(from, schedule)| asked_in(month(from), starts(&schedule, month(from)), schedule))
         .collect();
     PlanSchedules::new(first, &changes).unwrap()
+}
+
+/// A change asked for on the first day of `asked`, from that month.
+fn asked_in(asked: CalendarMonth, starts: CalendarMonth, schedule: PlanSchedule) -> ScheduleChange {
+    ScheduleChange {
+        effective_from: asked,
+        starts,
+        written_on: asked.first_day(),
+        schedule,
+    }
 }
 
 /// A bill's, each change starting in the month it is asked for.
@@ -244,6 +250,7 @@ fn a_new_schedule_replaces_what_starts_from_its_month_on() {
             first: month(first),
             last: month("2027-02"),
             undone,
+            first_began_when_asked: first == "2026-11",
         })
     };
     let ending = |schedule| ending(schedule, date(2027, 6, 30));
@@ -275,11 +282,46 @@ fn a_new_schedule_replaces_what_starts_from_its_month_on() {
         ),
         ("once all have started", quarter, "2027-03", None),
     ] {
-        assert_eq!(
-            held.replaced_by(&schedule, month(asked)),
-            expected,
-            "{what}"
-        );
+        let asked = month(asked);
+        let change = asked_in(asked, schedule.first_month_since(asked), schedule);
+        assert_eq!(held.replaced_by(&change), expected, "{what}");
+    }
+}
+
+/// Monthly from January, asked for in November, over a quarter. In January the months it began
+/// for stay with it, through a correction for January itself and an end, until something else
+/// starts.
+#[test]
+fn a_schedule_that_began_stays_until_the_next_one_starts() {
+    let quarter = quarterly(date(2026, 10, 1));
+    let monthly_now = monthly(date(2027, 1, 1));
+    let fifth = monthly(date(2027, 1, 5));
+    let february = quarterly(date(2027, 2, 1));
+    let ending = ending(monthly_now, date(2027, 6, 30));
+    for (what, asked, january, starts) in [
+        ("another later", vec![february], monthly_now, 3),
+        ("one for January itself", vec![fifth], fifth, 2),
+        (
+            "that, then another later",
+            vec![fifth, february],
+            monthly_now,
+            3,
+        ),
+        ("that taken back", vec![fifth, monthly_now], monthly_now, 2),
+        (
+            "an end, then another later",
+            vec![ending, february],
+            ending,
+            3,
+        ),
+        ("the quarter again", vec![fifth, quarter], quarter, 1),
+    ] {
+        let mut changes = vec![("2026-11", monthly_now)];
+        changes.extend(asked.iter().map(|&schedule| ("2027-01", schedule)));
+        let held = budget_changed(quarter, &changes);
+        assert_eq!(held.in_force(month("2027-01")), january, "{what}");
+        assert_eq!(held.in_force(month("2026-12")), quarter, "{what}");
+        assert_eq!(held.timeline().len(), starts, "{what}");
     }
 }
 
@@ -385,11 +427,7 @@ fn only_a_recurring_schedule_changes_by_month() {
         on: date(2026, 11, 3),
     };
     for (first, then) in [(once, once), (monthly(date(2026, 1, 5)), once)] {
-        let change = ScheduleChange {
-            effective_from: month("2026-10"),
-            starts: month("2026-10"),
-            schedule: then,
-        };
+        let change = asked_in(month("2026-10"), month("2026-10"), then);
         assert_eq!(
             PlanSchedules::new(first, &[change]),
             Err(PlanError::ScheduleChangeNeedsRecurring)
