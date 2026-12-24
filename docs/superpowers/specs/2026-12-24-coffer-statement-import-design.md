@@ -254,9 +254,9 @@ nowhere but in the import's list. `to_check` is how many of the purchases it lis
 
 ## 9. The API
 
-It ships after the app's sign-in (branch `app-sessions`). `Action::ImportStatements`, `SessionWithScope(Write)` in
-`policy.rs`, needs write access to every account, as a bind does. No token meets it, `everything` included; the app's
-session is to be admitted there by name. No MCP tool.
+It ships after the app's sign-in (branch `app-sessions`). `Action::ImportStatements` is a person's, in a browser or in
+the app, which exists for this (`Actor::is_person`), and needs write access to every account, as a bind does. No agent's
+token meets it, `everything` included. No MCP tool.
 
 - **Rights are checked before the body is read.** Bodies here may be 3 MiB and 64 KiB, since JSON can triple a text; other
   routes keep their limit. Pace and places are the request limits design's (branch `request-limits`).

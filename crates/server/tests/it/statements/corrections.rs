@@ -275,6 +275,38 @@ async fn the_list_of_possible_duplicates_settles_a_correction() {
     );
 }
 
+/// Two fares of 1.00 with one wording. The next file lists the one as it was and the other as
+/// `FERRY`, and the last file corrects both. Either line may be either purchase, so coffer asks
+/// about each with both, and goes on asking about the second once a person answers for the first,
+/// even with the wrong one.
+#[tokio::test]
+async fn a_wrong_answer_leaves_the_other_questions() {
+    let world = world().await;
+    let ferry = FARE.replace("FARE", "FERRY");
+    let card = world.card(&[FARE]).await;
+    let done = world.land(&[FARE, &ferry], card).await;
+    assert_eq!(done.receipt.to_check, 0, "the file lists what it resembles");
+    let old: Vec<_> = world.costing(card, 100).await;
+    let old: Vec<_> = old.iter().map(|one| one.id).collect();
+
+    world.server.clock.advance(SignedDuration::from_mins(1));
+    let (tram, bus) = (FARE.replace("FARE", "TRAM"), FARE.replace("FARE", "BUS"));
+    let done = world.land(&[&tram, &bus], card).await;
+    assert_eq!(done.receipt.to_check, 2);
+    let all = world.costing(card, 100).await;
+    let new: Vec<_> = all.iter().filter(|one| !old.contains(&one.id)).collect();
+    assert_eq!(new.len(), 2);
+    for one in &new {
+        let mut asked = one.duplicate_candidates.clone();
+        asked.sort_unstable();
+        assert_eq!(asked, old, "each with both");
+    }
+
+    world.merge(old[0], new[0].id).await;
+    let left = world.one(new[1].id).await.duplicate_candidates;
+    assert_eq!(left, [old[1]], "one file lists the other two");
+}
+
 #[tokio::test]
 async fn a_correction_dismissed_stays_a_purchase() {
     let world = world().await;

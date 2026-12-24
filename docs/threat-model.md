@@ -658,8 +658,8 @@
 
 - **A card statement is untrusted input that a person hands in.** Its size, lines, fields and days are bounded before
   anything is stored, it is read with no guess, and an error names a column and a line, never a value. The file is neither
-  kept nor logged: its lines are, as a bank's records are. Only a member signed in with a passkey imports or previews one
-  (`Action::ImportStatements`), never an agent token, and it needs write access to every account. How many entries of the
+  kept nor logged: its lines are, as a bank's records are. Only a member imports or previews one, signed in in a
+  browser or in the phone app (`Action::ImportStatements`), never an agent token, and it needs write access to every account. How many entries of the
   account it is compared with is bounded too, since an import holds the write lock. Each import is audited, and so is a
   known file sent again. The file doesn't prove which card it is from: a person confirms the card. No route offers this yet.
 

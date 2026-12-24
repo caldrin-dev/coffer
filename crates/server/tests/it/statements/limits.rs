@@ -1,13 +1,15 @@
 //! What bounds an import and says who made it: how much of an account and of other cards a file
 //! is compared with, a known file sent again, who may import, and what a `Debug` tells.
 
-use coffer_domain::identity::{Actor, Role, Scope, Via};
+use coffer_domain::identity::{Actor, AppLabel, Role, Scope, Via};
 use coffer_domain::ids::{AgentTokenId, StatementOperationId};
 use coffer_domain::policy::{Action, Denied, DenyReason};
+use coffer_domain::time::Clock as _;
 use coffer_server::sync::SyncError;
 use coffer_server::sync::statements::{ImportError, ImportRequest, Target};
 use coffer_server::testkit::unlimited_areas;
-use coffer_store::{AuditFilter, PageRequest};
+use coffer_store::{AuditFilter, NewAppSession, PageRequest};
+use jiff::SignedDuration;
 use jiff::civil::date;
 
 use super::guards::{account, conflict};
@@ -141,8 +143,43 @@ async fn a_known_file_sent_again_is_audited() {
     assert!(events.items.iter().all(|one| one.entity_id == id));
 }
 
+/// The phone app is where a person shares a statement from.
 #[tokio::test]
-async fn importing_is_an_action_of_its_own_that_needs_a_session() {
+async fn a_member_imports_from_the_app() {
+    let world = world().await;
+    let store = &world.server.store;
+    let now = world.server.clock.now();
+    let mut tx = store.begin().await.unwrap();
+    let new = NewAppSession {
+        member: world.alice.member,
+        label: AppLabel::parse("phone").unwrap(),
+        created_at: now,
+        waits_until: now.checked_add(SignedDuration::from_mins(1)).unwrap(),
+    };
+    let session = tx.insert_app_session(new).await.unwrap();
+    tx.start_app_session(session, [7; 32], now).await.unwrap();
+    tx.commit().await.unwrap();
+    let phone = Actor {
+        via: Via::App(session),
+        ..world.alice
+    };
+
+    let text = file(&[STORE]);
+    let content = text.as_bytes();
+    let preview = world.imports.preview(&phone, &LAYOUT, content, None);
+    let plan = preview.await.unwrap().plan;
+    let request = ImportRequest {
+        operation: StatementOperationId::new(),
+        plan: &plan,
+        content,
+        into: new_card(),
+    };
+    let done = world.imports.import(&phone, &LAYOUT, &request).await;
+    assert_eq!(counts(&done.unwrap()), [1, 0, 0]);
+}
+
+#[tokio::test]
+async fn importing_is_an_action_of_its_own_that_no_agent_has() {
     let world = world().await;
     let agent = Actor {
         member: world.alice.member,
