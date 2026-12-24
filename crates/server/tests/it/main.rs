@@ -5,6 +5,7 @@ mod accounts;
 mod accounts_page;
 mod agent_tokens;
 mod api;
+mod app_sessions;
 mod appearance;
 mod assets;
 mod audit_range;

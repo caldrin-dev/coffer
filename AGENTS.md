@@ -292,6 +292,10 @@ a throwaway server and seed. What holds it together:
   again. Its rules are in `.github/scripts/release_tag.py` (what a tag may be) and
   `release_image.py` (starting and tagging), with their tests beside them. Deployers verify
   attestations made by this workflow for the tag, so don't rename the file.
+- `/api/v1` only grows: `openapi-lint` runs `.github/scripts/api_grows.py`, which compares
+  `docs/api/openapi.json` with the last release tag's and refuses what a client of it can't take.
+  What must break goes to `/api/v2`. An addition an app may need raises `LEVEL` in
+  `http/api/server.rs`.
 - `crate-age` refuses `Cargo.lock` versions younger than 7 days (README,
   "Dependency age"). Pin an older version with
   `cargo update -p <crate> --precise <version>`; an allow-list entry

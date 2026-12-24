@@ -524,6 +524,13 @@ March?").
 
 - REST JSON under `/api/v1`, bearer agent token. OpenAPI document generated
   from code and served at a stable path.
+- **`/api/v1` only grows**, so an app and a server released apart keep working: operations, answer
+  fields, optional parameters and values of an enum may be added, and nothing a client relies on is
+  removed, renamed, narrowed, made required or made null. CI compares `docs/api/openapi.json` with the
+  last release's (`.github/scripts/api_grows.py`). What must break goes to `/api/v2`.
+- `GET /api/v1/server` says, without a credential, that this is a coffer, what its API offers
+  (`level`, one more with each addition an app may need) and the oldest app it works with
+  (`oldest_app_level`). It leaves out coffer's version, which an app must not depend on.
 - Errors as `application/problem+json` with stable machine-readable codes.
 - Cursor pagination for lists. Transactions filterable by date range,
   accounts, categories, uncategorized, review status, assignee, amount range,

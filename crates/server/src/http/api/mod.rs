@@ -26,6 +26,7 @@ mod provider_accounts;
 mod reports;
 mod router;
 mod rules;
+mod server;
 mod spending;
 mod transactions;
 mod transfer_links;
@@ -125,6 +126,7 @@ fn routes() -> ApiRouter {
         .op(routes!(provider_accounts::create_account))
         .op(routes!(provider_accounts::dismiss))
         .op(routes!(provider_accounts::restore))
+        .op(routes!(server::get))
         .op(routes!(openapi::serve))
 }
 

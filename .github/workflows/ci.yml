@@ -99,15 +99,19 @@ jobs:
         run: git diff --exit-code -- crates/server/assets/icons
 
   openapi-lint:
-    # Lints the committed OpenAPI document; the `snapshot_matches_generated_document`
-    # test keeps it equal to the one the code generates.
+    # Lints the committed OpenAPI document and compares it with the last release's; the
+    # `snapshot_matches_generated_document` test keeps it equal to the one the code generates.
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Every tag, and the history that says which releases came before this commit.
+          fetch-depth: 0
           persist-credentials: false
+      - name: Refuse a change that breaks clients of the last release
+        run: python3 -I .github/scripts/api_grows.py
       - name: Build the digest-pinned Spectral image
         run: docker build -t spectral .github/spectral
       - name: Lint docs/api/openapi.json
