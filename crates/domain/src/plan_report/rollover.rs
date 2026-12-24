@@ -39,7 +39,7 @@ pub(super) fn rollover_rows(
                 let values = item.versions.in_force(month);
                 values.spending == Some(PlanSpending::Budget)
                     && (values.category, values.amount.currency) == pair
-                    && item.schedule.runs_in(month)
+                    && item.schedules.in_force(month).runs_in(month)
             });
             if !running {
                 continue;

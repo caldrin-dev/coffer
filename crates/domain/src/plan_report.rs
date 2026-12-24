@@ -84,8 +84,8 @@ pub struct ReportItem {
     /// The category, amount (a positive magnitude) and spending kind (a budget has a
     /// rollover; a bill doesn't) by month: a month reads the version in force then.
     pub versions: PlanVersions,
-    /// The schedule it began with, and the only one unless `earlier_schedules` has some.
-    pub schedule: PlanSchedule,
+    /// When it falls due, by month: a month reads the schedule in force then.
+    pub schedules: crate::plan::PlanSchedules,
     /// An inactive item plans and accrues nothing, but money linked to an inactive goal
     /// keeps its line, since it counts nowhere else.
     pub active: bool,
@@ -516,14 +516,11 @@ fn planned_by_month(
         for &month in reported {
             let values = item
                 .versions
-                .in_force(item.schedule.read_in(month, today_month));
+                .in_force(item.schedules.in_force(month).read_in(month, today_month));
             let amount = i128::from(values.amount.minor_units);
             let is_budget = values.spending == Some(PlanSpending::Budget);
             let is_settled = item.settled.contains_key(&month);
-            for _ in item
-                .schedule
-                .occurrences(month.first_day(), month.next().first_day())
-            {
+            for _ in item.schedules.occurrences_in(month) {
                 let entry = planned
                     .entry((month, values.category, values.amount.currency))
                     .or_default();
@@ -616,8 +613,8 @@ fn settled_rows(
             };
             let values = item
                 .versions
-                .in_force(item.schedule.read_in(month, today_month));
-            let occurrences = occurrences_in(&item.schedule, month).len();
+                .in_force(item.schedules.in_force(month).read_in(month, today_month));
+            let occurrences = occurrences_in(&item.schedules.in_force(month), month).len();
             if occurrences == 0 {
                 continue;
             }
@@ -648,7 +645,7 @@ fn goal_rows(
         for item in &input.items {
             let PlanSchedule::Goal {
                 start_on, due_on, ..
-            } = item.schedule
+            } = item.schedules.in_force(month)
             else {
                 continue;
             };

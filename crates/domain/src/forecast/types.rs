@@ -19,8 +19,8 @@ use crate::ids::{
 };
 use crate::money::{Currency, Money};
 use crate::plan::{
-    CalendarMonth, EmergencyFund, EmergencyFunds, MonthSpan, PlanDirection, PlanItemType,
-    PlanSchedule, PlanSpending, PlanTier, SettlementKind,
+    CalendarMonth, EarlierSchedule, EmergencyFund, EmergencyFunds, MonthSpan, PlanDirection,
+    PlanItemType, PlanSchedule, PlanSpending, PlanTier, SettlementKind,
 };
 use crate::transfer_rate::CrossCurrencyLink;
 

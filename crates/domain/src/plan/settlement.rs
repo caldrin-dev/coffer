@@ -103,9 +103,8 @@ pub fn settlement_after(
         before.versions.in_force(month),
         after.versions.in_force(month),
     );
-    let owes_another_way = dated != now_dated
-        || was.direction != is.direction
-        || was.spending != is.spending;
+    let owes_another_way =
+        dated != now_dated || was.direction != is.direction || was.spending != is.spending;
     if owes_another_way || (month > this_month && was.amount != is.amount) {
         SettlementAfter::Ends
     } else {

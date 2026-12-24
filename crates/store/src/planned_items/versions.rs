@@ -121,8 +121,11 @@ pub(super) fn check_values(
     Ok(())
 }
 
-fn invalid(error: PlanError) -> StoreError {
+pub(super) fn invalid(error: PlanError) -> StoreError {
     match error {
+        PlanError::ScheduleChangeNeedsRecurring => {
+            StoreError::Invalid("only a recurring item's schedule changes by month")
+        }
         PlanError::PastVersion => {
             StoreError::Invalid("only this month's or next month's plan can change")
         }

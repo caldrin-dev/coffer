@@ -6,8 +6,9 @@ use coffer_domain::forecast::goal_draws;
 use coffer_domain::ids::{AccountId, CategoryId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
-    CalendarMonth, EffectiveFrom, GoalSpending, PlanDirection, PlanError, PlanSchedule,
-    PlanSpending, PlanTier, PlanValues, PlannedItemName, resolved_tier, validate_amount,
+    CalendarMonth, EffectiveFrom, GoalSpending, PlanDirection, PlanError, PlanItemType,
+    PlanSchedule, PlanSpending, PlanTier, PlanValues, PlannedItemName, resolved_tier,
+    validate_amount,
 };
 use coffer_domain::transactions::Notes;
 use coffer_store::{PlannedItemChanges, PlannedItemRecord, StoreTx};
@@ -59,14 +60,17 @@ pub(super) struct CheckedPatch {
     effective_from: EffectiveFrom,
 }
 
-/// What a patch comes to: the item's own changes, the new version of its values if they
-/// change, and what the audit trail says.
+/// What a patch comes to: the item's own changes, the new version of its values and its new
+/// schedule if they change, and what the audit trail says.
 pub(super) struct Planned {
     pub(super) changes: PlannedItemChanges,
     /// The versions to write, in order: each with the month it takes effect from and its
     /// values. A change from this month is followed by one for next month when a change is
     /// already pending there, as the later write is the one that reads.
     pub(super) versions: Vec<(CalendarMonth, PlanValues)>,
+    /// A recurring item's new schedule, with the month it takes effect from. It is one value, so
+    /// one from this month also replaces another pending for next month.
+    pub(super) schedule: Option<(CalendarMonth, PlanSchedule)>,
     pub(super) audited: AuditChanges,
 }
 
@@ -114,21 +118,21 @@ impl CheckedPatch {
     ) -> Result<Planned, LedgerError> {
         let this_month = CalendarMonth::of(today).map_err(|_| LedgerError::Internal(NO_MONTH))?;
         let item_type = current.schedule.item_type();
-        // The values are changed from the month `effective_from` names, so they are compared
-        // with the version in force then. A month that can't be written only matters if the
-        // values do change.
+        // The values and the schedule are changed from the month `effective_from` names, so they
+        // are compared with those in force then. A month that can't be written only matters if
+        // they do change.
         let effective = self.effective_from.resolve(today, item_type);
-        let base = *current
-            .versions
-            .in_force(effective.as_ref().copied().unwrap_or(this_month));
+        let from = effective.as_ref().copied().unwrap_or(this_month);
+        let base = *current.versions.in_force(from);
+        let dated = current.schedules.in_force(from);
         let direction = self.direction.unwrap_or(base.direction);
         let category = self.category.unwrap_or(base.category);
-        let schedule = self.schedule.unwrap_or(current.schedule);
+        let schedule = self.schedule.unwrap_or(dated);
         if schedule.item_type() != item_type {
             return Err(LedgerError::Invalid(TYPE_CHANGED));
         }
         let direction_changed = direction != base.direction;
-        if direction_changed || schedule != current.schedule {
+        if direction_changed || schedule != dated {
             schedule.validate(direction).map_err(invalid)?;
         }
         if direction_changed || category != base.category {
@@ -158,13 +162,11 @@ impl CheckedPatch {
             ));
         }
 
-        if moves_goal_later(&current.schedule, &schedule)
-            && already_spent(tx, current, amount, today).await?
-        {
+        if moves_goal_later(&dated, &schedule) && already_spent(tx, current, amount, today).await? {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, GOAL_SPENT));
         }
 
-        let (changes, mut audited) = self.own_changes(tx, current, &schedule).await?;
+        let (mut changes, mut audited) = self.own_changes(tx, current).await?;
 
         let values = PlanValues {
             amount,
@@ -173,6 +175,21 @@ impl CheckedPatch {
             spending,
             tier,
         };
+        let mut new_schedule = None;
+        if schedule != dated {
+            let month = effective.as_ref().copied().map_err(|&err| invalid(err))?;
+            audited = audited.change(
+                "schedule",
+                schedule_text(&dated)?,
+                schedule_text(&schedule)?,
+            );
+            if item_type == PlanItemType::Recurring {
+                new_schedule = Some((month, schedule));
+            } else {
+                // A one-off and a goal have one schedule for every month.
+                changes.schedule = Some(schedule);
+            }
+        }
         let mut versions = Vec::new();
         if values != base {
             let month = effective.map_err(invalid)?;
@@ -181,8 +198,7 @@ impl CheckedPatch {
             {
                 return Err(invalid(PlanError::PastOneOffKeepsValues));
             }
-            audited = values_audited(audited, &base, &values, "")
-                .set("effective_from", month.to_string());
+            audited = values_audited(audited, &base, &values, "");
             versions.push((month, values));
             if month == this_month
                 && let Some((next, carried, pending)) = self
@@ -194,9 +210,13 @@ impl CheckedPatch {
                 versions.push((next, carried));
             }
         }
+        if new_schedule.is_some() || !versions.is_empty() {
+            audited = audited.set("effective_from", from.to_string());
+        }
         Ok(Planned {
             changes,
             versions,
+            schedule: new_schedule,
             audited,
         })
     }
@@ -242,13 +262,12 @@ impl CheckedPatch {
         Ok((carried != *new).then_some((next, carried, pending)))
     }
 
-    /// What the patch changes of the item itself, apart from the values that have versions:
-    /// its name, hint, notes, whether it is active and its `schedule`.
+    /// What the patch changes of the item itself, whatever the month: its name, hint, notes and
+    /// whether it is active.
     async fn own_changes(
         &self,
         tx: &mut StoreTx,
         current: &PlannedItemRecord,
-        schedule: &PlanSchedule,
     ) -> Result<(PlannedItemChanges, AuditChanges), LedgerError> {
         let mut changes = PlannedItemChanges::default();
         let mut audited = AuditChanges::new();
@@ -284,14 +303,6 @@ impl CheckedPatch {
         if let Some(active) = self.active.filter(|active| *active != current.active) {
             audited = audited.change("active", current.active, active);
             changes.active = Some(active);
-        }
-        if *schedule != current.schedule {
-            audited = audited.change(
-                "schedule",
-                schedule_text(&current.schedule)?,
-                schedule_text(schedule)?,
-            );
-            changes.schedule = Some(*schedule);
         }
         Ok((changes, audited))
     }

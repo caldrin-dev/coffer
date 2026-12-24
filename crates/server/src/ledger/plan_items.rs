@@ -92,12 +92,39 @@ pub struct PlannedItemView {
     /// that is ever in force, oldest first, with the months it is. The values above are the
     /// one in force this month. A version replaced before it began is not listed.
     pub versions: Vec<PlanVersionView>,
+    /// Each schedule that is ever in force, oldest first, with the months whose dates it says:
+    /// `schedule` above is this month's, and one more follows it here while a change is pending
+    /// for next month. A one-off and a goal have one.
+    pub schedules: Vec<PlanScheduleView>,
     /// A goal's progress today. `null` on anything else, and on every goal for a token without
     /// `all` at `transactions`: the spending it counts may be on any account.
     #[schema(required)]
     pub goal: Option<GoalProgress>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// One schedule of a planned item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct PlanScheduleView {
+    /// The first month whose dates it says; `null` on the first, which also reads for every month
+    /// before it.
+    #[schema(required)]
+    pub from: Option<CalendarMonth>,
+    /// The first month whose dates it no longer says; `null` while it is the latest.
+    #[schema(required)]
+    pub until: Option<CalendarMonth>,
+    pub schedule: PlanSchedule,
+}
+
+impl From<&ScheduleSpan> for PlanScheduleView {
+    fn from(one: &ScheduleSpan) -> Self {
+        Self {
+            from: one.span.from,
+            until: one.span.until,
+            schedule: one.schedule,
+        }
+    }
 }
 
 /// One version of a planned item's values.
@@ -142,6 +169,7 @@ impl PlannedItemView {
             spending: record.spending,
             tier: record.tier,
             settlements,
+            schedules: record.schedules.timeline().iter().map(Into::into).collect(),
             versions: record
                 .versions
                 .timeline()
@@ -507,6 +535,7 @@ impl Ledger {
         let Planned {
             changes,
             versions,
+            schedule,
             mut audited,
         } = patch.changes(&mut tx, &current, today).await?;
         let settlements = tx.settlements_of_item(id).await?;
@@ -519,6 +548,10 @@ impl Ledger {
         tx.update_planned_item(id, changes, now).await?;
         for (month, values) in versions {
             tx.add_plan_version(id, today, EffectiveFrom::Month(month), values)
+                .await?;
+        }
+        if let Some((month, schedule)) = schedule {
+            tx.add_plan_schedule(id, today, EffectiveFrom::Month(month), schedule)
                 .await?;
         }
         let record = tx.get_planned_item(id, this_month).await?;

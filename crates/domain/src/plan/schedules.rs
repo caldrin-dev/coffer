@@ -34,8 +34,7 @@ impl PlanSchedules {
     /// Returns [`PlanError::ScheduleChangeNeedsRecurring`] when a change is on, or to, anything
     /// but a recurring schedule.
     pub fn new(first: PlanSchedule, changes: &[ScheduleChange]) -> Result<Self, PlanError> {
-        let recurring =
-            |schedule: &PlanSchedule| schedule.item_type() == PlanItemType::Recurring;
+        let recurring = |schedule: &PlanSchedule| schedule.item_type() == PlanItemType::Recurring;
         if !changes.is_empty()
             && !(recurring(&first) && changes.iter().all(|one| recurring(&one.schedule)))
         {
@@ -97,7 +96,12 @@ impl PlanSchedules {
         Some(EarlierSchedule {
             until,
             last_on: last.map(|(on, _)| on),
-            less_than_monthly: last.is_some_and(|(_, one)| one.repeats_less_than_monthly()),
+            // One that ended before the change left no period under way.
+            less_than_monthly: last.is_some_and(|(_, one)| {
+                let ended = matches!(one, PlanSchedule::Recurring { end_on: Some(end), .. }
+                    if end < until.first_day());
+                one.repeats_less_than_monthly() && !ended
+            }),
         })
     }
 }

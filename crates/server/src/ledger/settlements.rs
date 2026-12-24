@@ -83,7 +83,7 @@ pub(super) fn settled_months(settlements: &[SettlementRecord]) -> Settled {
 /// What `item` is and when it is due, by month.
 pub(super) fn terms(item: &PlannedItemRecord) -> PlanTerms<'_> {
     PlanTerms {
-        schedule: &item.schedule,
+        schedules: &item.schedules,
         versions: &item.versions,
     }
 }
@@ -160,7 +160,7 @@ impl Ledger {
         if !terms(&item).may_settle(month, this_month) {
             return Err(LedgerError::Invalid(NOT_SETTLEABLE));
         }
-        if occurrences_in(&item.schedule, month).is_empty() {
+        if occurrences_in(&item.schedules.in_force(month), month).is_empty() {
             return Err(LedgerError::Invalid(NO_OCCURRENCE));
         }
         // Inside the write lock, so concurrent writes can't pass the limit.

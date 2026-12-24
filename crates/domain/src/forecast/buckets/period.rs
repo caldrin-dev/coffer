@@ -153,7 +153,10 @@ fn period_of(
     let since = item.earlier.map(|earlier| earlier.until.first_day());
     let latest = item
         .schedule
-        .occurrences(since.map_or(one_step_back, |day| day.max(one_step_back)), next_month)
+        .occurrences(
+            since.map_or(one_step_back, |day| day.max(one_step_back)),
+            next_month,
+        )
         .last()
         .copied();
     let (started, next) = match (latest, item.earlier) {
