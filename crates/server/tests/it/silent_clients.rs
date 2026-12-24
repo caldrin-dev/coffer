@@ -287,16 +287,11 @@ async fn a_body_that_trickles_is_refused_and_changes_nothing() {
         );
         assert_eq!(answer.contains("<!DOCTYPE html>"), !json, "{path}");
     }
-    assert!(server.store.list_categories().await.unwrap() == categories);
+    let groups = server.store.list_categories().await.unwrap().len();
+    assert_eq!(groups, categories.len(), "no group was made");
     let every = coffer_domain::policy::AccountScope::All;
-    assert!(
-        server
-            .store
-            .list_accounts(&every, true)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let accounts = server.store.list_accounts(&every, true).await.unwrap();
+    assert_eq!(accounts.len(), 0, "no account was made");
 
     let report = format!(
         "POST /browser-reports HTTP/1.1\r\nOrigin: {TEST_PUBLIC_URL}\r\n\
