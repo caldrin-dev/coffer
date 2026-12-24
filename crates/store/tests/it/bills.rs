@@ -104,6 +104,7 @@ async fn transaction(world: &World, posted_on: Date, amount_minor: i64) -> Trans
             raw_description: Description::parse("Purchase").unwrap(),
             imported_payee: None,
             memo: None,
+            buyer: None,
             notes: None,
             created_at: at(1),
         })

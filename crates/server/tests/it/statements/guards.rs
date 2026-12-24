@@ -97,6 +97,7 @@ async fn plant_record(world: &World, feed: ProviderAccountId, into: AccountId) -
         description: Description::parse("PLANTED").unwrap(),
         payee: None,
         memo: None,
+        buyer: None,
     };
     let purchase = tx
         .insert_transaction(NewTransaction {
@@ -110,6 +111,7 @@ async fn plant_record(world: &World, feed: ProviderAccountId, into: AccountId) -
             raw_description: fields.description.clone(),
             imported_payee: None,
             memo: None,
+            buyer: None,
             notes: None,
             created_at: world.server.clock.now(),
         })

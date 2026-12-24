@@ -400,6 +400,7 @@ mod tests {
                 description: Description::parse("SHOP").unwrap(),
                 payee: None,
                 memo: None,
+                buyer: None,
             },
             amount_raw: amount.to_string(),
             fingerprint: String::new(),

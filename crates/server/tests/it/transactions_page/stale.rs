@@ -34,6 +34,7 @@ impl World {
                 description: Description::parse("CARD 0042").unwrap(),
                 payee: Some(Payee::parse(payee).unwrap()),
                 memo: None,
+                buyer: None,
             },
             self.server.clock.now(),
         )

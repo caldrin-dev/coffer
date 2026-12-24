@@ -66,6 +66,7 @@ impl World {
                     description: "SHOP".into(),
                     payee: None,
                     memo: None,
+                    buyer: None,
                     pending: false,
                     replaces_provider_id: None,
                     dating: None,

@@ -77,6 +77,7 @@ fn record(id: &str, day: i8, pending: bool) -> NormalizedTransaction {
         description: "CORNER SHOP".into(),
         payee: None,
         memo: None,
+        buyer: None,
         pending,
         replaces_provider_id: None,
         dating: None,
