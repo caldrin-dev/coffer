@@ -45,8 +45,8 @@ applies a bank's answer, with the matching, questions, rules and audit of §8.4 
 - **At first, only while the app is open.** Sending in the background is the problem of §4.1.
 - Installments: coffer takes what Apple lists. If a real card shows both the full price and each month's part, they need a
   rule before anything ships. Payments, refunds, interest and fees are treated as for any card.
-- Moving to another source: connect the new one, bind it to the same account, look, then remove the old one. The phone's
-  purchases meet a file's by M3 to M5, with the limits in §5.4 of the statement design.
+- Moving to another source: an account fed by statements takes no other feed for now (statement design §7), so a phone
+  source starts on an account of its own. Mixing the two needs its own design first.
 
 ## 4. Open problems
 
