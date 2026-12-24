@@ -179,7 +179,7 @@ async fn two_syncs_in_a_day_keep_the_last() {
 const ZONES_APART: &str = "2026-11-03T01:00:00Z";
 
 /// Chooses `zone` as the household's, leaving the daily table alone.
-async fn choose(world: &World, zone: &str) {
+pub(super) async fn choose(world: &World, zone: &str) {
     let zone = IanaZone::parse(zone).unwrap();
     let mut tx = world.server.store.begin().await.unwrap();
     tx.set_household_zone(Some(&zone), date(2099, 1, 1))
@@ -196,7 +196,7 @@ async fn report_on(world: &World, on: Date, value: &str) {
 }
 
 /// A bound account in Auckland at [`ZONES_APART`], with `amounts` reported in turn.
-async fn bound_in_auckland(amounts: &[(Date, &str)]) -> (World, AccountId) {
+pub(super) async fn bound_in_auckland(amounts: &[(Date, &str)]) -> (World, AccountId) {
     let world = world().await;
     world.server.clock.set(ZONES_APART.parse().unwrap());
     choose(&world, "Pacific/Auckland").await;
