@@ -140,7 +140,11 @@ async fn a_server_told_to_stop_claims_no_queued_token() {
     let queued = world.queue(id, &token).await;
 
     stop.send(()).unwrap();
-    let (status, body) = settled(queued).await;
+    // Well before the queue's own limit, which gives the same answer.
+    let (status, body) = tokio::time::timeout(WAIT / 2, queued)
+        .await
+        .expect("the stop ends the queue")
+        .unwrap();
 
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["code"], "busy");
