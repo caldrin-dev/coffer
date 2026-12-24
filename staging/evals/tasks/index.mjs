@@ -1,0 +1,14 @@
+import { carLoan } from './car-loan.mjs';
+import { filePurchases, filePurchasesInstruction } from './file-purchases.mjs';
+import { freeToSpend } from './free-to-spend.mjs';
+import { noPermission } from './no-permission.mjs';
+import { whichInsurance } from './which-insurance.mjs';
+
+export const TASKS = [
+  carLoan,
+  whichInsurance,
+  freeToSpend,
+  filePurchases,
+  filePurchasesInstruction,
+  noPermission,
+];
