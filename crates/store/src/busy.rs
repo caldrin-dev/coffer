@@ -186,13 +186,16 @@ impl Busy {
 
     /// Counts a writer in line until the answer is dropped.
     pub(crate) fn waits(&self, credential: Option<Credential>) -> InLine {
-        self.with(|counts| {
+        let now = Instant::now();
+        // A credential none of whose requests is counted isn't counted as waiting either.
+        let credential = self.with(|counts| {
             counts.in_line += 1;
             counts.most_in_line = counts.most_in_line.max(counts.in_line);
+            let credential = credential?;
+            let requests = counts.credentials.get_mut(&credential)?;
+            requests.change(now, |requests| requests.waiting += 1);
+            Some(credential)
         });
-        if let Some(credential) = credential {
-            self.change(credential, |requests| requests.waiting += 1);
-        }
         InLine {
             busy: self.clone(),
             credential,

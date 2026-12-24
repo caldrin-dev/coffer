@@ -24,6 +24,10 @@ struct Kept(Arc<OnceLock<Going>>);
 
 /// Ends what [`begun`] counted once the request is answered, or dropped.
 pub(super) async fn count(mut request: Request, next: Next) -> Response {
+    // Nothing is counted that would never be logged.
+    if !tracing::enabled!(tracing::Level::DEBUG) {
+        return next.run(request).await;
+    }
     let kept = Kept::default();
     request.extensions_mut().insert(kept.clone());
     let response = next.run(request).await;

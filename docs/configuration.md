@@ -297,7 +297,8 @@ What happens next depends on where the panic was:
 ## How busy it is
 
 With `RUST_LOG=info,coffer_server::http::busy=debug`, coffer logs every 5 minutes, and when it
-stops, how much went on at once since the last time. It is off by default.
+stops, how much went on at once since the last time. It is off by default, and no request is then
+counted.
 
 - `requests at once`, for each credential that asked for something: its `kind` (`token`, `app` or
   `session`), its id as `credential`, how many `requests`, and how many were running and how many
