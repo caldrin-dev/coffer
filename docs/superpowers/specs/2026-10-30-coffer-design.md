@@ -820,7 +820,8 @@ into another it was told apart from, asks about each side left with its next nea
   flagged with it by the rules above (M3 to M6), a tip included. Back at the day and amount that were
   entered, it would be out of their reach and the purchase would stand twice in silence.
 - Un-merging its last record or unbinding its account is a person's act: it is a manual transaction again,
-  with the day, amount, description and memo that were entered, and what it was told apart from.
+  with the day, amount, description and memo that were entered, and what it was told apart from, by an
+  answer that waits for held records too.
 - Its only record can be un-merged. While it holds a record it can't be deleted by hand: it is un-merged
   first. Once the bank has withdrawn them all, so that none is left, it is deleted like any entered one,
   imported as it still is. Unbinding the account after that changes nothing of it: it stays as the bank
@@ -833,7 +834,8 @@ the question or by un-merging them, is an answer about the provider records each
 (`kept_apart_records`), stored in the transaction of that change with its audit entry.
 - **An answer stands while the records it was about do:** each side's are all in one transaction, and
   the two in different ones. That is worked out when it is read, so it goes wherever a merge or an
-  un-merge takes the records, and a merge undone leaves the answers of before. No sync asks about the
+  un-merge takes the records, and a merge undone leaves the answers of before. A held record counts
+  where it left, so an unbind changes none of that. No sync asks about the
   pair again, for a new amount (M1, M2) or under M7. A record that joins a side later changes nothing.
 - **It ends when a record it was about is gone or parted from the others of its side:** two records of one
   provider may be the whole reason two transactions were two purchases. The later form of a record that
@@ -877,7 +879,8 @@ the question or by un-merging them, is an answer about the provider records each
   forgetting it, as if a fetch had left them out and the bank had spoken since: a transaction only they fed is
   deleted when it holds no user state, and kept and flagged for review when it does, audited as any other. One
   another connection reports too stays with that one. The holds of its unbound provider accounts go as well.
-  What posted stays, held or not.
+  What posted stays, held or not. An answer about a hold ends with it, and M7 and M9 look again in the
+  account of the transaction it left, whichever one its provider account feeds by then.
 - **Unbinding after the connection was removed only ends the binding.** Nothing could bring its records back, so
   every transaction and balance stays, and the account takes transactions entered by hand again. Such a
   provider account can't be bound again.

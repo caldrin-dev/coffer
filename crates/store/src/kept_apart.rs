@@ -184,6 +184,8 @@ impl StoreTx {
     /// transaction it was. None stands while a question about the two is open: one a merge
     /// brought to a transaction with a question of its own waits until that is gone.
     ///
+    /// A held record counts where it left, which a merge may have changed since the answer.
+    ///
     /// # Errors
     ///
     /// Backend failures, or a row that no longer parses.
@@ -201,7 +203,8 @@ impl StoreTx {
         let rows = sqlx::query(
             "WITH sides AS ( \
                  SELECT k.answer_id, k.side, \
-                     COALESCE(MIN(s.transaction_id), MIN(k.transaction_id)) AS place, \
+                     COALESCE(MIN(COALESCE(s.transaction_id, s.left_transaction_id)), \
+                         MIN(k.transaction_id)) AS place, \
                      SUM(CASE WHEN k.source_id IS NULL THEN EXISTS (SELECT 1 \
                              FROM transaction_sources n WHERE n.transaction_id = k.transaction_id) \
                          ELSE s.transaction_id IS NULL \
@@ -212,7 +215,7 @@ impl StoreTx {
                              OR s.id IN (SELECT value FROM json_each(?2)) END) AS ended \
                  FROM kept_apart_records k LEFT JOIN transaction_sources s ON s.id = k.source_id \
                  WHERE k.account_id = ?1 GROUP BY k.answer_id, k.side \
-                 HAVING COUNT(DISTINCT s.transaction_id) < 2), \
+                 HAVING COUNT(DISTINCT COALESCE(s.transaction_id, s.left_transaction_id)) < 2), \
              known AS (SELECT *, lost > 0 AND ended = 0 AND NOT EXISTS (SELECT 1 \
                      FROM transaction_sources n WHERE n.transaction_id = place \
                      AND n.id NOT IN (SELECT value FROM json_each(?2))) AS held \
@@ -226,8 +229,9 @@ impl StoreTx {
                      OR (c.transaction_id = other.place AND c.candidate_id = one.place)) AS stands \
              FROM known one JOIN known other ON other.answer_id = one.answer_id \
                  AND other.side <> one.side AND other.place <> one.place \
-             CROSS JOIN transactions t ON t.id = one.place \
-             WHERE EXISTS (SELECT 1 FROM transactions o WHERE o.id = other.place)",
+             CROSS JOIN transactions t ON t.id = one.place AND t.account_id = ?1 \
+             WHERE EXISTS (SELECT 1 FROM transactions o \
+                 WHERE o.id = other.place AND o.account_id = ?1)",
         )
         .bind(account.to_string())
         .bind(format!("[{}]", gone.join(",")))

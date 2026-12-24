@@ -280,8 +280,10 @@ async fn carry_out(
     for kept in &plan.kept {
         if kept.entered_by_hand {
             // It is the person's again, as they entered it: no bank took it back.
+            // So does an answer that waits for another provider account's held records.
             let told = plan.told.iter();
-            let told = told.filter(|side| side.stands && side.transaction == kept.id);
+            let told = told.filter(|side| side.stands || side.waits);
+            let told = told.filter(|side| side.transaction == kept.id);
             let apart: Vec<TransactionId> = told.map(|side| side.from).collect();
             let changes = plan.without_records(kept);
             let changes = return_to_person(tx, kept, &apart, changes, &by).await?;
