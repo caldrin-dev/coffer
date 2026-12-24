@@ -216,6 +216,61 @@ fn threshold_cases() -> Vec<Case> {
     cases
 }
 
+/// The tools with a `view`: left out, they answer the API's compact view, and `full` is the
+/// answer the API gives when it isn't asked for one.
+fn viewed_cases(household: &Household) -> Vec<Case> {
+    let Household {
+        account,
+        transaction,
+        ..
+    } = household;
+    let filters = json!({"account": account, "max_amount": -1, "q": "ignore", "limit": 1});
+    let filtered =
+        format!("/api/v1/transactions?account={account}&max_amount=-1&q=ignore&limit=1&");
+    let review = json!({"operations": [{"id": transaction, "review": "unreviewed"}]});
+    let batch = json!({"operations": [{"id": transaction, "patch": {"review": "unreviewed"}}]});
+    let mut cases = Vec::new();
+    for (tool, arguments, uri, body) in [
+        (
+            "list_transactions",
+            json!({}),
+            "/api/v1/transactions?",
+            None,
+        ),
+        ("list_transactions", filters, &filtered, None),
+        (
+            "list_review_queue",
+            json!({}),
+            "/api/v1/transactions?review=unreviewed&",
+            None,
+        ),
+        (
+            "review_transactions",
+            review,
+            "/api/v1/transactions/batch?",
+            Some(batch),
+        ),
+    ] {
+        let method = if body.is_some() {
+            Method::POST
+        } else {
+            Method::GET
+        };
+        let mut in_full = arguments.clone();
+        in_full["view"] = json!("full");
+        for (arguments, view) in [(arguments, "view=compact"), (in_full, "")] {
+            cases.push(Case {
+                tool,
+                arguments,
+                method: method.clone(),
+                uri: format!("{uri}{view}"),
+                body: body.clone(),
+            });
+        }
+    }
+    cases
+}
+
 /// Every tool at least once. A new tool fails [`every_tool_answers_as_its_operation_does`]
 /// until it has a row here.
 fn cases(household: &Household) -> Vec<Case> {
@@ -250,17 +305,6 @@ fn cases(household: &Household) -> Vec<Case> {
             &format!("/api/v1/accounts/{account}/balances?limit=1"),
         ),
         get("list_categories", json!({}), "/api/v1/categories"),
-        get("list_transactions", json!({}), "/api/v1/transactions"),
-        get(
-            "list_transactions",
-            json!({"account": account, "max_amount": -1, "q": "ignore", "limit": 1}),
-            &format!("/api/v1/transactions?account={account}&max_amount=-1&q=ignore&limit=1"),
-        ),
-        get(
-            "list_review_queue",
-            json!({}),
-            "/api/v1/transactions?review=unreviewed",
-        ),
         get(
             "count_review_queue",
             json!({}),
@@ -295,16 +339,8 @@ fn cases(household: &Household) -> Vec<Case> {
             "/api/v1/fx/rates?currency=CAD&from=2026-10-01&to=2026-10-02",
         ),
         emergency_fund_case(),
-        Case {
-            tool: "review_transactions",
-            arguments: json!({"operations": [{"id": transaction, "review": "unreviewed"}]}),
-            method: Method::POST,
-            uri: "/api/v1/transactions/batch".to_owned(),
-            body: Some(json!({"operations": [
-                {"id": transaction, "patch": {"review": "unreviewed"}},
-            ]})),
-        },
     ];
+    cases.extend(viewed_cases(household));
     cases.extend(threshold_cases());
     cases.extend(forecast_cases());
     cases.extend(future_cases());

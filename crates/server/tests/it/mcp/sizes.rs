@@ -1,6 +1,6 @@
 //! What the tools cost an agent to read, in characters: each limit is a little over what it
-//! measures today, so growing past one is a choice and not an accident. Run with
-//! `--no-capture` to see the sizes.
+//! measures today, so growing past one is a choice and not an accident. A
+//! failure says the size.
 
 use axum::http::{Method, StatusCode};
 use coffer_server::secrets::SecretToken;
@@ -44,11 +44,14 @@ async fn the_tool_list_stays_small() {
         .iter()
         .map(|tool| characters(&tool["description"].to_string()))
         .sum();
-    println!("the list: {whole}, of which descriptions: {descriptions}");
+    let bare = whole - descriptions;
 
     assert!(tools.iter().all(|tool| tool.get("outputSchema").is_none()));
-    assert!(whole <= LIST_LIMIT);
-    assert!(whole - descriptions <= LIST_WITHOUT_DESCRIPTIONS_LIMIT);
+    assert!(whole <= LIST_LIMIT, "the list: {whole}");
+    assert!(
+        bare <= LIST_WITHOUT_DESCRIPTIONS_LIMIT,
+        "without descriptions: {bare}"
+    );
 }
 
 #[tokio::test]
@@ -79,14 +82,9 @@ async fn a_page_and_a_batch_stay_small_and_say_what_they_leave_out() {
     let page = text_of(server, write, "list_transactions", json!({"limit": 200})).await;
     let everything = json!({"limit": 200, "view": "full"});
     let full = text_of(server, write, "list_transactions", everything).await;
-    println!(
-        "a page: {}, in full: {}; a batch of 40: {}",
-        characters(&page),
-        characters(&full),
-        characters(&batch)
-    );
-    assert!(characters(&page) <= PAGE_LIMIT);
-    assert!(characters(&batch) <= BATCH_LIMIT);
+    let (listed, filed) = (characters(&page), characters(&batch));
+    assert!(listed <= PAGE_LIMIT, "a page: {listed}");
+    assert!(filed <= BATCH_LIMIT, "a batch of 40: {filed}");
 
     let parsed = |text: &str| serde_json::from_str::<Value>(text).unwrap();
     let (page, full, batch) = (parsed(&page), parsed(&full), parsed(&batch));

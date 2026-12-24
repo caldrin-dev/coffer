@@ -99,8 +99,7 @@ pub(crate) enum Answer {
     Problem(Value),
 }
 
-/// Calls a tool. A value is also there as text, for a client that reads only that, and it
-/// must be the same value.
+/// Calls a tool. What it answers is there once, as one JSON text, a refusal's problem too.
 pub(crate) async fn tool(
     server: &TestServer,
     token: &SecretToken,
@@ -115,12 +114,21 @@ pub(crate) async fn tool(
     )
     .await;
     let result = &answer["result"];
-    let text: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    let value = value_of(result);
     if result["isError"] == true {
-        Answer::Problem(text)
+        Answer::Problem(value)
     } else {
-        Answer::Value(text)
+        Answer::Value(value)
     }
+}
+
+/// What a tool's result says, which must be all there is in it: one text.
+pub(crate) fn value_of(result: &Value) -> Value {
+    assert!(result.get("structuredContent").is_none(), "answered twice");
+    let [content] = result["content"].as_array().unwrap().as_slice() else {
+        panic!("a result holds one content");
+    };
+    serde_json::from_str(content["text"].as_str().unwrap()).unwrap()
 }
 
 /// What the API answers, put as [`tool`] puts it.

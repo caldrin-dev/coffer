@@ -79,10 +79,11 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   a session (`checks/allowed.rs` is the one place that says what such a change is refused for,
   before the prompt and again when it is made), with `credentials.rs`, how a stored passkey is read and marked used; the pages
   carry that check through `pages/account/passkey_check.rs`); `http` (router, request
-  extractors, problem bodies, idempotency keys, `api/` JSON v1 and, in `api/mcp/`, its tools over
+  extractors, problem bodies, idempotency keys, `api/` JSON v1 (`transactions/compact.rs`, the short
+  `view` of a page of transactions and of a batch, the default of the tools) and, in `api/mcp/`, its tools over
   MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
   then by what they change `write.rs`, `categories.rs` and `plan.rs`, with what creates share in
-  `create.rs`; `schema.rs`, a tool's schemas read from the OpenAPI document), `health`,
+  `create.rs`; `schema.rs`, the schema of a tool's arguments read from the OpenAPI document), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,
   Activity, More: inline links on a wide screen, a bar fixed to the bottom of a phone's),
   whose `home.rs` is Home at `/`, read-only (net worth with its change this month and

@@ -237,7 +237,7 @@ fn answered(value: &Value) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(value.to_string())])
 }
 
-/// A problem as the model reads it:the API's body, as a result with `isError` set, since
+/// A problem as the model reads it: the API's body, as a result with `isError` set, since
 /// a refusal is something it can act on and not a failure of the protocol.
 fn refused(problem: &Problem) -> CallToolResult {
     let text = serde_json::to_string(&problem.body()).unwrap_or_default();
