@@ -695,7 +695,12 @@ impl Apply<'_> {
             .await?;
         self.report.attached += 1;
         self.touched.insert(transaction);
-        self.drop_stale_candidates(transaction).await?;
+        // Few have a pair to forget, and looking for one reads the transaction again.
+        if !current.duplicate_candidates.is_empty()
+            || !self.tx.listed_as_candidate(transaction).await?.is_empty()
+        {
+            self.drop_stale_candidates(transaction).await?;
+        }
         Ok(current.amount_minor)
     }
 

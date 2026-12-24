@@ -1,7 +1,6 @@
 //! Card statements a person shares: the connection an account takes them through, what each
 //! import lists, and the operations asked for (the statement import design, §7 and §8).
 
-use coffer_domain::accounts::AccountName;
 use coffer_domain::ids::{
     AccountId, ConnectionId, MemberId, ProviderAccountId, SourceRecordId, StatementImportId,
     StatementOperationId, TransactionId,
@@ -83,9 +82,14 @@ pub struct StatementRecord {
     pub transaction: TransactionId,
 }
 
+/// The line of a statement a record is a version of. Changed lines share the first one's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatementLine(String);
+
 /// What a purchase that holds a statement record shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatementPurchase {
+    pub line: StatementLine,
     pub transaction: TransactionId,
     pub posted_on: Date,
     pub transacted_on: Option<Date>,
@@ -344,11 +348,16 @@ impl StoreTx {
     ) -> Result<Vec<StatementPurchase>, StoreError> {
         // The plus keeps SQLite from looking through every record of the feed for each purchase,
         // which took 10 s for 5,000 purchases beside 20,000 others.
+        // Its line is that of the record it shows, else of the last one.
         let rows = sqlx::query(
-            "SELECT id, posted_on, transacted_on, amount_minor, raw_description \
-             FROM transactions t WHERE account_id = ? AND posted_on BETWEEN ? AND ? \
-             AND EXISTS (SELECT 1 FROM transaction_sources s \
-                 WHERE s.transaction_id = t.id AND +s.provider_account_ref = ?) ORDER BY id",
+            "SELECT * FROM (SELECT t.id, t.posted_on, t.transacted_on, t.amount_minor, \
+                 t.raw_description, (SELECT coalesce(v.line, s.id) FROM transaction_sources s \
+                     LEFT JOIN statement_versions v ON v.source_id = s.id \
+                     WHERE s.transaction_id = t.id AND +s.provider_account_ref = ?4 \
+                     ORDER BY s.posted_on = t.posted_on AND s.amount_minor = t.amount_minor \
+                         AND s.description = t.raw_description DESC, s.id DESC LIMIT 1) AS line \
+                 FROM transactions t WHERE t.account_id = ?1 AND t.posted_on BETWEEN ?2 AND ?3) \
+             WHERE line IS NOT NULL ORDER BY id",
         )
         .bind(account.to_string())
         .bind(days.0.to_string())
@@ -360,6 +369,7 @@ impl StoreTx {
         rows.iter()
             .map(|row| {
                 Ok(StatementPurchase {
+                    line: StatementLine(text(row, "line")?),
                     transaction: parsed(row, "id")?,
                     posted_on: parsed(row, "posted_on")?,
                     transacted_on: parsed_opt(row, "transacted_on")?,
@@ -603,9 +613,9 @@ impl StoreTx {
     pub async fn latest_statement_account(
         &mut self,
         currency: Currency,
-    ) -> Result<Option<(AccountId, AccountName)>, StoreError> {
-        let row = sqlx::query(
-            "SELECT a.id, a.name FROM statement_imports i \
+    ) -> Result<Option<AccountId>, StoreError> {
+        let id: Option<String> = sqlx::query_scalar(
+            "SELECT a.id FROM statement_imports i \
              JOIN provider_accounts p ON p.id = i.provider_account_ref \
              JOIN accounts a ON a.id = p.account_id \
              WHERE i.undone_at IS NULL AND a.closed_at IS NULL AND a.currency = ? \
@@ -615,61 +625,101 @@ impl StoreTx {
         .fetch_optional(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        row.map(|row| {
-            let name = AccountName::parse(&text(&row, "name")?).map_err(StoreError::backend)?;
-            Ok((parsed(&row, "id")?, name))
-        })
-        .transpose()
+        id.map(|id| id.parse().map_err(StoreError::backend))
+            .transpose()
     }
 
-    /// Remembers on `target` that a person merges `duplicate` into it, if each holds a
-    /// statement record or `duplicate` remembered such a merge itself. Before the merge moves
-    /// anything.
+    /// The accounts in `currency` that take statements, open or not, in id order.
     ///
     /// # Errors
     ///
-    /// Backend failures.
-    pub async fn note_statement_merge(
+    /// Backend failures, or an id that no longer parses.
+    pub async fn statement_accounts(
         &mut self,
-        target: TransactionId,
-        duplicate: TransactionId,
-    ) -> Result<(), StoreError> {
-        sqlx::query(
-            "UPDATE transactions SET merged_statements = 1 WHERE id = ?1 \
-             AND ((SELECT merged_statements FROM transactions WHERE id = ?2) = 1 \
-             OR (SELECT COUNT(DISTINCT s.transaction_id) FROM transaction_sources s \
-                 JOIN connections c ON c.id = s.connection_id \
-                 WHERE s.transaction_id IN (?1, ?2) AND c.provider = 'statement') = 2)",
+        currency: Currency,
+    ) -> Result<Vec<AccountId>, StoreError> {
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT a.id FROM connections c JOIN provider_accounts p ON p.connection_id = c.id \
+             JOIN accounts a ON a.id = p.account_id \
+             WHERE c.provider = 'statement' AND a.currency = ? ORDER BY a.id",
         )
-        .bind(target.to_string())
-        .bind(duplicate.to_string())
-        .execute(&mut *self.tx)
+        .bind(currency.as_str())
+        .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
+        ids.iter()
+            .map(|id| id.parse().map_err(StoreError::backend))
+            .collect()
+    }
+
+    /// Remembers of which line each record is a version: the one the purchase it changed showed.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Conflict`] for a record that already is one; backend failures.
+    pub async fn note_statement_versions(
+        &mut self,
+        versions: &[(SourceRecordId, StatementLine)],
+    ) -> Result<(), StoreError> {
+        for some in versions.chunks(LISTED_AT_ONCE) {
+            let mut query =
+                QueryBuilder::<Sqlite>::new("INSERT INTO statement_versions (source_id, line) ");
+            query.push_values(some, |mut row, (source, line)| {
+                row.push_bind(source.to_string()).push_bind(line.0.clone());
+            });
+            query
+                .build()
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        }
         Ok(())
     }
 
-    /// Forgets such a merge on `transaction` once a person's un-merge left it at most one
-    /// statement record.
+    /// Makes `source`, which a person parted from its purchase to be `parted`, a line of its
+    /// own if it is a statement's: merging the two again is a merge.
     ///
     /// # Errors
     ///
     /// Backend failures.
     pub async fn note_statement_unmerge(
         &mut self,
-        transaction: TransactionId,
+        source: SourceRecordId,
+        parted: TransactionId,
     ) -> Result<(), StoreError> {
         sqlx::query(
-            "UPDATE transactions SET merged_statements = 0 WHERE id = ?1 \
-             AND merged_statements = 1 \
-             AND (SELECT COUNT(*) FROM transaction_sources s \
-                 JOIN connections c ON c.id = s.connection_id \
-                 WHERE s.transaction_id = ?1 AND c.provider = 'statement') <= 1",
+            "INSERT INTO statement_versions (source_id, line) \
+             SELECT s.id, ?2 FROM transaction_sources s \
+             JOIN connections c ON c.id = s.connection_id \
+             WHERE s.id = ?1 AND c.provider = 'statement' \
+             ON CONFLICT (source_id) DO UPDATE SET line = excluded.line",
         )
-        .bind(transaction.to_string())
+        .bind(source.to_string())
+        .bind(parted.to_string())
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
         Ok(())
+    }
+
+    /// Whether a person made `transaction` of several statement purchases: it holds records of
+    /// more than one line, where a changed line and those it replaced are one (the statement
+    /// import design, §6).
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn merged_from_statements(
+        &mut self,
+        transaction: TransactionId,
+    ) -> Result<bool, StoreError> {
+        self.exists(
+            "SELECT COUNT(DISTINCT coalesce(v.line, s.id)) > 1 FROM transaction_sources s \
+             JOIN connections c ON c.id = s.connection_id \
+             LEFT JOIN statement_versions v ON v.source_id = s.id \
+             WHERE s.transaction_id = ? AND c.provider = 'statement'",
+            transaction.to_string(),
+        )
+        .await
     }
 }

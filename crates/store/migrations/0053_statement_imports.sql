@@ -47,10 +47,15 @@ CREATE TABLE statement_operations (
     PRIMARY KEY (member_id, operation_id)
 ) STRICT, WITHOUT ROWID;
 
--- A person merged two purchases that each hold a statement record. Nothing else remembers it
--- once an undo has taken one of the records.
-ALTER TABLE transactions
-    ADD COLUMN merged_statements INTEGER NOT NULL DEFAULT 0 CHECK (merged_statements IN (0, 1));
+-- Which line of a statement a record is a version of, when that isn't itself: a changed line has
+-- the one of the record it replaced, and a record a person parted from its purchase has a new
+-- one. So records of several lines in one purchase say that a person merged it, and records of
+-- one line that a file changed it, whichever of them an undo has taken since. `line` is the id
+-- of the first record, which may be gone, or of the purchase the parted record became.
+CREATE TABLE statement_versions (
+    source_id TEXT PRIMARY KEY NOT NULL REFERENCES transaction_sources (id) ON DELETE CASCADE,
+    line      TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
 
 -- An account fed by statements takes no bank feed, nor the reverse. The code refuses each with
 -- words; these hold whatever the code does. A provider account is always created unbound, so

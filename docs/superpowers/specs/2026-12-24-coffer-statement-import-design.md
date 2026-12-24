@@ -177,6 +177,7 @@ no credentials and isn't in `ProviderRegistry`, so the scheduler passes over it.
 | Refused, with 409 | Message |
 |---|---|
 | Importing into an account that a live bank or phone connection feeds, or with an imported purchase that holds no statement record (a bank fed it before) | "A bank feeds this account, or did. A statement needs an account of its own." |
+| A first statement for an account that isn't a credit card. One that took statements goes on taking them, whatever its kind is since | "a statement goes to a credit card account" |
 | Binding a bank to an account with a statement record | "Statements feed this account. Undo its imports and delete what they kept, or choose another account." |
 
 All are checked under the write lock, in the import and in `bind_in`. Triggers hold the same whatever the code does, but
@@ -186,13 +187,15 @@ condition, `provider <> 'statement'`, so purchases can still be entered by hand.
 **One import runs at a time.** Another waits up to 10 seconds, then gets a 503 `busy`. The file is read before the write
 lock. Then, in one `Store::begin_for(actor)`:
 
-1. Check the rights again. A closed account or another currency is refused.
-2. **This operation id is known:** answer its receipt, also when that import was undone since. With another file: 409.
-3. **The same lines are active,** in any account, by a digest over the sorted prints of the final lines. In the chosen
+1. Check the rights again.
+2. **This operation id is known:** answer its receipt, also when that import was undone or the account closed since. With
+   another file: 409.
+3. A closed account or another currency is refused. **The same lines are active,** in any account, by a digest over the sorted prints of the final lines. In the chosen
    account: note the operation id and answer that receipt. In another, or for a new one: 409, "This file is already in
    <name>. Undo that import first."
 4. Compare the preview's `plan`, a digest of the account, the lines to add and the pairs of §5. If it differs, 409
-   `conflict`, and the phone shows the new preview.
+   `conflict`, and the phone shows the new preview. For a new account the digest also holds the accounts that take
+   statements in the file's currency: two files previewed before there was a card never make two of them.
 5. Create the account if asked (`Ledger::insert_account`), and the connection the first time.
 6. Add the missing lines (below). Write the import and what it lists. Audit `statement.import` by the person. Whatever
    fails, nothing is left, as when `listed` isn't `new + already_there + replaced + not_final`: a bug, so a 500.
@@ -207,6 +210,7 @@ nowhere but in the import's list. `to_check` is how many of the purchases it lis
 | 600.00 into a new account, answer lost, someone undoes it, the phone tries again | The receipt, marked undone. No second account, 0.00 |
 | The same file shared again after an undo, a new operation | A new import, 600.00 |
 | The same file for a second card | 409. 600.00, never 1,200.00 |
+| Two overlapping files previewed before there was a card, both added to a new one, one after the other or at once | The first makes the card. The other gets 409 `conflict`, and its new preview proposes that card |
 
 ## 8. The store
 
@@ -215,7 +219,7 @@ nowhere but in the import's list. `to_check` is how many of the purchases it lis
 | `statement_imports`: id, provider account, member, digest of its lines (unique while not undone), first and last clearing date, the four counts, `imported_at`, `undone_at`, `undone_by` | `sync_runs` keeps its counts in a sentence, and the scheduler works it off |
 | `statement_import_records`: import and source record, both the key, `ON DELETE CASCADE` on the record. An undo deletes its import's rows, but for kept purchases | Several imports list one purchase |
 | `statement_operations`: member, operation id, import, the first two the key | `idempotency_keys` expire after 24 hours |
-| `transactions.merged_statements`: set when a person merges two purchases that each hold a statement record, cleared when an un-merge leaves one. A merge of the merged one into another passes it on. Only §6 reads it | Nothing else remembers a merge once one record has gone |
+| `statement_versions`: a record, the key, `ON DELETE CASCADE` on it, and the line it is a version of. A line that replaces has the line of the record it replaced; a record that a person un-merged gets a new one; every other is its own | A purchase holding records of more than one line was merged by a person, and §6 keeps it whole. Records of one line are a changed purchase, also once an undo took the first of them |
 
 **At most 500,000 rows of `statement_import_records`,** about ten years of a file every day. Then an import is refused with
 409, "Undo older imports first": undoing one whose lines a later file has too removes no purchase and frees its rows.
@@ -231,7 +235,7 @@ session is admitted by name. Until then the service itself refuses an actor that
 - **`require_same_origin` passes `/api/` today because it takes bearer tokens only.** If a session in a cookie is ever
   accepted there, its request must carry the public origin, as a page's form does. Built with the first route that does.
 
-A preview can also name a new account (`"into"` as in the import): `null` means the preselected one.
+A preview can also name a new account (`"into"` as in the import): `null` means the preselected one. A name that can't be an account's is refused there, not only at the import.
 
 Besides the two below, `GET /api/v1/statement-imports` and `GET .../{id}` give receipts, and `GET .../{id}/undo-preview` and
 `POST .../{id}/undo` do §6 (an import already undone answers its receipt). `changed` is `replace` or `keep_both`, required

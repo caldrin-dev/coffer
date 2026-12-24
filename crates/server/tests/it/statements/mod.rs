@@ -8,7 +8,9 @@
 
 mod changed;
 mod guards;
+mod kept;
 mod large;
+mod races;
 
 use std::time::Duration;
 

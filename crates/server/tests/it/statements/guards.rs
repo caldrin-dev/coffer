@@ -21,10 +21,14 @@ use jiff::civil::date;
 
 use super::{COFFEE, LAYOUT, REFUND, STORE, World, counts, file, new_card, service, world};
 
-async fn account(world: &World, currency: &str) -> AccountId {
+pub(super) async fn account(world: &World, currency: &str) -> AccountId {
+    account_of(world, AccountKind::CreditCard, currency).await
+}
+
+async fn account_of(world: &World, kind: AccountKind, currency: &str) -> AccountId {
     let input = NewAccountInput {
         name: "Card".into(),
-        kind: AccountKind::CreditCard,
+        kind,
         currency: Currency::parse(currency).unwrap(),
         liquidity: None,
         include_in_net_worth: None,
@@ -41,7 +45,7 @@ async fn account(world: &World, currency: &str) -> AccountId {
 }
 
 /// A bank's account in dollars, bound to nothing.
-async fn bank_account(world: &World) -> ProviderAccountId {
+pub(super) async fn bank_account(world: &World) -> ProviderAccountId {
     let now = world.server.clock.now();
     let mut tx = world.server.store.begin().await.unwrap();
     let connection = tx
@@ -71,14 +75,14 @@ async fn bank_account(world: &World) -> ProviderAccountId {
     created.id
 }
 
-fn conflict<T>(result: Result<T, ImportError>) -> &'static str {
+pub(super) fn conflict<T>(result: Result<T, ImportError>) -> &'static str {
     match result.err() {
         Some(ImportError::Sync(SyncError::Conflict(message))) => message,
         _ => "no conflict",
     }
 }
 
-const BANK_FEEDS: &str =
+pub(super) const BANK_FEEDS: &str =
     "A bank feeds this account, or did. A statement needs an account of its own.";
 
 /// Stores a purchase of `into` with a record of `feed`; false if the schema refuses it.
@@ -340,8 +344,70 @@ async fn imports_list_so_many_records_and_no_more() {
     assert_eq!(world.purchases(account).await.len(), 3);
 }
 
+#[tokio::test]
+async fn only_a_credit_card_takes_its_first_statement() {
+    let world = world().await;
+    let text = file(&[STORE]);
+    for kind in [
+        AccountKind::Checking,
+        AccountKind::Savings,
+        AccountKind::Loan,
+    ] {
+        let into = Target::Account(account_of(&world, kind, "USD").await);
+        let refused = "a statement goes to a credit card account";
+        let preview = world.preview(&text, Some(&into)).await;
+        assert_eq!(conflict(preview), refused, "{kind:?}");
+        // Sent without a preview, or a card until just before.
+        let request = ImportRequest {
+            operation: StatementOperationId::new(),
+            plan: "",
+            content: text.as_bytes(),
+            changed: None,
+            into,
+        };
+        let import = world.imports.import(&world.alice, &LAYOUT, &request).await;
+        assert_eq!(conflict(import), refused, "{kind:?}");
+    }
+
+    // One that took statements before goes on taking them, whatever it is called since.
+    let card = world.card(&[COFFEE]).await;
+    let patch = AccountPatch {
+        kind: Some(AccountKind::Checking),
+        ..AccountPatch::default()
+    };
+    let ledger = &world.server.ledger;
+    let patched = ledger.update_account(&world.alice, card, patch).await;
+    patched.unwrap();
+    let done = world.import(&text, &Target::Account(card)).await;
+    assert_eq!(counts(&done), [1, 0, 0, 0]);
+}
+
+#[tokio::test]
+async fn a_new_accounts_name_is_checked_before_the_tap() {
+    let world = world().await;
+    let text = file(&[STORE]);
+    let named = |name: &str| Target::New { name: name.into() };
+    for (case, name) in [
+        ("empty", String::new()),
+        ("spaces", "  ".into()),
+        ("a control character", "Apple\u{7}Card".into()),
+        ("too long", "a".repeat(101)),
+    ] {
+        let refused = world.preview(&text, Some(&named(&name))).await;
+        let invalid = matches!(refused, Err(ImportError::Sync(SyncError::Invalid(_))));
+        assert!(invalid, "{case}");
+    }
+    // The name shown is the one it will have.
+    let into = named(" Our card ");
+    let shown = world.preview(&text, Some(&into)).await.unwrap();
+    let account = world.import(&text, &into).await.receipt.account;
+    let ledger = &world.server.ledger;
+    let created = ledger.get_account(&world.alice, account).await.unwrap();
+    assert_eq!(shown.account_name, created.name);
+}
+
 /// Everything the database holds, but the countdown.
-async fn contents(world: &World) -> Vec<String> {
+pub(super) async fn contents(world: &World) -> Vec<String> {
     let path = world.server.config.database_path();
     let mut contents = contents_for_tests(&path).await.unwrap();
     contents.retain(|line| !line.starts_with("injected_countdown:"));

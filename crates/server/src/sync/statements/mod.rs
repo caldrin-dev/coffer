@@ -12,20 +12,18 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
-use coffer_domain::accounts::AccountKind;
+use coffer_domain::accounts::{AccountKind, AccountName};
 use coffer_domain::audit::{AuditChanges, AuditEntry};
 use coffer_domain::identity::{Actor, Via};
-use coffer_domain::ids::{
-    AccountId, MemberId, SourceRecordId, StatementImportId, StatementOperationId, TransactionId,
-};
+use coffer_domain::ids::{AccountId, SourceRecordId, StatementOperationId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::policy::{
     AccountLevel, Action, Denied, DenyReason, authorize, authorize_every_account,
 };
 use coffer_domain::time::Clock;
 use coffer_store::{
-    AccountRecord, NewStatementImport, StatementCounts, StatementImportRecord, StatementPurchase,
-    StatementRecord, Store, StoreTx,
+    AccountRecord, NewStatementImport, StatementCounts, StatementImportRecord, StatementLine,
+    StatementPurchase, StatementRecord, Store, StoreTx,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -33,6 +31,10 @@ use jiff::tz::TimeZone;
 use tokio::sync::Mutex;
 
 use self::changed::{MOST_DAYS_APART, later, pair};
+pub use self::types::{
+    ChangedEntry, ChangedLines, ChangedSummary, ImportError, ImportRequest, Imported, Preview,
+    Receipt, Shown, Target,
+};
 use super::SyncError;
 use super::apply::NormalizedTransaction;
 use super::apply::statements::{Added, Entry, add};
@@ -40,9 +42,10 @@ use crate::auth::AccessResolver;
 use crate::household_time::HouseholdTime;
 use crate::ledger::accounts::{NewAccountInput, ValidNewAccount};
 use crate::ledger::{Ledger, LedgerError, digest_of};
-use crate::statement::{Layout, Line, Print, ReadError, Statement, read};
+use crate::statement::{Layout, Line, Print, Statement, read};
 
 mod changed;
+mod types;
 
 /// What the first account for statements is called, unless the person says otherwise.
 pub const NEW_ACCOUNT_NAME: &str = "Apple Card";
@@ -58,170 +61,13 @@ const CHANGED_SHOWN: usize = 50;
 
 const BANK_FEEDS: &str =
     "A bank feeds this account, or did. A statement needs an account of its own.";
+const NOT_A_CARD: &str = "a statement goes to a credit card account";
 const CLOSED: &str = "the account is closed";
 const OTHER_CURRENCY: &str = "the statement is in another currency than the account";
 const TOO_MANY: &str = "Undo older imports first: coffer keeps no more of them.";
 
-/// Why a statement wasn't imported. No message holds a value from the file.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum ImportError {
-    /// The file can't be read.
-    #[error("the statement was refused")]
-    Refused(ReadError),
-    /// Another import is running.
-    #[error("another statement is being imported: try again shortly")]
-    Busy,
-    /// The operation was used for another file.
-    #[error("this operation was used for another file")]
-    OperationReused,
-    /// The same lines are already in an account that wasn't the one asked for.
-    #[error("This file is already in {name}. Undo that import first.")]
-    AlreadyIn { account: AccountId, name: String },
-    /// The import would no longer do what the preview said.
-    #[error("the account has changed since the preview: look at the new one")]
-    PlanChanged,
-    /// Lines look like changed versions of purchases, and nobody said what to do with them.
-    #[error("say whether the changed entries replace the old ones")]
-    ChoiceNeeded,
-    /// Anything else, as for the other changes to what feeds an account.
-    #[error(transparent)]
-    Sync(SyncError),
-}
-
-impl<E: Into<SyncError>> From<E> for ImportError {
-    fn from(err: E) -> Self {
-        Self::Sync(err.into())
-    }
-}
-
 fn internal(what: &'static str) -> ImportError {
     LedgerError::Internal(what).into()
-}
-
-/// The account a statement goes to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
-    Account(AccountId),
-    /// A new credit card account in the file's currency.
-    New {
-        name: String,
-    },
-}
-
-/// What to do with lines that look like changed versions of purchases already there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChangedLines {
-    /// Each purchase shows its new line, and keeps everything a person did to it.
-    Replace,
-    /// Each new line is a purchase of its own.
-    KeepBoth,
-}
-
-/// An import the person asked for after its preview. It has no `Debug`: it holds the file.
-#[derive(Clone)]
-pub struct ImportRequest<'a> {
-    /// The same again, with the same file, answers the same receipt.
-    pub operation: StatementOperationId,
-    /// The preview's.
-    pub plan: &'a str,
-    pub content: &'a [u8],
-    /// Needed when the preview counted any.
-    pub changed: Option<ChangedLines>,
-    pub into: Target,
-}
-
-/// What an entry says: a line of the file, or a purchase.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Shown {
-    pub made_on: Option<Date>,
-    pub cleared_on: Date,
-    pub amount_minor: i64,
-    pub description: String,
-}
-
-/// A line that looks like a changed version of `purchase`.
-#[derive(Clone, PartialEq, Eq)]
-pub struct ChangedEntry {
-    pub purchase: TransactionId,
-    pub old: Shown,
-    pub new: Shown,
-}
-
-/// The lines that look like changed versions of purchases already there.
-#[derive(Clone, PartialEq, Eq)]
-pub struct ChangedSummary {
-    pub count: u32,
-    /// What replacing them adds to spending, in minor units.
-    pub replacing_adds_minor: i64,
-    /// What keeping both adds to spending, in minor units.
-    pub keeping_adds_minor: i64,
-    /// The first ones, in file order.
-    pub first: Vec<ChangedEntry>,
-}
-
-/// What importing a file would do.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Preview {
-    /// To send back with the import, which is refused if it would do something else by then.
-    pub plan: String,
-    /// The account it is about; `None` is a new one.
-    pub account: Option<AccountId>,
-    pub account_name: String,
-    /// The first and last clearing date.
-    pub from: Date,
-    pub until: Date,
-    pub currency: Currency,
-    /// Every line of the file: those already there, those to add and those not final.
-    pub listed: u32,
-    pub already_there: u32,
-    pub to_add: u32,
-    pub not_final: u32,
-    /// The account has statement entries on the file's days, and the file lists none of them.
-    pub looks_like_another: bool,
-    /// Purchases that are several in this file.
-    pub merged_but_two: Vec<TransactionId>,
-    pub changed: Option<ChangedSummary>,
-}
-
-/// Counts only: a `Debug` can reach a log line.
-impl std::fmt::Debug for Preview {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Preview")
-            .field("listed", &self.listed)
-            .field("to_add", &self.to_add)
-            .finish_non_exhaustive()
-    }
-}
-
-/// What an import did, with what is true of its purchases when the receipt is read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Receipt {
-    pub id: StatementImportId,
-    pub account: AccountId,
-    pub member: MemberId,
-    pub from: Date,
-    pub until: Date,
-    /// Every line of the file.
-    pub listed: u32,
-    pub new: u32,
-    pub replaced: u32,
-    pub already_there: u32,
-    pub not_final: u32,
-    /// How many of its purchases are flagged now.
-    pub to_check: u32,
-    /// Its purchases that are several in the file.
-    pub merged_but_two: Vec<TransactionId>,
-    pub imported_at: Timestamp,
-    pub undone_at: Option<Timestamp>,
-}
-
-/// The answer to an import.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Imported {
-    pub receipt: Receipt,
-    /// Nothing was imported now: the operation or the file was known.
-    pub known: bool,
 }
 
 /// The final lines of a file by their prints.
@@ -390,8 +236,18 @@ impl Worked {
     }
 
     /// A digest of the account, the lines to add and the purchases they may replace, as those
-    /// are shown.
-    fn plan(&self, account: Option<AccountId>) -> Result<String, ImportError> {
+    /// are shown. For a new account, also of the accounts that take statements in `currency`:
+    /// if there is another by the time of the import, it may hold these very lines.
+    async fn plan(
+        &self,
+        tx: &mut StoreTx,
+        account: Option<AccountId>,
+        currency: Currency,
+    ) -> Result<String, ImportError> {
+        let beside = match account {
+            Some(_) => Vec::new(),
+            None => tx.statement_accounts(currency).await?,
+        };
         let to_add: Vec<_> = self
             .to_add
             .iter()
@@ -409,7 +265,7 @@ impl Worked {
                 (&one.record, purchase)
             })
             .collect();
-        Ok(digest_of(&(account, to_add))?)
+        Ok(digest_of(&(account, beside, to_add))?)
     }
 
     fn summary(&self, listing: &Listing<'_>) -> Option<ChangedSummary> {
@@ -500,10 +356,17 @@ fn ensure_fits(account: &AccountRecord, currency: Currency) -> Result<(), SyncEr
     Ok(())
 }
 
-/// Refuses an account that a bank feeds, or fed.
-async fn ensure_takes_statements(tx: &mut StoreTx, account: AccountId) -> Result<(), SyncError> {
-    if tx.fed_by_a_bank(account).await? {
+/// Refuses an account that a bank feeds, or fed, and a first statement for one that isn't a
+/// credit card. One that took statements goes on taking them, whatever its kind is since.
+async fn ensure_takes_statements(
+    tx: &mut StoreTx,
+    account: &AccountRecord,
+) -> Result<(), SyncError> {
+    if tx.fed_by_a_bank(account.id).await? {
         return Err(SyncError::Conflict(BANK_FEEDS));
+    }
+    if account.kind != AccountKind::CreditCard && tx.statement_feed(account.id).await?.is_none() {
+        return Err(SyncError::Conflict(NOT_A_CARD));
     }
     Ok(())
 }
@@ -619,24 +482,28 @@ impl StatementImports {
         let statement = self.read(layout, content).await?;
         let listing = Listing::of(&statement)?;
         let mut tx = self.store.begin_read().await?;
-        let (account, account_name) = match into {
-            Some(Target::Account(account)) => {
-                let account = tx.get_account(*account).await?;
-                ensure_fits(&account, statement.currency)?;
-                (Some(account.id), account.name.as_str().to_owned())
-            }
-            Some(Target::New { name }) => (None, name.clone()),
-            None => match tx.latest_statement_account(statement.currency).await? {
-                Some((account, name)) => (Some(account), name.as_str().to_owned()),
-                None => (None, NEW_ACCOUNT_NAME.to_owned()),
-            },
+        let account = match into {
+            Some(Target::Account(account)) => Some(*account),
+            Some(Target::New { .. }) => None,
+            None => tx.latest_statement_account(statement.currency).await?,
         };
-        if let Some(account) = account {
-            ensure_takes_statements(&mut tx, account).await?;
-        }
+        let account_name = match (account, into) {
+            (Some(account), _) => {
+                let account = tx.get_account(account).await?;
+                ensure_fits(&account, statement.currency)?;
+                ensure_takes_statements(&mut tx, &account).await?;
+                account.name
+            }
+            (None, Some(Target::New { name })) => {
+                AccountName::parse(name).map_err(|err| SyncError::Invalid(err.message()))?
+            }
+            (None, _) => AccountName::parse(NEW_ACCOUNT_NAME)
+                .map_err(|_| internal("a card's own name can't be one"))?,
+        };
+        let account_name = account_name.as_str().to_owned();
         let worked = Worked::out(&mut tx, account, &listing).await?;
         Ok(Preview {
-            plan: worked.plan(account)?,
+            plan: worked.plan(&mut tx, account, statement.currency).await?,
             account,
             account_name,
             from: listing.days.0,
@@ -676,16 +543,18 @@ impl StatementImports {
             .map_err(|_| ImportError::Busy)?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
-        let target = match &request.into {
-            Target::Account(account) => {
+        // Before anything about the account, which may have been closed since the answer was lost.
+        let mut known = known_operation(&mut tx, actor, request.operation, &listing).await?;
+        let mut target = None;
+        if known.is_none() {
+            if let Target::Account(account) = &request.into {
                 let account = tx.get_account(*account).await?;
                 ensure_fits(&account, statement.currency)?;
-                Some(account)
+                target = Some(account);
             }
-            Target::New { .. } => None,
-        };
-        let asked_for = target.as_ref().map(|account| account.id);
-        let known = known(&mut tx, actor, request.operation, &listing, asked_for).await?;
+            let asked_for = target.as_ref().map(|account| account.id);
+            known = known_lines(&mut tx, actor, request.operation, &listing, asked_for).await?;
+        }
         if let Some(import) = known {
             let receipt = receipt(&mut tx, &import).await?;
             tx.commit().await?;
@@ -694,11 +563,13 @@ impl StatementImports {
                 known: true,
             });
         }
-        if let Some(account) = asked_for {
+        if let Some(account) = &target {
             ensure_takes_statements(&mut tx, account).await?;
         }
+        let asked_for = target.as_ref().map(|account| account.id);
         let worked = Worked::out(&mut tx, asked_for, &listing).await?;
-        if worked.plan(asked_for)? != request.plan {
+        let plan = worked.plan(&mut tx, asked_for, statement.currency);
+        if plan.await? != request.plan {
             return Err(ImportError::PlanChanged);
         }
         if request.changed.is_none() && worked.changed(&listing).next().is_some() {
@@ -758,23 +629,32 @@ impl StatementImports {
     }
 }
 
-/// The import that answers this request already: the one this operation made, undone since or
-/// not, or the active one of the same lines in the account asked for, which the operation then
+/// The import this operation made, undone since or not.
+async fn known_operation(
+    tx: &mut StoreTx,
+    actor: &Actor,
+    operation: StatementOperationId,
+    listing: &Listing<'_>,
+) -> Result<Option<StatementImportRecord>, ImportError> {
+    let Some(import) = tx.statement_operation(actor.member, operation).await? else {
+        return Ok(None);
+    };
+    let import = tx.get_statement_import(import).await?;
+    if import.lines_digest != listing.digest {
+        return Err(ImportError::OperationReused);
+    }
+    Ok(Some(import))
+}
+
+/// The active import of the same lines in the account asked for, which the operation then
 /// names too.
-async fn known(
+async fn known_lines(
     tx: &mut StoreTx,
     actor: &Actor,
     operation: StatementOperationId,
     listing: &Listing<'_>,
     asked_for: Option<AccountId>,
 ) -> Result<Option<StatementImportRecord>, ImportError> {
-    if let Some(import) = tx.statement_operation(actor.member, operation).await? {
-        let import = tx.get_statement_import(import).await?;
-        if import.lines_digest != listing.digest {
-            return Err(ImportError::OperationReused);
-        }
-        return Ok(Some(import));
-    }
     let Some(import) = tx.active_statement_import(&listing.digest).await? else {
         return Ok(None);
     };
@@ -809,11 +689,24 @@ async fn carry_out(
         }
     };
     let already_there = worked.already_there;
+    let mut replaced: HashMap<String, StatementLine> = HashMap::new();
+    if request.changed == Some(ChangedLines::Replace) {
+        let lines = worked.to_add.iter().filter_map(|one| {
+            let old = worked.purchases.get(one.changed?)?;
+            Some((one.record.clone(), old.line.clone()))
+        });
+        replaced.extend(lines);
+    }
     let entries = worked.entries(listing, request.changed);
     let Added { created, attached } = add(tx, now, &feed, account, entries).await?;
 
     // Read again rather than kept: what is listed is what is there.
     let records = tx.statement_records(feed.id, listing.days).await?;
+    let versions = records
+        .iter()
+        .filter_map(|one| Some((one.id, replaced.remove(&one.provider_txn_id)?)));
+    let versions: Vec<_> = versions.collect();
+    tx.note_statement_versions(&versions).await?;
     let lists: Vec<SourceRecordId> = listing
         .listed(&by_print(&records)?)
         .map(|record| record.id)

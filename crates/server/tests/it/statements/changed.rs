@@ -1,9 +1,8 @@
 //! Lines that look like changed versions of purchases already there (§5), and purchases that a
 //! file shows are two (§5.1).
 
-use coffer_domain::ids::StatementOperationId;
+use coffer_domain::ids::{SourceRecordId, StatementOperationId, TransactionId};
 use coffer_server::sync::statements::{ChangedLines, ImportError, Target};
-use coffer_store::contents_for_tests;
 use jiff::civil::date;
 
 use super::{COFFEE, REFUND, STORE, World, counts, file, new_card, world};
@@ -221,13 +220,91 @@ async fn a_file_that_lists_both_says_a_merge_was_wrong() {
     assert_eq!(world.spent(account).await, 2400);
 }
 
-/// Whether `transactions.merged_statements`, its last column, is set.
-async fn remembers_merge(world: &World, transaction: coffer_domain::ids::TransactionId) -> bool {
-    let path = world.server.config.database_path();
-    let contents = contents_for_tests(&path).await.unwrap();
-    let row = format!("transactions: '{transaction}'");
-    let mut rows = contents.iter().filter(|line| line.starts_with(&row));
-    rows.next().unwrap().ends_with(",1")
+/// The record of `purchase` that says `amount_minor`.
+async fn record(world: &World, purchase: TransactionId, amount_minor: i64) -> SourceRecordId {
+    let held = world.server.store.get_transaction(purchase).await.unwrap();
+    let mut held = held.sources.into_iter();
+    let found = held.find(|one| one.fields.amount_minor == amount_minor);
+    found.unwrap().id
+}
+
+#[tokio::test]
+async fn a_merge_is_remembered_until_one_purchase_is_left() {
+    let world = world().await;
+    let ledger = &world.server.ledger;
+    let alice = &world.alice;
+    let account = world.card(&[STORE]).await;
+    let card = Target::Account(account);
+    let store = world.purchases(account).await[0].id;
+    let tipped = file(&[&STORE.replace("12.00", "14.40")]);
+    let done = change(&world, &tipped, &card, ChangedLines::Replace).await;
+    assert_eq!(done, [0, 1, 0, 0]);
+    // A line that replaces another is no merge.
+    assert!(!remembers_merge(&world, store).await);
+
+    world.import(&file(&[COFFEE]), &card).await;
+    let coffee = world.purchases(account).await[0].id;
+    ledger.merge(alice, store, coffee, false).await.unwrap();
+    assert!(remembers_merge(&world, store).await);
+    let its = record(&world, store, -450).await;
+    let coffee = ledger.unmerge(alice, store, its, None).await.unwrap().id;
+    // What is left is one purchase and its changed line.
+    assert!(!remembers_merge(&world, store).await);
+
+    // A merge goes with its purchase into another one.
+    world.import(&file(&[REFUND]), &card).await;
+    let refund = world.purchases(account).await[2].id;
+    ledger.merge(alice, coffee, refund, false).await.unwrap();
+    ledger.merge(alice, store, coffee, false).await.unwrap();
+    let its = record(&world, store, -450).await;
+    ledger.unmerge(alice, store, its, None).await.unwrap();
+    assert!(remembers_merge(&world, store).await);
+    let its = record(&world, store, 325).await;
+    ledger.unmerge(alice, store, its, None).await.unwrap();
+    assert!(!remembers_merge(&world, store).await);
+
+    // Someone parts a changed line from the old one, then merges the two: that is a merge.
+    let old = record(&world, store, -1200).await;
+    let old = ledger.unmerge(alice, store, old, None).await.unwrap().id;
+    assert!(!remembers_merge(&world, store).await);
+    assert!(!remembers_merge(&world, old).await);
+    ledger.merge(alice, store, old, false).await.unwrap();
+    assert!(remembers_merge(&world, store).await);
+}
+
+#[tokio::test]
+async fn a_changed_line_is_the_same_purchase_without_its_first_record() {
+    let world = world().await;
+    let account = world.card(&[STORE]).await;
+    let card = Target::Account(account);
+    let store = world.purchases(account).await[0].id;
+    for amount in ["14.40", "15.00"] {
+        let text = file(&[&STORE.replace("12.00", amount)]);
+        let done = change(&world, &text, &card, ChangedLines::Replace).await;
+        assert_eq!(done, [0, 1, 0, 0]);
+    }
+    // As undoing the first import takes its record.
+    let first = record(&world, store, -1200).await.to_string();
+    let forget = "DELETE FROM transaction_sources WHERE id = ?";
+    let forgotten = world
+        .server
+        .store
+        .execute_unchecked_for_tests(forget, &first);
+    forgotten.await.unwrap();
+    assert!(!remembers_merge(&world, store).await);
+
+    world.import(&file(&[COFFEE]), &card).await;
+    let coffee = world.purchases(account).await[0].id;
+    let ledger = &world.server.ledger;
+    let merged = ledger.merge(&world.alice, store, coffee, false).await;
+    merged.unwrap();
+    assert!(remembers_merge(&world, store).await);
+}
+
+/// Whether coffer knows that a person made `transaction` of several statement purchases.
+async fn remembers_merge(world: &World, transaction: TransactionId) -> bool {
+    let mut tx = world.server.store.begin_read().await.unwrap();
+    tx.merged_from_statements(transaction).await.unwrap()
 }
 
 #[tokio::test]
