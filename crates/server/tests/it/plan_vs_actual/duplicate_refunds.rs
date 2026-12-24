@@ -44,6 +44,14 @@ async fn buckets_and_what_needs_a_look_count_a_flagged_refund() {
     world.posted(checking, "2026-11-06", -20_000, food).await;
     let copy = world.posted(checking, "2026-11-08", 10_000, food).await;
     world.plant(DUPLICATE, &copy).await;
+    // Only what a balance shows is read by a forecast.
+    world
+        .admin_send(
+            Method::PUT,
+            &format!("/api/v1/accounts/{checking}/balances/2026-11-15"),
+            &serde_json::json!({"minor_units": 100_000}),
+        )
+        .await;
 
     for path in ["/api/v1/buckets", "/api/v1/needs-a-look"] {
         let (status, text) = world.send(Method::GET, path, &world.admin, None).await;
