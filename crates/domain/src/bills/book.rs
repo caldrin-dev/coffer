@@ -9,7 +9,7 @@ use jiff::civil::Date;
 use super::types::{
     BillId, BillItem, BillLink, BillPayment, BillRefusal, BillSaid, BillsInput, DueDate, Weight,
 };
-use super::{CLOSING_PERCENT, EARLY_DAYS, LATE_DAYS};
+use super::{EARLY_DAYS, LATE_DAYS};
 use crate::ids::{PlannedItemId, TransactionId};
 
 /// How many days `later` is after `on`, negative when it is before.
@@ -54,38 +54,14 @@ impl Standing<'_> {
 
     /// Whether links or an answer closed it (rule 1).
     pub fn closed(&self) -> Option<Closed> {
-        if self.is_closed_by(self.paid_minor) {
-            Some(Closed::Paid)
-        } else {
-            self.closed_by_word()
+        if self.paid_minor >= self.amount() {
+            return Some(Closed::Paid);
         }
-    }
-
-    fn is_closed_by(&self, paid_minor: i128) -> bool {
-        paid_minor * 100 >= self.amount() * CLOSING_PERCENT
-    }
-
-    fn closed_by_word(&self) -> Option<Closed> {
         match self.said? {
             BillSaid::PaidAnotherWay => Some(Closed::Paid),
             BillSaid::PaidInFull => (self.paid_minor > 0).then_some(Closed::Paid),
             BillSaid::Skipped => Some(Closed::Skipped),
             BillSaid::StillOwed => None,
-        }
-    }
-
-    /// What nobody paid of a bill that only an agent's links close, which they do from 90 %.
-    pub fn left_out_by_agent(&self) -> i128 {
-        let is_agents = |link: &&BillLink| link.basis.weight() == Weight::Agent;
-        let by_agent = self.links.iter().filter(is_agents);
-        let by_agent: i128 = by_agent.map(|link| i128::from(link.amount_minor)).sum();
-        let is_agents_doing = self.is_closed_by(self.paid_minor)
-            && !self.is_closed_by(self.paid_minor - by_agent)
-            && self.closed_by_word().is_none();
-        if is_agents_doing {
-            (self.amount() - self.paid_minor).max(0)
-        } else {
-            0
         }
     }
 

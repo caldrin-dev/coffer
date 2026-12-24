@@ -189,15 +189,15 @@ fn a_payment_with_a_name_is_no_other_items_by_its_amount() {
     assert_eq!(home.whys(phone, NOV), [NotLinked::SeveralBills]);
 }
 
-/// Of a rent of 1,000, 800 are paid: 200 stay. If 920 are paid the bill closes, with the missing
-/// 80 on it.
+/// Of a rent of 1,000, 999 are paid: 1 stays held and said. More than the rent closes it.
 #[test]
-fn a_name_closes_from_ninety_percent_and_pays_a_part_below() {
+fn a_bill_closes_once_its_full_amount_is_paid() {
     for (paid, state, left) in [
         (800, BillState::Open, 200),
-        (899, BillState::Open, 101),
-        (900, BillState::Paid, 0),
-        (920, BillState::Paid, 0),
+        (920, BillState::Open, 80),
+        (999, BillState::Open, 1),
+        (1_000, BillState::Paid, 0),
+        (1_050, BillState::Paid, 0),
     ] {
         let mut home = Home::on(date(2026, 11, 10));
         let rent = home.named("landlord", 1_000, &[NOV]);

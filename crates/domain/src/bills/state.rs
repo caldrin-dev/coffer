@@ -28,15 +28,11 @@ pub struct Bill {
     pub state: BillState,
     pub amount: Money,
     pub category: Option<CategoryId>,
-    /// What its payments paid, which may be more than its amount, or up to a tenth less when
-    /// they closed it.
+    /// What its payments paid, which may be more than its amount, or less when somebody's word
+    /// closed it.
     pub paid_minor: i64,
     /// What is left to pay: 0 once it is paid or skipped.
     pub left_minor: i64,
-    /// What nobody paid of a bill closed by an agent's links, up to a tenth of it. They closed
-    /// more than was paid, which is reported (`bill_closed_by_agent`). 0 when it would have
-    /// closed without them.
-    pub left_out_by_agent_minor: i64,
     /// Whether money is held for it. One can be held with nothing left to hold, when a cover
     /// took all of it.
     pub is_held: bool,
@@ -159,7 +155,6 @@ fn read(book: &Book<'_>, bill: &Standing<'_>, day: Date, is_seen: bool, lent: i1
         category: bill.due.category,
         paid_minor: to_minor(bill.paid_minor),
         left_minor: to_minor(unpaid),
-        left_out_by_agent_minor: to_minor(bill.left_out_by_agent()),
         is_held,
         held_minor: to_minor(held),
         is_said_owed,

@@ -224,7 +224,7 @@ proptest! {
                 BillState::Paid | BillState::Skipped => {
                     prop_assert!(!bill.is_held && bill.held_minor == 0);
                     let has_word = input.answers.iter().any(|one| one.bill == bill.id);
-                    prop_assert!(has_word || bill.paid_minor * 10 >= bill.amount.minor_units * 9);
+                    prop_assert!(has_word || bill.paid_minor >= bill.amount.minor_units);
                 }
             }
         }

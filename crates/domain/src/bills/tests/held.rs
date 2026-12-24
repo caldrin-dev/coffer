@@ -193,22 +193,20 @@ fn a_link_counts_only_while_its_payment_does() {
     assert_eq!(home.get(rent, NOV).held_minor, 1_000);
 }
 
-/// An agent's link of 92 closes a bill of 100 and says that 8 were never paid, so that they can be
-/// reported. Below 90 % it counts for what was paid.
+/// Whoever linked them, payments close a bill of 100 once they add up to it. Before that only
+/// somebody's word does, and the rest is held.
 #[test]
-fn an_agents_link_closes_from_ninety_percent_and_says_what_it_left_out() {
+fn links_by_hand_close_a_bill_at_its_full_amount() {
     use LinkBasis::{Agent, Member};
-    for (links, said, is_closed, left_out) in [
-        (&[(89, Agent)][..], None, false, 0),
-        (&[(90, Agent)], None, true, 10),
-        (&[(92, Agent)], None, true, 8),
-        (&[(100, Agent)], None, true, 0),
-        (&[(50, Member), (42, Agent)], None, true, 8),
-        // It would have closed without the agent.
-        (&[(92, Member)], None, true, 0),
-        (&[(92, Member), (3, Agent)], None, true, 0),
-        (&[(92, Agent)], Some(BillSaid::PaidInFull), true, 0),
-        (&[(92, Agent)], Some(BillSaid::StillOwed), true, 8),
+    for (links, said, held) in [
+        (&[(99, Member)][..], None, 1),
+        (&[(99, Agent)], None, 1),
+        (&[(100, Member)], None, 0),
+        (&[(100, Agent)], None, 0),
+        (&[(50, Member), (42, Agent)], None, 8),
+        (&[(50, Member), (50, Agent)], None, 0),
+        (&[(92, Agent)], Some(BillSaid::PaidInFull), 0),
+        (&[(92, Member)], Some(BillSaid::StillOwed), 8),
     ] {
         let mut home = Home::on(date(2026, 11, 10));
         let power = home.bill(100, &[NOV]);
@@ -221,11 +219,8 @@ fn an_agents_link_closes_from_ninety_percent_and_says_what_it_left_out() {
             home.say(power, NOV, said);
         }
         let bill = home.get(power, NOV);
-        assert_eq!(bill.state == BillState::Paid, is_closed, "{links:?}");
-        assert_eq!(
-            bill.left_out_by_agent_minor, left_out,
-            "{links:?}, {said:?}"
-        );
+        assert_eq!(bill.held_minor, held, "{links:?}, {said:?}");
+        assert_eq!(bill.state == BillState::Paid, held == 0, "{links:?}");
     }
 }
 

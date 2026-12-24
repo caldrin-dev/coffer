@@ -4,11 +4,14 @@ use std::collections::BTreeSet;
 
 use jiff::civil::Date;
 
+use super::SAME_AMOUNT_DAYS;
 use super::book::{Book, Paid, Standing, days_from};
 use super::may_be::NotLinked;
 use super::types::{BillId, BillLink, BillsInput, DueDate, LinkBasis};
-use super::{CLOSING_PERCENT, SAME_AMOUNT_DAYS};
 
+/// From this percentage of what is left of a date a payment is about that amount. That chooses
+/// between dates, and is asked of a biller who sells other things. It closes nothing.
+const ABOUT_PERCENT: i128 = 90;
 /// Up to this percentage of a bill nobody paid any of yet, a confirmed name pays it.
 const MOST_PERCENT: i128 = 200;
 /// Up to this percentage of what is left, a confirmed name pays the rest of a bill paid in part,
@@ -112,7 +115,8 @@ fn by_name(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Fit {
     ToTheCent,
-    Closes,
+    /// From a tenth less than it to the most a name may pay.
+    About,
     PaysAPart,
 }
 
@@ -129,8 +133,8 @@ fn fit(paid: &Paid<'_>, bill: &Standing<'_>, sells_more: bool) -> Option<Fit> {
         Some(Fit::ToTheCent)
     } else if percent > left * most {
         None
-    } else if percent >= left * CLOSING_PERCENT {
-        Some(Fit::Closes)
+    } else if percent >= left * ABOUT_PERCENT {
+        Some(Fit::About)
     } else {
         (!sells_more).then_some(Fit::PaysAPart)
     }

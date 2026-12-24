@@ -46,5 +46,3 @@ pub const SAME_AMOUNT_DAYS: i64 = LATE_DAYS;
 pub const HELD_DAYS: i64 = 60;
 /// From this many days after its date an open bill is said.
 pub const SAID_FROM_DAYS: i64 = 5;
-/// From this percentage of a bill what was paid closes it.
-pub const CLOSING_PERCENT: i128 = 90;
