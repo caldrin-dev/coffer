@@ -18,18 +18,24 @@ use crate::http::pages::layout::csrf_field;
 use crate::http::pages::{PageError, PageForm, PageSession};
 use crate::http::problem::{Problem, ProblemCode};
 use crate::ledger::LedgerError;
-use crate::ledger::duplicates::{MERGE_DROPS_ENTRY, MERGE_INTO_ENTERED};
+use crate::ledger::duplicates::{MERGE_CUTS_SAID, MERGE_DROPS_ENTRY, MERGE_INTO_ENTERED};
 use crate::ledger::transactions::TransactionView;
 
 const MERGE_FINE: &str = "Merging moves the other's bank records into the one kept and deletes the \
     other. The one kept keeps its own category, parts, review, notes, assignee and payee, so keep \
     the one that holds them. If only one of the two was entered by hand, it is the one kept \
-    whichever you choose, and shows what the bank says from then on.";
-const DISCARD: &str = "If the one deleted holds any of those, or a transfer link, discard them.";
+    whichever you choose, and shows what the bank says from then on. What somebody said of the bills \
+    the other paid goes to the one kept, unless that one says otherwise or pays less.";
+const DISCARD: &str = "If the one deleted holds any of those, a transfer link, or something said of \
+    its bills that the one kept can't hold, discard them.";
 /// The service's conflict when the box wasn't ticked, in the page's words: it names the API's
 /// field, which the page doesn't show.
 const MERGE_HOLDS: &str = "The one to delete holds a category, parts, a review, notes, an \
     assignee, a payee of its own or a transfer link. To merge anyway, tick the box to discard them.";
+/// The same when somebody said which bill it paid, or whose it isn't.
+const MERGE_CUTS: &str = "Somebody said which bill the one to delete paid, or that it isn't a bill's, \
+    and the one to keep says otherwise or pays less than that. To merge anyway, tick the box to \
+    discard what the one kept can't hold.";
 /// The same when it was asked the wrong way round: ticking the box there wouldn't do.
 const MERGE_HOLDS_TURNED: &str = "Only one of the two was entered by hand, so it is the one kept, and the other \
     holds a category, parts, a review, notes, an assignee, a payee of its own or a transfer link. \
@@ -237,6 +243,10 @@ pub(super) async fn merge(
                     .with_detail(MERGE_DROPS.to_owned()),
             ))
         }
+        Err(LedgerError::Conflict(ProblemCode::MergeConflict, MERGE_CUTS_SAID)) => Err(PageError(
+            Problem::new(StatusCode::CONFLICT, ProblemCode::MergeConflict, "Conflict")
+                .with_detail(MERGE_CUTS.to_owned()),
+        )),
         Err(LedgerError::Conflict(ProblemCode::MergeConflict, _)) if !discard => Err(PageError(
             Problem::new(StatusCode::CONFLICT, ProblemCode::MergeConflict, "Conflict")
                 .with_detail(MERGE_HOLDS.to_owned()),

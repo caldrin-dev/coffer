@@ -51,7 +51,12 @@ impl Store {
         let connection = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
         let tx = OpenTx::new(connection, None).begin().await?;
         let writer = Writer::System;
-        Ok(StoreTx { tx, writer })
+        let matcher = std::sync::Arc::clone(&self.matcher);
+        Ok(StoreTx {
+            tx,
+            writer,
+            matcher,
+        })
     }
 }
 
