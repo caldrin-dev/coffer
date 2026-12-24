@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteExecutor};
 
-use crate::convert::{corrupt, parsed, text, time, time_opt};
+use crate::convert::{corrupt, int, parsed, text, time, time_opt};
 use crate::members::expect_one;
 use crate::{Store, StoreError, StoreTx};
 
@@ -18,7 +18,7 @@ macro_rules! group_columns {
 
 macro_rules! category_columns {
     () => {
-        "id, group_id, name, kind, position, archived_at, created_at"
+        "id, group_id, name, kind, position, set_apart, archived_at, created_at"
     };
 }
 
@@ -42,6 +42,8 @@ pub struct CategoryRecord {
     pub name: CategoryName,
     pub kind: CategoryKind,
     pub position: u32,
+    /// Kept apart from the everyday when periods are compared.
+    pub set_apart: bool,
     /// When the category was archived; `None` while in use.
     pub archived_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -85,6 +87,7 @@ pub struct CategoryChanges {
     pub name: Option<CategoryName>,
     pub kind: Option<CategoryKind>,
     pub position: Option<u32>,
+    pub set_apart: Option<bool>,
     /// `Some(None)` unarchives the category.
     pub archived_at: Option<Option<Timestamp>>,
 }
@@ -115,6 +118,7 @@ fn category_from_row(row: &SqliteRow) -> Result<CategoryRecord, StoreError> {
         name: CategoryName::parse(&text(row, "name")?).map_err(StoreError::backend)?,
         kind: parsed(row, "kind")?,
         position: position(row)?,
+        set_apart: int(row, "set_apart")? != 0,
         archived_at: time_opt(row, "archived_at")?,
         created_at: time(row, "created_at")?,
     })
@@ -304,6 +308,7 @@ impl StoreTx {
             name: new.name,
             kind: new.kind,
             position,
+            set_apart: false,
             archived_at: None,
             created_at: new.created_at,
         })
@@ -332,6 +337,9 @@ impl StoreTx {
         }
         if let Some(position) = changes.position {
             query.push(", position = ").push_bind(i64::from(position));
+        }
+        if let Some(set_apart) = changes.set_apart {
+            query.push(", set_apart = ").push_bind(set_apart);
         }
         if let Some(archived_at) = changes.archived_at {
             query
