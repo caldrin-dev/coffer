@@ -16,7 +16,8 @@ use crate::http::extract::ApiActor;
 use crate::http::problem::{CommonProblems, Problem, ProblemBody};
 use crate::ledger::accounts::assert_no_debug;
 use crate::sync::connections::{
-    BoundView, LinkedAccountView, NewLinkedAccountInput, ProviderAccountView, UnbindView,
+    BoundView, LinkedAccountView, NewLinkedAccountInput, ProviderAccountView, UnbindHistory,
+    UnbindView,
 };
 
 /// The provider accounts the token may see.
@@ -58,6 +59,19 @@ pub struct UnbindRequest {
     /// The account it is bound to now, as `previewUnbindProviderAccount` gave it: the unbind is
     /// refused if it was bound to another one since.
     pub account: AccountId,
+    /// `remove` (the default) undoes a wrong binding; `keep` is for a bank account whose id the
+    /// bank replaced, and leaves every posted transaction and balance in the account.
+    #[serde(default)]
+    pub history: UnbindHistory,
+}
+
+/// Which unbind to preview.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct UnbindPreviewQuery {
+    /// What becomes of the history, as `unbindProviderAccount` takes it (default `remove`).
+    pub history: Option<UnbindHistory>,
 }
 
 /// What unbinding a provider account would do now.
@@ -79,8 +93,9 @@ const UNBIND_TEXT: &str = "Transactions only this bank account reported and nobo
     enabled fills it. A balance this bank account's sync wrote over one from another provider \
     or a person, for the same day, isn't restored: that day stays empty until a balance is \
     reported or recorded for it again. If the bank only gave the \
-    account a new id, older history leaves too: the new id brings back only the days its \
-    provider still reports, and the rest comes back only when this one is bound again. If two \
+    account a new id, keep the history instead: otherwise older history leaves too, the new id \
+    brings back only the days its provider still reports, and the rest comes back only when this \
+    one is bound again. If two \
     bank accounts are bound the wrong way round, unbind both before binding either: otherwise a \
     purchase alike in both can take the other one's note. If this bank account is now under a \
     new connection, remove the old connection, or bind the new one before unbinding this one: \
@@ -88,13 +103,20 @@ const UNBIND_TEXT: &str = "Transactions only this bank account reported and nobo
 const HISTORY_STAYS_TEXT: &str = "The connection is removed, so nothing could bring this \
     history back: every transaction and balance stays in the account. Only the link ends, and \
     this bank account can't be bound again.";
+const HISTORY_KEPT_TEXT: &str = "Every posted transaction and balance stays in the account: only \
+    the link ends. Its pending transactions end with it, since nothing would say that they posted: \
+    those nobody worked on are deleted, and the others stay, flagged source_removed. This is for a \
+    bank account the bank gave a new id: bind the new one to the same account next. A purchase both \
+    report counts once where that is certain. Otherwise it is flagged as a possible duplicate, and \
+    counts twice until someone says whether the two are one. If this bank account was bound to the \
+    wrong account, remove the history instead: kept, it can't be bound to another account.";
 
-impl From<UnbindView> for UnbindPreview {
-    fn from(counts: UnbindView) -> Self {
-        let text = if counts.history_stays {
-            HISTORY_STAYS_TEXT
-        } else {
-            UNBIND_TEXT
+impl UnbindPreview {
+    fn new(counts: UnbindView, history: UnbindHistory) -> Self {
+        let text = match (history, counts.history_stays) {
+            (UnbindHistory::Keep, _) => HISTORY_KEPT_TEXT,
+            (UnbindHistory::Remove, true) => HISTORY_STAYS_TEXT,
+            (UnbindHistory::Remove, false) => UNBIND_TEXT,
         };
         Self { counts, text }
     }
@@ -224,7 +246,7 @@ pub(super) async fn bind(
                    Needs what unbinding needs: `write` and every area; a \
                    token with account grants also needs `all` at `write`.",
     security(("bearer" = [])),
-    params(ProviderAccountPath),
+    params(ProviderAccountPath, UnbindPreviewQuery),
     responses(
         (status = 200, description = "What unbinding would do.", body = UnbindPreview),
         (status = 409, description = "`conflict` when the provider account is not bound.",
@@ -236,12 +258,14 @@ pub(super) async fn unbind_preview(
     State(state): State<AppState>,
     ApiActor(actor): ApiActor,
     TypedPath(path): TypedPath<ProviderAccountPath>,
+    TypedQuery(query): TypedQuery<UnbindPreviewQuery>,
 ) -> Result<Json<UnbindPreview>, Problem> {
+    let history = query.history.unwrap_or_default();
     let counts = state
         .sync
-        .unbind_preview(&actor, path.provider_account_id)
+        .unbind_preview_with(&actor, path.provider_account_id, history)
         .await?;
-    Ok(Json(counts.into()))
+    Ok(Json(UnbindPreview::new(counts, history)))
 }
 
 /// Unbinds a provider account from its account.
@@ -257,8 +281,9 @@ pub(super) async fn unbind_preview(
                    entered by hand goes back to what was entered, unflagged, until then. \
                    Its records are held, syncs go on holding what they bring, and binding it \
                    again brings them back, unless its connection is removed first. An account the bank gave a new \
-                   id is not a wrong binding: unbinding the old id takes out its older history \
-                   too, which the new one doesn't report. With two provider accounts bound the \
+                   id is not a wrong binding: unbind the old id with `history` `keep`, which ends \
+                   the binding and leaves the history, then bind the new one to the same \
+                   account. With two provider accounts bound the \
                    wrong way round, unbind both before binding either, on one connection or \
                    two: otherwise a purchase alike in both can take the other's note. With the \
                    same bank account under a new connection, remove the old connection, or bind \
@@ -286,7 +311,7 @@ pub(super) async fn unbind(
 ) -> Result<Json<UnbindView>, Problem> {
     let done = state
         .sync
-        .unbind(&actor, path.provider_account_id, body.account)
+        .unbind_with(&actor, path.provider_account_id, body.account, body.history)
         .await?;
     Ok(Json(done))
 }
