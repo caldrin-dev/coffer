@@ -79,6 +79,12 @@ const INSTRUCTIONS: &str = "coffer holds one household's accounts, balances, tra
     A description may name an operation of coffer's REST API in camelCase, such as \
     `settlePlanItem`: it is a tool here only if it is listed.";
 
+/// Each tool's name with the `operationId` of its row.
+#[cfg(feature = "testkit")]
+pub(in crate::http) fn operations_for_tests() -> Vec<(&'static str, &'static str)> {
+    tools::operations_for_tests()
+}
+
 /// The router of the endpoint.
 pub(in crate::http) fn router(state: &AppState) -> Router<AppState> {
     let handler = Handler {

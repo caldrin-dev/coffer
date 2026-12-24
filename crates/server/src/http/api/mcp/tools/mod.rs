@@ -120,6 +120,13 @@ fn rows() -> impl Iterator<Item = &'static Row> {
         .flatten()
 }
 
+/// Each tool's name with the `operationId` of the operation it calls, for a test that holds a
+/// tool to what its operation needs.
+#[cfg(feature = "testkit")]
+pub(super) fn operations_for_tests() -> Vec<(&'static str, &'static str)> {
+    rows().map(|row| (row.name, row.operation)).collect()
+}
+
 /// Every tool's definition, built once: they hold nothing that changes while serving.
 static CATALOGUE: LazyLock<Result<Vec<Tool>, MissingFromDocument>> =
     LazyLock::new(|| rows().map(tool_of).collect());

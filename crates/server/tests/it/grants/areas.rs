@@ -435,9 +435,9 @@ async fn listed_tools(world: &World, areas: TokenAreas) -> Vec<Value> {
     listed["result"]["tools"].as_array().unwrap().clone()
 }
 
-/// A tool's description holds its operation's, word for word, which ties it to that
-/// operation's row without a second table to keep. Every tool is walked: one that writes
-/// but says it is read-only would be run without asking by a client that trusts the hint.
+/// The tools' own rows say which operation each calls, which ties a tool to that operation's
+/// row without a second table to keep. Every tool is walked: one that writes but says it is
+/// read-only would be run without asking by a client that trusts the hint.
 #[tokio::test]
 async fn a_tool_is_listed_and_marked_by_what_its_operation_needs() {
     let world = world().await;
@@ -455,23 +455,26 @@ async fn a_tool_is_listed_and_marked_by_what_its_operation_needs() {
             ))
         })
         .collect();
-    // A write without a description would match no tool, and pass as a read.
     for row in &writes {
         let described = operations.iter().any(|(id, _)| *id == row.operation);
         assert!(described, "{} has no description", row.operation);
     }
+    let called = coffer_server::http::mcp_tool_operations();
     let tools = listed_tools(&world, TokenAreas::Everything).await;
+    assert_eq!(tools.len(), called.len(), "every tool is walked");
     let mut writing = 0;
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
-        let description = tool["description"].as_str().unwrap();
+        let (_, operation) = called.iter().find(|(tool, _)| *tool == name).unwrap();
+        // One the document doesn't have would match no write, and pass as a read.
+        let documented = operations.iter().any(|(id, _)| id == operation);
+        assert!(
+            documented,
+            "{name} calls an operation that isn't documented"
+        );
         let rows: Vec<_> = writes
             .iter()
-            .filter(|row| {
-                operations
-                    .iter()
-                    .any(|(id, text)| *id == row.operation && description.contains(text))
-            })
+            .filter(|row| row.operation == *operation)
             .collect();
         if tool["annotations"]["readOnlyHint"] == true {
             let persists = rows.iter().any(|row| row.needs != Needs::PersistsNothing);
