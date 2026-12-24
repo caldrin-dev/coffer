@@ -28,10 +28,7 @@ pub async fn app_code(server: &TestServer, auth: &mut SoftAuthenticator, usernam
         .header("X-Coffer-App", "1")
         .body(Body::empty())
         .expect("request");
-    let page = sheet
-        .send(opening)
-        .await
-        .between("data-app-page=\"", "\"");
+    let page = sheet.send(opening).await.between("data-app-page=\"", "\"");
     let who = json!({"page": page, "username": username});
     let begun = sheet.post_json("/auth/app/begin", &who).await.json();
     let options = serde_json::from_value(begun["options"].clone()).expect("a challenge");
