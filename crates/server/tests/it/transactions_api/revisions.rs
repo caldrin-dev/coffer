@@ -237,6 +237,11 @@ async fn deleting_a_version_someone_changed_since_is_refused() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(refused["code"], "conflict");
     assert_eq!(get(&world, &transaction).await, noted);
+    // A guard misspelt is refused: passed over, it would delete with nothing compared.
+    let misspelt = deleting(&read["revision"]).replace("expected_revision", "expected_revison");
+    let (status, _) = send(&world, Method::DELETE, &misspelt, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(get(&world, &transaction).await, noted);
     let (status, _) = send(&world, Method::DELETE, &deleting(&noted["revision"]), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }

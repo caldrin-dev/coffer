@@ -8450,7 +8450,7 @@
           "transactions"
         ],
         "summary": "Changes several transactions at once.",
-        "description": "Applies 1 to 200 patches, each to a different transaction, in order and atomically: all of them or none. Each is authorized, recorded and attributed like `PATCH /api/v1/transactions/{transaction_id}`. When one fails, the problem has its status and code, and its `detail` starts with `operations[<index>]: `. Needs `write` on every account involved.",
+        "description": "Applies 1 to 200 patches, each to a different transaction, in order and atomically: all of them or none. Each is authorized, recorded and attributed like `PATCH /api/v1/transactions/{transaction_id}`. When one fails, the problem has its status and code, and its `detail` starts with `operations[<index>]: `. Each patch takes the `expected_revision` of its own transaction. Needs `write` on every account involved.",
         "operationId": "batchUpdateTransactions",
         "requestBody": {
           "content": {
@@ -8515,6 +8515,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict`: a transaction isn't the `expected_revision` of its patch any more. `detail` gives the operation's index and the transaction's id, and nothing was applied. Read it again and decide again.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8760,7 +8770,7 @@
           "transactions"
         ],
         "summary": "Deletes a transaction no bank record explains.",
-        "description": "Deletes a manual transaction and its splits, or one entered by hand (`entered_by_hand`) that holds no bank record any more, its `sources` empty because the bank withdrew them. Another imported one is deleted the same way once no bank record explains it: it is flagged `source_removed`, its `sources` are empty, and no record of it is held for when an unbound provider account is bound again, since that bind would bring it back. One that still holds a record is never deleted by hand: one entered by hand is un-merged first. One in a transfer link stays until the link is removed. Needs `write` on its account.",
+        "description": "Deletes a manual transaction and its splits, or one entered by hand (`entered_by_hand`) that holds no bank record any more, its `sources` empty because the bank withdrew them. Another imported one is deleted the same way once no bank record explains it: it is flagged `source_removed`, its `sources` are empty, and no record of it is held for when an unbound provider account is bound again, since that bind would bring it back. One that still holds a record is never deleted by hand: one entered by hand is un-merged first. One in a transfer link stays until the link is removed. Send the `revision` you read as `expected_revision`, so that what someone wrote on it since isn't deleted unseen. Needs `write` on its account.",
         "operationId": "deleteTransaction",
         "parameters": [
           {
@@ -8770,6 +8780,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/TransactionId"
+            }
+          },
+          {
+            "name": "expected_revision",
+            "in": "query",
+            "description": "The `revision` the transaction had when it was read: if it has changed since, this is a\n409 `conflict` and nothing is deleted. Left out, it isn't compared.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -8828,7 +8847,7 @@
             }
           },
           "409": {
-            "description": "A bank's record explains the transaction, one it holds or one held for it, or it is in a transfer link.",
+            "description": "A bank's record explains the transaction, one it holds or one held for it, or it is in a transfer link, or it isn't the `expected_revision` any more.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8869,7 +8888,7 @@
           "transactions"
         ],
         "summary": "Changes a transaction.",
-        "description": "Changes the fields given: payee, notes, review, assignee and splits. Marking it reviewed records who reviewed it; changing the splits records who categorized it. A patch that changes nothing records nothing. Needs `write` on its account.",
+        "description": "Changes the fields given: payee, notes, review, assignee and splits. Marking it reviewed records who reviewed it; changing the splits records who categorized it. A patch that changes nothing records nothing. Send the `revision` you read as `expected_revision`, so that what someone changed since isn't replaced unseen. Needs `write` on its account.",
         "operationId": "updateTransaction",
         "parameters": [
           {
@@ -8945,6 +8964,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict`: the transaction isn't the `expected_revision` any more, and nothing was changed. Read it again and decide again.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9115,7 +9144,7 @@
           "transactions"
         ],
         "summary": "Merges a duplicate into a transaction.",
-        "description": "Merges `duplicate` into this transaction, of the same account: the duplicate's source records move here and the duplicate is deleted. If one of the two was entered by hand (`entered_by_hand`), that one is kept whichever is named as the target, so read `id` in the answer. It keeps the member's work and shows what the bank says from then on. Two that hold no bank's record can't be merged. This transaction keeps its notes, splits, review, assignee and payee, so choose the one holding them as the target; a pending target merged with a posted duplicate takes its posted fields. The duplicate's own user state is never combined: unless `discard_duplicate_state` is `true`, a duplicate that has any is refused with `merge_conflict`, and discarded values are recorded in the audit log. A transfer link is user state, and discarding it needs `write` on the other leg's account too. Its candidacies move here, and `possible_duplicate` clears once no candidate is left. So do the answers that it is not a duplicate of others, until its record is un-merged. Two transactions that each hold a posted record of the same connection are distinct purchases and are refused. Needs `write` on the account.",
+        "description": "Merges `duplicate` into this transaction, of the same account: the duplicate's source records move here and the duplicate is deleted. If one of the two was entered by hand (`entered_by_hand`), that one is kept whichever is named as the target, so read `id` in the answer. It keeps the member's work and shows what the bank says from then on. Two that hold no bank's record can't be merged. This transaction keeps its notes, splits, review, assignee and payee, so choose the one holding them as the target; a pending target merged with a posted duplicate takes its posted fields. The duplicate's own user state is never combined: unless `discard_duplicate_state` is `true`, a duplicate that has any is refused with `merge_conflict`, and discarded values are recorded in the audit log. A transfer link is user state, and discarding it needs `write` on the other leg's account too. Its candidacies move here, and `possible_duplicate` clears once no candidate is left. So do the answers that it is not a duplicate of others, until its record is un-merged. Two transactions that each hold a posted record of the same connection are distinct purchases and are refused. Send the `revision` you read of each as `expected_revision` and `expected_duplicate_revision`, so that a change made since is never merged away unseen. Needs `write` on the account.",
         "operationId": "mergeTransactions",
         "parameters": [
           {
@@ -9200,7 +9229,7 @@
             }
           },
           "409": {
-            "description": "`merge_conflict`: the duplicate has user state and `discard_duplicate_state` is not `true`. Or the duplicate was entered by hand and this one has user state, which only a merge into the one entered by hand can discard, with `discard_duplicate_state`.",
+            "description": "`merge_conflict`: the duplicate has user state and `discard_duplicate_state` is not `true`. Or the duplicate was entered by hand and this one has user state, which only a merge into the one entered by hand can discard, with `discard_duplicate_state`. `conflict`: one of the two isn't the revision expected of it any more; `detail` names it. Read both again and decide again.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15068,6 +15097,20 @@
           "duplicate": {
             "$ref": "#/components/schemas/TransactionId",
             "description": "An imported transaction of the same account; it is deleted."
+          },
+          "expected_duplicate_revision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same for `duplicate`, whose work `discard_duplicate_state` gives up: that agrees to\nlose what was read, not what someone wrote on it since."
+          },
+          "expected_revision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `revision` the transaction named in the path had when it was read: if it has changed\nsince, this is a 409 `conflict` and nothing is merged. Left out or `null`, it isn't\ncompared."
           }
         },
         "additionalProperties": false
@@ -18950,6 +18993,13 @@
               }
             ]
           },
+          "expected_revision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `revision` the transaction had when it was read, for a change decided on what was\nread: if it has changed since, this is a 409 `conflict` and nothing is written. Left\nout or `null`, whatever is there now is replaced."
+          },
           "notes": {
             "type": [
               "string",
@@ -18993,6 +19043,7 @@
         "description": "A transaction.",
         "required": [
           "id",
+          "revision",
           "account",
           "amount",
           "posted_on",
@@ -19128,6 +19179,10 @@
                 "type": "null"
               }
             ]
+          },
+          "revision": {
+            "type": "string",
+            "description": "Which version of the transaction this is: an opaque value that differs once anything\nthis token can read here has changed. Send it back as `expected_revision` with a change\ndecided on what you read, and the change is refused if the transaction isn't that any\nmore. Only equality means anything, and only for the token that read it."
           },
           "sources": {
             "type": "array",

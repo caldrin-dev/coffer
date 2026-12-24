@@ -24,9 +24,10 @@ use crate::http::AppState;
 use crate::http::extract::ApiActor;
 use crate::http::idempotency::{self, CreateRequest, IdempotencyKey};
 use crate::http::problem::{CommonProblems, Problem, ProblemBody};
+use crate::ledger::duplicates::MergedRevisions;
 use crate::ledger::review_count::ReviewCount;
 use crate::ledger::transactions::{
-    BatchOperation, NewManualTransactionInput, TransactionPage, TransactionPatch,
+    BatchOperation, NewManualTransactionInput, Revision, TransactionPage, TransactionPatch,
     TransactionQueryInput, TransactionView,
 };
 
@@ -176,6 +177,17 @@ pub struct TransactionPath {
     pub transaction_id: TransactionId,
 }
 
+/// Which version of the transaction to delete.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteTransactionQuery {
+    /// The `revision` the transaction had when it was read: if it has changed since, this is a
+    /// 409 `conflict` and nothing is deleted. Left out, it isn't compared.
+    #[param(value_type = Option<String>)]
+    pub expected_revision: Option<Revision>,
+}
+
 /// A manual transaction to create.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -217,6 +229,15 @@ pub struct MergeRequest {
     /// `false`).
     #[serde(default)]
     pub discard_duplicate_state: bool,
+    /// The `revision` the transaction named in the path had when it was read: if it has changed
+    /// since, this is a 409 `conflict` and nothing is merged. Left out or `null`, it isn't
+    /// compared.
+    #[schema(value_type = Option<String>)]
+    pub expected_revision: Option<Revision>,
+    /// The same for `duplicate`, whose work `discard_duplicate_state` gives up: that agrees to
+    /// lose what was read, not what someone wrote on it since.
+    #[schema(value_type = Option<String>)]
+    pub expected_duplicate_revision: Option<Revision>,
 }
 
 /// The question a dismissal answers.
@@ -400,13 +421,18 @@ pub(super) async fn get(
     tag = tags::TRANSACTIONS,
     description = "Changes the fields given: payee, notes, review, assignee and splits. \
                    Marking it reviewed records who reviewed it; changing the splits records \
-                   who categorized it. A patch that changes nothing records nothing. Needs \
-                   `write` on its account.",
+                   who categorized it. A patch that changes nothing records nothing. Send the \
+                   `revision` you read as `expected_revision`, so that what someone changed \
+                   since isn't replaced unseen. Needs `write` on its account.",
     security(("bearer" = [])),
     params(TransactionPath),
     request_body = TransactionPatch,
     responses(
         (status = 200, description = "The transaction as it now is.", body = TransactionView),
+        (status = 409, description = "`conflict`: the transaction isn't the `expected_revision` \
+                                      any more, and nothing was changed. Read it again and \
+                                      decide again.",
+         body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
 )]
@@ -437,14 +463,16 @@ pub(super) async fn update(
                    `sources` are empty, and no record of it is held for when an unbound provider \
                    account is bound again, since that bind would bring it back. One that still \
                    holds a record is never deleted by hand: one entered by hand is un-merged \
-                   first. One in a transfer link stays until the link is removed. Needs \
-                   `write` on its account.",
+                   first. One in a transfer link stays until the link is removed. Send the \
+                   `revision` you read as `expected_revision`, so that what someone wrote on it \
+                   since isn't deleted unseen. Needs `write` on its account.",
     security(("bearer" = [])),
-    params(TransactionPath),
+    params(TransactionPath, DeleteTransactionQuery),
     responses(
         (status = 204, description = "The transaction is deleted."),
         (status = 409, description = "A bank's record explains the transaction, one it holds or \
-                                      one held for it, or it is in a transfer link.",
+                                      one held for it, or it is in a transfer link, or it isn't \
+                                      the `expected_revision` any more.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -453,10 +481,12 @@ pub(super) async fn delete(
     State(state): State<AppState>,
     ApiActor(actor): ApiActor,
     TypedPath(path): TypedPath<TransactionPath>,
+    TypedQuery(query): TypedQuery<DeleteTransactionQuery>,
 ) -> Result<StatusCode, Problem> {
+    let expected = query.expected_revision.as_ref();
     state
         .ledger
-        .delete_transaction(&actor, path.transaction_id)
+        .delete_transaction_as_read(&actor, path.transaction_id, expected)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -471,12 +501,18 @@ pub(super) async fn delete(
                    atomically: all of them or none. Each is authorized, recorded and \
                    attributed like `PATCH /api/v1/transactions/{transaction_id}`. When one \
                    fails, the problem has its status and code, and its `detail` starts with \
-                   `operations[<index>]: `. Needs `write` on every account involved.",
+                   `operations[<index>]: `. Each patch takes the `expected_revision` of its own \
+                   transaction. Needs `write` on every account involved.",
     security(("bearer" = [])),
     request_body = BatchRequest,
     responses(
         (status = 200, description = "The transactions as they now are, in operation order.",
          body = TransactionList),
+        (status = 409, description = "`conflict`: a transaction isn't the `expected_revision` of \
+                                      its patch any more. `detail` gives the operation's index and \
+                                      the transaction's id, and nothing was applied. Read it \
+                                      again and decide again.",
+         body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
 )]
@@ -512,7 +548,9 @@ pub(super) async fn batch(
                    the answers that it is not a duplicate of others, until its record is \
                    un-merged. Two \
                    transactions that each hold a posted record of the same connection are \
-                   distinct purchases and are refused. Needs `write` on the account.",
+                   distinct purchases and are refused. Send the `revision` you read of each as \
+                   `expected_revision` and `expected_duplicate_revision`, so that a change made \
+                   since is never merged away unseen. Needs `write` on the account.",
     security(("bearer" = [])),
     params(TransactionPath),
     request_body = MergeRequest,
@@ -523,7 +561,9 @@ pub(super) async fn batch(
                                       `discard_duplicate_state` is not `true`. Or the duplicate \
                                       was entered by hand and this one has user state, which \
                                       only a merge into the one entered by hand can discard, \
-                                      with `discard_duplicate_state`.",
+                                      with `discard_duplicate_state`. `conflict`: one of the two \
+                                      isn't the revision expected of it any more; `detail` names \
+                                      it. Read both again and decide again.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -537,11 +577,15 @@ pub(super) async fn merge(
     Ok(Json(
         state
             .ledger
-            .merge(
+            .merge_as_read(
                 &actor,
                 path.transaction_id,
                 body.duplicate,
                 body.discard_duplicate_state,
+                &MergedRevisions {
+                    target: body.expected_revision,
+                    duplicate: body.expected_duplicate_revision,
+                },
             )
             .await?,
     ))
