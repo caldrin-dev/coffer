@@ -2,7 +2,7 @@
 //! `docs/superpowers/specs/2026-12-23-coffer-bill-matching-design.md`).
 //!
 //! The database notes what each write touches, by triggers no writer can go around, and
-//! [`Matcher`] works that off in the same transaction, right before it commits. So a link is never
+//! `Matcher` works that off in the same transaction, right before it commits. So a link is never
 //! behind what it rests on, and nothing is left to make good after a crash. `input` reads what the
 //! domain's rules need, `kept` what a change of plan leaves of bills already paid, and `said` what
 //! people said of a payment that is merged or deleted.
