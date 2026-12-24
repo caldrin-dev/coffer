@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use sqlx::{QueryBuilder, Sqlite};
 
-use super::{Attribution, TransactionRecord, fetch_transaction};
+use super::{Attribution, TransactionRecord, fetch_without_children};
 use crate::members::expect_one;
 use crate::{StoreError, StoreTx};
 
@@ -126,11 +126,11 @@ impl StoreTx {
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        fetch_transaction(&mut self.tx, id).await
+        fetch_without_children(&mut self.tx, id).await
     }
 
-    /// Apply `changes` to a transaction's user fields and return it as it
-    /// now is.
+    /// Apply `changes` to a transaction's user fields. Read it again for what it is now:
+    /// most callers have more to change first.
     ///
     /// # Errors
     ///
@@ -140,7 +140,7 @@ impl StoreTx {
         &mut self,
         id: TransactionId,
         changes: UserFieldChanges,
-    ) -> Result<TransactionRecord, StoreError> {
+    ) -> Result<(), StoreError> {
         let mut query = QueryBuilder::<Sqlite>::new("UPDATE transactions SET updated_at = ");
         query.push_bind(changes.at.as_millisecond());
         match &changes.payee {
@@ -199,8 +199,7 @@ impl StoreTx {
             .execute(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;
-        expect_one(result.rows_affected())?;
-        fetch_transaction(&mut self.tx, id).await
+        expect_one(result.rows_affected())
     }
 
     /// Replace a transaction's splits with `splits`, in that order, and

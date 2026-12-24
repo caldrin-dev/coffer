@@ -656,22 +656,24 @@ async fn user_field_changes_apply_only_set_fields() {
         rule: None,
         at: at(20),
     };
-    let changed = tx
-        .update_user_fields(
-            record.id,
-            UserFieldChanges {
-                payee: Some(PayeeChange::Set(Payee::parse("Grocer").unwrap())),
-                notes: Some(Some(Notes::parse("weekly\nshop").unwrap())),
-                review: Some(ReviewChange::Reviewed(by.clone())),
-                assignee: Some(AssigneeChange {
-                    member: Some(member),
-                    by: by.clone(),
-                }),
-                at: at(20),
-            },
-        )
-        .await
-        .unwrap();
+    // What creating one answers is what a full read finds.
+    assert_eq!(record, tx.get_transaction(record.id).await.unwrap());
+    tx.update_user_fields(
+        record.id,
+        UserFieldChanges {
+            payee: Some(PayeeChange::Set(Payee::parse("Grocer").unwrap())),
+            notes: Some(Some(Notes::parse("weekly\nshop").unwrap())),
+            review: Some(ReviewChange::Reviewed(by.clone())),
+            assignee: Some(AssigneeChange {
+                member: Some(member),
+                by: by.clone(),
+            }),
+            at: at(20),
+        },
+    )
+    .await
+    .unwrap();
+    let changed = tx.get_transaction(record.id).await.unwrap();
     assert_eq!(changed.payee.as_ref().map(Payee::as_str), Some("Grocer"));
     assert!(changed.payee_edited);
     assert_eq!(
@@ -694,18 +696,18 @@ async fn user_field_changes_apply_only_set_fields() {
         }
     );
 
-    let restored = tx
-        .update_user_fields(
-            record.id,
-            UserFieldChanges {
-                payee: Some(PayeeChange::RestoreImported),
-                review: Some(ReviewChange::Unreviewed),
-                at: at(30),
-                ..UserFieldChanges::new(at(30))
-            },
-        )
-        .await
-        .unwrap();
+    tx.update_user_fields(
+        record.id,
+        UserFieldChanges {
+            payee: Some(PayeeChange::RestoreImported),
+            review: Some(ReviewChange::Unreviewed),
+            at: at(30),
+            ..UserFieldChanges::new(at(30))
+        },
+    )
+    .await
+    .unwrap();
+    let restored = tx.get_transaction(record.id).await.unwrap();
     assert_eq!(
         restored.payee.as_ref().map(Payee::as_str),
         Some("Corner shop")
