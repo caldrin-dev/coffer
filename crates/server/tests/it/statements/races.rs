@@ -25,7 +25,6 @@ fn request<'a>(plan: &'a str, text: &'a str, into: Target) -> ImportRequest<'a> 
         plan,
         content: text.as_bytes(),
         changed: None,
-        picks: &[],
         into,
     }
 }

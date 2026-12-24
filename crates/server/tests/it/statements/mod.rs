@@ -7,8 +7,8 @@
 )]
 
 mod any_order;
-mod asks;
 mod changed;
+mod corrections;
 mod guards;
 mod kept;
 mod large;
@@ -134,7 +134,6 @@ impl World {
             plan: &plan,
             content: text.as_bytes(),
             changed,
-            picks: &[],
             into: into.clone(),
         };
         self.imports.import(&self.alice, &LAYOUT, &request).await
@@ -434,7 +433,6 @@ async fn one_import_runs_at_a_time() {
         plan,
         content: text.as_bytes(),
         changed: None,
-        picks: &[],
         into: new_card(),
     });
     // Whichever comes first waits for this write, and the other one for it.

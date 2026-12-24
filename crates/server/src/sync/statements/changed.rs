@@ -1,7 +1,7 @@
-//! Which new lines look like changed versions of purchases already there (the statement import
+//! Which new lines may be changed versions of purchases already there (the statement import
 //! design, §5). Pure.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 use coffer_domain::transactions::Buyer;
 use coffer_store::StatementPurchase;
@@ -13,39 +13,31 @@ use crate::statement::{Line, Print};
 /// How far apart the clearing dates of a line and its changed version can be.
 pub(super) const MOST_DAYS_APART: i32 = 4;
 
+/// How many purchases one line is to be checked with. Thousands may look the same, and each pair
+/// is audited under the write lock.
+const MOST_CHECKED: usize = 8;
+
 /// `day`, `days` later.
 pub(super) fn later(day: Date, days: i32) -> Date {
     day.saturating_add(Span::new().days(days))
 }
 
-/// Texts by number, so that comparing thousands of them again and again costs little.
-#[derive(Default)]
-struct Texts(HashMap<String, usize>);
-
-impl Texts {
-    fn number(&mut self, text: String) -> usize {
-        let next = self.0.len();
-        *self.0.entry(text).or_insert(next)
-    }
+/// What a new line may be.
+pub(super) enum Resembles {
+    Nothing,
+    /// A changed version of the purchase at this position and of no other, and no other line is.
+    Only(usize),
+    /// One of these, or none: only a person can say.
+    AnyOf(Vec<usize>),
 }
 
-/// What a line and a purchase agree on: two of the day it was made, the wording and the amount,
-/// or all three. The direction is in each.
+/// What two entries agree on. The direction is in each.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Agreement {
     All(Date, usize, i64),
     DayAndAmount(Date, i64),
     DayAndWording(Date, usize, bool),
     WordingAndAmount(usize, i64),
-}
-
-fn agreements(made_on: Date, wording: usize, amount_minor: i64) -> [Agreement; 4] {
-    [
-        Agreement::All(made_on, wording, amount_minor),
-        Agreement::DayAndAmount(made_on, amount_minor),
-        Agreement::DayAndWording(made_on, wording, amount_minor < 0),
-        Agreement::WordingAndAmount(wording, amount_minor),
-    ]
 }
 
 /// Whose purchase it has to be.
@@ -56,301 +48,182 @@ enum Whose {
     Anyones,
 }
 
-type Key = (Agreement, Date, Whose);
-
-/// What `pair` compares of a line.
-struct Compared {
-    agreements: [Agreement; 4],
+/// A line or a purchase, as far as they are compared.
+pub(super) struct Entry {
+    made_on: Date,
     cleared_on: Date,
+    amount_minor: i64,
+    wording: usize,
     buyer: Option<usize>,
+    /// The file had no reason to list it, so the day it was made and the amount must agree.
+    outside: bool,
+    /// No other entry has its print.
+    alone: bool,
 }
 
-/// Which of the disjoint sets each of some numbers is in.
-struct Sets(Vec<usize>);
-
-impl Sets {
-    fn new(many: usize) -> Self {
-        Self((0..many).collect())
-    }
-
-    fn of(&mut self, one: usize) -> usize {
-        let mut at = one;
-        while let Some(&above) = self.0.get(at)
-            && above != at
-        {
-            // Each look makes the next one shorter.
-            let further = self.0.get(above).copied().unwrap_or(above);
-            if let Some(slot) = self.0.get_mut(at) {
-                *slot = further;
-            }
-            at = further;
-        }
-        at
-    }
-
-    fn join(&mut self, one: usize, other: usize) {
-        let (one, other) = (self.of(one), self.of(other));
-        if let Some(slot) = self.0.get_mut(one.max(other)) {
-            *slot = one.min(other);
-        }
-    }
-}
-
-/// Lines and purchases that look alike, by their positions.
+/// Texts by number, so that comparing thousands of them again and again costs little.
 #[derive(Default)]
-pub(super) struct Alike {
-    pub(super) lines: Vec<usize>,
-    pub(super) purchases: Vec<usize>,
-}
+pub(super) struct Texts(HashMap<String, usize>);
 
-/// Which new lines look like changed versions of which purchases.
-pub(super) struct Pairs {
-    /// For each new line, the position of the purchase.
-    pub(super) of: Vec<Option<usize>>,
-    /// The lines and purchases of which nothing says which is whose, where that matters: a
-    /// person's work is on one of the purchases. None of them is in `of`.
-    pub(super) unclear: Vec<Alike>,
-}
-
-struct Pairing<'p> {
-    purchases: &'p [StatementPurchase],
-    lines: Vec<Compared>,
-    prints: Vec<Print>,
-    /// The purchases that agree with a line on so much, in their own order.
-    waiting: HashMap<Key, VecDeque<usize>>,
-    pairs: Vec<Option<usize>>,
-    taken: Vec<bool>,
-    /// Of the lines, then of the purchases: whether a person has to say.
-    asked: Vec<bool>,
-    /// The same, together with those they look like.
-    together: Sets,
-}
-
-fn is(flags: &[bool], at: usize) -> bool {
-    flags.get(at).copied().unwrap_or_default()
-}
-
-fn set(flags: &mut [bool], at: usize) {
-    if let Some(flag) = flags.get_mut(at) {
-        *flag = true;
-    }
-}
-
-impl Pairing<'_> {
-    /// The number of the purchase at `position` among the lines and the purchases.
-    fn node(&self, position: usize) -> usize {
-        self.lines.len() + position
+impl Texts {
+    fn number(&mut self, text: String) -> usize {
+        let next = self.0.len();
+        *self.0.entry(text).or_insert(next)
     }
 
-    /// The lines nothing is said of yet, each with the keys that lead it to a free purchase, and
-    /// those purchases: in sets with no look-alike in another.
-    fn alike(&mut self, keys: &impl Fn(&Compared) -> Vec<Key>) -> Vec<(Alike, Vec<Vec<Key>>)> {
-        let of_lines = self.lines.len();
-        let mut sets = Sets::new(of_lines + self.purchases.len());
-        // The first line of each key, if a purchase waits under it.
-        let mut first: HashMap<Key, Option<usize>> = HashMap::new();
-        let mut lines: Vec<(usize, Vec<Key>)> = Vec::new();
-        let mut found = vec![false; self.purchases.len()];
-        for (at, line) in self.lines.iter().enumerate() {
-            if self.pairs.get(at).is_some_and(Option::is_some) || is(&self.asked, at) {
-                continue;
-            }
-            let mut mine = keys(line);
-            mine.retain(|key| {
-                let known = *first.entry(*key).or_insert_with(|| {
-                    let queue = self.waiting.get_mut(key)?;
-                    queue.retain(|&one| !is(&self.taken, one));
-                    for &one in &*queue {
-                        sets.join(at, of_lines + one);
-                        set(&mut found, one);
-                    }
-                    (!queue.is_empty()).then_some(at)
-                });
-                if let Some(known) = known {
-                    sets.join(at, known);
-                }
-                known.is_some()
-            });
-            if !mine.is_empty() {
-                lines.push((at, mine));
-            }
-        }
-        let mut alike: BTreeMap<usize, (Alike, Vec<Vec<Key>>)> = BTreeMap::new();
-        for (at, mine) in lines {
-            let (one, its) = alike.entry(sets.of(at)).or_default();
-            one.lines.push(at);
-            its.push(mine);
-        }
-        for (position, _) in found.iter().enumerate().filter(|(_, found)| **found) {
-            let (one, _) = alike.entry(sets.of(of_lines + position)).or_default();
-            one.purchases.push(position);
-        }
-        alike.into_values().collect()
-    }
-
-    /// Whether it matters which of `alike` go together and nothing says it: a person's work is
-    /// on a purchase, unless each purchase gets the same line whichever way. Also if one of the
-    /// purchases may be that of another line that a person has to say.
-    fn is_unclear(&self, alike: &Alike) -> bool {
-        let mut purchases = alike.purchases.iter();
-        if purchases.any(|&one| is(&self.asked, self.node(one))) {
-            return true;
-        }
-        let someones = |one: &usize| self.purchases.get(*one).is_some_and(|one| one.someones);
-        let mut prints = alike.lines.iter().map(|&line| self.prints.get(line));
-        let first = prints.next();
-        let one_for_each =
-            alike.purchases.len() <= alike.lines.len() && prints.all(|one| Some(one) == first);
-        alike.purchases.iter().any(someones) && !one_for_each
-    }
-
-    /// Pairs the lines and purchases that `keys` brings together, each line with the first
-    /// purchase left, or notes that a person has to say.
-    fn round(&mut self, keys: impl Fn(&Compared) -> Vec<Key>) {
-        for (alike, its_keys) in self.alike(&keys) {
-            if self.is_unclear(&alike) {
-                let purchases = alike.purchases.iter().map(|&one| self.node(one));
-                let all: Vec<usize> = alike.lines.iter().copied().chain(purchases).collect();
-                for pair in all.windows(2) {
-                    if let [one, other] = pair {
-                        self.together.join(*one, *other);
-                    }
-                }
-                for one in all {
-                    set(&mut self.asked, one);
-                }
-                continue;
-            }
-            for (line, its_keys) in alike.lines.into_iter().zip(its_keys) {
-                let found = self.first_free(&its_keys);
-                if let Some(purchase) = found {
-                    set(&mut self.taken, purchase);
-                }
-                if let Some(pair) = self.pairs.get_mut(line) {
-                    *pair = found;
-                }
-            }
-        }
-    }
-
-    /// The first purchase not taken that waits under one of `keys`.
-    fn first_free(&mut self, keys: &[Key]) -> Option<usize> {
-        let mut first: Option<usize> = None;
-        for key in keys {
-            let Some(queue) = self.waiting.get_mut(key) else {
-                continue;
-            };
-            while queue.front().is_some_and(|&one| is(&self.taken, one)) {
-                queue.pop_front();
-            }
-            if let Some(&one) = queue.front() {
-                first = Some(first.map_or(one, |known| known.min(one)));
-            }
-        }
-        first
-    }
-
-    fn finish(mut self) -> Pairs {
-        let lines = self.lines.len();
-        let mut unclear: BTreeMap<usize, Alike> = BTreeMap::new();
-        for (at, _) in self.asked.iter().enumerate().filter(|(_, asked)| **asked) {
-            let one = unclear.entry(self.together.of(at)).or_default();
-            match at.checked_sub(lines) {
-                Some(purchase) => one.purchases.push(purchase),
-                None => one.lines.push(at),
-            }
-        }
-        Pairs {
-            of: self.pairs,
-            unclear: unclear.into_values().collect(),
-        }
-    }
-}
-
-/// The purchases by all that may bring a line to them.
-fn waiting(
-    purchases: &[StatementPurchase],
-    file: (Date, Date),
-    wordings: &mut Texts,
-    buyers: &mut Texts,
-) -> HashMap<Key, VecDeque<usize>> {
-    let mut waiting: HashMap<Key, VecDeque<usize>> = HashMap::new();
-    for (position, purchase) in purchases.iter().enumerate() {
-        // Every statement record has the day it was made.
-        let Some(made_on) = purchase.transacted_on else {
-            continue;
-        };
-        let wording = wordings.number(Print::normalized(purchase.description.as_str()));
-        let buyer = purchase.buyer.as_ref();
-        let buyer = buyer.map(|buyer| buyers.number(buyer.key()));
-        let outside = purchase.posted_on < file.0 || purchase.posted_on > file.1;
-        for agreement in agreements(made_on, wording, purchase.amount_minor) {
-            if outside && !matches!(agreement, Agreement::All(..) | Agreement::DayAndAmount(..)) {
-                continue;
-            }
-            for whose in [Whose::Named(buyer), Whose::Anyones] {
-                let key = (agreement, purchase.posted_on, whose);
-                waiting.entry(key).or_default().push_back(position);
-            }
-        }
-    }
-    waiting
-}
-
-/// For each of `new`, the position in `purchases` of the one it looks like a changed version of.
-/// They are paired one for one: those agreeing on all three first; then those of one buyer, then
-/// those that name nobody, since a name may come later, then any other; then the fewest days
-/// apart; then in the order of the file, unless it matters and a person has to say. `file` is
-/// its first and last clearing date: a purchase outside it, which the file had no reason to
-/// list, must agree on the day it was made and the amount.
-/// The time is linear in both, since thousands of lines may look the same.
-pub(super) fn pair(new: &[&Line], purchases: &[StatementPurchase], file: (Date, Date)) -> Pairs {
-    let (mut wordings, mut buyers) = (Texts::default(), Texts::default());
-    let waiting = waiting(purchases, file, &mut wordings, &mut buyers);
-    let lines = new.iter().map(|line| {
-        let wording = wordings.number(Print::normalized(&line.description));
+    /// `alone` says whether the file has its print once.
+    pub(super) fn line(&mut self, line: &Line, alone: bool) -> Entry {
         let buyer = line.buyer.as_deref().and_then(Buyer::from_provider);
-        Compared {
-            agreements: agreements(line.made_on, wording, line.amount.minor_units),
+        Entry {
+            made_on: line.made_on,
             cleared_on: line.cleared_on,
-            buyer: buyer.map(|buyer| buyers.number(buyer.key())),
-        }
-    });
-    let mut pairing = Pairing {
-        purchases,
-        lines: lines.collect(),
-        prints: new.iter().map(|line| line.print()).collect(),
-        waiting,
-        pairs: vec![None; new.len()],
-        taken: vec![false; purchases.len()],
-        asked: vec![false; new.len() + purchases.len()],
-        together: Sets::new(new.len() + purchases.len()),
-    };
-    let its_own: fn(&Compared) -> Whose = |line| Whose::Named(line.buyer);
-    let nobodys: fn(&Compared) -> Whose = |_| Whose::Named(None);
-    let anyones: fn(&Compared) -> Whose = |_| Whose::Anyones;
-    for on_all_three in [true, false] {
-        for whose in [its_own, nobodys, anyones] {
-            for apart in 0..=MOST_DAYS_APART {
-                pairing.round(|line| {
-                    let [all, two @ ..] = &line.agreements;
-                    let agreed = if on_all_three {
-                        std::slice::from_ref(all)
-                    } else {
-                        two
-                    };
-                    let mut days = vec![later(line.cleared_on, -apart)];
-                    if apart > 0 {
-                        days.push(later(line.cleared_on, apart));
-                    }
-                    let whose = whose(line);
-                    let keys = days
-                        .iter()
-                        .flat_map(|day| agreed.iter().map(move |one| (*one, *day, whose)));
-                    keys.collect()
-                });
-            }
+            amount_minor: line.amount.minor_units,
+            wording: self.number(Print::normalized(&line.description)),
+            buyer: buyer.map(|buyer| self.number(buyer.key())),
+            outside: false,
+            alone,
         }
     }
-    pairing.finish()
+
+    /// `file` is its first and last clearing date, and `alone` says whether the account holds one
+    /// record of the print that `purchase` shows.
+    pub(super) fn purchase(
+        &mut self,
+        purchase: &StatementPurchase,
+        file: (Date, Date),
+        alone: bool,
+    ) -> Entry {
+        let buyer = purchase.buyer.as_ref();
+        Entry {
+            // Every statement record has the day it was made.
+            made_on: purchase.transacted_on.unwrap_or(purchase.posted_on),
+            cleared_on: purchase.posted_on,
+            amount_minor: purchase.amount_minor,
+            wording: self.number(Print::normalized(purchase.description.as_str())),
+            buyer: buyer.map(|buyer| self.number(buyer.key())),
+            outside: purchase.posted_on < file.0 || purchase.posted_on > file.1,
+            alone,
+        }
+    }
+}
+
+impl Entry {
+    fn all(&self) -> Agreement {
+        Agreement::All(self.made_on, self.wording, self.amount_minor)
+    }
+
+    /// The pairs of which one has to agree.
+    fn pairs(&self) -> Vec<Agreement> {
+        let mut pairs = vec![Agreement::DayAndAmount(self.made_on, self.amount_minor)];
+        if !self.outside {
+            let out = self.amount_minor < 0;
+            pairs.push(Agreement::DayAndWording(self.made_on, self.wording, out));
+            pairs.push(Agreement::WordingAndAmount(self.wording, self.amount_minor));
+        }
+        pairs
+    }
+
+    /// What finds those it resembles, whoever bought them.
+    fn resembling(&self) -> Vec<(Agreement, Whose)> {
+        let pairs = self.pairs().into_iter();
+        pairs.map(|pair| (pair, Whose::Anyones)).collect()
+    }
+
+    /// What finds those it fits: of the same buyer or with one of the two unnamed, or else equal
+    /// in all but the buyer.
+    fn fitting(&self) -> Vec<(Agreement, Whose)> {
+        let whose = match self.buyer {
+            Some(_) => vec![Whose::Named(self.buyer), Whose::Named(None)],
+            None => vec![Whose::Anyones],
+        };
+        let mut fitting = vec![(self.all(), Whose::Anyones)];
+        for pair in self.pairs() {
+            fitting.extend(whose.iter().map(|whose| (pair, *whose)));
+        }
+        fitting
+    }
+}
+
+/// Entries, by their positions, under all that finds them.
+struct Index(HashMap<(Agreement, Whose, Date), Vec<usize>>);
+
+impl Index {
+    fn of<'e>(entries: impl Iterator<Item = (usize, &'e Entry)>) -> Self {
+        let mut index: HashMap<_, Vec<usize>> = HashMap::new();
+        for (at, entry) in entries {
+            for agreement in entry.pairs().into_iter().chain([entry.all()]) {
+                for whose in [Whose::Named(entry.buyer), Whose::Anyones] {
+                    let key = (agreement, whose, entry.cleared_on);
+                    index.entry(key).or_default().push(at);
+                }
+            }
+        }
+        Self(index)
+    }
+
+    /// Up to `most` of those that one of `wanted` finds near `day`, the nearest first. Among many
+    /// alike it starts at the one whose `turn` it is, and looks at no more than it needs.
+    fn find(
+        &self,
+        day: Date,
+        wanted: &[(Agreement, Whose)],
+        turn: usize,
+        most: usize,
+    ) -> Vec<usize> {
+        let mut found = Vec::new();
+        for day in (0..=MOST_DAYS_APART).flat_map(|days| [later(day, days), later(day, -days)]) {
+            for (agreement, whose) in wanted {
+                let Some(alike) = self.0.get(&(*agreement, *whose, day)) else {
+                    continue;
+                };
+                let in_turn = alike.iter().cycle().skip(turn % alike.len());
+                for one in in_turn.take(alike.len().min(most)) {
+                    if !found.contains(one) {
+                        found.push(*one);
+                    }
+                }
+            }
+        }
+        found.truncate(most);
+        found
+    }
+
+    /// The one that `entry` fits, if there is one and no more.
+    fn only(&self, entry: &Entry) -> Option<usize> {
+        match self.find(entry.cleared_on, &entry.fitting(), 0, 2)[..] {
+            [one] => Some(one),
+            _ => None,
+        }
+    }
+}
+
+/// What each of the new `lines` may be, among the `purchases` that the file doesn't list. The
+/// time is linear in both.
+pub(super) fn compare(lines: &[Entry], purchases: &[Entry]) -> Vec<Resembles> {
+    let new = Index::of(lines.iter().enumerate());
+    let old = Index::of(purchases.iter().enumerate());
+    let only = |at: usize, line: &Entry| {
+        let its = old.only(line)?;
+        let purchase = purchases.get(its)?;
+        let one_to_one = line.alone && purchase.alone && new.only(purchase) == Some(at);
+        one_to_one.then_some(its)
+    };
+    let each = lines.iter().enumerate();
+    let only: Vec<Option<usize>> = each.map(|(at, line)| only(at, line)).collect();
+    let taken: HashSet<usize> = only.iter().flatten().copied().collect();
+    let left = purchases.iter().enumerate();
+    let left = Index::of(left.filter(|(at, _)| !taken.contains(at)));
+    let mut turn = 0;
+    let resembles = lines.iter().zip(only).map(|(line, only)| {
+        if let Some(its) = only {
+            return Resembles::Only(its);
+        }
+        let any = left.find(line.cleared_on, &line.resembling(), turn, MOST_CHECKED);
+        if any.is_empty() {
+            return Resembles::Nothing;
+        }
+        turn += 1;
+        Resembles::AnyOf(any)
+    });
+    resembles.collect()
 }

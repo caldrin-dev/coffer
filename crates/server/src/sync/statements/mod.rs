@@ -28,7 +28,7 @@ use tokio::sync::Mutex;
 
 pub use self::types::{
     ChangedEntry, ChangedLines, ChangedSummary, Elsewhere, ImportError, ImportRequest, Imported,
-    Pick, Preview, Receipt, Shown, Target, Unclear,
+    Preview, Receipt, Shown, Target,
 };
 use self::worked::{Listing, Worked};
 use super::SyncError;
@@ -95,6 +95,39 @@ async fn ensure_takes_statements(
         return Err(SyncError::Conflict(NOT_A_CARD));
     }
     Ok(())
+}
+
+/// The account a file goes to and its name, or no account and the name of a new one.
+async fn destination(
+    tx: &mut StoreTx,
+    target: &Target,
+    currency: Currency,
+) -> Result<(Option<AccountRecord>, AccountName), SyncError> {
+    match target {
+        Target::Account(id) => {
+            let account = tx.get_account(*id).await?;
+            ensure_fits(&account, currency)?;
+            let name = account.name.clone();
+            Ok((Some(account), name))
+        }
+        Target::New { name } => {
+            let name = AccountName::parse(name).map_err(|err| SyncError::Invalid(err.message()))?;
+            Ok((None, name))
+        }
+    }
+}
+
+/// The receipt of an import that was made before.
+async fn answer_known(
+    mut tx: StoreTx,
+    import: &StatementImportRecord,
+) -> Result<Imported, ImportError> {
+    let receipt = receipt(&mut tx, import).await?;
+    tx.commit().await?;
+    Ok(Imported {
+        receipt,
+        known: true,
+    })
 }
 
 async fn receipt(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Receipt, ImportError> {
@@ -212,45 +245,22 @@ impl StatementImports {
         let listing = Listing::of(&statement)?;
         let currency = statement.currency;
         let mut tx = self.store.begin_read().await?;
-        let id = match into {
-            Some(Target::Account(account)) => Some(*account),
-            Some(Target::New { .. }) => None,
-            None => tx.latest_statement_account(currency).await?,
+        let target = match (into, tx.latest_statement_account(currency).await?) {
+            (Some(target), _) => target.clone(),
+            (None, Some(account)) => Target::Account(account),
+            (None, None) => Target::New {
+                name: NEW_ACCOUNT_NAME.to_owned(),
+            },
         };
-        let account = match id {
-            Some(id) => {
-                let account = tx.get_account(id).await?;
-                ensure_fits(&account, currency)?;
-                ensure_takes_statements(&mut tx, &account).await?;
-                Some(account)
-            }
-            None => None,
-        };
-        let account_name = match (&account, into) {
-            (Some(account), _) => account.name.clone(),
-            (None, Some(Target::New { name })) => {
-                AccountName::parse(name).map_err(|err| SyncError::Invalid(err.message()))?
-            }
-            (None, _) => AccountName::parse(NEW_ACCOUNT_NAME)
-                .map_err(|_| internal("a card's own name can't be one"))?,
-        };
+        let (account, name) = destination(&mut tx, &target, currency).await?;
+        if let Some(account) = &account {
+            ensure_takes_statements(&mut tx, account).await?;
+        }
         let most = self.most_around;
-        let worked = Worked::out(&mut tx, account.as_ref(), currency, &listing, most).await?;
+        let worked = Worked::out(&mut tx, account.as_ref(), &name, &listing, most).await?;
         Ok(Preview {
-            plan: worked.plan()?,
-            account: id,
-            account_name: account_name.as_str().to_owned(),
-            from: listing.days.0,
-            until: listing.days.1,
-            currency,
-            listed: count(statement.lines.len()) + statement.not_final,
-            already_there: count(worked.already_there),
-            to_add: count(worked.to_add.len()),
-            not_final: statement.not_final,
-            looks_like_another: worked.looks_like_another,
-            changed: worked.summary(&listing),
-            merged_but_two: worked.merged_but_two,
-            elsewhere: worked.elsewhere,
+            plan: worked.plan(&listing, into.is_some())?,
+            ..worked.preview
         })
     }
 
@@ -261,10 +271,9 @@ impl StatementImports {
     ///
     /// Those of [`StatementImports::preview`]; [`ImportError::Busy`] while another import runs;
     /// [`ImportError::OperationReused`], [`ImportError::AlreadyIn`],
-    /// [`ImportError::PlanChanged`], [`ImportError::ChoiceNeeded`] and
-    /// [`ImportError::PicksNeeded`] as they say; [`SyncError::Invalid`] for a new account's name
-    /// that can't be one and for picks that don't fit the preview; [`SyncError::Conflict`] when
-    /// older imports have to be undone first.
+    /// [`ImportError::PlanChanged`] and [`ImportError::ChoiceNeeded`] as they say;
+    /// [`SyncError::Invalid`] for a new account's name that can't be one; [`SyncError::Conflict`]
+    /// when older imports have to be undone first.
     pub async fn import(
         &self,
         actor: &Actor,
@@ -280,49 +289,41 @@ impl StatementImports {
             .map_err(|_| ImportError::Busy)?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
+        let operation = request.operation;
         // Before anything about the account, which may have been closed since the answer was lost.
-        let mut known = known_operation(&mut tx, actor, request.operation, &listing).await?;
-        let mut target = None;
-        if known.is_none() {
-            if let Target::Account(account) = &request.into {
-                let account = tx.get_account(*account).await?;
-                ensure_fits(&account, currency)?;
-                target = Some(account);
-            }
-            let asked_for = target.as_ref().map(|account| account.id);
-            let operation = request.operation;
-            known = known_lines(&mut tx, now, actor, operation, &listing, asked_for).await?;
+        if let Some(import) = known_operation(&mut tx, actor, operation, &listing).await? {
+            return answer_known(tx, &import).await;
         }
+        let (target, name) = destination(&mut tx, &request.into, currency).await?;
+        let asked_for = target.as_ref().map(|account| account.id);
+        let known = known_lines(&mut tx, now, actor, operation, &listing, asked_for).await?;
         if let Some(import) = known {
-            let receipt = receipt(&mut tx, &import).await?;
-            tx.commit().await?;
-            return Ok(Imported {
-                receipt,
-                known: true,
-            });
+            return answer_known(tx, &import).await;
         }
         if let Some(account) = &target {
             ensure_takes_statements(&mut tx, account).await?;
         }
         let most = self.most_around;
-        let mut worked = Worked::out(&mut tx, target.as_ref(), currency, &listing, most).await?;
-        if worked.plan()? != request.plan {
+        let worked = Worked::out(&mut tx, target.as_ref(), &name, &listing, most).await?;
+        let plans = [worked.plan(&listing, true)?, worked.plan(&listing, false)?];
+        if !plans.iter().any(|plan| plan == request.plan) {
             return Err(ImportError::PlanChanged);
         }
-        worked.settle(request.changed, request.picks)?;
+        if worked.preview.changed.is_some() && request.changed.is_none() {
+            return Err(ImportError::ChoiceNeeded);
+        }
         let listings = tx.count_statement_listings().await?;
         if listings + u64::from(count(statement.lines.len())) > self.most_listed {
             return Err(SyncError::Conflict(TOO_MANY).into());
         }
-        let account = match (target, &request.into) {
-            (Some(account), _) => account,
-            (None, Target::New { name }) => {
-                self.new_account(&mut tx, now, actor, name, currency)
+        let account = match target {
+            Some(account) => account,
+            None => {
+                self.new_account(&mut tx, now, actor, name.as_str(), currency)
                     .await?
             }
-            (None, Target::Account(_)) => return Err(internal("a target that wasn't read")),
         };
-        let import = carry_out(&mut tx, now, actor, &account, &listing, worked, request).await?;
+        let import = carry_out(&mut tx, now, actor, &account, &listing, &worked, request).await?;
         let receipt = receipt(&mut tx, &import).await?;
         tx.commit().await?;
         tracing::info!(
@@ -436,7 +437,7 @@ async fn carry_out(
     actor: &Actor,
     account: &AccountRecord,
     listing: &Listing<'_>,
-    worked: Worked,
+    worked: &Worked,
     request: &ImportRequest<'_>,
 ) -> Result<StatementImportRecord, ImportError> {
     let feed = match tx.statement_feed(account.id).await? {
@@ -446,15 +447,12 @@ async fn carry_out(
                 .await?
         }
     };
-    let already_there = worked.already_there;
-    let mut replaced: HashMap<String, StatementLine> = HashMap::new();
-    if request.changed == Some(ChangedLines::Replace) {
-        let lines = worked.to_add.iter().filter_map(|one| {
-            let old = worked.purchases.get(one.changed?)?;
-            Some((one.record.clone(), old.line.clone()))
-        });
-        replaced.extend(lines);
-    }
+    let already_there = worked.preview.already_there;
+    let replaced = worked.to_add.iter().filter_map(|one| {
+        let old = worked.replaces(one, request.changed)?;
+        Some((one.record.clone(), old.line.clone()))
+    });
+    let mut replaced: HashMap<String, StatementLine> = replaced.collect();
     let entries = worked.entries(listing, request.changed);
     let Added { created, attached } = add(tx, now, &feed, account, entries).await?;
 
@@ -467,7 +465,6 @@ async fn carry_out(
     tx.note_statement_versions(&versions).await?;
     let lists = listing.listed_in(&records)?;
     let lines = count(listing.statement.lines.len());
-    let already_there = count(already_there);
     if created + attached + already_there != lines || count(lists.len()) != lines {
         return Err(internal("an import that doesn't add up"));
     }

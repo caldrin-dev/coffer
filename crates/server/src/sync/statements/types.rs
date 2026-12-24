@@ -6,6 +6,7 @@ use coffer_domain::ids::{
 use coffer_domain::money::Currency;
 use jiff::Timestamp;
 use jiff::civil::Date;
+use serde::Serialize;
 
 use crate::statement::ReadError;
 use crate::sync::SyncError;
@@ -32,9 +33,6 @@ pub enum ImportError {
     /// Lines look like changed versions of purchases, and nobody said what to do with them.
     #[error("say whether the changed entries replace the old ones")]
     ChoiceNeeded,
-    /// They replace, and nothing says which purchase some of them do.
-    #[error("say which purchase each unclear entry replaces")]
-    PicksNeeded,
     /// Anything else, as for the other changes to what feeds an account.
     #[error(transparent)]
     Sync(SyncError),
@@ -75,20 +73,11 @@ pub struct ImportRequest<'a> {
     pub content: &'a [u8],
     /// Needed when the preview counted any.
     pub changed: Option<ChangedLines>,
-    /// When changed lines replace, one for each unclear entry of the preview.
-    pub picks: &'a [Pick],
     pub into: Target,
 }
 
-/// Which purchase an unclear entry replaces; none makes it a purchase of its own.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pick {
-    pub entry: String,
-    pub replaces: Option<TransactionId>,
-}
-
 /// What an entry says: a line of the file, or a purchase.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Shown {
     pub made_on: Option<Date>,
     pub cleared_on: Date,
@@ -97,17 +86,8 @@ pub struct Shown {
     pub buyer: Option<String>,
 }
 
-/// Entries and purchases that look alike with nothing to say which entry is whose changed
-/// version, where someone worked on a purchase: only a person can say it.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Unclear {
-    /// Each by what a [`Pick`] calls it, in file order.
-    pub entries: Vec<(String, Shown)>,
-    pub purchases: Vec<(TransactionId, Shown)>,
-}
-
 /// Another card that holds lines of the file.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Elsewhere {
     pub account: AccountId,
     pub name: String,
@@ -115,18 +95,17 @@ pub struct Elsewhere {
     pub lines: u32,
 }
 
-/// A line that looks like a changed version of `purchase`.
-#[derive(Clone, PartialEq, Eq)]
+/// A line that looks like a changed version of `purchase`, and of no other.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct ChangedEntry {
     pub purchase: TransactionId,
     pub old: Shown,
     pub new: Shown,
 }
 
-/// The lines that look like changed versions of purchases already there.
-#[derive(Clone, PartialEq, Eq)]
+/// The lines that can replace a purchase already there, each one its own.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct ChangedSummary {
-    /// The entries that look like one purchase each. This and the sums leave out the unclear.
     pub count: u32,
     /// What replacing them adds to spending, in minor units.
     pub replacing_adds_minor: i64,
@@ -134,14 +113,14 @@ pub struct ChangedSummary {
     pub keeping_adds_minor: i64,
     /// The first ones, in file order.
     pub first: Vec<ChangedEntry>,
-    /// To be told apart by the person, if changed entries replace.
-    pub unclear: Vec<Unclear>,
 }
 
 /// What importing a file would do.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Preview {
-    /// To send back with the import, which is refused if it would do something else by then.
+    /// To send back with the import, which is refused if it would do something else by then: a
+    /// digest of all the rest, and of what the result depends on.
+    #[serde(skip)]
     pub plan: String,
     /// The account it is about; `None` is a new one.
     pub account: Option<AccountId>,
@@ -154,6 +133,9 @@ pub struct Preview {
     pub listed: u32,
     pub already_there: u32,
     pub to_add: u32,
+    /// Those of `to_add` that may be corrections of purchases already there, with nothing to say
+    /// of which. They are added, and listed as possible duplicates for a person to check.
+    pub to_check: u32,
     pub not_final: u32,
     /// The account has statement entries on the file's days, and the file lists none of them.
     pub looks_like_another: bool,

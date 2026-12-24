@@ -1,6 +1,8 @@
-//! Random files, edits, merges, un-merges, bindings and closings of one card, in any order: each
-//! line lands as often as one file lists it, nothing changes that wasn't shown, and what a
-//! person wrote stays on the purchase they wrote it on.
+//! Two cards lived at random: a bank makes purchases, equal ones too, and corrects them, and a
+//! person shares files of some days, enters purchases by hand, writes notes, settles possible
+//! duplicates, and merges and parts others. The person knows what the bank meant, and coffer
+//! doesn't. Whatever the order, no note, review or buyer ends on another purchase than its own,
+//! and a card costs what its lines say, but for what is on the list of possible duplicates.
 //!
 //! `STATEMENT_SEEDS=<first>..<last>` runs others than the usual ones.
 
@@ -11,15 +13,16 @@ use coffer_domain::transactions::ReviewStatus;
 use coffer_server::ledger::transactions::{Patch, TransactionPatch};
 use coffer_server::sync::SyncError;
 use coffer_server::sync::statements::{
-    ChangedLines, ImportError, ImportRequest, Pick, Preview, Shown, Target,
+    ChangedLines, ImportError, ImportRequest, Preview, Shown, Target,
 };
-use coffer_store::TransactionRecord;
-use jiff::civil::date;
+use coffer_store::{ImportedFields, TransactionRecord};
+use jiff::civil::{Date, date};
+use jiff::{SignedDuration, Span};
 
 use super::guards::{BANK_FEEDS, account, bank_account, conflict};
 use super::{LAYOUT, STORE, World, counts, file, new_card, world};
 
-const STEPS: usize = 14;
+const STEPS: usize = 18;
 
 /// Repeatable chance (`SplitMix64`).
 struct Chance(u64);
@@ -37,448 +40,645 @@ impl Chance {
         self.below(many) == 0
     }
 
-    /// A line out of few, so that many are equal or nearly so.
-    fn line(&mut self) -> String {
-        let made = 20 + self.below(2);
-        let cleared = made + self.below(2);
-        let wording = ["CAFE", "STORE"][self.below(2)];
-        let amount = ["12.00", "14.40"][self.below(2)];
-        let buyer = ["Ada", "Bea", "Ada", "Bea", ""][self.below(5)];
-        format!("2026-11-{made},2026-11-{cleared},{wording},,Bought,{amount},{buyer}")
+    fn of<T: Clone>(&mut self, some: &[T]) -> T {
+        some[self.below(some.len())].clone()
     }
 
-    /// The lines of a file: new ones, or those of an earlier one with some gone, some changed
-    /// and some more, in any order.
-    fn rows(&mut self, files: &[Vec<String>]) -> Vec<String> {
-        let mut rows = Vec::new();
-        if !files.is_empty() && !self.one_in(4) {
-            for row in &files[self.below(files.len())] {
-                match self.below(6) {
-                    0 => {}
-                    1 => rows.push(row.replace("12.00", "14.40")),
-                    2 => rows.push(row.replace("Ada", "Bea")),
-                    _ => rows.push(row.clone()),
-                }
-            }
-        }
-        for _ in 0..self.below(3) {
-            rows.push(self.line());
-        }
-        if rows.is_empty() {
-            rows.push(self.line());
-        }
-        match self.below(3) {
-            0 => rows.reverse(),
-            1 => rows.sort(),
-            _ => {}
-        }
-        rows
+    fn amount(&mut self) -> i64 {
+        -1200 - 60 * i64::try_from(self.below(9)).unwrap()
     }
 }
 
-/// What a purchase shows: the day made, the day cleared, the amount, the wording, the buyer.
-type Says = (String, String, i64, String, String);
+/// What a line or a purchase says: the day made, the day cleared, the amount, the wording, the
+/// buyer.
+type Says = (Date, Date, i64, String, String);
+
+const WORDINGS: [&str; 3] = ["CAFE", "STORE", "BAKERY"];
+const BUYERS: [&str; 3] = ["Ada", "Bea", ""];
 
 fn says(one: &TransactionRecord) -> Says {
     let buyer = one.buyer.as_ref().map(|one| one.as_str().to_owned());
     (
-        one.transacted_on.unwrap().to_string(),
-        one.posted_on.to_string(),
+        one.transacted_on.unwrap_or(one.posted_on),
+        one.posted_on,
         one.amount_minor,
         one.raw_description.as_str().to_owned(),
         buyer.unwrap_or_default(),
     )
 }
 
+fn recorded(one: &ImportedFields) -> Says {
+    let buyer = one.buyer.as_ref().map(|one| one.as_str().to_owned());
+    (
+        one.transacted_on.unwrap(),
+        one.posted_on,
+        one.amount_minor,
+        one.description.as_str().to_owned(),
+        buyer.unwrap_or_default(),
+    )
+}
+
 fn shown(one: &Shown) -> Says {
     (
-        one.made_on.unwrap().to_string(),
-        one.cleared_on.to_string(),
+        one.made_on.unwrap(),
+        one.cleared_on,
         one.amount_minor,
         one.description.clone(),
         one.buyer.clone().unwrap_or_default(),
     )
 }
 
-fn row_says(row: &str) -> Says {
-    let cells: Vec<_> = row.split(',').collect();
-    let minor: i64 = cells[5].replace('.', "").parse().unwrap();
-    let [made, cleared, wording, buyer] = [0, 1, 2, 6].map(|at: usize| cells[at].to_owned());
-    (made, cleared, -minor, wording, buyer)
+fn row((made, cleared, minor, wording, buyer): &Says) -> String {
+    let (whole, part) = (-minor / 100, -minor % 100);
+    format!("{made},{cleared},{wording},,Bought,{whole}.{part:02},{buyer}")
 }
 
-fn records(one: &TransactionRecord) -> BTreeSet<String> {
-    let sources = one.sources.iter();
-    sources.map(|one| one.provider_txn_id.clone()).collect()
+/// A purchase as the bank knows it: all that it ever said of it, the last said last.
+struct Meant {
+    versions: Vec<Says>,
+    /// The version that a file brought last.
+    landed: Option<usize>,
+}
+
+impl Meant {
+    fn now(&self) -> &Says {
+        self.versions.last().unwrap()
+    }
+
+    fn was(&self, one: &Says) -> bool {
+        self.versions.contains(one)
+    }
+}
+
+struct Card {
+    account: AccountId,
+    bank: Vec<Meant>,
+    files: Vec<Vec<String>>,
+    /// Of each line, the most that one file listed.
+    most: BTreeMap<String, usize>,
+}
+
+impl Card {
+    /// The bank never says of a purchase what it said of another before it corrected that one.
+    fn is_new(&self, one: &Says) -> bool {
+        !self.bank.iter().any(|meant| meant.was(one))
+    }
+
+    fn buy(&mut self, chance: &mut Chance) {
+        let twin = (!self.bank.is_empty() && chance.one_in(3)).then(|| {
+            let of = chance.below(self.bank.len());
+            self.bank[of].now().clone()
+        });
+        let corrected = |one: &Says| {
+            let mut bank = self.bank.iter();
+            bank.any(|meant| meant.was(one) && meant.now() != one)
+        };
+        let twin = twin.filter(|one| !corrected(one));
+        let new = twin.unwrap_or_else(|| {
+            loop {
+                let made = date(2026, 11, 20 + i8::try_from(chance.below(3)).unwrap());
+                let later = i64::try_from(chance.below(2)).unwrap();
+                let one = (
+                    made,
+                    made + Span::new().days(later),
+                    chance.amount(),
+                    chance.of(&WORDINGS).to_owned(),
+                    chance.of(&BUYERS).to_owned(),
+                );
+                if self.is_new(&one) {
+                    break one;
+                }
+            }
+        });
+        self.bank.push(Meant {
+            versions: vec![new],
+            landed: None,
+        });
+    }
+
+    /// Corrects one thing of a purchase, once between two files that list it.
+    fn correct(&mut self, chance: &mut Chance) {
+        let at = chance.below(self.bank.len());
+        let meant = &self.bank[at];
+        if meant.landed.is_some_and(|at| at + 1 < meant.versions.len()) {
+            return;
+        }
+        let mut new = meant.now().clone();
+        match chance.below(6) {
+            0 => new.1 += Span::new().days(1),
+            1 => chance.of(&WORDINGS).clone_into(&mut new.3),
+            2 => chance.of(&BUYERS).clone_into(&mut new.4),
+            _ => new.2 = chance.amount(),
+        }
+        if self.is_new(&new) {
+            self.bank[at].versions.push(new);
+        }
+    }
+
+    /// Every purchase of some days, in any order, by its position in the bank.
+    fn export(&self, chance: &mut Chance) -> Vec<usize> {
+        let mut days: Vec<Date> = self.bank.iter().map(|one| one.now().1).collect();
+        let mut listed: Vec<usize> = (0..self.bank.len()).collect();
+        if chance.one_in(2) {
+            days.sort_unstable();
+            let (one, other) = (chance.of(&days), chance.of(&days));
+            let within = one.min(other)..=one.max(other);
+            listed.retain(|at| within.contains(&self.bank[*at].now().1));
+        }
+        for at in (1..listed.len()).rev() {
+            listed.swap(at, chance.below(at + 1));
+        }
+        listed
+    }
+
+    fn rows(&self, listed: &[usize]) -> Vec<String> {
+        let rows = listed.iter().map(|at| row(self.bank[*at].now()));
+        rows.collect()
+    }
+
+    /// Which of the bank's purchases were ever what both say.
+    fn both(&self, one: &Says, other: &Says) -> BTreeSet<usize> {
+        let each = self.bank.iter().enumerate();
+        let both = each.filter(|(_, meant)| meant.was(one) && meant.was(other));
+        both.map(|(at, _)| at).collect()
+    }
 }
 
 type Purchases = BTreeMap<TransactionId, TransactionRecord>;
 
-/// The purchases that hold a line of `rows`. The file may list fewer of them: leaving those out
-/// only looks at less.
-fn listed(rows: &[String], all: &Purchases) -> BTreeSet<TransactionId> {
-    let lines: BTreeSet<Says> = rows.iter().map(|row| row_says(row)).collect();
-    let holds = |one: &&TransactionRecord| {
-        one.sources.iter().any(|source| {
-            let fields = &source.fields;
-            let buyer = fields.buyer.as_ref().map(|one| one.as_str().to_owned());
-            lines.contains(&(
-                fields.transacted_on.unwrap().to_string(),
-                fields.posted_on.to_string(),
-                fields.amount_minor,
-                fields.description.as_str().to_owned(),
-                buyer.unwrap_or_default(),
-            ))
-        })
-    };
-    all.values().filter(holds).map(|one| one.id).collect()
-}
-
-/// Whether `preview` leaves a person's work to chance: a purchase it pairs, and one it says
-/// nothing of that looks the same, or that looks the same but for the right buyer.
-fn left_to_chance(preview: &Preview, before: &Purchases, there: &BTreeSet<TransactionId>) -> bool {
-    let Some(changed) = &preview.changed else {
-        return false;
-    };
-    let paired: BTreeSet<_> = changed.first.iter().map(|one| one.purchase).collect();
-    changed.first.iter().any(|pair| {
-        let old = &before[&pair.purchase];
-        let mut free = before
-            .values()
-            .filter(|one| !paired.contains(&one.id) && !there.contains(&one.id));
-        free.any(|other| {
-            let (mut mine, its) = (says(old), says(other));
-            let twins = mine == its && (old.is_someones() || other.is_someones());
-            let new = shown(&pair.new).4;
-            let another = mine.4 != new && its.4 == new;
-            mine.4.clone_from(&its.4);
-            twins || (another && mine == its)
-        })
-    })
+/// The purchases that are on the list of possible duplicates, on either side.
+fn on_the_list(all: &Purchases) -> BTreeSet<TransactionId> {
+    let listing = all
+        .values()
+        .filter(|one| !one.duplicate_candidates.is_empty());
+    listing
+        .flat_map(|one| one.duplicate_candidates.iter().copied().chain([one.id]))
+        .collect()
 }
 
 /// How often each thing happened.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Happened {
     replaced: usize,
-    asked: usize,
-    merged: usize,
+    kept: usize,
+    to_check: usize,
+    settled: usize,
+    dismissed: usize,
+    by_hand: usize,
     parted: usize,
     stale: usize,
 }
 
-/// What happened in a sequence, as far as coffer has to answer for it.
 struct Story<'w> {
     world: &'w World,
-    card: AccountId,
+    cards: [Card; 2],
     bank: ProviderAccountId,
-    files: Vec<Vec<String>>,
-    /// Of each line, the most that one file listed.
-    most: BTreeMap<String, usize>,
-    /// Of each note, the records its purchase held when it was written, less those un-merged.
-    notes: BTreeMap<String, BTreeSet<String>>,
-    /// The purchases a person merged or parted.
-    touched: BTreeSet<TransactionId>,
+    /// What a person wrote and where, and which of the bank's purchases it may be about: equal
+    /// ones are the same to a person too.
+    notes: BTreeMap<TransactionId, (String, BTreeSet<usize>)>,
+    /// Which of the bank's purchases a person entered by hand.
+    entered: BTreeMap<TransactionId, usize>,
     happened: Happened,
 }
 
 impl Story<'_> {
-    async fn all(&self) -> Purchases {
-        let all = self.world.purchases(self.card).await.into_iter();
-        all.map(|one| (one.id, one)).collect()
+    async fn all(&self, card: usize) -> Purchases {
+        let all = self.world.purchases(self.cards[card].account).await;
+        all.into_iter().map(|one| (one.id, one)).collect()
     }
 
-    async fn preview(&self, rows: &[String]) -> Preview {
+    async fn preview(&self, card: usize, rows: &[String]) -> Preview {
         let rows: Vec<_> = rows.iter().map(String::as_str).collect();
-        let into = Target::Account(self.card);
+        let into = Target::Account(self.cards[card].account);
         let preview = self.world.preview(&file(&rows), Some(&into)).await;
         preview.unwrap()
     }
 
-    /// Imports `rows` as `preview` showed it, and compares what changed with what it said. False
-    /// if the plan no longer held.
-    async fn import(&mut self, chance: &mut Chance, rows: &[String], preview: &Preview) -> bool {
-        let before = self.all().await;
-        let mut picks = Vec::new();
-        let mut pairs: BTreeMap<TransactionId, Says> = BTreeMap::new();
-        let replace = chance.one_in(2);
-        if replace && let Some(changed) = &preview.changed {
-            let first = changed.first.iter();
-            pairs.extend(first.map(|one| (one.purchase, shown(&one.new))));
-            for set in &changed.unclear {
-                let mut left = set.purchases.clone();
-                for (entry, new) in &set.entries {
-                    let at = chance.below(left.len() + 1);
-                    let replaces = (at < left.len()).then(|| left.remove(at).0);
-                    pairs.extend(replaces.map(|one| (one, shown(new))));
-                    picks.push(Pick {
-                        entry: entry.clone(),
-                        replaces,
-                    });
-                }
+    /// Which of the bank's purchases both are, as far as a person can tell by what they say and
+    /// by the notes on them.
+    fn same(
+        &self,
+        card: usize,
+        one: (TransactionId, &Says),
+        other: (Option<TransactionId>, &Says),
+    ) -> BTreeSet<usize> {
+        let mut same = self.cards[card].both(one.1, other.1);
+        for id in [Some(one.0), other.0].into_iter().flatten() {
+            if let Some((_, about)) = self.notes.get(&id) {
+                same.retain(|at| about.contains(at));
             }
         }
-        let choice = if replace {
-            ChangedLines::Replace
-        } else {
-            ChangedLines::KeepBoth
+        same
+    }
+
+    /// Merges two that are `same`, whichever way loses nothing. False if neither does.
+    async fn merge(
+        &mut self,
+        one: TransactionId,
+        other: TransactionId,
+        same: &BTreeSet<usize>,
+    ) -> bool {
+        let ledger = &self.world.server.ledger;
+        for (kept, gone) in [(one, other), (other, one)] {
+            let merged = ledger.merge(&self.world.alice, kept, gone, false).await;
+            if let Ok(merged) = merged {
+                if let Some((_, about)) = self.notes.get_mut(&merged.id) {
+                    about.retain(|at| same.contains(at));
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Imports what `preview` showed. A person who sees a wrong pair keeps both of all, and
+    /// merges the right ones. False if the plan no longer held.
+    async fn import(
+        &mut self,
+        chance: &mut Chance,
+        card: usize,
+        listed: &[usize],
+        rows: &[String],
+        preview: &Preview,
+    ) -> bool {
+        let before = self.all(card).await;
+        let others = self.all(1 - card).await;
+        let first = preview.changed.iter().flat_map(|changed| &changed.first);
+        let pairs: BTreeMap<TransactionId, Says> =
+            first.map(|one| (one.purchase, shown(&one.new))).collect();
+        let right = |id: &TransactionId, new: &Says| {
+            let old = before.get(id).map(says);
+            old.map_or_else(BTreeSet::new, |old| {
+                self.same(card, (*id, &old), (None, new))
+            })
         };
+        let all_right = pairs.iter().all(|(id, new)| !right(id, new).is_empty());
+        let replace = all_right && !chance.one_in(4);
         let text: Vec<_> = rows.iter().map(String::as_str).collect();
         let text = file(&text);
         let request = ImportRequest {
             operation: StatementOperationId::new(),
             plan: &preview.plan,
             content: text.as_bytes(),
-            changed: Some(choice),
-            picks: &picks,
-            into: Target::Account(self.card),
+            changed: Some(if replace {
+                ChangedLines::Replace
+            } else {
+                ChangedLines::KeepBoth
+            }),
+            into: Target::Account(self.cards[card].account),
         };
         let world = self.world;
         let done = world.imports.import(&world.alice, &LAYOUT, &request).await;
-        if matches!(done, Err(ImportError::PlanChanged)) {
-            return false;
-        }
-        let done = done.unwrap();
-        let after = self.all().await;
+        let done = match done {
+            Err(ImportError::PlanChanged) => return false,
+            // Both cards may have bought the very same.
+            Err(ImportError::AlreadyIn { account, .. }) => {
+                assert_eq!(account, self.cards[1 - card].account);
+                return true;
+            }
+            done => done.unwrap(),
+        };
+        let after = self.all(card).await;
+        assert!(self.all(1 - card).await == others, "another card changed");
         let mut lines: BTreeMap<&String, usize> = BTreeMap::new();
         for row in rows {
             *lines.entry(row).or_default() += 1;
         }
-        for (row, count) in lines {
-            let most = self.most.entry(row.clone()).or_default();
-            *most = count.max(*most);
+        let its = &mut self.cards[card];
+        for (row, count) in &lines {
+            let most = its.most.entry((*row).clone()).or_default();
+            *most = (*count).max(*most);
         }
-        self.files.push(rows.to_vec());
+        its.files.push(rows.to_vec());
+        for at in listed {
+            let meant = &mut its.bank[*at];
+            meant.landed = Some(meant.versions.len() - 1);
+        }
         if done.known {
             assert!(after == before, "a known file changed something");
             return true;
         }
-        let [new, replaced, there, _] = counts(&done);
-        let new = usize::try_from(new).unwrap();
-        assert_eq!(usize::try_from(replaced).unwrap(), pairs.len(), "replaced");
+        for (id, new) in &pairs {
+            let old = says(&before[id]);
+            let records = before.values().flat_map(|one| &one.sources);
+            let twins = records.filter(|one| recorded(&one.fields) == old).count();
+            let alone = twins == 1 && lines[&row(new)] == 1;
+            assert!(alone, "one of two equal ones was chosen");
+        }
+        let replaced = if replace { pairs.len() } else { 0 };
+        let [new, attached, there, _] = counts(&done);
+        assert_eq!(usize::try_from(attached).unwrap(), replaced, "replaced");
         assert_eq!(there, preview.already_there, "already there");
+        let new = usize::try_from(new).unwrap();
         assert_eq!(after.len(), before.len() + new, "new");
         for (id, old) in &before {
             let now = &after[id];
-            match pairs.get(id) {
-                Some(line) => assert!(says(now) == *line, "it shows another line"),
-                None => assert!(now == old, "a purchase nobody named changed"),
+            let line = pairs.get(id).filter(|_| replace);
+            let expected = line.map_or_else(|| says(old), Clone::clone);
+            assert!(says(now) == expected, "it shows another line");
+            assert!(now.notes == old.notes && now.review == old.review);
+        }
+        let to_check = after.keys().filter(|id| !before.contains_key(id));
+        let to_check = to_check.filter(|id| !after[id].duplicate_candidates.is_empty());
+        self.happened.to_check += to_check.count();
+        self.happened.replaced += replaced;
+        if !replace {
+            for (id, new) in &pairs {
+                let same = self.same(card, (*id, &says(&before[id])), (None, new));
+                let mut landed = after.values().filter(|one| !before.contains_key(&one.id));
+                let new = landed.find(|one| says(one) == *new).unwrap().id;
+                if !same.is_empty() {
+                    assert!(self.merge(*id, new, &same).await, "kept both, then merged");
+                }
+                self.happened.kept += 1;
             }
         }
-        self.happened.asked += picks.len();
-        self.happened.replaced += pairs.len();
         true
     }
 
-    async fn write(&mut self, chance: &mut Chance) {
-        let all: Vec<_> = self.all().await.into_values().collect();
+    async fn write(&mut self, chance: &mut Chance, card: usize) {
+        let all: Vec<_> = self.all(card).await.into_values().collect();
         let one = &all[chance.below(all.len())];
         let alice = &self.world.alice;
-        let note = format!("note {}", self.notes.len());
         let mut patch = TransactionPatch::default();
-        match chance.below(6) {
+        match chance.below(5) {
             0 => patch.review = Some(ReviewStatus::Reviewed),
             1 => patch.assignee = Patch::Set(alice.member),
-            // Said to be nobody's, which is an answer too.
-            2 => patch.assignee = Patch::Clear,
-            3 => patch.payee = Patch::Set("The corner shop".into()),
-            _ if one.notes.is_none() => {
-                patch.notes = Patch::Set(note.clone());
-                self.notes.insert(note, records(one));
-            }
+            2 => patch.payee = Patch::Set("The corner shop".into()),
             _ => {}
+        }
+        if one.notes.is_none() {
+            let note = format!("note {}", self.notes.len());
+            patch.notes = Patch::Set(note.clone());
+            let mut about = self.cards[card].both(&says(one), &says(one));
+            if let Some(entered) = self.entered.get(&one.id) {
+                about.retain(|at| at == entered);
+            }
+            self.notes.insert(one.id, (note, about));
         }
         let ledger = &self.world.server.ledger;
         let written = ledger.update_transaction(alice, one.id, patch).await;
         written.unwrap();
     }
 
-    async fn merge(&mut self, chance: &mut Chance) {
-        let all: Vec<_> = self.all().await.into_values().collect();
-        let one = &all[chance.below(all.len())];
-        let other = &all[chance.below(all.len())];
-        let ledger = &self.world.server.ledger;
-        let merged = ledger
-            .merge(&self.world.alice, one.id, other.id, false)
-            .await;
-        let after = self.all().await;
-        let gone = usize::from(merged.is_ok());
-        assert_eq!(after.len() + gone, all.len(), "purchases after a merge");
-        if merged.is_ok() {
-            self.happened.merged += 1;
-            self.touched.insert(one.id);
-            assert!(!other.is_someones(), "work was merged away");
-            let mut both = records(one);
-            both.extend(records(other));
-            assert!(records(&after[&one.id]) == both, "a merge lost a record");
-        }
-    }
-
-    async fn part(&mut self, chance: &mut Chance) {
-        let mut all: Vec<_> = self.all().await.into_values().collect();
-        all.retain(|one| one.sources.len() > 1);
-        if all.is_empty() {
+    /// Enters one of the bank's purchases by hand, with a note, unless it is there.
+    async fn enter(&mut self, chance: &mut Chance, card: usize) {
+        let at = chance.below(self.cards[card].bank.len());
+        let meant = &self.cards[card].bank[at];
+        if meant.landed.is_some() || self.entered.values().any(|one| *one == at) {
             return;
         }
-        let one = &all[chance.below(all.len())];
-        let record = &one.sources[chance.below(one.sources.len())];
-        let ledger = &self.world.server.ledger;
-        let parted = ledger
-            .unmerge(&self.world.alice, one.id, record.id, None)
-            .await;
-        self.touched.extend([one.id, parted.unwrap().id]);
-        self.happened.parted += 1;
-        if let Some(text) = &one.notes {
-            let on = self.notes.get_mut(text.as_str()).unwrap();
-            on.remove(&record.provider_txn_id);
-            if on.is_empty() {
-                // Written on that one alone, it stays with what was merged with it since.
-                *on = records(one);
-                on.remove(&record.provider_txn_id);
-            }
-        }
+        let (_, on, minor, ..) = *meant.now();
+        let id = self.world.enter(self.cards[card].account, on, minor).await;
+        let note = format!("note {}", self.notes.len());
+        self.world.note(id, &note).await;
+        self.notes.insert(id, (note, BTreeSet::from([at])));
+        self.entered.insert(id, at);
+        self.happened.by_hand += 1;
     }
 
-    /// Closed, the card takes nothing and isn't proposed, and what a preview for a new card says
-    /// doesn't hold once it is open again.
-    async fn close(&mut self, chance: &mut Chance) {
-        let rows = chance.rows(&self.files);
-        let world = self.world;
-        world.set_closed(self.card, true).await;
-        let rows: Vec<_> = rows.iter().map(String::as_str).collect();
-        let text = file(&rows);
-        let into = Target::Account(self.card);
-        let refused = world.preview(&text, Some(&into)).await;
-        assert_eq!(conflict(refused), "the account is closed");
-        let new = world.preview(&text, None).await.unwrap();
-        assert!(new.account.is_none());
-        let held = rows.iter().any(|row| self.most.contains_key(*row));
-        assert_eq!(!new.elsewhere.is_empty(), held, "lines of another card");
-        world.set_closed(self.card, false).await;
-        let request = ImportRequest {
-            operation: StatementOperationId::new(),
-            plan: &new.plan,
-            content: text.as_bytes(),
-            changed: None,
-            picks: &[],
-            into: new_card(),
-        };
-        let stale = world.imports.import(&world.alice, &LAYOUT, &request).await;
-        let refused = matches!(
-            stale,
-            Err(ImportError::PlanChanged | ImportError::AlreadyIn { .. })
-        );
-        assert!(refused, "a second card");
-    }
-
-    async fn check(&self) {
-        let all = self.all().await;
-        let held: Vec<_> = all.values().flat_map(records).collect();
-        let distinct: BTreeSet<_> = held.iter().collect();
-        assert_eq!(held.len(), distinct.len(), "a record twice");
-        let most = self.most.values().sum::<usize>();
-        assert_eq!(held.len(), most, "a line lost or twice");
-        for (note, on) in &self.notes {
-            let has = |one: &&TransactionRecord| {
-                one.notes.as_ref().is_some_and(|text| text.as_str() == note)
-            };
-            let its: Vec<_> = all.values().filter(has).collect();
-            assert_eq!(its.len(), 1, "a note lost or twice");
-            let there = !records(its[0]).is_disjoint(on);
-            assert!(there, "a note is on another purchase");
-        }
+    /// Settles what is on the list of possible duplicates, as far as a person can tell.
+    async fn settle(&mut self, chance: &mut Chance, card: usize) {
         let store = &self.world.server.store;
-        let feed = self.world.feed(self.card).await.id;
-        let mut tx = store.begin_read().await.unwrap();
-        let days = (date(2026, 11, 1), date(2026, 12, 31));
-        let read = tx.statement_purchases(self.card, feed, days).await.unwrap();
-        assert_eq!(read.len(), all.len(), "purchases read");
-        for one in read {
-            let record = &all[&one.transaction];
-            assert_eq!(one.someones, record.is_someones(), "whose work it is");
-            let shown = record.sources.iter().find(|source| source.id == one.shown);
-            let shown = &shown.unwrap().fields;
-            let same = shown.buyer == record.buyer && shown.amount_minor == record.amount_minor;
-            assert!(same, "another record than the one shown");
-            if !self.touched.contains(&one.transaction) {
-                let merged = tx.merged_from_statements(one.transaction).await.unwrap();
-                assert!(!merged, "a merge nobody made");
+        for one in self.all(card).await.into_keys() {
+            if chance.one_in(3) {
+                continue;
             }
+            // An answer to another question may have taken it.
+            let Some(one) = self.all(card).await.remove(&one) else {
+                continue;
+            };
+            let mut maybe = false;
+            for other in &one.duplicate_candidates {
+                let other = store.get_transaction(*other).await.unwrap();
+                let by_hand = other.sources.is_empty();
+                let mine = says(&one);
+                let its = if by_hand { mine.clone() } else { says(&other) };
+                maybe |= by_hand || !self.cards[card].both(&mine, &its).is_empty();
+                let same = self.same(card, (one.id, &mine), (Some(other.id), &its));
+                if !same.is_empty() && self.merge(other.id, one.id, &same).await {
+                    self.happened.settled += 1;
+                    maybe = true;
+                    break;
+                }
+            }
+            if !maybe && !one.duplicate_candidates.is_empty() {
+                let ledger = &self.world.server.ledger;
+                let asked = &one.duplicate_candidates;
+                let told = ledger.dismiss_duplicate(&self.world.alice, one.id, asked);
+                told.await.unwrap();
+                self.happened.dismissed += 1;
+            }
+        }
+    }
+
+    /// Merges two purchases by mistake, and parts them again.
+    async fn mistake(&mut self, chance: &mut Chance, card: usize) {
+        let all = self.all(card).await;
+        let listed = on_the_list(&all);
+        let ids: Vec<_> = all.keys().copied().collect();
+        let (one, other) = (chance.of(&ids), chance.of(&ids));
+        let single = all[&other].sources.len() == 1 && !all[&other].entered_by_hand;
+        if !single || listed.contains(&one) || listed.contains(&other) {
+            return;
+        }
+        let world = self.world;
+        let ledger = &world.server.ledger;
+        let merged = ledger.merge(&world.alice, one, other, false).await;
+        let record = all[&other].sources[0].id;
+        if merged.is_err() || merged.unwrap().id != one {
+            return;
+        }
+        let parted = ledger.unmerge(&world.alice, one, record, None).await;
+        let parted = parted.unwrap().id;
+        let after = self.all(card).await;
+        assert!(says(&after[&one]) == says(&all[&one]), "it lost its line");
+        assert!(
+            says(&after[&parted]) == says(&all[&other]),
+            "the other lost its line"
+        );
+        self.happened.parted += 1;
+    }
+
+    /// Closed, the card takes nothing, and a new one is told whose lines a file has.
+    async fn close(&mut self, chance: &mut Chance, card: usize) {
+        let rows = self.cards[card].rows(&self.cards[card].export(chance));
+        let (world, account) = (self.world, self.cards[card].account);
+        world.set_closed(account, true).await;
+        let text: Vec<_> = rows.iter().map(String::as_str).collect();
+        let text = file(&text);
+        let refused = world.preview(&text, Some(&Target::Account(account))).await;
+        assert_eq!(conflict(refused), "the account is closed");
+        let new = world.preview(&text, Some(&new_card())).await.unwrap();
+        let told: BTreeSet<_> = new.elsewhere.iter().map(|one| one.account).collect();
+        let holding = self.cards.iter().filter(|one| {
+            let mut rows = rows.iter();
+            rows.any(|row| one.most.contains_key(row))
+        });
+        let holding: BTreeSet<_> = holding.map(|one| one.account).collect();
+        assert!(told == holding, "lines of other cards");
+        world.set_closed(account, false).await;
+    }
+
+    async fn check(&self, card: usize) {
+        let all = self.all(card).await;
+        let its = &self.cards[card];
+        let records = || all.values().flat_map(|one| &one.sources);
+        let distinct: BTreeSet<_> = records().map(|one| &one.provider_txn_id).collect();
+        assert_eq!(records().count(), distinct.len(), "a record twice");
+        let most = its.most.values().sum::<usize>();
+        assert_eq!(distinct.len(), most, "a line lost or twice");
+        for one in all.values() {
+            let mut records = one.sources.iter().map(|one| recorded(&one.fields));
+            assert!(
+                records.any(|its| its == says(one)),
+                "it shows no line of its own"
+            );
+        }
+
+        // What is there beyond what the bank's purchases cost is on the list.
+        let mut beyond: BTreeMap<Says, usize> = BTreeMap::new();
+        for one in all.values() {
+            *beyond.entry(says(one)).or_default() += 1;
+        }
+        for meant in &its.bank {
+            if let Some(landed) = meant.landed {
+                let left = beyond.get_mut(&meant.versions[landed]);
+                let left = left.filter(|left| **left > 0);
+                assert!(left.is_some(), "a purchase is lost");
+                *left.unwrap() -= 1;
+            }
+        }
+        let listed = on_the_list(&all);
+        for (look, _) in beyond.iter().filter(|(_, left)| **left > 0) {
+            let mut alike = all.values().filter(|one| says(one) == *look);
+            let told = alike.any(|one| listed.contains(&one.id));
+            assert!(told, "a purchase counts twice and nobody is told");
+        }
+    }
+
+    /// Each note is where it was written, on a purchase it is about.
+    async fn check_notes(&self) {
+        for (id, (note, about)) in &self.notes {
+            let one = self.world.server.store.get_transaction(*id).await;
+            assert!(one.is_ok(), "a purchase with a note is gone");
+            let one = one.unwrap();
+            let has = one.notes.as_ref().is_some_and(|text| text.as_str() == note);
+            assert!(has, "a note is lost");
+            let mut cards = self.cards.iter();
+            let its = cards.find(|card| card.account == one.account).unwrap();
+            let own = about.iter().any(|at| its.bank[*at].was(&says(&one)));
+            assert!(
+                own || one.sources.is_empty(),
+                "a note is on another purchase"
+            );
         }
     }
 
     /// Previews a file and imports it, now and then after something else happened.
-    async fn share(&mut self, chance: &mut Chance) {
-        let rows = chance.rows(&self.files);
-        let preview = self.preview(&rows).await;
-        let before = self.all().await;
-        let there = listed(&rows, &before);
-        let chosen = left_to_chance(&preview, &before, &there);
-        assert!(!chosen, "a person's work was left to chance");
+    async fn share(&mut self, chance: &mut Chance, card: usize) {
+        let listed = self.cards[card].export(chance);
+        let rows = self.cards[card].rows(&listed);
+        let preview = self.preview(card, &rows).await;
         let late = chance.one_in(3);
         if late {
             match chance.below(4) {
-                0 => self.write(chance).await,
-                1 => self.merge(chance).await,
-                2 => self.part(chance).await,
+                0 => self.write(chance, card).await,
+                1 => self.settle(chance, card).await,
+                2 => self.mistake(chance, card).await,
                 _ => {
-                    let others = chance.rows(&self.files);
-                    let shown = self.preview(&others).await;
-                    assert!(self.import(chance, &others, &shown).await);
+                    let listed = self.cards[card].export(chance);
+                    let rows = self.cards[card].rows(&listed);
+                    let shown = self.preview(card, &rows).await;
+                    let held = self.import(chance, card, &listed, &rows, &shown).await;
+                    assert!(held, "nothing happened since the preview");
                 }
             }
         }
-        let held = self.import(chance, &rows, &preview).await;
+        let held = self.import(chance, card, &listed, &rows, &preview).await;
         assert!(late || held, "nothing happened since the preview");
         self.happened.stale += usize::from(!held);
     }
 
     async fn step(&mut self, chance: &mut Chance) {
-        match chance.below(12) {
-            0..=4 => self.share(chance).await,
-            5 | 6 => self.write(chance).await,
-            7 | 8 => self.merge(chance).await,
-            9 => self.part(chance).await,
-            10 => self.close(chance).await,
+        let card = usize::from(chance.one_in(4));
+        for _ in 0..chance.below(3) {
+            if chance.one_in(2) {
+                self.cards[card].buy(chance);
+            } else {
+                self.cards[card].correct(chance);
+            }
+        }
+        match chance.below(14) {
+            0..=6 => self.share(chance, card).await,
+            7 | 8 => self.write(chance, card).await,
+            9 | 10 => self.settle(chance, card).await,
+            11 => self.mistake(chance, card).await,
+            12 if card == 0 => self.enter(chance, card).await,
+            12 => self.close(chance, card).await,
             _ => {
                 let sync = &self.world.server.sync;
-                let bound = sync.bind(&self.world.alice, self.bank, self.card).await;
+                let account = self.cards[card].account;
+                let bound = sync.bind(&self.world.alice, self.bank, account).await;
                 assert!(matches!(bound, Err(SyncError::Conflict(_))));
+                self.close(chance, card).await;
             }
         }
     }
+}
+
+/// A new card with a first file.
+async fn card(world: &World, chance: &mut Chance, own: &str) -> Card {
+    let first = format!("2026-11-20,2026-11-20,{own},,Bought,1.00,Ada");
+    let account = world.card(&[&first]).await;
+    let made = date(2026, 11, 20);
+    let says = (made, made, -100, own.to_owned(), "Ada".to_owned());
+    let mut card = Card {
+        account,
+        bank: vec![Meant {
+            versions: vec![says],
+            landed: Some(0),
+        }],
+        files: vec![vec![first.clone()]],
+        most: BTreeMap::from([(first, 1)]),
+    };
+    for _ in 0..=chance.below(4) {
+        card.buy(chance);
+    }
+    card
 }
 
 /// Runs one sequence.
 async fn live(seed: u64) -> Happened {
     let world = world().await;
     let mut chance = Chance(seed);
-    let first: Vec<String> = (0..=chance.below(4)).map(|_| chance.line()).collect();
-    let rows: Vec<_> = first.iter().map(String::as_str).collect();
-    let card = world.card(&rows).await;
-    let mut most = BTreeMap::new();
-    for row in &first {
-        *most.entry(row.clone()).or_default() += 1;
-    }
+    let cards = [
+        card(&world, &mut chance, "FIRST").await,
+        card(&world, &mut chance, "SECOND").await,
+    ];
     let mut story = Story {
         world: &world,
-        card,
+        cards,
         bank: bank_account(&world).await,
-        files: vec![first.clone()],
-        most,
         notes: BTreeMap::new(),
-        touched: BTreeSet::new(),
+        entered: BTreeMap::new(),
         happened: Happened::default(),
     };
     for _ in 0..STEPS {
+        world.server.clock.advance(SignedDuration::from_mins(1));
         story.step(&mut chance).await;
-        story.check().await;
+        for card in [0, 1] {
+            story.check(card).await;
+        }
+        story.check_notes().await;
     }
     // Every file again, in another order: all of it is there.
-    for mut rows in story.files.clone() {
-        rows.reverse();
-        let again = story.preview(&rows).await;
-        assert_eq!(again.to_add, 0, "a file adds twice");
+    for card in [0, 1] {
+        for mut rows in story.cards[card].files.clone() {
+            rows.reverse();
+            let again = story.preview(card, &rows).await;
+            assert_eq!(again.to_add, 0, "a file adds twice");
+        }
     }
 
     // A card that the bank feeds takes none of them.
@@ -503,18 +703,33 @@ fn seeds() -> std::ops::Range<u64> {
 #[tokio::test]
 async fn whatever_the_order_each_purchase_lands_once_with_its_notes() {
     let mut all = Happened::default();
+    let mut failed = Vec::new();
     for seed in seeds() {
         // A task of its own, so that the seed is told if it fails.
-        let lived = tokio::spawn(live(seed)).await;
-        assert!(lived.is_ok(), "seed {seed}");
-        let one = lived.unwrap();
+        let Ok(one) = tokio::spawn(live(seed)).await else {
+            failed.push(seed);
+            continue;
+        };
         all.replaced += one.replaced;
-        all.asked += one.asked;
-        all.merged += one.merged;
+        all.kept += one.kept;
+        all.to_check += one.to_check;
+        all.settled += one.settled;
+        all.dismissed += one.dismissed;
+        all.by_hand += one.by_hand;
         all.parted += one.parted;
         all.stale += one.stale;
     }
-    let seen = [all.replaced, all.asked, all.merged, all.parted, all.stale];
+    assert!(failed.is_empty(), "seeds {failed:?}");
+    let seen = [
+        all.replaced,
+        all.kept,
+        all.to_check,
+        all.settled,
+        all.dismissed,
+        all.by_hand,
+        all.parted,
+        all.stale,
+    ];
     let each = seen.iter().all(|count| *count > 0);
-    assert!(each, "a kind of step never happened: {seen:?}");
+    assert!(each, "a kind of step never happened: {all:?}");
 }

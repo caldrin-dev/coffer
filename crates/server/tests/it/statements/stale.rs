@@ -8,7 +8,7 @@ use coffer_server::sync::statements::{
 };
 use coffer_store::TransactionRecord;
 
-use super::{COFFEE, LAYOUT, REFUND, STORE, World, counts, file, new_card, world};
+use super::{COFFEE, LAYOUT, OPEN, REFUND, STORE, World, counts, file, new_card, world};
 
 const TAXI: &str = "2026-11-01,2026-11-02,TAXI,,Bought,8.00,Ada";
 
@@ -36,7 +36,6 @@ impl World {
             plan: &preview.plan,
             content: text.as_bytes(),
             changed,
-            picks: &[],
             into: into.clone(),
         };
         self.imports.import(&self.alice, &LAYOUT, &request).await
@@ -169,6 +168,79 @@ async fn another_preselected_card_refuses_the_plan() {
     assert_eq!(world.accounts().await, 1);
 }
 
+/// A plan is of the whole preview: another file or name than it showed is refused, though as
+/// many lines are there and the same ones are new.
+#[tokio::test]
+async fn a_plan_is_of_this_file_and_name_alone() {
+    let world = world().await;
+    let card = world.card(&[STORE, COFFEE]).await;
+    let there = Target::Account(card);
+    let other = Target::New {
+        name: "Another".into(),
+    };
+    for (case, shown, sent, into, instead) in [
+        (
+            "another line that is there",
+            file(&[STORE, REFUND]),
+            file(&[COFFEE, REFUND]),
+            &there,
+            &there,
+        ),
+        (
+            "another line that isn't final",
+            file(&[REFUND]),
+            file(&[REFUND, OPEN]),
+            &there,
+            &there,
+        ),
+        (
+            "another name",
+            file(&[REFUND]),
+            file(&[REFUND]),
+            &new_card(),
+            &other,
+        ),
+    ] {
+        let preview = world.preview(&shown, Some(into)).await.unwrap();
+        let stale = world.as_shown(&preview, &sent, None, instead).await;
+        assert!(plan_changed(&stale), "{case}");
+    }
+
+    // The preview says "Apple Card has 1 of these entries."
+    let text = file(&[STORE, REFUND]);
+    let preview = world.preview(&text, Some(&new_card())).await.unwrap();
+    assert_eq!(preview.elsewhere[0].name, "Apple Card");
+    let patch = AccountPatch {
+        name: Some("Old card".into()),
+        ..AccountPatch::default()
+    };
+    let ledger = &world.server.ledger;
+    let renamed = ledger.update_account(&world.alice, card, patch).await;
+    renamed.unwrap();
+    let stale = world.as_shown(&preview, &text, None, &new_card()).await;
+    assert!(plan_changed(&stale));
+    assert_eq!(world.accounts().await, 1);
+}
+
+#[tokio::test]
+async fn a_card_the_person_chose_is_theirs_whichever_is_proposed() {
+    let world = world().await;
+    let other = world.card(&[&bea(TAXI)]).await;
+    let card = world.card(&[TAXI]).await;
+    let into = Target::Account(card);
+    let text = file(&[COFFEE]);
+    let chosen = world.preview(&text, Some(&into)).await.unwrap();
+    let proposed = world.preview(&text, None).await.unwrap();
+    assert_eq!(proposed.account, Some(card));
+    world
+        .import(&file(&[REFUND]), &Target::Account(other))
+        .await;
+    let stale = world.as_shown(&proposed, &text, None, &into).await;
+    assert!(plan_changed(&stale));
+    let done = world.as_shown(&chosen, &text, None, &into).await;
+    assert_eq!(counts(&done.unwrap()), [1, 0, 0, 0]);
+}
+
 #[tokio::test]
 async fn another_buyer_since_the_preview_refuses_the_plan() {
     let world = world().await;
@@ -186,10 +258,11 @@ async fn another_buyer_since_the_preview_refuses_the_plan() {
     let after = told(&world.purchases(card).await);
     assert_eq!(after, [("Bea".into(), -1200, String::new())]);
 
-    // The new preview holds.
+    // The new preview holds, and Ada's line no longer replaces what is Bea's.
     let preview = world.preview(&tipped, Some(&into)).await.unwrap();
+    assert_eq!((preview.changed.is_none(), preview.to_check), (true, 1));
     let done = world.as_shown(&preview, &tipped, replace, &into).await;
-    assert_eq!(counts(&done.unwrap()), [0, 1, 0, 0]);
+    assert_eq!(counts(&done.unwrap()), [1, 0, 0, 0]);
 }
 
 /// The record of `purchase` that names `buyer`, un-merged.
@@ -220,9 +293,11 @@ async fn a_line_replaces_the_one_that_was_shown() {
     let ledger = &world.server.ledger;
     let merged = ledger.merge(&world.alice, ada, other, false).await;
     merged.unwrap();
-    let tipped = STORE.replace("12.00", "14.40");
+    // Merged, it shows the line that came last, which is Bea's.
+    let tipped = theirs.replace("12.00", "14.40");
     world.choose(&[&tipped], card, ChangedLines::Replace).await;
-    part(&world, ada, "Bea").await;
+    assert_eq!(world.spent(card).await, 1440);
+    part(&world, ada, "Ada").await;
     let mut tx = world.server.store.begin_read().await.unwrap();
     let several = tx.merged_from_statements(ada).await.unwrap();
     assert!(!several, "one purchase and its changed line are left");

@@ -137,7 +137,7 @@ lists unchanged. With two purchases of 12.00 and a file with 12.00 and 14.40, no
 
 **Every other line that resembles a purchase is added beside it, and the two go on coffer's list of possible duplicates.** A
 person merges or dismisses them there, whenever they like, and until then both count and every note stays where it is. A
-line is listed with the 3 nearest at most, in turn when many are alike, and never with a purchase another line can replace.
+line is listed with the 8 nearest at most, in turn when many are alike, and never with a purchase another line can replace.
 Coffer never chooses, and never asks in the preview which is whose.
 
 **Replace** puts the new record in the old purchase, which then shows the new line. Its note and category stay. The old

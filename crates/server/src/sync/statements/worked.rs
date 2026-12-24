@@ -1,19 +1,20 @@
 //! What a file would do to an account, and the plan that says whether it still would: a digest of
-//! everything a preview showed or relied on (the statement import design, §3, §5 and §7).
+//! the whole preview and of all that the result depends on (the statement import design, §3, §5
+//! and §7).
 
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU32;
 
+use coffer_domain::accounts::AccountName;
 use coffer_domain::ids::{AccountId, SourceRecordId, TransactionId};
-use coffer_domain::money::Currency;
 use coffer_domain::transactions::Buyer;
 use coffer_store::{AccountRecord, HeldElsewhere, StatementPurchase, StatementRecord, StoreTx};
 use jiff::civil::Date;
 use serde::Serialize;
 
-use super::changed::{Alike, MOST_DAYS_APART, later, pair};
+use super::changed::{MOST_DAYS_APART, Resembles, Texts, compare, later};
 use super::types::{
-    ChangedEntry, ChangedLines, ChangedSummary, Elsewhere, ImportError, Pick, Shown, Unclear,
+    ChangedEntry, ChangedLines, ChangedSummary, Elsewhere, ImportError, Preview, Shown,
 };
 use super::{count, internal};
 use crate::ledger::digest_of;
@@ -27,9 +28,8 @@ const CHANGED_SHOWN: usize = 50;
 
 const CROWDED: &str = "This account already holds too many entries around the days of this file. \
      Export a file of fewer days.";
-const PICKS_ALONE: &str = "an entry is said to replace a purchase only when changed ones do";
-const BAD_PICK: &str = "say once for each unclear entry which of the purchases shown with it, if \
-     any, it replaces, and name no purchase twice";
+const CROWDED_ELSEWHERE: &str = "Other cards already hold too many of the entries of this file. \
+     Export a file of fewer days.";
 
 /// The final lines of a file by their prints.
 pub(super) struct Listing<'a> {
@@ -88,6 +88,49 @@ impl<'a> Listing<'a> {
         let held = by_print(records)?;
         Ok(self.listed(&held).map(|record| record.id).collect())
     }
+
+    /// Its lines that `held` doesn't have, in file order, each with the id of its record.
+    fn missing(&self, held: &Held<'_>) -> Result<Vec<(usize, String)>, ImportError> {
+        let mut missing = Vec::new();
+        for (print, lines) in &self.prints {
+            let numbers = held.get(&key_of(*print));
+            let mut last = numbers
+                .and_then(BTreeMap::last_key_value)
+                .map_or(0, |(number, _)| *number);
+            for line in lines.iter().skip(numbers.map_or(0, BTreeMap::len)) {
+                let number = NonZeroU32::MIN.checked_add(last);
+                let number = number.ok_or_else(|| internal("too many records of one print"))?;
+                last = number.get();
+                missing.push((*line, print.record_id(number)));
+            }
+        }
+        missing.sort_unstable_by_key(|(line, _)| *line);
+        Ok(missing)
+    }
+
+    /// What each of `missing` may be among `purchases`, given the records `held` around its days.
+    fn compared(
+        &self,
+        missing: &[(usize, String)],
+        purchases: &[StatementPurchase],
+        held: &Held<'_>,
+    ) -> Vec<Resembles> {
+        let mut texts = Texts::default();
+        let lines = missing.iter().filter_map(|(at, _)| {
+            let line = self.statement.lines.get(*at)?;
+            let twins = self.prints.get(&line.print()).map_or(0, Vec::len);
+            Some(texts.line(line, twins == 1))
+        });
+        let lines: Vec<_> = lines.collect();
+        let alone = held.values().filter(|records| records.len() == 1);
+        let alone = alone.flat_map(BTreeMap::values).map(|record| record.id);
+        let alone: std::collections::HashSet<SourceRecordId> = alone.collect();
+        let purchases = purchases
+            .iter()
+            .map(|one| texts.purchase(one, self.days, alone.contains(&one.shown)));
+        let purchases: Vec<_> = purchases.collect();
+        compare(&lines, &purchases)
+    }
 }
 
 /// Statement records by the part of their id that names the print, then by number.
@@ -115,90 +158,58 @@ fn by_print(records: &[StatementRecord]) -> Result<Held<'_>, ImportError> {
     Ok(held)
 }
 
-/// A line to add: its position, its record's id and the position in [`Worked::purchases`] of the
-/// one it looks like a changed version of.
+/// A line to add: its position, its record's id and what it may be, by the positions in
+/// [`Worked::purchases`].
 pub(super) struct ToAdd {
     line: usize,
     pub(super) record: String,
-    pub(super) changed: Option<usize>,
-}
-
-/// The cards besides the one a file goes to, as far as the import depends on them.
-#[derive(Serialize)]
-struct Beside {
-    /// The card a preview proposes.
-    preselected: Option<AccountId>,
-    /// For a new card, those that take statements in the file's currency already: if there is
-    /// another by the time of the import, it may hold these very lines.
-    cards: Vec<AccountId>,
-    /// How many records of the file's own lines each other card holds.
-    holding: Vec<(AccountId, String, u32)>,
+    resembles: Resembles,
 }
 
 /// What a file would do to an account.
 pub(super) struct Worked {
-    /// The account's name, unless it is a new one.
-    name: Option<String>,
-    account: Option<AccountId>,
-    pub(super) already_there: usize,
+    /// All that a person is shown, but for the plan.
+    pub(super) preview: Preview,
     /// In file order.
     pub(super) to_add: Vec<ToAdd>,
     /// The purchases around the file's days that it lists no record of.
-    pub(super) purchases: Vec<StatementPurchase>,
-    /// Lines, by their position in `to_add`, and purchases that nothing pairs.
-    unclear: Vec<Alike>,
-    pub(super) merged_but_two: Vec<TransactionId>,
-    pub(super) looks_like_another: bool,
-    pub(super) elsewhere: Vec<Elsewhere>,
-    beside: Beside,
+    purchases: Vec<StatementPurchase>,
+    /// The card that is proposed when nobody chose one.
+    preselected: Option<AccountId>,
+    /// For a new card, those that take statements in the file's currency already: if there is
+    /// another by the time of the import, it may hold these very lines.
+    cards: Vec<AccountId>,
 }
 
-/// A purchase as a plan holds it: all that a preview says of it, and the record it shows.
+/// Who said where the file goes.
 #[derive(Serialize)]
-struct Old<'a> {
-    transaction: TransactionId,
-    shown: SourceRecordId,
-    posted_on: String,
-    transacted_on: Option<String>,
-    amount_minor: i64,
-    description: &'a str,
-    buyer: Option<&'a str>,
+enum Destination {
+    Chosen,
+    /// Nobody: the card that takes statements was proposed, or a new one without any.
+    Proposed(Option<AccountId>),
 }
 
-impl<'a> From<&'a StatementPurchase> for Old<'a> {
-    fn from(one: &'a StatementPurchase) -> Self {
-        Self {
-            transaction: one.transaction,
-            shown: one.shown,
-            posted_on: one.posted_on.to_string(),
-            transacted_on: one.transacted_on.map(|day| day.to_string()),
-            amount_minor: one.amount_minor,
-            description: one.description.as_str(),
-            buyer: one.buyer.as_ref().map(Buyer::as_str),
-        }
-    }
-}
-
-/// What the plan is a digest of.
+/// What a plan is a digest of. The preview is in it whole, so what it shows can't be left out.
 #[derive(Serialize)]
-struct Relied<'a> {
-    account: Option<AccountId>,
-    name: Option<&'a str>,
-    beside: &'a Beside,
-    already_there: usize,
-    merged_but_two: &'a [TransactionId],
-    looks_like_another: bool,
-    to_add: Vec<(&'a str, Option<Old<'a>>)>,
-    unclear: Vec<(Vec<&'a str>, Vec<Old<'a>>)>,
+struct Plan<'a> {
+    preview: &'a Preview,
+    lines: &'a [u8; 32],
+    destination: Destination,
+    cards: &'a [AccountId],
+    to_add: Vec<PlannedLine<'a>>,
 }
 
-/// How many of the file's lines each other card holds, and what the plan remembers of it.
-fn elsewhere(
-    held: Vec<HeldElsewhere>,
-    lines: &HashMap<String, usize>,
-) -> (Vec<Elsewhere>, Vec<(AccountId, String, u32)>) {
+/// A record says all that a purchase shows of it, so the ones shown stand for that.
+#[derive(Serialize)]
+struct PlannedLine<'a> {
+    record: &'a str,
+    replaces: Option<(TransactionId, SourceRecordId)>,
+    checked_with: Vec<TransactionId>,
+}
+
+/// How many of the file's lines each other card holds.
+fn elsewhere(held: Vec<HeldElsewhere>, lines: &HashMap<String, usize>) -> Vec<Elsewhere> {
     let mut cards: Vec<Elsewhere> = Vec::new();
-    let mut holding = Vec::new();
     for one in held {
         let listed = count(lines.get(&one.print).copied().unwrap_or_default());
         let also = one.records.min(listed);
@@ -210,245 +221,192 @@ fn elsewhere(
                 lines: also,
             }),
         }
-        holding.push((one.account, one.print, one.records));
     }
-    (cards, holding)
+    cards
 }
 
 impl Worked {
-    /// Reads `account`, or takes a new one's nothing, and changes nothing. It is refused if there
-    /// are more than `most` entries to compare the file with.
+    /// Reads `account`, or takes a new one's nothing, which is called `name`, and changes
+    /// nothing. It is refused if there are more than `most` entries to compare the file with.
     pub(super) async fn out(
         tx: &mut StoreTx,
         account: Option<&AccountRecord>,
-        currency: Currency,
+        name: &AccountName,
         listing: &Listing<'_>,
         most: u32,
     ) -> Result<Self, ImportError> {
+        let currency = listing.statement.currency;
         let (from, until) = listing.days;
         let id = account.map(|account| account.id);
         let mut records = Vec::new();
         let mut purchases = Vec::new();
-        if let Some(id) = id
-            && let Some(feed) = tx.statement_feed(id).await?
-        {
+        if let Some(id) = id {
             let around = (later(from, -MOST_DAYS_APART), later(until, MOST_DAYS_APART));
-            let days = listing.days;
-            let crowded = tx.statement_period_exceeds(id, feed.id, days, around, most);
-            if crowded.await? {
+            if tx.statement_period_exceeds(id, around, most).await? {
                 return Err(SyncError::Conflict(CROWDED).into());
             }
-            records = tx.statement_records(feed.id, days).await?;
-            purchases = tx.statement_purchases(id, feed.id, around).await?;
+            if let Some(feed) = tx.statement_feed(id).await? {
+                records = tx.statement_records(feed.id, around).await?;
+                purchases = tx.statement_purchases(id, feed.id, around).await?;
+            }
         }
         let lines = listing.prints.iter();
         let lines: HashMap<String, usize> = lines
             .map(|(print, its)| (key_of(*print), its.len()))
             .collect();
         let prints: Vec<String> = lines.keys().cloned().collect();
-        let held = tx.statement_lines_elsewhere(currency, id, &prints).await?;
-        let (elsewhere, holding) = elsewhere(held, &lines);
-        let beside = Beside {
-            preselected: tx.latest_statement_account(currency).await?,
-            cards: match id {
-                Some(_) => Vec::new(),
-                None => tx.statement_accounts(currency).await?,
-            },
-            holding,
-        };
+        let others = tx.statement_lines_elsewhere(currency, id, &prints, most);
+        let others = others.await?;
+        let others = others.ok_or(SyncError::Conflict(CROWDED_ELSEWHERE))?;
 
         let held = by_print(&records)?;
         let mut listed: BTreeMap<TransactionId, usize> = BTreeMap::new();
         for record in listing.listed(&held) {
             *listed.entry(record.transaction).or_default() += 1;
         }
-        let mut to_add = Vec::new();
-        for (print, lines) in &listing.prints {
-            let numbers = held.get(&key_of(*print));
-            let mut last = numbers
-                .and_then(BTreeMap::last_key_value)
-                .map_or(0, |(number, _)| *number);
-            for line in lines.iter().skip(numbers.map_or(0, BTreeMap::len)) {
-                let number = NonZeroU32::MIN.checked_add(last);
-                let number = number.ok_or_else(|| internal("too many records of one print"))?;
-                last = number.get();
-                to_add.push(ToAdd {
-                    line: *line,
-                    record: print.record_id(number),
-                    changed: None,
-                });
-            }
-        }
-        to_add.sort_by_key(|one| one.line);
         purchases.retain(|one| !listed.contains_key(&one.transaction));
-        let lines: Vec<&Line> = to_add
-            .iter()
-            .filter_map(|one| listing.statement.lines.get(one.line))
+        let missing = listing.missing(&held)?;
+        let resembles = listing.compared(&missing, &purchases, &held);
+        let to_add: Vec<ToAdd> = missing
+            .into_iter()
+            .zip(resembles)
+            .map(|((line, record), resembles)| ToAdd {
+                line,
+                record,
+                resembles,
+            })
             .collect();
-        let pairs = pair(&lines, &purchases, listing.days);
-        for (one, pair) in to_add.iter_mut().zip(pairs.of) {
-            one.changed = pair;
-        }
-        let already_there = listed.values().sum();
+        let to_check = to_add
+            .iter()
+            .filter(|one| matches!(one.resembles, Resembles::AnyOf(_)));
+        let on_its_days = |one: &StatementPurchase| (from..=until).contains(&one.posted_on);
         let merged = listed.iter().filter(|(_, records)| **records > 1);
+        let statement = listing.statement;
         Ok(Self {
-            name: account.map(|account| account.name.as_str().to_owned()),
-            account: id,
-            already_there,
+            preview: Preview {
+                plan: String::new(),
+                account: id,
+                account_name: name.as_str().to_owned(),
+                from,
+                until,
+                currency,
+                listed: count(statement.lines.len()) + statement.not_final,
+                already_there: count(listed.values().sum()),
+                to_add: count(to_add.len()),
+                to_check: count(to_check.count()),
+                not_final: statement.not_final,
+                looks_like_another: listed.is_empty() && purchases.iter().any(on_its_days),
+                merged_but_two: merged.map(|(transaction, _)| *transaction).collect(),
+                changed: summary(listing, &to_add, &purchases),
+                elsewhere: elsewhere(others, &lines),
+            },
             to_add,
             purchases,
-            unclear: pairs.unclear,
-            merged_but_two: merged.map(|(transaction, _)| *transaction).collect(),
-            looks_like_another: !records.is_empty() && already_there == 0,
-            elsewhere,
-            beside,
+            preselected: tx.latest_statement_account(currency).await?,
+            cards: match id {
+                Some(_) => Vec::new(),
+                None => tx.statement_accounts(currency).await?,
+            },
         })
     }
 
-    /// The records of an unclear set's lines, and its purchases.
-    fn unclear_set<'s>(&'s self, alike: &'s Alike) -> (Vec<&'s ToAdd>, Vec<&'s StatementPurchase>) {
-        let lines = alike.lines.iter().filter_map(|at| self.to_add.get(*at));
-        let purchases = alike.purchases.iter();
-        let purchases = purchases.filter_map(|at| self.purchases.get(*at));
-        (lines.collect(), purchases.collect())
-    }
-
     /// The same as long as an import would do what the preview said, for the same reasons.
-    pub(super) fn plan(&self) -> Result<String, ImportError> {
+    /// `chosen` says whether the person chose where the file goes.
+    pub(super) fn plan(&self, listing: &Listing<'_>, chosen: bool) -> Result<String, ImportError> {
+        let id = |at: &usize| self.purchases.get(*at).map(|one| one.transaction);
         let to_add = self.to_add.iter().map(|one| {
-            let old = one.changed.and_then(|at| self.purchases.get(at));
-            (one.record.as_str(), old.map(Old::from))
+            let replaces = self.replaces(one, Some(ChangedLines::Replace));
+            PlannedLine {
+                record: &one.record,
+                replaces: replaces.map(|old| (old.transaction, old.shown)),
+                checked_with: match &one.resembles {
+                    Resembles::AnyOf(any) => any.iter().filter_map(id).collect(),
+                    _ => Vec::new(),
+                },
+            }
         });
-        let unclear = self.unclear.iter().map(|alike| {
-            let (lines, purchases) = self.unclear_set(alike);
-            let lines = lines.into_iter().map(|one| one.record.as_str());
-            let purchases = purchases.into_iter().map(Old::from);
-            (lines.collect(), purchases.collect())
-        });
-        Ok(digest_of(&Relied {
-            account: self.account,
-            name: self.name.as_deref(),
-            beside: &self.beside,
-            already_there: self.already_there,
-            merged_but_two: &self.merged_but_two,
-            looks_like_another: self.looks_like_another,
+        Ok(digest_of(&Plan {
+            preview: &self.preview,
+            lines: &listing.digest,
+            destination: if chosen {
+                Destination::Chosen
+            } else {
+                Destination::Proposed(self.preselected)
+            },
+            cards: &self.cards,
             to_add: to_add.collect(),
-            unclear: unclear.collect(),
         })?)
     }
 
-    /// Takes what the person said of the lines that look like changed versions.
-    pub(super) fn settle(
-        &mut self,
+    /// The purchase that `one` replaces, if `choice` says so.
+    pub(super) fn replaces(
+        &self,
+        one: &ToAdd,
         choice: Option<ChangedLines>,
-        picks: &[Pick],
-    ) -> Result<(), ImportError> {
-        let changed = self.to_add.iter().any(|one| one.changed.is_some());
-        if choice.is_none() && (changed || !self.unclear.is_empty()) {
-            return Err(ImportError::ChoiceNeeded);
+    ) -> Option<&StatementPurchase> {
+        match one.resembles {
+            Resembles::Only(at) if choice == Some(ChangedLines::Replace) => self.purchases.get(at),
+            _ => None,
         }
-        if choice != Some(ChangedLines::Replace) {
-            return if picks.is_empty() {
-                Ok(())
-            } else {
-                Err(SyncError::Invalid(PICKS_ALONE).into())
-            };
-        }
-        let mut entries: HashMap<&str, (usize, usize)> = HashMap::new();
-        let mut offered: HashMap<TransactionId, (usize, usize)> = HashMap::new();
-        for (set, alike) in self.unclear.iter().enumerate() {
-            for &at in &alike.lines {
-                if let Some(one) = self.to_add.get(at) {
-                    entries.insert(&one.record, (set, at));
-                }
-            }
-            for &at in &alike.purchases {
-                if let Some(one) = self.purchases.get(at) {
-                    offered.insert(one.transaction, (set, at));
-                }
-            }
-        }
-        let bad = || ImportError::from(SyncError::Invalid(BAD_PICK));
-        let mut chosen = Vec::new();
-        for pick in picks {
-            let (set, line) = entries.remove(pick.entry.as_str()).ok_or_else(bad)?;
-            if let Some(purchase) = pick.replaces {
-                let (its, purchase) = offered.remove(&purchase).ok_or_else(bad)?;
-                if its != set {
-                    return Err(bad());
-                }
-                chosen.push((line, purchase));
-            }
-        }
-        if !entries.is_empty() {
-            return Err(ImportError::PicksNeeded);
-        }
-        for (line, purchase) in chosen {
-            if let Some(one) = self.to_add.get_mut(line) {
-                one.changed = Some(purchase);
-            }
-        }
-        Ok(())
     }
 
-    /// What a preview says of the lines that look like changed versions, if there are any.
-    pub(super) fn summary(&self, listing: &Listing<'_>) -> Option<ChangedSummary> {
-        let line_of = |one: &ToAdd| listing.statement.lines.get(one.line);
-        let mut summary = ChangedSummary {
-            count: 0,
-            replacing_adds_minor: 0,
-            keeping_adds_minor: 0,
-            first: Vec::new(),
-            unclear: Vec::new(),
-        };
-        for one in &self.to_add {
-            let purchase = one.changed.and_then(|at| self.purchases.get(at));
-            let (Some(line), Some(purchase)) = (line_of(one), purchase) else {
-                continue;
-            };
-            // At most 5,000 amounts of 12 digits: no sum leaves an i64. Out is negative.
-            let new = line.amount.minor_units;
-            summary.count += 1;
-            summary.replacing_adds_minor += purchase.amount_minor - new;
-            summary.keeping_adds_minor -= new;
-            if summary.first.len() < CHANGED_SHOWN {
-                summary.first.push(ChangedEntry {
-                    purchase: purchase.transaction,
-                    old: purchase.into(),
-                    new: line.into(),
-                });
-            }
-        }
-        for alike in &self.unclear {
-            let (lines, purchases) = self.unclear_set(alike);
-            let entries = lines
-                .into_iter()
-                .filter_map(|one| Some((one.record.clone(), line_of(one)?.into())));
-            let purchases = purchases.into_iter();
-            summary.unclear.push(Unclear {
-                entries: entries.collect(),
-                purchases: purchases.map(|one| (one.transaction, one.into())).collect(),
-            });
-        }
-        (summary.count > 0 || !summary.unclear.is_empty()).then_some(summary)
-    }
-
-    /// The lines to add as records, each into the purchase it replaces if `choice` says so.
-    pub(super) fn entries(self, listing: &Listing<'_>, choice: Option<ChangedLines>) -> Vec<Entry> {
-        let replace = choice == Some(ChangedLines::Replace);
-        let purchases = self.purchases;
-        let entries = self.to_add.into_iter().filter_map(|one| {
+    /// The lines to add as records, each into the purchase it replaces if `choice` says so, or
+    /// to be checked with those it may be.
+    pub(super) fn entries(
+        &self,
+        listing: &Listing<'_>,
+        choice: Option<ChangedLines>,
+    ) -> Vec<Entry> {
+        let id = |at: &usize| self.purchases.get(*at).map(|one| one.transaction);
+        let entries = self.to_add.iter().filter_map(|one| {
             let line = listing.statement.lines.get(one.line)?;
-            let old = one.changed.filter(|_| replace);
             Some(Entry {
-                record: record_of(line, one.record),
-                replaces: old
-                    .and_then(|at| purchases.get(at))
-                    .map(|old| old.transaction),
+                record: record_of(line, one.record.clone()),
+                replaces: self.replaces(one, choice).map(|old| old.transaction),
+                may_be: match &one.resembles {
+                    Resembles::AnyOf(any) => any.iter().filter_map(id).collect(),
+                    _ => Vec::new(),
+                },
             })
         });
         entries.collect()
     }
+}
+
+/// What a preview says of the lines that can replace a purchase, if there are any.
+fn summary(
+    listing: &Listing<'_>,
+    to_add: &[ToAdd],
+    purchases: &[StatementPurchase],
+) -> Option<ChangedSummary> {
+    let mut summary = ChangedSummary {
+        count: 0,
+        replacing_adds_minor: 0,
+        keeping_adds_minor: 0,
+        first: Vec::new(),
+    };
+    for one in to_add {
+        let Resembles::Only(at) = one.resembles else {
+            continue;
+        };
+        let line = listing.statement.lines.get(one.line);
+        let (Some(line), Some(purchase)) = (line, purchases.get(at)) else {
+            continue;
+        };
+        // At most 5,000 amounts of 12 digits: no sum leaves an i64. Out is negative.
+        let new = line.amount.minor_units;
+        summary.count += 1;
+        summary.replacing_adds_minor += purchase.amount_minor - new;
+        summary.keeping_adds_minor -= new;
+        if summary.first.len() < CHANGED_SHOWN {
+            summary.first.push(ChangedEntry {
+                purchase: purchase.transaction,
+                old: purchase.into(),
+                new: line.into(),
+            });
+        }
+    }
+    (summary.count > 0).then_some(summary)
 }
 
 impl From<&Line> for Shown {

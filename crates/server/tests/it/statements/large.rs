@@ -1,7 +1,7 @@
-//! The design's two largest files, into an account that already has 20,000 purchases: each stays
-//! in the time limit of a test.
+//! The design's largest files, into an account that already has 20,000 purchases: each stays in
+//! the time limit of a test.
 
-use coffer_domain::ids::StatementOperationId;
+use coffer_domain::ids::{AccountId, StatementOperationId};
 use coffer_server::sync::statements::{ChangedLines, Target};
 
 use super::{COFFEE, World, counts, file, world};
@@ -56,19 +56,16 @@ const OLDER: [&str; 2] = planted!(
 /// 5,000 purchases of 1.00 without a buyer.
 const FARES: [&str; 2] = planted!("5000", "0000bbbb", "'2026-11-30'", "-100", "'FARE'");
 
-async fn plant(world: &World, account: Target, statements: [&'static str; 2]) {
-    let Target::Account(account) = account else {
-        panic!("an account");
-    };
-    let account = account.to_string();
-    for sql in statements {
-        let store = &world.server.store;
-        let planted = store.execute_unchecked_for_tests(sql, &account).await;
-        planted.unwrap();
-    }
-}
+/// 5,000 purchases without a buyer, each unlike the others.
+const RIDES: [&str; 2] = planted!(
+    "5000",
+    "0000dddd",
+    "'2026-11-30'",
+    "-100 - i",
+    "'RIDE ' || i"
+);
 
-/// 14,999 purchases on the 375 days before the fares.
+/// 14,999 purchases on the 375 days before the rides.
 const YEAR: [&str; 2] = planted!(
     "14999",
     "0000cccc",
@@ -77,21 +74,40 @@ const YEAR: [&str; 2] = planted!(
     "'SHOP ' || i"
 );
 
+const FARE: &str = "2026-11-30,2026-11-30,FARE,,Bought,1.00,Ada";
+
+async fn plant(world: &World, account: AccountId, statements: [&'static str; 2]) {
+    let account = account.to_string();
+    for sql in statements {
+        let store = &world.server.store;
+        let planted = store.execute_unchecked_for_tests(sql, &account).await;
+        planted.unwrap();
+    }
+}
+
 /// Fills an account that has one purchase up to the limit of 20,000 entries.
-pub(super) async fn plant_the_most(world: &World, card: &Target) {
-    plant(world, card.clone(), YEAR).await;
-    plant(world, card.clone(), FARES).await;
+pub(super) async fn plant_the_most(world: &World, account: AccountId) {
+    plant(world, account, YEAR).await;
+    plant(world, account, RIDES).await;
+}
+
+/// The first `many` rides, with a buyer.
+pub(super) fn rides(many: i64) -> Vec<String> {
+    let row = |i: i64| {
+        let (whole, part) = ((100 + i) / 100, (100 + i) % 100);
+        format!("2026-11-30,2026-11-30,RIDE {i},,Bought,{whole}.{part:02},Ada")
+    };
+    (1..=many).map(row).collect()
 }
 
 #[tokio::test]
 async fn five_thousand_lines_of_one_print() {
     let world = world().await;
     let account = world.card(&[COFFEE]).await;
-    let card = Target::Account(account);
-    plant(&world, card.clone(), OLDER).await;
-    let text = file(&vec!["2026-11-30,2026-11-30,FARE,,Bought,1.00,Ada"; 5_000]);
+    plant(&world, account, OLDER).await;
     let before = world.spent(account).await;
-    let done = world.import(&text, &card).await;
+    let text = file(&vec![FARE; 5_000]);
+    let done = world.import(&text, &Target::Account(account)).await;
     assert_eq!(counts(&done), [5_000, 0, 0, 0]);
     assert_eq!(world.spent(account).await, before + 500_000);
 }
@@ -100,14 +116,30 @@ async fn five_thousand_lines_of_one_print() {
 async fn five_thousand_changed_lines() {
     let world = world().await;
     let account = world.card(&[COFFEE]).await;
-    let card = Target::Account(account);
-    plant(&world, card.clone(), OLDER).await;
-    plant(&world, card.clone(), FARES).await;
-    let text = file(&vec!["2026-11-30,2026-11-30,FARE,,Bought,1.00,Ada"; 5_000]);
+    plant(&world, account, OLDER).await;
+    plant(&world, account, RIDES).await;
     let before = world.spent(account).await;
+    let rides = rides(5_000);
+    let text = file(&rides.iter().map(String::as_str).collect::<Vec<_>>());
     let operation = StatementOperationId::new();
     let choice = Some(ChangedLines::Replace);
-    let done = world.try_import(operation, &text, choice, &card).await;
+    let into = Target::Account(account);
+    let done = world.try_import(operation, &text, choice, &into).await;
     assert_eq!(counts(&done.unwrap()), [0, 5_000, 0, 0]);
     assert_eq!(world.spent(account).await, before);
+}
+
+/// Any of 5,000 equal lines may be any of 5,000 equal purchases.
+#[tokio::test]
+async fn five_thousand_lines_to_check() {
+    let world = world().await;
+    let account = world.card(&[COFFEE]).await;
+    plant(&world, account, OLDER).await;
+    plant(&world, account, FARES).await;
+    let before = world.spent(account).await;
+    let text = file(&vec![FARE; 5_000]);
+    let done = world.import(&text, &Target::Account(account)).await;
+    assert_eq!(counts(&done), [5_000, 0, 0, 0]);
+    assert_eq!(done.receipt.to_check, 5_000);
+    assert_eq!(world.spent(account).await, before + 500_000);
 }

@@ -277,7 +277,6 @@ async fn no_log_or_error_says_what_a_file_holds() {
         plan: "",
         content: changed.as_bytes(),
         changed: None,
-        picks: &[],
         into: card.clone(),
     };
     let import = async |request: ImportRequest<'_>| -> ImportError {
@@ -314,7 +313,6 @@ async fn no_log_or_error_says_what_a_file_holds() {
         plan: &elsewhere.plan,
         content: text.as_bytes(),
         changed: None,
-        picks: &[],
         into: new_card(),
     };
     assert!(matches!(

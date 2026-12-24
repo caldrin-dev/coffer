@@ -17,7 +17,8 @@
 //!   and the discarded values are recorded in the audit `before`.
 //! - The target keeps its imported fields, except that a pending target
 //!   merged with a posted duplicate takes the duplicate's (as when the
-//!   sync attaches a posted record to its pending form); a single split
+//!   sync attaches a posted record to its pending form), and that two of one
+//!   card's statements show the line that came last; a single split
 //!   follows a new amount.
 //! - A transfer link is user state too (spec §8.12 T7): a target keeps its own, and the
 //!   duplicate's is ended if the caller discards it, which needs write access to the other leg.
@@ -56,7 +57,7 @@ use super::unseen::{carry_unseen_links, view_in_tx};
 use super::{Ledger, LedgerError, audit, complete_created};
 use crate::canonical::by_hand::{ask_about_entered, hold_records, return_to_person};
 use crate::canonical::{
-    apply_imported_fields, drop_candidate, drop_stale_candidates,
+    apply_imported_fields, drop_candidate, drop_stale_candidates, posted_by,
     side_by_side::{Question, forget_renamed, reported_as_two},
 };
 use crate::http::idempotency::IdempotencySlot;
@@ -146,6 +147,24 @@ fn representative(sources: &[&SourceRecord]) -> Option<ImportedFields> {
             )
         })
         .map(|source| source.fields.clone())
+}
+
+/// What two purchases of one card's statements show once they are one: the line that came last,
+/// since a correction comes after what it corrects (the statement import design, §5). `None`
+/// for any others.
+async fn last_line(
+    tx: &mut StoreTx,
+    target: &TransactionRecord,
+    duplicate: &TransactionRecord,
+) -> Result<Option<ImportedFields>, StoreError> {
+    let (one, other) = (&target.sources, &duplicate.sources);
+    for by in posted_by(one, &[]).intersection(&posted_by(other, &[])) {
+        if tx.takes_statements(*by).await? {
+            let all: Vec<&SourceRecord> = one.iter().chain(other).collect();
+            return Ok(representative(&all));
+        }
+    }
+    Ok(None)
 }
 
 /// The duplicate's audit record as it is merged away: what identified it,
@@ -452,15 +471,14 @@ impl Ledger {
         if first_record {
             changes = hold_records(&mut tx, target.id, changes).await?;
         }
-        if first_record || (target.pending && !duplicate.pending) {
-            changes = apply_imported_fields(
-                &mut tx,
-                &target,
-                &imported_fields(&duplicate),
-                changes,
-                &attribution(actor, now),
-            )
-            .await?;
+        let shows = if first_record || (target.pending && !duplicate.pending) {
+            Some(imported_fields(&duplicate))
+        } else {
+            last_line(&mut tx, &target, &duplicate).await?
+        };
+        if let Some(fields) = shows {
+            let by = attribution(actor, now);
+            changes = apply_imported_fields(&mut tx, &target, &fields, changes, &by).await?;
         }
 
         // It holds a record again, as when a sync attaches one.

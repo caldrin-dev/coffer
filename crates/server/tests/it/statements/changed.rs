@@ -92,8 +92,8 @@ const CASES: [Case; 9] = [
             "2026-11-29,2026-11-30,FARE,,Bought,1.00,Ada",
             "2026-11-29,2026-11-30,FARE,,Bought,1.00,Ada",
         ],
-        changed: 3,
-        spent: (400, 700),
+        changed: 0,
+        spent: (700, 700),
     },
 ];
 
