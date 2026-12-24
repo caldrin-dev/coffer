@@ -391,6 +391,49 @@ async fn a_hidden_tool_says_what_the_token_lacks_whatever_it_is_sent() {
     assert!(problem.get("help").is_none());
 }
 
+/// A refusal that names no account doesn't speak of "this account", which the token may well
+/// write: it says how many it lacks.
+#[tokio::test]
+async fn a_refusal_naming_no_account_says_how_many_are_missing() {
+    let household = household().await;
+    let [one, two] = household.accounts;
+    let server = &household.world.server;
+    for (written, name, detail) in [
+        (
+            Some(one),
+            "create_transfer_link",
+            "this action needs write access to two different accounts",
+        ),
+        (
+            None,
+            "review_transactions",
+            "this action needs write access to at least one account",
+        ),
+    ] {
+        let grants = [one, two]
+            .map(|account| {
+                let level = if Some(account) == written {
+                    AccountLevel::Write
+                } else {
+                    AccountLevel::Transactions
+                };
+                on(account, level)
+            })
+            .to_vec();
+        let areas = TokenAreas::only([WriteArea::Review]);
+        let token = household
+            .world
+            .token_for(Scope::Write, grants, areas)
+            .await
+            .1;
+        let Answer::Problem(problem) = tool(server, &token, name, json!({})).await else {
+            panic!("{name} answered");
+        };
+        assert_eq!(problem["code"], "forbidden", "{name}");
+        assert_eq!(problem["detail"], detail, "{name}");
+    }
+}
+
 /// Over the API too, and nowhere it would be wrong: a missing thing has nobody to ask.
 #[tokio::test]
 async fn a_change_outside_the_areas_says_who_can_open_it() {

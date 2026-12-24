@@ -152,6 +152,18 @@ pub(crate) fn denied_message(denied: Denied) -> String {
                 needed.as_str()
             )
         }
+        DenyReason::SomeAccount { needed } => {
+            format!(
+                "this action needs {} access to at least one account",
+                needed.as_str()
+            )
+        }
+        DenyReason::TwoAccounts { needed } => {
+            format!(
+                "this action needs {} access to two different accounts",
+                needed.as_str()
+            )
+        }
         DenyReason::EveryAccount { needed } => {
             format!(
                 "this action needs {} access to every account",

@@ -118,8 +118,18 @@ Over MCP, `review` shows `review_transactions`, `merge_transactions`, `unmerge_t
 
 An area never widens what a token may do: its scope, its member's role and its
 [account grants](#account-grants) still apply. A change outside the token's
-areas is a 403 `forbidden`, on the API and over MCP, whose `help` says who can change that, for the
-agent to pass on (a refusal for the token's scope has it too), with one of these details:
+areas is a 403 `forbidden`, on the API and over MCP, with one of the details below.
+
+Some 403s carry `help`, which says who can change what the token may do, for the agent to pass on:
+
+- on the API and over MCP, one whose `detail` says the token isn't allowed to do something (its
+  areas), or that the action requires certain rights (its scope);
+- over MCP only, one that answers a call whose arguments coffer couldn't read or accept (instead
+  of the 400 or 422), when the tool is one whose every call the token would be refused.
+
+No other 403 carries `help`: not one that says what access this account, or every account, needs
+in answer to a call coffer could read, also when the token's scope is why. The details for areas
+are:
 
 | Needed | `detail` |
 |---|---|

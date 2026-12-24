@@ -485,6 +485,14 @@ pub enum DenyReason {
     AccountLevel {
         needed: AccountLevel,
     },
+    /// No account is granted `needed`, where none was named.
+    SomeAccount {
+        needed: AccountLevel,
+    },
+    /// Fewer than two accounts can be granted `needed`, for what takes two at once.
+    TwoAccounts {
+        needed: AccountLevel,
+    },
     /// The action needs `needed` on every account, including ones created
     /// later, and the actor's grants do not give it.
     EveryAccount {
@@ -639,27 +647,35 @@ fn decide_account(
 /// ahead what a token can't do. It allows nothing itself: the account named is still decided.
 ///
 /// # Errors
-/// Returns [`Denied`] with [`DenyReason::AccountLevel`] when no account is granted `needed`.
+/// Returns [`Denied`] with [`DenyReason::SomeAccount`] when no account is granted `needed`.
 pub fn authorize_some_account(access: &AccountAccess, needed: AccountLevel) -> Result<(), Denied> {
-    allowed_at(access.some_account_at(needed), needed)
+    allowed_at(
+        access.some_account_at(needed),
+        needed,
+        DenyReason::SomeAccount { needed },
+    )
 }
 
 /// As [`authorize_some_account`], for what takes two different accounts at `needed` at once.
 ///
 /// # Errors
-/// Returns [`Denied`] with [`DenyReason::AccountLevel`] when fewer than two can be granted it.
+/// Returns [`Denied`] with [`DenyReason::TwoAccounts`] when fewer than two can be granted it.
 pub fn authorize_two_accounts(access: &AccountAccess, needed: AccountLevel) -> Result<(), Denied> {
-    allowed_at(access.two_accounts_at(needed), needed)
+    allowed_at(
+        access.two_accounts_at(needed),
+        needed,
+        DenyReason::TwoAccounts { needed },
+    )
 }
 
-/// `Ok` if `granted`, and otherwise the refusal of an account not granted `needed`.
-fn allowed_at(granted: bool, needed: AccountLevel) -> Result<(), Denied> {
+/// `Ok` if `granted`, and otherwise the refusal `reason` of using an account at `needed`.
+fn allowed_at(granted: bool, needed: AccountLevel, reason: DenyReason) -> Result<(), Denied> {
     if granted {
         return Ok(());
     }
     Err(Denied {
         action: Action::AccessAccount { needed },
-        reason: DenyReason::AccountLevel { needed },
+        reason,
     })
 }
 

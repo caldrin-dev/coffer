@@ -17380,7 +17380,7 @@
               "string",
               "null"
             ],
-            "description": "Who can allow what the token's scope or areas leave out, to tell the person asking.\nAbsent otherwise."
+            "description": "Who can change what the token may do, to tell the person asking. Only some refusals\nfor the token's own rights carry it: see the agent guide. Absent otherwise."
           },
           "retry_after": {
             "type": [

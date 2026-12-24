@@ -107,8 +107,8 @@ pub struct ProblemBody {
     /// been read as a valid rate.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// Who can allow what the token's scope or areas leave out, to tell the person asking.
-    /// Absent otherwise.
+    /// Who can change what the token may do, to tell the person asking. Only some refusals
+    /// for the token's own rights carry it: see the agent guide. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
     /// Whole seconds to wait before retrying, the same number as `Retry-After`. Absent
@@ -270,6 +270,8 @@ impl From<Denied> for Problem {
             DenyReason::SessionRequired
             | DenyReason::ScopeAboveRole
             | DenyReason::AccountLevel { .. }
+            | DenyReason::SomeAccount { .. }
+            | DenyReason::TwoAccounts { .. }
             | DenyReason::EveryAccount { .. } => forbidden(),
             DenyReason::InsufficientScope { .. } | DenyReason::Area { .. } => {
                 forbidden().with_token_help()
