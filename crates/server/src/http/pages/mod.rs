@@ -276,10 +276,10 @@ pub(super) async fn render_error_pages(
     if by_script {
         let said = serde_json::json!({ "title": error.title, "detail": error.detail });
         let mut shown = (response.status(), Json(said)).into_response();
-        if let Some(after) = response.headers().get(header::RETRY_AFTER) {
-            shown
-                .headers_mut()
-                .insert(header::RETRY_AFTER, after.clone());
+        for name in [header::RETRY_AFTER, header::CONNECTION] {
+            if let Some(value) = response.headers().get(&name) {
+                shown.headers_mut().insert(name, value.clone());
+            }
         }
         return shown;
     }
