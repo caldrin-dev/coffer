@@ -73,6 +73,10 @@ fn by_name(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
     if paid.named.iter().any(|item| item.matching_failed) {
         return Err(NotLinked::NotMatchedYet);
     }
+    // Only a name the bank sent says whose it is.
+    if paid.payment.words.is_typed() {
+        return Err(NotLinked::NoName);
+    }
     let open: Vec<&Standing<'_>> = paid
         .named
         .iter()

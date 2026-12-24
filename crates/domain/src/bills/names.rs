@@ -61,20 +61,41 @@ pub(super) fn can_be_a_name(word: &str) -> bool {
     word.chars().filter(|c| c.is_alphabetic()).count() >= MIN_LETTERS
 }
 
-/// The words of a payment's payee and description, as the bank sent them. A payee somebody
-/// edited must never be read here: editing one needs no access to the plan.
+/// The words of a payment's payee and description, as the bank sent them, or as somebody typed
+/// them for a payment no bank reports. A payee somebody edited must never be read here: editing
+/// one needs no access to the plan.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PaymentWords(BTreeSet<String>);
+pub struct PaymentWords {
+    words: BTreeSet<String>,
+    is_typed: bool,
+}
 
 impl PaymentWords {
     #[must_use]
     pub fn new(imported_payee: Option<&str>, raw_description: Option<&str>) -> Self {
         let texts = imported_payee.into_iter().chain(raw_description);
-        Self(texts.flat_map(words_of).collect())
+        Self {
+            words: texts.flat_map(words_of).collect(),
+            is_typed: false,
+        }
+    }
+
+    /// The same words, typed by a person or an agent. A name they fit has the payment offered for
+    /// the bill, and never links it: typing one needs no access to the plan either.
+    #[must_use]
+    pub fn typed(self) -> Self {
+        Self {
+            is_typed: true,
+            ..self
+        }
+    }
+
+    pub(super) fn is_typed(&self) -> bool {
+        self.is_typed
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(String::as_str)
+        self.words.iter().map(String::as_str)
     }
 }
 
@@ -118,6 +139,6 @@ impl BillName {
     /// Whether each of its words is a whole word of the payment's.
     #[must_use]
     pub fn fits(&self, payment: &PaymentWords) -> bool {
-        self.words.is_subset(&payment.0)
+        self.words.is_subset(&payment.words)
     }
 }

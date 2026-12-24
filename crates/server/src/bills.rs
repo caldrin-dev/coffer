@@ -1,0 +1,548 @@
+//! Which payment paid which bill, kept up to date with every write (bill matching design §5, §7,
+//! `docs/superpowers/specs/2026-12-23-coffer-bill-matching-design.md`).
+//!
+//! The database notes what each write touches, by triggers no writer can go around, and
+//! `Matcher` works that off in the same transaction, right before it commits. So a link is never
+//! behind what it rests on, and nothing is left to make good after a crash. `input` reads what the
+//! domain's rules need, `kept` what a change of plan leaves of bills already paid, and `said` what
+//! people said of a payment that is merged or deleted, or of an item that is deleted.
+
+mod input;
+mod kept;
+mod said;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
+use coffer_domain::bills::{
+    BillId, BillLink, DueDate, EARLY_DAYS, LinkBasis, SAME_AMOUNT_DAYS, match_payments,
+};
+use coffer_domain::ids::{PlannedItemId, TransactionId};
+use coffer_domain::plan::CalendarMonth;
+use coffer_domain::time::Clock;
+use coffer_store::{
+    BillMatcher, BillPaymentRecord, BillPaymentScope, BillsTouched, ItemBills, LinkMadeBy,
+    PaymentRow, Store, StoreError, StoreTx, WhyJudged,
+};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Span, Timestamp};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+use self::input::ReadItem;
+use self::kept::{Standing, is_coffers};
+use crate::tasks::{Backoff, pause, supervise};
+
+pub(crate) use self::kept::PlanBefore;
+pub(crate) use self::said::{ItemSaid, Matched, SaidOfBills};
+
+/// Who the audit log says made or took back coffer's own links.
+const REASON: &str = "system:bills";
+
+/// How often what waits is looked at again: an item whose matching failed, a payment that couldn't
+/// be read, and one that was dated after its day.
+const LOOK_AGAIN: Duration = Duration::from_mins(5);
+
+/// Matches payments with bills before each commit of the store it is given to.
+///
+/// It keeps no store: the store keeps it.
+pub(crate) struct Matcher {
+    clock: Arc<dyn Clock>,
+    /// The zone that applies while the household chose none.
+    default_zone: TimeZone,
+}
+
+impl std::fmt::Debug for Matcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Matcher").finish_non_exhaustive()
+    }
+}
+
+impl BillMatcher for Matcher {
+    fn match_touched<'t>(
+        &'t self,
+        tx: &'t mut StoreTx,
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        Box::pin(self.match_or_note(tx))
+    }
+}
+
+impl Matcher {
+    pub(crate) fn new(clock: Arc<dyn Clock>, default_zone: TimeZone) -> Self {
+        Self {
+            clock,
+            default_zone,
+        }
+    }
+
+    /// Matches what is noted, or changes no link. An error only when half a matching can't be
+    /// taken back: that must not be committed.
+    async fn match_or_note(&self, tx: &mut StoreTx) -> Result<(), StoreError> {
+        let now = self.clock.now();
+        let begun = match tx.bills_touched().await {
+            Ok(touched) => tx.begin_bill_matching().await.map(|()| touched),
+            Err(error) => Err(error),
+        };
+        let touched = match begun {
+            Ok(touched) => touched,
+            Err(error) => {
+                // Nothing was written, and all stays noted for the next write or the job.
+                tracing::error!(?error, "what a write touched of the bills stays unmatched");
+                return Ok(());
+            }
+        };
+        let matched = match self.match_noted(tx, now, &touched).await {
+            Ok(()) => tx.keep_bill_matching().await,
+            Err(error) => Err(error),
+        };
+        let Err(error) = matched else {
+            return Ok(());
+        };
+        tx.undo_bill_matching().await?;
+        tracing::error!(
+            ?error,
+            "matching payments with bills failed; trying again later"
+        );
+        if error.is_database_fault() {
+            // That says nothing of any item. All stays noted as it was.
+            return Ok(());
+        }
+        let failing = touched.awake.iter().map(ToString::to_string).collect();
+        if let Err(error) = tx.bills_fail(now, &failing).await {
+            tracing::error!(?error, "since when bills stay unmatched isn't noted");
+        }
+        Ok(())
+    }
+
+    async fn match_noted(
+        &self,
+        tx: &mut StoreTx,
+        now: Timestamp,
+        touched: &BillsTouched,
+    ) -> Result<(), StoreError> {
+        let chosen = tx.household_zone().await?;
+        let zone = chosen.map_or_else(|| self.default_zone.clone(), |zone| zone.zone().clone());
+        let day = now.to_zoned_datetime(zone).date();
+        let month = CalendarMonth::of(day).map_err(|_| StoreError::Invalid("no such month"))?;
+        let (read, mut unreadable) = input::read_items(tx, month, touched).await?;
+        // Those of before are read by themselves, as nothing below may reach them.
+        let before = tx.payments_for_bills(BillPaymentScope::Unreadable).await?;
+        unreadable.extend(before.unreadable);
+        let household = Household::new(read, day);
+        household
+            .match_touched(tx, now, touched, &mut unreadable)
+            .await?;
+        // Said once: it is tried again every few minutes.
+        for id in unreadable.difference(&touched.unreadable) {
+            tracing::error!(?id, "a payment or an item can't be read, and is left out");
+        }
+        unreadable.extend(input::failing(&household.read).map(|item| item.to_string()));
+        tx.bills_matched(day, now, &unreadable).await
+    }
+}
+
+/// Every item of the plan that may be a bill, on one day.
+struct Household {
+    day: Date,
+    read: Vec<ReadItem>,
+    /// The bills of each item read whole, whether or not it is paused.
+    dates: BTreeMap<PlannedItemId, Vec<DueDate>>,
+    /// The same bills by themselves.
+    bills: BTreeSet<BillId>,
+}
+
+impl Household {
+    fn new(read: Vec<ReadItem>, day: Date) -> Self {
+        let dates = whole(&read).map(|bills| {
+            let dates = kept::every_date(bills, day);
+            (bills.item.id, input::at_kept_amounts(bills, dates))
+        });
+        let dates: BTreeMap<PlannedItemId, Vec<DueDate>> = dates.collect();
+        let bills = dates.iter().flat_map(|(&item, dates)| {
+            let days = dates.iter().map(DueDate::on);
+            days.map(move |on| BillId { item, on })
+        });
+        let bills = bills.collect();
+        Self {
+            day,
+            read,
+            dates,
+            bills,
+        }
+    }
+
+    /// The items coffer may link payments to.
+    fn matched(&self) -> impl Iterator<Item = &ItemBills> {
+        whole(&self.read).filter(|bills| !bills.awaits_first_matching && bills.item.active)
+    }
+
+    /// From which day on a payment may be judged otherwise than before: those the bills of the
+    /// touched items are compared with. `None` when only payments were touched that have no link:
+    /// nothing else changes for the others.
+    async fn since(
+        &self,
+        tx: &mut StoreTx,
+        touched: &BillsTouched,
+    ) -> Result<Option<Date>, StoreError> {
+        let is_linked_one = tx.is_linked_one_touched(self.day).await?;
+        let failing: BTreeSet<_> = input::failing(&self.read).collect();
+        // An item that can't be read, or can again, and a link that counts no more say nothing of
+        // the days they reach. One that still fails since before, and that nothing touched, changes
+        // nothing.
+        let all = is_linked_one
+            || !failing.is_disjoint(&touched.awake)
+            || touched.failing.keys().any(|item| !failing.contains(item));
+        let of = whole(&self.read).filter(|one| all || touched.awake.contains(&one.item.id));
+        let first = of.map(|bills| bills.item.owed_from).min();
+        Ok(first.map(|day| day.saturating_sub(Span::new().days(SAME_AMOUNT_DAYS))))
+    }
+
+    /// Those payments of `scope` without a link that a confirmed name fits or whose amount is a
+    /// bill's. No other can be linked, and most purchases are neither. Adds what it can't read to
+    /// `unreadable`.
+    async fn may_pay(
+        &self,
+        tx: &mut StoreTx,
+        scope: BillPaymentScope<'_>,
+        unreadable: &mut BTreeSet<String>,
+    ) -> Result<BTreeSet<TransactionId>, StoreError> {
+        let of = self.matched();
+        let names: Vec<_> = of
+            .flat_map(|one| input::confirmed(&one.records.names))
+            .collect();
+        let dates = self.matched().flat_map(|one| &self.dates[&one.item.id]);
+        let amounts: BTreeSet<i64> = dates.map(|due| due.amount().minor_units).collect();
+        if amounts.is_empty() && names.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        // Every word of a name has to be there, so one tells most payments apart.
+        let longest = names
+            .iter()
+            .filter_map(|name| name.words().max_by_key(|word| word.len()));
+        let longest = longest.collect();
+        let payments = tx.unlinked_payments(scope, &amounts, &longest).await?;
+        unreadable.extend(payments.unreadable);
+        let may = payments.rows.iter().filter(|one| {
+            amounts.contains(&one.amount_minor) || {
+                let words = input::words(one.payee.as_deref(), &one.description);
+                names.iter().any(|name| name.fits(&words))
+            }
+        });
+        Ok(may.map(|one| one.transaction).collect())
+    }
+
+    /// Brings coffer's own links to what the domain's rules say, and touches no other.
+    ///
+    /// A payment that none of the writes touched was judged before, so only what they changed can
+    /// change its answer. That bounds what is read, and so how long the write lock is held.
+    ///
+    /// One that can't be read is left out and added to `unreadable`. Nobody knows whether it still
+    /// pays its bill, so a link it has stays, and that bill takes no other payment.
+    async fn match_touched(
+        &self,
+        tx: &mut StoreTx,
+        now: Timestamp,
+        touched: &BillsTouched,
+        unreadable: &mut BTreeSet<String>,
+    ) -> Result<(), StoreError> {
+        let noted = tx.links_to_judge_again().await?;
+        let mut kept = Vec::new();
+        let mut gone = Vec::new();
+        let mut judged = Vec::new();
+        let mut taken = BTreeSet::new();
+        for one in &self.read {
+            match one {
+                ReadItem::Failing { links, paying, .. } => {
+                    kept.extend(links);
+                    taken.extend(paying);
+                }
+                ReadItem::Whole(bills) => {
+                    let again = self.judged_again(tx, bills, &noted).await?;
+                    let links = bills.records.payments.iter().map(BillPaymentRecord::link);
+                    let stay = links.filter(|link| !again.contains(link));
+                    let (none, stay): (Vec<_>, Vec<_>) = stay.partition(|link| self.is_gone(link));
+                    judged.extend(again);
+                    gone.extend(none);
+                    kept.extend(stay);
+                }
+            }
+        }
+        let since = self.since(tx, touched).await?;
+        let mut may = self
+            .may_pay(tx, BillPaymentScope::Touched, unreadable)
+            .await?;
+        if let Some(since) = since {
+            let scope = BillPaymentScope::Since(since);
+            may.extend(self.may_pay(tx, scope, unreadable).await?);
+            may.extend(gone.iter().map(|link: &BillLink| link.transaction));
+        }
+        may.extend(judged.iter().map(|link| link.transaction));
+        if may.is_empty() {
+            return Ok(());
+        }
+        may.extend(kept.iter().map(|link| link.transaction));
+
+        let payments = read_payments(tx, &may, &taken, unreadable).await?;
+        let is_unread = |link: &BillLink| {
+            !unreadable.is_empty() && unreadable.contains(&link.transaction.to_string())
+        };
+        let (stay, mut judged): (Vec<_>, Vec<_>) = judged.into_iter().partition(is_unread);
+        kept.extend(stay);
+        let held = kept.iter().filter(|link| is_unread(link));
+        let held: BTreeSet<BillId> = held.map(|link| link.bill).collect();
+
+        let of: Vec<&ItemBills> = whole(&self.read).collect();
+        let items = self.read.iter().map(|one| match one {
+            ReadItem::Failing { item, .. } => item.clone(),
+            ReadItem::Whole(bills) => {
+                let item = bills.item.id;
+                let mut dates = self.dates[&item].clone();
+                dates.retain(|due| !held.contains(&BillId { item, on: due.on() }));
+                input::bill_item(bills, dates)
+            }
+        });
+        let mut input = input::without_payments(self.day, items.collect(), &of);
+        input.payments = input::payments(payments, &kept);
+        input.links = kept;
+        let mut made: Vec<BillLink> = Vec::new();
+        let mut since = since.unwrap_or(Date::MAX);
+        loop {
+            let new = match_payments(&input);
+            // Under names, a bill that is paid can leave one bill to a payment that had none: to
+            // one from its first days on.
+            let by_name = new.iter().filter(|link| link.basis == LinkBasis::Name);
+            let oldest = by_name.map(|link| link.bill.on).min();
+            made.extend(&new);
+            input.links.extend(new);
+            let Some(from) = oldest.map(|on| on.saturating_sub(Span::new().days(EARLY_DAYS)))
+            else {
+                break;
+            };
+            if from >= since {
+                break;
+            }
+            since = from;
+            let scope = BillPaymentScope::Since(from);
+            let mut more = self.may_pay(tx, scope, unreadable).await?;
+            more.retain(|payment| !may.contains(payment));
+            if more.is_empty() {
+                break;
+            }
+            let read = read_payments(tx, &more, &taken, unreadable).await?;
+            input.payments.extend(input::payments(read, &[]));
+            may.extend(more);
+        }
+        // The payment of a bill that is gone pays another one now.
+        gone.retain(|link| made.iter().any(|new| new.transaction == link.transaction));
+        judged.extend(gone);
+        self.write(tx, now, judged, made).await
+    }
+
+    /// Writes the links `made`, and takes back those `judged` again that aren't among them.
+    async fn write(
+        &self,
+        tx: &mut StoreTx,
+        now: Timestamp,
+        judged: Vec<BillLink>,
+        made: Vec<BillLink>,
+    ) -> Result<(), StoreError> {
+        let mut made: BTreeMap<_, _> = made
+            .into_iter()
+            .map(|link| ((link.transaction, link.bill), link))
+            .collect();
+        for old in judged {
+            let key = (old.transaction, old.bill);
+            if made.get(&key) == Some(&old) {
+                made.remove(&key);
+                tx.judge_link_again(&old, None).await?;
+                self.rest_on_name(tx, &old).await?;
+                continue;
+            }
+            tx.delete_bill_payment(old.transaction, old.bill).await?;
+            audit(tx, now, "bill.unlink", &old).await?;
+        }
+        for link in made.values() {
+            let made_by = match link.basis {
+                LinkBasis::Name => LinkMadeBy::Name,
+                LinkBasis::Exact => LinkMadeBy::Exact,
+                LinkBasis::Member | LinkBasis::Agent => {
+                    return Err(StoreError::Invalid("only a person makes a person's link"));
+                }
+            };
+            let record = BillPaymentRecord {
+                transaction: link.transaction,
+                bill: link.bill,
+                amount_minor: link.amount_minor,
+                made_by,
+                created_at: now,
+            };
+            tx.put_bill_payment(&record).await?;
+            self.rest_on_name(tx, link).await?;
+            audit(tx, now, "bill.link", link).await?;
+        }
+        Ok(())
+    }
+
+    /// Notes which name `link` rests on, if it is by one.
+    async fn rest_on_name(&self, tx: &mut StoreTx, link: &BillLink) -> Result<(), StoreError> {
+        let mut items = whole(&self.read);
+        match items.find(|one| one.item.id == link.bill.item) {
+            Some(bills) if link.basis == LinkBasis::Name => {
+                let names = input::confirmed(&bills.records.names);
+                tx.rest_link_on_name(link, &names).await
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Those of coffer's links to an item's bills that are judged again, of the ones `noted` with a
+    /// reason. While the item is paused all stay, and are asked about once it is taken up again.
+    /// So does one whose payment doesn't count for now, until it does.
+    async fn judged_again(
+        &self,
+        tx: &mut StoreTx,
+        bills: &ItemBills,
+        noted: &BTreeMap<(TransactionId, BillId), WhyJudged>,
+    ) -> Result<Vec<BillLink>, StoreError> {
+        let links = bills.records.payments.iter().map(BillPaymentRecord::link);
+        let links = links.filter_map(|link| {
+            let why = noted.get(&(link.transaction, link.bill))?;
+            Some((link, *why))
+        });
+        let links: Vec<_> = links.collect();
+        if links.is_empty() || !bills.item.active || bills.awaits_first_matching {
+            return Ok(Vec::new());
+        }
+        let dates = &self.dates[&bills.item.id];
+        let standing = match Standing::read(tx, bills, dates, self.day).await {
+            Ok(standing) => standing,
+            Err(error) if error.is_database_fault() => return Err(error),
+            // Nobody knows what its payments pay, so all stay until that can be read.
+            Err(_) => return Ok(Vec::new()),
+        };
+        let mut again = Vec::new();
+        for (link, why) in links {
+            if !standing.is_judged_again(&link, why) {
+                tx.judge_link_again(&link, None).await?;
+            } else if !standing.waits(&link) {
+                again.push(link);
+            }
+        }
+        Ok(again)
+    }
+
+    /// Whether coffer's own `link` is to a date its item has no more. It counts for nothing until
+    /// the date comes back, and its payment is free until then.
+    fn is_gone(&self, link: &BillLink) -> bool {
+        is_coffers(link) && !self.bills.contains(&link.bill)
+    }
+}
+
+fn whole(read: &[ReadItem]) -> impl Iterator<Item = &ItemBills> {
+    read.iter().filter_map(|one| match one {
+        ReadItem::Whole(bills) => Some(&**bills),
+        ReadItem::Failing { .. } => None,
+    })
+}
+
+/// These payments, but for those `taken` by links that can't be read. Adds the payments that can't
+/// be to `unreadable`.
+async fn read_payments(
+    tx: &mut StoreTx,
+    these: &BTreeSet<TransactionId>,
+    taken: &BTreeSet<TransactionId>,
+    unreadable: &mut BTreeSet<String>,
+) -> Result<Vec<PaymentRow>, StoreError> {
+    let these: Vec<TransactionId> = these.difference(taken).copied().collect();
+    let read = tx
+        .payments_for_bills(BillPaymentScope::These(&these))
+        .await?;
+    unreadable.extend(read.unreadable);
+    Ok(read.rows)
+}
+
+async fn audit(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    action: &str,
+    link: &BillLink,
+) -> Result<(), StoreError> {
+    let changes = AuditChanges::new()
+        .set("item", link.bill.item)
+        .set("due_on", link.bill.on)
+        .set("amount_minor", link.amount_minor)
+        .set("basis", link.basis.as_str());
+    let entry = AuditEntry {
+        actor: AuditActor::System {
+            reason: REASON.to_owned(),
+        },
+        action: action.to_owned(),
+        entity_type: "transaction".to_owned(),
+        entity_id: link.transaction.to_string(),
+        changes,
+    };
+    tx.append_audit(now, &entry).await?;
+    Ok(())
+}
+
+/// Looks again, at once and every few minutes, at what the matching left waiting in `store`,
+/// until `shutdown` resolves.
+pub(crate) fn spawn(
+    store: Store,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let (stop, stopped) = watch::channel(false);
+        let task = tokio::spawn(supervise("bill matching", stopped.clone(), move |_| {
+            look_again_until(store.clone(), stopped.clone())
+        }));
+        shutdown.await;
+        let _ = stop.send(true);
+        if let Err(err) = task.await {
+            tracing::error!(
+                panicked = err.is_panic(),
+                "the bill matching job ended abnormally"
+            );
+        }
+    })
+}
+
+async fn look_again_until(store: Store, mut stop: watch::Receiver<bool>) {
+    let mut backoff = Backoff::default();
+    loop {
+        let delay = match look_again(&store).await {
+            Ok(()) => {
+                backoff.reset();
+                LOOK_AGAIN
+            }
+            Err(error) => {
+                tracing::error!(
+                    ?error,
+                    "looking again at unmatched bills failed; trying again"
+                );
+                backoff.next()
+            }
+        };
+        if !pause(&mut stop, delay).await {
+            return;
+        }
+    }
+}
+
+/// Matches what waits in `store`, in a transaction of its own. Takes no lock when nothing does.
+///
+/// # Errors
+///
+/// Storage failures.
+pub async fn look_again(store: &Store) -> Result<(), StoreError> {
+    if !store.bills_wait().await? {
+        return Ok(());
+    }
+    let mut tx = store.begin().await?;
+    tx.wake_waiting_bills().await?;
+    tx.commit().await
+}

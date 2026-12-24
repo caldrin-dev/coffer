@@ -36,6 +36,8 @@
 //! (see `coffer_store`'s `kept_apart`). When a merge or an un-merge ends one,
 //! what it kept from being asked is looked at again there and then.
 
+mod said;
+
 use std::collections::BTreeSet;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
@@ -48,12 +50,14 @@ use coffer_store::{
 };
 use jiff::Timestamp;
 
+pub(crate) use self::said::MERGE_CUTS_SAID;
 use super::transactions::{
     Revision, TransactionView, attribution, check_revision, current_splits, splits_value,
 };
 use super::transfer_links::discard_in_merge;
 use super::unseen::{carry_unseen_links, view_in_tx};
 use super::{Ledger, LedgerError, audit, complete_created};
+use crate::bills::{Matched, SaidOfBills};
 use crate::canonical::by_hand::{ask_about_entered, hold_records, return_to_person};
 use crate::canonical::{
     apply_imported_fields, drop_candidate, drop_stale_candidates,
@@ -115,6 +119,20 @@ fn merge_by_area(
         return Err(LedgerError::Invalid(DISCARD_UNREAD));
     }
     Ok(())
+}
+
+/// What a merge nobody agreed to would lose of `duplicate`, and what to do about it. `turned` says
+/// that it was the one asked to be kept, `cuts_said` that what was said of its bills doesn't fit.
+fn would_lose(duplicate: &TransactionRecord, turned: bool, cuts_said: bool) -> &'static str {
+    if turned {
+        MERGE_INTO_ENTERED
+    } else if cuts_said {
+        MERGE_CUTS_SAID
+    } else if duplicate.user_state().is_empty() {
+        MERGE_DROPS_ENTRY
+    } else {
+        MERGE_CONFLICT
+    }
 }
 
 /// The imported fields `record` shows.
@@ -300,8 +318,15 @@ pub(crate) async fn absorb(
         entity_id: id.to_string(),
         changes,
     };
-    let discarded = merged_away(duplicate, target.id)?;
+    let said = SaidOfBills::read(tx, duplicate.id).await?;
+    let matched = Matched::read(tx, duplicate.id).await?;
+    let discarded = said.unset(merged_away(duplicate, target.id)?);
     let (changes, listers) = delete_into(tx, target, duplicate, changes).await?;
+    let own = SaidOfBills::read(tx, target.id).await?;
+    let kept = tx.get_transaction(target.id).await?;
+    let carried = said.beside(&own, kept.amount_minor.saturating_neg());
+    let changes = carried.give(tx, target.id, changes).await?;
+    let changes = matched.give(tx, &kept, duplicate, changes).await?;
     tx.append_audit(now, &entry("transaction.merged", duplicate.id, discarded))
         .await?;
     tx.append_audit(now, &entry("transaction.merge", target.id, changes))
@@ -419,16 +444,15 @@ impl Ledger {
         } else {
             (target, duplicate)
         };
+        let first_record = target.origin == manual && !duplicate.sources.is_empty();
+        let takes_fields = first_record || (target.pending && !duplicate.pending);
+        let cuts_said =
+            said::is_cut(&mut tx, actor, &access, (&target, &duplicate), takes_fields).await?;
         // Turned, what the caller agreed to discard is what stays: that is no word about the
         // other one's.
-        if duplicate.is_someones() && (turned || !discard_duplicate_state) {
-            let conflict = if turned {
-                MERGE_INTO_ENTERED
-            } else if duplicate.user_state().is_empty() {
-                MERGE_DROPS_ENTRY
-            } else {
-                MERGE_CONFLICT
-            };
+        let has_state = duplicate.entered_by_hand || !duplicate.user_state().is_empty();
+        if (has_state || cuts_said) && (turned || !discard_duplicate_state) {
+            let conflict = would_lose(&duplicate, turned, cuts_said);
             return Err(LedgerError::Conflict(ProblemCode::MergeConflict, conflict));
         }
         if let Some(side) = &duplicate.transfer_link {
@@ -447,11 +471,10 @@ impl Ledger {
         let mut changes = AuditChanges::new()
             .set("merged", duplicate.id)
             .set("sources", moved.join(","));
-        let first_record = target.origin == manual && !duplicate.sources.is_empty();
         if first_record {
             changes = hold_records(&mut tx, target.id, changes).await?;
         }
-        if first_record || (target.pending && !duplicate.pending) {
+        if takes_fields {
             changes = apply_imported_fields(
                 &mut tx,
                 &target,
