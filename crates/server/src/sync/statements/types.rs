@@ -32,6 +32,9 @@ pub enum ImportError {
     /// Lines look like changed versions of purchases, and nobody said what to do with them.
     #[error("say whether the changed entries replace the old ones")]
     ChoiceNeeded,
+    /// They replace, and nothing says which purchase some of them do.
+    #[error("say which purchase each unclear entry replaces")]
+    PicksNeeded,
     /// Anything else, as for the other changes to what feeds an account.
     #[error(transparent)]
     Sync(SyncError),
@@ -72,7 +75,16 @@ pub struct ImportRequest<'a> {
     pub content: &'a [u8],
     /// Needed when the preview counted any.
     pub changed: Option<ChangedLines>,
+    /// When changed lines replace, one for each unclear entry of the preview.
+    pub picks: &'a [Pick],
     pub into: Target,
+}
+
+/// Which purchase an unclear entry replaces; none makes it a purchase of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pick {
+    pub entry: String,
+    pub replaces: Option<TransactionId>,
 }
 
 /// What an entry says: a line of the file, or a purchase.
@@ -82,6 +94,25 @@ pub struct Shown {
     pub cleared_on: Date,
     pub amount_minor: i64,
     pub description: String,
+    pub buyer: Option<String>,
+}
+
+/// Entries and purchases that look alike with nothing to say which entry is whose changed
+/// version, where someone worked on a purchase: only a person can say it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Unclear {
+    /// Each by what a [`Pick`] calls it, in file order.
+    pub entries: Vec<(String, Shown)>,
+    pub purchases: Vec<(TransactionId, Shown)>,
+}
+
+/// Another card that holds lines of the file.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Elsewhere {
+    pub account: AccountId,
+    pub name: String,
+    /// How many of the file's.
+    pub lines: u32,
 }
 
 /// A line that looks like a changed version of `purchase`.
@@ -95,6 +126,7 @@ pub struct ChangedEntry {
 /// The lines that look like changed versions of purchases already there.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ChangedSummary {
+    /// The entries that look like one purchase each. This and the sums leave out the unclear.
     pub count: u32,
     /// What replacing them adds to spending, in minor units.
     pub replacing_adds_minor: i64,
@@ -102,6 +134,8 @@ pub struct ChangedSummary {
     pub keeping_adds_minor: i64,
     /// The first ones, in file order.
     pub first: Vec<ChangedEntry>,
+    /// To be told apart by the person, if changed entries replace.
+    pub unclear: Vec<Unclear>,
 }
 
 /// What importing a file would do.
@@ -126,6 +160,8 @@ pub struct Preview {
     /// Purchases that are several in this file.
     pub merged_but_two: Vec<TransactionId>,
     pub changed: Option<ChangedSummary>,
+    /// The other cards that hold lines of this file: it may be theirs.
+    pub elsewhere: Vec<Elsewhere>,
 }
 
 /// Counts only: a `Debug` can reach a log line.

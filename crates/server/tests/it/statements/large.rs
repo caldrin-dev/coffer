@@ -68,6 +68,21 @@ async fn plant(world: &World, account: Target, statements: [&'static str; 2]) {
     }
 }
 
+/// 14,999 purchases on the 375 days before the fares.
+const YEAR: [&str; 2] = planted!(
+    "14999",
+    "0000cccc",
+    "date('2026-11-29', '-' || (i % 375) || ' days')",
+    "-100 - i",
+    "'SHOP ' || i"
+);
+
+/// Fills an account that has one purchase up to the limit of 20,000 entries.
+pub(super) async fn plant_the_most(world: &World, card: &Target) {
+    plant(world, card.clone(), YEAR).await;
+    plant(world, card.clone(), FARES).await;
+}
+
 #[tokio::test]
 async fn five_thousand_lines_of_one_print() {
     let world = world().await;

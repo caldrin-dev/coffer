@@ -4,17 +4,17 @@
 use std::future::Future as _;
 use std::pin::pin;
 use std::task::Poll;
+use std::time::Duration;
 
 use coffer_domain::identity::{Actor, DisplayName, Role, Username, Via};
 use coffer_domain::ids::{AccountId, MemberId, StatementOperationId};
 use coffer_domain::time::Clock as _;
-use coffer_server::ledger::accounts::AccountPatch;
 use coffer_server::sync::SyncError;
 use coffer_server::sync::statements::{
     ImportError, ImportRequest, Imported, StatementImports, Target,
 };
 use coffer_server::testkit::session_of;
-use coffer_store::NewMember;
+use coffer_store::{NewMember, Store};
 
 use super::guards::{BANK_FEEDS, account, bank_account, conflict, contents};
 use super::{COFFEE, LAYOUT, REFUND, STORE, World, counts, file, new_card, service, world};
@@ -25,6 +25,7 @@ fn request<'a>(plan: &'a str, text: &'a str, into: Target) -> ImportRequest<'a> 
         plan,
         content: text.as_bytes(),
         changed: None,
+        picks: &[],
         into,
     }
 }
@@ -50,13 +51,7 @@ impl World {
     }
 
     async fn close(&self, account: AccountId) {
-        let patch = AccountPatch {
-            closed: Some(true),
-            ..AccountPatch::default()
-        };
-        let ledger = &self.server.ledger;
-        let closed = ledger.update_account(&self.alice, account, patch).await;
-        closed.unwrap();
+        self.set_closed(account, true).await;
     }
 
     async fn member(&self, name: &str) -> Actor {
@@ -282,7 +277,6 @@ async fn who_signed_out_while_it_waited_imports_nothing() {
 
 #[tokio::test]
 async fn a_bank_and_a_statement_at_once_leave_one_of_them() {
-    // Who starts first, so that each comes first at least once.
     for bank_first in [true, false] {
         let world = world().await;
         let card = account(&world, "USD").await;
@@ -291,18 +285,48 @@ async fn a_bank_and_a_statement_at_once_leave_one_of_them() {
         let text = file(&[STORE]);
         let plan = world.preview(&text, Some(&into)).await.unwrap().plan;
         let request = request(&plan, &text, into);
-        let import = send(&world, &world.imports, &request);
-        let bind = world.server.sync.bind(&world.alice, bank, card);
-        let (imported, bound) = if bank_first {
-            let (bound, imported) = tokio::join!(bind, import);
-            (imported, bound)
+        let store = &world.server.store;
+        // Both wait for this write, in the order asked for, having checked all they check before.
+        let held = store.begin().await.unwrap();
+        let mut import = Box::pin(send(&world, &world.imports, &request));
+        let mut bind = Box::pin(world.server.sync.bind(&world.alice, bank, card));
+        if bank_first {
+            in_line(store, 1, &mut bind).await;
+            in_line(store, 2, &mut import).await;
         } else {
-            tokio::join!(import, bind)
-        };
-        match (imported, bound) {
-            (Ok(_), Err(SyncError::Conflict(_))) => assert_eq!(world.spent(card).await, 1200),
-            (refused, Ok(_)) => assert_eq!(conflict(refused), BANK_FEEDS),
-            _ => panic!("bank first: {bank_first}: exactly one feeds the account"),
+            in_line(store, 1, &mut import).await;
+            in_line(store, 2, &mut bind).await;
+        }
+        drop(held);
+        let (imported, bound) = tokio::join!(import, bind);
+        let mut tx = store.begin_read().await.unwrap();
+        let bank = tx.get_provider_account(bank).await.unwrap();
+        let fed_by_bank = bank.account == Some(card);
+        let statements = tx.statement_feed(card).await.unwrap().is_some();
+        drop(tx);
+        assert_eq!((fed_by_bank, statements), (bank_first, !bank_first));
+        if bank_first {
+            bound.unwrap();
+            assert_eq!(conflict(imported), BANK_FEEDS);
+        } else {
+            assert_eq!(counts(&imported.unwrap()), [1, 0, 0, 0]);
+            assert!(matches!(bound, Err(SyncError::Conflict(_))));
+            assert_eq!(world.spent(card).await, 1200);
+        }
+    }
+}
+
+/// Lets `write` go on until it is the `place`-th that waits to write.
+async fn in_line<F: Future + Unpin>(store: &Store, place: usize, write: &mut F) {
+    let waiting = async {
+        while store.waiting_writers_for_tests().in_line != place {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::select! {
+        _ = write => panic!("it wrote before its turn"),
+        reached = tokio::time::timeout(Duration::from_secs(8), waiting) => {
+            assert!(reached.is_ok(), "it never waited to write");
         }
     }
 }

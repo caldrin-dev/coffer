@@ -113,8 +113,8 @@ pub use sources::{CandidateRow, ImportedFields, NewSource, SourceRecord, SourceU
 pub use spending::{SpendingData, SpendingFilter};
 pub use spending_comparison::{SpendingComparisonRead, WithoutSplitsData};
 pub use statements::{
-    NewStatementImport, STATEMENT_PROVIDER, StatementCounts, StatementImportRecord, StatementLine,
-    StatementPurchase, StatementRecord,
+    HeldElsewhere, NewStatementImport, STATEMENT_PROVIDER, StatementCounts, StatementImportRecord,
+    StatementLine, StatementPurchase, StatementRecord,
 };
 pub use sync_runs::{NewSyncRun, QueuedRun, RunCounts, SyncRunRecord};
 pub use transactions::{

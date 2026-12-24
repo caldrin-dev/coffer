@@ -6,29 +6,32 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod any_order;
+mod asks;
 mod changed;
 mod guards;
 mod kept;
 mod large;
+mod limits;
 mod races;
+mod stale;
 
 use std::time::Duration;
 
 use coffer_domain::audit::AuditActor;
 use coffer_domain::identity::{Actor, Role, Via};
 use coffer_domain::ids::{AccountId, StatementOperationId, TransactionId};
-use coffer_domain::money::Currency;
 use coffer_domain::policy::AccountScope;
 use coffer_domain::time::Clock as _;
-use coffer_domain::transactions::{Buyer, Description, Notes, Payee, TransactionOrigin};
+use coffer_domain::transactions::{Buyer, Notes, Payee};
+use coffer_server::ledger::transactions::NewManualTransactionInput;
 use coffer_server::statement::{DateForm, DateOrder, Flow, Layout, Sign, TypeRow};
 use coffer_server::sync::statements::{
     ChangedLines, ImportError, ImportRequest, Imported, Preview, StatementImports, Target,
 };
 use coffer_server::testkit::{TestServer, session_of};
 use coffer_store::{
-    AuditFilter, NewTransaction, PageRequest, ProviderAccountRecord, TransactionRecord,
-    UserFieldChanges,
+    AuditFilter, PageRequest, ProviderAccountRecord, TransactionRecord, UserFieldChanges,
 };
 use jiff::civil::{Date, date};
 
@@ -131,6 +134,7 @@ impl World {
             plan: &plan,
             content: text.as_bytes(),
             changed,
+            picks: &[],
             into: into.clone(),
         };
         self.imports.import(&self.alice, &LAYOUT, &request).await
@@ -197,29 +201,21 @@ impl World {
         tx.commit().await.unwrap();
     }
 
-    /// A purchase entered by hand.
+    /// A purchase entered by hand, as a person does it: an account that takes statements goes on
+    /// taking these.
     async fn enter(&self, account: AccountId, on: Date, amount_minor: i64) -> TransactionId {
-        let mut tx = self.server.store.begin().await.unwrap();
-        let entered = tx
-            .insert_transaction(NewTransaction {
-                origin: TransactionOrigin::Manual,
-                account,
-                posted_on: on,
-                transacted_on: None,
-                pending: false,
-                amount_minor,
-                currency: Currency::parse("USD").unwrap(),
-                raw_description: Description::parse("by hand").unwrap(),
-                imported_payee: None,
-                memo: None,
-                buyer: None,
-                notes: None,
-                created_at: self.server.clock.now(),
-            })
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-        entered.id
+        let input = NewManualTransactionInput {
+            account,
+            posted_on: on,
+            minor_units: amount_minor,
+            description: "by hand".into(),
+            payee: None,
+            memo: None,
+            notes: None,
+        };
+        let ledger = &self.server.ledger;
+        let entered = ledger.create_manual_transaction(&self.alice, input, None);
+        entered.await.unwrap().id
     }
 
     /// Marks an import undone, as an undo that kept every purchase leaves it.
@@ -438,6 +434,7 @@ async fn one_import_runs_at_a_time() {
         plan,
         content: text.as_bytes(),
         changed: None,
+        picks: &[],
         into: new_card(),
     });
     // Whichever comes first waits for this write, and the other one for it.

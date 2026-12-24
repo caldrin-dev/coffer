@@ -158,6 +158,7 @@ async fn an_account_a_bank_feeds_takes_no_statement() {
         plan: "",
         content: text.as_bytes(),
         changed: None,
+        picks: &[],
         into: into.clone(),
     };
     let import = world.imports.import(&world.alice, &LAYOUT, &request).await;
@@ -272,6 +273,7 @@ async fn an_agent_never_imports() {
         plan: "",
         content: b"not even a file",
         changed: None,
+        picks: &[],
         into: new_card(),
     };
     let import = world.imports.import(&agent, &LAYOUT, &request).await;
@@ -322,6 +324,7 @@ async fn a_preview_that_no_longer_holds_is_refused() {
         plan: &plan,
         content: text.as_bytes(),
         changed: None,
+        picks: &[],
         into: card,
     };
     let stale = world.imports.import(&world.alice, &LAYOUT, &request).await;
@@ -365,6 +368,7 @@ async fn only_a_credit_card_takes_its_first_statement() {
             plan: "",
             content: text.as_bytes(),
             changed: None,
+            picks: &[],
             into,
         };
         let import = world.imports.import(&world.alice, &LAYOUT, &request).await;

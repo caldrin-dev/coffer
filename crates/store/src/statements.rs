@@ -6,7 +6,6 @@ use coffer_domain::ids::{
     StatementOperationId, TransactionId,
 };
 use coffer_domain::money::Currency;
-use coffer_domain::transactions::Description;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
@@ -15,6 +14,10 @@ use sqlx::{QueryBuilder, Row, Sqlite};
 use crate::convert::{corrupt, parsed, parsed_opt, text, time, time_opt};
 use crate::provider_accounts::ProviderAccountUpsert;
 use crate::{ProviderAccountRecord, StoreError, StoreTx};
+
+pub use around::{HeldElsewhere, StatementPurchase};
+
+mod around;
 
 /// The provider of a connection that statements feed. No bank is behind it, so
 /// [`crate::Store`]'s reads of connections and provider accounts leave it out.
@@ -85,17 +88,6 @@ pub struct StatementRecord {
 /// The line of a statement a record is a version of. Changed lines share the first one's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatementLine(String);
-
-/// What a purchase that holds a statement record shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StatementPurchase {
-    pub line: StatementLine,
-    pub transaction: TransactionId,
-    pub posted_on: Date,
-    pub transacted_on: Option<Date>,
-    pub amount_minor: i64,
-    pub description: Description,
-}
 
 fn import_from_row(row: &SqliteRow) -> Result<StatementImportRecord, StoreError> {
     let count = |column: &str| -> Result<u32, StoreError> {
@@ -329,53 +321,6 @@ impl StoreTx {
                     id: parsed(row, "id")?,
                     provider_txn_id: text(row, "provider_txn_id")?,
                     transaction: parsed(row, "transaction_id")?,
-                })
-            })
-            .collect()
-    }
-
-    /// The purchases of `account` that hold a record of `feed` and show a day from `days.0` to
-    /// `days.1`, oldest entry first.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures, or a row that no longer parses.
-    pub async fn statement_purchases(
-        &mut self,
-        account: AccountId,
-        feed: ProviderAccountId,
-        days: (Date, Date),
-    ) -> Result<Vec<StatementPurchase>, StoreError> {
-        // The plus keeps SQLite from looking through every record of the feed for each purchase,
-        // which took 10 s for 5,000 purchases beside 20,000 others.
-        // Its line is that of the record it shows, else of the last one.
-        let rows = sqlx::query(
-            "SELECT * FROM (SELECT t.id, t.posted_on, t.transacted_on, t.amount_minor, \
-                 t.raw_description, (SELECT coalesce(v.line, s.id) FROM transaction_sources s \
-                     LEFT JOIN statement_versions v ON v.source_id = s.id \
-                     WHERE s.transaction_id = t.id AND +s.provider_account_ref = ?4 \
-                     ORDER BY s.posted_on = t.posted_on AND s.amount_minor = t.amount_minor \
-                         AND s.description = t.raw_description DESC, s.id DESC LIMIT 1) AS line \
-                 FROM transactions t WHERE t.account_id = ?1 AND t.posted_on BETWEEN ?2 AND ?3) \
-             WHERE line IS NOT NULL ORDER BY id",
-        )
-        .bind(account.to_string())
-        .bind(days.0.to_string())
-        .bind(days.1.to_string())
-        .bind(feed.to_string())
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        rows.iter()
-            .map(|row| {
-                Ok(StatementPurchase {
-                    line: StatementLine(text(row, "line")?),
-                    transaction: parsed(row, "id")?,
-                    posted_on: parsed(row, "posted_on")?,
-                    transacted_on: parsed_opt(row, "transacted_on")?,
-                    amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,
-                    description: Description::parse(&text(row, "raw_description")?)
-                        .map_err(StoreError::backend)?,
                 })
             })
             .collect()

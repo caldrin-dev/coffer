@@ -432,6 +432,9 @@ pub enum Action {
     /// Add or reconnect a connection, trigger a sync, bind provider
     /// accounts.
     ManageConnections,
+    /// Import a card statement, or preview one. A person checks what a file would do before it
+    /// does, so it needs a passkey session: never an agent token's, whatever it holds.
+    ImportStatements,
     /// Remove or reconnect the connection `owner` added.
     RemoveConnection {
         owner: MemberId,
@@ -526,6 +529,7 @@ fn decide(actor: &Actor, action: Action, area: Option<WriteArea>) -> Result<(), 
             Requirement::Scope(Scope::Write)
         }
         Action::RemoveConnection { .. } => Requirement::Scope(Scope::Admin),
+        Action::ImportStatements => Requirement::SessionWithScope(Scope::Write),
         Action::ForgetConnection { owner } if owner == actor.member => {
             Requirement::SessionWithScope(Scope::Write)
         }

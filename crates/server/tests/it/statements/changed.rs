@@ -321,6 +321,15 @@ async fn a_purchase_entered_by_hand_is_asked_about() {
     assert_eq!(kept.unwrap().id, entered);
     let again = world.import(&file(&[STORE, COFFEE]), &card).await;
     assert_eq!((counts(&again), again.receipt.to_check), ([0, 0, 2, 0], 0));
+
+    // Entered after its line landed, it is asked about there and then.
+    let world = self::world().await;
+    let account = world.card(&[COFFEE, STORE]).await;
+    let line = world.purchases(account).await[1].id;
+    let entered = world.enter(account, date(2026, 11, 30), -1200).await;
+    let asked = world.server.store.get_transaction(entered).await.unwrap();
+    assert_eq!(asked.duplicate_candidates, [line]);
+    assert!(asked.entered_by_hand);
 }
 
 #[tokio::test]
