@@ -71,6 +71,9 @@ fn every_write_for_nobody_is_known() {
             // When a session was last used: only one still stored is touched. The other is
             // `create`, for tests.
             ("auth/sessions.rs", 2),
+            // Links that nobody asked for: the job that matches again the payments and bills whose
+            // matching failed, or whose day hadn't come.
+            ("bills.rs", 1),
             // Which server key the database goes with, and the operator's replacement of a
             // lost one, both from the host.
             ("cli/server_key.rs", 2),

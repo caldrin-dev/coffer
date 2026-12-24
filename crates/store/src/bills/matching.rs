@@ -28,11 +28,16 @@ use crate::{Store, StoreError, StoreTx};
 
 /// Works off what a transaction touched, as the last thing before it commits.
 pub trait BillMatcher: Debug + Send + Sync {
-    /// Never fails: what it can't match stays noted, and the write goes on.
+    /// What it can't match stays noted, and the write goes on.
+    ///
+    /// # Errors
+    ///
+    /// Only when what it wrote of a matching that failed can't be taken back. Nothing may then be
+    /// committed.
     fn match_touched<'t>(
         &'t self,
         tx: &'t mut StoreTx,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + 't>>;
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
 }
 
 /// What the writes since the last matching touched.
@@ -50,10 +55,29 @@ pub struct BillsTouched {
 pub enum BillPaymentScope<'a> {
     /// Those the writes since the last matching touched.
     Touched,
-    /// Those from a day on, and whatever a link names.
+    /// Those from a day on.
     Since(Date),
     /// These.
     These(&'a [TransactionId]),
+}
+
+/// What tells whether a payment may be a bill's at all. Whether it counts isn't read yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BriefPayment {
+    pub transaction: TransactionId,
+    /// What was paid, above 0.
+    pub amount_minor: i64,
+    pub payee: Option<String>,
+    pub description: String,
+}
+
+/// What can still be read of an item with a row that can't.
+#[derive(Debug, Clone, Default)]
+pub struct ReadableBills {
+    pub names: Vec<super::BillNameRecord>,
+    pub links: Vec<BillPaymentRecord>,
+    /// The transactions of its other links.
+    pub paying: BTreeSet<TransactionId>,
 }
 
 /// A posted payment from an account that counts, as the bank sent its texts.
@@ -79,6 +103,8 @@ pub struct ItemBills {
     /// From which month on, in the order they were written, its amount is only about what will be
     /// paid, or no longer is.
     pub approximate: Vec<(CalendarMonth, bool)>,
+    /// It was there at the upgrade, and the job of the first matching hasn't come to it.
+    pub awaits_first_matching: bool,
 }
 
 impl ItemBills {
@@ -210,7 +236,7 @@ impl StoreTx {
                 .await
                 .map_err(StoreError::from_sqlx)?;
         if is_touched {
-            matcher.match_touched(self).await;
+            matcher.match_touched(self).await?;
         }
         Ok(())
     }
@@ -335,6 +361,7 @@ impl StoreTx {
                     item,
                     records: BillRecords::default(),
                     approximate: Vec::new(),
+                    awaits_first_matching: false,
                 };
                 (bills.item.id, bills)
             })
@@ -344,6 +371,15 @@ impl StoreTx {
                 let from = parsed(row, "effective_from")?;
                 of.approximate
                     .push((from, int(row, "is_approximate")? == 1));
+            }
+        }
+        let first = sqlx::query("SELECT item_id FROM bills_first_matching")
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        for row in &first {
+            if let Some(of) = found.get_mut(&parsed(row, "item_id")?) {
+                of.awaits_first_matching = true;
             }
         }
         // Every row here goes with its item, so each has its place.
@@ -395,47 +431,51 @@ impl StoreTx {
                 ))
             })
             .collect::<Result<_, StoreError>>()?;
+        let awaits_first_matching = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM bills_first_matching WHERE item_id = ?)",
+        )
+        .bind(item.to_string())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         Ok(ItemBills {
             item: record,
             records: records(&mut self.tx, Some(item)).await?,
             approximate,
+            awaits_first_matching,
         })
     }
 
-    /// The links of `item` alone, for one whose other rows can't be read.
+    /// The names and links of an `item` with a row that no longer parses, but for such rows.
     ///
     /// # Errors
     ///
-    /// Backend failures, or a link that no longer parses.
-    pub async fn bill_payments_of_item(
+    /// Backend failures.
+    pub async fn readable_bills_of(
         &mut self,
         item: PlannedItemId,
-    ) -> Result<Vec<BillPaymentRecord>, StoreError> {
+    ) -> Result<ReadableBills, StoreError> {
+        let mut found = ReadableBills::default();
+        let rows = sqlx::query("SELECT * FROM bill_names WHERE item_id = ?")
+            .bind(item.to_string())
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        let names = rows.iter().map(super::name_from_row);
+        found.names.extend(names.filter_map(Result::ok));
         let rows = sqlx::query("SELECT * FROM bill_payments WHERE item_id = ?")
             .bind(item.to_string())
             .fetch_all(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;
-        rows.iter().map(payment_from_row).collect()
-    }
-
-    /// The names of `item` alone, for one whose other rows can't be read.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures, or a name that no longer parses.
-    pub async fn bill_names_of_item(
-        &mut self,
-        item: PlannedItemId,
-    ) -> Result<Vec<super::BillNameRecord>, StoreError> {
-        super::read(
-            &mut self.tx,
-            "bill_names",
-            Some(item),
-            "words",
-            super::name_from_row,
-        )
-        .await
+        for row in &rows {
+            if let Ok(link) = payment_from_row(row) {
+                found.links.push(link);
+            } else if let Ok(transaction) = parsed(row, "transaction_id") {
+                found.paying.insert(transaction);
+            }
+        }
+        Ok(found)
     }
 
     /// The links of these transactions, by transaction and then bill.
@@ -481,8 +521,47 @@ impl StoreTx {
         .map_err(StoreError::from_sqlx)
     }
 
-    /// The payments of `scope` that may pay a bill, by id. With `amounts`, each above 0, only
-    /// those of one of these and those that have a link.
+    /// The payments of `scope` without a link, whether or not they count yet. With `amounts`, each
+    /// above 0, only those of one of these. It reads no more than it needs, as it may read years.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn unlinked_payments(
+        &mut self,
+        scope: BillPaymentScope<'_>,
+        amounts: Option<&BTreeSet<i64>>,
+    ) -> Result<Vec<BriefPayment>, StoreError> {
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "SELECT t.id, t.amount_minor, t.imported_payee, t.raw_description FROM transactions t \
+             WHERE t.pending = 0 AND t.flag_source_removed = 0 AND t.amount_minor < 0 \
+             AND t.id NOT IN (SELECT transaction_id FROM bill_payments) AND ",
+        );
+        push_scope(&mut query, scope);
+        if let Some(amounts) = amounts {
+            // In whatever currency: the domain compares that.
+            let amounts: Vec<String> = amounts.iter().map(|paid| format!("-{paid}")).collect();
+            query.push(" AND t.amount_minor IN (SELECT value FROM json_each(");
+            query.push_bind(format!("[{}]", amounts.join(",")));
+            query.push("))");
+        }
+        let rows = query
+            .build()
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        let brief = |row: &SqliteRow| {
+            Ok(BriefPayment {
+                transaction: parsed(row, "id")?,
+                amount_minor: int(row, "amount_minor")?.saturating_neg(),
+                payee: text_opt(row, "imported_payee")?,
+                description: text(row, "raw_description")?,
+            })
+        };
+        rows.iter().map(brief).collect()
+    }
+
+    /// The payments of `scope` that count, by id.
     ///
     /// # Errors
     ///
@@ -490,34 +569,9 @@ impl StoreTx {
     pub async fn payments_for_bills(
         &mut self,
         scope: BillPaymentScope<'_>,
-        amounts: Option<&BTreeSet<i64>>,
     ) -> Result<Vec<PaymentRow>, StoreError> {
-        const LINKED: &str = "t.id IN (SELECT transaction_id FROM bill_payments)";
         let mut query = QueryBuilder::<Sqlite>::new(payments!());
-        match scope {
-            BillPaymentScope::Touched => {
-                query.push(
-                    "t.id IN (SELECT transaction_id FROM bills_to_match \
-                     WHERE transaction_id NOTNULL)",
-                );
-            }
-            BillPaymentScope::Since(day) => {
-                query.push("(t.posted_on >= ").push_bind(day.to_string());
-                query.push(" OR ").push(LINKED).push(")");
-            }
-            BillPaymentScope::These(ids) => {
-                query.push("t.id IN (SELECT value FROM json_each(");
-                let ids: Vec<String> = ids.iter().map(|id| format!("\"{id}\"")).collect();
-                query.push_bind(format!("[{}]", ids.join(","))).push("))");
-            }
-        }
-        if let Some(amounts) = amounts {
-            // In whatever currency: the domain compares that.
-            let amounts: Vec<String> = amounts.iter().map(|paid| format!("-{paid}")).collect();
-            query.push(" AND (t.amount_minor IN (SELECT value FROM json_each(");
-            query.push_bind(format!("[{}]", amounts.join(",")));
-            query.push(")) OR ").push(LINKED).push(")");
-        }
+        push_scope(&mut query, scope);
         query.push(" ORDER BY t.id, s.position");
         let rows = query
             .build()
@@ -608,6 +662,24 @@ impl StoreTx {
             .await
             .map_err(StoreError::from_sqlx)?;
         Ok(())
+    }
+}
+
+fn push_scope(query: &mut QueryBuilder<Sqlite>, scope: BillPaymentScope<'_>) {
+    match scope {
+        BillPaymentScope::Touched => {
+            query.push(
+                "t.id IN (SELECT transaction_id FROM bills_to_match WHERE transaction_id NOTNULL)",
+            );
+        }
+        BillPaymentScope::Since(day) => {
+            query.push("t.posted_on >= ").push_bind(day.to_string());
+        }
+        BillPaymentScope::These(ids) => {
+            query.push("t.id IN (SELECT value FROM json_each(");
+            let ids: Vec<String> = ids.iter().map(|id| format!("\"{id}\"")).collect();
+            query.push_bind(format!("[{}]", ids.join(","))).push("))");
+        }
     }
 }
 

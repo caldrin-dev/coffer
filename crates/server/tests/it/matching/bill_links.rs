@@ -7,10 +7,9 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
-use std::time::Instant;
-
 use axum::http::Method;
 use coffer_domain::bills::{BillId, BillName};
+use coffer_domain::identity::{Actor, Scope, TokenName, Via};
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::{Description, TransactionFlag, TransactionOrigin};
@@ -196,7 +195,7 @@ async fn a_payment_two_bills_wanted_is_linked_once_one_is_deleted() {
     let deleted = Method::DELETE;
     let (status, _) = rent
         .world
-        .send(&rent.world.admin, deleted, &uri, None)
+        .send(deleted, &uri, &rent.world.admin, None)
         .await;
 
     assert_eq!(status, 204);
@@ -221,17 +220,9 @@ async fn a_new_amount_keeps_what_a_paid_bill_was_paid_at() {
         .collect();
     assert_eq!(kept, [(date(2026, 11, 5), 1_000)]);
 
-    // Paid already, it takes no other payment.
+    // Paid already, it takes no other payment, and 8 November is too early for December's.
     rent.pay("2026-11-08", 1_200).await;
-    let linked = [
-        ("2026-11-05".to_owned(), 1_000, "exact"),
-        ("2026-12-05".to_owned(), 1_200, "exact"),
-    ];
-    assert_ne!(
-        rent.links().await,
-        linked,
-        "8 November is too early for December"
-    );
+    assert_eq!(rent.links().await, one("2026-11-05", 1_000, "exact"));
 }
 
 #[tokio::test]
@@ -314,8 +305,8 @@ async fn an_item_that_fails_stops_no_other_and_is_tried_again() {
     rent.pay("2026-11-06", 1_000).await;
 
     let mut tx = store.begin_read().await.unwrap();
-    let linked = tx.bill_payments_of_item(id(&rent.item)).await.unwrap();
-    assert_eq!(linked.len(), 1);
+    let linked = tx.readable_bills_of(id(&rent.item)).await.unwrap();
+    assert_eq!(linked.links.len(), 1);
     let touched = tx.bills_touched().await.unwrap();
     assert_eq!(touched.items.into_iter().collect::<Vec<_>>(), [broken]);
     assert_eq!(touched.failing.len(), 1);
@@ -326,6 +317,188 @@ async fn an_item_that_fails_stops_no_other_and_is_tried_again() {
         .unwrap();
     coffer_server::bills::look_again(store).await.unwrap();
     assert!(!store.bills_wait().await.unwrap());
+}
+
+/// A database that can't write a link says nothing of the item: its write goes on, no link is
+/// half made, and the item isn't noted as failing. The job matches it once the database is well.
+#[tokio::test]
+async fn a_database_fault_is_no_items_failure() {
+    let rent = rent().await;
+    rent.pay("2026-11-06", 1_200).await;
+    let store = &rent.world.server.store;
+    let fault = "CREATE TRIGGER no_audit BEFORE INSERT ON audit_events\
+                 WHEN NEW.action = 'bill.link' \
+                 BEGIN SELECT RAISE(ABORT, 'injected database fault'); END";
+    store.execute_unchecked_for_tests(fault, "").await.unwrap();
+
+    rent.change(&json!({"amount": {"minor_units": 1_200, "currency": "USD"}}))
+        .await;
+
+    assert_eq!(rent.links().await, []);
+    let mut tx = store.begin_read().await.unwrap();
+    let touched = tx.bills_touched().await.unwrap();
+    assert_eq!(touched.failing.len(), 0);
+    let noted: Vec<PlannedItemId> = touched.items.into_iter().collect();
+    assert_eq!(noted, [id(&rent.item)]);
+    drop(tx);
+
+    let mended = "DROP TRIGGER no_audit";
+    store.execute_unchecked_for_tests(mended, "").await.unwrap();
+    coffer_server::bills::look_again(store).await.unwrap();
+    assert_eq!(rent.links().await, one("2026-11-05", 1_200, "exact"));
+}
+
+/// An item of before the upgrade gets no link inside anybody's write, and one made since does. The
+/// job of the first matching takes the old one off its list, which has it matched.
+#[tokio::test]
+async fn an_item_of_before_the_upgrade_waits_for_the_first_matching() {
+    let rent = rent().await;
+    let store = &rent.world.server.store;
+    let old =
+        "INSERT INTO bills_first_matching (item_id) SELECT id FROM planned_items WHERE ? = ''";
+    store.execute_unchecked_for_tests(old, "").await.unwrap();
+    rent.pay("2026-11-06", 1_000).await;
+    rent.confirm_name().await;
+    rent.change(&json!({"name": "The rent"})).await;
+    assert_eq!(rent.links().await, []);
+    assert!(!store.bills_wait().await.unwrap());
+
+    let water = rent.world.expense("Water").await;
+    let body = outflow("Water", 3_000, water, &monthly("2026-11-07"));
+    let spend = |on, minor| rent.world.spend(rent.checking, on, minor, water);
+    spend("2026-11-08", 3_000).await;
+    rent.world.item(&body).await;
+    // A payment with the old item's name is nobody else's by its amount.
+    assert_eq!(rent.links().await, []);
+
+    let garden = rent.world.expense("Garden").await;
+    let body = outflow("Garden", 4_000, garden, &monthly("2026-11-09"));
+    let tree = json!({
+        "account": rent.checking, "posted_on": "2026-11-09", "description": "Tree nursery",
+        "minor_units": -4_000,
+    });
+    let uri = "/api/v1/transactions";
+    rent.world.admin_send(Method::POST, uri, &tree).await;
+    rent.world.item(&body).await;
+    assert_eq!(rent.links().await, one("2026-11-09", 4_000, "exact"));
+
+    let first = "DELETE FROM bills_first_matching WHERE ? = ''";
+    store.execute_unchecked_for_tests(first, "").await.unwrap();
+    coffer_server::bills::look_again(store).await.unwrap();
+    let on_rent = ("2026-11-05".to_owned(), 1_000, "name");
+    assert!(rent.links().await.contains(&on_rent));
+}
+
+/// Every two weeks from the 1st becomes monthly on the 15th. The first of the month moves there,
+/// and what paid the bill that was due then pays it no more.
+#[tokio::test]
+async fn a_bill_whose_day_another_takes_gives_its_payment_back() {
+    let (world, checking) = holding().await;
+    let category = world.expense("Rent").await;
+    let every =
+        json!({"type": "recurring", "every": 2, "unit": "weeks", "anchor_on": "2026-11-01"});
+    let item = world.item(&outflow("Rent", 1_000, category, &every)).await;
+    let rent = Rent {
+        world,
+        checking,
+        category,
+        item,
+    };
+    let first = rent.pay("2026-11-01", 1_000).await;
+    rent.pay("2026-11-15", 1_000).await;
+    assert_eq!(rent.links().await.len(), 2);
+
+    rent.change(&json!({"schedule": monthly("2026-11-15")}))
+        .await;
+
+    let stored = rent.stored().await;
+    assert_eq!(links(&stored), one("2026-11-15", 1_000, "exact"));
+    assert_eq!(stored.payments[0].transaction, first);
+}
+
+/// Paid at 10.00, planned at 12.00 since, and then due another day: the 10.00 go with the bill.
+#[tokio::test]
+async fn the_amount_a_bill_was_paid_at_moves_with_its_day() {
+    let rent = rent().await;
+    rent.pay("2026-11-06", 1_000).await;
+    rent.change(&json!({"amount": {"minor_units": 1_200, "currency": "USD"}}))
+        .await;
+
+    rent.change(&json!({"schedule": monthly("2026-11-10")}))
+        .await;
+
+    let stored = rent.stored().await;
+    assert_eq!(links(&stored), one("2026-11-10", 1_000, "exact"));
+    let kept = stored.amounts.iter();
+    let kept: Vec<_> = kept
+        .map(|one| (one.bill.on, one.amount.minor_units))
+        .collect();
+    assert_eq!(kept, [(date(2026, 11, 10), 1_000)]);
+}
+
+/// Each write reads only the payments it can matter to. Having every item looked at in full after
+/// each of them changes no link, so nothing was left out.
+#[tokio::test]
+async fn what_a_write_leaves_unread_changes_no_link() {
+    const NAMES: [&str; 5] = ["Alpha", "Beta", "Alpha Beta", "Purchase", "Gamma"];
+    let rent = rent().await;
+    let store = &rent.world.server.store;
+    let every =
+        json!({"type": "recurring", "every": 1, "unit": "weeks", "anchor_on": "2026-10-02"});
+    let mut items = Vec::new();
+    for (name, schedule) in [("alpha", &every), ("beta", &monthly("2026-10-20"))] {
+        let body = outflow(name, 1_000, rent.category, schedule);
+        let item: PlannedItemId = id(&rent.world.item(&body).await);
+        let mut tx = store.begin().await.unwrap();
+        let mut record = rent.name();
+        record.item = item;
+        record.name = BillName::new(name, false).unwrap();
+        tx.put_bill_name(&record).await.unwrap();
+        tx.commit().await.unwrap();
+        items.push(item);
+    }
+    let mut paid: Vec<TransactionId> = Vec::new();
+    let mut linked = 0;
+    let mut seed: u32 = 7;
+    let mut next = |below: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) % below
+    };
+    for step in 0..120 {
+        let mut tx = store.begin().await.unwrap();
+        if step % 5 == 4 {
+            let gone = paid.swap_remove(next(u32::try_from(paid.len()).unwrap()) as usize);
+            tx.delete_transaction(gone).await.unwrap();
+        } else {
+            let day = i8::try_from(1 + next(15)).unwrap();
+            let month = if next(2) == 0 { 10 } else { 11 };
+            let new = tx.insert_transaction(NewTransaction {
+                origin: TransactionOrigin::Manual,
+                account: rent.checking,
+                posted_on: date(2026, month, day),
+                transacted_on: None,
+                pending: false,
+                amount_minor: -[1_000, 1_000, 900, 100, 1_700][next(5) as usize],
+                currency: coffer_domain::money::Currency::parse("USD").unwrap(),
+                raw_description: Description::parse(NAMES[next(5) as usize]).unwrap(),
+                imported_payee: None,
+                memo: None,
+                notes: None,
+                created_at: rent.world.server.clock.now(),
+            });
+            paid.push(new.await.unwrap().id);
+        }
+        tx.commit().await.unwrap();
+        let narrow = rent.stored().await.payments;
+
+        let all = "INSERT INTO bills_to_match (item_id) SELECT id FROM planned_items WHERE ? = ''";
+        store.execute_unchecked_for_tests(all, "").await.unwrap();
+        coffer_server::bills::look_again(store).await.unwrap();
+
+        assert_eq!(rent.stored().await.payments, narrow, "after write {step}");
+        linked = linked.max(narrow.len());
+    }
+    assert!(linked > 8, "too few links to say anything");
 }
 
 /// Today is 15 November and the payment says the 20th: it waits, and pays once that day came.
@@ -460,88 +633,45 @@ async fn a_merge_carries_what_somebody_said_of_the_payment() {
     assert_eq!(links(&stored), one("2026-10-09", 1_250, "member"));
 }
 
-/// The first sync of `records` purchases with a plan of `items` bills, `named` or not.
-async fn synced(records: i32, items: i32, named: bool) -> std::time::Duration {
+/// Both were linked by hand. An agent can't discard the member's word of the one merged away.
+#[tokio::test]
+async fn no_agent_merges_away_what_a_member_said() {
     let world = world().await;
     let checking = account(&world).await;
-    let category = super::category(&world, "Bills").await;
-    let now = world.server.clock.now();
-    let mut tx = world.server.store.begin().await.unwrap();
-    for at in 0..items {
-        let item = tx
-            .insert_planned_item(coffer_store::NewPlannedItem {
-                name: coffer_domain::plan::PlannedItemName::parse("Bill").unwrap(),
-                category,
-                amount: coffer_domain::money::Money {
-                    minor_units: 5_000 + i64::from(at),
-                    currency: coffer_domain::money::Currency::parse("USD").unwrap(),
-                },
-                direction: coffer_domain::plan::PlanDirection::Outflow,
-                account_hint: None,
-                notes: None,
-                active: true,
-                schedule: coffer_domain::plan::PlanSchedule::Recurring {
-                    every: 1,
-                    unit: coffer_domain::plan::IntervalUnit::Months,
-                    anchor_on: date(2026, 1, 5),
-                    end_on: None,
-                },
-                spending: Some(coffer_domain::plan::PlanSpending::Bill),
-                tier: Some(coffer_domain::plan::PlanTier::MustPay),
-                written_on: date(2026, 10, 10),
-                created_at: now,
-            })
-            .await
-            .unwrap();
-        if named {
-            let letter = char::from(b'a' + u8::try_from(at % 26).unwrap());
-            tx.put_bill_name(&BillNameRecord {
-                item: item.id,
-                name: BillName::new(&format!("biller{letter}{letter}"), false).unwrap(),
-                state: BillNameState::Confirmed,
-                by: SaidBy {
-                    member: world.alice.member,
-                    agent: None,
-                },
-                at: now,
-            })
-            .await
-            .unwrap();
-        }
-    }
-    tx.commit().await.unwrap();
+    let entered = enter(&world, &checking, 10, -1_250).await;
+    said_paid(&world, entered).await;
     let link = bound_link(&world, &checking).await;
-    let listed = (0..records).map(|at| {
-        let amount = -500 - i64::from(at * 37 % 9_000);
-        let id = format!("a{at:05}");
-        let day = i8::try_from(1 + at % 10).unwrap();
-        record(&id, day, amount, &format!("SHOP NUMBER {}", at % 50), false)
-    });
-    let listed = listed.collect();
-    let started = Instant::now();
+    let listed = vec![record("a", 10, -1_250, "CORNER SHOP", false)];
     apply(&world, &link, listed, &[], window()).await;
-    started.elapsed()
-}
+    let all = transactions(&world, checking.id).await;
+    let bank = all.iter().find(|one| one.id != entered).unwrap().id;
+    said_paid(&world, bank).await;
+    let scope = Scope::Admin;
+    let token = world.server.agent_tokens.create(
+        &world.alice,
+        coffer_server::auth::Check::AssumedForTests,
+        coffer_server::auth::NewToken {
+            name: TokenName::parse("claude").unwrap(),
+            scope,
+            lifetime: None,
+            grants: Vec::new(),
+            areas: coffer_server::testkit::unlimited_areas(scope),
+        },
+    );
+    let (token, _) = token.await.unwrap();
+    let agent = Actor {
+        via: Via::Agent {
+            token: token.id,
+            scope,
+            areas: coffer_domain::policy::TokenAreas::Everything,
+        },
+        ..world.alice
+    };
 
-#[tokio::test]
-#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
-#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
-async fn a_large_sync_beside_a_plan_takes_as_long_as_without() {
-    for (records, items, named) in [
-        (5_000, 0, false),
-        (5_000, 25, false),
-        (5_000, 25, true),
-        (1, 0, false),
-        (1, 25, true),
-    ] {
-        let mut times = Vec::new();
-        for _ in 0..3 {
-            times.push(synced(records, items, named).await);
-        }
-        times.sort();
-        println!(
-            "{records} records, {items} bills, named {named}: {:.1?}",
-            times[1]
-        );
-    }
+    let merged = world.ledger.merge(&agent, entered, bank, true).await;
+
+    assert!(merged.is_err());
+    assert_eq!(transactions(&world, checking.id).await.len(), 2);
+    let by_member = world.ledger.merge(&world.alice, entered, bank, true);
+    by_member.await.unwrap();
 }

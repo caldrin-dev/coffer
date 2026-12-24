@@ -66,7 +66,7 @@ pub use balances::BalanceSnapshot;
 pub use bills::{
     BillAmountRecord, BillAnswerRecord, BillMatcher, BillNameRecord, BillNameState,
     BillPauseRecord, BillPaymentRecord, BillPaymentScope, BillRecords, BillRefusalRecord,
-    BillsTouched, ItemBills, LinkMadeBy, PaymentRow, SaidBy,
+    BillsTouched, BriefPayment, ItemBills, LinkMadeBy, PaymentRow, ReadableBills, SaidBy,
 };
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
@@ -587,7 +587,7 @@ impl StoreTx {
     ///
     /// # Errors
     ///
-    /// Fails if the database rejects the commit.
+    /// Fails if the database rejects the commit, or half a matching can't be taken back.
     pub async fn commit(mut self) -> Result<(), StoreError> {
         self.match_bills().await?;
         self.tx.commit().await.map_err(StoreError::from_sqlx)

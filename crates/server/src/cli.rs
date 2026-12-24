@@ -628,10 +628,6 @@ pub async fn serve_with(
     let scheduler = scheduler::spawn(state.clone(), stop_with_the_server(stopped.clone()));
     let rates = fx::spawn(Arc::clone(&state.fx), stop_with_the_server(stopped.clone()));
     let bills = crate::bills::spawn(state.store.clone(), stop_with_the_server(stopped.clone()));
-    let rates = async {
-        let (rates, bills) = tokio::join!(rates, bills);
-        rates.and(bills)
-    };
     let sync = Arc::clone(&state.sync);
     let serving = async {
         let stopping = Arc::clone(&sync);
@@ -657,6 +653,12 @@ pub async fn serve_with(
             tracing::error!(
                 panicked = err.is_panic(),
                 "the exchange rate jobs ended abnormally"
+            );
+        }
+        if let Err(err) = bills.await {
+            tracing::error!(
+                panicked = err.is_panic(),
+                "the bill matching job ended abnormally"
             );
         }
         served

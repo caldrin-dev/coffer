@@ -44,7 +44,7 @@ impl PlanBefore {
         let links = tx.bill_payments_of(&linked).await?;
         let links: Vec<BillLink> = links.iter().map(BillPaymentRecord::link).collect();
         let rows = tx
-            .payments_for_bills(BillPaymentScope::These(&linked), None)
+            .payments_for_bills(BillPaymentScope::These(&linked))
             .await?;
         let mut read = input::bill_item(&bills, Vec::new());
         // A paused item's bills were paid all the same.
@@ -79,36 +79,75 @@ impl PlanBefore {
         let moved = self.moved(&now, &dates);
         self.move_links(tx, &moved).await?;
 
-        let planned: BTreeMap<Date, &DueDate> = dates.iter().map(|due| (due.on(), due)).collect();
-        let kept = self.bills.records.amounts.iter().map(|one| one.bill.on);
-        let kept: BTreeSet<Date> = kept.collect();
-        for (&on, &(amount, by_payment)) in &self.paid {
-            // Somebody's word stays on its date, and so does what it closed.
-            let to = if by_payment {
-                moved.get(&on).copied().unwrap_or(on)
-            } else {
-                on
-            };
-            let differs = planned.get(&to).is_some_and(|due| due.amount() != amount);
-            if differs || (to != on && kept.contains(&on)) {
-                let bill = BillId { item, on: to };
-                tx.put_bill_amount(&BillAmountRecord { bill, amount })
-                    .await?;
-            }
-        }
         let before: BTreeMap<Date, &DueDate> =
             self.dates.iter().map(|due| (due.on(), due)).collect();
+        let planned: BTreeMap<Date, &DueDate> = dates.iter().map(|due| (due.on(), due)).collect();
+        self.keep_amounts(tx, &moved, &planned).await?;
+
+        let taken: BTreeSet<Date> = moved.values().copied().collect();
         for one in &self.bills.records.payments {
             let link = one.link();
             let on = link.bill.on;
-            if link.basis.weight() != Weight::Coffer || self.paid.contains_key(&on) {
+            if link.basis.weight() != Weight::Coffer {
                 continue;
             }
             let to = moved.get(&on).copied().unwrap_or(on);
+            // Its date has none left in the month, and another bill moved to that day.
+            let is_displaced = to == on && taken.contains(&on);
             let says = |due: &&DueDate| (due.amount(), due.category(), due.is_approximate());
-            if before.get(&on).map(says) != planned.get(&to).map(says) {
+            let changed = before.get(&on).map(says) != planned.get(&to).map(says);
+            if is_displaced || changed && !self.paid.contains_key(&on) {
                 let bill = BillId { item, on: to };
                 tx.judge_link_again(&BillLink { bill, ..link }, true)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps the amount of each paid bill that the plan now says another of. An amount kept before
+    /// goes where its bill went, so that no other bill is read at it.
+    async fn keep_amounts(
+        &self,
+        tx: &mut StoreTx,
+        moved: &BTreeMap<Date, Date>,
+        planned: &BTreeMap<Date, &DueDate>,
+    ) -> Result<(), StoreError> {
+        let item = self.bills.item.id;
+        // Somebody's word stays on its date, and so does what it closed.
+        let goes_to = |on: Date| {
+            let is_words = matches!(self.paid.get(&on), Some((_, false)));
+            let to = moved.get(&on).copied().filter(|_| !is_words);
+            to.unwrap_or(on)
+        };
+        let before = self.bills.records.amounts.iter();
+        let before: BTreeMap<Date, Money> = before.map(|one| (one.bill.on, one.amount)).collect();
+        // Those that stay come first, and one that moves to the same day stands above them.
+        let (stay, go): (Vec<_>, Vec<_>) = before
+            .iter()
+            .map(|(on, amount)| (goes_to(*on), *on, *amount))
+            .partition(|(to, on, _)| to == on);
+        let kept = stay.into_iter().chain(go);
+        let mut after: BTreeMap<Date, Money> = kept.map(|(to, _, amount)| (to, amount)).collect();
+        let taken: BTreeSet<Date> = moved.values().copied().collect();
+        for (&on, &(amount, by_payment)) in &self.paid {
+            let to = goes_to(on);
+            if by_payment && to == on && taken.contains(&on) {
+                // Another bill has its day now, and it has none.
+                continue;
+            }
+            // One whose date is gone may come back, and was paid at this all the same.
+            if planned.get(&to).is_none_or(|due| due.amount() != amount) {
+                after.insert(to, amount);
+            }
+        }
+        for on in before.keys().filter(|on| !after.contains_key(on)) {
+            tx.delete_bill_amount(BillId { item, on: *on }).await?;
+        }
+        for (on, amount) in after {
+            if before.get(&on) != Some(&amount) {
+                let bill = BillId { item, on };
+                tx.put_bill_amount(&BillAmountRecord { bill, amount })
                     .await?;
             }
         }

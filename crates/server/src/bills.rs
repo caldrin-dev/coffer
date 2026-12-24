@@ -17,8 +17,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
-use coffer_domain::bills::match_payments;
-use coffer_domain::bills::{BillId, BillLink, DueDate, EARLY_DAYS, LinkBasis, Weight};
+use coffer_domain::bills::{
+    BillId, BillLink, BillPayment, DueDate, EARLY_DAYS, LinkBasis, SAME_AMOUNT_DAYS, Weight,
+    match_payments,
+};
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
 use coffer_domain::time::Clock;
@@ -64,14 +66,8 @@ impl BillMatcher for Matcher {
     fn match_touched<'t>(
         &'t self,
         tx: &'t mut StoreTx,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + 't>> {
-        Box::pin(async move {
-            // The write itself goes on. When even noting the failure fails, so will the commit, or
-            // the note stays as it was and the next write tries again.
-            if let Err(error) = self.match_or_note(tx).await {
-                tracing::error!(?error, "what a write touched of the bills stays unmatched");
-            }
-        })
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        Box::pin(self.match_or_note(tx))
     }
 }
 
@@ -83,24 +79,44 @@ impl Matcher {
         }
     }
 
-    /// Matches what is noted, or changes no link and notes since when that fails.
+    /// Matches what is noted, or changes no link. An error only when half a matching can't be
+    /// taken back: that must not be committed.
     async fn match_or_note(&self, tx: &mut StoreTx) -> Result<(), StoreError> {
         let now = self.clock.now();
-        let touched = tx.bills_touched().await?;
-        tx.begin_bill_matching().await?;
-        match self.match_noted(tx, now, &touched).await {
-            Ok(()) => tx.keep_bill_matching().await,
+        let begun = match tx.bills_touched().await {
+            Ok(touched) => tx.begin_bill_matching().await.map(|()| touched),
+            Err(error) => Err(error),
+        };
+        let touched = match begun {
+            Ok(touched) => touched,
             Err(error) => {
-                tracing::error!(
-                    ?error,
-                    "matching payments with bills failed; trying again later"
-                );
-                tx.undo_bill_matching().await?;
-                let items = touched.items.iter();
-                let failing = items.map(|item| (*item, now)).collect();
-                tx.bills_fail(&failing).await
+                // Nothing was written, and all stays noted for the next write or the job.
+                tracing::error!(?error, "what a write touched of the bills stays unmatched");
+                return Ok(());
             }
+        };
+        let matched = match self.match_noted(tx, now, &touched).await {
+            Ok(()) => tx.keep_bill_matching().await,
+            Err(error) => Err(error),
+        };
+        let Err(error) = matched else {
+            return Ok(());
+        };
+        tx.undo_bill_matching().await?;
+        tracing::error!(
+            ?error,
+            "matching payments with bills failed; trying again later"
+        );
+        if error.is_database_fault() {
+            // That says nothing of any item. All stays noted as it was.
+            return Ok(());
         }
+        let items = touched.items.iter();
+        let failing = items.map(|item| (*item, now)).collect();
+        if let Err(error) = tx.bills_fail(&failing).await {
+            tracing::error!(?error, "since when bills stay unmatched isn't noted");
+        }
+        Ok(())
     }
 
     async fn match_noted(
@@ -114,12 +130,7 @@ impl Matcher {
         let day = now.to_zoned_datetime(zone).date();
         let month = CalendarMonth::of(day).map_err(|_| StoreError::Invalid("no such month"))?;
         let household = Household::new(input::read_items(tx, month).await?, day);
-        let may_change = !touched.items.is_empty()
-            || tx.is_linked_one_touched().await?
-            || household.may_be_paid_by_touched(tx).await?;
-        if may_change {
-            household.match_all(tx, now).await?;
-        }
+        household.match_touched(tx, now, touched).await?;
         let failing = input::failing(&household.read);
         let failing: BTreeMap<PlannedItemId, Timestamp> = failing
             .map(|item| (item, touched.failing.get(&item).copied().unwrap_or(now)))
@@ -146,54 +157,78 @@ impl Household {
         Self { day, read, dates }
     }
 
-    /// The amounts a payment without a name is looked at for: `None` when any item has a name, as
-    /// a named payment may have any amount.
-    fn amounts(&self) -> Option<BTreeSet<i64>> {
-        let is_named = self.read.iter().any(|one| match one {
-            ReadItem::Whole(bills) => !bills.records.names.is_empty(),
-            ReadItem::Failing(item, _) => !item.names.is_empty(),
-        });
-        let dates = self.dates.values().flatten();
-        (!is_named).then(|| dates.map(|due| due.amount().minor_units).collect())
+    /// The items coffer may link payments to.
+    fn matched(&self) -> impl Iterator<Item = &ItemBills> {
+        whole(&self.read).filter(|bills| !bills.awaits_first_matching && bills.item.active)
     }
 
-    /// Whether a payment that was touched, none of which is linked, may be linked by its name or
-    /// its amount. Most purchases can't, and then nothing else changes either.
-    async fn may_be_paid_by_touched(&self, tx: &mut StoreTx) -> Result<bool, StoreError> {
-        if self.read.is_empty() {
-            return Ok(false);
+    /// From which day on a payment may be judged otherwise than before: those the bills of the
+    /// touched items are compared with. `None` when only payments were touched that have no link:
+    /// nothing else changes for the others.
+    async fn since(
+        &self,
+        tx: &mut StoreTx,
+        touched: &BillsTouched,
+    ) -> Result<Option<Date>, StoreError> {
+        let is_linked_one = tx.is_linked_one_touched().await?;
+        if touched.items.is_empty() && !is_linked_one {
+            return Ok(None);
         }
-        let amounts = self.amounts();
-        let scope = BillPaymentScope::Touched;
-        let payments = tx.payments_for_bills(scope, amounts.as_ref()).await?;
-        if amounts.is_some() {
-            return Ok(!payments.is_empty());
+        // An item that can't be read, or a link that counts no more, says nothing of its days.
+        let mut failing = input::failing(&self.read);
+        let all = is_linked_one || failing.any(|item| touched.items.contains(&item));
+        let of = whole(&self.read).filter(|one| all || touched.items.contains(&one.item.id));
+        let first = of.map(|bills| bills.item.owed_from).min();
+        Ok(first.map(|day| day.saturating_sub(Span::new().days(SAME_AMOUNT_DAYS))))
+    }
+
+    /// Those payments of `scope` without a link that a confirmed name fits or whose amount is a
+    /// bill's. No other can be linked, and most purchases are neither.
+    async fn may_pay(
+        &self,
+        tx: &mut StoreTx,
+        scope: BillPaymentScope<'_>,
+    ) -> Result<BTreeSet<TransactionId>, StoreError> {
+        let of = self.matched();
+        let names: Vec<_> = of
+            .flat_map(|one| input::confirmed(&one.records.names))
+            .collect();
+        let dates = self.matched().flat_map(|one| &self.dates[&one.item.id]);
+        let amounts: BTreeSet<i64> = dates.map(|due| due.amount().minor_units).collect();
+        if amounts.is_empty() && names.is_empty() {
+            return Ok(BTreeSet::new());
         }
-        let due = self.dates.values().flatten().map(DueDate::amount);
-        let due: BTreeSet<_> = due.map(|one| (one.currency, one.minor_units)).collect();
-        let names = |one: &ReadItem| match one {
-            ReadItem::Whole(bills) => {
-                let names = bills.records.names.iter();
-                names.map(|one| one.name.clone()).collect()
+        let only = names.is_empty().then_some(&amounts);
+        let payments = tx.unlinked_payments(scope, only).await?;
+        let may = payments.iter().filter(|one| {
+            amounts.contains(&one.amount_minor) || {
+                let words = input::words(one.payee.as_deref(), &one.description);
+                names.iter().any(|name| name.fits(&words))
             }
-            ReadItem::Failing(item, _) => item.names.clone(),
-        };
-        let names: Vec<_> = self.read.iter().flat_map(names).collect();
-        Ok(payments.iter().any(|row| {
-            let words = input::words(row);
-            due.contains(&(row.amount.currency, row.amount.minor_units))
-                || names.iter().any(|name| name.fits(&words))
-        }))
+        });
+        Ok(may.map(|one| one.transaction).collect())
     }
 
     /// Brings coffer's own links to what the domain's rules say, and touches no other.
-    async fn match_all(&self, tx: &mut StoreTx, now: Timestamp) -> Result<(), StoreError> {
+    ///
+    /// A payment that none of the writes touched was judged before, so only what they changed can
+    /// change its answer. That bounds what is read, and so how long the write lock is held.
+    async fn match_touched(
+        &self,
+        tx: &mut StoreTx,
+        now: Timestamp,
+        touched: &BillsTouched,
+    ) -> Result<(), StoreError> {
         let changed = tx.links_to_judge_again().await?;
         let mut kept = Vec::new();
         let mut judged = Vec::new();
+        let mut unreadable = BTreeSet::new();
         for one in &self.read {
             match one {
-                ReadItem::Failing(_, links) => kept.extend(links),
+                ReadItem::Failing { links, paying, .. } => {
+                    kept.extend(links);
+                    unreadable.extend(paying);
+                }
                 ReadItem::Whole(bills) => {
                     let links = bills.records.payments.iter().map(BillPaymentRecord::link);
                     let (again, stay): (Vec<_>, Vec<_>) =
@@ -203,22 +238,52 @@ impl Household {
                 }
             }
         }
+        let since = self.since(tx, touched).await?;
+        let mut may = self.may_pay(tx, BillPaymentScope::Touched).await?;
+        if let Some(since) = since {
+            may.extend(self.may_pay(tx, BillPaymentScope::Since(since)).await?);
+        }
+        may.extend(judged.iter().map(|link| link.transaction));
+        if may.is_empty() {
+            return Ok(());
+        }
+        may.extend(kept.iter().map(|link| link.transaction));
+
         let of: Vec<&ItemBills> = whole(&self.read).collect();
         let items = self.read.iter().map(|one| match one {
-            ReadItem::Failing(item, _) => item.clone(),
+            ReadItem::Failing { item, .. } => item.clone(),
             ReadItem::Whole(bills) => input::bill_item(bills, self.dates[&bills.item.id].clone()),
         });
         let mut input = input::without_payments(self.day, items.collect(), &of);
-        let owed_from = of.iter().map(|bills| bills.item.owed_from).min();
-        let since = owed_from.unwrap_or(self.day);
-        let since = since.saturating_sub(Span::new().days(EARLY_DAYS));
-        let scope = BillPaymentScope::Since(since);
-        let rows = tx
-            .payments_for_bills(scope, self.amounts().as_ref())
-            .await?;
-        input.payments = input::payments(rows, &kept);
+        input.payments = read_payments(tx, &may, &kept, &unreadable).await?;
         input.links = kept;
-        let made = match_payments(&input);
+        let mut made = Vec::new();
+        let mut since = since.unwrap_or(Date::MAX);
+        loop {
+            let new = match_payments(&input);
+            // Under names, a bill that is paid can leave one bill to a payment that had none: to
+            // one from its first days on.
+            let by_name = new.iter().filter(|link| link.basis == LinkBasis::Name);
+            let oldest = by_name.map(|link| link.bill.on).min();
+            made.extend(&new);
+            input.links.extend(new);
+            let Some(from) = oldest.map(|on| on.saturating_sub(Span::new().days(EARLY_DAYS)))
+            else {
+                break;
+            };
+            if from >= since {
+                break;
+            }
+            since = from;
+            let mut more = self.may_pay(tx, BillPaymentScope::Since(from)).await?;
+            more.retain(|payment| !may.contains(payment));
+            if more.is_empty() {
+                break;
+            }
+            let read = read_payments(tx, &more, &[], &unreadable).await?;
+            input.payments.extend(read);
+            may.extend(more);
+        }
         write(tx, now, judged, made).await
     }
 
@@ -237,6 +302,7 @@ impl Household {
         };
         link.basis.weight() == Weight::Coffer
             && bills.item.active
+            && !bills.awaits_first_matching
             && (changed.contains(&(link.transaction, link.bill)) || is_gone())
     }
 }
@@ -244,8 +310,22 @@ impl Household {
 fn whole(read: &[ReadItem]) -> impl Iterator<Item = &ItemBills> {
     read.iter().filter_map(|one| match one {
         ReadItem::Whole(bills) => Some(&**bills),
-        ReadItem::Failing(..) => None,
+        ReadItem::Failing { .. } => None,
     })
+}
+
+/// These payments as the rules read them, but for those `unreadable` links may take.
+async fn read_payments(
+    tx: &mut StoreTx,
+    these: &BTreeSet<TransactionId>,
+    links: &[BillLink],
+    unreadable: &BTreeSet<TransactionId>,
+) -> Result<Vec<BillPayment>, StoreError> {
+    let these: Vec<TransactionId> = these.difference(unreadable).copied().collect();
+    let rows = tx
+        .payments_for_bills(BillPaymentScope::These(&these))
+        .await?;
+    Ok(input::payments(rows, links))
 }
 
 /// Writes the links `made`, and takes back those `judged` again that aren't among them.

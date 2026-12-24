@@ -2,12 +2,17 @@
 //! writes: triggers do it (migration 0052). A migration that rebuilds one of these tables drops its
 //! triggers without a word, and a new column may matter to the matching, so both fail here.
 
-use coffer_store::Store;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use coffer_store::{BillMatcher, Store, StoreError, StoreTx};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use tempfile::TempDir;
 
+use crate::plan::{one_off, world};
+
 /// What notes something in `bills_to_match`: each table with the writes that do.
-const NOTED: [(&str, &str); 23] = [
+const NOTED: [(&str, &str); 24] = [
     ("accounts", "UPDATE"),
     ("bill_amounts", "DELETE"),
     ("bill_amounts", "INSERT"),
@@ -24,6 +29,7 @@ const NOTED: [(&str, &str); 23] = [
     ("bill_refusals", "DELETE"),
     ("bill_refusals", "INSERT"),
     ("bill_refusals", "UPDATE"),
+    ("bills_first_matching", "DELETE"),
     // Its versions and schedules are only ever added.
     ("planned_item_schedules", "INSERT"),
     ("planned_item_versions", "INSERT"),
@@ -47,7 +53,7 @@ const NOTED_TOO: [(&str, &str); 8] = [
 ];
 
 /// The columns of a transaction that the matching doesn't read: a change of one notes nothing.
-const NOT_READ: [&str; 27] = [
+const NOT_READ: [&str; 26] = [
     "assigned_at",
     "assigned_by_agent",
     "assigned_by_member",
@@ -75,8 +81,35 @@ const NOT_READ: [&str; 27] = [
     "reviewed_by_member",
     "transacted_on",
     "updated_at",
-    "",
 ];
+
+/// Writes something and then can't take it back.
+#[derive(Debug)]
+struct HalfDone;
+
+impl BillMatcher for HalfDone {
+    fn match_touched<'t>(
+        &'t self,
+        _: &'t mut StoreTx,
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        Box::pin(async { Err(StoreError::Invalid("half done")) })
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_committed_beside_half_a_matching() {
+    let world = world().await;
+    world.store.match_bills_with(Arc::new(HalfDone));
+    let mut tx = world.store.begin().await.unwrap();
+    tx.insert_planned_item(world.new_item(one_off()))
+        .await
+        .unwrap();
+
+    assert!(tx.commit().await.is_err());
+
+    let mut tx = world.store.begin().await.unwrap();
+    assert_eq!(tx.bill_item_ids().await.unwrap(), []);
+}
 
 async fn database() -> (TempDir, SqlitePool) {
     let dir = tempfile::tempdir().unwrap();
@@ -135,7 +168,8 @@ async fn every_column_of_a_transaction_is_noted_or_known_not_to_matter() {
     let unknown: Vec<&String> = columns
         .iter()
         .filter(|column| {
-            let noted = sql.contains(&format!("NEW.{column} "));
+            let compared = ["<>", "IS NOT"].map(|differs| format!("NEW.{column} {differs} OLD."));
+            let noted = compared.iter().any(|one| sql.contains(one));
             noted == NOT_READ.contains(&column.as_str())
         })
         .collect();

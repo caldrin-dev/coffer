@@ -6,7 +6,7 @@ use coffer_domain::bills::{
     BillItem, BillLink, BillPayment, BillRefusal, BillsInput, DueDate, EARLY_DAYS, PaymentWords,
     SAME_AMOUNT_DAYS,
 };
-use coffer_domain::ids::PlannedItemId;
+use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanItemType, PlanSpending};
 use coffer_store::{BillNameState, ItemBills, PaymentRow, StoreError, StoreTx};
 use jiff::Span;
@@ -17,43 +17,62 @@ pub(super) enum ReadItem {
     Whole(Box<ItemBills>),
     /// One whose rows can't all be read. What can still be is given, so that nothing else takes
     /// its payments.
-    Failing(BillItem, Vec<BillLink>),
+    Failing {
+        item: BillItem,
+        links: Vec<BillLink>,
+        /// What a link that can't be read is of.
+        paying: BTreeSet<TransactionId>,
+    },
 }
 
 /// Every item with its bills. One that can't be read keeps no other from being read.
+///
+/// # Errors
+///
+/// A database that can't do the work, which says nothing of any item.
 pub(super) async fn read_items(
     tx: &mut StoreTx,
     month: CalendarMonth,
 ) -> Result<Vec<ReadItem>, StoreError> {
-    if let Ok(all) = tx.every_item_bills(month).await {
-        let bills = all.into_iter();
-        let bills = bills.filter(|one| one.item.schedule.item_type() != PlanItemType::Goal);
-        return Ok(bills.map(|one| ReadItem::Whole(Box::new(one))).collect());
+    match tx.every_item_bills(month).await {
+        Ok(all) => {
+            let bills = all.into_iter();
+            let bills = bills.filter(|one| one.item.schedule.item_type() != PlanItemType::Goal);
+            return Ok(bills.map(|one| ReadItem::Whole(Box::new(one))).collect());
+        }
+        Err(error) if error.is_database_fault() => return Err(error),
+        // Some row doesn't parse: which item's is found one by one.
+        Err(_) => {}
     }
     let mut read = Vec::new();
     for item in tx.bill_item_ids().await? {
         read.push(match tx.item_bills(item, month).await {
             Ok(bills) => ReadItem::Whole(Box::new(bills)),
+            Err(error) if error.is_database_fault() => return Err(error),
             Err(error) => {
                 tracing::error!(%item, ?error, "the bills of an item can't be matched");
-                let names = tx.bill_names_of_item(item).await.unwrap_or_default();
-                let links = tx.bill_payments_of_item(item).await.unwrap_or_default();
-                let bare = BillItem {
-                    item,
-                    dates: Vec::new(),
-                    owed_from: Date::MIN,
-                    names: confirmed(&names),
-                    paid_outside_from: None,
-                    matching_failed: true,
-                };
-                ReadItem::Failing(bare, links.iter().map(|one| one.link()).collect())
+                let left = tx.readable_bills_of(item).await?;
+                ReadItem::Failing {
+                    item: BillItem {
+                        item,
+                        dates: Vec::new(),
+                        owed_from: Date::MIN,
+                        names: confirmed(&left.names),
+                        paid_outside_from: None,
+                        matching_failed: true,
+                    },
+                    links: left.links.iter().map(|one| one.link()).collect(),
+                    paying: left.paying,
+                }
             }
         });
     }
     Ok(read)
 }
 
-fn confirmed(names: &[coffer_store::BillNameRecord]) -> Vec<coffer_domain::bills::BillName> {
+pub(super) fn confirmed(
+    names: &[coffer_store::BillNameRecord],
+) -> Vec<coffer_domain::bills::BillName> {
     let names = names.iter();
     let names = names.filter(|one| one.state == BillNameState::Confirmed);
     names.map(|one| one.name.clone()).collect()
@@ -130,12 +149,12 @@ pub(super) fn bill_item(bills: &ItemBills, dates: Vec<DueDate>) -> BillItem {
         owed_from: bills.item.owed_from,
         names: confirmed(&bills.records.names),
         paid_outside_from: None,
-        matching_failed: false,
+        matching_failed: bills.awaits_first_matching,
     }
 }
 
-pub(super) fn words(row: &PaymentRow) -> PaymentWords {
-    PaymentWords::new(row.payee.as_deref(), Some(&row.description))
+pub(super) fn words(payee: Option<&str>, description: &str) -> PaymentWords {
+    PaymentWords::new(payee, Some(description))
 }
 
 /// The payments of `rows` that may pay a bill, given the `links` there are. One filed to a goal is
@@ -145,7 +164,7 @@ pub(super) fn payments(rows: Vec<PaymentRow>, links: &[BillLink]) -> Vec<BillPay
     rows.into_iter()
         .filter(|row| !row.is_a_goals || linked.contains(&row.transaction))
         .filter_map(|row| {
-            let words = words(&row);
+            let words = words(row.payee.as_deref(), &row.description);
             // It has a part, and its amount is above 0: only such rows are read.
             BillPayment::new(
                 row.transaction,
@@ -194,7 +213,7 @@ pub(super) fn by_month(dates: &[DueDate]) -> BTreeMap<(i16, i8), Vec<Date>> {
 /// The ids of the items among `read` that couldn't be read whole.
 pub(super) fn failing(read: &[ReadItem]) -> impl Iterator<Item = PlannedItemId> {
     read.iter().filter_map(|one| match one {
-        ReadItem::Failing(item, _) => Some(item.item),
+        ReadItem::Failing { item, .. } => Some(item.item),
         ReadItem::Whole(_) => None,
     })
 }

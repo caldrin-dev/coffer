@@ -3,15 +3,44 @@
 -- matching design §5). The triggers below are that note: no writer can forget one. A migration that
 -- rebuilds a table here loses its triggers and has to make them again, and a test counts them.
 
--- What the matching has looked at and can do nothing about yet: an item it fails for, and a
--- payment dated after today. A job looks again, and so does the next write that touches it.
-ALTER TABLE bills_to_match ADD COLUMN waits INTEGER NOT NULL DEFAULT 0 CHECK (waits IN (0, 1));
+-- Made again, as nothing has written to it yet. A note follows what it is of, a new id included,
+-- since it only ever repeats what is there. What `waits` was looked at and can't be matched yet: an
+-- item the matching fails for, and a payment dated after today. A job looks again, and so does the
+-- next write that touches it.
+DROP TABLE bills_to_match;
+CREATE TABLE bills_to_match (
+    id INTEGER PRIMARY KEY,
+    item_id TEXT UNIQUE REFERENCES planned_items (id) ON DELETE CASCADE ON UPDATE CASCADE,
+    transaction_id TEXT UNIQUE REFERENCES transactions (id) ON DELETE CASCADE ON UPDATE CASCADE,
+    failing_since INTEGER,
+    waits INTEGER NOT NULL DEFAULT 0 CHECK (waits IN (0, 1)),
+    CHECK ((item_id IS NULL) <> (transaction_id IS NULL)),
+    CHECK (failing_since IS NULL OR item_id IS NOT NULL)
+) STRICT;
 
 -- What one of coffer's own links rests on has changed: the next matching makes it again or takes
 -- it back. Until then it stays, so that nothing is lost when that matching fails. A person's link
 -- is never judged.
 ALTER TABLE bill_payments ADD COLUMN judge_again INTEGER NOT NULL DEFAULT 0
     CHECK (judge_again IN (0, 1) AND (judge_again = 0 OR basis IN ('name', 'exact')));
+
+-- Items that coffer links no payment to by itself yet: those there were at the upgrade. The first
+-- matching reads months of payments, so it is a job's (step 5), and none of it happens inside
+-- somebody's edit. It takes each off this list, which has the item matched. An item made later is
+-- never on it.
+CREATE TABLE bills_first_matching (
+    item_id TEXT PRIMARY KEY REFERENCES planned_items (id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+INSERT INTO bills_first_matching (item_id)
+    SELECT id FROM planned_items WHERE item_type <> 'goal';
+
+CREATE TRIGGER bills_touched_by_first_matching AFTER DELETE ON bills_first_matching
+BEGIN
+    INSERT INTO bills_to_match (item_id)
+        SELECT id FROM planned_items WHERE id = OLD.item_id
+        ON CONFLICT (item_id) DO UPDATE SET waits = 0;
+END;
 
 -- Transactions.
 CREATE TRIGGER bills_touched_by_transaction AFTER INSERT ON transactions

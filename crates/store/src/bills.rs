@@ -20,7 +20,9 @@ mod matching;
 pub(crate) mod pauses;
 pub(crate) mod settled;
 
-pub use matching::{BillMatcher, BillPaymentScope, BillsTouched, ItemBills, PaymentRow};
+pub use matching::{
+    BillMatcher, BillPaymentScope, BillsTouched, BriefPayment, ItemBills, PaymentRow, ReadableBills,
+};
 pub use pauses::BillPauseRecord;
 
 const PROPOSED: &str = "proposed";
