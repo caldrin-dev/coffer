@@ -813,8 +813,11 @@ with the earlier. Both count until someone answers.
   one, is asked about again only with a new one of the same day and description. Otherwise each day's coffee
   would be asked about with one coffee a bank left out.
 - **Two records a bank listed side by side are two purchases,** as ever: neither asked about nor mergeable.
-  When both are listed in one answer later, the question ends by itself. Until then the two can be
-  merged, though one connection posted both.
+  A question ends by itself only when one answer lists both. A bank that goes back to the old id, or
+  back and forth, leaves it open: the times the two were listed overlap then, and that alone says nothing.
+  Until one answer lists both, two that were asked about can be merged, though one connection posted both,
+  and so can two someone dismissed or un-merged. A bind asks about two of one day whose times overlap like
+  that, since nobody was asked while the account was unbound.
 - **A bank that gives everything a new id at once is certain,** and asking would be one question for each
   purchase of the 88 days a whole window goes back: some 260 at three a day, all counted twice until
   answered. So a new record joins the transaction of the one left out, as a named replacement would (M2), when

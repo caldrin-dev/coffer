@@ -45,6 +45,20 @@ struct Sighted {
     last: Timestamp,
 }
 
+impl Sighted {
+    /// Whether it was last listed before `other` first was.
+    fn gone_before(self, other: Self) -> bool {
+        self.last < other.first
+    }
+
+    /// Whether it was first listed before `other`, and one of them left out later while the
+    /// other was still listed. Nothing says that an answer listed both: the bank may have
+    /// gone back to an id.
+    fn swapped_with(self, other: Self) -> bool {
+        self.first < other.first && self.last != other.last && !self.gone_before(other)
+    }
+}
+
 impl Apply<'_> {
     /// Notes the known records among those `present` in the answer that `records` leaves out.
     pub(super) async fn note_unread(
@@ -68,9 +82,8 @@ impl Apply<'_> {
         self.listed.known_since = Some(since.map_or(first_seen, |since| since.min(first_seen)));
     }
 
-    /// Ends the questions that the answer settles. `known` are the records it lists that
-    /// were known, as they were before: one that had been left out, back beside the one it was
-    /// asked about with, is another purchase.
+    /// Ends the questions that the answer settles: those about two it lists both of. `known` are
+    /// the records it lists that were known, and stored as it lists them by now.
     pub(super) async fn settle_listed_together(
         &mut self,
         known: &[SourceRecord],
@@ -78,17 +91,11 @@ impl Apply<'_> {
         for one in known {
             self.note_listed(one.first_seen_at);
         }
-        let Some(latest) = known.iter().map(|one| one.last_seen_at).max() else {
-            return Ok(());
-        };
-        let back = known.iter().filter(|one| one.last_seen_at < latest);
-        let back: HashSet<TransactionId> = back.filter_map(|one| one.transaction).collect();
-        if back.is_empty() {
-            return Ok(());
-        }
         let listed: Vec<TransactionId> = known.iter().filter_map(|one| one.transaction).collect();
-        for (asked_about, asking) in self.tx.listing_as_candidates(&listed).await? {
-            if back.contains(&asked_about) || asking.iter().any(|one| back.contains(one)) {
+        let asking = self.tx.listing_as_candidates(&listed).await?;
+        let listed: HashSet<TransactionId> = listed.into_iter().collect();
+        for (asked_about, asking) in asking {
+            if asking.iter().any(|one| listed.contains(one)) {
                 self.drop_stale_candidates(asked_about).await?;
             }
         }
@@ -228,7 +235,8 @@ impl Apply<'_> {
         for (row, sighted) in known.values() {
             let own = row.sources.iter();
             let own = own.filter(|one| one.connection == self.connection);
-            if sighted.last < came
+            // None created is listed for the first time after `came`.
+            if sighted.first < came
                 && own.clone().any(|one| !one.fields.pending)
                 && listed_by_windows(self.tx, &own.map(|one| one.provider_account).collect())
                     .await?
@@ -276,8 +284,10 @@ impl Apply<'_> {
         let pairs = pair_by_hand(&new, &lost, |new, lost| {
             let ((row, came), (other, gone)) = (known[&new], known[&lost]);
             let alike = row.posted_on == other.posted_on && row.description == other.description;
+            let same_day = row.posted_on == other.posted_on;
+            let may_be_one = gone.gone_before(came) || (same_day && gone.swapped_with(came));
             new == lost
-                || gone.last >= came.first
+                || !may_be_one
                 || apart.of(new).any(|one| one == lost)
                 || (asked.contains(&lost) && !alike)
         });

@@ -4,7 +4,7 @@
 //!
 //! A candidate pair is stale once both sides hold a posted record of the
 //! same connection: one connection reports each purchase once, so they are
-//! two purchases, unless it never listed the two side by side
+//! two purchases, unless it lists by windows and no answer of it lists both
 //! (`side_by_side`). Stale pairs are forgotten whenever a transaction gains
 //! such a record (when the sync attaches one, when a pending record is
 //! re-reported posted, and after a merge), and a flag with no candidate
@@ -25,7 +25,7 @@ use jiff::Timestamp;
 pub(crate) mod by_hand;
 pub(crate) mod side_by_side;
 
-use side_by_side::reported_as_two;
+use side_by_side::{Question, reported_as_two};
 
 /// The connections of which `sources` hold a posted record, leaving out
 /// `ignored` ones.
@@ -122,7 +122,8 @@ pub(crate) async fn drop_stale_candidates(
     }
     let apart = async |tx: &mut StoreTx, other: TransactionId| -> Result<bool, StoreError> {
         let other = tx.get_transaction(other).await?;
-        reported_as_two(tx, &current.sources, &other.sources, ignored).await
+        let (one, other) = (&current.sources, &other.sources);
+        reported_as_two(tx, one, other, ignored, Question::Asked).await
     };
     for candidate in &current.duplicate_candidates {
         if apart(tx, *candidate).await? {

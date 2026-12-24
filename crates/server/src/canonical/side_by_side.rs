@@ -5,6 +5,11 @@
 //! record it listed before and list the same purchase under a new id: two records it never listed
 //! together may be one purchase, and only a person can say. A provider that sends changes says
 //! itself what is gone, so what it leaves out is still there.
+//!
+//! A record keeps only when it was first and last listed. Two whose times don't overlap were never
+//! in one answer. Two whose times do may not have been either: the bank may have gone back to the
+//! id it had given up. So once a person was asked, only one answer that lists both says they are
+//! two.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -14,9 +19,28 @@ use coffer_store::{SourceRecord, StoreError, StoreTx};
 
 use super::posted_connections;
 
-/// Whether one of the two was gone from its provider's answers before the other came.
-fn never_side_by_side(one: &SourceRecord, other: &SourceRecord) -> bool {
+/// Whether a person was asked if two transactions are one purchase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Question {
+    /// Nobody was: what was listed at overlapping times counts as listed together.
+    Never,
+    /// Someone was, whether or not they have answered: no answer had listed the two together.
+    Asked,
+}
+
+/// Whether the times the two were listed don't overlap.
+pub(crate) fn never_side_by_side(one: &SourceRecord, other: &SourceRecord) -> bool {
     one.last_seen_at < other.first_seen_at || other.last_seen_at < one.first_seen_at
+}
+
+/// Whether the last answer that listed the one listed the other. Each provider account's records
+/// are applied at a time of their own, so for two of them overlapping times have to do.
+fn in_one_answer(one: &SourceRecord, other: &SourceRecord) -> bool {
+    if one.provider_account == other.provider_account {
+        one.last_seen_at == other.last_seen_at
+    } else {
+        !never_side_by_side(one, other)
+    }
 }
 
 fn near(one: &SourceRecord, other: &SourceRecord) -> bool {
@@ -55,7 +79,12 @@ pub(crate) async fn reported_as_two(
     one: &[SourceRecord],
     other: &[SourceRecord],
     ignored: &[&HashSet<SourceRecordId>],
+    question: Question,
 ) -> Result<bool, StoreError> {
+    let together = |a: &SourceRecord, b: &SourceRecord| match question {
+        Question::Never => !never_side_by_side(a, b),
+        Question::Asked => in_one_answer(a, b),
+    };
     let posted = posted_connections(one, ignored);
     for connection in posted.intersection(&posted_connections(other, ignored)) {
         let its = |sources: &'_ [SourceRecord]| -> Vec<SourceRecord> {
@@ -64,7 +93,7 @@ pub(crate) async fn reported_as_two(
         };
         let (one, other) = (its(one), its(other));
         let pairs = || one.iter().flat_map(|a| other.iter().map(move |b| (a, b)));
-        if !pairs().all(|(a, b)| never_side_by_side(a, b)) || !pairs().any(|(a, b)| near(a, b)) {
+        if pairs().any(|(a, b)| together(a, b)) || !pairs().any(|(a, b)| near(a, b)) {
             return Ok(true);
         }
         let fed_by = one.iter().chain(&other).map(|one| one.provider_account);
