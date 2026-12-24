@@ -64,6 +64,36 @@ fn refusing_a_payment_can_show_that_it_paid_an_older_bill() {
     assert_eq!(need(&home), 2_000);
 }
 
+/// The other way. Two weeks of 80, and 160 paid of which a member linked 10 to the second. The
+/// first lent 70 to a budget of 100. Held are 10 and 70, and the 150 not linked leave 20 of the
+/// budget's 170: 100 are needed. The second week ends, so the 160 are matched again and may be
+/// the first's, which holds 10: they take only 10 off, and 170 are needed.
+#[test]
+fn ending_a_date_can_put_its_payment_in_question() {
+    let second = date(2026, 11, 8);
+    let mut home = Home::on(date(2026, 11, 2));
+    let cleaner = home.bill(80, &[NOV, second]);
+    let paid = home.pay("TRANSFER", 160, NOV);
+    home.link(paid, cleaner, second, 10);
+    let bill = BillId {
+        item: cleaner,
+        on: NOV,
+    };
+    home.input.lent.push(BillLent {
+        bill,
+        amount_minor: 70,
+    });
+    let need = |home: &Home| {
+        let held: i64 = home.bills().iter().map(|bill| bill.held_minor).sum();
+        held + (170 - taken(home)).max(0)
+    };
+    assert_eq!(need(&home), 100);
+    home.item(cleaner).dates.pop();
+    home.input.links.clear();
+    assert_eq!(home.matches(), 0);
+    assert_eq!(need(&home), 170);
+}
+
 #[test]
 fn the_smallest_of_several_bills_bounds_it() {
     let mut home = Home::on(date(2026, 11, 10));

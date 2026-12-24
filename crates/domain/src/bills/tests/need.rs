@@ -169,6 +169,13 @@ fn brings_something_new(before: &Bills, after: &Bills) -> bool {
         if !was.is_held && bill.paid_minor > was.paid_minor {
             return true;
         }
+        // Nor this one: the payment of a date that ended is in question for another.
+        // `ending_a_date_can_put_its_payment_in_question` has the amounts.
+        let mut linked = before.iter().flat_map(|one| &one.payments);
+        let mut shown = bill.may_be_paid_by.shown.iter();
+        if linked.any(|link| shown.any(|one| one.transaction == link.transaction)) {
+            return true;
+        }
         let is_part = bill.state != BillState::Paid
             && bill.paid_minor > was.paid_minor
             && !bill.may_be_paid_by.shown.is_empty();
