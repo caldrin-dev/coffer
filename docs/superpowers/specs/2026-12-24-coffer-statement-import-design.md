@@ -42,9 +42,15 @@ file: a word Apple adds later costs one refused file, never a purchase counted a
 ### 2.2 The reader
 
 A pure function, in `crates/server/src/statement/`: the text, a layout and the household's today in; the currency and the
-lines, or the first error, out. The text may start with a byte order mark, and the `csv` crate (new) splits it. Columns are
-found by exact name in any order; unknown ones are ignored. An amount is an optional `-`, 1 to 12 digits and, if there is a
-point, exactly the currency's decimals. What can't be stored whole refuses the file, rather than being cut.
+lines, or the first error, out. The text may start with one byte order mark (a second is `not_text`), and the `csv` crate
+(new) splits it. A field that opens with a quote must close it, at its end. A quote inside a field that didn't open with one
+is an ordinary character (`12" PIZZA`): nothing is lost, and refusing a month of purchases for it would help nobody. Columns
+are found by exact name in any order; unknown ones are ignored. An amount is an optional `-`, 1 to 12 digits and, if there
+is a point, exactly the currency's decimals. What can't be stored whole refuses the file, rather than being cut.
+
+Characters that show nothing (Unicode format characters, such as a zero-width space or a text direction mark) are removed
+from the description, merchant and buyer, as from other text a provider sends. Surrounding whitespace is then trimmed, and
+a description with nothing left counts as empty. Lengths count what is left.
 
 | Refused | Code |
 |---|---|
@@ -64,9 +70,10 @@ text is neither logged nor kept. Its records are, and the audit log has their de
 ## 3. Which lines are already there
 
 A line has no id. Its **print** is: transaction date, clearing date, signed amount in minor units, currency, description
-with runs of spaces made one, and buyer the same way (empty when there is none). Not merchant, type or category, which
-Apple may tidy later. The print's digest is BLAKE3 over a version and these fields, each after its length. A record's id
-is `s1:<digest in hex>:<number>`, 72 characters at most.
+in one Unicode form (NFC, so that an accented letter written in one piece or two is the same) with runs of spaces made
+one, and buyer the same way (empty when there is none). The stored text stays as read. Not merchant, type or category,
+which Apple may tidy later. The print's digest is BLAKE3 over a version and these fields, each after its length. A record's
+id is `s1:<digest in hex>:<number>`, where the number fits 32 bits: 78 characters at most.
 
 > **For a print the file lists n times, with m records of it there: the import lists the n lowest-numbered of them. If m is
 > less than n, it first adds n − m, numbered on from the highest there.**
