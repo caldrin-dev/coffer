@@ -94,7 +94,7 @@ async fn an_app_in_daily_use_still_ends_a_year_after_its_passkey() {
     server.clock.advance(day * 45 - second);
     let (status, session) = current(&server, &token).await;
     assert_eq!(status, StatusCode::OK, "its last second");
-    assert!(session["expires_at"] == session["latest_expires_at"]);
+    assert_eq!(session["expires_at"], session["latest_expires_at"]);
 
     server.clock.advance(second);
 
