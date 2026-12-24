@@ -3,39 +3,86 @@
 //! the new record another purchase. So both stay and a person is asked, each purchase in one
 //! question at most.
 //!
+//! An answer says nothing of the days it doesn't cover, so nothing of those days is left out of it.
+//!
 //! A bank that gives every record a new id at once would double months of history and ask about
-//! each. That one case is certain, so there each new record joins the transaction it had: see
-//! [`Apply::join_renamed`].
+//! each: that one case is in [`super::renamed`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use coffer_domain::ids::{SourceRecordId, TransactionId};
-use coffer_domain::matching::{
-    DATE_TOLERANCE_DAYS, Incoming, Replaced, Shown, pair_by_hand, words_of,
-};
+use coffer_domain::matching::{DATE_TOLERANCE_DAYS, Shown, pair_by_hand, words_of};
 use coffer_store::{AccountRecord, CandidateRow, SourceRecord};
 use jiff::civil::Date;
 use jiff::{Span, Timestamp};
 
 use super::kept_apart::Pairs;
-use super::matching::Unplaced;
-use super::{Apply, Record};
+use super::{Apply, Coverage, Record};
 use crate::canonical::side_by_side::listed_by_windows;
 use crate::sync::SyncError;
+use crate::sync::dating::Zones;
 
-/// The fewest purchases, no two of one amount and description, that have to come back under new
-/// ids together to be known as a renaming. Fewer are few questions.
-const FEWEST_RENAMED: usize = 5;
-
-/// What the answer being applied lists that coffer knew before.
+/// What the answers being applied list that coffer knew before, and the days they cover.
 #[derive(Debug, Default)]
 pub(super) struct Listed {
-    /// It is an answer: a binding only places what was held.
-    answered: bool,
+    covers: Covers,
     /// When the record known longest of those listed was first seen.
     known_since: Option<Timestamp>,
     /// The known records listed in a form that can't be used: they aren't left out.
     unread: HashSet<SourceRecordId>,
+}
+
+/// From which day on an answer says what there is.
+#[derive(Debug)]
+enum Covers {
+    /// The one answer of a sync, whose first midnight and the stored days are read in the zones.
+    Answer { from: Date, zones: Option<Zones> },
+    /// Those that brought the held records of a binding, by when. Nothing keeps their first day,
+    /// but each went back to the earliest record it is known to have listed.
+    Held(BTreeMap<Timestamp, Date>),
+}
+
+impl Default for Covers {
+    fn default() -> Self {
+        Self::Held(BTreeMap::new())
+    }
+}
+
+impl Listed {
+    /// The first day the answer of a sync covers; `None` for a binding, or an answer with changes
+    /// only.
+    pub(super) fn covered_from(&self) -> Option<Date> {
+        match &self.covers {
+            Covers::Answer { from, .. } => Some(*from),
+            Covers::Held(_) => None,
+        }
+    }
+
+    /// Whether the answer that came at `at` covers the day of `source`.
+    pub(super) fn covered(&self, source: &SourceRecord, at: Timestamp) -> bool {
+        let day = source.fields.posted_on;
+        match &self.covers {
+            Covers::Answer { from, zones } => {
+                let precedes = |zones: &Zones| zones.may_precede_window(source, *from);
+                day >= *from && !zones.as_ref().is_some_and(precedes)
+            }
+            Covers::Held(answers) => answers.get(&at).is_some_and(|from| day >= *from),
+        }
+    }
+
+    pub(super) fn is_unread(&self, source: &SourceRecord) -> bool {
+        self.unread.contains(&source.id)
+    }
+
+    /// Whether a record the answer lists was known at `at` already.
+    pub(super) fn knew_at(&self, at: Timestamp) -> bool {
+        self.known_since.is_some_and(|since| since <= at)
+    }
+
+    fn note(&mut self, first_seen: Timestamp) {
+        let since = self.known_since;
+        self.known_since = Some(since.map_or(first_seen, |since| since.min(first_seen)));
+    }
 }
 
 /// When the connection first and last listed a transaction.
@@ -60,26 +107,43 @@ impl Sighted {
 }
 
 impl Apply<'_> {
-    /// Notes the known records among those `present` in the answer that `records` leaves out.
-    pub(super) async fn note_unread(
+    /// Notes the days the answer covers, and the known records among those `present` in it that
+    /// `records` leaves out.
+    pub(super) async fn note_answer(
         &mut self,
+        (coverage, zones): (Coverage, Option<&Zones>),
         present: &HashSet<String>,
         records: &[Record],
     ) -> Result<(), SyncError> {
-        self.listed.answered = true;
+        if let Coverage::Window { start: from }
+        | Coverage::HeardWindow {
+            covered_from: from, ..
+        } = coverage
+        {
+            let zones = zones.cloned();
+            self.listed.covers = Covers::Answer { from, zones };
+        }
         let read: HashSet<&str> = records.iter().map(|one| one.provider_id.as_str()).collect();
         for id in present.iter().filter(|id| !read.contains(id.as_str())) {
             if let Some(known) = self.tx.find_source(self.connection, id).await? {
-                self.note_listed(known.first_seen_at);
+                self.listed.note(known.first_seen_at);
                 self.listed.unread.insert(known.id);
             }
         }
         Ok(())
     }
 
-    fn note_listed(&mut self, first_seen: Timestamp) {
-        let since = self.listed.known_since;
-        self.listed.known_since = Some(since.map_or(first_seen, |since| since.min(first_seen)));
+    /// Notes what the answers that brought `held` cover.
+    pub(super) fn note_held(&mut self, held: &[SourceRecord]) {
+        let mut answers: BTreeMap<Timestamp, Date> = BTreeMap::new();
+        for one in held {
+            let day = one.fields.posted_on;
+            for at in [one.first_seen_at, one.last_seen_at] {
+                let from = answers.entry(at).or_insert(day);
+                *from = day.min(*from);
+            }
+        }
+        self.listed.covers = Covers::Held(answers);
     }
 
     /// Ends the questions that the answer settles: those about two it lists both of. `known` are
@@ -89,7 +153,7 @@ impl Apply<'_> {
         known: &[SourceRecord],
     ) -> Result<(), SyncError> {
         for one in known {
-            self.note_listed(one.first_seen_at);
+            self.listed.note(one.first_seen_at);
         }
         let listed: Vec<TransactionId> = known.iter().filter_map(|one| one.transaction).collect();
         let asking = self.tx.listing_as_candidates(&listed).await?;
@@ -109,91 +173,13 @@ impl Apply<'_> {
         let own: Vec<&SourceRecord> = own
             .filter(|one| one.connection == self.connection)
             .collect();
-        if own.iter().any(|one| self.listed.unread.contains(&one.id)) {
+        if own.iter().any(|one| self.listed.is_unread(one)) {
             return None;
         }
         Some(Sighted {
             first: own.iter().map(|one| one.first_seen_at).min()?,
             last: own.iter().map(|one| one.last_seen_at).max()?,
         })
-    }
-
-    /// Has each record of `incoming` join the transaction it had, when the bank has given
-    /// new ids to all it lists. That is certain when all of this holds:
-    ///
-    /// - no record listed was already known when those left out were last listed;
-    /// - each has exactly the day, amount and description of the one left out, and as many
-    ///   are new as are left out;
-    /// - they are [`FEWEST_RENAMED`] different purchases at least.
-    ///
-    /// Purchases made anew would have to repeat each of those left out. Nothing is removed: the
-    /// transaction holds both records, and un-merging takes one out.
-    pub(super) async fn join_renamed(
-        &mut self,
-        new: &[Unplaced],
-        incoming: &mut [Incoming],
-        rows: &HashMap<TransactionId, CandidateRow>,
-    ) -> Result<(), SyncError> {
-        if !self.listed.answered {
-            return Ok(());
-        }
-        let mut lost: BTreeMap<(Date, i64, &str), Vec<TransactionId>> = BTreeMap::new();
-        for row in rows.values() {
-            let Some(sighted) = self.sighted(row) else {
-                continue;
-            };
-            let known_since = self.listed.known_since;
-            if sighted.last >= self.now || known_since.is_some_and(|since| since <= sighted.last) {
-                continue;
-            }
-            let own = row
-                .sources
-                .iter()
-                .filter(|one| one.provider_account == self.provider_account && !one.fields.pending);
-            if let Some(latest) = own.max_by_key(|one| (one.first_seen_at, one.id)) {
-                let fields = &latest.fields;
-                let purchase = (
-                    fields.posted_on,
-                    fields.amount_minor,
-                    fields.description.as_str(),
-                );
-                lost.entry(purchase).or_default().push(row.transaction);
-            }
-        }
-        let mut found: BTreeMap<(Date, i64, &str), Vec<usize>> = BTreeMap::new();
-        for (place, one) in new.iter().enumerate() {
-            let fields = &one.record.fields;
-            if !fields.pending && incoming[place].replaces.is_none() {
-                let purchase = (
-                    fields.posted_on,
-                    fields.amount_minor,
-                    fields.description.as_str(),
-                );
-                found.entry(purchase).or_default().push(place);
-            }
-        }
-        found.retain(|purchase, places| {
-            lost.get(purchase)
-                .is_some_and(|lost| lost.len() == places.len())
-        });
-        let different: BTreeSet<(i64, &str)> = found
-            .keys()
-            .map(|(_, amount, words)| (*amount, *words))
-            .collect();
-        if different.len() < FEWEST_RENAMED
-            || !listed_by_windows(self.tx, &BTreeSet::from([self.provider_account])).await?
-        {
-            return Ok(());
-        }
-        for (purchase, mut places) in found {
-            places.sort_by(|&a, &b| incoming[a].id.cmp(&incoming[b].id));
-            let mut had = lost.remove(&purchase).unwrap_or_default();
-            had.sort_unstable();
-            for (place, transaction) in places.into_iter().zip(had) {
-                incoming[place].replaces = Some(Replaced::Transaction(transaction));
-            }
-        }
-        Ok(())
     }
 
     /// Asks about each transaction created that may be one the connection had stopped listing

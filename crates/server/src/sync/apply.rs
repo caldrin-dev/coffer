@@ -50,6 +50,7 @@ mod record;
 mod regrouping;
 mod rejoining;
 mod relisted;
+mod renamed;
 mod retiring;
 
 /// The reason every sync change is attributed to.
@@ -132,8 +133,11 @@ pub enum Coverage {
     /// `silent_from`, while today starts at `today_from`: an absent pending record last
     /// reported between the two has vanished only if a record of the fetch posts it or, while
     /// its provider account is unbound, takes its place: the bank said nothing of it since.
+    /// `covered_from` is the first day the bank was asked about. `start` can be older: a pending
+    /// record from before a whole window is no longer open either.
     HeardWindow {
         start: Date,
+        covered_from: Date,
         silent_from: Timestamp,
         today_from: Timestamp,
     },
@@ -333,7 +337,9 @@ pub(super) async fn apply_account_batch_beside(
     if let Some(account) = &batch.account {
         apply.latest_before = apply.tx.latest_record_of(provider_account.id).await?;
         apply.told = apply.tx.kept_apart(account.id, &[]).await?;
-        apply.note_unread(&present, &records).await?;
+        apply
+            .note_answer((batch.coverage, zones), &present, &records)
+            .await?;
     }
 
     // 1. The vanished set; nothing is deleted yet.
@@ -354,6 +360,7 @@ pub(super) async fn apply_account_batch_beside(
             start,
             silent_from,
             today_from,
+            ..
         } => Some((start, Some(silent_from..today_from))),
         Coverage::Delta => None,
     };

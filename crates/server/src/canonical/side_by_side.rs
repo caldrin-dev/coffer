@@ -67,6 +67,44 @@ pub(crate) async fn listed_by_windows(
     Ok(true)
 }
 
+/// A person took `moved` out of the transaction of `left`: none of these is another under a new
+/// id from now on, so a bind doesn't put them together by that name, and if the person does, no
+/// answer parts them. A name a provider gave itself stays.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(crate) async fn forget_renamed(
+    tx: &mut StoreTx,
+    moved: &SourceRecord,
+    left: &[&SourceRecord],
+) -> Result<(), StoreError> {
+    let names = |one: &SourceRecord, other: &SourceRecord| {
+        !one.fields.pending
+            && !other.fields.pending
+            && one.provider_account == other.provider_account
+            && one.replaces.as_ref() == Some(&other.provider_txn_id)
+    };
+    let mut naming = BTreeSet::new();
+    for other in left {
+        if names(moved, other) {
+            naming.insert(moved.id);
+        }
+        if names(other, moved) {
+            naming.insert(other.id);
+        }
+    }
+    if naming.is_empty()
+        || !listed_by_windows(tx, &BTreeSet::from([moved.provider_account])).await?
+    {
+        return Ok(());
+    }
+    for one in naming {
+        tx.forget_renamed(one).await?;
+    }
+    Ok(())
+}
+
 /// Whether a connection has a posted record in both `one` and `other`, the records of two
 /// transactions, that make them two purchases. The posted records `ignored`, such as ones a sync
 /// is about to remove, make nothing two, but still say what was listed beside them.

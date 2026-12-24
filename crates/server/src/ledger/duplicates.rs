@@ -50,7 +50,7 @@ use super::{Ledger, LedgerError, audit, complete_created};
 use crate::canonical::by_hand::{ask_about_entered, hold_records, return_to_person};
 use crate::canonical::{
     apply_imported_fields, drop_candidate, drop_stale_candidates,
-    side_by_side::{Question, reported_as_two},
+    side_by_side::{Question, forget_renamed, reported_as_two},
 };
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
@@ -480,6 +480,7 @@ impl Ledger {
             .await?;
         let told = tx.kept_apart(current.account, &[]).await?;
         tx.attach_source(source, created.id).await?;
+        forget_renamed(&mut tx, moving, &remaining).await?;
         tx.keep_apart(current.id, &[created.id]).await?;
         let changes = AuditChanges::new()
             .unset("source", source)

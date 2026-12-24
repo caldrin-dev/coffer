@@ -183,6 +183,7 @@ impl Apply<'_> {
                 new.push(Unplaced::of_sync(record, held));
             }
         }
+        self.part_listed_together(account, &listed).await?;
         self.settle_listed_together(&listed).await?;
         self.place_new(account, new, repriced).await
     }
@@ -247,7 +248,9 @@ impl Apply<'_> {
             return Ok(());
         };
         let around = self.around(account, first, last).await?;
-        self.join_renamed(&new, &mut incoming, &around.rows).await?;
+        let renamed = self
+            .join_renamed(account, &new, &mut incoming, &around.rows)
+            .await?;
         let placements = place(&incoming, &around.candidates);
 
         let mut placed = Placed {
@@ -256,6 +259,12 @@ impl Apply<'_> {
         };
         self.join_found(&new, &placements, &incoming, &around, &mut placed)
             .await?;
+        let renamed: Vec<(&str, &str)> = renamed
+            .iter()
+            .filter(|one| placements[one.place] == Placement::Join(one.transaction))
+            .map(|one| (incoming[one.place].id.as_str(), one.was.as_str()))
+            .collect();
+        self.tx.remember_renamed(self.connection, &renamed).await?;
         if new.iter().any(|one| one.moving.is_some()) {
             // On the heap: only a binding needs it, and every sync holds this future.
             Box::pin(self.settle_named(&new, &placements, &incoming, &mut placed)).await?;
@@ -703,7 +712,7 @@ impl Apply<'_> {
 
     /// Creates an imported transaction for `record`, flagged as a possible
     /// duplicate of `others` when there are any.
-    async fn create(
+    pub(super) async fn create(
         &mut self,
         account: &AccountRecord,
         record: &Record,

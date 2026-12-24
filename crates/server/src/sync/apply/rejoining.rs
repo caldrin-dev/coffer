@@ -78,11 +78,13 @@ pub async fn apply_held(
     if provider_account.account != Some(account.id) {
         return Err(SyncError::Invalid(BINDING_MISMATCH));
     }
-    let held = tx.held_sources(provider_account.id).await?.into_iter();
-    let (held, other): (Vec<_>, Vec<_>) =
-        held.partition(|source| source.currency == Some(account.currency));
+    let held = tx.held_sources(provider_account.id).await?;
     let vanishing = HashSet::new();
     let mut apply = Apply::new(tx, now, &provider_account, &vanishing);
+    apply.note_held(&held);
+    let (held, other): (Vec<_>, Vec<_>) = held
+        .into_iter()
+        .partition(|source| source.currency == Some(account.currency));
     apply.report.other_currency = u32::try_from(other.len()).unwrap_or(u32::MAX);
     apply.told = apply.tx.kept_apart(account.id, &[]).await?;
     let (new, repriced) = apply.rejoin_or_move(&account, by, held).await?;

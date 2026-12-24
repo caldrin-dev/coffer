@@ -4,7 +4,7 @@
 use super::super::txn;
 use super::{Bank, history, worded};
 use coffer_server::ledger::LedgerError;
-use coffer_server::sync::provider::ProviderTransaction;
+use coffer_server::sync::provider::{ProviderKind, ProviderTransaction};
 use jiff::civil::Date;
 
 /// Five purchases of one day, their ids starting with `prefix`.
@@ -189,6 +189,89 @@ async fn two_a_person_joined_again_stay_one_when_the_bank_lists_both() {
     both.push(old[0].clone());
     bank.lists(&both).await;
     assert_eq!(bank.counts().await, (8, 0));
+}
+
+/// Someone said the two are two purchases: no name puts them together again.
+#[tokio::test]
+async fn two_joined_that_a_person_parted_stay_two_after_a_bind() {
+    for elsewhere in [false, true] {
+        let mut bank = Bank::new().await;
+        let (old, new) = (history(&bank, 8, "old"), history(&bank, 8, "new"));
+        bank.lists(&old).await;
+        bank.lists(&new).await;
+        bank.unmerge("new-0").await;
+        assert_eq!(bank.counts().await, (9, 0));
+        bank.unbind().await;
+        if elsewhere {
+            bank.account = bank.world.account("Another", "USD").await;
+        }
+        bank.bind().await;
+        assert_eq!(bank.counts().await, (9, 0), "elsewhere: {elsewhere}");
+        bank.lists(&new).await;
+        assert_eq!(bank.counts().await, (9, 0), "elsewhere: {elsewhere}");
+    }
+}
+
+/// Where the transactions stay with another provider's records, the ids are placed as new in the
+/// account they go to: each names the one it was, so the two are still one.
+#[tokio::test]
+async fn two_joined_are_one_in_another_account_they_go_to() {
+    let mut bank = Bank::new().await;
+    let (old, new) = (history(&bank, 8, "old"), history(&bank, 8, "new"));
+    bank.lists(&old).await;
+    let (first, stays) = (bank.world.connection, bank.account);
+    bank.also_fed_by(ProviderKind::SimpleFin, "acct-2").await;
+    let theirs: Vec<_> = history(&bank, 8, "their");
+    let theirs: Vec<_> = theirs
+        .into_iter()
+        .zip(&old)
+        .map(|(one, old)| ProviderTransaction {
+            posted_on: old.posted_on,
+            ..one
+        })
+        .collect();
+    bank.lists_as("acct-2", 88, &theirs).await;
+    bank.world.connection = first;
+    bank.lists(&new).await;
+    assert_eq!(bank.counts().await, (8, 0));
+    bank.unbind().await;
+    bank.account = bank.world.account("Another", "USD").await;
+    bank.bind().await;
+    assert_eq!(bank.counts().await, (8, 0), "where they went");
+    assert_eq!(bank.holding("new-3").await.sources.len(), 2);
+    bank.account = stays;
+    assert_eq!(bank.counts().await, (8, 0), "where they were");
+}
+
+/// What a person answered about a transaction holds for it once the bank has undone the join.
+#[tokio::test]
+async fn an_answer_about_two_joined_stays_with_the_first_one() {
+    let bank = Bank::new().await;
+    let (mut old, new) = (history(&bank, 8, "old"), history(&bank, 8, "new"));
+    bank.lists(&old).await;
+    bank.lists(&new).await;
+    // Another id for one of them, which a person says is another purchase.
+    let mut third = new.clone();
+    third[0].provider_id = "third".into();
+    bank.lists(&third).await;
+    assert_eq!(bank.counts().await, (9, 1));
+    bank.dismiss(&bank.holding("third").await).await;
+    let (first, other) = (
+        bank.holding("old-0").await.id,
+        bank.holding("third").await.id,
+    );
+    let told = |bank: &Bank| {
+        let store = bank.world.server.store.clone();
+        async move {
+            let mut tx = store.begin().await.unwrap();
+            tx.told_apart_from(first).await.unwrap()
+        }
+    };
+    assert_eq!(told(&bank).await, [other]);
+    old.truncate(1);
+    bank.lists(&[old, new].concat()).await;
+    assert_eq!(bank.counts().await, (10, 0));
+    assert_eq!(told(&bank).await, [other], "still answered");
 }
 
 #[tokio::test]

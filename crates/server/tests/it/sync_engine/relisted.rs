@@ -302,8 +302,8 @@ async fn the_first_day_of_the_window_is_asked_about_too() {
     let bank = Bank::new().await;
     let day = bank.world.days_ago(5);
     bank.lists(&[txn("p-1", day, "-42.10")]).await;
-    // A day later it is six days ago, and the window starts there.
-    bank.lists_since(6, &[txn("p-2", day, "-42.10")]).await;
+    // Each answer comes a day later, so by then it is seven days ago, and the window starts there.
+    bank.lists_since(7,&[txn("p-2", day, "-42.10")]).await;
     assert_eq!(bank.counts().await, (2, 1));
 }
 
@@ -376,7 +376,8 @@ async fn a_rename_seen_in_two_windows_asks_nothing() {
     let bank = Bank::new().await;
     let (old, new) = (history(&bank, 60, "old"), history(&bank, 60, "new"));
     bank.lists(&old).await;
-    bank.lists_since(20, &new[..15]).await;
+    // By then the fifteenth is 18 days ago, and the next one is from before the window.
+    bank.lists_since(18, &new[..15]).await;
     assert_eq!(bank.counts().await, (60, 0), "the last days");
     bank.lists(&new).await;
     assert_eq!(bank.counts().await, (60, 0), "the rest");
