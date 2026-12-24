@@ -21,7 +21,7 @@ use super::kept_balances::{FEED, balance_of};
 use super::{World, reported, txn, world};
 
 impl World {
-    async fn unbind_feed(&self) -> Result<UnbindView, SyncError> {
+    pub(super) async fn unbind_feed(&self) -> Result<UnbindView, SyncError> {
         let feed = self.provider_account(FEED).await;
         let sync = &self.server.sync;
         let preview = sync.unbind_preview(&self.alice, feed.id).await?;

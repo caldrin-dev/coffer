@@ -12,7 +12,8 @@
 //!   the transaction or revised it away from its splits, and its row's `left_out` says
 //!   how much. Money that lowers `actual`, such as a refund, keeps counting.
 //! - A possible duplicate keeps counting, since it may be real, and its row's
-//!   `possible_duplicate` says how much of `actual` it is.
+//!   `possible_duplicate` says how much of `actual` it is. One that lowers `actual` is said
+//!   apart, in `possible_duplicate_lowering`.
 //! - A split linked to a goal counts on the goal's line and never in its category.
 //! - Categorized money on an account that isn't the household's is never in `actual`
 //!   (spec §8.11 B10), and `not_the_households` says how much, per month and currency.
@@ -105,6 +106,8 @@ pub struct GoalMonth {
     /// Charges that don't count against the goal: removed, revised or possibly
     /// duplicates (R10a).
     pub left_out_minor: i64,
+    /// The magnitude by which possible duplicates, such as refunds, lower `spent_minor`.
+    pub possible_duplicate_lowering_minor: i64,
 }
 
 /// A category's splits not linked to a goal, in one month and currency.
@@ -120,6 +123,9 @@ pub struct MonthActual {
     pub left_out_minor: i64,
     /// The magnitude of what `net_minor` holds from possible duplicates.
     pub possible_duplicate_minor: i64,
+    /// The magnitude by which possible duplicates, such as refunds, lower what `net_minor`
+    /// comes to for its kind.
+    pub possible_duplicate_lowering_minor: i64,
 }
 
 /// What bills and one-offs take from one month's spending in a category and currency, as
@@ -241,6 +247,9 @@ pub struct PlanRow {
     pub left_out: Money,
     /// How much of `actual` is on transactions flagged as possible duplicates.
     pub possible_duplicate: Money,
+    /// How much `actual` is lowered by transactions flagged as possible duplicates, such as a
+    /// refund in an `expense` category: if they are copies, `actual` would be higher by this much.
+    pub possible_duplicate_lowering: Money,
     /// How much of `planned` a person settled for this month: see [`SettledRow`].
     pub settled: Money,
 }
@@ -259,6 +268,9 @@ pub struct GoalRow {
     pub spent_against: Money,
     /// Charges left out of `spent_against`: removed, revised or possibly duplicates.
     pub left_out: Money,
+    /// How much `spent_against` is lowered by transactions flagged as possible duplicates, such
+    /// as a refund: if they are copies, `spent_against` would be higher by this much.
+    pub possible_duplicate_lowering: Money,
     /// What was linked to it in another currency than `currency`, the month's target's, one amount
     /// per currency, net, negative where more was refunded than spent: it is in neither
     /// `spent_against` nor `left_out`. What `left_out` would hold of it, were it in `currency`,
@@ -504,6 +516,7 @@ struct Happened {
     actual: i128,
     left_out: i128,
     possible_duplicate: i128,
+    possible_duplicate_lowering: i128,
 }
 
 fn planned_by_month(
@@ -553,6 +566,7 @@ fn actuals_by_month(actuals: &[MonthActual]) -> BTreeMap<Key, Happened> {
         entry.actual += actual;
         entry.left_out += i128::from(row.left_out_minor);
         entry.possible_duplicate += i128::from(row.possible_duplicate_minor);
+        entry.possible_duplicate_lowering += i128::from(row.possible_duplicate_lowering_minor);
     }
     found
 }
@@ -581,6 +595,7 @@ fn plan_row(
         && rolling_average == 0
         && happened.left_out == 0
         && happened.possible_duplicate == 0
+        && happened.possible_duplicate_lowering == 0
     {
         return Ok(None);
     }
@@ -594,6 +609,7 @@ fn plan_row(
         rolling_average: money(rolling_average, currency)?,
         left_out: money(happened.left_out, currency)?,
         possible_duplicate: money(happened.possible_duplicate, currency)?,
+        possible_duplicate_lowering: money(happened.possible_duplicate_lowering, currency)?,
         settled: money(plan.settled, currency)?,
     }))
 }
@@ -670,6 +686,11 @@ fn goal_rows(
             let left_out = of_the_month()
                 .filter(|one| one.currency == currency)
                 .fold(0, |sum, one| sum + i128::from(one.left_out_minor));
+            let lowering = of_the_month()
+                .filter(|one| one.currency == currency)
+                .fold(0, |sum, one| {
+                    sum + i128::from(one.possible_duplicate_lowering_minor)
+                });
             // In another currency nothing says apart what wouldn't have counted anyway.
             let linked = GoalSpending::sorted(
                 currency,
@@ -683,7 +704,12 @@ fn goal_rows(
                 }),
             );
             let spent = linked.counted_minor;
-            if accrued == 0 && spent == 0 && left_out == 0 && linked.other_currencies.is_empty() {
+            if accrued == 0
+                && spent == 0
+                && left_out == 0
+                && lowering == 0
+                && linked.other_currencies.is_empty()
+            {
                 continue;
             }
             rows.push(GoalRow {
@@ -694,6 +720,7 @@ fn goal_rows(
                 accrued: money(accrued, currency)?,
                 spent_against: money(i128::from(spent), currency)?,
                 left_out: money(left_out, currency)?,
+                possible_duplicate_lowering: money(lowering, currency)?,
                 other_currencies: linked.other_currencies,
             });
         }

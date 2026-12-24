@@ -100,7 +100,8 @@ impl StoreTx {
             return Err(StoreError::Conflict("the provider account is not bound"));
         }
         sqlx::query(
-            "UPDATE provider_accounts SET account_id = NULL, old_balance_refused = 0 WHERE id = ?",
+            "UPDATE provider_accounts SET account_id = NULL, old_balance_refused = 0, \
+             balance_judged = 0 WHERE id = ?",
         )
         .bind(id.to_string())
         .execute(&mut *self.tx)

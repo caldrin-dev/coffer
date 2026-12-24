@@ -419,6 +419,7 @@ async fn a_released_feed_keeps_a_future_balance_as_today() {
             skipped: 0,
             balance: Some(ReportedBalance {
                 on: date(2099, 1, 1),
+                at: None,
                 balance_minor: 500,
                 currency: Currency::parse("USD").unwrap(),
             }),

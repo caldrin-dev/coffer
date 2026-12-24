@@ -813,7 +813,7 @@ and the fields shown:
 | `transfer_leg_removed` (`link`) | A provider took back one leg of a [transfer link](agent-usage.md#transfer-links) between counted accounts, with a leg this month. Its money counts as filed again, spending included. | Read the link and its legs. Remove the link if it no longer holds, or merge the posted form into the leg. |
 | `transfer_link_rate_mismatch` (`link`, `outflow`, `inflow`, `expected_inflow`, `rate_on`, `manual_rate`) | A [transfer link](agent-usage.md#across-currencies) between counted accounts in two currencies, with a leg this month, has legs that differ by more than 5% after converting at the rate for the later posted day, such as -1,250.00 USD linked to +12.50 EUR. Both legs still count as moved, so spending may be missing from the number. | Ask a member whether an amount was mistyped or the legs aren't one transfer, then fix the transaction or remove the link. A link no rate could check raises nothing here: read its `rate_check`. |
 | `uncategorized_spending` (`currency`, `count`, `total`) | Uncategorized spending this month might have reduced a budget or paid a bill. What a [transfer link](agent-usage.md#transfer-links) between counted accounts says moved isn't in it. A leg linked anywhere else is, until it is filed. | Categorize it with the [review workflow](agent-usage.md#review-workflow), or link it if the money only moved between counted accounts. |
-| `possible_duplicates` (`count`) | Possible duplicates this month, such as a purchase a member entered by hand that the bank reports too, may inflate a category's spending, which could shrink a budget. One pays no bill until it is cleared. In [buckets](#buckets) and [needs a look](#needs-a-look) it also counts those a budget that repeats less often than monthly holds since its period started, which free money and the forecast say nothing of: they change none of their numbers. | Merge or dismiss them. |
+| `possible_duplicates` (`count`) | Possible duplicates this month, such as a purchase a member entered by hand that the bank reports too, may inflate a category's spending, which could shrink a budget, or, for a refund, lower it, which could show more left of a budget than there is. One pays no bill until it is cleared. In [buckets](#buckets) and [needs a look](#needs-a-look) it also counts those a budget that repeats less often than monthly holds since its period started, which free money and the forecast say nothing of: they change none of their numbers. | Merge or dismiss them. |
 | `spending_newer_than_balance` (`currency`, `total`, `pending`) | Money went out that a balance may not show yet. | See below. |
 | `income_due_soon` (`item`, `name`, `on`, `amount`) | From the cash projection, and a forecast with `include_income` on: planned income that [no deposit was matched to](#income-that-already-arrived), so it still counts, on `on`: each date within 7 days after `as_of` (with a later `as_of`, only up to 7 days after today), and a later one when a deposit no date took may be it. If it already came, it counts twice. | Look in `GET /transactions` for a deposit posted more than 7 days before `on`, or one filed under another category or none, paid in parts, more than 10% below `amount`, marked as a possible duplicate, pending, or newer than its account's balance. Where balances are typed by hand, ask. If it is in the balance, say that the number is too high by `amount` from `on`, and that the low point may be too; filing a whole deposit under the item's category fixes it. |
 | `cash_dips_below_emergency_fund` (`month`, `currency`, `projected_cash`) | With `include_income` on, the first month whose cash at its end is below that currency's emergency fund. A later inflow cannot pay an earlier bill. | Report the month. The surplus nets all the income against all the outflows, and is optimistic. |
@@ -1439,6 +1439,7 @@ average covers, ending at its row's month).
       "rolling_average": {"minor_units": 12500, "currency": "USD"},
       "left_out": {"minor_units": 0, "currency": "USD"},
       "possible_duplicate": {"minor_units": 0, "currency": "USD"},
+      "possible_duplicate_lowering": {"minor_units": 0, "currency": "USD"},
       "settled": {"minor_units": 0, "currency": "USD"}
     }
   ],
@@ -1451,6 +1452,7 @@ average covers, ending at its row's month).
       "accrued": {"minor_units": 39779, "currency": "USD"},
       "spent_against": {"minor_units": 50000, "currency": "USD"},
       "left_out": {"minor_units": 0, "currency": "USD"},
+      "possible_duplicate_lowering": {"minor_units": 0, "currency": "USD"},
       "other_currencies": []
     }
   ],
@@ -1497,7 +1499,10 @@ per list.)
   deposit in an `income` category) whose provider removed it or revised it away
   from its splits, at what its splits say. A refund on such a transaction keeps
   counting. `possible_duplicate` is how much of `actual` is on transactions
-  flagged as possible duplicates.
+  flagged as possible duplicates. `possible_duplicate_lowering` is how much such
+  transactions take off `actual`, such as a refund in an `expense` category: if they
+  are copies, `actual` is too low by that much. Both are positive, and they are not
+  netted.
 - A [settled](#settling-a-month) occurrence stays in `planned`, since it is what was
   planned, so it shows in `difference` when no spending matches it. A row's `settled`
   says how much of `planned` is settled, and the list `settled` says which item, for
@@ -1506,7 +1511,10 @@ per list.)
 - `goals` has a line per goal and month: `accrued` is what its schedule sets
   aside, `spent_against` what was spent on it. A split linked to a goal counts
   only here, not in `rows`. A goal that is inactive but has linked money keeps its
-  line. `left_out` is as above. `other_currencies` is what was linked in another currency than
+  line. `left_out` is as above, and holds a charge flagged as a possible duplicate too, so
+  a charge listed twice doesn't count twice here. `possible_duplicate_lowering` is how much
+  flagged refunds take off `spent_against`: if they are copies, `spent_against` is too low
+  by that much. `other_currencies` is what was linked in another currency than
   the month's target's, flagged charges included: it is in neither of the two.
 - `uncategorized` counts outflows with no splits. They are never spending, and
   money in invested and illiquid accounts is left out of it, so a trade or a

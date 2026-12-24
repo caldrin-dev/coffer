@@ -54,6 +54,7 @@ fn buckets_and_plan_vs_actual_agree_on_a_shared_category() {
             net_minor: -1_300,
             left_out_minor: 0,
             possible_duplicate_minor: 0,
+            possible_duplicate_lowering_minor: 0,
         }],
         bills_paid: input
             .months

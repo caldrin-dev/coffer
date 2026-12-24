@@ -63,7 +63,7 @@ impl World {
         forecast
     }
 
-    fn manual_row(&self, ago: i64, minor_units: i64) -> (String, i64, String) {
+    pub(super) fn manual_row(&self, ago: i64, minor_units: i64) -> (String, i64, String) {
         (self.day(ago).to_string(), minor_units, "manual".to_owned())
     }
 }

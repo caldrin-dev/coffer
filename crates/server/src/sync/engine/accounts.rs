@@ -230,6 +230,7 @@ fn readable_balance(
             Ok(balance_minor) => (
                 Some(ReportedBalance {
                     on: balance.on,
+                    at: balance.at,
                     balance_minor,
                     currency,
                 }),

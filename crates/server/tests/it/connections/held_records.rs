@@ -1,12 +1,17 @@
 //! What the records of an unbound provider account said of each other still counts at the
 //! bind: a posted one and the hold it names are one purchase (spec §8.4, M2).
 
-use super::{World, reported, txn, world};
+use super::{PLAINTEXT, World, reported, txn, world};
 use axum::http::{Method, StatusCode};
 use coffer_domain::ids::AccountId;
+use coffer_domain::money::DecimalAmount;
 use coffer_domain::transactions::TransactionFlag;
-use coffer_server::sync::provider::ProviderTransaction;
+use coffer_server::sync::provider::{
+    ProviderAccountData, ProviderBalance, ProviderKind, ProviderTransaction,
+};
 use coffer_store::TransactionRecord;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde_json::json;
 
 fn flagged(one: &TransactionRecord) -> bool {
@@ -134,4 +139,61 @@ async fn a_pair_a_sync_joined_by_name_is_one_purchase_after_an_unbind() {
     let all = world.transactions(second).await;
     assert_eq!(all.len(), 1);
     assert!(all[0].amount_minor == -4_210, "not the bill's amount");
+}
+
+fn with_balance(on: Date, amount: &str) -> Vec<ProviderAccountData> {
+    let mut data = reported("acct-1", "USD", None, Vec::new());
+    data.balance = Some(ProviderBalance::of_day(
+        on,
+        DecimalAmount::parse(amount).unwrap(),
+    ));
+    vec![data]
+}
+
+/// Two providers feed one account, and one goes on repeating the balance it last knew: the
+/// other's later balance of that day is what the day ended on.
+#[tokio::test]
+async fn a_provider_that_stopped_updating_leaves_the_others_later_balance_of_that_day() {
+    let mut world = world().await;
+    let checking = world.account("Checking", "USD").await;
+    let today = world.now().to_zoned_datetime(TimeZone::UTC).date();
+    let tomorrow = today.tomorrow().unwrap();
+    let stopped = world.connection;
+    world.sync_once(with_balance(today, "500.00")).await;
+    world.bind_through_api("acct-1", checking).await;
+    let going_on = world
+        .server
+        .seed_connection(
+            ProviderKind::SimpleFin,
+            "Other",
+            world.alice.member,
+            PLAINTEXT,
+        )
+        .await;
+    world.connection = going_on;
+    world.sync_once(with_balance(today, "300.00")).await;
+    world.bind_through_api("acct-1", checking).await;
+    // The bind never writes over a balance already there, a sync does.
+    world.sync_once(with_balance(today, "300.00")).await;
+    world
+        .server
+        .clock
+        .advance(jiff::SignedDuration::from_hours(24));
+    world.sync_once(with_balance(tomorrow, "300.00")).await;
+    let ended_on = async || {
+        let mut tx = world.server.store.begin().await.unwrap();
+        let day = tx.balance_on(checking, today).await.unwrap().unwrap();
+        day.balance_minor == 30_000
+    };
+    assert!(ended_on().await, "the later report is the day's");
+
+    world.connection = stopped;
+    world.sync_once(with_balance(today, "500.00")).await;
+
+    let mut tx = world.server.store.begin().await.unwrap();
+    let day = tx.balance_on(checking, today).await.unwrap().unwrap();
+    assert!(
+        day.balance_minor == 30_000,
+        "an amount already reported replaced a later one"
+    );
 }

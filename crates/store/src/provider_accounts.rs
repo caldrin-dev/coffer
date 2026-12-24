@@ -274,6 +274,13 @@ impl StoreTx {
                      OR coalesce(excluded.last_balance_at = last_balance_at, \
                          excluded.last_balance_on = last_balance_on) THEN last_balance_told_at \
                  ELSE excluded.last_balance_told_at END, \
+             balance_judged = CASE \
+                 WHEN excluded.last_balance_raw IS NULL \
+                     OR (excluded.last_balance_raw = last_balance_raw \
+                         AND excluded.currency_raw = currency_raw \
+                         AND coalesce(excluded.last_balance_at = last_balance_at, \
+                             excluded.last_balance_on = last_balance_on)) THEN balance_judged \
+                 ELSE 0 END, \
              last_seen_at = excluded.last_seen_at"
         );
         self.write_provider_account(SQL, upsert).await
@@ -365,6 +372,41 @@ impl StoreTx {
                 .await
                 .map_err(StoreError::from_sqlx)?;
         expect_one(result.rows_affected())
+    }
+
+    /// Whether the last balance of a provider account was already judged for the account it is
+    /// bound to now: the provider saying the same again is then a repeat.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the provider account does not exist.
+    pub async fn balance_judged(&mut self, id: ProviderAccountId) -> Result<bool, StoreError> {
+        sqlx::query_scalar("SELECT balance_judged FROM provider_accounts WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?
+            .ok_or(StoreError::NotFound)
+    }
+
+    /// Record that the last balance of a provider account was judged for the account it is
+    /// bound to, and whether it was refused for its age.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the provider account does not exist.
+    pub async fn set_balance_judged(
+        &mut self,
+        id: ProviderAccountId,
+        refused: bool,
+    ) -> Result<(), StoreError> {
+        self.set_old_balance_refused(id, refused).await?;
+        sqlx::query("UPDATE provider_accounts SET balance_judged = 1 WHERE id = ?")
+            .bind(id.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        Ok(())
     }
 
     /// Forget any refusal noted on the provider accounts bound to `account`: it now
@@ -699,7 +741,8 @@ impl StoreTx {
             ));
         }
         sqlx::query(
-            "UPDATE provider_accounts SET account_id = ?, dismissed_at = NULL WHERE id = ?",
+            "UPDATE provider_accounts SET account_id = ?, dismissed_at = NULL, \
+             balance_judged = 0 WHERE id = ?",
         )
         .bind(account.to_string())
         .bind(id.to_string())

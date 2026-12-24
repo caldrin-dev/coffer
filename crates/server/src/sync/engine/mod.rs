@@ -337,7 +337,7 @@ pub(super) async fn write_balance(
     now: Timestamp,
     (provider_account, account): (ProviderAccountId, AccountId),
     on: Date,
-    reported_on: Date,
+    (reported_on, reported_at): (Date, Option<Timestamp>),
     balance_minor: i64,
 ) -> Result<(), SyncError> {
     let snapshot = BalanceSnapshot {
@@ -348,7 +348,12 @@ pub(super) async fn write_balance(
         recorded_at: now,
     };
     let previous = tx
-        .upsert_reported_balance(snapshot, provider_account)
+        .upsert_reported_balance(
+            snapshot,
+            provider_account,
+            // One that has yet to come would hold the day against what is said after it.
+            reported_at.filter(|at| *at <= now),
+        )
         .await?;
     let unchanged = previous.as_ref().is_some_and(|previous| {
         previous.balance_minor == balance_minor && previous.source == BalanceSource::Sync
