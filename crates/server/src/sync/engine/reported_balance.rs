@@ -6,8 +6,8 @@
 
 use coffer_domain::accounts::BalanceSource;
 use coffer_domain::ids::{AccountId, ProviderAccountId};
-use coffer_domain::money::{Currency, DecimalAmount};
-use coffer_store::{KeptBalance, RawBalance, StoreTx};
+use coffer_domain::money::Currency;
+use coffer_store::{KeptBalance, StoreTx};
 use jiff::Span;
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -32,25 +32,6 @@ pub(in crate::sync) struct ReportedBalance {
     pub(in crate::sync) at: Option<Timestamp>,
     pub(in crate::sync) balance_minor: i64,
     pub(in crate::sync) currency: Currency,
-    /// Whether the provider account's report before this one said the same.
-    pub(in crate::sync) repeated: bool,
-}
-
-impl ReportedBalance {
-    /// Whether `last`, reported in `currency_raw`, said the same amount of the same instant,
-    /// or of the same day where either gives none.
-    pub(super) fn repeats(&self, last: &RawBalance, currency_raw: &str) -> bool {
-        let same_time = match (self.at, last.at) {
-            // The store keeps whole milliseconds.
-            (Some(at), Some(last)) => at.as_millisecond() == last.as_millisecond(),
-            _ => self.on == last.on,
-        };
-        same_time
-            && currency_raw == self.currency.as_str()
-            && DecimalAmount::parse(&last.amount_raw)
-                .and_then(|amount| amount.to_minor_units_rounded(self.currency))
-                .is_ok_and(|minor| minor == self.balance_minor)
-    }
 }
 
 /// What becomes of a reported balance on a bound account.
@@ -195,7 +176,11 @@ async fn replaces(
         (Some(by), _, _) if by == provider_account => true,
         (Some(_), Some(at), Some(held)) => at > held,
         (None, Some(at), Some(held)) if at < held => false,
-        _ => !balance.repeated,
+        _ => {
+            !tx.get_provider_account(provider_account)
+                .await?
+                .balance_judged
+        }
     })
 }
 
@@ -244,7 +229,7 @@ pub(super) async fn record_balance(
             }
         }
     }
-    tx.set_old_balance_refused(provider_account, judged == Judged::Refused)
+    tx.set_balance_judged(provider_account, judged == Judged::Refused)
         .await?;
     Ok(())
 }

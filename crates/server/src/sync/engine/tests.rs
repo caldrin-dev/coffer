@@ -422,7 +422,6 @@ async fn a_released_feed_keeps_a_future_balance_as_today() {
                 at: None,
                 balance_minor: 500,
                 currency: Currency::parse("USD").unwrap(),
-                repeated: false,
             }),
             now,
         })

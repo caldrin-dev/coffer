@@ -17,7 +17,7 @@ macro_rules! columns {
         "id, connection_id, provider_account_id, name, institution, currency_raw, kind_hint, \
          account_id, last_balance_raw, last_balance_on, last_balance_at, error, first_seen_at, \
          last_seen_at, last_applied_at, held_syncs, hold_released, released_records, release_withdrawn, \
-         held_records, old_balance_refused, dismissed_at, heard_to, last_balance_told_at, \
+         held_records, old_balance_refused, balance_judged, dismissed_at, heard_to, last_balance_told_at, \
          (SELECT group_concat(first_day || ' ' || last_day, ',' ORDER BY first_day) \
           FROM missing_days WHERE provider_account_id = provider_accounts.id) AS missing"
     };
@@ -99,6 +99,9 @@ pub struct ProviderAccountRecord {
     /// changing history at or before the account's latest snapshot. Not an error
     /// of the provider's, so kept apart from `error`.
     pub old_balance_refused: bool,
+    /// Whether a sync has judged `last_balance` for the account it is bound to now, written or
+    /// left out: the provider saying the same again is then a repeat.
+    pub balance_judged: bool,
     /// When a member dismissed it, leaving it unbound on purpose; `None` while it is not
     /// dismissed, and always for a bound one.
     pub dismissed_at: Option<Timestamp>,
@@ -178,6 +181,7 @@ fn provider_account_from_row(row: &SqliteRow) -> Result<ProviderAccountRecord, S
         held_records: u32::try_from(int(row, "held_records")?)
             .map_err(|_| corrupt("a negative record count"))?,
         old_balance_refused: int(row, "old_balance_refused")? != 0,
+        balance_judged: int(row, "balance_judged")? != 0,
         dismissed_at: time_opt(row, "dismissed_at")?,
         last_balance_told_at: time_opt(row, "last_balance_told_at")?,
         heard_to: parsed_opt(row, "heard_to")?,
@@ -274,6 +278,13 @@ impl StoreTx {
                      OR coalesce(excluded.last_balance_at = last_balance_at, \
                          excluded.last_balance_on = last_balance_on) THEN last_balance_told_at \
                  ELSE excluded.last_balance_told_at END, \
+             balance_judged = CASE \
+                 WHEN excluded.last_balance_raw IS NULL \
+                     OR (excluded.last_balance_raw = last_balance_raw \
+                         AND excluded.currency_raw = currency_raw \
+                         AND coalesce(excluded.last_balance_at = last_balance_at, \
+                             excluded.last_balance_on = last_balance_on)) THEN balance_judged \
+                 ELSE 0 END, \
              last_seen_at = excluded.last_seen_at"
         );
         self.write_provider_account(SQL, upsert).await
@@ -365,6 +376,26 @@ impl StoreTx {
                 .await
                 .map_err(StoreError::from_sqlx)?;
         expect_one(result.rows_affected())
+    }
+
+    /// Record that a sync judged the last balance of a provider account for the account it is
+    /// bound to, and whether it was refused for its age.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the provider account does not exist.
+    pub async fn set_balance_judged(
+        &mut self,
+        id: ProviderAccountId,
+        refused: bool,
+    ) -> Result<(), StoreError> {
+        self.set_old_balance_refused(id, refused).await?;
+        sqlx::query("UPDATE provider_accounts SET balance_judged = 1 WHERE id = ?")
+            .bind(id.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        Ok(())
     }
 
     /// Forget any refusal noted on the provider accounts bound to `account`: it now
@@ -699,7 +730,8 @@ impl StoreTx {
             ));
         }
         sqlx::query(
-            "UPDATE provider_accounts SET account_id = ?, dismissed_at = NULL WHERE id = ?",
+            "UPDATE provider_accounts SET account_id = ?, dismissed_at = NULL, \
+             balance_judged = 0 WHERE id = ?",
         )
         .bind(account.to_string())
         .bind(id.to_string())
