@@ -48,7 +48,9 @@ pub enum StoreError {
     #[error(
         "this database was written by a newer coffer (database version {found}; this coffer \
          knows up to {known}) and an older one can't use it. Run the newer coffer, or put back \
-         the backup made before the upgrade: that is the only way back to this version"
+         the backup made before the upgrade: that is the only way back to this version. Stop \
+         coffer first, and delete the database's -wal and -shm files, which belong to the file \
+         the backup replaces"
     )]
     WrittenByNewer {
         /// The last migration the database has.

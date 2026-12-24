@@ -337,7 +337,9 @@ public keys, token hashes and all financial data, so store it as carefully as
 the live data directory. The server key (`secret.key`) is not part of the
 backup: back it up once, on its own, and restore the two together. An older version refuses to start on a database a newer one has
 migrated (v0.3.0 on one migrated by a later version, for example), so rolling back needs a
-backup taken before the upgrade. Restoring an older backup brings back agent tokens,
+backup taken before the upgrade. To put a backup back, stop
+coffer, delete the database's `-wal` and `-shm` files, which belong to the file it replaces and
+would damage it, then copy it over the database. Restoring an older backup brings back agent tokens,
 their grants, areas and revocations as they were then, so check them on `/admin/members`
 afterwards.
 
