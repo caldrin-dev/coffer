@@ -316,7 +316,7 @@ label_type!(
 /// [`parse_label`], refusing too what shows nothing, reorders text or breaks a line: control,
 /// format and blank-looking characters and the line and paragraph separators, anywhere in
 /// `input`, so none is trimmed away first. Something in it has to be visible: marks alone, such
-/// as variation selectors, show nothing.
+/// as variation selectors, show nothing. It has to stay on its line too ([`spreads`]).
 fn parse_app_label(input: &str, max: usize) -> Option<String> {
     let hides = input.chars().any(|c| {
         c.is_control()
@@ -324,7 +324,19 @@ fn parse_app_label(input: &str, max: usize) -> Option<String> {
             || is_blank_looking(c)
             || matches!(c, '\u{2028}' | '\u{2029}')
     });
-    parse_label(input, max).filter(|label| !hides && label.chars().any(is_visible))
+    parse_label(input, max)
+        .filter(|label| !hides && label.chars().any(is_visible) && !spreads(label))
+}
+
+/// Whether `label` could take more room than its words. A page draws every space but the
+/// ordinary one as it is, so between two words there may be one of those and no other space.
+/// Marks pile up on their letter: four are more than any writing system in use needs.
+fn spreads(label: &str) -> bool {
+    label.split(is_visible).any(|between| {
+        let (spaces, marks): (Vec<char>, Vec<char>) =
+            between.chars().partition(|c| c.is_whitespace());
+        marks.len() > 4 || (spaces.len() > 1 && spaces.iter().any(|c| *c != ' '))
+    })
 }
 
 label_type!(
@@ -511,6 +523,41 @@ mod tests {
             );
         }
         for shown in ["❤\u{fe0f}", "नीला", "电话", "7", "…", "e\u{301}"] {
+            assert!(AppLabel::parse(shown).is_ok(), "{shown}");
+        }
+    }
+
+    /// A page draws wide spaces side by side as they are, so they can push the rest of a label
+    /// onto a line of its own, and marks on one letter pile up over the lines around it.
+    #[test]
+    fn an_app_label_stays_on_its_line() {
+        let wide = "\u{3000}".repeat(15);
+        let marks = "\u{301}".repeat(5);
+        for (case, bad) in [
+            ("ideographic spaces", format!("phone{wide}checked")),
+            ("two em spaces", "phone\u{2003}\u{2003}checked".to_owned()),
+            (
+                "a no-break space among others",
+                "phone \u{a0} checked".to_owned(),
+            ),
+            (
+                "wide spaces held apart by marks",
+                "phone\u{3000}\u{301}\u{3000}\u{301}\u{3000}checked".to_owned(),
+            ),
+            ("marks piled up", format!("phone{marks}")),
+        ] {
+            assert_eq!(
+                AppLabel::parse(&bad),
+                Err(IdentityError::InvalidAppLabel),
+                "{case}"
+            );
+        }
+        for shown in [
+            "iPhone de\u{a0}Zoé",
+            "愛\u{3000}電話",
+            "1\u{fe0f}\u{20e3} phone",
+            "e\u{302}\u{301}",
+        ] {
             assert!(AppLabel::parse(shown).is_ok(), "{shown}");
         }
     }

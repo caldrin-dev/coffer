@@ -211,11 +211,12 @@
   browser session, and a browser's sign-in approves no app. The page has the default content
   security policy. The app's name for itself is anyone's text: it is escaped, set apart from the
   sentence on a line of its own, refused if it holds control, format or blank characters or line
-  breaks, or nothing visible, and proves nothing, as the page says.
+  breaks, wide spaces or stacked marks enough to push its words onto a line that looks like
+  coffer's or to draw over one, or nothing visible, and proves nothing, as the page says.
   Pending approvals are kept with the browser sign-ins, so a stranger can't push out a member's by
   naming them; a flood large enough to push out one kind pushes out both.
   The code goes only to one address compiled into coffer, which no request can change. It lives 60 seconds in memory
-  as a hash, any try spends it, and it is worth nothing without the verifier the app kept, compared by
+  as a hash (presented in that time, it can still be accepted a little later, once its turn to write comes), any try spends it, and it is worth nothing without the verifier the app kept, compared by
   its SHA-256 in constant time. Every failed exchange answers the same. **What remains:** a
   hostile app on the phone can open this page itself, in its own sign-in sheet, with the begin
   header and its own verifier, state and name. That is the whole flow run by another client, so
