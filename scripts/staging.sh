@@ -8,6 +8,9 @@
 #   scripts/staging.sh link [username]     a link to enroll your own passkey
 #   scripts/staging.sh token               the seeded admin's agent token
 #   scripts/staging.sh test [args]         the end-to-end tests, args going to Playwright
+#   scripts/staging.sh eval --check        the agent evals' own proof, without a model
+#   scripts/staging.sh eval --report <dir> an eval's report again, with what readers said
+#   scripts/staging.sh eval [args]         agent evals (args and limits: CONTRIBUTING.md)
 #   scripts/staging.sh template [days]     make sure the templates for these days exist
 #   scripts/staging.sh start <port> [day]  a throwaway server on a copy of the template
 #   scripts/staging.sh start-empty <port>  a throwaway server holding nothing, with no admin
@@ -313,6 +316,27 @@ case "${1:-}" in
     node support/install-browser.mjs
     npx playwright test "$@"
     ;;
+  eval)
+    shift
+    [ -d "$root/staging/e2e/node_modules" ] || npm ci --prefix "$root/staging/e2e"
+    # These start no server, or not yet: a wrong option is refused before anything is built.
+    if [ "$#" -eq 0 ] || [[ " $* " =~ \ --(canary|report)\  ]]; then
+      node "$root/staging/evals/run.mjs" "$@"
+      exit
+    fi
+    node "$root/staging/evals/run.mjs" --only-options "$@"
+    refuse_another_checkout
+    lock_test_run
+    build_image
+    ensure_mocks
+    status=0
+    if [[ " $* " == *" --check "* ]]; then
+      node --test "$root"/staging/evals/test/*.test.mjs || status=$?
+    fi
+    node "$root/staging/evals/run.mjs" "$@" || status=$?
+    remove_servers coffer.staging=server
+    exit "$status"
+    ;;
   sweep)
     refuse_another_checkout
     remove_servers coffer.staging=server
@@ -334,7 +358,7 @@ case "${1:-}" in
     stop_server "${2:?a port}"
     ;;
   *)
-    sed -n '2,18p' "$0" | cut -c 3- >&2
+    sed -n '2,20p' "$0" | cut -c 3- >&2
     exit 2
     ;;
 esac
