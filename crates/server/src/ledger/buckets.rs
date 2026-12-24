@@ -5,8 +5,8 @@
 //! writes nothing.
 
 use coffer_domain::forecast::{
-    Buckets, BucketsInput, ForecastError, ForecastInput, MonthsInput, RefundsUndo, compute_buckets,
-    compute_free_money, long_budgets, months_read, record_months,
+    Buckets, BucketsInput, BudgetOpening, ForecastError, ForecastInput, MonthsInput, RefundsUndo,
+    budget_openings, compute_buckets, compute_free_money, long_budgets, months_read, record_months,
 };
 use coffer_domain::identity::Actor;
 use coffer_domain::plan::{CalendarMonth, ForecastSettings, validate_as_of};
@@ -105,6 +105,36 @@ impl Ledger {
             .buckets_data(asked.as_of, today, |data| months_to_read(data, asked))
             .await;
         answered(asked, data)
+    }
+
+    /// What each budget carried into `month`, by the same calculation, as `tx` sees it. It is the
+    /// server's own to ask, for the first matching of bills (bill matching design §12).
+    ///
+    /// # Errors
+    ///
+    /// Storage failures, and [`StoreError::Invalid`] when nobody could be told `month`'s buckets
+    /// either.
+    pub(crate) async fn budget_openings(
+        tx: &mut StoreTx,
+        today: Date,
+        month: CalendarMonth,
+    ) -> Result<Vec<BudgetOpening>, StoreError> {
+        let this_month = CalendarMonth::of(today).map_err(|_| StoreError::Invalid(NO_MONTH))?;
+        if month > this_month {
+            return Err(StoreError::Invalid(FUTURE_MONTH));
+        }
+        let asked = Asked {
+            today,
+            this_month,
+            month,
+            as_of: month.first_day().last_of_month().min(today),
+        };
+        let data = tx
+            .buckets_data(asked.as_of, today, |data| months_to_read(data, asked))
+            .await?;
+        gather(asked, data)
+            .and_then(|input| budget_openings(&input))
+            .map_err(|_| StoreError::Invalid(INCOMPLETE))
     }
 }
 

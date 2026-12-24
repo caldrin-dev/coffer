@@ -37,7 +37,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `bills_paid.rs` says what paid each occurrence of a bill, `income_arrived.rs` which planned
   income already arrived and which may have (spec R9d),
   `months.rs` keeps the one record of closed months (spec R9c) that past buckets, long budgets and
-  `plan_report/rollover.rs` read, with `months/pairing.rs` matching its payments once and
+  `plan_report/rollover.rs` read (`openings.rs` says what they left to each budget at the start of a month), with `months/pairing.rs` matching its payments once and
   `months/this_month.rs` keeping it in step with the forecast, and `buckets.rs` says what each
   bill, budget and goal planned, spent and has left in one month, from the same pieces again, with
   `buckets/period.rs` for a budget that repeats less often than monthly and `buckets/shares.rs`
@@ -61,7 +61,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
   read, `bills/kept.rs` what a change of plan leaves of paid bills, `bills/said.rs` what people said of a payment merged
-  or deleted). A migration that rebuilds a table with such a trigger makes it again.
+  or deleted, `bills/first.rs` the job that matches the items of before the upgrade once, by the plan written when each payment posted, and writes what budgets carried over; the store's `bills/first.rs` is its list). A migration that rebuilds a table with such a trigger makes it again.
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds

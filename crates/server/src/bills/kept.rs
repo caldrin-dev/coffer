@@ -416,11 +416,35 @@ fn one_off_day(bills: &ItemBills, day: Date) -> Option<Date> {
 
 /// The bills whose days can matter on `day`: a one-off's too, wherever it is.
 pub(super) fn every_date(bills: &ItemBills, day: Date) -> Vec<DueDate> {
-    let (first, last) = one_off_day(bills, day).map_or_else(
+    let (first, last) = reach(bills, day);
+    input::dates_between(bills, first, last, day)
+}
+
+/// The first and last day of [`every_date`].
+fn reach(bills: &ItemBills, day: Date) -> (Date, Date) {
+    one_off_day(bills, day).map_or_else(
         || (bills.item.owed_from, input::last_day(bills, day)),
         |on| (on, on),
-    );
-    input::dates_between(bills, first, last, day)
+    )
+}
+
+/// The bills that `then`, an item with the plan it had on `asked`, had in the months that matter on
+/// `day`, each with the day it has `now`, if any. An item comes `now` with its dates.
+pub(super) fn dates_as_of(
+    then: &ItemBills,
+    asked: Date,
+    (now, dates): (&ItemBills, &[DueDate]),
+    day: Date,
+) -> Vec<(DueDate, Option<Date>)> {
+    let (first, last) = reach(now, day);
+    let were = input::dates_between(then, first, last, asked);
+    let places = Places::between((then, &were), (now, dates), day);
+    let were = were.into_iter();
+    were.map(|due| {
+        let now = places.of(due.on());
+        (due, now)
+    })
+    .collect()
 }
 
 /// Where a change of plan took the bill of each day.

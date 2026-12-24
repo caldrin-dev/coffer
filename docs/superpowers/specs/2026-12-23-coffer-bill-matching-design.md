@@ -187,8 +187,12 @@ read again, frees payments of any day, so then all are judged. The money that ar
 **Until the first matching** (step 5) coffer links nothing to an item that was there at the upgrade: `bills_first_matching`
 lists them, and an edit never links months of payments. An item made since is matched at once. The job takes an item off the
 list, which has it matched. A link by hand works from the start. One limit: an amount changed before the job ran isn't
-kept for bills that only a payment closed, as no link says yet that they were paid. Step 5 must judge each bill at the amount its
-versions gave when it was paid.
+kept for bills that only a payment closed, as no link says yet that they were paid. So the job judges each bill by the
+plan as it was written when its payment posted: it goes through the days on which the plan changed, oldest first, and a payment
+of such a day is read before the change. Rent of 100 paid on the 3rd stays paid when the plan was raised to 112 on the 20th, and 100
+is kept in `bill_amounts`. What a change left open is judged again after it, as on any write. A bill keeps its place in its month
+when its day moved, and a link to one that has no date any more isn't written. An item paused meanwhile is judged up to the month
+it was paused in. The day a payment posted is all coffer knows of when it was paid.
 
 **A database that can't do the work** is no item's failure: the write commits without new links, all stays noted, and
 the next write or a job tries again. If half a matching can't be taken back, the write isn't committed either.
@@ -507,8 +511,17 @@ part of `months.rs`, about 1,000 lines. An estimate of what is added, without te
   not held, not said, not asked about, even if one was never paid.
 - **No past month changes a budget of today.** What each budget carried into the month of the upgrade is worked out once
   more by the old rule and kept in `budget_openings`. Earlier months are shown by the new reading and marked as such.
-- The first matching reads the last 12 months in a job of short transactions, like the net worth rebuild. Until it
-  reaches an item, that item reads as one whose matching failed: open, held and said.
+  Only a budget that repeats less often than monthly carries anything, so only one whose period began before that month gets a row: its amount in that month,
+  less what the earlier months of its period spent, after the covers made in them. It is below 0 when the budget was over, and
+  above the amount when more was refunded than spent. The month is the one after the oldest `owed_from`, so the two never
+  disagree, and it stays that month if the job runs in a later one: the old rule still says what was carried into it, and with
+  what was spent since that gives the amounts shown today. A row is written once. While a row of the plan can't be read, the old rule answers
+  nobody, so no opening is written then, and only budgets wait for it.
+- The first matching goes through the items in a job of short transactions, one for each item, like the net worth rebuild. Until it
+  reaches an item, that item reads as one whose matching failed: open, held and said. It reads the payments from 7 days before the
+  item's `owed_from` on, however long ago that is, and no older one: that is the first payment that can pay a bill that is owed, and older bills are history.
+  Reading 12 months, as first planned, would find no other link. An item that can't be read stays on the list, is logged
+  once, and is tried again at the next start.
 - The household then sees one question for each item with a bill open in the last two months, and the form for names.
 - Downgrading needs the backup taken before.
 
