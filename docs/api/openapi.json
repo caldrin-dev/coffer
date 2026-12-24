@@ -8070,7 +8070,7 @@
           "transactions"
         ],
         "summary": "Lists transactions.",
-        "description": "The transactions of every account the token may see, newest posting day first (ties newest first), each with its splits. Every filter given must hold. Needs `read`. Pages with the opaque `next` cursor. Pages are read one by one from what is there then: a sync can change a posting day between two, which moves a transaction between pages, so that it shows twice or on none. So end a review pass by reading the queue (`review=unreviewed`) again from the first page.",
+        "description": "The transactions of every account the token may see, newest posting day first (ties newest first), each with its splits. Every filter given must hold. Needs `read`. Pages with the opaque `next` cursor. Pages are read one by one from what is there then: a sync can change a posting day between two, which moves a transaction between pages, so that it shows twice or on none. So end a review pass by reading the review queue, the unreviewed transactions, again from the first page.",
         "operationId": "listTransactions",
         "parameters": [
           {
@@ -9272,7 +9272,7 @@
           "transactions"
         ],
         "summary": "Transactions that might be the other leg of a transfer.",
-        "description": "What might be the other leg of this transaction, for a person or agent to confirm with `createTransferLink`: the same amount the other way, in the same currency, on another account the token can read, posted within 5 days, in no link the token sees and with at most one split, nearest first. Empty for a transaction that can't be linked itself. A leg of another amount or currency is never suggested, and may still be linked. It changes nothing. Needs `read`.",
+        "description": "What might be the other leg of this transaction, for a person or agent to confirm with `createTransferLink`: the same amount the other way, in the same currency, on another account the token can read, posted within 5 days, in no link the token sees and with at most one split, nearest first. Empty for a transaction that can't be linked itself. A leg of another amount or currency is never suggested, and may still be linked. It changes nothing. Needs `read`.\n\nA suggestion can be refused: with account grants, a side may be linked to an account the token can't see, and `createTransferLink` then answers 409 `conflict`. Don't retry that pair, though it is suggested again: ask a member.",
         "operationId": "listTransferCandidates",
         "parameters": [
           {
