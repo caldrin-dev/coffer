@@ -552,13 +552,19 @@ impl Ledger {
             return Ok(PlannedItemView::new(&current, views_of(&settlements), goal));
         }
         tx.update_planned_item(id, changes, now).await?;
-        for (month, values) in versions {
-            tx.add_plan_version(id, today, EffectiveFrom::Month(month), values)
+        if let Some(new) = schedule {
+            let from = EffectiveFrom::Month(new.asked);
+            tx.add_plan_schedule(id, today, from, new.schedule, new.of_budget)
                 .await?;
         }
-        if let Some((month, schedule)) = schedule {
-            tx.add_plan_schedule(id, today, EffectiveFrom::Month(month), schedule)
-                .await?;
+        for (month, values) in versions {
+            if month > this_month.next() {
+                tx.add_plan_version_with_schedule(id, today, month, values)
+                    .await?;
+            } else {
+                tx.add_plan_version(id, today, EffectiveFrom::Month(month), values)
+                    .await?;
+            }
         }
         let record = tx.get_planned_item(id, this_month).await?;
         // A settlement was made on what its month then owed and when, so a change to either ends

@@ -43,15 +43,30 @@ fn ending(schedule: PlanSchedule, end: Date) -> PlanSchedule {
     }
 }
 
-fn changed(first: PlanSchedule, changes: &[(&str, PlanSchedule)]) -> PlanSchedules {
+fn changed_as(
+    first: PlanSchedule,
+    changes: &[(&str, PlanSchedule)],
+    starts: impl Fn(&PlanSchedule, CalendarMonth) -> CalendarMonth,
+) -> PlanSchedules {
     let changes: Vec<ScheduleChange> = changes
         .iter()
         .map(|&(from, schedule)| ScheduleChange {
             effective_from: month(from),
+            starts: starts(&schedule, month(from)),
             schedule,
         })
         .collect();
     PlanSchedules::new(first, &changes).unwrap()
+}
+
+/// A bill's, each change starting in the month it is asked for.
+fn changed(first: PlanSchedule, changes: &[(&str, PlanSchedule)]) -> PlanSchedules {
+    changed_as(first, changes, |_, asked| asked)
+}
+
+/// A budget's, each change starting with its first date.
+fn budget_changed(first: PlanSchedule, changes: &[(&str, PlanSchedule)]) -> PlanSchedules {
+    changed_as(first, changes, PlanSchedule::first_month_since)
 }
 
 /// How many dates the item has in each month from June to December 2026.
@@ -165,9 +180,80 @@ fn the_last_word_on_the_end_counts_unless_the_item_starts_anew() {
     }
 }
 
-/// Which months from October 2026 to January 2027 an item changed in November recurs over.
+/// A quarter from October, changed in November and again in December or the same month: the months
+/// each schedule holds from, how many months apart its dates are, and its first date.
 #[test]
-fn a_long_schedule_runs_from_its_first_date_or_the_period_under_way() {
+fn a_period_under_way_runs_to_the_first_date_of_the_last_change() {
+    let quarter = quarterly(date(2026, 10, 1));
+    let monthly_from = |on| monthly(on);
+    let october = date(2026, 10, 1);
+    for (what, changes, expected) in [
+        (
+            "to where it ended anyway",
+            vec![("2026-11", monthly_from(date(2027, 1, 1)))],
+            vec![(None, 3, october), (Some("2027-01"), 1, date(2027, 1, 1))],
+        ),
+        (
+            "to an earlier month",
+            vec![("2026-11", monthly_from(date(2026, 12, 1)))],
+            vec![
+                (None, 3, october),
+                (Some("2026-11"), 2, october),
+                (Some("2026-12"), 1, date(2026, 12, 1)),
+            ],
+        ),
+        (
+            "to a later month",
+            vec![("2026-11", monthly_from(date(2027, 3, 1)))],
+            vec![
+                (None, 3, october),
+                (Some("2026-11"), 5, october),
+                (Some("2027-03"), 1, date(2027, 3, 1)),
+            ],
+        ),
+        (
+            "changed again before it started",
+            vec![
+                ("2026-11", monthly_from(date(2027, 1, 1))),
+                ("2026-12", quarterly(date(2027, 2, 1))),
+            ],
+            vec![
+                (None, 3, october),
+                (Some("2026-12"), 4, october),
+                (Some("2027-02"), 3, date(2027, 2, 1)),
+            ],
+        ),
+        (
+            "changed again the same month",
+            vec![
+                ("2026-11", monthly_from(date(2027, 3, 1))),
+                ("2026-11", monthly_from(date(2027, 1, 1))),
+            ],
+            vec![(None, 3, october), (Some("2027-01"), 1, date(2027, 1, 1))],
+        ),
+    ] {
+        let held = budget_changed(quarter, &changes);
+        let held: Vec<_> = held
+            .timeline()
+            .iter()
+            .map(|one| match one.schedule {
+                PlanSchedule::Recurring {
+                    every, anchor_on, ..
+                } => (one.span.from, every, anchor_on),
+                _ => panic!("a recurring schedule"),
+            })
+            .collect();
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(from, every, on): (Option<&str>, u16, Date)| (from.map(month), every, on))
+            .collect();
+        assert_eq!(held, expected, "{what}");
+    }
+}
+
+/// Which months from October 2026 to January 2027 a budget changed in November recurs over.
+#[test]
+fn a_budget_goes_on_until_its_new_schedules_first_date() {
     let new_year = quarterly(date(2027, 1, 15));
     for (what, first, then, expected) in [
         (
@@ -186,13 +272,13 @@ fn a_long_schedule_runs_from_its_first_date_or_the_period_under_way() {
             "monthly until then, its anchor long past",
             monthly(date(2026, 1, 1)),
             quarterly(date(2026, 10, 1)),
-            [true, false, false, true],
+            [true, true, true, true],
         ),
         (
             "monthly from then on",
             quarterly(date(2026, 10, 1)),
             monthly(date(2026, 12, 1)),
-            [true, false, true, true],
+            [true, true, true, true],
         ),
         (
             "ended in the month of the change",
@@ -201,7 +287,7 @@ fn a_long_schedule_runs_from_its_first_date_or_the_period_under_way() {
             [true, true, false, false],
         ),
     ] {
-        let schedules = changed(first, &[("2026-11", then)]);
+        let schedules = budget_changed(first, &[("2026-11", then)]);
         let runs =
             ["2026-10", "2026-11", "2026-12", "2027-01"].map(|of| schedules.runs_in(month(of)));
         assert_eq!(runs, expected, "{what}");
@@ -238,32 +324,25 @@ fn the_last_date_before_a_day_is_the_last_of_those_listed() {
 fn the_dates_before_a_change_are_the_earlier_schedules() {
     let changed_in_november =
         |first| changed(first, &[("2026-11", monthly(date(2026, 1, 15)))]).before(month("2026-12"));
-    let earlier = |last_on, less_than_monthly| {
+    let earlier = |last_on| {
         Some(EarlierSchedule {
             until: month("2026-11"),
             last_on,
-            less_than_monthly,
         })
     };
-    let quarter = quarterly(date(2026, 1, 1));
     assert_eq!(
-        changed_in_november(quarter),
-        earlier(Some(date(2026, 10, 1)), true),
-        "a quarter under way"
-    );
-    assert_eq!(
-        changed_in_november(ending(quarter, date(2026, 10, 31))),
-        earlier(Some(date(2026, 10, 1)), false),
-        "a quarterly one that had ended"
+        changed_in_november(quarterly(date(2026, 1, 1))),
+        earlier(Some(date(2026, 10, 1))),
+        "a quarterly one"
     );
     assert_eq!(
         changed_in_november(monthly(date(2026, 1, 31))),
-        earlier(Some(date(2026, 10, 31)), false),
+        earlier(Some(date(2026, 10, 31))),
         "a monthly one"
     );
     assert_eq!(
         changed_in_november(monthly(date(2026, 12, 1))),
-        earlier(None, false),
+        earlier(None),
         "one that never began"
     );
 }
@@ -276,6 +355,7 @@ fn only_a_recurring_schedule_changes_by_month() {
     for (first, then) in [(once, once), (monthly(date(2026, 1, 5)), once)] {
         let change = ScheduleChange {
             effective_from: month("2026-10"),
+            starts: month("2026-10"),
             schedule: then,
         };
         assert_eq!(

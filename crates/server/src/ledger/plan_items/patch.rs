@@ -65,13 +65,21 @@ pub(super) struct CheckedPatch {
 pub(super) struct Planned {
     pub(super) changes: PlannedItemChanges,
     /// The versions to write, in order: each with the month it takes effect from and its
-    /// values. A change from this month is followed by one for next month when a change is
-    /// already pending there, as the later write is the one that reads.
+    /// values. A change is followed by one for each later month a change is already pending
+    /// for, as the later write is the one that reads.
     pub(super) versions: Vec<(CalendarMonth, PlanValues)>,
-    /// A recurring item's new schedule, with the month it takes effect from. It is one value, so
-    /// one from this month also replaces another pending for next month.
-    pub(super) schedule: Option<(CalendarMonth, PlanSchedule)>,
+    /// A recurring item's new schedule. It is one value, so it also replaces another pending.
+    pub(super) schedule: Option<NewSchedule>,
     pub(super) audited: AuditChanges,
+}
+
+/// A schedule to give a recurring item.
+pub(super) struct NewSchedule {
+    /// The month it is asked for from.
+    pub(super) asked: CalendarMonth,
+    pub(super) schedule: PlanSchedule,
+    /// Whether the item is a budget then, which goes on as it was until the schedule's first date.
+    pub(super) of_budget: bool,
 }
 
 impl CheckedPatch {
@@ -122,9 +130,16 @@ impl CheckedPatch {
         // are compared with those in force then. A month that can't be written only matters if
         // they do change.
         let effective = self.effective_from.resolve(today, item_type);
-        let from = effective.as_ref().copied().unwrap_or(this_month);
+        let asked = effective.as_ref().copied().unwrap_or(this_month);
+        let dated = current.schedules.in_force(asked);
+        let of_budget = current.versions.in_force(asked).spending == Some(PlanSpending::Budget);
+        // A budget goes on as it was until its new schedule's first date, so what is sent with
+        // that schedule starts with it.
+        let from = match self.schedule {
+            Some(schedule) if of_budget && schedule != dated => schedule.first_month_since(asked),
+            _ => asked,
+        };
         let base = *current.versions.in_force(from);
-        let dated = current.schedules.in_force(from);
         let direction = self.direction.unwrap_or(base.direction);
         let category = self.category.unwrap_or(base.category);
         let schedule = self.schedule.unwrap_or(dated);
@@ -176,15 +191,19 @@ impl CheckedPatch {
             tier,
         };
         let mut new_schedule = None;
-        if schedule != dated {
-            let month = effective.as_ref().copied().map_err(|&err| invalid(err))?;
-            audited = audited.change(
-                "schedule",
-                schedule_text(&dated)?,
-                schedule_text(&schedule)?,
-            );
+        if schedule != dated && !(from > asked && current.schedules.awaits(&schedule, from)) {
+            effective.as_ref().map_err(|&err| invalid(err))?;
+            let text = schedule_text(&schedule)?;
+            audited = audited.change("schedule", schedule_text(&dated)?, text.clone());
+            if let Some(replaced) = current.schedules.pending_after(asked) {
+                audited = audited.change("next_month_schedule", schedule_text(&replaced)?, text);
+            }
             if item_type == PlanItemType::Recurring {
-                new_schedule = Some((month, schedule));
+                new_schedule = Some(NewSchedule {
+                    asked,
+                    schedule,
+                    of_budget,
+                });
             } else {
                 // A one-off and a goal have one schedule for every month.
                 changes.schedule = Some(schedule);
@@ -192,22 +211,29 @@ impl CheckedPatch {
         }
         let mut versions = Vec::new();
         if values != base {
-            let month = effective.map_err(invalid)?;
+            effective.map_err(invalid)?;
             if let PlanSchedule::OneOff { on } = schedule
                 && on < this_month.first_day()
             {
                 return Err(invalid(PlanError::PastOneOffKeepsValues));
             }
             audited = values_audited(audited, &base, &values, "");
-            versions.push((month, values));
-            if month == this_month
-                && let Some((next, carried, pending)) = self
-                    .carried_to_next_month(tx, current, this_month, &schedule, &values)
-                    .await?
-            {
-                audited = values_audited(audited, &pending, &carried, "next_month_")
-                    .set("next_month_effective_from", next.to_string());
-                versions.push((next, carried));
+            versions.push((from, values));
+            let mut reads = values;
+            for (later, pending) in pending_after(current, from) {
+                let carried = self.carried(tx, &pending, &schedule).await?;
+                if carried == reads {
+                    continue;
+                }
+                let prefix = if later == this_month.next() {
+                    "next_month_".to_owned()
+                } else {
+                    format!("{later}_")
+                };
+                audited = values_audited(audited, &pending, &carried, &prefix)
+                    .set(&format!("{prefix}effective_from"), later.to_string());
+                versions.push((later, carried));
+                reads = carried;
             }
         }
         if new_schedule.is_some() || !versions.is_empty() {
@@ -223,22 +249,15 @@ impl CheckedPatch {
 }
 
 impl CheckedPatch {
-    /// What a patch from this month leaves a change already pending for next month with: its
-    /// values with the fields the patch names, unless that is what next month reads anyway (`new`
-    /// being what this month's version gives it, as its sequence is higher than the pending one's).
-    /// Equal to the pending values still writes: the new row re-asserts them over `new`.
-    async fn carried_to_next_month(
+    /// What a patch leaves `pending`, a change already waiting for a later month, with: its values
+    /// with the fields the patch names. They are written again even when they are what was pending,
+    /// since the patch's own version has a higher sequence and would read for that month too.
+    async fn carried(
         &self,
         tx: &mut StoreTx,
-        current: &PlannedItemRecord,
-        this_month: CalendarMonth,
+        pending: &PlanValues,
         schedule: &PlanSchedule,
-        new: &PlanValues,
-    ) -> Result<Option<(CalendarMonth, PlanValues, PlanValues)>, LedgerError> {
-        let next = this_month.next();
-        let Some(pending) = current.versions.starting_in(next).map(|one| one.values) else {
-            return Ok(None);
-        };
+    ) -> Result<PlanValues, LedgerError> {
         let direction = self.direction.unwrap_or(pending.direction);
         let category = self.category.unwrap_or(pending.category);
         schedule.validate(direction).map_err(invalid)?;
@@ -251,15 +270,14 @@ impl CheckedPatch {
             direction,
             schedule,
         )?;
-        let tier = tier_left(self.tier, &pending, direction, schedule, spending)?;
-        let carried = PlanValues {
+        let tier = tier_left(self.tier, pending, direction, schedule, spending)?;
+        Ok(PlanValues {
             amount: self.amount.unwrap_or(pending.amount),
             direction,
             category,
             spending,
             tier,
-        };
-        Ok((carried != *new).then_some((next, carried, pending)))
+        })
     }
 
     /// What the patch changes of the item itself, whatever the month: its name, hint, notes and
@@ -306,6 +324,19 @@ impl CheckedPatch {
         }
         Ok((changes, audited))
     }
+}
+
+/// The changes to `item`'s values that wait for a month after `from`, soonest first.
+fn pending_after(
+    item: &PlannedItemRecord,
+    from: CalendarMonth,
+) -> Vec<(CalendarMonth, PlanValues)> {
+    let timeline = item.versions.timeline();
+    let waiting = timeline.iter().filter_map(|one| {
+        let starts = one.span.from.filter(|starts| *starts > from)?;
+        Some((starts, one.version.values))
+    });
+    waiting.collect()
 }
 
 /// Whether `to` gives a goal a later start or a later due date than `from`.

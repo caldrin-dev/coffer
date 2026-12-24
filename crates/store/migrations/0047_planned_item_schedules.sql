@@ -6,11 +6,15 @@
 -- planned_items holds and may change.
 --
 -- Append-only, like planned_item_versions: a row is never updated, or deleted but with its item.
--- The schedule in force in a month is the row with the highest seq among those effective by then.
+-- A row replaces every earlier one that was to start in its effective_from or later. It says the
+-- dates from starts_in: the same month, but for a budget, which goes on as it was until the new
+-- schedule's first date.
 CREATE TABLE planned_item_schedules (
     item_id TEXT NOT NULL REFERENCES planned_items (id) ON DELETE CASCADE,
     seq INTEGER NOT NULL CHECK (seq >= 1),
     effective_from TEXT NOT NULL CHECK (effective_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+    starts_in TEXT NOT NULL CHECK (starts_in GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
+        AND starts_in >= effective_from),
     written_on TEXT NOT NULL
         CHECK (written_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     every INTEGER NOT NULL CHECK (every BETWEEN 1 AND 999),

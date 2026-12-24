@@ -49,7 +49,8 @@ async fn change(
     schedule: PlanSchedule,
 ) -> Result<(), StoreError> {
     let mut tx = world.store.begin().await.unwrap();
-    tx.add_plan_schedule(item, TODAY, from, schedule).await?;
+    tx.add_plan_schedule(item, TODAY, from, schedule, false)
+        .await?;
     tx.commit().await
 }
 
@@ -241,7 +242,7 @@ INSERT INTO planned_items (id, name, category_id, amount_minor, currency, direct
     // It then changes by month as any other.
     let mut tx = store.begin().await.unwrap();
     let new = monthly(date(2027, 1, 28));
-    tx.add_plan_schedule(bill, TODAY, EffectiveFrom::ThisMonth, new)
+    tx.add_plan_schedule(bill, TODAY, EffectiveFrom::ThisMonth, new, false)
         .await
         .unwrap();
     tx.commit().await.unwrap();

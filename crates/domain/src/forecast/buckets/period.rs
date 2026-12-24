@@ -118,8 +118,8 @@ pub(in crate::forecast) fn skips_a_month(item: &ItemInput, month: CalendarMonth)
 /// The period of `item`, a budget [`is_long_budget`] is true of, that holds `month`, and the
 /// occurrence it starts from. `None` before its first occurrence and once it has ended. That
 /// occurrence may be older than the values in force in `month`, so it is read whatever months they
-/// are in force for. After a change of schedule the period under way runs until the new one's first
-/// date, and a budget that was monthly or more often until then has none before that date.
+/// are in force for. A change of schedule that cuts a period short, or makes it last longer, is a
+/// schedule of its own until the new one starts ([`PlanSchedules`](crate::plan::PlanSchedules)).
 fn period_of(
     item: &ItemInput,
     month: CalendarMonth,
@@ -150,30 +150,13 @@ fn period_of(
         .map_err(|_| ForecastError::OutOfRange)?;
     // One step back holds the latest occurrence, wherever in its month it is clamped to.
     let one_step_back = next_month.checked_sub(step).unwrap_or(Date::MIN);
-    let since = item.earlier.map(|earlier| earlier.until.first_day());
-    let latest = item
-        .schedule
-        .occurrences(
-            since.map_or(one_step_back, |day| day.max(one_step_back)),
-            next_month,
-        )
-        .last()
-        .copied();
-    let (started, next) = match (latest, item.earlier) {
-        (Some(latest), _) => (
-            latest,
-            latest
-                .checked_add(step)
-                .map_err(|_| ForecastError::OutOfRange)?,
-        ),
-        (None, Some(earlier)) => {
-            let Some(last_on) = earlier.last_on.filter(|_| earlier.less_than_monthly) else {
-                return Ok(None);
-            };
-            (last_on, first_from(&item.schedule, next_month, step)?)
-        }
-        (None, None) => return Ok(None),
+    let latest = item.schedule.occurrences(one_step_back, next_month);
+    let Some(&started) = latest.last() else {
+        return Ok(None);
     };
+    let next = started
+        .checked_add(step)
+        .map_err(|_| ForecastError::OutOfRange)?;
     Ok(Some((
         started,
         BucketPeriod {
@@ -181,28 +164,4 @@ fn period_of(
             until_exclusive: next.first_of_month(),
         },
     )))
-}
-
-/// The first date from `from` on of `schedule`, whose dates are a `step` apart, wherever it ends:
-/// an end stops the periods after it and shortens none.
-fn first_from(schedule: &PlanSchedule, from: Date, step: Span) -> Result<Date, ForecastError> {
-    let mut endless = *schedule;
-    let PlanSchedule::Recurring {
-        anchor_on, end_on, ..
-    } = &mut endless
-    else {
-        return Err(ForecastError::OutOfRange);
-    };
-    *end_on = None;
-    let anchor_on = *anchor_on;
-    if anchor_on >= from {
-        return Ok(anchor_on);
-    }
-    // One step on holds the next, and the day after it one that a short month clamped.
-    let until = from
-        .checked_add(step)
-        .and_then(|day| day.checked_add(Span::new().months(1)))
-        .map_err(|_| ForecastError::OutOfRange)?;
-    let found = endless.occurrences(from, until).first().copied();
-    found.ok_or(ForecastError::OutOfRange)
 }

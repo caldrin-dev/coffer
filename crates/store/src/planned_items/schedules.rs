@@ -18,7 +18,7 @@ use crate::{StoreError, StoreTx};
 
 macro_rules! columns {
     () => {
-        "item_id, effective_from, every, unit, anchor_on, end_on"
+        "item_id, effective_from, starts_in, every, unit, anchor_on, end_on"
     };
 }
 
@@ -26,6 +26,7 @@ fn change_from_row(row: &SqliteRow) -> Result<(PlannedItemId, ScheduleChange), S
     let every: i64 = row.try_get("every").map_err(StoreError::from_sqlx)?;
     let change = ScheduleChange {
         effective_from: parsed(row, "effective_from")?,
+        starts: parsed(row, "starts_in")?,
         schedule: PlanSchedule::Recurring {
             every: u16::try_from(every)
                 .map_err(|_| corrupt("planned item interval out of range"))?,
@@ -78,8 +79,9 @@ pub(super) async fn load_one(
 
 impl StoreTx {
     /// Append a schedule to a recurring item, effective from this month or next as `from` says
-    /// (`today` being the household's day). One planned from next month and not yet in force is
-    /// replaced by this one. There is no way to write, change or delete one for a past month.
+    /// (`today` being the household's day). One not yet in force is replaced by this one. One
+    /// `of_budget` starts with its first date, and the item goes on as it was until then. There is
+    /// no way to write, change or delete one for a past month.
     ///
     /// # Errors
     ///
@@ -91,6 +93,7 @@ impl StoreTx {
         today: Date,
         from: EffectiveFrom,
         schedule: PlanSchedule,
+        of_budget: bool,
     ) -> Result<(), StoreError> {
         let PlanSchedule::Recurring {
             every,
@@ -104,14 +107,20 @@ impl StoreTx {
         let effective_from = from
             .resolve(today, PlanItemType::Recurring)
             .map_err(invalid)?;
+        let starts_in = if of_budget {
+            schedule.first_month_since(effective_from)
+        } else {
+            effective_from
+        };
         sqlx::query(
-            "INSERT INTO planned_item_schedules (item_id, seq, effective_from, written_on, \
-             every, unit, anchor_on, end_on) \
-             SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5, ?6, ?7 \
+            "INSERT INTO planned_item_schedules (item_id, seq, effective_from, starts_in, \
+             written_on, every, unit, anchor_on, end_on) \
+             SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 \
              FROM planned_item_schedules WHERE item_id = ?1",
         )
         .bind(id.to_string())
         .bind(effective_from.to_string())
+        .bind(starts_in.to_string())
         .bind(today.to_string())
         .bind(i64::from(every))
         .bind(unit.as_str())

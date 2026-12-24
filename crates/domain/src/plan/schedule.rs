@@ -71,6 +71,64 @@ impl PlanSchedule {
             .find(fits)
     }
 
+    /// The first occurrence from `from` on, never after an end date.
+    fn first_since(&self, from: Date) -> Option<Date> {
+        let Self::Recurring {
+            every,
+            unit,
+            anchor_on,
+            end_on,
+        } = *self
+        else {
+            return None;
+        };
+        let every = i64::from(every);
+        if every == 0 {
+            return None;
+        }
+        let start = steps_before(every, unit, anchor_on, from);
+        // The walk passes over at most one occurrence.
+        (start..=start + 1)
+            .filter_map(|k| kth(every, unit, anchor_on, k))
+            .find(|at| *at >= from)
+            .filter(|at| end_on.is_none_or(|end| *at <= end))
+    }
+
+    /// The month a schedule asked for from `asked` starts in on a budget: that of its first date
+    /// since. One with no date left only says that the budget ended, from `asked`.
+    #[must_use]
+    pub fn first_month_since(&self, asked: CalendarMonth) -> CalendarMonth {
+        self.first_since(asked.first_day())
+            .and_then(|on| CalendarMonth::of(on).ok())
+            .unwrap_or(asked)
+    }
+
+    /// The period of a longer budget under way in `asked`, as a schedule whose next date is in
+    /// `starts`, the month another takes over in. `None` when that is when it ends anyway, and for
+    /// a budget that isn't a longer one or has no period then.
+    pub(super) fn stretched(&self, asked: CalendarMonth, starts: CalendarMonth) -> Option<Self> {
+        let Self::Recurring { end_on, .. } = *self else {
+            return None;
+        };
+        let ended = end_on.is_some_and(|end| end < asked.first_day());
+        if ended || !self.repeats_less_than_monthly() {
+            return None;
+        }
+        let started = self.last_before(asked.next().first_day())?;
+        let of = CalendarMonth::of(started).ok()?;
+        let next = self.first_since(of.next().first_day());
+        if next.and_then(|on| CalendarMonth::of(on).ok()) == Some(starts) {
+            return None;
+        }
+        let every = u16::try_from(starts.months_from(of)).ok()?;
+        Some(Self::Recurring {
+            every,
+            unit: IntervalUnit::Months,
+            anchor_on: started,
+            end_on,
+        })
+    }
+
     /// Whether its occurrences are always further apart than a month.
     #[must_use]
     pub fn repeats_less_than_monthly(&self) -> bool {

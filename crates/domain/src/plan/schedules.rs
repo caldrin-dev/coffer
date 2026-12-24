@@ -9,8 +9,11 @@ use super::{CalendarMonth, MonthSpan, PlanError, PlanItemType, PlanSchedule};
 /// A schedule a recurring item took after its first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScheduleChange {
-    /// The first month it says the dates of.
+    /// The month it was asked for: it replaces whatever was to start from then on.
     pub effective_from: CalendarMonth,
+    /// The first month it says the dates of: `effective_from`, but for a budget's, which starts
+    /// with its first date ([`PlanSchedule::first_month_since`]).
+    pub starts: CalendarMonth,
     pub schedule: PlanSchedule,
 }
 
@@ -78,26 +81,26 @@ impl PlanSchedules {
     }
 
     /// Whether the item recurs over `month`, whether or not a date falls there
-    /// ([`PlanSchedule::runs_in`]). After a change to a schedule that repeats less often than
-    /// monthly, it does from that one's first date, or at once while a longer period is under way,
-    /// as a budget's buckets say.
+    /// ([`PlanSchedule::runs_in`]).
     #[must_use]
     pub fn runs_in(&self, month: CalendarMonth) -> bool {
-        let schedule = self.in_force(month);
-        let Some(earlier) = self
-            .before(month)
-            .filter(|_| schedule.repeats_less_than_monthly())
-        else {
-            return schedule.runs_in(month);
-        };
-        let ended = matches!(schedule, PlanSchedule::Recurring { end_on: Some(end), .. }
-            if end < month.first_day());
-        let started = || {
-            schedule
-                .last_before(month.next().first_day())
-                .is_some_and(|on| on >= earlier.until.first_day())
-        };
-        !ended && (earlier.less_than_monthly || started())
+        self.in_force(month).runs_in(month)
+    }
+
+    /// The schedule that waits for a month after `month`, if one does.
+    #[must_use]
+    pub fn pending_after(&self, month: CalendarMonth) -> Option<PlanSchedule> {
+        let last = self.timeline.last()?;
+        (last.span.from? > month).then_some(last.schedule)
+    }
+
+    /// Whether `schedule` already waits to start in `starts`: a change to it from an earlier month
+    /// would say nothing new.
+    #[must_use]
+    pub fn awaits(&self, schedule: &PlanSchedule, starts: CalendarMonth) -> bool {
+        self.timeline
+            .iter()
+            .any(|one| one.span.from == Some(starts) && one.schedule == *schedule)
     }
 
     /// What came before the schedule that says the dates of `month`: `None` for the first.
@@ -109,22 +112,13 @@ impl PlanSchedules {
             .rev()
             .filter_map(|one| one.span.from)
             .find(|from| *from <= month)?;
-        let last = self.timeline.iter().rev().find_map(|one| {
+        let last_on = self.timeline.iter().rev().find_map(|one| {
             let end = one.span.until.filter(|end| *end <= until)?;
             let from = one.span.from.map_or(Date::MIN, CalendarMonth::first_day);
             let on = one.schedule.last_before(end.first_day())?;
-            (on >= from).then_some((on, one.schedule))
+            (on >= from).then_some(on)
         });
-        Some(EarlierSchedule {
-            until,
-            last_on: last.map(|(on, _)| on),
-            // One that ended before the change left no period under way.
-            less_than_monthly: last.is_some_and(|(_, one)| {
-                let ended = matches!(one, PlanSchedule::Recurring { end_on: Some(end), .. }
-                    if end < until.first_day());
-                one.repeats_less_than_monthly() && !ended
-            }),
-        })
+        Some(EarlierSchedule { until, last_on })
     }
 }
 
@@ -135,40 +129,35 @@ pub struct EarlierSchedule {
     pub until: CalendarMonth,
     /// The item's last date before that month.
     pub last_on: Option<Date>,
-    /// Whether the schedule that date was on repeats less often than monthly, so that the period
-    /// it started runs until the new schedule's first date.
-    pub less_than_monthly: bool,
 }
 
-/// The rows that are ever in force, with the months they are: the latest written among those that
-/// have started.
+/// The schedules that are ever in force, with the months they are. Each change replaces what was to
+/// start from the month it was asked for on, and until it starts the one before goes on: a longer
+/// budget's period under way then runs until that month, whenever it would have ended.
 fn in_force(first: PlanSchedule, changes: &[ScheduleChange]) -> Vec<ScheduleSpan> {
-    let started = |index: usize| {
-        changes[index..]
-            .iter()
-            .map(|later| later.effective_from)
-            .min()
-    };
-    let mut found = vec![ScheduleSpan {
-        span: MonthSpan {
-            from: None,
-            until: started(0),
-        },
-        schedule: first,
-    }];
-    for (index, change) in changes.iter().enumerate() {
-        let until = started(index + 1);
-        if until.is_none_or(|until| change.effective_from < until) {
-            found.push(ScheduleSpan {
-                span: MonthSpan {
-                    from: Some(change.effective_from),
-                    until,
-                },
-                schedule: change.schedule,
-            });
+    let mut held: Vec<(Option<CalendarMonth>, PlanSchedule)> = vec![(None, first)];
+    for change in changes {
+        let asked = change.effective_from;
+        held.retain(|(from, _)| from.is_none_or(|from| from < asked));
+        if change.starts > asked
+            && let Some((_, before)) = held.last()
+            && let Some(stretched) = before.stretched(asked, change.starts)
+        {
+            held.push((Some(asked), stretched));
         }
+        held.push((Some(change.starts), change.schedule));
     }
-    found
+    let starts: Vec<Option<CalendarMonth>> = held.iter().map(|(from, _)| *from).collect();
+    held.into_iter()
+        .enumerate()
+        .map(|(index, (from, schedule))| ScheduleSpan {
+            span: MonthSpan {
+                from,
+                until: starts.get(index + 1).copied().flatten(),
+            },
+            schedule,
+        })
+        .collect()
 }
 
 /// `spans` with the item's end as last said. When an item ends is one fact about it, not about a

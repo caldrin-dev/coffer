@@ -196,6 +196,46 @@ impl StoreTx {
         from: EffectiveFrom,
         values: PlanValues,
     ) -> Result<PlanVersion, StoreError> {
+        let schedule = self.first_schedule(id).await?;
+        let effective_from = from.resolve(today, schedule.item_type()).map_err(invalid)?;
+        self.append_version(id, today, effective_from, values, &schedule)
+            .await
+    }
+
+    /// Append a version that starts with a schedule the item was given, in `starts`, which may be
+    /// later than next month for a budget waiting for its new schedule's first date.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::add_plan_version`], and `Invalid` for a month past or none of the item's
+    /// schedules starts in.
+    pub async fn add_plan_version_with_schedule(
+        &mut self,
+        id: PlannedItemId,
+        today: Date,
+        starts: CalendarMonth,
+        values: PlanValues,
+    ) -> Result<PlanVersion, StoreError> {
+        let schedule = self.first_schedule(id).await?;
+        let (starts_one,): (bool,) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM planned_item_schedules \
+             WHERE item_id = ? AND starts_in = ?)",
+        )
+        .bind(id.to_string())
+        .bind(starts.to_string())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        if !starts_one || starts.first_day() < today.first_of_month() {
+            return Err(StoreError::Invalid(
+                "no schedule of the item starts in that month",
+            ));
+        }
+        self.append_version(id, today, starts, values, &schedule)
+            .await
+    }
+
+    async fn first_schedule(&mut self, id: PlannedItemId) -> Result<PlanSchedule, StoreError> {
         let row = sqlx::query(
             "SELECT item_type, every, unit, anchor_on, end_on, one_off_on, goal_start_on, \
              goal_due_on, goal_completed FROM planned_items WHERE id = ?",
@@ -205,9 +245,18 @@ impl StoreTx {
         .await
         .map_err(StoreError::from_sqlx)?
         .ok_or(StoreError::NotFound)?;
-        let schedule = schedule_from_row(&row)?;
-        let effective_from = from.resolve(today, schedule.item_type()).map_err(invalid)?;
-        check_values(&values, &schedule).map_err(StoreError::Invalid)?;
+        schedule_from_row(&row)
+    }
+
+    async fn append_version(
+        &mut self,
+        id: PlannedItemId,
+        today: Date,
+        effective_from: CalendarMonth,
+        values: PlanValues,
+        schedule: &PlanSchedule,
+    ) -> Result<PlanVersion, StoreError> {
+        check_values(&values, schedule).map_err(StoreError::Invalid)?;
         let (next,): (i64,) = sqlx::query_as(
             "SELECT COALESCE(MAX(seq), 0) + 1 FROM planned_item_versions WHERE item_id = ?",
         )
