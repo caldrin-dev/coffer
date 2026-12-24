@@ -13,7 +13,7 @@ use coffer_store::{
 use jiff::Timestamp;
 use secrecy::SecretString;
 
-use super::keeping::store_or_give_up;
+use super::keeping::{admitted, store_or_give_up};
 use super::requests::check_limits;
 use super::{CONNECTION_CHANGED, ConnectionView, ProviderAccountView, audit, requester, visible};
 use crate::sync::SyncError;
@@ -99,7 +99,7 @@ impl SyncService {
     /// [`SyncError::Provider`] when the provider refuses the input, as Plaid
     /// refuses every input (see [`Self::confirm_reauthorized`]);
     /// [`SyncError::Vault`] when the credentials cannot be sealed;
-    /// [`SyncError::Interrupted`] after a panic; storage failures.
+    /// [`SyncError::Busy`] with nothing sent; [`SyncError::Interrupted`] after a panic; storage failures.
     ///
     /// From the provider call on, the work goes on if the caller is dropped:
     /// the new credentials are stored, or given up.
@@ -109,13 +109,16 @@ impl SyncService {
         id: ConnectionId,
         input: ConnectInput,
     ) -> Result<ConnectionView, SyncError> {
-        // First, so that nothing checked below grows old while waiting.
-        let place = self.outliving.place().await;
-        let actor = self.asking_now(actor).await?;
-        let current = self.reconnectable(&actor, id).await?;
-        if current.status == ConnectionStatus::Removed {
-            return Err(SyncError::Conflict(CONNECTION_REMOVED));
-        }
+        let allowed = async || {
+            let actor = self.asking_now(actor).await?;
+            let current = self.reconnectable(&actor, id).await?;
+            if current.status == ConnectionStatus::Removed {
+                return Err(SyncError::Conflict(CONNECTION_REMOVED));
+            }
+            Ok((actor, current))
+        };
+        let places = self.places.for_input(Some(&input));
+        let (place, (actor, current)) = admitted(places, allowed).await?;
         // Before the provider is asked: claiming a setup token spends it, so
         // nothing after that may turn the reconnect into a failure.
         let access = self.access.resolve(&actor).await?;
@@ -254,8 +257,8 @@ impl SyncService {
     /// has write access to every account; [`SyncError::NotFound`] for an
     /// unknown connection or one of another provider;
     /// [`SyncError::Conflict`] for a removed one; [`SyncError::Invalid`] when
-    /// this server does not offer Plaid; [`SyncError::Interrupted`] after a
-    /// panic; storage failures.
+    /// this server does not offer Plaid; [`SyncError::Busy`] with nothing
+    /// recorded; [`SyncError::Interrupted`] after a panic; storage failures.
     ///
     /// The member logged in already, so once authorized the work goes on if the
     /// caller is dropped.
@@ -264,8 +267,8 @@ impl SyncService {
         actor: &Actor,
         id: ConnectionId,
     ) -> Result<(), SyncError> {
-        let place = self.outliving.place().await;
-        let current = self.plaid_reconnectable(actor, id).await?;
+        let allowed = async || self.plaid_reconnectable(actor, id).await;
+        let (place, current) = admitted(self.places.for_input(None), allowed).await?;
         let provider = self
             .provider_of(&current)
             .ok_or(SyncError::Invalid(PROVIDER_NOT_OFFERED))?;

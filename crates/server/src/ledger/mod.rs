@@ -369,7 +369,8 @@ async fn complete_created(
     if let Some(slot) = slot {
         let json = serde_json::to_string(view)
             .map_err(|_| LedgerError::Internal("response serialization failed"))?;
-        tx.complete_idempotency(slot.owner, &slot.key, StatusCode::CREATED.as_u16(), &json)
+        let status = StatusCode::CREATED.as_u16();
+        tx.complete_idempotency(slot.owner(), slot.key(), status, &json)
             .await?;
     }
     Ok(())

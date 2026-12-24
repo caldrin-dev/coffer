@@ -39,7 +39,7 @@ mod binding;
 mod dismissal;
 mod forget;
 mod held;
-mod keeping;
+pub(super) mod keeping;
 pub(super) mod plaid_budget;
 mod reconnect;
 mod remove;
@@ -325,7 +325,7 @@ async fn complete_created(
     if let Some(slot) = slot {
         let json = serde_json::to_string(view)
             .map_err(|_| SyncError::Ledger(LedgerError::Internal(SERIALIZATION_FAILED)))?;
-        tx.complete_idempotency(slot.owner, &slot.key, 201, &json)
+        tx.complete_idempotency(slot.owner(), slot.key(), 201, &json)
             .await?;
     }
     Ok(())

@@ -47,6 +47,7 @@ use tokio::task::JoinHandle;
 use tower::ServiceExt as _;
 
 mod closed_tab;
+mod queue;
 mod stuck_run;
 
 const PLAINTEXT: &str = "https://user:SECRET-CREDENTIAL-MARKER@bridge.example/simplefin";

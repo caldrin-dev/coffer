@@ -12,8 +12,8 @@ use axum::http::{Method, Request, StatusCode, header};
 use coffer_domain::identity::Via;
 use coffer_domain::sync::SyncTrigger;
 use coffer_server::cli::serve_with;
-use coffer_server::testkit::TEST_PUBLIC_URL;
 use coffer_server::testkit::browser::Browser;
+use coffer_server::testkit::{TEST_PUBLIC_URL, capture_logs, captured_log_text};
 use coffer_store::ConnectionStatus;
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
@@ -160,13 +160,22 @@ async fn a_new_login_confirmed_by_a_closed_tab_is_recorded() {
     let csrf = World::csrf(&mut world.admin).await;
     let (path, body) = (confirm_path(id), json!({}));
     let lock = world.server.store.begin().await.unwrap();
+    capture_logs();
     let confirming = world
         .admin
         .post_json_with(&path, Some(TEST_PUBLIC_URL), Some(&csrf), &body);
-    assert!(
-        tokio::time::timeout(OPEN_FOR, confirming).await.is_err(),
-        "the tab closed before the answer"
-    );
+    // Only this test confirms a login, so the line is its own.
+    let started = eventually(async || {
+        captured_log_text().lines().any(|line| {
+            line.contains("goes on whether or not its request does")
+                && line.contains("confirming a new login")
+        })
+    });
+    tokio::select! {
+        biased;
+        _ = confirming => panic!("it waits for the write lock"),
+        started = started => assert!(started, "the work goes on by itself"),
+    }
     drop(lock);
 
     assert!(

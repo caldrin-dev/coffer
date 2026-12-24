@@ -1191,9 +1191,11 @@ A public token, like a SimpleFin setup token, is spent once the provider has ans
 So from the exchange on, adding or reconnecting a connection no longer depends on the
 request: a closed tab changes nothing, and the credentials end up either stored or given
 up at the provider, as they are when the session ended meanwhile or storing them
-failed. The same holds for confirming a new login and for removing a connection. Eight
-such changes go on at once at most, and another waits before its token is spent. The
-server waits for them before it stops. One killed in between still loses the
+failed. The same holds for confirming a new login and for removing a connection. At most
+four setup tokens are claimed at once, and four other changes go on beside them. Another
+waits 10 seconds at most before its token is spent, then answers `503 busy`. A server
+told to stop refuses those that wait and lets the others end, within 160 seconds, so the
+container's grace period is 180. One killed in between still loses the
 credentials, which exist only in memory until they are sealed.
 
 A delta is reported once, so the cursor moves on only when every record it

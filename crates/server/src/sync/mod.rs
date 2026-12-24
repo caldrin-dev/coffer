@@ -56,6 +56,12 @@ pub enum SyncError {
     /// The work ended in a panic, logged where it happened.
     #[error("the work ended abnormally")]
     Interrupted,
+    /// Too many connections are being changed at once, or the server is
+    /// stopping. Nothing was started, so the same request can be sent again.
+    #[error(
+        "coffer is changing other connections or stopping: nothing was sent to the provider, so try again shortly"
+    )]
+    Busy,
     /// Too many syncs of the connection; retry after `retry_after`.
     #[error("too many syncs of this connection")]
     RateLimited { retry_after: SignedDuration },
@@ -80,6 +86,9 @@ impl SyncError {
         matches!(self, Self::Store(err) if err.is_database_fault())
     }
 }
+
+/// The `Retry-After` of [`SyncError::Busy`].
+pub(crate) const BUSY_RETRY_SECONDS: u32 = 10;
 
 /// Whole seconds until `retry_after` has passed, at least one.
 pub(crate) fn retry_seconds(retry_after: SignedDuration) -> u32 {
@@ -165,6 +174,13 @@ impl From<SyncError> for Problem {
                 )
                 .with_detail(detail)
             }
+            SyncError::Busy => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ProblemCode::Busy,
+                "Too many connections being changed",
+            )
+            .with_detail(message)
+            .with_retry_after(BUSY_RETRY_SECONDS),
             SyncError::RateLimited { retry_after } => Self::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 ProblemCode::SyncRateLimited,

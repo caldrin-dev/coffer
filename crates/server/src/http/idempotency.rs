@@ -8,7 +8,11 @@
 //! [`reserve`] records the key as pending in its own transaction; the
 //! service that creates the resource completes it (with the response) in
 //! the transaction that writes the resource and its audit entry, so the
-//! three commit together. A create that fails releases the key.
+//! three commit together. A create that fails releases the key, and so does
+//! one whose client goes away, wherever it was (see [`IdempotencySlot`]).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::Json;
 use axum::extract::OptionalFromRequestParts;
@@ -19,12 +23,15 @@ use coffer_domain::identity::{Actor, Via};
 use coffer_domain::policy::{Action, authorize};
 use coffer_store::{IdempotencyOwner, Reservation, Store};
 use serde::Serialize;
+use tokio::runtime::Handle;
+use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
 use super::AppState;
 use super::problem::{Problem, ProblemCode};
 use crate::auth::AuthError;
 use crate::secrets::ServerKey;
+use crate::tasks::{Panicked, run_apart};
 
 /// The request header carrying the key.
 pub const HEADER: &str = "Idempotency-Key";
@@ -76,11 +83,75 @@ fn header_key(parts: &Parts) -> Result<Option<IdempotencyKey>, Problem> {
 }
 
 /// A key reserved for the request being performed. Only [`reserve`] makes
-/// one; the creating service completes it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IdempotencySlot {
-    pub(crate) owner: IdempotencyOwner,
-    pub(crate) key: String,
+/// one; the creating service completes it. The key is released when the last
+/// clone is dropped without that, so a client that goes away leaves nothing
+/// reserved, while work that outlives its request keeps the key by keeping a
+/// clone.
+#[derive(Debug, Clone)]
+pub struct IdempotencySlot(Arc<HeldKey>);
+
+#[derive(Debug)]
+struct HeldKey {
+    store: Store,
+    owner: IdempotencyOwner,
+    key: String,
+    /// Completed or released: nothing is left to do.
+    settled: AtomicBool,
+}
+
+impl IdempotencySlot {
+    pub(crate) fn owner(&self) -> IdempotencyOwner {
+        self.0.owner
+    }
+
+    pub(crate) fn key(&self) -> &str {
+        &self.0.key
+    }
+
+    /// Releases the key after its create failed, so a retry is performed
+    /// rather than refused as in progress. The release goes on if the caller
+    /// is dropped. A completed key is never released.
+    pub(crate) async fn release(&self) {
+        if let Some(released) = self.0.release() {
+            // An error is a panic, which the panic hook logged.
+            let _ = released.await;
+        }
+    }
+
+    /// The create committed, and completed the key with it.
+    fn completed(&self) {
+        self.0.settled.store(true, Ordering::Release);
+    }
+}
+
+impl HeldKey {
+    /// Starts releasing the key, once. A failure is logged: the key then
+    /// frees itself once the reservation counts as abandoned.
+    fn release(&self) -> Option<JoinHandle<()>> {
+        if self.settled.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        let (store, owner, key) = (self.store.clone(), self.owner, self.key.clone());
+        // Without a runtime the server has stopped.
+        let runtime = Handle::try_current().ok()?;
+        Some(runtime.spawn(async move {
+            let released = async {
+                let mut tx = store.begin().await?;
+                tx.release_idempotency(owner, &key).await?;
+                tx.commit().await
+            }
+            .await;
+            if let Err(error) = released {
+                tracing::warn!(error = ?error, "idempotency key not released");
+            }
+        }))
+    }
+}
+
+impl Drop for HeldKey {
+    fn drop(&mut self) {
+        drop(self.release());
+    }
 }
 
 /// The credential `actor` acts through: its session or its agent token.
@@ -139,7 +210,8 @@ impl RequestHasher {
 }
 
 /// Reserves `key` for `actor`'s request `method path body`, under the
-/// credential it acts through.
+/// credential it acts through. Runs in a task of its own: a client that goes
+/// away meanwhile drops the slot it made, which releases the key.
 ///
 /// # Errors
 ///
@@ -161,22 +233,37 @@ pub async fn reserve(
         .idempotency
         .hash(method, path, body)
         .ok_or_else(|| Problem::invalid_request("the request is too large"))?;
-    let reservation = async {
-        let now = state.clock.now();
-        let mut tx = state.store.begin_for(actor, now).await?;
-        let reservation = tx
-            .reserve_idempotency(owner(actor), &key, hash, now)
-            .await?;
-        tx.commit().await?;
-        Ok::<_, coffer_store::StoreError>(reservation)
-    }
-    .await
-    .map_err(|err| Problem::from(AuthError::from(err)))?;
+    let (store, now, actor) = (state.store.clone(), state.clock.now(), *actor);
+    let reserving = async move {
+        let owner = owner(&actor);
+        let reservation = async {
+            let mut tx = store.begin_for(&actor, now).await?;
+            let reservation = tx.reserve_idempotency(owner, &key, hash, now).await?;
+            tx.commit().await?;
+            Ok::<_, coffer_store::StoreError>(reservation)
+        }
+        .await
+        .map_err(|err| Problem::from(AuthError::from(err)))?;
+        match reservation {
+            Reservation::Fresh => Ok(Reserved::Fresh(IdempotencySlot(Arc::new(HeldKey {
+                store,
+                owner,
+                key,
+                settled: AtomicBool::new(false),
+            })))),
+            other => not_reserved(other),
+        }
+    };
+    run_apart("reserving an idempotency key", reserving)
+        .await
+        .unwrap_or_else(|Panicked| {
+            Err(AuthError::Internal("reserving an idempotency key panicked").into())
+        })
+}
+
+/// What a key that `reservation` found in use answers.
+fn not_reserved(reservation: Reservation) -> Result<Reserved, Problem> {
     match reservation {
-        Reservation::Fresh => Ok(Reserved::Fresh(IdempotencySlot {
-            owner: owner(actor),
-            key,
-        })),
         Reservation::Replay {
             status,
             response_json,
@@ -196,7 +283,7 @@ pub async fn reserve(
             "Idempotency key reused",
         )
         .with_detail("this Idempotency-Key was used for a different request".to_owned())),
-        Reservation::InProgress => Err(Problem::new(
+        Reservation::Fresh | Reservation::InProgress => Err(Problem::new(
             StatusCode::CONFLICT,
             ProblemCode::IdempotencyInProgress,
             "Request in progress",
@@ -204,21 +291,6 @@ pub async fn reserve(
         .with_detail(
             "a request with this Idempotency-Key is still in progress; retry later".to_owned(),
         )),
-    }
-}
-
-/// Releases `slot` after its create failed, so a retry is performed rather
-/// than refused as in progress. A failure to release is logged: the key
-/// then frees itself once the reservation counts as abandoned.
-pub async fn release(store: &Store, slot: &IdempotencySlot) {
-    let released = async {
-        let mut tx = store.begin().await?;
-        tx.release_idempotency(slot.owner, &slot.key).await?;
-        tx.commit().await
-    }
-    .await;
-    if let Err(error) = released {
-        tracing::warn!(error = ?error, "idempotency key not released");
     }
 }
 
@@ -236,7 +308,7 @@ pub struct CreateRequest<'a> {
 /// `201 Created` with its result: runs `authorize` before reserving the
 /// key (so a key is never reserved by, nor replays a response to, a token
 /// that could not have made the request), replays a completed request, and
-/// releases the key when the create fails.
+/// releases the key when the create fails or the client goes away.
 ///
 /// # Errors
 ///
@@ -270,15 +342,15 @@ where
         Reserved::Fresh(slot) => Some(slot),
         Reserved::Replay(response) => return Ok(response),
     };
-    match create(slot.clone()).await {
-        Ok(view) => Ok((StatusCode::CREATED, Json(view)).into_response()),
-        Err(err) => {
-            if let Some(slot) = &slot {
-                release(&state.store, slot).await;
-            }
-            Err(err.into())
+    let created = create(slot.clone()).await;
+    if let Some(slot) = &slot {
+        match &created {
+            Ok(_) => slot.completed(),
+            Err(_) => slot.release().await,
         }
     }
+    let view = created.map_err(Into::into)?;
+    Ok((StatusCode::CREATED, Json(view)).into_response())
 }
 
 /// The pre-reserve check of a create of household data: `WriteHousehold`.

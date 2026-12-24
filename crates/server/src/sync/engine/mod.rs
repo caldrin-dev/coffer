@@ -30,13 +30,13 @@ use utoipa::ToSchema;
 
 use super::SyncError;
 use super::apply::sync_actor;
+use super::connections::keeping::ConnectionPlaces;
 use super::connections::plaid_budget::PlaidBudget;
 use super::provider::ProviderRegistry;
 use crate::auth::AccessResolver;
 use crate::config::Config;
 use crate::household_time::HouseholdTime;
 use crate::ledger::transactions::AttributionView;
-use crate::tasks::Outliving;
 use crate::vault::CredentialVault;
 
 mod accounts;
@@ -122,8 +122,8 @@ pub struct SyncService {
     pub(super) queued: tokio::sync::Notify,
     /// How often each member's Link pages may call Plaid.
     pub(super) plaid_budget: PlaidBudget,
-    /// Changes at a provider being recorded, whoever still waits for them.
-    pub(super) outliving: Outliving,
+    /// Where connections are being changed, whoever still waits for it.
+    pub(super) places: ConnectionPlaces,
     /// Whether the worker panics the next time it looks for a queued run.
     #[cfg(feature = "testkit")]
     pub(super) worker_panics: std::sync::atomic::AtomicBool,
@@ -165,7 +165,7 @@ impl SyncService {
             fetch_deadline: FETCH_DEADLINE,
             queued: tokio::sync::Notify::new(),
             plaid_budget: PlaidBudget::default(),
-            outliving: Outliving::default(),
+            places: ConnectionPlaces::default(),
             #[cfg(feature = "testkit")]
             worker_panics: std::sync::atomic::AtomicBool::new(false),
         }

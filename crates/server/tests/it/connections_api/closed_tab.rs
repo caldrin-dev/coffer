@@ -1,6 +1,7 @@
 //! An agent that goes away while its connection is being made, then sends the same create again,
 //! and a bug that panics once the provider gave new credentials.
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use coffer_domain::identity::Scope;
@@ -42,15 +43,17 @@ fn post(uri: &str, token: &SecretToken, body: &Value) -> Request<Body> {
         .unwrap()
 }
 
+/// What `app` answers to `request`.
+pub(super) async fn answer(app: Router, request: Request<Body>) -> (StatusCode, Value) {
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
 impl World {
     async fn send(&self, request: Request<Body>) -> (StatusCode, Value) {
-        let response = router(self.server.app_state())
-            .oneshot(request)
-            .await
-            .unwrap();
-        let status = response.status();
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        (status, serde_json::from_slice(&bytes).unwrap())
+        answer(router(self.server.app_state()), request).await
     }
 
     /// Sends `request` from a client that goes away while the provider is asked.
@@ -64,7 +67,10 @@ impl World {
     }
 
     /// The answer to `request` once no other with its key is in progress.
-    async fn send_until_settled(&self, request: impl Fn() -> Request<Body>) -> (StatusCode, Value) {
+    pub(super) async fn send_until_settled(
+        &self,
+        request: impl Fn() -> Request<Body>,
+    ) -> (StatusCode, Value) {
         tokio::time::timeout(WAIT, async {
             loop {
                 let (status, body) = self.send(request()).await;

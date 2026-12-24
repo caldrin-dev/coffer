@@ -15,9 +15,13 @@ use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use tracing::Instrument as _;
 
-/// How many pieces of [`Outliving`] work go on at once. A household needs one or
-/// two; the limit keeps a caller who leaves again and again from piling them up.
-const OUTLIVING_AT_ONCE: u32 = 8;
+/// How many pieces of work go on at once in one [`Outliving`]. A household needs one
+/// or two; the limit keeps a caller who leaves again and again from piling them up.
+const OUTLIVING_AT_ONCE: u32 = 4;
+
+/// How long a caller waits for a place: work that goes well takes a second or two, and
+/// one that doesn't may hold its place for minutes.
+pub(crate) const PLACE_WAIT: Duration = Duration::from_secs(10);
 
 /// The work ended in a panic, so it has no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,27 +41,41 @@ where
 
 /// Work that outlives the request that asked for it, a bounded number at a time,
 /// and that the server waits for before it stops.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct Outliving {
     places: Arc<Semaphore>,
+    closed: watch::Sender<bool>,
 }
 
 impl Default for Outliving {
     fn default() -> Self {
         Self {
             places: Arc::new(Semaphore::new(OUTLIVING_AT_ONCE as usize)),
+            closed: watch::Sender::new(false),
         }
     }
 }
 
 impl Outliving {
-    /// Waits for a place to work in. Nothing has started yet, so a caller dropped
+    /// Waits for a place to work in, [`PLACE_WAIT`] at most; `None` when none came
+    /// free or the places are closed. Nothing has started yet, so a caller dropped
     /// here leaves nothing behind.
-    pub(crate) async fn place(&self) -> Place {
-        Place {
-            // An error means the semaphore is closed, and nothing closes it.
-            _held: Arc::clone(&self.places).acquire_owned().await.ok(),
+    pub(crate) async fn place(&self) -> Option<Place> {
+        let mut closed = self.closed.subscribe();
+        let free = Arc::clone(&self.places).acquire_owned();
+        tokio::select! {
+            // First, so that a place freed while the server stops goes to nobody.
+            biased;
+            () = stopped(&mut closed) => None,
+            held = tokio::time::timeout(PLACE_WAIT, free) => {
+                held.ok()?.ok().map(|held| Place { _held: held })
+            }
         }
+    }
+
+    /// Gives no more places, to those who wait for one either. Work that has one goes on.
+    pub(crate) fn close(&self) {
+        self.closed.send_replace(true);
     }
 
     /// Resolves once no work goes on. Call it when no request can start any.
@@ -70,7 +88,7 @@ impl Outliving {
 /// A place among the work that goes on at once, free again when it is dropped.
 #[derive(Debug)]
 pub(crate) struct Place {
-    _held: Option<OwnedSemaphorePermit>,
+    _held: OwnedSemaphorePermit,
 }
 
 impl Place {
@@ -89,6 +107,7 @@ impl Place {
         let (answer, heard) = oneshot::channel();
         let outliving = async move {
             let _place = self;
+            tracing::debug!(task, "goes on whether or not its request does");
             if let Err(result) = answer.send(run_apart(task, work).await) {
                 tracing::info!(task, "finished after its request went away");
                 unheard(result).await;
@@ -142,6 +161,23 @@ pub(crate) async fn stopped(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|stop| *stop).await;
 }
 
+/// Performs `work`, for `limit` at most once told to stop: `None` when that was too short.
+pub(crate) async fn within_limit_of_stop<F: Future>(
+    mut stop: watch::Receiver<bool>,
+    limit: Duration,
+    work: F,
+) -> Option<F::Output> {
+    let overdue = async {
+        stopped(&mut stop).await;
+        tokio::time::sleep(limit).await;
+    };
+    tokio::select! {
+        biased;
+        result = work => Some(result),
+        () = overdue => None,
+    }
+}
+
 /// Waits `delay`; `false` if the task was told to stop meanwhile.
 pub(crate) async fn pause(stop: &mut watch::Receiver<bool>, delay: Duration) -> bool {
     tokio::select! {
@@ -180,7 +216,8 @@ mod tests {
     use tokio::sync::{oneshot, watch};
 
     use super::{
-        BACKOFF_MAX, BACKOFF_START, Backoff, OUTLIVING_AT_ONCE, Outliving, Panicked, supervise,
+        BACKOFF_MAX, BACKOFF_START, Backoff, OUTLIVING_AT_ONCE, Outliving, PLACE_WAIT, Panicked,
+        supervise, within_limit_of_stop,
     };
 
     /// Longer than anything here takes; the clock is paused, so it costs nothing.
@@ -191,7 +228,7 @@ mod tests {
         let outliving = Outliving::default();
         let (release, released) = oneshot::channel::<()>();
         let (tell, told) = oneshot::channel();
-        let place = outliving.place().await;
+        let place = outliving.place().await.unwrap();
         let calling = place.run(
             "test",
             async {
@@ -218,6 +255,7 @@ mod tests {
         let result: Result<(), Panicked> = outliving
             .place()
             .await
+            .unwrap()
             .run("test", async { panic!("scripted panic") }, async |_| {})
             .await;
         assert_eq!(result, Err(Panicked));
@@ -229,14 +267,53 @@ mod tests {
         let outliving = Outliving::default();
         let mut places = Vec::new();
         for _ in 0..OUTLIVING_AT_ONCE {
-            places.push(outliving.place().await);
+            places.push(outliving.place().await.unwrap());
         }
-        assert!(
-            tokio::time::timeout(LONG, outliving.place()).await.is_err(),
-            "one more waits"
-        );
+        let asked = tokio::time::Instant::now();
+        assert!(outliving.place().await.is_none(), "one more is refused");
+        assert_eq!(asked.elapsed(), PLACE_WAIT, "after it waited");
         places.pop();
-        outliving.place().await;
+        assert!(outliving.place().await.is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closing_refuses_who_waits_for_a_place_and_lets_the_work_end() {
+        let outliving = Outliving::default();
+        let mut places = Vec::new();
+        for _ in 0..OUTLIVING_AT_ONCE {
+            places.push(outliving.place().await.unwrap());
+        }
+        let ((), waiting) = tokio::join!(
+            async {
+                tokio::task::yield_now().await;
+                outliving.close();
+                places.pop();
+            },
+            outliving.place(),
+        );
+        assert!(waiting.is_none(), "the place freed meanwhile isn't given");
+        assert!(outliving.place().await.is_none(), "nor to a later caller");
+        assert!(
+            tokio::time::timeout(LONG, outliving.finished())
+                .await
+                .is_err(),
+            "the others still work"
+        );
+        drop(places);
+        outliving.finished().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn work_has_a_limit_only_once_told_to_stop() {
+        let (stop, stopped) = watch::channel(false);
+        let slow = tokio::time::sleep(LONG * 2);
+        assert_eq!(
+            within_limit_of_stop(stopped.clone(), LONG, slow).await,
+            Some(())
+        );
+        stop.send(true).unwrap();
+        let slow = tokio::time::sleep(LONG * 2);
+        assert_eq!(within_limit_of_stop(stopped, LONG, slow).await, None);
     }
 
     #[tokio::test]

@@ -135,10 +135,14 @@
   giving up run in a task that a dropped request doesn't stop. The write still checks the
   credential that asked: a session or token that ended meanwhile stores nothing, and the new
   credentials are given up. A panic while storing them gives them up too, and its message is never
-  logged. At most 8 such tasks run at once, for the whole server; another request waits for a place
-  before anything is asked of the provider, and leaving then costs nothing. Each of a task's
-  provider calls is bounded by the egress client's limits, and its credentials stay in memory only,
-  wiped when dropped. The server waits for these tasks before it stops.
+  logged. At most 8 such tasks run at once, for the whole server: 4 that claim setup tokens and 4 for
+  the rest, so that an agent sending setup tokens to a slow bridge holds up neither a removal nor
+  Plaid. Another request, once authorized, waits up to 10 seconds for a place, then answers
+  `503 busy`. It is authorized again once it has one. Nothing was asked of the provider yet, so
+  leaving then costs nothing: the token is unspent and the `Idempotency-Key` is freed. Each of a
+  task's provider calls is bounded by the egress client's limits, and its credentials stay in memory
+  only, wiped when dropped. A server told to stop starts none of the waiting ones, and waits for the
+  tasks under way, 160 seconds at most, which the longest one fits in.
 - **Exchange rates are untrusted input with no credential** (spec §8.10 N6, N7).
   `COFFER_FX_PROVIDER` is `ecb` or `none`; `ecb` reaches only
   `data-api.ecb.europa.eu`, through the same egress client as every provider

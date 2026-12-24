@@ -9,6 +9,7 @@ use coffer_domain::policy::{AccountLevel, Action, authorize};
 use coffer_store::{ConnectionRecord, ConnectionStatus, ConnectionStatusChange};
 use secrecy::SecretString;
 
+use super::keeping::admitted;
 use super::{CONNECTION_CHANGED, audit};
 use crate::sync::SyncError;
 use crate::sync::apply::retire;
@@ -40,7 +41,7 @@ impl SyncService {
     /// [`SyncError::Conflict`] for a removed one, or one reconnected while
     /// its credentials were given up (retry); [`SyncError::Provider`] when
     /// the provider fails to give up the credentials, with nothing changed;
-    /// [`SyncError::Interrupted`] after a panic; storage failures.
+    /// [`SyncError::Busy`] with nothing asked; [`SyncError::Interrupted`] after a panic; storage failures.
     ///
     /// From the provider call on, the work goes on if the caller is dropped, so
     /// that what the provider gave up is removed here too.
@@ -49,22 +50,16 @@ impl SyncService {
         actor: &Actor,
         id: ConnectionId,
     ) -> Result<(), SyncError> {
-        // First, so that nothing checked below grows old while waiting.
-        let place = self.outliving.place().await;
-        let actor = self.asking_now(actor).await?;
-        authorize(&actor, Action::ManageConnections)?;
-        self.authorize_every_account(&actor, AccountLevel::Write)
-            .await?;
-        let current = self.store.get_connection(id).await?;
-        authorize(
-            &actor,
-            Action::RemoveConnection {
-                owner: current.owner,
-            },
-        )?;
-        if current.status == ConnectionStatus::Removed {
-            return Err(SyncError::Conflict(CONNECTION_REMOVED));
-        }
+        let allowed = async || {
+            let actor = self.asking_now(actor).await?;
+            // Reconnecting asks for the same rights.
+            let current = self.reconnectable(&actor, id).await?;
+            if current.status == ConnectionStatus::Removed {
+                return Err(SyncError::Conflict(CONNECTION_REMOVED));
+            }
+            Ok((actor, current))
+        };
+        let (place, (actor, current)) = admitted(self.places.for_input(None), allowed).await?;
         let service = Arc::clone(self);
         let removing = async move {
             let given_up = service.disconnect(&current).await?;

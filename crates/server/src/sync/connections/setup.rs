@@ -10,13 +10,12 @@ use coffer_domain::sync::SyncTrigger;
 use coffer_store::{NewConnection, NewSyncRun};
 use secrecy::SecretString;
 
-use super::keeping::store_or_give_up;
+use super::keeping::{admitted, store_or_give_up};
 use super::{ConnectionView, audit, complete_created, requester};
-use crate::http::idempotency::{self, IdempotencySlot};
+use crate::http::idempotency::IdempotencySlot;
 use crate::sync::SyncError;
 use crate::sync::engine::{PROVIDER_NOT_OFFERED, SyncService};
 use crate::sync::provider::{ConnectInput, ProviderKind};
-use crate::tasks::Panicked;
 
 impl SyncService {
     /// Connects `kind` with `input`, seals the credentials the provider
@@ -34,7 +33,7 @@ impl SyncService {
     /// too often;
     /// [`SyncError::Provider`] when the provider refuses the input;
     /// [`SyncError::Vault`] when the credentials cannot be sealed;
-    /// [`SyncError::Interrupted`] after a panic; storage failures.
+    /// [`SyncError::Busy`] with nothing sent; [`SyncError::Interrupted`] after a panic; storage failures.
     ///
     /// From the provider call on, the work goes on if the caller is dropped:
     /// the connection is stored, or its credentials are given up and the key
@@ -47,10 +46,12 @@ impl SyncService {
         input: ConnectInput,
         slot: Option<IdempotencySlot>,
     ) -> Result<ConnectionView, SyncError> {
-        // First, so that nothing checked below grows old while waiting.
-        let place = self.outliving.place().await;
-        let actor = self.asking_now(actor).await?;
-        self.authorize_connect(&actor).await?;
+        let allowed = async || {
+            let actor = self.asking_now(actor).await?;
+            self.authorize_connect(&actor).await?;
+            Ok(actor)
+        };
+        let (place, actor) = admitted(self.places.for_input(Some(&input)), allowed).await?;
         let provider = self
             .registry
             .get(kind)
@@ -63,7 +64,7 @@ impl SyncService {
         ) {
             self.plaid_budget.spend(actor.member, self.clock.now())?;
         }
-        let (store, reserved) = (self.store.clone(), slot.clone());
+        let reserved = slot.clone();
         let service = Arc::clone(self);
         let connecting = async move {
             let credentials = provider.connect(input).await.map_err(SyncError::Provider)?;
@@ -81,12 +82,10 @@ impl SyncService {
             tracing::info!(connection = %view.id, provider = kind.as_str(), "connection created");
             Ok(view)
         };
-        // Whoever waits for a failed create releases its key; nobody does here.
-        let unheard = async move |result: Result<Result<ConnectionView, SyncError>, Panicked>| {
-            if !matches!(result, Ok(Ok(_)))
-                && let Some(slot) = &reserved
-            {
-                idempotency::release(&store, slot).await;
+        // In the place, so that the server waits for it too.
+        let unheard = async move |_| {
+            if let Some(slot) = &reserved {
+                slot.release().await;
             }
         };
         place
