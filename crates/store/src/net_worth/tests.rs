@@ -207,6 +207,7 @@ async fn migration_keeps_a_populated_database_and_asks_for_a_rebuild() {
         pool,
         write_line: crate::write_line::WriteLine::new(),
         rebuild_claim: dir.path().join("coffer.db.rebuild-lock").into(),
+        matcher: crate::Matcher::default(),
     };
     let through = date(2026, 10, 4);
     let waiting = store

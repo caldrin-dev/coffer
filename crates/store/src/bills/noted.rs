@@ -1,0 +1,204 @@
+//! What the matching of payments with bills has yet to look at (bill matching design §5): the
+//! triggers of migration 0052 note in `bills_to_match` what each write touched. A note `waits` once
+//! it was looked at and can't be worked off yet, and a job looks at those again.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use coffer_domain::ids::PlannedItemId;
+use jiff::Timestamp;
+use jiff::civil::Date;
+
+use crate::convert::{int, text, text_opt, time_opt};
+use crate::{Store, StoreError, StoreTx};
+
+/// What is noted of the items, and of what couldn't be read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BillsTouched {
+    /// The items noted, those that wait included.
+    pub items: BTreeSet<PlannedItemId>,
+    /// Those that a write touched since the last matching, or that the job looks at again.
+    pub awake: BTreeSet<PlannedItemId>,
+    /// Since when matching each item fails, of those it does for.
+    pub failing: BTreeMap<PlannedItemId, Timestamp>,
+    /// The ids, as they are stored, of the payments that couldn't be read, and of the items whose
+    /// id itself can't be.
+    pub unreadable: BTreeSet<String>,
+}
+
+impl Store {
+    /// Whether anything is noted to be matched, what waits included.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn bills_wait(&self) -> Result<bool, StoreError> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bills_to_match)")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(StoreError::from_sqlx)
+    }
+}
+
+impl StoreTx {
+    /// Has this transaction's commit look again at what waits.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn wake_waiting_bills(&mut self) -> Result<(), StoreError> {
+        sqlx::query("UPDATE bills_to_match SET waits = 0 WHERE waits = 1")
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        Ok(())
+    }
+
+    /// Works off what this transaction touched, if there is anything and somebody to do it.
+    pub(crate) async fn match_bills(&mut self) -> Result<(), StoreError> {
+        let Some(matcher) = self.matcher.get().cloned() else {
+            return Ok(());
+        };
+        let is_touched: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bills_to_match WHERE waits = 0)")
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        if is_touched {
+            matcher.match_touched(self).await?;
+        }
+        Ok(())
+    }
+
+    /// What is noted, but for the payments that can be read. Those are read by themselves.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn bills_touched(&mut self) -> Result<BillsTouched, StoreError> {
+        let rows = sqlx::query(
+            "SELECT item_id, coalesce(item_id, transaction_id) AS id, failing_since, waits \
+             FROM bills_to_match WHERE item_id NOTNULL OR failing_since NOTNULL",
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let mut touched = BillsTouched::default();
+        for row in &rows {
+            let since = time_opt(row, "failing_since")?;
+            let item = text_opt(row, "item_id")?.and_then(|item| item.parse().ok());
+            let Some(item) = item else {
+                if since.is_some() {
+                    touched.unreadable.insert(text(row, "id")?);
+                }
+                continue;
+            };
+            touched.items.insert(item);
+            if int(row, "waits")? == 0 {
+                touched.awake.insert(item);
+            }
+            if let Some(since) = since {
+                touched.failing.insert(item, since);
+            }
+        }
+        Ok(touched)
+    }
+
+    /// Whether a transaction with a link, whoever made it, was touched. One that waits counts too
+    /// if it is still to be matched, so not when it is dated after `day` or can't be read.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn is_linked_one_touched(&mut self, day: Date) -> Result<bool, StoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM bills_to_match AS noted \
+             JOIN bill_payments AS link ON link.transaction_id = noted.transaction_id \
+             JOIN transactions AS t ON t.id = noted.transaction_id \
+             WHERE noted.waits = 0 OR (noted.failing_since IS NULL AND t.posted_on <= ?))",
+        )
+        .bind(day.to_string())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)
+    }
+
+    /// Takes off the note everything the matching looked at, but for the payments dated after
+    /// `day` and what it fails for: `failing` holds the ids of those items and payments, as they
+    /// are stored. All of that waits.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn bills_matched(
+        &mut self,
+        day: Date,
+        now: Timestamp,
+        failing: &BTreeSet<String>,
+    ) -> Result<(), StoreError> {
+        // What still fails goes back to waiting below, with since when.
+        self.wake_waiting_bills().await?;
+        self.note_failing(now, failing).await?;
+        sqlx::query(
+            // Each note looks up its own payment: there are few of them, and years of payments.
+            "DELETE FROM bills_to_match WHERE waits = 0 AND (item_id NOTNULL OR EXISTS \
+             (SELECT 1 FROM transactions AS t \
+             WHERE t.id = bills_to_match.transaction_id AND t.posted_on <= ?))",
+        )
+        .bind(day.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        sqlx::query("UPDATE bills_to_match SET waits = 1, failing_since = NULL WHERE waits = 0")
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        Ok(())
+    }
+
+    /// Notes that matching these items fails since `now`, unless it did before. They wait, and so
+    /// does everything else that is noted.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn bills_fail(
+        &mut self,
+        now: Timestamp,
+        failing: &BTreeSet<String>,
+    ) -> Result<(), StoreError> {
+        self.note_failing(now, failing).await?;
+        sqlx::query("UPDATE bills_to_match SET waits = 1 WHERE waits = 0")
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        Ok(())
+    }
+
+    async fn note_failing(
+        &mut self,
+        now: Timestamp,
+        failing: &BTreeSet<String>,
+    ) -> Result<(), StoreError> {
+        for id in failing {
+            // An id is an item's or a transaction's, and nothing else has it.
+            for sql in [
+                "INSERT INTO bills_to_match (item_id, failing_since, waits) \
+                 SELECT id, ?2, 1 FROM planned_items WHERE id = ?1 \
+                 ON CONFLICT (item_id) DO UPDATE SET waits = 1, \
+                 failing_since = coalesce(failing_since, excluded.failing_since)",
+                "INSERT INTO bills_to_match (transaction_id, failing_since, waits) \
+                 SELECT id, ?2, 1 FROM transactions WHERE id = ?1 \
+                 ON CONFLICT (transaction_id) DO UPDATE SET waits = 1, \
+                 failing_since = coalesce(failing_since, excluded.failing_since)",
+            ] {
+                sqlx::query(sql)
+                    .bind(id)
+                    .bind(now.as_millisecond())
+                    .execute(&mut *self.tx)
+                    .await
+                    .map_err(StoreError::from_sqlx)?;
+            }
+        }
+        Ok(())
+    }
+}

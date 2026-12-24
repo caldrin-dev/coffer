@@ -103,6 +103,26 @@ impl DueDate {
             is_approximate,
         })
     }
+
+    #[must_use]
+    pub fn on(&self) -> Date {
+        self.on
+    }
+
+    #[must_use]
+    pub fn amount(&self) -> Money {
+        self.amount
+    }
+
+    #[must_use]
+    pub fn category(&self) -> Option<CategoryId> {
+        self.category
+    }
+
+    #[must_use]
+    pub fn is_approximate(&self) -> bool {
+        self.is_approximate
+    }
 }
 
 /// Money that left an account.

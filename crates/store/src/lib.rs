@@ -57,7 +57,7 @@ mod write_line;
 mod writer;
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use sqlx::SqlitePool;
@@ -71,8 +71,10 @@ pub use app_sessions::{
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
 pub use bills::{
-    BillAmountRecord, BillAnswerRecord, BillNameRecord, BillNameState, BillPauseRecord,
-    BillPaymentRecord, BillRecords, BillRefusalRecord, LinkMadeBy, SaidBy,
+    BillAmountRecord, BillAnswerRecord, BillMatcher, BillNameRecord, BillNameState,
+    BillPauseRecord, BillPaymentRecord, BillPaymentScope, BillRecords, BillRefusalRecord,
+    BillsTouched, BriefPayment, ItemBills, LinkMadeBy, PaymentRow, Readable, ReadableBills, SaidBy,
+    WhyJudged,
 };
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
@@ -117,8 +119,8 @@ pub use spending::{SpendingData, SpendingFilter};
 pub use spending_comparison::{SpendingComparisonRead, WithoutSplitsData};
 pub use sync_runs::{NewSyncRun, QueuedRun, RunCounts, SyncRunRecord};
 pub use transactions::{
-    AssigneeChange, AssigneeFilter, Attribution, NewTransaction, PayeeChange, ReviewChange,
-    SplitRecord, TransactionFilter, TransactionRecord, UserFieldChanges,
+    AssigneeChange, AssigneeFilter, Attribution, BillsWord, NewTransaction, PayeeChange,
+    ReviewChange, SplitRecord, TransactionFilter, TransactionRecord, UserFieldChanges,
 };
 pub use transfer_links::{NewTransferLink, TransferLinkRecord, TransferLinkSide};
 pub use unbinding::LeftRecord;
@@ -160,7 +162,12 @@ pub struct Store {
     write_line: WriteLine,
     /// The file whose lock says who is running a net worth rebuild.
     rebuild_claim: Arc<Path>,
+    /// Who matches payments with bills before each commit.
+    matcher: Matcher,
 }
+
+/// Shared by every clone of a [`Store`], and set once.
+type Matcher = Arc<OnceLock<Arc<dyn BillMatcher>>>;
 
 /// An open database transaction. Dropping it without [`StoreTx::commit`]
 /// rolls everything back, and the next writer goes once that is done.
@@ -168,6 +175,7 @@ pub struct Store {
 pub struct StoreTx {
     pub(crate) tx: OpenTx,
     writer: Writer,
+    matcher: Matcher,
 }
 
 impl Store {
@@ -235,6 +243,7 @@ impl Store {
             pool,
             write_line: WriteLine::new(),
             rebuild_claim: Path::new(&rebuild_claim).into(),
+            matcher: Matcher::default(),
         })
     }
 
@@ -284,7 +293,12 @@ impl Store {
         let tx = OpenTx::new(connection, Some(turn))
             .begin_with("BEGIN IMMEDIATE")
             .await?;
-        Ok(StoreTx { tx, writer })
+        let matcher = Arc::clone(&self.matcher);
+        Ok(StoreTx {
+            tx,
+            writer,
+            matcher,
+        })
     }
 
     /// Run the fixed statement `sql` with one bound text value while CHECK constraints are
@@ -627,12 +641,14 @@ impl Store {
 }
 
 impl StoreTx {
-    /// Commit the transaction.
+    /// Commit the transaction, once the bills and payments it touched are matched
+    /// ([`Store::match_bills_with`]).
     ///
     /// # Errors
     ///
-    /// Fails if the database rejects the commit.
-    pub async fn commit(self) -> Result<(), StoreError> {
+    /// Fails if the database rejects the commit, or half a matching can't be taken back.
+    pub async fn commit(mut self) -> Result<(), StoreError> {
+        self.match_bills().await?;
         self.tx.commit().await
     }
 }
