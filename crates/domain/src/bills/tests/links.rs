@@ -5,10 +5,12 @@ use jiff::civil::{Date, date};
 
 use super::{Home, usd};
 use crate::bills::{
-    BillPayment, BillsInputError, DueDate, LinkBasis, NotLinked, PaymentWords, WhyNotCounted,
+    BillPayment, BillSaid, BillsInputError, DueDate, LinkBasis, NotLinked, PaidWith, PaymentWords,
+    WhyNotCounted,
 };
 use crate::ids::{PlannedItemId, TransactionId};
 use crate::money::Currency;
+use crate::plan::SettlementKind;
 
 const NOV: Date = date(2026, 11, 1);
 const WEEK_LATER: Date = date(2026, 11, 8);
@@ -34,6 +36,28 @@ fn the_rest_of_a_payment_linked_in_part_is_offered() {
     home.refuse(paid, house);
     assert_eq!(home.whys(house, NOV), []);
     assert_eq!(taken(&home), 60);
+}
+
+/// Readers are told the day of the payment behind a link, and that no payment closed a bill that
+/// somebody's word did.
+#[test]
+fn a_paid_bill_says_what_paid_it_and_a_settled_one_whose_word_it_was() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let (car, house) = (home.bill(40, &[NOV]), home.bill(42, &[NOV]));
+    let paid = home.pay("INSURER", 40, WEEK_LATER);
+    home.link(paid, car, NOV, 40);
+    home.say(house, NOV, BillSaid::PaidAnotherWay);
+
+    let car = home.get(car, NOV);
+    let with = PaidWith {
+        transaction: paid,
+        posted_on: WEEK_LATER,
+        amount_minor: 40,
+    };
+    assert_eq!((car.closed_by_word(), car.paid_by), (None, vec![with]));
+    let house = home.get(house, NOV);
+    assert_eq!(house.closed_by_word(), Some(SettlementKind::Paid));
+    assert_eq!(house.paid_by, []);
 }
 
 /// It is compared by its rest: of 100, 80 are linked, and 20 are under half of 42.

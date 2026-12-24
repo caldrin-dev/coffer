@@ -10,7 +10,6 @@ use super::covers::not_needed;
 use super::income_arrived::due_soon;
 use super::lines::{not_counted, read_by_number};
 use super::reduction::Reduction;
-use super::settled;
 use super::{AccountInput, Caution, ForecastError, ForecastInput, HintEffect, ItemLine, money};
 use crate::accounts::LiquidityClass;
 use crate::ids::AccountId;
@@ -77,7 +76,7 @@ pub(super) fn cautions(
     // An item with a history has a line per version, and its cautions are about the item.
     let mut about_items = Vec::new();
     for line in items {
-        item_cautions(line, input, counted, &mut about_items);
+        item_cautions(line, input, reduction, counted, &mut about_items);
     }
     for caution in about_items {
         if !cautions.contains(&caution) {
@@ -249,6 +248,7 @@ fn account_cautions(account: &AccountInput, input: &ForecastInput, cautions: &mu
 fn item_cautions(
     line: &ItemLine,
     input: &ForecastInput,
+    reduction: &Reduction,
     counted: &BTreeSet<AccountId>,
     cautions: &mut Vec<Caution>,
 ) {
@@ -282,12 +282,12 @@ fn item_cautions(
         let month = Span::new().months(1);
         let earliest = goal.due_on.checked_sub(month).unwrap_or(Date::MIN);
         let latest = goal.due_on.checked_add(month).unwrap_or(Date::MAX);
-        for item in &input.items {
+        for (item, adjustment) in input.items.iter().zip(&reduction.by_item) {
             if let PlanSchedule::OneOff { on } = item.schedule
                 && item.direction == PlanDirection::Outflow
                 && item.category == Some(category)
                 && (earliest..=latest).contains(&on)
-                && !settled::is_settled(item, on)
+                && !adjustment.is_settled(on)
             {
                 cautions.push(Caution::GoalOneOffOverlap {
                     goal: line.source,

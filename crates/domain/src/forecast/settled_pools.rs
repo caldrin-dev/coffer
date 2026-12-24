@@ -16,10 +16,9 @@ use jiff::civil::Date;
 
 use super::ForecastInput;
 use super::bill_matching::{Bill, Matching, Seen, match_bills};
-use super::reduction::{
-    MonthSpent, Occurrence, PoolKey, bills_and_budgets, is_stored_budget, pool_key,
-};
-use super::settled::settlement_of;
+use super::reduction::{Occurrence, PoolKey, is_stored_budget, pool_key};
+use super::settled::is_settled;
+use super::todays_bills::{MonthSpent, bills_and_budgets};
 use crate::plan::CalendarMonth;
 
 /// The pools `matching` leaves in `in_month`, none lower than what its budgets would use with
@@ -102,7 +101,7 @@ fn bills_need(
             continue;
         };
         for on in item.occurrences_in(month) {
-            if settlement_of(item, on).is_none() && !paid.contains(&(index, on)) {
+            if !is_settled(item, on) && !paid.contains(&(index, on)) {
                 *needed.entry(key).or_default() += i128::from(item.amount.minor_units);
             }
         }
