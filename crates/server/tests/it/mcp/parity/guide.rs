@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::super::{Answer, tool};
 use super::covers::cover_cases;
+use super::pairs::pair_cases;
 use super::{api, household, listed_tools};
 
 const GUIDE: &str = include_str!("../../../../../../docs/agent-usage.md");
@@ -15,7 +16,7 @@ const GUIDE: &str = include_str!("../../../../../../docs/agent-usage.md");
 /// What clients cut a description at, some without a word.
 const LONGEST: usize = 2_048;
 /// All of them together are read by a model before it does anything.
-const ALL_TOGETHER: usize = 37_000;
+const ALL_TOGETHER: usize = 43_000;
 
 #[tokio::test]
 async fn no_description_is_cut_and_all_of_them_stay_short() {
@@ -79,6 +80,11 @@ async fn the_guide_shows_a_call_that_works_for_every_writing_tool() {
     let cover = arguments("create_cover");
     let uri = format!("/api/v1/transactions/{}", household.transaction);
     let (_, read) = api(&household.server, &household.admin, Method::GET, &uri, None).await;
+    let pairs = pair_cases(&household).await;
+    let of_pair = |name: &str, argument: &str| {
+        let case = pairs.iter().find(|case| case.tool == name).unwrap();
+        case.arguments[argument].clone()
+    };
     let ids = BTreeMap::from([
         ("<transaction id>", json!(household.transaction)),
         ("<revision>", read["revision"].clone()),
@@ -91,6 +97,29 @@ async fn the_guide_shows_a_call_that_works_for_every_writing_tool() {
         ("<item with money left>", cover["from"]["item"].clone()),
         ("<item that is over>", cover["to"].clone()),
         ("<cover id>", arguments("remove_cover")["cover_id"].clone()),
+        (
+            "<transaction kept>",
+            of_pair("merge_transactions", "transaction_id"),
+        ),
+        (
+            "<its duplicate>",
+            of_pair("merge_transactions", "duplicate"),
+        ),
+        ("<source id>", of_pair("unmerge_transaction", "source")),
+        (
+            "<flagged transaction>",
+            of_pair("dismiss_duplicate", "transaction_id"),
+        ),
+        (
+            "<its candidate>",
+            of_pair("dismiss_duplicate", "candidates")[0].clone(),
+        ),
+        ("<money out>", of_pair("create_transfer_link", "outflow")),
+        ("<money in>", of_pair("create_transfer_link", "inflow")),
+        (
+            "<transfer link id>",
+            of_pair("remove_transfer_link", "transfer_link_id"),
+        ),
     ]);
 
     let mut shown = BTreeSet::new();

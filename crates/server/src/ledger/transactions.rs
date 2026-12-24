@@ -603,23 +603,23 @@ impl Ledger {
         self.view(&access, &record).await
     }
 
-    /// Whether `actor` may use transaction `id` at `level`, decided before
-    /// a create that derives from it reserves its idempotency key.
+    /// Whether `actor` may make a change belonging to `area` to transaction `id`, decided
+    /// before a create that derives from it reserves its idempotency key.
     ///
     /// # Errors
     ///
     /// [`LedgerError::NotFound`] for an unknown transaction or one in a
-    /// hidden account; [`LedgerError::Denied`] when its account is visible
-    /// below `level`; storage failures.
-    pub async fn authorize_transaction_access(
+    /// hidden account; [`LedgerError::Denied`] without the area or write access to its
+    /// account; storage failures.
+    pub async fn authorize_transaction_change(
         &self,
         actor: &Actor,
         id: TransactionId,
-        level: AccountLevel,
+        area: WriteArea,
     ) -> Result<(), LedgerError> {
         let access = self.access.resolve(actor).await?;
         let record = self.store.get_transaction(id).await?;
-        authorize_account(actor, &access, record.account, level)?;
+        authorize_account_change(actor, &access, record.account, area)?;
         Ok(())
     }
 

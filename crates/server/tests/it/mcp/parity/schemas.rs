@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::super::{Answer, tool};
 use super::{
-    Case, Household, SENT, UNTRUSTED_WORDS, cases, covers, household, listed_tools, names,
+    Case, Household, SENT, UNTRUSTED_WORDS, cases, covers, household, listed_tools, names, pairs,
 };
 
 /// The words a model relies on, since no type holds them.
@@ -130,6 +130,7 @@ fn operation_of(case: &Case) -> &'static Value {
 async fn documented_answers(household: &Household) -> BTreeMap<&'static str, Vec<&'static Value>> {
     let mut cases = cases(household);
     cases.extend(covers::cover_cases(household).await);
+    cases.extend(pairs::pair_cases(household).await);
     cases
         .iter()
         .map(|case| {
@@ -282,6 +283,11 @@ async fn a_read_token_is_shown_no_tool_that_writes_and_each_tool_says_which_it_i
         "create_category_group",
         "create_cover",
         "create_plan_item",
+        "create_transfer_link",
+        "dismiss_duplicate",
+        "merge_transactions",
+        "remove_transfer_link",
+        "unmerge_transaction",
         "remove_account_balance",
         "remove_cover",
         "request_sync",

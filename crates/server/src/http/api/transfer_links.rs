@@ -6,7 +6,7 @@ use axum::extract::State;
 use axum::http::{Method, StatusCode, Uri};
 use axum::response::Response;
 use coffer_domain::ids::{TransactionId, TransferLinkId};
-use coffer_domain::policy::AccountLevel;
+use coffer_domain::policy::WriteArea;
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
@@ -110,7 +110,7 @@ pub(super) async fn create(
         for leg in [outflow, inflow] {
             state
                 .ledger
-                .authorize_transaction_access(&actor, leg, AccountLevel::Write)
+                .authorize_transaction_change(&actor, leg, WriteArea::Review)
                 .await?;
         }
         Ok(())

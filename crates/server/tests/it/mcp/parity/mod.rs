@@ -5,6 +5,7 @@
 mod covers;
 mod guide;
 mod mistakes;
+mod pairs;
 mod review;
 mod schemas;
 
@@ -589,6 +590,7 @@ async fn every_tool_answers_as_its_operation_does() {
     let household = household().await;
     let mut cases = cases(&household);
     cases.extend(covers::cover_cases(&household).await);
+    cases.extend(pairs::pair_cases(&household).await);
     let covered: BTreeSet<String> = cases.iter().map(|case| case.tool.to_owned()).collect();
     assert_eq!(
         covered,
@@ -621,6 +623,10 @@ async fn every_tool_answers_as_its_operation_does() {
             if case.tool.starts_with("create_") || case.tool == "request_sync" {
                 over_the_api = without_identity(over_the_api);
                 answer = without_identity(answer);
+            }
+            if pairs::ANSWER_WITH_IDS.contains(&case.tool) {
+                over_the_api = pairs::without_ids(over_the_api);
+                answer = pairs::without_ids(answer);
             }
             assert_eq!(answer, over_the_api, "{}", case.tool);
         }

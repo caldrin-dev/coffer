@@ -103,8 +103,8 @@ pub(super) const ROWS: &[Row] = &[
                someone changed that transaction since and nothing was applied: read it again and \
                decide again, never only resend with the new revision. A refusal names the \
                operation it is about, counted from 0.\n\n\
-               It can't change a payee or notes, merge, or settle a possible duplicate: \
-               reviewing one keeps its flag, and both still count. Leave those to the member (see \
+               It can't change a payee or notes: leave those to the member. Reviewing a possible \
+               duplicate keeps its flag, and both still count: settle it first (see \
                `list_review_queue`). It needs the `review` area and `write` on each account.",
         input: |_| input_of::<ReviewRequest>(),
         call: |call| {

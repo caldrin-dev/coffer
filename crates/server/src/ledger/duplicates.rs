@@ -36,7 +36,7 @@ use std::collections::BTreeSet;
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{SourceRecordId, TransactionId};
-use coffer_domain::policy::{AccountLevel, authorize_account};
+use coffer_domain::policy::{WriteArea, authorize_account_change};
 use coffer_domain::transactions::{Memo, Payee, ReviewStatus, TransactionFlag, TransactionOrigin};
 use coffer_store::{
     ImportedFields, KeptApart, NewTransaction, SourceRecord, StoreError, StoreTx, TransactionRecord,
@@ -350,12 +350,12 @@ impl Ledger {
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
         let target = tx.get_transaction(target).await?;
-        authorize_account(actor, &access, target.account, AccountLevel::Write)?;
+        authorize_account_change(actor, &access, target.account, WriteArea::Review)?;
         if target.id == duplicate {
             return Err(LedgerError::Invalid(MERGE_SELF));
         }
         let duplicate = tx.get_transaction(duplicate).await?;
-        authorize_account(actor, &access, duplicate.account, AccountLevel::Write)?;
+        authorize_account_change(actor, &access, duplicate.account, WriteArea::Review)?;
         check_revision(&mut tx, &access, &target, expected.target.as_ref()).await?;
         check_revision(&mut tx, &access, &duplicate, expected.duplicate.as_ref()).await?;
         if target.account != duplicate.account {
@@ -477,7 +477,7 @@ impl Ledger {
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_transaction(transaction).await?;
-        authorize_account(actor, &access, current.account, AccountLevel::Write)?;
+        authorize_account_change(actor, &access, current.account, WriteArea::Review)?;
         let Some(moving) = current.sources.iter().find(|s| s.id == source) else {
             return Err(LedgerError::Invalid(SOURCE_NOT_OWN));
         };
@@ -589,7 +589,7 @@ impl Ledger {
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_transaction(transaction).await?;
-        authorize_account(actor, &access, current.account, AccountLevel::Write)?;
+        authorize_account_change(actor, &access, current.account, WriteArea::Review)?;
         let named: BTreeSet<TransactionId> = answered.iter().copied().collect();
         if named != current.duplicate_candidates.iter().copied().collect() {
             let apart = tx.told_apart_from(current.id).await?;

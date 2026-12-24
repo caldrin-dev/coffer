@@ -197,10 +197,10 @@ pub(super) const ROWS: &[Row] = &[
                category there a person's choice or a rule's guess. Ask before you change what a \
                person chose or cleared.\n\n\
                A `possible_duplicate` may be the same purchase as its `duplicate_candidates`, and \
-               both count until that is settled. No tool settles it, and reviewing it doesn't: it \
-               keeps its flag, both still count, and it leaves this queue. Leave it unreviewed, \
-               tell the member which ones look the same, and ask them to merge the two, or say \
-               they are different, on the transaction's page in coffer.",
+               both count until that is settled. Reviewing it doesn't: it keeps its flag and \
+               leaves this queue. Compare the two with `get_transaction`, then use \
+               `merge_transactions` for one purchase or `dismiss_duplicate` for two. When you \
+               aren't sure or may not, leave it unreviewed and ask the member.",
         input: |operation| operation.input_compact(Some(REVIEW_QUEUE_FILTER)),
         call: |mut call| {
             Box::pin(async move {
@@ -364,9 +364,9 @@ pub(super) const ROWS: &[Row] = &[
                What surprises: when `period` isn't `null` the numbers cover those months, not \
                this one alone. `pace` `ahead` means the budget is spent faster than the month \
                goes by. When budgets share a category, each purchase counts on one of them only, \
-               the earliest dated with room left. A bucket doesn't name its transactions: \
-               `list_transactions` by category does, and for a bill `payments` in \
-               `get_forecast`.\n\n\
+               the earliest dated with room left. A bill's `payments` name the transaction that \
+               paid each occurrence; for a budget's purchases, use `list_transactions` by \
+               category.\n\n\
                Never give a number that `status` calls `provisional` without its `cautions`. When \
                it is `unavailable`, what was spent isn't known, and `blockers` say why. Go by \
                each one's `kind`. A token limited to some accounts is refused.",
@@ -394,8 +394,11 @@ pub(super) const ROWS: &[Row] = &[
                can leave it, or take back a cover this item gave (`list_covers`, \
                `remove_cover`), which uncovers as much elsewhere. Never do that unasked.\n\
                - `cover_not_needed`: ask to take that cover back before the month ends.\n\
-               - `covered_from_free_money`, `ahead_of_pace`, `bill_differs`: tell the member.\n\
+               - `covered_from_free_money`, `ahead_of_pace`: tell the member.\n\
+               - `bill_differs`: tell the member; `transaction` is what paid it.\n\
                - `transactions_to_check`: how many wait in `list_review_queue`.\n\
+               - `possible_duplicates`: how many `list_transactions` finds with `flag` \
+               `possible_duplicate`, reviewed or not. Until settled, each counts twice.\n\
                - `auto_covered`: no action.\n\n\
                With `cover_limit_reached` the month takes no new cover. Never report a \
                `provisional` `status` without its `cautions`; when it is `unavailable`, \

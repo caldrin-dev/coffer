@@ -90,7 +90,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   extractors, problem bodies, idempotency keys, `api/` JSON v1 (`transactions/compact.rs`, the short
   `view` of a page of transactions and of a batch, the default of the tools) and, in `api/mcp/`, its tools over
   MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
-  then by what they change `write.rs`, `categories.rs` and `plan.rs`, with what creates share in
+  then by what they change `write.rs`, `pairs.rs` (duplicates and transfer links), `categories.rs` and `plan.rs`, with what creates share in
   `create.rs`, each row with its own short description; `schema.rs`, the schema of a tool's
   arguments read from the OpenAPI document), `api/explain.rs` (why a request was refused, from the
   schema's names alone), `health`,

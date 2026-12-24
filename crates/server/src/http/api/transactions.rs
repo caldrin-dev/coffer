@@ -13,7 +13,7 @@ use axum::extract::State;
 use axum::http::{Method, StatusCode, Uri};
 use axum::response::Response;
 use coffer_domain::ids::{AccountId, CategoryId, MemberId, RuleId, SourceRecordId, TransactionId};
-use coffer_domain::policy::AccountLevel;
+use coffer_domain::policy::{AccountLevel, WriteArea};
 use coffer_domain::transactions::{ReviewStatus, TransactionFlag};
 use coffer_store::{AssigneeFilter, PageRequest};
 use jiff::civil::Date;
@@ -678,7 +678,7 @@ pub(super) async fn unmerge(
     let authorize = async || {
         Ok(state
             .ledger
-            .authorize_transaction_access(&actor, transaction, AccountLevel::Write)
+            .authorize_transaction_change(&actor, transaction, WriteArea::Review)
             .await?)
     };
     idempotency::create(&state, &actor, request, authorize, async |slot| {

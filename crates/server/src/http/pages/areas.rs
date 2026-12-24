@@ -42,9 +42,9 @@ pub(super) const AREAS_HELP: &str = "Choose what a write or admin token may chan
 const EVERYTHING_LABEL: &str = "Everything";
 
 const EVERYTHING_HINT: &str = "Every change above, and those no choice above covers: accounts, bank \
-                               connections, rules, transfer links, merged duplicates, transactions \
-                               entered or deleted by hand, deleted planned items, exchange rates, \
-                               emergency funds and household settings. Choose it alone.";
+                               connections, rules, transactions entered or deleted by hand, \
+                               deleted planned items, exchange rates, emergency funds and \
+                               household settings. Choose it alone.";
 
 const fn label(area: WriteArea) -> &'static str {
     match area {
@@ -59,7 +59,9 @@ const fn label(area: WriteArea) -> &'static str {
 const fn hint(area: WriteArea) -> &'static str {
     match area {
         WriteArea::Review => {
-            "Categorize, split, assign and review transactions, and edit their payee and notes."
+            "Categorize, split, assign and review transactions, edit their payee and notes, merge \
+             possible duplicates or tell them apart, and link transfers between accounts. A merge \
+             removes the duplicate."
         }
         WriteArea::Categories => "Create, change and archive categories and their groups.",
         WriteArea::Plan => {
