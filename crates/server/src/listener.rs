@@ -2,7 +2,7 @@
 //! ones that went silent (docs/superpowers/specs/2026-12-24-coffer-request-limits-design.md, §4).
 //!
 //! A connection is silent while no byte moves on it either way and no request of its is being
-//! worked on. That last part is what [`track_work`] tells the connection: a handler that takes
+//! worked on. That last part is what `track_work` tells the connection: a handler that takes
 //! long moves no byte, and dropping its connection would drop its work.
 
 use std::io;
