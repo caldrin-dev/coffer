@@ -243,11 +243,11 @@ impl StoreTx {
         .await
         .map_err(StoreError::from_sqlx)?;
         let filed: BTreeSet<(String, Option<String>)> = filed.into_iter().collect();
-        let files = splits.iter().map(|split| {
+        let wanted = splits.iter().map(|split| {
             let goal = split.goal.map(|goal| goal.to_string());
             (split.category.to_string(), goal)
         });
-        if filed != files.collect() {
+        if filed != wanted.collect() {
             // coffer's link by the exact amount rests on where the payment is filed.
             sqlx::query(
                 "UPDATE bill_payments SET judge_again = max(judge_again, ?) \

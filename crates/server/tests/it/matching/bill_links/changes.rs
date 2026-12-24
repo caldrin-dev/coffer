@@ -431,9 +431,12 @@ impl Life {
 
 /// Whether a member's change was made: the other answer is that it was refused.
 fn was_done<T>(done: Result<T, LedgerError>) -> bool {
-    let failed = matches!(done, Err(LedgerError::Store(_) | LedgerError::Internal(_)));
-    assert!(!failed, "a change of plan failed");
-    done.is_ok()
+    let refused = |error| {
+        let failed = matches!(error, LedgerError::Store(_) | LedgerError::Internal(_));
+        assert!(!failed, "a change of plan failed");
+        false
+    };
+    done.map_or_else(refused, |_| true)
 }
 
 /// The most payments that were ever linked in the household of `seed`, or the first step that did

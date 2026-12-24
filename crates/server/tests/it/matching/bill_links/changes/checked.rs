@@ -24,11 +24,14 @@ pub(super) type LinksOf = BTreeSet<(usize, TransactionId)>;
 
 /// An answer: what, by whom and when.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Said {
+pub(super) struct Answer {
     pub said: BillSaid,
     pub by_agent: bool,
     pub at: Timestamp,
 }
+
+/// An answer as a step gives it, or a row keeps it.
+pub(super) type Said = Answer;
 
 /// What was done to the household.
 #[derive(Debug, Clone, Copy)]

@@ -416,13 +416,11 @@ fn one_off_day(bills: &ItemBills, day: Date) -> Option<Date> {
 
 /// The bills whose days can matter on `day`: a one-off's too, wherever it is.
 pub(super) fn every_date(bills: &ItemBills, day: Date) -> Vec<DueDate> {
-    match one_off_day(bills, day) {
-        Some(on) => input::dates_between(bills, on, on, day),
-        None => {
-            let last = input::last_day(bills, day);
-            input::dates_between(bills, bills.item.owed_from, last, day)
-        }
-    }
+    let (first, last) = one_off_day(bills, day).map_or_else(
+        || (bills.item.owed_from, input::last_day(bills, day)),
+        |on| (on, on),
+    );
+    input::dates_between(bills, first, last, day)
 }
 
 /// Where a change of plan took the bill of each day.
