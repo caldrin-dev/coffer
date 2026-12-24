@@ -35,9 +35,8 @@ impl PlanSchedules {
     /// but a recurring schedule.
     pub fn new(first: PlanSchedule, changes: &[ScheduleChange]) -> Result<Self, PlanError> {
         let recurring = |schedule: &PlanSchedule| schedule.item_type() == PlanItemType::Recurring;
-        if !changes.is_empty()
-            && !(recurring(&first) && changes.iter().all(|one| recurring(&one.schedule)))
-        {
+        let may_change = recurring(&first) && changes.iter().all(|one| recurring(&one.schedule));
+        if !changes.is_empty() && !may_change {
             return Err(PlanError::ScheduleChangeNeedsRecurring);
         }
         Ok(Self {

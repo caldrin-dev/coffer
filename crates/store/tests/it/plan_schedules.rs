@@ -2,6 +2,11 @@
 //! each later one is appended for this month or the next, and the database refuses to change
 //! either. An upgrade leaves every item the one schedule it had.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "integration test: helpers outside #[test] functions panic to fail the test"
+)]
+
 use coffer_domain::ids::{CategoryId, PlannedItemId};
 use coffer_domain::plan::{
     CalendarMonth, EffectiveFrom, IntervalUnit, PlanSchedule, PlanSchedules,
