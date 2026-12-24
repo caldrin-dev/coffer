@@ -274,8 +274,9 @@ pub struct PlannedItemPatch {
     /// `YYYY-MM` that is this month or next. A past month's plan and dates never change, so any
     /// other month is refused, and so is a change to a one-off dated in a past month, but for its
     /// date. Only `end_on` reaches back, as an item has one end, the last one said: a past one takes
-    /// away the dates since, and one put right gives them back. A new `schedule` drops every one
-    /// waiting to start in its month or later. A budget goes on as it was until its new
+    /// away the dates since, and one put right gives them back. A field
+    /// sent counts from its month on, even when it says what is already in force, so it replaces
+    /// what waits for a later month; a field left out keeps what waits. A budget goes on as it was until its new
     /// `schedule`'s first date, and values sent with it start then too. A bill already paid stays
     /// paid when its amount changes; when its `schedule` changes from this month, this month's is
     /// matched again to the new dates, so use `next_month` for one already paid. Ignored when none

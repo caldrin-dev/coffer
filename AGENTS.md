@@ -93,7 +93,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   forecast page, read-only but for settling a bill it asks about, whose `categories.rs` is the
   categories page (groups and categories created, changed and archived, its handlers in
   `categories/forms.rs`), whose `plan.rs` is the plan page (planned items listed by tier, added,
-  changed, paused and deleted after a page that asks, in `plan/edit.rs`, `plan/delete.rs`,
+  changed, paused and deleted after a page that asks, in `plan/edit.rs`, `plan/delete.rs`, with
+  `plan/change.rs` sending only what a person changed and `plan/waiting.rs` what waits for a later month,
   the shared form in `plan/form.rs` and its words in `plan/words.rs`), whose `net_worth.rs` is the read-only net worth page
   and its `chart.rs`, an SVG drawn in integers, whose `areas.rs` is what a token may change
   (the area choices, the form and its route), whose `accounts/` is the accounts list and each

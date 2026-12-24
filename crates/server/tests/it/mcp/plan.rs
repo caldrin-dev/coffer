@@ -174,8 +174,8 @@ async fn the_plan_tools_say_when_a_change_counts_and_that_settling_moves_no_mone
             "`effective_from`",
             "this month",
             "next",
-            "Changing `schedule` removes the item's settlements from the household's current \
-             month on; changing `amount`, its currency included, removes those from next month \
+            "Changing `schedule` removes the item's settlements of the months whose dates it \
+             changes, from the household's current month on; changing `amount`, its currency included, removes those from next month \
              on, so a bill paid this month stays paid.",
             "schedule takes effect from `effective_from`: this month (the default) or next month, \
              and past months keep their plan and dates",

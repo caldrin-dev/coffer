@@ -182,9 +182,9 @@ async fn a_change_from_next_month_leaves_this_month() {
 async fn a_form_sent_after_the_month_turned_puts_nothing_back() {
     let mut rent = Rent::planned().await;
     rent.agent_moves_it_to("28").await;
-    rent.on("2026-11-30");
+    rent.on("2026-11-30").await;
     let shown = rent.opened().await;
-    rent.on("2026-12-01");
+    rent.on("2026-12-01").await;
     let before = rent.read().await;
 
     for changes in [
@@ -207,9 +207,9 @@ async fn a_form_sent_after_the_month_turned_puts_nothing_back() {
 #[tokio::test]
 async fn the_month_chosen_is_the_one_the_form_named() {
     let mut rent = Rent::planned().await;
-    rent.on("2026-11-30");
+    rent.on("2026-11-30").await;
     let shown = rent.opened().await;
-    rent.on("2026-12-01");
+    rent.on("2026-12-01").await;
 
     let changes = [("amount", "1300"), ("effective_from", "2026-12")];
     let reply = rent.save(&shown, &changes).await;

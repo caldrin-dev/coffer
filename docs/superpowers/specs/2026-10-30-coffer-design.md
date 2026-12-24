@@ -1862,6 +1862,12 @@ earlier date: rent moved in October from the 5th to the 28th was due on 5 Septem
 
 - Of two changes for one month the last written holds, and a change drops every one waiting to start
   in its month or later. A change undone leaves no trace.
+- A value sent counts from the month asked for on, even when it is the one in force: that takes back
+  what waits, for a budget whose period under way was made to last too. A value left out keeps what
+  waits. The audit entry says what was dropped.
+- The plan page says what waits and from when, sends only the fields a person changed, says before
+  saving that a new value replaces what waits for it, and can drop all that waits. It refuses a form
+  that shows a changed field, or what waits, as it no longer is, a month that ended included.
 - When an item ends is one fact about it, and the last word counts. An end day in a past month takes
   away the dates since, and one put right gives them back. Only a schedule whose first date is after
   the end takes the item up again, and the months between stay empty.

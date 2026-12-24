@@ -323,6 +323,11 @@ new schedule's first date is after the old end: the item is then taken up again,
 between stay empty. Moved from this month, a bill is matched again to its new day, so one already paid this month can read as
 unpaid: use `next_month` for it. A one-off and a goal have one schedule, changed in place.
 
+Any field sent counts from its month on, even when it says what is already in force: to take back
+a change that waits, send the value the item has now. A field left out keeps what waits. The
+answer's `versions` and `schedules` show what is left, and the audit entry says what was dropped,
+under names that start with `next_month_` or, for values of a month further on, with that month.
+
 ### Settling a month
 
 A bill can be paid in a way the forecast never sees: a transfer between accounts,
