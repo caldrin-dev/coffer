@@ -1,5 +1,5 @@
-//! Plan versus actual (spec §6.9, §8.9 R6, R21): per category and month, what today's
-//! plan says against what happened. Pure and exact: amounts add up in `i128`, and any
+//! Plan versus actual (spec §6.9, §8.9 R6, R21): per category and month, what the plan
+//! of that month says against what happened. Pure and exact: amounts add up in `i128`, and any
 //! total that doesn't fit in `i64` refuses the answer.
 //!
 //! What `actual` holds, and where the report says what it doesn't. Three things it says
@@ -37,8 +37,8 @@ use crate::fx::RateBook;
 use crate::ids::{CategoryId, PlannedItemId, TransferLinkId};
 use crate::money::{Currency, Money};
 use crate::plan::{
-    CalendarMonth, GoalSpending, PlanSchedule, PlanSpending, PlanVersions, SettlementKind,
-    div_half_even, goal_accrued, occurrences_in,
+    CalendarMonth, GoalSpending, PlanSchedule, PlanSchedules, PlanSpending, PlanVersions,
+    SettlementKind, div_half_even, goal_accrued,
 };
 use crate::transactions::CategoryKind;
 use crate::transfer_rate::{CrossCurrencyLink, mismatches};
@@ -85,7 +85,7 @@ pub struct ReportItem {
     /// rollover; a bill doesn't) by month: a month reads the version in force then.
     pub versions: PlanVersions,
     /// When it falls due, by month: a month reads the schedule in force then.
-    pub schedules: crate::plan::PlanSchedules,
+    pub schedules: PlanSchedules,
     /// An inactive item plans and accrues nothing, but money linked to an inactive goal
     /// keeps its line, since it counts nowhere else.
     pub active: bool,
@@ -614,7 +614,7 @@ fn settled_rows(
             let values = item
                 .versions
                 .in_force(item.schedules.in_force(month).read_in(month, today_month));
-            let occurrences = occurrences_in(&item.schedules.in_force(month), month).len();
+            let occurrences = item.schedules.occurrences_in(month).len();
             if occurrences == 0 {
                 continue;
             }

@@ -267,11 +267,15 @@ pub struct PlannedItemPatch {
     /// tier, even from bill to budget; an item that becomes income loses it, and one that
     /// becomes an outflow takes its kind's default.
     pub tier: Option<PlanTier>,
-    /// From when `category`, `amount`, `direction`, `spending` and `tier` change: `this_month`
-    /// (the default), `next_month` (only on a recurring item), or a month written `YYYY-MM`
-    /// that is this month or next. A past month's plan never changes, so any other month is
-    /// refused, and so is a change to a one-off dated in a past month. A bill already paid
-    /// stays paid when its amount changes. Ignored when none of those five changes.
+    /// From when `category`, `amount`, `direction`, `spending`, `tier` and `schedule` change:
+    /// `this_month` (the default), `next_month` (only on a recurring item), or a month written
+    /// `YYYY-MM` that is this month or next. A past month's plan and dates never change, so any
+    /// other month is refused, and so is a change to a one-off dated in a past month, but for its
+    /// date. Only a past `end_on` reaches back: it takes away the dates since. A new `schedule`
+    /// from this month also replaces one pending for next month. A bill already paid stays paid
+    /// when its amount changes; when its `schedule` changes from this month, this month's is
+    /// matched again to the new dates, so use `next_month` for one already paid. Ignored when none
+    /// of those six changes.
     pub effective_from: Option<EffectiveFrom>,
 }
 
@@ -503,13 +507,15 @@ impl Ledger {
     }
 
     /// Changes a planned item. A patch that changes nothing writes nothing. One that changes
-    /// its schedule removes its settlements from the household's current month on, and one
+    /// its schedule removes its settlements of the months the new one says, from the household's
+    /// current month on, and one
     /// that changes what a later month owes (its amount, currency or kind) that month's (a bill
     /// settled for this month stays paid), in the same transaction and audit entry, and earlier
     /// ones stay. A change to the category, amount,
     /// direction, spending kind or tier is a new version of the item's values, effective from
     /// this month or next as `effective_from` says; one from this month also applies its fields to
-    /// a change already pending for next month, as a second version.
+    /// a change already pending for next month, as a second version. A recurring item's schedule
+    /// changes from that month too, and one from this month replaces one pending for next month.
     ///
     /// # Errors
     ///

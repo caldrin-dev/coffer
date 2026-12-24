@@ -85,7 +85,8 @@ pub struct Bucket {
     pub tier: PlanTier,
     pub kind: BucketKind,
     pub category: CategoryId,
-    /// The month the values used here took effect from; null when they are the item's first.
+    /// The month the values and schedule used here took effect from; null when they are the item's
+    /// first.
     #[cfg_attr(feature = "openapi", schema(required))]
     pub effective_from: Option<CalendarMonth>,
     /// Its occurrences in the month, or in `period`, at the values in force in the month.

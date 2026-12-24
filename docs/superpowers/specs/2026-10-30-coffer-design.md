@@ -1641,7 +1641,8 @@ against a month that is a budget's or income's all the same is ignored by every 
 budget needs what is unspent.
 
 A settlement doesn't outlive the facts it was made on. A `PATCH` that changes an item's schedule
-removes its settlements from the household's current month on, and one that changes what a later
+removes its settlements of the months whose schedule is another, from the household's current month
+on (R21): one from next month keeps this month's. One that changes what a later
 month owes (its amount, currency included, or its kind: bill, budget or income) removes that
 month's, so a bill paid this month stays paid. Every settled month is compared with itself, the
 version in force in it before against the one after, so a change that replaces another pending
@@ -1809,9 +1810,25 @@ clamps to a shorter month. Totals past `i64` answer 422, never a wrapped
 number.
 
 **R21. What a past month planned.** Plan versus actual reads each item's amount, category and
-spending kind in force that month (money redesign §10.3), on today's schedule and for today's active
-items, so changing a schedule still rewrites past months' "planned". "Normalized into
-months" means occurrences bucketed where they fall, not amortized.
+spending kind in force that month (money redesign §10.3), on that month's schedule and for today's
+active items. "Normalized into months" means occurrences bucketed where they fall, not amortized.
+
+A recurring item's schedule is kept by month, and every answer reads a month at the one it had: the
+forecast, free money, the projection, buckets, the record of closed months, plan versus actual and
+settlements. A change counts from this month or next, as `effective_from` says, and never moves an
+earlier date: rent moved in October from the 5th to the 28th was due on 5 September.
+
+- Of two changes for one month the last written holds, and one from this month also replaces one
+  pending for next month. A change undone leaves no trace.
+- An end day before the month it is written in is the one thing that reaches back. It says when the
+  item stopped, so the dates since are taken away, and taking the item up again later doesn't bring
+  them back. It never adds a date.
+- A budget that repeats less often than monthly keeps the period under way until the new schedule's
+  first date, and its rollover counts the same months. One that was monthly plans nothing before
+  that date.
+- Moving this month's day matches this month again, so one paid on its old day can read as unpaid.
+  A change from next month doesn't.
+- A one-off and a goal have one schedule, which changes in place.
 
 **R22. Not in this plan:** MCP (§6.12, since built), rules, transfer links, a starter category
 set, FX and unbinding a provider account (§8.5, §8.8).

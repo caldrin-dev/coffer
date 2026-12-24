@@ -447,8 +447,8 @@ pub struct ItemLine {
     pub category: Option<CategoryId>,
     #[cfg_attr(feature = "openapi", schema(required))]
     pub account_hint: Option<AccountId>,
-    /// The month this line's values take effect from, when the item has an earlier version
-    /// whose line comes before it; null for an item's first line.
+    /// The month this line's values and schedule take effect from, when the item has an earlier
+    /// version or schedule whose line comes before it; null for an item's first line.
     #[cfg_attr(feature = "openapi", schema(required))]
     pub effective_from: Option<CalendarMonth>,
     /// How many times it falls in the window, and for a stored budget earlier in `as_of`'s

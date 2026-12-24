@@ -1,3 +1,4 @@
+use jiff::Span;
 use jiff::civil::{Date, date};
 
 use super::{EarlierSchedule, PlanSchedules, ScheduleChange};
@@ -125,6 +126,75 @@ fn an_end_day_reaches_back_and_only_takes_dates_away() {
         [1, 1, 1, 1, 1, 1, 1],
         "ended by mistake and undone the same month"
     );
+}
+
+/// Which months from October 2026 to January 2027 an item changed in November recurs over.
+#[test]
+fn a_long_schedule_runs_from_its_first_date_or_the_period_under_way() {
+    let new_year = quarterly(date(2027, 1, 15));
+    for (what, first, then, expected) in [
+        (
+            "a quarter under way",
+            quarterly(date(2026, 10, 1)),
+            new_year,
+            [true, true, true, true],
+        ),
+        (
+            "one that had ended",
+            ending(quarterly(date(2026, 10, 1)), date(2026, 10, 31)),
+            new_year,
+            [true, false, false, true],
+        ),
+        (
+            "monthly until then, its anchor long past",
+            monthly(date(2026, 1, 1)),
+            quarterly(date(2026, 10, 1)),
+            [true, false, false, true],
+        ),
+        (
+            "monthly from then on",
+            quarterly(date(2026, 10, 1)),
+            monthly(date(2026, 12, 1)),
+            [true, false, true, true],
+        ),
+        (
+            "ended in the month of the change",
+            quarterly(date(2026, 10, 1)),
+            ending(quarterly(date(2026, 10, 1)), date(2026, 11, 30)),
+            [true, true, false, false],
+        ),
+    ] {
+        let schedules = changed(first, &[("2026-11", then)]);
+        let runs =
+            ["2026-10", "2026-11", "2026-12", "2027-01"].map(|of| schedules.runs_in(month(of)));
+        assert_eq!(runs, expected, "{what}");
+    }
+}
+
+#[test]
+fn the_last_date_before_a_day_is_the_last_of_those_listed() {
+    let units = [
+        IntervalUnit::Days,
+        IntervalUnit::Weeks,
+        IntervalUnit::Months,
+        IntervalUnit::Years,
+    ];
+    let anchor = date(2024, 1, 31);
+    let days: Vec<Date> = date(2024, 1, 1)
+        .series(Span::new().days(1))
+        .take(900)
+        .collect();
+    for unit in units {
+        for apart in [1, 2, 3, 30, 45] {
+            let endless = every(apart, unit, anchor);
+            for schedule in [endless, ending(endless, date(2025, 2, 28))] {
+                for &day in &days {
+                    let listed = schedule.occurrences(anchor, day).last().copied();
+                    assert_eq!(schedule.last_before(day), listed, "{apart} {unit:?} {day}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

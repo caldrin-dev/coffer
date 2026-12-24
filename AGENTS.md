@@ -21,7 +21,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
 - `coffer-domain` (`crates/domain`): pure domain types (ids, identity, policy,
   audit entry types, money, transactions, matching, sync run
   triggers and statuses, clock; `accounts`, with whose money an account is
-  (`belonging.rs`) and the guess at a kind from a provider's name (`suggest.rs`); `plan` (planned items, schedules, goals,
+  (`belonging.rs`) and the guess at a kind from a provider's name (`suggest.rs`); `plan` (planned items, schedules and, in `plan/schedules.rs`, which one each month reads, goals,
   the one rule for which currency of a goal's spending counts (`plan/goal_spending.rs`),
   forecast settings, the emergency fund target per currency, and in `plan/thresholds.rs` the amount
   per currency under which free money absorbs an overspend without asking), `forecast` and `plan_report`, the pure calculations
@@ -53,7 +53,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds
   transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
-  counted without reading them in `transactions/count.rs` with the listing's own filter), planned items and their settlements, the household settings (with the
+  counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
+  its first in `planned_items/schedules.rs`, both append-only) and their settlements, the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),

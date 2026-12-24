@@ -97,7 +97,9 @@ pub struct PlannedItemChanges {
     /// `Some(None)` clears the notes.
     pub notes: Option<Option<Notes>>,
     pub active: Option<bool>,
-    /// A schedule of the item's own type: the table refuses any other.
+    /// Another date or progress of a one-off or a goal, of the item's own type. The table refuses
+    /// any other, and a recurring item's, which changes by month
+    /// ([`StoreTx::add_plan_schedule`]).
     pub schedule: Option<PlanSchedule>,
 }
 
@@ -358,14 +360,15 @@ impl StoreTx {
         })
     }
 
-    /// Apply `changes` to a planned item at `at`. The values that change over time are not
-    /// here: see [`Self::add_plan_version`].
+    /// Apply `changes` to a planned item at `at`. The values and the recurring schedules that
+    /// change over time are not here: see [`Self::add_plan_version`] and
+    /// [`Self::add_plan_schedule`].
     ///
     /// # Errors
     ///
     /// `NotFound` if the item does not exist; backend failures, including a
-    /// schedule of another type, or a category or hinted account that does
-    /// not exist.
+    /// schedule of another type, another schedule of a recurring item, or a hinted account
+    /// that does not exist.
     pub async fn update_planned_item(
         &mut self,
         id: PlannedItemId,

@@ -117,7 +117,8 @@ curl -X POST -H "Authorization: Bearer $COFFER_TOKEN" -H "Content-Type: applicat
 ```
 
 It answers 201 with the item, which also has `id`, `active`, `spending`, `tier`,
-`settlements`, `created_at` and `updated_at`, and `end_on: null` in its schedule:
+`settlements`, `created_at` and `updated_at`, `end_on: null` in its schedule, and its
+`versions` and `schedules` by month, left out here:
 
 ```json
 {
@@ -311,6 +312,14 @@ reads, for each month, the version in force then, but a one-off as it is now. A 
 its fields to a change already pending for next month, as a second version for next month
 (audited with `next_month_` fields), so next month keeps its rise with the new values.
 
+A recurring item's `schedule` changes from `effective_from` too, and every month reads the
+schedule it had, so a new day or rhythm never moves a past month's dates. The item answers its
+`schedules` (each with `from`, `until` and `schedule`), and its top-level `schedule` is this
+month's. One from this month replaces one pending for next month. The one thing that reaches
+back is an `end_on` in a past month: it takes away the dates since, for good. Moved from this
+month, a bill is matched again to its new day, so one already paid this month can read as
+unpaid: use `next_month` for it. A one-off and a goal have one schedule, changed in place.
+
 ### Settling a month
 
 A bill can be paid in a way the forecast never sees: a transfer between accounts,
@@ -352,7 +361,7 @@ objects in its `settlements`, ordered by month.
   `PATCH` is a 409 `conflict` until the settlement is deleted.
 - **Changing the item:** a settlement was made on what the item then owed and when.
   A `PATCH` that really changes its `schedule` removes its settlements from the
-  household's current month on; one that really changes what a later month owes (its
+  household's current month on, or from next month when it starts then; one that really changes what a later month owes (its
   `amount`, currency included, or bill to budget or income) removes that month's, and a
   bill settled for this month stays paid. Each month is compared with what it held
   before, so sending this month's amount again can end next month's settlement when
@@ -1477,7 +1486,7 @@ per list.)
 
 - `planned` is the occurrences of today's active items that fall in the month,
   bucketed where they fall, not spread across months. Each month reads
-  the amount, category and spending kind the item had then, on today's schedule. `difference` is `planned` minus `actual`.
+  the amount, category, spending kind and schedule the item had then. `difference` is `planned` minus `actual`.
 - `actual` is posted splits on any of the household's accounts, counted or not
   (balance dates decide what a forecast may trust, not what happened): spending
   in an `expense` category, income in an `income` one, net of refunds, so a month
