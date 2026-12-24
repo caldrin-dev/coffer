@@ -1,10 +1,11 @@
-//! What paid each bill of a month, as the forecast or a closed month's record matches it.
+//! What paid each bill of a month, or who closed it, as [`Bills`](bills::Bills) says for the
+//! buckets, covers and what needs a look.
 
 use jiff::civil::Date;
 
 use super::reduction::ItemAdjustment;
-use super::settled::settlement_of;
 use super::{CategorySpent, CoverInput, ForecastInput, ItemInput, PaidBy, SpentTransaction};
+use crate::bills;
 use crate::fx::RateBook;
 use crate::plan::{CalendarMonth, EmergencyFunds, SettlementKind};
 
@@ -76,6 +77,6 @@ pub(super) fn occurrences_paid(
                 .iter()
                 .find(|payment| payment.on == on)
                 .and_then(|payment| payment.paid_by),
-            settled: settlement_of(item, on),
+            settled: adjustment.bill_on(on).and_then(bills::Bill::closed_by_word),
         })
 }
