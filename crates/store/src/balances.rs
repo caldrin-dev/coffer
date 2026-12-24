@@ -7,7 +7,7 @@ use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteExecutor};
 
-use crate::convert::{parsed, time};
+use crate::convert::{parsed, parsed_opt, time, time_opt};
 use crate::{Page, PageRequest, Store, StoreError, StoreTx};
 
 /// An account's balance at the end of one calendar day, in the account's
@@ -107,11 +107,41 @@ impl StoreTx {
         &mut self,
         snapshot: BalanceSnapshot,
     ) -> Result<Option<BalanceSnapshot>, StoreError> {
-        self.write_snapshot(snapshot, None).await
+        self.write_snapshot(snapshot, None, None).await
+    }
+
+    /// Which provider account's balance the day `on` of `account` holds, if one's, and the
+    /// instant the last one reported there was given for. `None` for a day with no balance.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn balance_reported_by(
+        &mut self,
+        account: AccountId,
+        on: Date,
+    ) -> Result<Option<(Option<ProviderAccountId>, Option<Timestamp>)>, StoreError> {
+        sqlx::query(
+            "SELECT provider_account_id, reported_at FROM balance_snapshots \
+             WHERE account_id = ? AND on_date = ?",
+        )
+        .bind(account.to_string())
+        .bind(on.to_string())
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .map(|row| {
+            Ok((
+                parsed_opt(&row, "provider_account_id")?,
+                time_opt(&row, "reported_at")?,
+            ))
+        })
+        .transpose()
     }
 
     /// [`StoreTx::upsert_balance`] for a `sync` snapshot, remembering that
-    /// `provider_account` reported it: unbinding takes back its own only.
+    /// `provider_account` reported it, so that unbinding takes back its own only, and the
+    /// instant it gave, if any.
     ///
     /// # Errors
     ///
@@ -121,26 +151,32 @@ impl StoreTx {
         &mut self,
         snapshot: BalanceSnapshot,
         provider_account: ProviderAccountId,
+        reported_at: Option<Timestamp>,
     ) -> Result<Option<BalanceSnapshot>, StoreError> {
-        self.write_snapshot(snapshot, Some(provider_account)).await
+        self.write_snapshot(snapshot, Some(provider_account), reported_at)
+            .await
     }
 
     async fn write_snapshot(
         &mut self,
         snapshot: BalanceSnapshot,
         provider_account: Option<ProviderAccountId>,
+        reported_at: Option<Timestamp>,
     ) -> Result<Option<BalanceSnapshot>, StoreError> {
         let previous = self.balance_on(snapshot.account, snapshot.on).await?;
         let account = snapshot.account.to_string();
         let on = snapshot.on.to_string();
         sqlx::query(
             "INSERT INTO balance_snapshots \
-             (account_id, on_date, balance_minor, source, recorded_at, provider_account_id) \
-             VALUES (?, ?, ?, ?, ?, ?) \
+             (account_id, on_date, balance_minor, source, recorded_at, provider_account_id, \
+              reported_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (account_id, on_date) DO UPDATE SET \
              balance_minor = excluded.balance_minor, source = excluded.source, \
              recorded_at = excluded.recorded_at, \
-             provider_account_id = excluded.provider_account_id",
+             provider_account_id = excluded.provider_account_id, \
+             reported_at = CASE WHEN excluded.source = 'manual' THEN reported_at \
+                 ELSE excluded.reported_at END",
         )
         .bind(&account)
         .bind(&on)
@@ -148,6 +184,7 @@ impl StoreTx {
         .bind(snapshot.source.as_str())
         .bind(snapshot.recorded_at.as_millisecond())
         .bind(provider_account.map(|id| id.to_string()))
+        .bind(reported_at.map(Timestamp::as_millisecond))
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;

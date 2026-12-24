@@ -220,21 +220,29 @@ async fn record_pass(
 
 /// The reported balance in minor units of `currency`, and what to note on the
 /// provider account. A balance is a valuation: rounded to fit, and if it still
-/// cannot be stored the account's records apply without it.
+/// cannot be stored the account's records apply without it. `before` is the provider
+/// account as it was before this report.
 fn readable_balance(
     balance: Option<ProviderBalance>,
     currency: Currency,
+    before: Option<&ProviderAccountRecord>,
 ) -> (Option<ReportedBalance>, Option<String>) {
     match balance {
         Some(balance) => match balance.amount.to_minor_units_rounded(currency) {
-            Ok(balance_minor) => (
-                Some(ReportedBalance {
+            Ok(balance_minor) => {
+                let mut reported = ReportedBalance {
                     on: balance.on,
+                    at: balance.at,
                     balance_minor,
                     currency,
-                }),
-                None,
-            ),
+                    repeated: false,
+                };
+                reported.repeated = before.is_some_and(|before| {
+                    let last = before.last_balance.as_ref();
+                    last.is_some_and(|last| reported.repeats(last, &before.currency_raw))
+                });
+                (Some(reported), None)
+            }
             Err(_) => (None, Some(BALANCE_UNREPRESENTABLE.to_owned())),
         },
         None => (None, None),
@@ -484,6 +492,10 @@ impl SyncService {
         if tx.get_connection(connection).await?.status == ConnectionStatus::Removed {
             return Ok(AccountOutcome::ConnectionRemoved);
         }
+        let before = tx.provider_accounts_of(connection).await?;
+        let before = before
+            .into_iter()
+            .find(|known| known.provider_account_id == upsert.provider_account_id);
         // A report with an error or no currency says nothing about what the
         // account is, and the account is refused below.
         let mut record = if data.error.is_some() || data.currency.is_empty() {
@@ -511,7 +523,7 @@ impl SyncService {
             unusable,
         } = convert(data.transactions, data.unusable, currency, today, &zones);
         let balance_on = data.balance.as_ref().map(|balance| balance.day_in(zone));
-        let (balance, note) = readable_balance(data.balance, currency);
+        let (balance, note) = readable_balance(data.balance, currency, before.as_ref());
         if record.error != note {
             tx.set_provider_account_error(record.id, note).await?;
         }
