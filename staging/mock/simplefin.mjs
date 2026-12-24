@@ -11,7 +11,7 @@ const CLAIM_PATH = /^\/claim\/([a-z-]+)\/([\w-]+)(?:\/(\d{4}-\d{2}-\d{2}))?$/;
 const ACCOUNTS_PATH = '/simplefin/accounts';
 const DAY_SECONDS = 86_400;
 const HISTORY_DAYS = 60;
-const SCENARIOS = ['healthy', 'outage', 'cut-off', 'bad-json', 'revoked', 'rate-limited'];
+const SCENARIOS = ['healthy', 'busy', 'outage', 'cut-off', 'bad-json', 'revoked', 'rate-limited'];
 
 // A claim works once, as on the real bridge.
 const claimed = new Set();
@@ -44,6 +44,25 @@ function cardTransactions(nowSeconds, startSeconds) {
         amount: `-${20 + (day % 7) * 5}.50`,
         description: `CORNER GROCER ${day % 3}`,
         payee: 'Corner Grocer',
+      });
+    }
+  }
+  return transactions;
+}
+
+// 25 purchases a day, up to 90 days back: a card a whole family pays with.
+function busyCard(nowSeconds, startSeconds) {
+  const today = Math.floor(nowSeconds / DAY_SECONDS);
+  const first = Math.max(Math.ceil(startSeconds / DAY_SECONDS), today - 90);
+  const transactions = [];
+  for (let day = first; day <= today; day += 1) {
+    for (let number = 0; number < 25; number += 1) {
+      transactions.push({
+        id: `busy-${day}-${number}`,
+        posted: day * DAY_SECONDS,
+        amount: `-${5 + number * 3}.${10 + (day % 80)}`,
+        description: `CORNER SHOP ${number}`,
+        payee: `Corner Shop ${number}`,
       });
     }
   }
@@ -107,7 +126,9 @@ function accounts(request, response, url, now) {
   }
   const nowSeconds = secondsAt(day, now);
   const start = Number(url.searchParams.get('start-date') ?? 0);
-  const body = JSON.stringify(accountSet(nowSeconds, start));
+  const set = accountSet(nowSeconds, start);
+  if (scenario === 'busy') set.accounts[0].transactions = busyCard(nowSeconds, start);
+  const body = JSON.stringify(set);
   const half = body.slice(0, Math.floor(body.length / 2));
   if (scenario === 'bad-json') {
     // A complete response whose body stops halfway.
