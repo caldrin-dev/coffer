@@ -25,10 +25,11 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::post;
 use coffer_domain::identity::Actor;
+use coffer_domain::policy::AccountAccess;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
-    Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
-    Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, DiscoverResult,
+    ErrorData, Implementation, InitializeRequestParams, InitializeResult, ListToolsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
@@ -185,32 +186,80 @@ fn actor_of(context: &RequestContext<RoleServer>) -> Result<Actor, ErrorData> {
         .ok_or_else(|| ErrorData::internal_error("the request has no actor", None))
 }
 
-/// The tools the request's actor is shown.
-fn tools_for(context: &RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
-    let actor = actor_of(context)?;
-    let listed = tools::listed_for(&actor).map_err(|error| {
-        tracing::error!(%error, "the tool list could not be built");
-        ErrorData::internal_error("the tool list could not be built", None)
-    })?;
-    let mut result = ListToolsResult::with_all_items(listed);
-    // A client takes a list that doesn't say for one any caller may be shown.
-    result.cache_scope = Some(rmcp::model::CacheScope::Private);
-    Ok(result)
+impl Handler {
+    /// The request's actor and the accounts it may use, read anew for each request.
+    async fn asking(
+        &self,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<(Actor, AccountAccess), ErrorData> {
+        let actor = actor_of(context)?;
+        let access = self.state.access.resolve(&actor).await.map_err(|error| {
+            tracing::error!(%error, "a token's accounts could not be read");
+            ErrorData::internal_error("the token's rights could not be read", None)
+        })?;
+        Ok((actor, access))
+    }
+
+    /// [`INSTRUCTIONS`], and what the request's token can't do.
+    async fn instructions(
+        &self,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<String, ErrorData> {
+        let (actor, access) = self.asking(context).await?;
+        Ok(match tools::not_open_to(&actor, &access) {
+            Some(limits) => format!("{INSTRUCTIONS}\n\n{limits}"),
+            None => INSTRUCTIONS.to_owned(),
+        })
+    }
 }
 
 impl rmcp::ServerHandler for Handler {
+    /// What is the same for every token. `listChanged` isn't promised: with no stream there is
+    /// no way to say that a token's rights changed, which its next list shows.
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("coffer", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
     }
 
-    fn list_tools(
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, ErrorData> {
+        let instructions = self.instructions(&context).await?;
+        let answer = self.negotiate_initialize(&request)?;
+        context.peer.set_peer_info(request);
+        Ok(answer.with_instructions(instructions))
+    }
+
+    async fn discover(
+        &self,
+        context: RequestContext<RoleServer>,
+    ) -> Result<DiscoverResult, ErrorData> {
+        let instructions = self.instructions(&context).await?;
+        Ok(DiscoverResult::from_server_info(
+            self.supported_protocol_versions().into_owned(),
+            self.get_info().with_instructions(instructions),
+        ))
+    }
+
+    async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
-    ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
-        std::future::ready(tools_for(&context))
+    ) -> Result<ListToolsResult, ErrorData> {
+        let (actor, access) = self.asking(&context).await?;
+        let listed = tools::listed_for(&actor, &access).map_err(|error| {
+            tracing::error!(%error, "the tool list could not be built");
+            ErrorData::internal_error("the tool list could not be built", None)
+        })?;
+        let mut result = ListToolsResult::with_all_items(listed);
+        // A client takes a list that doesn't say for one any caller may be shown, and nothing
+        // tells it when this token's rights change: one kept is out of date at once.
+        result.cache_scope = Some(rmcp::model::CacheScope::Private);
+        result.ttl_ms = Some(0);
+        Ok(result)
     }
 
     async fn call_tool(

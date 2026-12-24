@@ -9,6 +9,11 @@ use utoipa::{IntoResponses, ToSchema};
 
 use crate::auth::{AuthError, denied_message};
 
+/// Who can change what a token may do. Its scope is fixed, hence the new one.
+const TOKEN_HELP: &str = "The member who made this token can change what it may do, or make a \
+    new one, on coffer's Account page; an admin can change it too. Tell the person that; don't \
+    look for another way.";
+
 /// A stable, machine-readable error code. The problem's `type` is
 /// `urn:coffer:problem:<code>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
@@ -102,6 +107,10 @@ pub struct ProblemBody {
     /// been read as a valid rate.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Who can change what the token may do, to tell the person asking. Only some refusals
+    /// for the token's own rights carry it: see the agent guide. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
     /// Whole seconds to wait before retrying, the same number as `Retry-After`. Absent
     /// when there is no wait.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,6 +171,8 @@ pub struct Problem {
     pub code: ProblemCode,
     pub title: String,
     pub detail: Option<String>,
+    /// Who can allow what was refused, for API clients: a page doesn't show it.
+    pub help: Option<&'static str>,
     /// Seconds after which a retry may succeed, sent as `Retry-After`.
     pub retry_after: Option<u32>,
 }
@@ -175,8 +186,17 @@ impl Problem {
             code,
             title: title.to_owned(),
             detail: None,
+            help: None,
             retry_after: None,
         }
+    }
+
+    /// This problem saying who can give the token what it lacks. The words are fixed, so they
+    /// say nothing of any member or account.
+    #[must_use]
+    pub(crate) fn with_token_help(mut self) -> Self {
+        self.help = Some(TOKEN_HELP);
+        self
     }
 
     /// This problem with `detail`, a human-readable explanation that is
@@ -230,6 +250,7 @@ impl Problem {
             status: self.status.as_u16(),
             code: self.code,
             detail: self.detail.clone(),
+            help: self.help.map(str::to_owned),
             retry_after: self.retry_after,
         }
     }
@@ -240,16 +261,20 @@ impl Problem {
 /// leaks; every other denial is 403 with the reason.
 impl From<Denied> for Problem {
     fn from(denied: Denied) -> Self {
+        let forbidden = || {
+            Self::new(StatusCode::FORBIDDEN, ProblemCode::Forbidden, "Forbidden")
+                .with_detail(denied_message(denied))
+        };
         match denied.reason {
             DenyReason::AccountHidden => Self::not_found(),
             DenyReason::SessionRequired
-            | DenyReason::InsufficientScope { .. }
             | DenyReason::ScopeAboveRole
             | DenyReason::AccountLevel { .. }
-            | DenyReason::EveryAccount { .. }
-            | DenyReason::Area { .. } => {
-                Self::new(StatusCode::FORBIDDEN, ProblemCode::Forbidden, "Forbidden")
-                    .with_detail(denied_message(denied))
+            | DenyReason::SomeAccount { .. }
+            | DenyReason::TwoAccounts { .. }
+            | DenyReason::EveryAccount { .. } => forbidden(),
+            DenyReason::InsufficientScope { .. } | DenyReason::Area { .. } => {
+                forbidden().with_token_help()
             }
         }
     }

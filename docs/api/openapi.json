@@ -17913,6 +17913,13 @@
             ],
             "description": "A human-readable explanation of this occurrence. Never echoes input\nor a credential, but for the rate `unusual_rate` has to compare, once it has\nbeen read as a valid rate."
           },
+          "help": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who can change what the token may do, to tell the person asking. Only some refusals\nfor the token's own rights carry it: see the agent guide. Absent otherwise."
+          },
           "retry_after": {
             "type": [
               "integer",
