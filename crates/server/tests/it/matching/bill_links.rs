@@ -510,7 +510,7 @@ async fn a_name_finds_its_payment_however_the_bank_writes_it() {
         ("Card 12", Some("The Purchase")),
         ("Card 12", Some("PÜRCHASE")),
     ];
-    for fillers in [0_u8, 210] {
+    for fillers in [0_u16, 600] {
         for (description, payee) in texts {
             let rent = rent().await;
             let store = &rent.world.server.store;
@@ -534,7 +534,8 @@ async fn a_name_finds_its_payment_however_the_bank_writes_it() {
 
             let mut tx = store.begin().await.unwrap();
             for at in 0..fillers {
-                let [first, second] = [at / 26, at % 26].map(|one| char::from(b'a' + one));
+                let letter = |at| char::from(b'a' + u8::try_from(at).unwrap());
+                let [first, second] = [at / 26, at % 26].map(letter);
                 let mut filler = rent.name();
                 filler.name = BillName::new(&format!("filler{first}{second}"), false).unwrap();
                 tx.put_bill_name(&filler).await.unwrap();
@@ -693,6 +694,36 @@ async fn no_agent_merges_away_what_a_member_said() {
     let all = transactions(&world, checking.id).await;
     let bank = all.iter().find(|one| one.id != entered).unwrap().id;
     said_paid(&world, bank).await;
+    let agent = agent(&world).await;
+
+    let merged = world.ledger.merge(&agent, entered, bank, true).await;
+
+    assert!(merged.is_err());
+    assert_eq!(transactions(&world, checking.id).await.len(), 2);
+    let unasked = world.ledger.merge(&world.alice, entered, bank, false).await;
+    assert!(unasked.is_err(), "dropping a word is asked about first");
+    let by_member = world.ledger.merge(&world.alice, entered, bank, true);
+    by_member.await.unwrap();
+}
+
+#[tokio::test]
+async fn no_agent_deletes_a_payment_a_member_linked() {
+    let world = world().await;
+    let checking = account(&world).await;
+    let entered = enter(&world, &checking, 10, -1_250).await;
+    said_paid(&world, entered).await;
+    let agent = agent(&world).await;
+
+    let deleted = world.ledger.delete_transaction(&agent, entered).await;
+
+    assert!(deleted.is_err());
+    assert_eq!(only_transaction(&world, checking.id).await.id, entered);
+    let by_member = world.ledger.delete_transaction(&world.alice, entered);
+    by_member.await.unwrap();
+}
+
+/// An agent of Alice's that may do whatever she may.
+async fn agent(world: &super::World) -> Actor {
     let scope = Scope::Admin;
     let token = world.server.agent_tokens.create(
         &world.alice,
@@ -706,19 +737,12 @@ async fn no_agent_merges_away_what_a_member_said() {
         },
     );
     let (token, _) = token.await.unwrap();
-    let agent = Actor {
+    Actor {
         via: Via::Agent {
             token: token.id,
             scope,
             areas: coffer_domain::policy::TokenAreas::Everything,
         },
         ..world.alice
-    };
-
-    let merged = world.ledger.merge(&agent, entered, bank, true).await;
-
-    assert!(merged.is_err());
-    assert_eq!(transactions(&world, checking.id).await.len(), 2);
-    let by_member = world.ledger.merge(&world.alice, entered, bank, true);
-    by_member.await.unwrap();
+    }
 }
