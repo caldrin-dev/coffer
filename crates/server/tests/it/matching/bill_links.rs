@@ -12,7 +12,7 @@ use coffer_domain::bills::{BillId, BillName};
 use coffer_domain::identity::{Actor, Scope, TokenName, Via};
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::time::Clock as _;
-use coffer_domain::transactions::{Description, TransactionFlag, TransactionOrigin};
+use coffer_domain::transactions::{Description, Payee, TransactionFlag, TransactionOrigin};
 use coffer_store::{
     BillNameRecord, BillNameState, BillPaymentRecord, BillRecords, BillRefusalRecord, LinkMadeBy,
     NewTransaction, SaidBy,
@@ -499,6 +499,53 @@ async fn what_a_write_leaves_unread_changes_no_link() {
         linked = linked.max(narrow.len());
     }
     assert!(linked > 8, "too few links to say anything");
+}
+
+/// The database looks for a name's word before the domain compares it, unless there are too many.
+#[tokio::test]
+async fn a_name_finds_its_payment_however_the_bank_writes_it() {
+    let texts = [
+        ("CARD 12 PURCHASE*77", None),
+        ("Card 12 pürchase", None),
+        ("Card 12", Some("The Purchase")),
+        ("Card 12", Some("PÜRCHASE")),
+    ];
+    for fillers in [0_u8, 210] {
+        for (description, payee) in texts {
+            let rent = rent().await;
+            let store = &rent.world.server.store;
+            let mut tx = store.begin().await.unwrap();
+            let new = tx.insert_transaction(NewTransaction {
+                origin: TransactionOrigin::Manual,
+                account: rent.checking,
+                posted_on: date(2026, 11, 6),
+                transacted_on: None,
+                pending: false,
+                amount_minor: -900,
+                currency: coffer_domain::money::Currency::parse("USD").unwrap(),
+                raw_description: Description::parse(description).unwrap(),
+                imported_payee: payee.map(|one| Payee::parse(one).unwrap()),
+                memo: None,
+                notes: None,
+                created_at: rent.world.server.clock.now(),
+            });
+            new.await.unwrap();
+            tx.commit().await.unwrap();
+
+            let mut tx = store.begin().await.unwrap();
+            for at in 0..fillers {
+                let [first, second] = [at / 26, at % 26].map(|one| char::from(b'a' + one));
+                let mut filler = rent.name();
+                filler.name = BillName::new(&format!("filler{first}{second}"), false).unwrap();
+                tx.put_bill_name(&filler).await.unwrap();
+            }
+            tx.put_bill_name(&rent.name()).await.unwrap();
+            tx.commit().await.unwrap();
+
+            let case = format!("{description} {payee:?} beside {fillers} names");
+            assert_eq!(rent.links().await, one("2026-11-05", 900, "name"), "{case}");
+        }
+    }
 }
 
 /// Today is 15 November and the payment says the 20th: it waits, and pays once that day came.

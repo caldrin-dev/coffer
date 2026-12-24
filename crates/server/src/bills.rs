@@ -198,8 +198,12 @@ impl Household {
         if amounts.is_empty() && names.is_empty() {
             return Ok(BTreeSet::new());
         }
-        let only = names.is_empty().then_some(&amounts);
-        let payments = tx.unlinked_payments(scope, only).await?;
+        // Every word of a name has to be there, so one tells most payments apart.
+        let longest = names
+            .iter()
+            .filter_map(|name| name.words().max_by_key(|word| word.len()));
+        let longest = longest.collect();
+        let payments = tx.unlinked_payments(scope, &amounts, &longest).await?;
         let may = payments.iter().filter(|one| {
             amounts.contains(&one.amount_minor) || {
                 let words = input::words(one.payee.as_deref(), &one.description);

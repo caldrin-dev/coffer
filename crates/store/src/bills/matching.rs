@@ -26,6 +26,10 @@ use crate::transfer_links::{
 use crate::unbinding::AT_ONCE;
 use crate::{Store, StoreError, StoreTx};
 
+/// How many words the database looks for in each text. `SQLite` takes no expression nested deeper
+/// than 1,000, and each word is two levels. With more, every payment is read.
+const WORDS_AT_ONCE: usize = 200;
+
 /// Works off what a transaction touched, as the last thing before it commits.
 pub trait BillMatcher: Debug + Send + Sync {
     /// What it can't match stays noted, and the write goes on.
@@ -40,14 +44,12 @@ pub trait BillMatcher: Debug + Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
 }
 
-/// What the writes since the last matching touched.
+/// The items that the writes since the last matching touched.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BillsTouched {
     pub items: BTreeSet<PlannedItemId>,
     /// Since when matching each item fails, of those it does for.
     pub failing: BTreeMap<PlannedItemId, Timestamp>,
-    /// How many transactions.
-    pub transactions: u32,
 }
 
 /// Which payments to read.
@@ -241,7 +243,7 @@ impl StoreTx {
         Ok(())
     }
 
-    /// What is noted to be matched, what waits included.
+    /// The items noted to be matched, those that wait included.
     ///
     /// # Errors
     ///
@@ -260,11 +262,6 @@ impl StoreTx {
                 touched.failing.insert(item, since);
             }
         }
-        touched.transactions =
-            sqlx::query_scalar("SELECT COUNT(*) FROM bills_to_match WHERE transaction_id NOTNULL")
-                .fetch_one(&mut *self.tx)
-                .await
-                .map_err(StoreError::from_sqlx)?;
         Ok(touched)
     }
 
@@ -287,10 +284,6 @@ impl StoreTx {
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        sqlx::query("UPDATE bills_to_match SET waits = 1")
-            .execute(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
         self.bills_fail(failing).await
     }
 
@@ -521,8 +514,10 @@ impl StoreTx {
         .map_err(StoreError::from_sqlx)
     }
 
-    /// The payments of `scope` without a link, whether or not they count yet. With `amounts`, each
-    /// above 0, only those of one of these. It reads no more than it needs, as it may read years.
+    /// The payments of `scope` without a link, whether or not they count yet: every one of an
+    /// amount of `amounts`, each above 0, and every one with a word of `words`, each folded as the
+    /// domain folds names. Others may be among them, since only the domain compares words. It may
+    /// go through years of payments, so the database leaves out most of them.
     ///
     /// # Errors
     ///
@@ -530,7 +525,8 @@ impl StoreTx {
     pub async fn unlinked_payments(
         &mut self,
         scope: BillPaymentScope<'_>,
-        amounts: Option<&BTreeSet<i64>>,
+        amounts: &BTreeSet<i64>,
+        words: &BTreeSet<&str>,
     ) -> Result<Vec<BriefPayment>, StoreError> {
         let mut query = QueryBuilder::<Sqlite>::new(
             "SELECT t.id, t.amount_minor, t.imported_payee, t.raw_description FROM transactions t \
@@ -538,12 +534,14 @@ impl StoreTx {
              AND t.id NOT IN (SELECT transaction_id FROM bill_payments) AND ",
         );
         push_scope(&mut query, scope);
-        if let Some(amounts) = amounts {
+        if words.len() <= WORDS_AT_ONCE {
             // In whatever currency: the domain compares that.
             let amounts: Vec<String> = amounts.iter().map(|paid| format!("-{paid}")).collect();
-            query.push(" AND t.amount_minor IN (SELECT value FROM json_each(");
+            query.push(" AND (t.amount_minor IN (SELECT value FROM json_each(");
             query.push_bind(format!("[{}]", amounts.join(",")));
             query.push("))");
+            push_words(&mut query, words);
+            query.push(")");
         }
         let rows = query
             .build()
@@ -608,7 +606,7 @@ impl StoreTx {
     ///
     /// # Errors
     ///
-    /// Backend failures, or a person's link.
+    /// Backend failures, or a person's link that is to be judged.
     pub async fn judge_link_again(
         &mut self,
         link: &BillLink,
@@ -679,6 +677,22 @@ fn push_scope(query: &mut QueryBuilder<Sqlite>, scope: BillPaymentScope<'_>) {
             query.push("t.id IN (SELECT value FROM json_each(");
             let ids: Vec<String> = ids.iter().map(|id| format!("\"{id}\"")).collect();
             query.push_bind(format!("[{}]", ids.join(","))).push("))");
+        }
+    }
+}
+
+/// Or a text that may hold one of `words`. In a text of plain ASCII, folding only lowers letters,
+/// as `LIKE` does, so a word of it stands in it as it is. Any other text is always taken.
+fn push_words(query: &mut QueryBuilder<Sqlite>, words: &BTreeSet<&str>) {
+    if words.is_empty() {
+        return;
+    }
+    for text in ["t.raw_description", "t.imported_payee"] {
+        query.push(" OR ").push(text).push(" GLOB '*[^ -~]*'");
+        for word in words {
+            // A word is letters and their marks, and so holds no wildcard.
+            query.push(" OR ").push(text).push(" LIKE ");
+            query.push_bind(format!("%{word}%"));
         }
     }
 }
