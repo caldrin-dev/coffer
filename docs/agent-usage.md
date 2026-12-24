@@ -527,7 +527,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   `merge_conflict` unless `discard_duplicate_state` is `true`.
   **A token without `everything`** merges only two of which one lists the other in `duplicate_candidates`
   (403 otherwise), and sends both revisions with `discard_duplicate_state` (422 otherwise).
-  If both were entered by hand, the one you name as the target is kept, and the other can't come back.
+  If both were entered by hand, the one you name as the target is kept, and the other is deleted only with
+  `discard_duplicate_state`. An un-merge takes out bank records alone, so what was typed can't come back.
   Two that each hold a posted record of one connection are two purchases and are refused (422), unless its
   bank never listed the two side by side. A bank can leave out a **posted record and list the purchase under
   a new id**: the new transaction is flagged with the earlier one, and both count until it is answered. Merge
@@ -538,11 +539,13 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   lists both ids in one answer, the new one gets a transaction of its own, and the notes, splits and review
   stay on the first.
   A purchase **entered by hand** that a bank reports too is flagged, one question for each, and both
-  count until it is answered: merge the two if they are one purchase, dismiss it if not. The one
-  entered by hand is kept whichever you name as the target, so read the `id` in the answer. It keeps the
+  count until it is answered: merge the two if they are one purchase, dismiss it if not. When
+  exactly one of the two was entered by hand, that one is kept whichever you name as the target, so read the
+  `id` in the answer. It keeps the
   member's work and follows the bank from then on. If the bank's one holds work too, only a merge into the
   one entered by hand, with `discard_duplicate_state`, can discard it: the other way round is always a 409.
-  Un-merge the bank's record, or unbind the account, and it is as it was entered. If the bank takes the
+  Un-merge the bank's record, or unbind the account, and the one kept is as it was entered. The bank's record
+  then has a new transaction, without the work the merge discarded. If the bank takes the
   record back instead, it stays as the bank last showed it, flagged `source_removed`, for the next record to
   find. Those that already stood twice before coffer
   asked are flagged at the next sync of their account, once.
@@ -557,7 +560,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   the next nearest of the amount, so read `flags` and `duplicate_candidates` in the answer. You can still merge a dismissed pair, with `everything`.
   Dismissals from before coffer remembered them may be asked about once more.
 - `POST /api/v1/transactions/{transaction_id}/unmerge` (`write`) moves one
-  source record back into a transaction of its own. No sync asks about the two
+  source record back into a transaction of its own. It restores what the bank reported, never what a person
+  did: work a merge discarded, and a duplicate entered by hand, are only in the audit log, and a member
+  enters them again. No sync asks about the two
   again, unless a provider takes back a record of one or gives it a new id. What was answered about
   the record before a merge goes with it; an answer about the records together ends, and the
   transaction may come back with `possible_duplicate` set.

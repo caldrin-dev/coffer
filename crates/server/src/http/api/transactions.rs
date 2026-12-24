@@ -558,10 +558,15 @@ pub(super) async fn batch(
     tag = tags::TRANSACTIONS,
     description = "Merges `duplicate` into this transaction, of the same \
                    account: the duplicate's source records move here and the duplicate is \
-                   deleted. If one of the two was entered by hand (`entered_by_hand`), that one \
+                   deleted. If exactly one of the two was entered by hand (`entered_by_hand`), that one \
                    is kept whichever is named as the target, so read `id` in the answer. It keeps \
-                   the member's work and shows what the bank says from then on. Two that hold no \
-                   bank's record can't be merged. This transaction keeps its notes, splits, review, assignee and \
+                   the member's work and shows what the bank says from then on. If both were, this \
+                   transaction is kept, and the duplicate is deleted only with \
+                   `discard_duplicate_state`. Two that hold no \
+                   bank's record can't be merged. `unmergeTransaction` takes a bank's record out \
+                   again, into a new transaction. Nothing brings back what was discarded, a \
+                   duplicate entered by hand included: it is entered again from the audit log. \
+                   This transaction keeps its notes, splits, review, assignee and \
                    payee, so choose the one holding them as the target; a pending target \
                    merged with a posted duplicate takes its posted fields. The duplicate's \
                    own user state is never combined: unless `discard_duplicate_state` is \
@@ -589,8 +594,9 @@ pub(super) async fn batch(
     responses(
         (status = 200, description = "The transaction kept, as it now is.",
          body = TransactionView),
-        (status = 409, description = "`merge_conflict`: the duplicate has user state and \
-                                      `discard_duplicate_state` is not `true`. Or the duplicate \
+        (status = 409, description = "`merge_conflict`: the duplicate has user state, or was \
+                                      entered by hand as this one was, and \
+                                      `discard_duplicate_state` is not `true`. Or only the duplicate \
                                       was entered by hand and this one has user state, which \
                                       only a merge into the one entered by hand can discard, \
                                       with `discard_duplicate_state`. `conflict`: one of the two \
@@ -631,7 +637,8 @@ pub(super) async fn merge(
     tag = tags::TRANSACTIONS,
     description = "Moves one of this transaction's source records into a new imported \
                    transaction of the same account, with the record's fields and no notes, \
-                   splits, review or assignee. This transaction keeps its user state \
+                   splits, review or assignee: what a merge discarded doesn't come back, nor does \
+                   a duplicate that was entered by hand. This transaction keeps its user state \
                    and shows the fields of its remaining records; a single split follows a \
                    new amount. One entered by hand can lose its only record: it is a manual \
                    transaction again, with the day, amount, description and memo that were \

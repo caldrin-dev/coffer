@@ -7,8 +7,8 @@
 //!
 //! Merge never loses data:
 //!
-//! - One entered by hand is the target whichever way the merge is asked (M9).
-//!   With its first record it becomes an imported transaction that shows
+//! - When exactly one was entered by hand, it is the target whichever way the merge is
+//!   asked (M9). With its first record it becomes an imported transaction that shows
 //!   what the record says, and it goes back to what was entered when its
 //!   last one is un-merged; see `canonical::by_hand`.
 //! - The target keeps its own user state (payee, notes, review, assignee,
@@ -412,7 +412,7 @@ impl Ledger {
         if reported_as_two(&mut tx, one, other, &[], question).await? {
             return Err(LedgerError::Invalid(MERGE_REPORTED_APART));
         }
-        // What a person entered survives, whichever way it is asked.
+        // When only one was entered by hand it survives, whichever way it is asked.
         let turned = duplicate.entered_by_hand && !target.entered_by_hand;
         let (target, duplicate) = if turned {
             (duplicate, target)

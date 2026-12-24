@@ -461,7 +461,8 @@
       that the member agreed, so it is no control. A token without `everything` must send both
       revisions with it, so nothing written since it read them is lost. What only a rule filled goes
       without asking. A goal link the token can't see goes to a split of the one kept that a person
-      filed and that can hold it, or else stays in the audit entry; the token is told neither.
+      filed, that has no goal and that a person could link to it, or else stays in the audit entry; the
+      token is told neither.
     - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
       origin, day, amount and description and each of those values, and `transaction.merge`, under
       the one kept, the bank records that moved, both with the member and token. No request puts

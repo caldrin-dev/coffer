@@ -135,7 +135,10 @@ lock. Any other pair, one told apart or un-merged included, takes `everything` o
 duplicate is removed. Its bank records move, and un-merging gives each a new transaction. What a merge
 discards of a person's work, only when told to and at both revisions the token read, stays in the audit log
 and is entered again by hand. A goal link the token can't see goes to a split of the one kept that a person
-filed and that can hold it, or stays in the audit entry alone. The token is told neither. A duplicate without
+filed, that has no goal yet and that passes the checks of a person's own link (the goal's currency in the
+month the one kept posted, design R8). A link the one kept has already needs nothing, and one to a goal it has
+for another amount isn't added to it. What doesn't fit stays in the audit entry alone. The token is told none
+of this. A duplicate without
 a bank record can't be un-merged. Rules stay with `everything`, and no tool changes one.
 
 Designer's calls, open to override:

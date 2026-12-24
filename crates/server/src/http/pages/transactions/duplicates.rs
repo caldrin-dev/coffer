@@ -23,15 +23,15 @@ use crate::ledger::transactions::TransactionView;
 
 const MERGE_FINE: &str = "Merging moves the other's bank records into the one kept and deletes the \
     other. The one kept keeps its own category, parts, review, notes, assignee and payee, so keep \
-    the one that holds them. One you entered by hand is always the one kept, and shows what the \
-    bank says from then on.";
+    the one that holds them. If only one of the two was entered by hand, it is the one kept \
+    whichever you choose, and shows what the bank says from then on.";
 const DISCARD: &str = "If the one deleted holds any of those, or a transfer link, discard them.";
 /// The service's conflict when the box wasn't ticked, in the page's words: it names the API's
 /// field, which the page doesn't show.
 const MERGE_HOLDS: &str = "The one to delete holds a category, parts, a review, notes, an \
     assignee, a payee of its own or a transfer link. To merge anyway, tick the box to discard them.";
 /// The same when it was asked the wrong way round: ticking the box there wouldn't do.
-const MERGE_HOLDS_TURNED: &str = "The one entered by hand is always the one kept, and the other \
+const MERGE_HOLDS_TURNED: &str = "Only one of the two was entered by hand, so it is the one kept, and the other \
     holds a category, parts, a review, notes, an assignee, a payee of its own or a transfer link. \
     To merge anyway, keep the one entered by hand and tick the box to discard what the other holds.";
 /// The same when the one to delete holds nothing but that a person typed it.

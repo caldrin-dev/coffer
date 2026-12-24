@@ -3,6 +3,7 @@
 
 use coffer_server::ledger::transactions::Patch;
 use coffer_store::Attribution;
+use jiff::Timestamp;
 
 use super::*;
 
@@ -152,7 +153,12 @@ impl World {
 
     /// A transaction of `amount` on `account`, entered by a token that may do everything.
     async fn entry(&self, account: AccountId, amount: i64) -> String {
-        let entry = json!({"account": account, "posted_on": "2026-10-03", "minor_units": amount,
+        self.entry_on("2026-10-03", account, amount).await
+    }
+
+    /// As [`World::entry`], posted on `day`.
+    async fn entry_on(&self, day: &str, account: AccountId, amount: i64) -> String {
+        let entry = json!({"account": account, "posted_on": day, "minor_units": amount,
                            "description": "moved"});
         let full = self.token_with(TokenAreas::Everything).await;
         let uri = "/api/v1/transactions";
@@ -503,6 +509,169 @@ async fn a_merge_keeps_a_goal_link_it_cannot_see() {
         let holds = now.unwrap().splits.first().and_then(|split| split.goal);
         let expected = if carried { Some(goal) } else { held };
         assert!(holds == expected, "{case}: the goal of the one kept");
+        let audited = world.audited("transaction.merged", duplicate).await;
+        assert!(audited.contains(&s(goal)), "{case}: the log keeps it");
+        let kept_entry = world.audited("transaction.merge", kept).await;
+        assert_eq!(kept_entry.contains(&s(goal)), carried, "{case}: carried");
+    }
+}
+
+/// A purchase in two parts: each one's amount, and the goal it counts towards.
+type Parts = [(i64, Option<PlannedItemId>); 2];
+
+impl World {
+    /// Files `id` in `parts` under `category`, by a person.
+    async fn file_in_parts(&self, id: TransactionId, category: CategoryId, parts: Parts) {
+        let splits = parts.map(|(minor_units, goal)| SplitInput {
+            category,
+            minor_units,
+            goal,
+        });
+        let patch = TransactionPatch {
+            splits: Some(splits.to_vec()),
+            ..TransactionPatch::default()
+        };
+        let ledger = &self.server.ledger;
+        ledger
+            .update_transaction(&self.alice, id, patch)
+            .await
+            .unwrap();
+    }
+
+    /// The goal of each split of `id`, as alice reads them.
+    async fn goals_of(&self, id: TransactionId) -> Vec<Option<PlannedItemId>> {
+        let read = self.server.ledger.get_transaction(&self.alice, id).await;
+        let splits = read.unwrap().splits;
+        splits.iter().map(|split| split.goal).collect()
+    }
+}
+
+/// Each part of the one kept holds its own link: a goal on one says nothing of the others, and
+/// a link that is there already takes no second part.
+#[tokio::test]
+async fn a_merge_carries_hidden_goals_to_the_free_parts() {
+    let Narrow {
+        world,
+        token,
+        seen,
+        hidden,
+    } = hidden().await;
+    let expense = world.expense_category().await;
+    let goal = async |name: &str| world.planned_item(name, Some(hidden), expense, 5_000).await;
+    let (first, second) = (goal("Quiet fund").await, goal("Other fund").await);
+    let (a, b) = (Some(first), Some(second));
+    let cases: [(&str, Parts, Parts, [Option<PlannedItemId>; 2]); 6] = [
+        (
+            "another part on a goal",
+            [(-1_000, a), (-1_500, None)],
+            [(-1_000, None), (-1_500, b)],
+            [a, b],
+        ),
+        (
+            "one of two there already",
+            [(-1_250, b), (-1_250, None)],
+            [(-1_250, b), (-1_250, b)],
+            [b, b],
+        ),
+        (
+            "the link there already",
+            [(-1_250, b), (-1_250, None)],
+            [(-1_250, None), (-1_250, b)],
+            [b, None],
+        ),
+        (
+            "the part that fits is taken",
+            [(-1_000, None), (-1_500, a)],
+            [(-1_000, None), (-1_500, b)],
+            [None, a],
+        ),
+        // A person said how much of this purchase counts: the two together would be neither's.
+        (
+            "the goal there for another amount",
+            [(-1_000, b), (-1_500, None)],
+            [(-1_000, None), (-1_500, b)],
+            [b, None],
+        ),
+        (
+            "two goals in another order",
+            [(-1_000, None), (-1_500, None)],
+            [(-1_500, b), (-1_000, a)],
+            [a, b],
+        ),
+    ];
+    for (case, kept_parts, duplicate_parts, expected) in cases {
+        let (kept, duplicate) = world.flagged(seen).await;
+        world.file_in_parts(kept, expense, kept_parts).await;
+        world
+            .file_in_parts(duplicate, expense, duplicate_parts)
+            .await;
+        let uri = format!("/api/v1/transactions/{kept}");
+        let (_, before) = world.get(&uri, &token).await;
+
+        let (status, merged) = world.discard(&token, kept, duplicate).await;
+
+        assert_eq!(status, StatusCode::OK, "{case}");
+        assert_eq!(merged["splits"], before["splits"], "{case}: says nothing");
+        let text = merged.to_string();
+        for goal in [first, second] {
+            assert!(!text.contains(&s(goal)), "{case}: no goal is named");
+        }
+        assert!(world.goals_of(kept).await == expected, "{case}: the goals");
+        let audited = world.audited("transaction.merged", duplicate).await;
+        assert!(audited.contains(&s(second)), "{case}: the log keeps it");
+    }
+}
+
+/// A goal takes only purchases in the currency it had in the month they posted (spec §8.9 R8),
+/// and the one kept can be of another month than the duplicate. A link that doesn't fit stays in
+/// the audit entry, and the token is answered alike.
+#[tokio::test]
+async fn a_merge_carries_a_hidden_goal_only_in_its_months_currency() {
+    let Narrow {
+        world,
+        token,
+        seen,
+        hidden,
+    } = hidden().await;
+    let expense = world.expense_category().await;
+    let full = world.token_with(TokenAreas::Everything).await;
+    // A goal changes from the current month on: in dollars through September, then in these.
+    let october: Timestamp = "2026-10-10T12:00:00Z".parse().unwrap();
+    world.server.clock.set(october);
+    for (case, from_october, carried) in [
+        ("dollars in the month of the one kept", "USD", true),
+        ("euros in the month of the one kept", "EUR", false),
+    ] {
+        let goal = world
+            .planned_item("Quiet fund", Some(hidden), expense, 5_000)
+            .await;
+        let change = json!({"amount": {"minor_units": 4_500, "currency": from_october}});
+        let uri = format!("/api/v1/plan-items/{goal}");
+        let (status, _) = world.call(Method::PATCH, &uri, &full, Some(change)).await;
+        assert_eq!(status, StatusCode::OK, "{case}: nothing is linked yet");
+        // Both were entered by hand, and the one kept holds a bank's record of October 3.
+        let (kept, record) = world.flagged(seen).await;
+        let by_a_person = &world.server.ledger;
+        by_a_person
+            .merge(&world.alice, kept, record, false)
+            .await
+            .unwrap();
+        world.file(kept, expense, -2_500, None).await;
+        let duplicate = world.entry_on("2026-09-28", seen, -2_500).await;
+        let duplicate: TransactionId = duplicate.parse().unwrap();
+        world.link_split(duplicate, expense, -2_500, goal).await;
+        world.flag_duplicate(duplicate, kept).await;
+        let uri = format!("/api/v1/transactions/{kept}");
+        let (_, before) = world.get(&uri, &token).await;
+
+        let (status, merged) = world.discard(&token, kept, duplicate).await;
+
+        assert_eq!(status, StatusCode::OK, "{case}");
+        assert_eq!(merged["id"], s(kept), "{case}: the one named");
+        assert_eq!(merged["splits"], before["splits"], "{case}: says nothing");
+        assert!(!merged.to_string().contains(&s(goal)), "{case}: not named");
+        let expected = carried.then_some(goal);
+        assert!(world.goals_of(kept).await == [expected], "{case}: the goal");
         let audited = world.audited("transaction.merged", duplicate).await;
         assert!(audited.contains(&s(goal)), "{case}: the log keeps it");
         let kept_entry = world.audited("transaction.merge", kept).await;
