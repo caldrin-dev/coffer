@@ -221,6 +221,35 @@ async fn a_start_says_once_what_it_migrates_and_nothing_when_there_is_nothing_to
     assert!(!new.contains("migrat"), "a new database isn't migrated");
 }
 
+/// The months settled before the upgrade are answers once the server has started, by then and not
+/// only at the first request.
+#[tokio::test]
+async fn a_start_makes_answers_of_the_months_settled_before() {
+    const ITEM: &str = "0199aaaa-0000-7000-8000-000000000004";
+    let older = Older::new().await;
+    let settled = format!(
+        "INSERT INTO category_groups (id, name, position, created_at) \
+         VALUES ('{ITEM}', 'Home', 0, 1); \
+         INSERT INTO categories (id, group_id, name, kind, position, created_at) \
+         VALUES ('{ITEM}', '{ITEM}', 'Roof', 'expense', 0, 1); \
+         INSERT INTO planned_items (id, name, category_id, amount_minor, currency, direction, \
+         active, item_type, one_off_on, created_at, updated_at) VALUES ('{ITEM}', 'Roof', \
+         '{ITEM}', 5000, 'USD', 'outflow', 1, 'one_off', '2026-01-20', 1, 1); \
+         INSERT INTO planned_item_settlements (item_id, month, kind, settled_by_member, \
+         settled_at) VALUES ('{ITEM}', '2026-01', 'paid', '{ALICE}', 7)"
+    );
+    older.server.execute(settled).await.unwrap();
+
+    for _ in 0..2 {
+        start(&older.dir).await;
+        let store = Store::open(&database(&older.dir)).await.unwrap();
+        let answers = store.bill_records().await.unwrap().answers;
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].answer.bill.on.to_string(), "2026-01-20");
+        assert_eq!(answers[0].at.as_millisecond(), 7);
+    }
+}
+
 /// A backup still copies it, as the way back from there starts with one.
 #[tokio::test]
 async fn a_newer_database_is_backed_up_as_it_is_and_refused_in_plain_words() {

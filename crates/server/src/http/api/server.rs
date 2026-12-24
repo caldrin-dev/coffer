@@ -1,0 +1,50 @@
+//! `GET /api/v1/server`: whether an app and this server fit, asked before anyone signs in.
+
+use axum::Json;
+use serde::Serialize;
+use utoipa::ToSchema;
+
+use super::openapi::tags;
+use crate::http::problem::{CommonProblems, Problem};
+
+/// What this API offers an app. It goes up by one with a change that adds something an app
+/// may need.
+const LEVEL: u32 = 1;
+
+/// The least level an app has to be written for. It goes up only when something an older app
+/// relies on had to change.
+const OLDEST_APP_LEVEL: u32 = 1;
+
+/// What a client needs to know before it signs in. coffer's version isn't here: an app must
+/// not depend on it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ServerView {
+    /// Always `coffer`, so a wrong address is told from a server that is too old.
+    pub product: &'static str,
+    /// What the API offers: it goes up by one when something an app may need is added.
+    pub level: u32,
+    /// An app written for a lower level than this no longer works and has to be updated.
+    pub oldest_app_level: u32,
+}
+
+/// Whether this is a coffer, and what its API offers.
+#[utoipa::path(
+    get,
+    path = "/api/v1/server",
+    operation_id = "getServer",
+    tag = tags::META,
+    description = "Says that this is a coffer, what its API offers (`level`) and the oldest \
+                   app it still works with (`oldest_app_level`). Takes no credential, so an \
+                   app can ask before anyone signs in.",
+    responses(
+        (status = 200, description = "What this server offers an app.", body = ServerView),
+        CommonProblems,
+    ),
+)]
+pub(super) async fn get() -> Result<Json<ServerView>, Problem> {
+    Ok(Json(ServerView {
+        product: "coffer",
+        level: LEVEL,
+        oldest_app_level: OLDEST_APP_LEVEL,
+    }))
+}

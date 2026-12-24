@@ -537,6 +537,13 @@ March?").
 
 - REST JSON under `/api/v1`, bearer agent token. OpenAPI document generated
   from code and served at a stable path.
+- **`/api/v1` only grows**, so an app and a server released apart keep working: operations, answer
+  fields, optional parameters and values of an enum may be added, and nothing a client relies on is
+  removed, renamed, narrowed, made required or made null. CI compares `docs/api/openapi.json` with the
+  last release's (`.github/scripts/api_grows.py`). What must break goes to `/api/v2`.
+- `GET /api/v1/server` says, without a credential, that this is a coffer, what its API offers
+  (`level`, one more with each addition an app may need) and the oldest app it works with
+  (`oldest_app_level`). It leaves out coffer's version, which an app must not depend on.
 - Errors as `application/problem+json` with stable machine-readable codes.
 - Cursor pagination for lists. Transactions filterable by date range,
   accounts, categories, uncategorized, review status, assignee, amount range,
@@ -1710,7 +1717,11 @@ until the real one arrives. `payments` shows it, and filing it elsewhere correct
 transfer or from an account coffer doesn't track, and the safe default of R9 would then
 count it until the month ends. A settlement records that one item's occurrences in one
 calendar month are `paid` or `skipped`, with who and when, in a table keyed by item and
-month. It never changes the item and is deleted with it. Only a recurring bill or a one-off
+month. The same transaction writes an answer on each date the item has in that month, and takes
+them back when somebody takes back the settlement, but not when a change of plan ends it, nor any that an earlier settlement gave, in the tables of the
+[bill matching design](2026-12-23-coffer-bill-matching-design.md) §5: `bill_payments`,
+`bill_answers`, `bill_refusals`, `bill_names` and `bill_amounts`, with each item's `owed_from`
+and `planned_item_pauses`. Nothing reads those yet. A settlement never changes the item and is deleted with it. Only a recurring bill or a one-off
 going out may be settled: a budget is reduced by spending, a goal has links, and income has
 no bill to mark paid. What a bill is, is read from the version in force in the month settled,
 not today's; a one-off is read as said below. An item settled for this month can't become a budget or income in it until that
