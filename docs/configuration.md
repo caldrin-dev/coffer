@@ -311,8 +311,8 @@ while no rebuild runs. Its lock needs a local filesystem, as SQLite's WAL mode a
 While another rebuild runs the command prints that it is waiting, for as long as that takes,
 and the server logs once, at `info`, that it is leaving the rebuild to the other process.
 The rows it prints are what it wrote, which can differ from what the table holds if a change
-starts it over or a balance arrives while it runs. Opening the database applies this version's migrations, as
-`backup` does, so run the same version as the server. It never creates a
+starts it over or a balance arrives while it runs. Opening the database applies this version's migrations,
+which `backup` never does, so run the same version as the server. It never creates a
 database: no database found, or an empty file, is exit code 1. You rarely need
 it: the first start after the upgrade that adds the table rebuilds it in the
 background while the server already answers, and until then a report says so

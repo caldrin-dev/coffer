@@ -6,6 +6,9 @@
 /// `IOERR`, `CORRUPT`, `FULL`, `CANTOPEN`, `PROTOCOL` and `NOTADB`.
 const DATABASE_FAULT_CODES: [i32; 10] = [5, 6, 7, 8, 10, 11, 13, 14, 15, 26];
 
+/// `SQLITE_NOTADB`: the file's first bytes aren't a database's.
+const NOT_A_DATABASE: i32 = 26;
+
 /// The text of the injected failure that stands for a database fault, which
 /// a test cannot otherwise place on one chosen record.
 #[cfg(any(test, feature = "testkit"))]
@@ -38,6 +41,21 @@ pub enum StoreError {
     /// what they are, so asking again answers the same.
     #[error("a sum too large for the database")]
     SumTooLarge,
+    /// The file holds no database, or another program's.
+    #[error("the file isn't a coffer database")]
+    NotCoffer,
+    /// The database has migrations this version doesn't know.
+    #[error(
+        "this database was written by a newer coffer (database version {found}; this coffer \
+         knows up to {known}) and an older one can't use it. Run the newer coffer, or put back \
+         the backup made before the upgrade: that is the only way back to this version"
+    )]
+    WrittenByNewer {
+        /// The last migration the database has.
+        found: i64,
+        /// The last migration this version has.
+        known: i64,
+    },
     /// A pagination cursor that this store did not issue or that was altered.
     #[error("invalid pagination cursor")]
     InvalidCursor,
@@ -62,6 +80,17 @@ impl StoreError {
 
     pub(crate) fn backend(err: impl std::error::Error + Send + Sync + 'static) -> Self {
         Self::Backend(Box::new(err))
+    }
+
+    /// As [`Self::from_sqlx`], for a file not yet known to be a database: `SQLite` says
+    /// `NOTADB` on its first read.
+    pub(crate) fn from_opening(err: sqlx::Error) -> Self {
+        match &err {
+            sqlx::Error::Database(db) if primary_code(db.as_ref()) == Some(NOT_A_DATABASE) => {
+                Self::NotCoffer
+            }
+            _ => Self::from_sqlx(err),
+        }
     }
 
     /// Classify a `sqlx` error: unique violations become [`Self::Conflict`],
@@ -94,13 +123,16 @@ fn database_fault(err: &sqlx::Error) -> bool {
             if db.message() == INJECTED_FAULT_MESSAGE {
                 return true;
             }
-            // The code is `SQLite`'s extended one; its low byte is the primary.
-            db.code()
-                .and_then(|code| code.parse::<i32>().ok())
-                .is_some_and(|code| DATABASE_FAULT_CODES.contains(&(code & 0xff)))
+            primary_code(db.as_ref()).is_some_and(|code| DATABASE_FAULT_CODES.contains(&code))
         }
         _ => false,
     }
+}
+
+/// `SQLite` gives its extended code, whose low byte is the primary one.
+fn primary_code(err: &dyn sqlx::error::DatabaseError) -> Option<i32> {
+    let code = err.code()?.parse::<i32>().ok()?;
+    Some(code & 0xff)
 }
 
 #[cfg(test)]
