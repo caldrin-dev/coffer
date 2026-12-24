@@ -6,6 +6,7 @@ mod agent_tokens;
 mod app_sessions;
 mod audit;
 mod balances;
+mod bills;
 mod categories;
 mod connections;
 mod convert;
@@ -42,6 +43,7 @@ mod sessions;
 mod settlements;
 mod sources;
 mod spending;
+mod spending_comparison;
 mod spending_sql;
 mod sync_runs;
 mod thresholds;
@@ -66,6 +68,10 @@ pub use app_sessions::{
 };
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
+pub use bills::{
+    BillAmountRecord, BillAnswerRecord, BillNameRecord, BillNameState, BillPauseRecord,
+    BillPaymentRecord, BillRecords, BillRefusalRecord, LinkMadeBy, SaidBy,
+};
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
     NewCategoryGroup,
@@ -106,6 +112,7 @@ pub use sessions::{NewSession, SessionRecord};
 pub use settlements::SettlementRecord;
 pub use sources::{CandidateRow, ImportedFields, NewSource, SourceRecord, SourceUpdate};
 pub use spending::{SpendingData, SpendingFilter};
+pub use spending_comparison::{SpendingComparisonRead, WithoutSplitsData};
 pub use sync_runs::{NewSyncRun, QueuedRun, RunCounts, SyncRunRecord};
 pub use transactions::{
     AssigneeChange, AssigneeFilter, Attribution, NewTransaction, PayeeChange, ReviewChange,

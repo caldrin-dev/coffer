@@ -1,0 +1,219 @@
+# coffer — limits on every endpoint
+
+Status: proposed 2026-12-24, rewritten the same day after a cold review. Nothing here is built.
+
+## 1. The short version
+- **Each token or browser session gets places, not a quota.** 4 of its requests run and 12 more wait. Only a 17th at
+  once, or one that waited 25 seconds, is refused.
+- **Reports share a small number of places,** so one agent can't slow everyone down with them.
+- **Writes wait in one fair line** that holds no database connection. Today each waiting write holds one of 10.
+- **Connections that go silent end,** and at most 256 exist. A body has 20 seconds to arrive.
+- **A refusal says whether anything was done,** in a field a program can read.
+- **Nothing to configure, and no request is refused for its address.** The private network stays the only supported
+  place for coffer: use a VPN. A flood is for a firewall.
+
+**Left out:** a pace per second, sealed sign-in state, a count of connections per address and an HTTP loop of our own.
+
+## 2. What hurts today
+The first two were measured on a laptop with a **debug build** and 20,001 transactions: proportions, not promises. The
+others are read from the code.
+- **Reports side by side.** One token sent 64: another token's `getMe` took 5.8 s. With 8 it took 3 ms.
+- **Connections that stay.** 400 sent nothing, or half a request. None was closed in the 48 s watched.
+- **A write that waits for SQLite's lock holds a database connection,** for up to 15 s (`Store::begin_as`). Ten waiting
+  writes leave none for reading, signing in or `/healthz`.
+- **Checking a credential can be such a write.** Once a minute it records when the token or session was last used. After
+  a quiet minute, 5 calls side by side can each start one, and each can wait 15 s behind a sync.
+
+## 3. Places
+### 3.1 Every permit
+**A credential** is a token, a browser session or, later, an app session. Not the member, so a person's runaway agent
+doesn't slow that person's phone. "Work" is the task that does what was asked.
+
+| Permit | How many | Taken | Owner | Given back |
+|---|---|---|---|---|
+| Connection | 256 in all | Before accepting | The connection's stream | When the stream is dropped |
+| Entry | 16 per credential | Once the credential is checked. **Never waited for:** none free is a refusal | The request, then the work | When the work ends |
+| Write turn | 1 per credential | After the body. Waits | The work | When the work ends |
+| Report share | The server's report places less one, at least 1, per credential | After the write turn. Waits | The work | When the work ends |
+| Running place | 4 per credential | After those two. Waits | The work | When the work ends |
+| Report place | Processor cores less one, from 1 to 3, in all | Last. Waits | The work | When the work ends |
+| Provider place | 4 for claiming setup tokens, 4 for other changes, as today | In the handler, before the provider is asked. Waits | The task that outlives the request, as today | When that task ends |
+| Write line | 1 in all, in `Store` | At each write transaction, before a connection | The transaction | On commit, or when it is dropped |
+
+- **The order is fixed, so two requests can't wait for each other.** The work itself waits only for a provider place,
+  the write line and a database connection, and none of their holders waits for a permit above them in the table.
+- **Places that wait don't block the rest.** At most 1 write and 2 reports of a credential can hold or wait in its 4
+  running places, so one stays for plain reads, unless the credential also runs rules by hand.
+- **The permits are one guard, passed to the handler in the request.** Work that starts a task of its own moves the
+  guard in: every MCP tool, the provider work in `Outliving`, a rule's run (§5). So places come back when the work
+  really stops, not when the client leaves, and on a panic or an abort too.
+
+### 3.2 One deadline for all waiting
+**25 seconds, set once, when the body has arrived.** The write turn, report share, running place, report place and
+provider place all wait against it. It replaces the 10 s a provider place has of its own today.
+
+Why 25: a write behind a sync may wait 15 s for the lock, and the credential's next write waits for that one's turn. It
+must not be refused before the first has had its 15 s and done its work. If the lock is held longer than that, the
+first write itself fails, as it does today.
+
+**The write line is not under this deadline.** It keeps the 15 s and the error a wait for the lock has now. SQLite's own
+15 s stay behind it for other processes, such as `coffer rebuild-net-worth`: only then can the two add up to 30.
+
+### 3.3 Database connections: 10 are enough
+| Who | At most, at the same time |
+|---|---|
+| Writing: requests, syncs, jobs and sign-ins together | 1, by the write line |
+| Reports | 3 |
+| Background loops reading: sync worker, its ticker, rates, the net worth table | 4 |
+| Checking credentials, signing in, plain reads, `/healthz` | The other 2 or more, for a few milliseconds each |
+
+- **Recording a last use no longer waits.** If the write line isn't free, the next request tries again.
+- **The assumption:** no request holds two connections at once. None was found in the code read for this, which isn't
+  all of it. Step 1 tests it, and fixes what it finds.
+
+## 4. Connections
+A wrapper around the listener that `axum::serve` already accepts (`axum::serve::Listener`). The present way of stopping
+stays as it is, with its 160 s.
+- **At most 256.** The wrapper takes a permit, then accepts. Past 256, new connections wait in the system's queue, and
+  one `WARN` every 5 minutes says so. The number is a judgement: a browser opens 6. Step 2 measures the memory.
+- **Silence ends a connection after 5 minutes** without a byte read or written. This covers idle connections, half-sent
+  headers and an answer nobody reads. The longest silence that is right is about 200 s: 25 s for a place, 15 s to
+  reserve an idempotency key and up to 160 s to link a bank. A held question takes 25 s.
+- **A body has 20 seconds,** in a layer that reads it whole before any place is waited for. After that a 408. The size
+  limits stay, and so does the 413.
+
+**What it doesn't stop:** a client that sends a header, or reads its answer, one byte every few minutes (`axum::serve`
+gives hyper no timer for its own limit), which holds 1 of the 256. Somebody who opens all 256: members can't get in and
+`/healthz` fails until they end. A flood.
+
+A proxy should end its own idle connections before 5 minutes, or it may send on one coffer is closing.
+`docs/configuration.md` gets that sentence and this one: "Keep coffer on a private network or behind a VPN. It ends
+connections that go silent, but it can't stop a flood: that is for a firewall."
+
+## 5. What happened to my request
+
+| Outcome | What a client sees | What it may do by itself |
+|---|---|---|
+| **Not started** | A problem with `outcome: "not_started"` | Send the same again |
+| **Done** | The normal answer | Nothing |
+| **Unknown, or partly done** | `outcome: "unknown"`, or no answer at all | Send a write again **only with its idempotency key**; otherwise read first |
+
+- **A problem without `outcome` is an ordinary refusal,** such as a 404 or a 422.
+- **`retry_after` is only timing.** It never says that nothing was done, and no client may take it to.
+- **`not_started` is about the change asked for.** coffer may still have recorded that the token was used, or reserved
+  an idempotency key and given it back. A read may always be sent again.
+- **It is set by name, never guessed:** no entry, no place in time, a late body, no provider place, and
+  `sync_rate_limited`. "Too many passkey prompts" doesn't get it: adding a passkey may have stored its prompt by then.
+- **`unknown` is set on every 5xx of a write** that isn't `not_started`, and on a tool that ran out of time.
+
+The new refusals: a 17th request at once is a 429 `rate_limited` (new code) with `retry_after` 1; no place within 25 s
+is a 503 `busy` with 5; a late body is a 408 `request_timeout` (new code). All three are `not_started`. The `detail` and
+the error page say it in words: "Nothing was done. This token already has 16 requests in progress. Wait for some to
+finish, then send this again." Or: "Your change may have been made. Look before you try again."
+
+**What no time limit may drop.** The API and pages get no limit on running work: dropping it frees little and creates
+unknown outcomes. Two kinds need more, since a client may leave or its connection end:
+
+- **Work that commits in steps.** `applyRule` and `undoRule`, with their pages, commit 100 rows at a time. They move to
+  a task that runs to its end, still asking before each batch whether the actor may, as now. Stopping the server ends
+  them between batches or rolls one back; running again carries on. Adding, reconnecting and removing a connection
+  already run to their end. So do syncs and the net worth table, which no request owns.
+- **Secrets shown once.** Creating a token (`POST /account/tokens`), an invite (`/admin/invites`) and a re-enroll link
+  (`/admin/members/{id}/reenroll`). They commit, then draw the page, so everything the page needs is read **before** the
+  commit and a failed read creates nothing. An answer lost on the way still leaves a live secret nobody saw. A token
+  is listed and can be ended; a link works once and expires, and a new one can be made.
+
+Every tool today is one transaction, its key's reservation apart, so its 30 s limit drops neither kind.
+
+## 6. MCP's deadlines
+Today's 45 s for a request would be less than what it holds. The parts now add up to **80 s:** the body 20, waiting for
+places 25, the tool 30 from its start as today, and 5 to answer.
+
+- A tool takes the class of the operation it calls, from the same credential's places as the API. The 16 tools at once
+  for everybody go away.
+- The tool's own task waits for the places and owns them. When the client leaves, it is aborted, as now.
+- The instructions gain: "If a refusal has `outcome` `not_started`, nothing was done: wait `retry_after` seconds and make
+  the same call again. If it is `unknown`, read before you repeat a change."
+
+## 7. Every route in a class
+The class is an argument of the function that adds a route, one for each method, and axum's own function is refused by a
+lint elsewhere. A test compares the table with the OpenAPI document (83 operations), the pages and the tools. The size of
+a body is a separate setting, since a tool that only reads still arrives in a POST.
+
+| Class | Takes, after the entry |
+|---|---|
+| **Read** | A running place |
+| **Report** | A report share, a running place, a report place |
+| **Write** | The write turn, a running place |
+| **Write with a report** | The write turn and everything a Report takes |
+| **Long** | A running place. Not the write turn: each batch waits in the write line, and other writes go between |
+| **Provider** | A provider place, where it changes a connection. No running place, since it may wait minutes for a bank |
+| **Open** | Not even an entry |
+
+A **GET is Read and anything else Write**, but for these:
+
+| Class | API operations | Pages |
+|---|---|---|
+| Report | `getBuckets`, `getCashProjection`, `getForecast`, `whatIfForecast` (a POST), `getFreeMoney`, `getFuture`, `getNeedsALook`, `getNetWorth`, `getPlanVsActual`, `getSpending`, `dryRunRule` | GET `/`, `/forecast`, `/net-worth`, `/plan`, `/rules/{id}` |
+| Write with a report | `createCover`: it works out the month's buckets under the write lock | none |
+| Long | `applyRule`, `undoRule` | POST `/rules/{id}/apply`, `/rules/{id}/undo` |
+| Provider, with a place | `createSimpleFinConnection`, `reconnectSimpleFin`, `removeConnection` | POST `/connections/simplefin`, `/connections/{id}/simplefin/reconnect`, `/connections/{id}/remove`, Plaid's exchange and `/connections/{id}/plaid/reconnected` |
+| Provider, without | none | GET `/connections/plaid/new`, `/connections/{id}/plaid/reconnect`: they ask Plaid for a link token, under Plaid's budget |
+| Open | `getOpenApi` | `/login`, `/auth/login/*`, `/setup/*`, `/invite/*`, `/auth/enroll/*`, `/logout`, `/healthz`, `/static/*`, `/favicon.ico`, `/browser-reports` |
+
+- **Open isn't free.** `/login` reads the household's look, `/healthz` asks the database, signing in and out write.
+  They are bounded by the 256 connections. Signing out is there because ending access must never be refused.
+- **`syncConnection` and `/connections/{id}/forget` are Writes:** neither asks a provider.
+- **`HEAD`** has the class of its GET. An unknown path or method is Open and its body isn't read.
+- **`/mcp`** takes an entry once the token is checked. Connecting and listing tools take nothing more.
+- **The app's held question** (`/changes`) will be Open here, with its own limit of 4 per credential and 32 in all.
+
+**Signing in** is being built apart from this (branch `sign-in-places`): pending sign-ins stay in memory, a stranger's no
+longer push out a member's, and the OpenAPI document is built once. Nothing here depends on it.
+
+## 8. What to expect in normal use
+Recorded agents had at most 5 calls side by side (72 runs, 343 calls, read from the order of events: the recordings hold
+no times). So some requests wait, and none should be refused:
+
+- **An agent with 5 calls side by side:** at least 1 waits for another, and its writes go one after the other. Three
+  such agents meet only in the report places, the write line and the database.
+- **The app opening with 5 reports:** 2 run on a machine of 4 cores or more, 1 on a smaller one. The others wait.
+- **A script that creates 5,000 transactions one by one:** no pace holds it back.
+- **Anyone writing during a sync** waits until the sync commits that account.
+How long these waits last on a small machine is not known. Step 3 measures it.
+
+**In operation:** the log says at most every 5 minutes how many requests were refused of each kind and which
+credential's id was refused most, never an address. A credential's record in memory goes when nothing of it runs or
+waits, and strangers can't create one. Durations use `tokio`'s clock, not the household's.
+
+## 9. Steps, one pull request each
+1. **The write line.** The line in `Store`, and recording a last use only when it is free. *Accepted when*, with the
+   lock held for 3 s and 12 writes waiting, a read and `/healthz` answer before it is let go (today they don't); and
+   every API operation and tool passes on a pool of **one** connection, which hangs if any needs two.
+2. **Connections and bodies.** §4. *Accepted when* an idle connection, half a header and an unread answer are closed at
+   the limit; an answer that takes 200 s still arrives; the 257th connection
+   waits and gets in when one ends; a trickled body gets the 408 and writes nothing; stopping drains as today. It
+   passes through a real proxy that keeps connections. Memory for each connection is measured on a release build.
+3. **A baseline.** On a release build and the smallest machine we support: the busiest recorded agent run, three at
+   once, the app's opening, 500 creates and a sync, together. It records waiting and running apart, the pool, the lock
+   and peak memory. *Accepted when* it runs on every pull request with made-up data and fails when any normal request is
+   refused or fails. The replay is an approximation: its times are made up.
+4. **Outcomes.** The `outcome` field on today's refusals and failures, the rule runs in a task of their own, the
+   once-shown pages read first, the docs, MCP's instructions. *Accepted when* every `not_started` is shown to have left
+   the change unmade; a rule run whose client leaves after two batches still ends; a failed read creates no token.
+5. **Classes.** The argument, the lint and the census test, with no change in behaviour. *Accepted when* a route without
+   a class doesn't compile, and one missing from the table fails the test.
+6. **Places.** §3 and §6, with their refusals. The layer that takes the entry checks the credential once and hands the
+   actor on, as `/mcp` does today. Security review. *Accepted when* 64 reports from one token leave another's `getMe`
+   under a limit set from step 3's numbers; a second write waits behind one that waits 14 s for the lock, and both are
+   done; every permit comes back after the client leaves, an abort, a panic and a time limit, but **not before** provider
+   work or a rule run has ended; the baseline of step 3 still passes with nothing refused.
+7. **CofferKit,** the Swift library, follows §5. *Accepted when* it sends a `not_started` write again, and never one
+   that has only a `retry_after`.
+
+Steps 1 to 4 are each useful alone. Step 6 needs 1, 4 and 5, and its numbers are checked against step 3 before it merges.
+`docs/threat-model.md` changes with steps 2 and 6: it says today that bodies have no time limit and that one token can
+take all 16 tools.
+
+**What stays possible:** an agent with the right to can still do harm slowly, which areas, the audit log and ending its
+token are for. A member with many tokens has as many shares; making one takes a passkey, so an agent can't.

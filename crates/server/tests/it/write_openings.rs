@@ -106,6 +106,10 @@ fn every_transaction_the_store_opens_itself_is_known() {
             // Its unit tests.
             ("audit.rs", 2),
             // Reads of one moment.
+            ("bills.rs", 1),
+            // The copy of old settlements into answers, while the server starts after an upgrade
+            // and before a request can reach it, and each one's savepoint in it.
+            ("bills/settled.rs", 2),
             ("categories.rs", 1),
             ("forecast.rs", 1),
             ("forecast/months.rs", 2),
@@ -127,6 +131,7 @@ fn every_transaction_the_store_opens_itself_is_known() {
             ("planned_items.rs", 1),
             ("rules.rs", 1),
             ("spending.rs", 1),
+            ("spending_comparison.rs", 1),
             ("transactions.rs", 2),
             // `begin_read`, which refuses what an actor changed as every opening here does.
             ("unbinding.rs", 1),
@@ -140,8 +145,11 @@ fn every_transaction_the_store_opens_itself_is_known() {
     );
     assert_eq!(
         calls_of(STORE, ".begin_with("),
-        // The two in `error.rs` are a unit test's.
-        known(&[("error.rs", 2), ("lib.rs", 1)])
+        known(&[
+            // Its unit tests.
+            ("error.rs", 2),
+            ("lib.rs", 1),
+        ])
     );
     for needle in ["Store::begin(", "Self::begin(", ".begin_ceremony("] {
         assert_eq!(calls_of(STORE, needle), known(&[]), "{needle}");

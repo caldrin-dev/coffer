@@ -112,8 +112,10 @@ pub(super) async fn create(
     path = "/api/v1/categories/{category_id}",
     operation_id = "updateCategory",
     tag = tags::CATEGORIES,
-    description = "Changes the fields given: name, kind, position, group (moving it) or \
-                   archived. An archived category takes no new splits; its existing splits \
+    description = "Changes the fields given: name, kind, position, group (moving it), \
+                   archived or `set_apart`, one mark for the whole household that keeps its \
+                   spending apart from the everyday in `getSpendingComparison`, past periods \
+                   included. An archived category takes no new splits; its existing splits \
                    stay. Its kind can't change while a planned item uses it. Needs `write`; a token with account grants also needs `all` at `write`.",
     security(("bearer" = [])),
     params(CategoryPath),
