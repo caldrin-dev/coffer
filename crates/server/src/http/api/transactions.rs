@@ -139,7 +139,8 @@ pub struct TransactionQuery {
     q: Option<SearchText>,
     /// The `next` cursor of the previous page.
     after: Option<String>,
-    /// The most transactions to return, clamped to 1 to 200 (default 50).
+    /// The most transactions to return, clamped to 1 to 200 (default 50). For an agent
+    /// about 100 is the practical most: a longer answer may be cut before it reads it.
     #[param(minimum = 0)]
     limit: Option<u32>,
     /// How much of each transaction to answer.

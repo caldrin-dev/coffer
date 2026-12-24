@@ -490,10 +490,40 @@ async fn enum_query_value_not_echoed() {
         assert!(!body.contains("SECRET"), "{query} was echoed");
         let body: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(body["code"], "invalid");
-        assert_eq!(
-            body["detail"],
-            format!("the `{parameter}` parameter is not valid")
+        let named = format!("the `{parameter}` parameter is not valid: it must be ");
+        assert!(
+            body["detail"].as_str().unwrap().starts_with(&named),
+            "{parameter}"
         );
+    }
+}
+
+/// A whole number can be refused for its size alone, so the refusal says which fit.
+#[tokio::test]
+async fn an_amount_out_of_range_is_told_the_bounds() {
+    let world = world().await;
+    for (case, amount) in [
+        ("above", "9223372036854775808"),
+        ("below", "-9223372036854775809"),
+    ] {
+        let (status, body) = call(
+            &world.server,
+            Method::GET,
+            &format!("/api/v1/transactions?min_amount={amount}"),
+            &world.write,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{case}");
+        assert_eq!(body["code"], "invalid", "{case}");
+        let detail = body["detail"].as_str().unwrap();
+        for part in [
+            "`min_amount`",
+            "is not valid",
+            "from -9223372036854775808 to 9223372036854775807",
+        ] {
+            assert!(detail.contains(part), "{case} must be told {part}");
+        }
     }
 }
 

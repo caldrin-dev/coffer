@@ -3998,7 +3998,7 @@
           "fx"
         ],
         "summary": "One currency's stored rates.",
-        "description": "A currency's rates in a range of at most 1,000 days, newest first: `rate` is units of the currency per one euro, as exact decimal text. `manual` is true of a rate an admin entered, which on its day stands in for any published rate. A weekend or holiday has no entry, and a report uses the most recent earlier rate. The euro has no entries, being 1 on every day. A range too long or inverted is 422; an unknown code or a date not written `YYYY-MM-DD` is 400.\n\nNeeds `read`; a token with account grants also needs `all` at `balances`, since which rates are stored depends on the currencies in use. The refusal is the same whatever exists.",
+        "description": "A currency's rates in a range of at most 1,000 days, newest first: `rate` is units of the currency per one euro, as exact decimal text. `manual` is true of a rate an admin entered, which on its day stands in for any published rate. A day without an entry, as most weekends and holidays are, takes the most recent earlier rate in a report. The euro has no entries, being 1 on every day. A range too long or inverted is 422; an unknown code or a date not written `YYYY-MM-DD` is 400.\n\nNeeds `read`; a token with account grants also needs `all` at `balances`, since which rates are stored depends on the currencies in use. The refusal is the same whatever exists.",
         "operationId": "getFxRates",
         "parameters": [
           {
@@ -4127,7 +4127,7 @@
           "household"
         ],
         "summary": "Sets one currency's emergency fund.",
-        "description": "Sets how much cash to keep untouched in this currency, replacing any target it had: a fixed amount in its minor units (`fixed`, 0 to 10^15), or some months (`months_of_outflows`, 1 to 60) of that currency's planned recurring outflows whose `tier` is `must_pay` or `essentials`, counted from a forecast's `as_of`. A forecast applies it to that currency's totals only, and has no number while a currency in use has none. A currency the household doesn't use yet may have one; it changes no answer until it is in use. Audited with the old and new target; the same target again writes nothing. A target out of range is 422; an unknown code, or a code not written as three capital letters, is 400.\n\nNeeds `admin`, whatever the token's account grants. The answer is the settings as `getHouseholdSettings` shows them to that token, so a token below `all` at `transactions` reads `emergency_funds` as `null`.",
+        "description": "Sets how much cash to keep untouched in this currency, replacing any target it had: a fixed amount in its minor units (`fixed`, 0 to 10^15), or some months (`months_of_outflows`, 1 to 60) of that currency's planned recurring outflows whose `tier` is `must_pay` or `essentials`, counted from a forecast's `as_of`. A forecast applies it to that currency's totals only, and holds nothing back in a currency without one, with the caution `emergency_fund_not_set`. A currency the household doesn't use yet may have one; it changes no answer until it is in use. Audited with the old and new target; the same target again writes nothing. A target out of range is 422; an unknown code, or a code not written as three capital letters, is 400.\n\nNeeds `admin`, whatever the token's account grants. The answer is the settings as `getHouseholdSettings` shows them to that token, so a token below `all` at `transactions` reads `emergency_funds` as `null`.",
         "operationId": "setEmergencyFund",
         "parameters": [
           {
@@ -4353,7 +4353,7 @@
           "household"
         ],
         "summary": "The household's settings.",
-        "description": "The settings: each currency's emergency fund (`setEmergencyFund`; a forecast has no number while a currency in use has none), whether planned income counts, the default horizon, when a balance counts as stale, the display currency net worth is shown in (`null` until an admin sets it: it is never guessed), and the time zone that decides which day is today (`timezone`, always a name) with what an admin chose (`timezone_setting`, `null` while the server's default applies). Needs `read`. A token with account grants below `all` at `transactions` reads `emergency_funds` as `null`, whether or not any is set: an emergency fund is a figure of the whole household's plan, and that is the access a forecast needs. The other settings read the same for every token.",
+        "description": "The settings: each currency's emergency fund (`setEmergencyFund`; a forecast holds nothing back in a currency without one), whether planned income counts, the default horizon, when a balance counts as stale, the display currency net worth is shown in (`null` until an admin sets it: it is never guessed), and the time zone that decides which day is today (`timezone`, always a name) with what an admin chose (`timezone_setting`, `null` while the server's default applies). Needs `read`. A token with account grants below `all` at `transactions` reads `emergency_funds` as `null`, whether or not any is set: an emergency fund is a figure of the whole household's plan, and that is the access a forecast needs. The other settings read the same for every token.",
         "operationId": "getHouseholdSettings",
         "responses": {
           "200": {
@@ -6901,7 +6901,7 @@
           "reports"
         ],
         "summary": "Plan versus actual.",
-        "description": "Per category and month, what the plan says against what happened. `planned` is the occurrences of today's active items falling in the month, not spread across months, at the amount, category and spending kind the item had that month, on today's schedule. `actual` is posted splits on any of the household's accounts: positive for spending in an `expense` category and for income in an `income` one, net of refunds, so it can be negative. `transfer` categories don't count. `difference` is `planned` minus `actual`, and `rolling_average` the mean of `actual` over the `average_months` calendar months ending at that month, zeros included.\n\nMost money that isn't in `actual` is reported beside it, at what its splits say, not the transaction's revised amount. Not reported here: a deposit with no splits, which may be income (`getSpending` has it in `uncategorized_inflows`), what is in a `transfer` category, pending transactions, and money with no splits on invested or illiquid accounts or on accounts that aren't the household's (`listTransactions` has them). `not_the_households` is the net of categorized money on those last ones, whatever its flags. A charge, or a deposit in an `income` category, whose provider removed it or revised it away from its splits stays out of `actual`, with the amount in `left_out`; a refund on such a transaction keeps counting. A possible duplicate stays in `actual`, with the amount it adds there in `possible_duplicate` and the amount it takes off, such as a refund, in `possible_duplicate_lowering`: if those are copies, `actual` is too low by that much. A split linked to a goal counts only on that goal's line in `goals`, as `spent_against` beside what its schedule `accrued`, and a removed, revised or possibly duplicate charge there is in that line's `left_out`, while what flagged refunds take off `spent_against` is in its `possible_duplicate_lowering`. Outflows with no splits are never spending: `uncategorized` lists them, without invested and illiquid accounts. What a transfer link between two counted accounts says moved is out of all of these, whatever it is filed as: `moved_between_counted_accounts` says what left and what arrived, per month and currency, and a difference between the legs stays as filed. Any other link changes nothing here. An account closed since its leg posted still counts.\n\nAn occurrence a person settled (`settlePlanItem`) stays in `planned`, since it is what was planned: a row's `settled` says how much of `planned` it is, and the list `settled` says which item, for which month, and whether `paid` or `skipped`. In `rollovers` one settled as `paid` takes the payment that fits it, or up to its amount of the spending, once over the reported months, and one settled as `skipped` takes nothing.\n\n`rollovers` has a line for each category and currency with a budget: what was `budgeted` over the reported months up to today's, what they `spent` on it while a budget was running, less what bills and one-offs take as in the forecast, and the `rollover` between them, positive for unspent and negative for overspent. A payment that may be the budget's own spending stays on the budget, up to the bill's amount. It is a window over those months, not a running balance, so moving `from` changes it, and today's month counts all its budget occurrences. A bill has none, and the forecast doesn't carry it over. `partial_months` names the reported month holding today, whose figures aren't final. Amounts are integer minor units, and currencies are never netted.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "Per category and month, what the plan says against what happened. `planned` is the occurrences of today's active items falling in the month, not spread across months, at the amount, category, spending kind and schedule the item had that month. `actual` is posted splits on any of the household's accounts: positive for spending in an `expense` category and for income in an `income` one, net of refunds, so it can be negative. `transfer` categories don't count. `difference` is `planned` minus `actual`, and `rolling_average` the mean of `actual` over the `average_months` calendar months ending at that month, zeros included.\n\nMost money that isn't in `actual` is reported beside it, at what its splits say, not the transaction's revised amount. Not reported here: a deposit with no splits, which may be income (`getSpending` has it in `uncategorized_inflows`), what is in a `transfer` category, pending transactions, and money with no splits on invested or illiquid accounts or on accounts that aren't the household's (`listTransactions` has them). `not_the_households` is the net of categorized money on those last ones, whatever its flags. A charge, or a deposit in an `income` category, whose provider removed it or revised it away from its splits stays out of `actual`, with the amount in `left_out`; a refund on such a transaction keeps counting. A possible duplicate stays in `actual`, with the amount it adds there in `possible_duplicate` and the amount it takes off, such as a refund, in `possible_duplicate_lowering`: if those are copies, `actual` is too low by that much. A split linked to a goal counts only on that goal's line in `goals`, as `spent_against` beside what its schedule `accrued`, and a removed, revised or possibly duplicate charge there is in that line's `left_out`, while what flagged refunds take off `spent_against` is in its `possible_duplicate_lowering`. Outflows with no splits are never spending: `uncategorized` lists them, without invested and illiquid accounts. What a transfer link between two counted accounts says moved is out of all of these, whatever it is filed as: `moved_between_counted_accounts` says what left and what arrived, per month and currency, and a difference between the legs stays as filed. Any other link changes nothing here. An account closed since its leg posted still counts.\n\nAn occurrence a person settled (`settlePlanItem`) stays in `planned`, since it is what was planned: a row's `settled` says how much of `planned` it is, and the list `settled` says which item, for which month, and whether `paid` or `skipped`. In `rollovers` one settled as `paid` takes the payment that fits it, or up to its amount of the spending, once over the reported months, and one settled as `skipped` takes nothing.\n\n`rollovers` has a line for each category and currency with a budget: what was `budgeted` over the reported months up to today's, what they `spent` on it while a budget was running, less what bills and one-offs take as in the forecast, and the `rollover` between them, positive for unspent and negative for overspent. A payment that may be the budget's own spending stays on the budget, up to the bill's amount. It is a window over those months, not a running balance, so moving `from` changes it, and today's month counts all its budget occurrences. A bill has none, and the forecast doesn't carry it over. `partial_months` names the reported month holding today, whose figures aren't final. Amounts are integer minor units, and currencies are never netted.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getPlanVsActual",
         "parameters": [
           {
@@ -8256,7 +8256,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "The most transactions to return, clamped to 1 to 200 (default 50).",
+            "description": "The most transactions to return, clamped to 1 to 200 (default 50). For an agent\nabout 100 is the practical most: a longer answer may be cut before it reads it.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -10413,14 +10413,6 @@
           }
         }
       },
-      "AnswerView": {
-        "type": "string",
-        "description": "How much of each transaction an answer holds.",
-        "enum": [
-          "full",
-          "compact"
-        ]
-      },
       "AttributionView": {
         "type": "object",
         "description": "Who made a change: a member, possibly through one of their agent\ntokens, or the system with its reason.",
@@ -12401,8 +12393,11 @@
             "description": "What is missing here, and how to get it."
           },
           "view": {
-            "$ref": "#/components/schemas/AnswerView",
-            "description": "Always `compact`."
+            "type": "string",
+            "description": "Always `compact`.",
+            "enum": [
+              "compact"
+            ]
           }
         }
       },
@@ -12434,8 +12429,11 @@
             "description": "Pass as `after` for the next page; `null` on the last page."
           },
           "view": {
-            "$ref": "#/components/schemas/AnswerView",
-            "description": "Always `compact`."
+            "type": "string",
+            "description": "Always `compact`.",
+            "enum": [
+              "compact"
+            ]
           }
         }
       },
@@ -14525,7 +14523,7 @@
             "items": {
               "$ref": "#/components/schemas/EmergencyFund"
             },
-            "description": "Each currency's emergency fund target, sorted by currency; a currency missing has\nnone. A forecast has no number while a currency in use lacks one: a silent target of\n0 would overstate what can be invested. A token without the access a forecast needs\nreads `null` whether or not any is set."
+            "description": "Each currency's emergency fund target, sorted by currency; a currency missing has\nnone, and a forecast then holds nothing back in it and says so with the caution\n`emergency_fund_not_set`. A token without the access a forecast needs\nreads `null` whether or not any is set."
           },
           "include_income": {
             "type": "boolean",

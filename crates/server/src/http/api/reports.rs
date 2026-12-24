@@ -21,8 +21,8 @@ use crate::ledger::plan_report::PlanReportQuery;
     tag = tags::REPORTS,
     description = "Per category and month, what the plan says against what happened. `planned` \
                    is the occurrences of today's active items falling in the month, not spread \
-                   across months, at the amount, category and spending kind the item had that \
-                   month, on today's schedule. `actual` is posted splits on any of the \
+                   across months, at the amount, category, spending kind and schedule the item had \
+                   that month. `actual` is posted splits on any of the \
                    household's accounts: positive for spending in an \
                    `expense` category and for income in an `income` one, net of refunds, so it \
                    can be negative. `transfer` categories don't count. `difference` is `planned` \

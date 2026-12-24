@@ -55,11 +55,6 @@ impl Operation {
         self.path
     }
 
-    /// What the document says this operation does.
-    pub(super) fn description(&self) -> &'static str {
-        self.body["description"].as_str().unwrap_or_default()
-    }
-
     /// Whether the operation creates something, answering `201`.
     pub(super) fn creates(&self) -> bool {
         !self.body["responses"]["201"].is_null()

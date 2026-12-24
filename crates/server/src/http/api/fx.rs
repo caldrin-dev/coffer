@@ -89,8 +89,8 @@ pub(super) async fn coverage(
     description = "A currency's rates in a range of at most 1,000 days, newest first: `rate` is \
                    units of the currency per one euro, as exact decimal text. `manual` is true of \
                    a rate an admin entered, which on its day stands in for any published rate. A \
-                   weekend or holiday has no entry, and a report uses the most recent earlier \
-                   rate. The \
+                   day without an entry, as most weekends and holidays are, takes the most recent \
+                   earlier rate in a report. The \
                    euro has no entries, being 1 on every day. A range too long or inverted is 422; \
                    an unknown code or a date not written `YYYY-MM-DD` is 400.\n\n\
                    Needs `read`; a token with account grants also needs `all` at `balances`, since \

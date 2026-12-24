@@ -21,11 +21,22 @@ const LEFT_OUT_OF_A_PAGE: &str = "Each transaction also has `transacted_on`, `or
     `entered_by_hand`, `sources`, `reviewed_by`, `categorized_by`, `assigned_by`, `created_at` \
     and `updated_at`: read one by its id for them, or list again with `view` set to `full`. \
     `pending`, `payee`, `memo`, `notes`, `assignee`, `flags`, `duplicate_candidates` and \
-    `transfer_link` are here only on a transaction where they aren't false, null or empty.";
+    `transfer_link` are here only on a transaction where they aren't false, null or empty. A \
+    split's `minor_units` is in the currency of the transaction's `amount`; its `id`, and a \
+    `goal` that is null, aren't here.";
 
 /// What a compact batch answer leaves out, and how to get it without applying it twice.
 const LEFT_OUT_OF_A_BATCH: &str = "Every operation was applied. Only each transaction's `id` and \
     new `revision` are here: read one by its id for the rest.";
+
+/// The `view` a compact answer says it is, which tells it from a full one.
+fn always_compact() -> Object {
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .enum_values(Some(["compact"]))
+        .description(Some("Always `compact`."))
+        .build()
+}
 
 /// How much of each transaction an answer holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -175,7 +186,7 @@ impl From<TransactionView> for CompactTransaction {
 /// One page of transactions, each without what filing it doesn't need.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CompactTransactionPage {
-    /// Always `compact`.
+    #[schema(schema_with = always_compact)]
     pub view: AnswerView,
     /// What each transaction here lacks, and how to get it.
     pub left_out: &'static str,
@@ -197,7 +208,7 @@ pub struct ChangedTransaction {
 /// The transactions a batch changed, in the order of the request's operations.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CompactTransactionList {
-    /// Always `compact`.
+    #[schema(schema_with = always_compact)]
     pub view: AnswerView,
     /// What is missing here, and how to get it.
     pub left_out: &'static str,

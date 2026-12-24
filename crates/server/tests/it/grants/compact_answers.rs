@@ -110,8 +110,12 @@ fn item(answer: &Value, id: TransactionId) -> &Value {
 }
 
 /// Every value of a compact transaction is the full one's, and every field it lacks is one
-/// `left_out` names. A split is shorter: its amount without the currency, and no empty goal.
+/// `left_out` names: as never there, or as there unless empty, and then it is empty in the full
+/// one. A split is shorter: its amount without the currency, no id and no empty goal.
 fn holds_nothing_more(compact: &Value, full: &Value, left_out: &str) {
+    let (always, rest) = left_out.split_once("set to `full`.").unwrap();
+    let (when_empty, of_a_split) = rest.split_once("A split's").unwrap();
+    assert!(of_a_split.contains("currency of the transaction's `amount`"));
     let (compact, full) = (compact.as_object().unwrap(), full.as_object().unwrap());
     for (field, value) in compact {
         if field != "splits" {
@@ -127,10 +131,25 @@ fn holds_nothing_more(compact: &Value, full: &Value, left_out: &str) {
             let known = ["category", "minor_units", "goal"];
             let mut fields = part.as_object().unwrap().keys();
             assert!(fields.all(|field| known.contains(&field.as_str())));
+            let whole = whole.as_object().unwrap().keys();
+            for lost in whole.filter(|field| *field != "amount" && part.get(field).is_none()) {
+                assert!(
+                    of_a_split.contains(&format!("`{lost}`")),
+                    "a split's {lost}"
+                );
+            }
         }
     }
-    for field in full.keys().filter(|field| !compact.contains_key(*field)) {
-        assert!(left_out.contains(&format!("`{field}`")), "{field}");
+    for (field, value) in full
+        .iter()
+        .filter(|(field, _)| !compact.contains_key(*field))
+    {
+        let name = format!("`{field}`");
+        if !always.contains(&name) {
+            assert!(when_empty.contains(&name), "{field}");
+            let empty = [json!(false), Value::Null, json!([])].contains(value);
+            assert!(empty, "{field} is missing though it holds something");
+        }
     }
 }
 
