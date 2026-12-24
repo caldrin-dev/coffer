@@ -12,24 +12,24 @@ use coffer_store::{NewPlannedItem, StoreError};
 use jiff::ToSpan as _;
 use jiff::tz::TimeZone;
 
-use super::moved::{USD_10, costs, due};
+use super::moved::{USD_10, costs, due, fortnightly};
 use super::*;
 
 /// Puts every item there is on the list, as the upgrade did.
-async fn upgraded(world: &World) {
+pub(super) async fn upgraded(world: &World) {
     let all =
         "INSERT INTO bills_first_matching (item_id) SELECT id FROM planned_items WHERE ? = ''";
     let store = &world.server.store;
     store.execute_unchecked_for_tests(all, "").await.unwrap();
 }
 
-async fn run_job(world: &World) -> Result<(), StoreError> {
+pub(super) async fn run_job(world: &World) -> Result<(), StoreError> {
     let (_stop, stopped) = tokio::sync::watch::channel(false);
     let clock = Arc::clone(&world.server.clock);
     coffer_server::bills::match_first(&world.server.store, clock, TimeZone::UTC, &stopped).await
 }
 
-async fn waiting(world: &World) -> usize {
+pub(super) async fn waiting(world: &World) -> usize {
     let store = &world.server.store;
     store.items_awaiting_first_matching().await.unwrap().len()
 }
@@ -103,10 +103,121 @@ async fn what_people_said_stands() {
     let linked = rent.pay("2026-11-07", 400).await;
     rent.link_by_hand(linked, date(2026, 11, 5), 400).await;
     rent.refuse(refused, id(&rent.item)).await;
+    rent.change(&costs(1_200)).await;
     let before = rent.stored().await;
     run_job(&rent.world).await.unwrap();
     assert_eq!(rent.stored().await, before);
     assert_eq!(waiting(&rent.world).await, 0);
+}
+
+/// The plan of the water changes on 15 November, before the payment that somebody linked to
+/// November's rent posts, or before the second bill it pays has a date. What was paid on the 6th
+/// is something else: that link pays the rent, or leaves only its rest, whatever day is judged.
+#[tokio::test]
+async fn a_bill_somebody_linked_takes_no_other_payment_of_before() {
+    let rent_only = |minor| vec![("rent", date(2026, 11, 5), minor)];
+    let both = vec![
+        ("rent", date(2026, 11, 5), USD_10),
+        ("water", date(2026, 11, 29), 1_500),
+    ];
+    let mut wrong = Vec::new();
+    for (case, on, minor, pays, other, is_named) in [
+        (
+            "whole",
+            "2026-11-20",
+            USD_10,
+            rent_only(USD_10),
+            USD_10,
+            false,
+        ),
+        ("in part", "2026-11-20", 600, rent_only(600), 900, true),
+        ("two bills", "2026-11-08", 2_500, both, USD_10, false),
+    ] {
+        let rent = rent().await;
+        let world = &rent.world;
+        let water = outflow("Water", 1_500, rent.category, &monthly("2026-11-01"));
+        let water = world.item(&water).await;
+        upgraded(world).await;
+        if is_named {
+            rent.confirm_name().await;
+        }
+        rent.pay("2026-11-06", other).await;
+        let uri = format!("/api/v1/plan-items/{}", water.as_str().unwrap());
+        let schedule = json!({"schedule": fortnightly()});
+        world.admin_send(Method::PATCH, &uri, &schedule).await;
+        world
+            .server
+            .clock
+            .advance(jiff::SignedDuration::from_hours(24 * 7));
+        let linked = rent.pay(on, minor).await;
+        let mut tx = world.server.store.begin().await.unwrap();
+        for (of, on, amount_minor) in pays {
+            let item = if of == "rent" { &rent.item } else { &water };
+            let link = BillPaymentRecord {
+                transaction: linked,
+                bill: BillId { item: id(item), on },
+                amount_minor,
+                made_by: LinkMadeBy::Person(rent.by()),
+                created_at: world.server.clock.now(),
+            };
+            tx.put_bill_payment(&link).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        let before = rent.stored().await;
+
+        run_job(world).await.unwrap();
+
+        if rent.stored().await != before {
+            wrong.push(case);
+        }
+        assert_eq!(waiting(world).await, 0, "{case}");
+    }
+    assert_eq!(wrong, [""; 0]);
+}
+
+/// The plan is cut from 12.00 to 10.00, and somebody links 10.00 that posted before: they pay all
+/// of the bill, so 2.00 of before the cut aren't its rest.
+#[tokio::test]
+async fn a_bill_paid_whole_today_has_no_rest_under_the_plan_of_before() {
+    let rent = due(1_200, &monthly("2026-11-05")).await;
+    upgraded(&rent.world).await;
+    rent.confirm_name().await;
+    rent.pay("2026-11-06", 200).await;
+    let linked = rent.pay("2026-11-07", USD_10).await;
+    rent.change(&costs(USD_10)).await;
+    rent.link_by_hand(linked, date(2026, 11, 5), USD_10).await;
+    let before = rent.stored().await;
+
+    run_job(&rent.world).await.unwrap();
+
+    assert!(rent.stored().await == before);
+    assert_eq!(waiting(&rent.world).await, 0);
+}
+
+/// A raise judged between two payments: 6.00 of 10.00 had posted by then, so what was linked for
+/// later doesn't make 10.00 the amount it was paid at.
+#[tokio::test]
+async fn a_payment_of_after_a_raise_keeps_no_amount_of_before() {
+    let rent = rent().await;
+    let world = &rent.world;
+    upgraded(world).await;
+    rent.confirm_name().await;
+    rent.pay("2026-11-06", 600).await;
+    rent.change(&costs(1_200)).await;
+    world
+        .server
+        .clock
+        .advance(jiff::SignedDuration::from_hours(24 * 7));
+    let linked = rent.pay("2026-11-20", 400).await;
+    rent.link_by_hand(linked, date(2026, 11, 5), 400).await;
+
+    run_job(world).await.unwrap();
+
+    let mut links = rent.links().await;
+    links.sort_unstable();
+    let on = "2026-11-05".to_owned();
+    assert_eq!(links, [(on.clone(), 400, "member"), (on, 600, "name")]);
+    assert_eq!(rent.kept().await, []);
 }
 
 /// Rent, water of 15.00 and a garden of 40.00, each paid once.

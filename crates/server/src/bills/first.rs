@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::bills::{
-    BillId, BillItem, BillLink, BillPayment, BillState, Bills, BillsInput, DueDate, EARLY_DAYS,
-    match_payments,
+    BillAnswer, BillId, BillItem, BillLink, BillPayment, BillSaid, BillState, Bills, BillsInput,
+    DueDate, EARLY_DAYS, WhyNotCounted, match_payments,
 };
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::Money;
@@ -54,11 +54,16 @@ impl Matcher {
             if *stop.borrow() {
                 return Ok(());
             }
-            let is_done_with_openings = one.was_budget && !one.was_bill;
-            if is_done_with_openings || one.was_budget && !are_opened {
+            if one.was_budget && !(one.was_bill && are_opened) {
                 continue;
             }
-            self.match_item_first(store, one.item).await?;
+            let is_done = self
+                .match_item_first(store, one.item, one.was_budget)
+                .await?;
+            // One made a budget since the list was read has no opening yet.
+            if !is_done && self.open_budgets(store).await? {
+                self.match_item_first(store, one.item, true).await?;
+            }
         }
         Ok(())
     }
@@ -97,9 +102,18 @@ impl Matcher {
         Ok(true)
     }
 
-    /// Matches `item` and takes it off the list, or notes that it can't be matched.
-    async fn match_item_first(&self, store: &Store, item: PlannedItemId) -> Result<(), StoreError> {
+    /// Matches `item` and takes it off the list, or notes that it can't be matched. Does nothing
+    /// and returns `false` for one that was a budget and `is_opened` doesn't say has its opening.
+    async fn match_item_first(
+        &self,
+        store: &Store,
+        item: PlannedItemId,
+        is_opened: bool,
+    ) -> Result<bool, StoreError> {
         let mut tx = store.begin().await?;
+        if !is_opened && tx.was_ever_budget(item).await? {
+            return Ok(false);
+        }
         let now = self.clock.now();
         tx.begin_bill_matching().await?;
         let matched = match self.go_through_the_past(&mut tx, now, item).await {
@@ -117,7 +131,8 @@ impl Matcher {
             tx.bills_fail(now, &BTreeSet::from([item.to_string()]))
                 .await?;
         }
-        tx.commit().await
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn go_through_the_past(
@@ -374,14 +389,15 @@ async fn match_eras(
         links_of.entry(link.transaction).or_default().push(*link);
     }
     let payments = rows.into_iter().filter_map(|row| {
-        let id = row.transaction;
+        let (id, posted_on) = (row.transaction, row.posted_on);
         let own = links_of.get(&id).map_or(&[][..], Vec::as_slice);
-        Some((id, input::payments(vec![row], own).pop()?))
+        Some((id, (posted_on, input::payments(vec![row], own).pop()?)))
     });
     let past = Matching {
         household,
         payments: payments.collect(),
         links,
+        paid: BTreeSet::new(),
         held,
         known: paid_at.keys().copied().collect(),
         paid_at,
@@ -392,12 +408,27 @@ async fn match_eras(
     Ok(past.through(eras))
 }
 
+fn transactions<'a>(links: impl IntoIterator<Item = &'a BillLink>) -> BTreeSet<TransactionId> {
+    links.into_iter().map(|link| link.transaction).collect()
+}
+
+/// The bills of an era.
+struct EraBills {
+    items: Vec<BillItem>,
+    /// The day each bill had then, by the day it has now.
+    then_of: BTreeMap<BillId, BillId>,
+    says: BTreeMap<BillId, Says>,
+}
+
 /// The matching as it goes through the eras. Each bill is known by the day it has now.
 struct Matching<'a> {
     household: &'a Household,
-    payments: BTreeMap<TransactionId, BillPayment>,
-    /// The links there are.
+    /// Each with the day it posted.
+    payments: BTreeMap<TransactionId, (Date, BillPayment)>,
+    /// The links there are.What they pay counts in every era.
     links: Vec<BillLink>,
+    /// The bills that they pay whole today.
+    paid: BTreeSet<BillId>,
     /// The bills that take no payment.
     held: BTreeSet<BillId>,
     /// The bills with an amount kept before.
@@ -412,6 +443,10 @@ struct Matching<'a> {
 
 impl Matching<'_> {
     fn through(mut self, eras: &[Era]) -> Found {
+        // The last one has the plan of today.
+        if let Some(today) = eras.last() {
+            self.read_links(today);
+        }
         for era in eras {
             self.go_through(era);
         }
@@ -427,7 +462,35 @@ impl Matching<'_> {
         }
     }
 
-    fn go_through(&mut self, era: &Era) {
+    /// Finds which bills the links there are pay whole `today`, and leaves out those that a heavier
+    /// word refused, which pay nothing.
+    fn read_links(&mut self, today: &Era) {
+        if self.links.is_empty() {
+            return;
+        }
+        let EraBills { items, then_of, .. } = self.bills_in(today);
+        let mut input = self.input(today, items, &then_of);
+        input.payments = self.payments_of(&input.links);
+        let bills = Bills::new(&input);
+        let refused = bills.links_not_counted().iter();
+        let refused = refused.filter(|one| one.why == WhyNotCounted::Refused);
+        let refused: BTreeSet<_> = refused
+            .map(|one| (one.link.transaction, one.link.bill))
+            .collect();
+        self.links.retain(|link| {
+            let then = then_of.get(&link.bill);
+            then.is_none_or(|then| !refused.contains(&(link.transaction, *then)))
+        });
+        let is_paid = |then: &BillId| {
+            let bill = bills.get(*then);
+            bill.is_some_and(|bill| bill.state == BillState::Paid && !bill.payments.is_empty())
+        };
+        let paid = then_of.iter().filter(|(_, then)| is_paid(then));
+        self.paid = paid.map(|(now, _)| *now).collect();
+    }
+
+    /// The bills of `era`.
+    fn bills_in(&self, era: &Era) -> EraBills {
         let mut says = BTreeMap::new();
         let mut then_of = BTreeMap::new();
         let mut items = Vec::with_capacity(era.items.len());
@@ -457,29 +520,33 @@ impl Matching<'_> {
             }
             items.push(item);
         }
-        let now_of: BTreeMap<BillId, BillId> =
-            then_of.iter().map(|(now, then)| (*then, *now)).collect();
-
-        // A change of plan has what it left open judged again.
-        let (closed, before) = (&self.closed, &self.says);
-        self.made
-            .retain(|(_, bill), _| closed.contains(bill) || before.get(bill) == says.get(bill));
-        self.says = says;
-
-        // A payment linked to a bill that had no date then pays no other.
-        let mut elsewhere = BTreeSet::new();
-        let mut links = Vec::new();
-        for link in self.links.iter().chain(self.made.values()) {
-            match then_of.get(&link.bill) {
-                Some(&bill) => links.push(BillLink { bill, ..*link }),
-                None => {
-                    elsewhere.insert(link.transaction);
-                }
-            }
+        EraBills {
+            items,
+            then_of,
+            says,
         }
-        links.retain(|link| !elsewhere.contains(&link.transaction));
+    }
+
+    /// What the rules read of `era`: the payments posted by its end, and every link there is with
+    /// its payment, whatever day that posted. A bill that a link pays takes no other payment, or
+    /// only its rest, under whichever plan is read.
+    fn input(
+        &self,
+        era: &Era,
+        items: Vec<BillItem>,
+        then_of: &BTreeMap<BillId, BillId>,
+    ) -> BillsInput {
         let of: Vec<&ItemBills> = whole(&self.household.read).collect();
-        let mut input = input::without_payments(era.day, items, &of);
+        let days = self.payments.values().map(|(posted_on, _)| *posted_on);
+        let day = days.fold(era.day, Date::max);
+        let mut input = input::without_payments(day, items, &of);
+        // The bills by their days then. One without a date then is left out.
+        input.answers.retain(|one| !self.paid.contains(&one.bill));
+        let paid = self.paid.iter().map(|&bill| BillAnswer {
+            bill,
+            said: BillSaid::PaidInFull,
+        });
+        input.answers.extend(paid);
         input
             .answers
             .retain_mut(|answer| match then_of.get(&answer.bill) {
@@ -489,8 +556,40 @@ impl Matching<'_> {
                 }
                 None => false,
             });
-        input.payments = self.payments_that(|id| !elsewhere.contains(id));
-        input.links = links;
+        let links = self.links.iter().chain(self.made.values());
+        input.links = links
+            .clone()
+            .filter_map(|link| {
+                let bill = *then_of.get(&link.bill)?;
+                Some(BillLink { bill, ..*link })
+            })
+            .collect();
+        let linked = transactions(&input.links);
+        // A payment linked only to bills without a date then pays no other.
+        let mut elsewhere = transactions(links);
+        elsewhere.retain(|one| !linked.contains(one));
+        input.payments = self.payments_that(|id, posted_on| {
+            linked.contains(id) || posted_on <= era.day && !elsewhere.contains(id)
+        });
+        input
+    }
+
+    fn go_through(&mut self, era: &Era) {
+        let EraBills {
+            items,
+            then_of,
+            says,
+        } = self.bills_in(era);
+        let now_of: BTreeMap<BillId, BillId> =
+            then_of.iter().map(|(now, then)| (*then, *now)).collect();
+
+        // A change of plan has what it left open judged again.
+        let (closed, before) = (&self.closed, &self.says);
+        self.made
+            .retain(|(_, bill), _| closed.contains(bill) || before.get(bill) == says.get(bill));
+        self.says = says;
+
+        let mut input = self.input(era, items, &then_of);
         let new = match_payments(&input);
         input.links.extend(&new);
         for link in new {
@@ -500,24 +599,30 @@ impl Matching<'_> {
                 self.made.insert((link.transaction, bill), made);
             }
         }
+        // What posts later closed nothing yet.
+        input.day = era.day;
         self.close(input, &then_of);
     }
 
-    fn payments_that(&self, are: impl Fn(&TransactionId) -> bool) -> Vec<BillPayment> {
-        let those = self.payments.iter().filter(|(id, _)| are(id));
-        those.map(|(_, payment)| payment.clone()).collect()
+    fn payments_that(&self, are: impl Fn(&TransactionId, Date) -> bool) -> Vec<BillPayment> {
+        let those = self.payments.iter();
+        let those = those.filter(|(id, (posted_on, _))| are(id, *posted_on));
+        those.map(|(_, (_, payment))| payment.clone()).collect()
     }
 
-    /// Keeps what each bill was paid at that the links made closed by now.
+    fn payments_of(&self, links: &[BillLink]) -> Vec<BillPayment> {
+        let linked = transactions(links);
+        self.payments_that(|id, _| linked.contains(id))
+    }
+
+    /// Keeps what each bill was paid at that the links made closed by the day of `input`.
     fn close(&mut self, mut input: BillsInput, then_of: &BTreeMap<BillId, BillId>) {
         let made = self.made.keys().map(|(_, bill)| *bill);
         let open: BTreeSet<BillId> = made.filter(|bill| !self.closed.contains(bill)).collect();
         if open.is_empty() {
             return;
         }
-        let linked = input.links.iter().map(|link| link.transaction);
-        let linked: BTreeSet<TransactionId> = linked.collect();
-        input.payments = self.payments_that(|id| linked.contains(id));
+        input.payments = self.payments_of(&input.links);
         let bills = Bills::new(&input);
         for now in open {
             let bill = then_of.get(&now).and_then(|then| bills.get(*then));

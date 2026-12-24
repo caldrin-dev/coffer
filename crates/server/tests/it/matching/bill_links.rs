@@ -14,6 +14,7 @@ mod marked;
 mod merged;
 mod moved;
 mod noted;
+mod openings;
 mod paid;
 mod settled;
 mod typed;

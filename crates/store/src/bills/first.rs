@@ -9,7 +9,7 @@ use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::CalendarMonth;
 
 use crate::convert::{int, parsed, parsed_opt, text};
-use crate::{Store, StoreError, StoreTx};
+use crate::{PlannedItemRecord, Store, StoreError, StoreTx, planned_items};
 
 /// An item the first matching hasn't come to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +97,46 @@ impl Store {
 }
 
 impl StoreTx {
+    /// Whether `item` is or was a budget.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn was_ever_budget(&mut self, item: PlannedItemId) -> Result<bool, StoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM planned_item_versions \
+             WHERE item_id = ? AND spending = 'budget')",
+        )
+        .bind(item.to_string())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)
+    }
+
+    /// The paused items that are or were a budget, as they stand in `month`, by id.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row of one of them that no longer parses.
+    pub async fn paused_budgets(
+        &mut self,
+        month: CalendarMonth,
+    ) -> Result<Vec<PlannedItemRecord>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT id FROM planned_items WHERE active = 0 AND EXISTS \
+             (SELECT 1 FROM planned_item_versions AS v \
+              WHERE v.item_id = planned_items.id AND v.spending = 'budget') ORDER BY id",
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let mut found = Vec::with_capacity(rows.len());
+        for row in &rows {
+            found.push(planned_items::fetch(&mut self.tx, parsed(row, "id")?, month).await?);
+        }
+        Ok(found)
+    }
+
     /// The month of the upgrade to the matching of bills: the one after the first that any item
     /// owes from, which that upgrade set once for all there were (migration 0048). `None` without
     /// items.

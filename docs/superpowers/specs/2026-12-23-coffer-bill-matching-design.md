@@ -193,6 +193,10 @@ of such a day is read before the change. Rent of 100 paid on the 3rd stays paid 
 is kept in `bill_amounts`. What a change left open is judged again after it, as on any write. A bill keeps its place in its month
 when its day moved, and a link to one that has no date any more isn't written. An item paused meanwhile is judged up to the month
 it was paused in. The day a payment posted is all coffer knows of when it was paid.
+What a link that is already there pays counts under every plan the job goes through, whatever day its payment posted: a bill
+that it pays whole today takes no other payment, and one it pays in part only its rest. So does each link of a payment that pays
+two bills, even while the other bill has no date yet. A one-off's moved day has no history: it is judged at the day it has now, so one
+paid on 6 November and moved to 20 December before the job ran is left open, and coffer asks.
 
 **A database that can't do the work** is no item's failure: the write commits without new links, all stays noted, and
 the next write or a job tries again. If half a matching can't be taken back, the write isn't committed either.
@@ -515,8 +519,15 @@ part of `months.rs`, about 1,000 lines. An estimate of what is added, without te
   less what the earlier months of its period spent, after the covers made in them. It is below 0 when the budget was over, and
   above the amount when more was refunded than spent. The month is the one after the oldest `owed_from`, so the two never
   disagree, and it stays that month if the job runs in a later one: the old rule still says what was carried into it, and with
-  what was spent since that gives the amounts shown today. A row is written once. While a row of the plan can't be read, the old rule answers
-  nobody, so no opening is written then, and only budgets wait for it.
+  what was spent since that gives the amounts shown today. A row is written once.
+  **A budget that is paused** when the job runs gets its row too: what the old rule would show if it alone were taken up. That changes
+  no other budget's row, so a purchase may count on a paused budget's row and on that of an active one of its category.
+  **What holds the rows up.** They are worked out from all that the old rule reads, so none is written while any of it can't be
+  read: an active item, a paused one that is or was a budget, the amounts and schedules over time of any item, a settlement, a cover, an
+  account or its balances, a bank account, an exchange rate, a transfer link, a transaction or its splits, the emergency fund targets or the settings. Every
+  item that is or was a budget then stays on the list until the next start. Items that only ever were bills don't wait.
+  **A missing row** means that nothing was carried: the budget starts that month with its whole amount. A budget whose period began before
+  that month and that has no row, because it was made or made a budget after the job, is worked out by the new rule from the first day of its period.
 - The first matching goes through the items in a job of short transactions, one for each item, like the net worth rebuild. Until it
   reaches an item, that item reads as one whose matching failed: open, held and said. It reads the payments from 7 days before the
   item's `owed_from` on, however long ago that is, and no older one: that is the first payment that can pay a bill that is owed, and older bills are history.

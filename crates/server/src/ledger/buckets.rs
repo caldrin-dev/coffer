@@ -10,7 +10,9 @@ use coffer_domain::forecast::{
 };
 use coffer_domain::identity::Actor;
 use coffer_domain::plan::{CalendarMonth, ForecastSettings, validate_as_of};
-use coffer_store::{BucketsData, ForecastData, MonthsToRead, StoreError, StoreTx};
+use coffer_store::{
+    BucketsData, ForecastData, MonthsToRead, PlannedItemRecord, StoreError, StoreTx,
+};
 use jiff::Span;
 use jiff::civil::Date;
 use serde::Deserialize;
@@ -107,7 +109,8 @@ impl Ledger {
         answered(asked, data)
     }
 
-    /// What each budget carried into `month`, by the same calculation, as `tx` sees it. It is the
+    /// What each budget carried into `month`, by the same calculation, as `tx` sees it. A paused one
+    /// has what it would show if it alone were taken up, which changes no other's. It is the
     /// server's own to ask, for the first matching of bills (bill matching design §12).
     ///
     /// # Errors
@@ -129,13 +132,72 @@ impl Ledger {
             month,
             as_of: month.first_day().last_of_month().min(today),
         };
-        let data = tx
-            .buckets_data(asked.as_of, today, |data| months_to_read(data, asked))
-            .await?;
-        gather(asked, data)
-            .and_then(|input| budget_openings(&input))
-            .map_err(|_| StoreError::Invalid(INCOMPLETE))
+        let mut openings = openings_with(tx, asked, None).await?;
+        let paused = tx.paused_budgets(month).await?;
+        let paused_today = tx.paused_budgets(this_month).await?;
+        for (then, today) in paused.into_iter().zip(paused_today) {
+            let id = then.id;
+            if !carries_into(&then, asked)? {
+                continue;
+            }
+            let with = openings_with(tx, asked, Some(TakenUp { then, today })).await?;
+            openings.extend(with.into_iter().filter(|one| one.item == id));
+        }
+        Ok(openings)
     }
+}
+
+/// A paused item as if it were taken up.
+struct TakenUp {
+    /// As it stands in the month asked for.
+    then: PlannedItemRecord,
+    /// As it stands in today's.
+    today: PlannedItemRecord,
+}
+
+/// Whether `item` is a budget whose period began before the month asked for.
+fn carries_into(item: &PlannedItemRecord, asked: Asked) -> Result<bool, StoreError> {
+    let days = (asked.month.first_day(), asked.as_of);
+    let items = items_over(&[item], days, asked.today, &settled_months(&[]));
+    let long = long_budgets(&items, asked.month).map_err(|_| StoreError::Invalid(INCOMPLETE))?;
+    Ok(long
+        .iter()
+        .any(|one| one.period.from < asked.month.first_day()))
+}
+
+/// The openings of the active budgets, and of `taken_up` among them.
+async fn openings_with(
+    tx: &mut StoreTx,
+    asked: Asked,
+    taken_up: Option<TakenUp>,
+) -> Result<Vec<BudgetOpening>, StoreError> {
+    let read = |data: &ForecastData| match &taken_up {
+        None => months_to_read(data, asked),
+        Some(one) => {
+            let mut data = data.clone();
+            take_up(&mut data, one.then.clone());
+            months_to_read(&data, asked)
+        }
+    };
+    let mut data = tx.buckets_data(asked.as_of, asked.today, read).await?;
+    if let Some(TakenUp { then, today }) = taken_up {
+        take_up(&mut data.forecast, then);
+        if let Some(data) = &mut data.today {
+            take_up(data, today);
+        }
+    }
+    gather(asked, data)
+        .and_then(|input| budget_openings(&input))
+        .map_err(|_| StoreError::Invalid(INCOMPLETE))
+}
+
+/// Adds `item` to the active ones, in its place among them.
+fn take_up(data: &mut ForecastData, item: PlannedItemRecord) {
+    data.items.push(PlannedItemRecord {
+        active: true,
+        ..item
+    });
+    data.items.sort_by_key(|one| one.id);
 }
 
 /// This month's buckets as `tx` sees them, which holds the write lock: what a new cover is checked
