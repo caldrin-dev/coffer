@@ -269,9 +269,12 @@ async fn check_categories(tx: &mut StoreTx, splits: &[SplitInput]) -> Result<(),
 /// A link needs an `expense` category, since moving money to savings for a goal
 /// isn't spending it. That is checked first and says nothing about the goal, so it
 /// answers the same for a hidden one.
-async fn check_goals(
+///
+/// `access` is `None` for a link the actor didn't name, which a merge carries: what they see
+/// isn't asked, only whether it fits.
+pub(super) async fn check_goals(
     tx: &mut StoreTx,
-    access: &AccountAccess,
+    access: Option<&AccountAccess>,
     transaction: &TransactionRecord,
     splits: &[SplitInput],
 ) -> Result<(), LedgerError> {
@@ -290,7 +293,7 @@ async fn check_goals(
             Err(StoreError::NotFound) => return Err(LedgerError::Invalid(UNKNOWN_GOAL)),
             Err(other) => return Err(other.into()),
         };
-        if !plan_item_visible(access, item.account_hint) {
+        if access.is_some_and(|access| !plan_item_visible(access, item.account_hint)) {
             return Err(LedgerError::Invalid(UNKNOWN_GOAL));
         }
         if item.schedule.item_type() != PlanItemType::Goal {
@@ -413,7 +416,7 @@ async fn apply_patch(
         let shown = splits_as_shown(tx, access, &before).await?;
         if splits != shown {
             check_categories(tx, &splits).await?;
-            check_goals(tx, access, &current, &splits).await?;
+            check_goals(tx, Some(access), &current, &splits).await?;
             if let Some(side) = &current.transfer_link {
                 check_splits_on_leg(tx, access, side, &splits).await?;
             }
@@ -603,23 +606,23 @@ impl Ledger {
         self.view(&access, &record).await
     }
 
-    /// Whether `actor` may use transaction `id` at `level`, decided before
-    /// a create that derives from it reserves its idempotency key.
+    /// Whether `actor` may make a change belonging to `area` to transaction `id`, decided
+    /// before a create that derives from it reserves its idempotency key.
     ///
     /// # Errors
     ///
     /// [`LedgerError::NotFound`] for an unknown transaction or one in a
-    /// hidden account; [`LedgerError::Denied`] when its account is visible
-    /// below `level`; storage failures.
-    pub async fn authorize_transaction_access(
+    /// hidden account; [`LedgerError::Denied`] without the area or write access to its
+    /// account; storage failures.
+    pub async fn authorize_transaction_change(
         &self,
         actor: &Actor,
         id: TransactionId,
-        level: AccountLevel,
+        area: WriteArea,
     ) -> Result<(), LedgerError> {
         let access = self.access.resolve(actor).await?;
         let record = self.store.get_transaction(id).await?;
-        authorize_account(actor, &access, record.account, level)?;
+        authorize_account_change(actor, &access, record.account, area)?;
         Ok(())
     }
 

@@ -163,6 +163,15 @@ you control forwards outbound TLS, pass its IP address as
 and Plaid's hosts; the container does not. Without any connection, coffer still serves everything except
 syncing; see [configuration.md](configuration.md#outbound-network).
 
+## Upgrading from 0.5.0
+
+**Agent tokens holding the `review` area can do more after the upgrade**, without asking for a
+passkey: merge two transactions coffer flagged as possible duplicates, say they are two purchases,
+undo a merge, and link and unlink transfers, on the accounts they can write to. A merge deletes the
+duplicate. Undoing it brings back what the bank reported, but not the notes, splits or other work it
+discarded, nor a transaction entered by hand: only the audit log keeps those. To take this away,
+remove the area under "Change permissions" on `/account`. That also ends categorizing and reviewing.
+
 ## Upgrading to 0.5.0
 
 From 0.4.0. These also apply if you run the binary without a container.

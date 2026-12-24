@@ -38,7 +38,7 @@ So adding plan tools to MCP today means handing out tokens that can also delete.
 
 | Area | Allows | Operations |
 |---|---|---|
-| `review` | Categorize, split, assign, mark reviewed, edit payee and notes | `batchUpdateTransactions`, `updateTransaction` |
+| `review` | Categorize, split, assign, mark reviewed, edit payee and notes, settle possible duplicates, link and unlink transfers | `batchUpdateTransactions`, `updateTransaction`, `mergeTransactions`, `unmergeTransaction`, `dismissDuplicate`, `createTransferLink`, `removeTransferLink` |
 | `categories` | Create, rename, regroup, reorder and archive categories and category groups | `createCategory`, `updateCategory`, `createCategoryGroup`, `updateCategoryGroup` |
 | `plan` | Create and change planned items, settle or unsettle a month | `createPlanItem`, `updatePlanItem`, `settlePlanItem`, `unsettlePlanItem` |
 | `balances` | Record a balance by hand, or take one back | `setBalance`, `removeBalance` |
@@ -49,8 +49,7 @@ So adding plan tools to MCP today means handing out tokens that can also delete.
   planned item still needs `all` at `write`.
 - **Covers** (unit 07n) join `plan` when they are built.
 
-Everything else that writes belongs to no area: deleting a transaction or planned item, merging and
-un-merging, transfer links, manual transactions, accounts, rules, and connections and
+Everything else that writes belongs to no area: deleting a transaction or planned item, manual transactions, accounts, rules, and connections and
 provider accounts. It needs a passkey session, or a token holding `everything` (§4). Operations that
 need `admin` today also keep needing it.
 
@@ -90,12 +89,15 @@ New tools, each calling its operation's handler, listed only to tokens that can 
 | `settle_plan_item`, `unsettle_plan_item` | `plan` |
 | `set_account_balance`, `remove_account_balance` | `balances` |
 | `request_sync` | `sync` |
+| `merge_transactions`, `unmerge_transaction`, `dismiss_duplicate` | `review` |
+| `create_transfer_link`, `remove_transfer_link` | `review` |
+| `list_transfer_candidates` | read |
 | `list_connections`, `list_sync_runs` | read |
 | `list_rules` | read |
 
 - `review_transactions` needs `review` and stays as narrow as it is: it can't edit a payee or notes.
 - `set_emergency_fund` keeps needing `admin`, and `everything`; `set_currency_thresholds` needs the same.
-- **Never tools, whatever the token:** deletes (but for taking back a balance entered by hand), merges, rule changes and runs, bank connections, tokens,
+- **Never tools, whatever the token:** deletes (but for taking back a balance entered by hand, or a transfer link), rule changes and runs, bank connections, tokens,
   members and secrets. A client that needs one uses the API with a token allowed to.
 - The create tools take an idempotency key as an argument, since a model retries and MCP has no header for
   it.
@@ -124,6 +126,20 @@ the API.
 
 **How much an agent may change without asking: only the areas its token names** (owner's decision,
 2026-12-22). Not chosen: a person approving every change, and adding tools under today's scopes.
+
+**Agents settle duplicates and transfers** (owner's decision, 2026-12-24, cof-1526). `review` also opens
+possible duplicates and transfer links, and taking either back. A token that held `review` gains them, and
+the token list, the permission form and the upgrade notes say so. With `review` alone a merge takes only two
+transactions that coffer asks about, one listing the other as a possible duplicate, checked under the write
+lock. Any other pair, one told apart or un-merged included, takes `everything` or a signed-in person. The
+duplicate is removed. Its bank records move, and un-merging gives each a new transaction. What a merge
+discards of a person's work, only when told to and at both revisions the token read, stays in the audit log
+and is entered again by hand. A goal link the token can't see goes to a split of the one kept that a person
+filed, that has no goal yet and that passes the checks of a person's own link (the goal's currency in the
+month the one kept posted, design R8). A link the one kept has already needs nothing, and one to a goal it has
+for another amount isn't added to it. What doesn't fit stays in the audit entry alone. The token is told none
+of this. A duplicate without
+a bank record can't be un-merged. Rules stay with `everything`, and no tool changes one.
 
 Designer's calls, open to override:
 

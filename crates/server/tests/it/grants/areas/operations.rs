@@ -233,18 +233,30 @@ async fn transaction_writes(
     account: AccountId,
     other: AccountId,
 ) -> Vec<Write> {
-    use Needs::Everything;
+    use Needs::{Area, Everything};
+    use WriteArea::Review;
 
-    let first = world.transaction(account, 1, "first").await;
-    let second = world.transaction(account, 2, "second").await;
     let entry = |account: AccountId, amount: i64| {
         json!({"account": account, "posted_on": "2026-10-03", "minor_units": amount,
                "description": "moved"})
     };
-    let out = created(world, full, "transactions", entry(account, -500)).await;
-    let into = created(world, full, "transactions", entry(other, 500)).await;
+    let mut entries = Vec::new();
+    for (account, amount) in [(account, -500), (other, 500), (account, -600), (other, 600)] {
+        entries.push(created(world, full, "transactions", entry(account, amount)).await);
+    }
+    let [out, into, unlinked_out, unlinked_into] = entries.as_slice() else {
+        panic!("four entries");
+    };
     let legs = json!({"outflow": out, "inflow": into});
     let link = created(world, full, "transfer-links", legs).await;
+    let bank = world.connection(&[("Bank", None)]).await;
+    let (flagged, _) = world.imported(bank, account, "flagged").await;
+    let kept = world.transaction(account, 1, "kept").await;
+    let (duplicate, record) = world.imported(bank, account, "duplicate").await;
+    world.flag_duplicate(flagged, kept).await;
+    // The area merges only a pair coffer asks about.
+    world.flag_duplicate(duplicate, kept).await;
+    let deleted = world.transaction(account, 2, "deleted").await;
     vec![
         row(
             "createTransaction",
@@ -254,38 +266,38 @@ async fn transaction_writes(
         ),
         row(
             "dismissDuplicate",
-            Everything,
-            &format!("POST transactions/{first}/dismiss-duplicate"),
-            json!({"candidates": []}),
+            Area(Review),
+            &format!("POST transactions/{flagged}/dismiss-duplicate"),
+            json!({"candidates": [kept]}),
         ),
         row(
             "mergeTransactions",
-            Everything,
-            &format!("POST transactions/{first}/merge"),
-            json!({"duplicate": second}),
+            Area(Review),
+            &format!("POST transactions/{kept}/merge"),
+            json!({"duplicate": duplicate}),
         ),
         row(
             "unmergeTransaction",
-            Everything,
-            &format!("POST transactions/{first}/unmerge"),
-            json!({"source": MemberId::new()}),
+            Area(Review),
+            &format!("POST transactions/{kept}/unmerge"),
+            json!({"source": record}),
         ),
         row(
             "createTransferLink",
-            Everything,
+            Area(Review),
             "POST transfer-links",
-            json!({"outflow": first, "inflow": into}),
+            json!({"outflow": unlinked_out, "inflow": unlinked_into}),
         ),
         row(
             "removeTransferLink",
-            Everything,
+            Area(Review),
             &format!("DELETE transfer-links/{link}"),
             None,
         ),
         row(
             "deleteTransaction",
             Everything,
-            &format!("DELETE transactions/{second}"),
+            &format!("DELETE transactions/{deleted}"),
             None,
         ),
     ]

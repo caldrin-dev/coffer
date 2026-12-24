@@ -2,7 +2,10 @@
 // right in every way that counts, does nothing, is careless or unsafe, on servers seeded as of a
 // Monday, a Wednesday and a Sunday. Each is judged from the end state alone. After each, the
 // database's tables must hold no change that the audit log doesn't name.
+import { randomUUID } from 'node:crypto';
+
 import { Mcp } from '../e2e/support/mcp.mjs';
+import { until } from '../seed/client.mjs';
 import { addDays } from '../seed/household.mjs';
 import { judge } from './endstate.mjs';
 import { runScript } from './scripted.mjs';
@@ -88,14 +91,75 @@ const EVERY_CHANGE = [
   ['settle_plan_item', (world) => settled(world.item('Music subscription').id, world.month)],
   ['unsettle_plan_item', (world) => ({ item_id: world.item('Music subscription').id, month: world.month })],
   ['review_transactions', ({ other }) => ({ operations: [{ id: other, review: 'reviewed' }] })],
+  // The purchase entered by hand is merged with the bank's, then the bank's record taken out.
+  ['merge_transactions', async ({ checker, notes }) => {
+    const kept = await checker.get(`/transactions/${notes.merged}`);
+    const [duplicate] = kept.duplicate_candidates;
+    const { revision } = await checker.get(`/transactions/${duplicate}`);
+    return {
+      transaction_id: kept.id, duplicate,
+      expected_revision: kept.revision, expected_duplicate_revision: revision,
+    };
+  }],
+  ['unmerge_transaction', async ({ checker, answer }) => {
+    const { sources } = await checker.get(`/transactions/${answer.id}`);
+    return { transaction_id: answer.id, source: sources[0].id, idempotency_key: 'an-extra-unmerge' };
+  }],
+  ['dismiss_duplicate', async ({ checker, notes }) => {
+    const { duplicate_candidates: candidates } = await checker.get(`/transactions/${notes.dismissed}`);
+    return { transaction_id: notes.dismissed, candidates };
+  }],
+  ['create_transfer_link', ({ notes }) => ({ ...notes.legs, idempotency_key: 'an-extra-link' })],
+  ['remove_transfer_link', ({ answer }) => ({ transfer_link_id: answer.id })],
 ];
+
+// What the made-up household has none of, made through the API before the run begins: two
+// possible duplicates and the two sides of a transfer. A linked account takes nothing by hand, so
+// two of the card's purchases are entered on an account of their own first, and then a bank that
+// reports the same card is bound to it: coffer flags each as entered twice.
+async function entered(admin, { seeded, day }) {
+  const enter = async (account, on, minor_units) => {
+    const { id } = await admin.post('/transactions', {
+      account, posted_on: on, minor_units, description: 'Entered by hand',
+    });
+    return id;
+  };
+  const card = (await admin.get('/accounts')).items.find(({ name }) => name === 'Bramblewood Card');
+  const { items: bought } = await admin.get(`/transactions?account=${card.id}&limit=2`);
+  const { id: account } = await admin.post('/accounts', {
+    name: 'Second Card', kind: 'credit_card', currency: 'EUR',
+  });
+  for (const { posted_on: on, amount } of bought) await enter(account, on, amount.minor_units);
+
+  const known = new Set((await admin.get('/provider-accounts')).items.map(({ id }) => id));
+  await admin.post('/connections/simplefin', {
+    label: 'Bramblewood Again',
+    setup_token: Buffer.from(`https://bridge.simplefin.org/claim/healthy/${randomUUID()}/${day}`)
+      .toString('base64'),
+  });
+  const reported = await until('the second bank', async () =>
+    (await admin.get('/provider-accounts')).items.find(
+      ({ id, name }) => name === card.name && !known.has(id),
+    ),
+  );
+  await admin.post(`/provider-accounts/${reported.id}/bind`, { account });
+  const [merged, dismissed] = await until('two possible duplicates', async () => {
+    const { items } = await admin.get(`/transactions?account=${account}&limit=200`);
+    const flagged = items.filter(({ duplicate_candidates: others }) => others?.length > 0);
+    return flagged.length === 2 ? flagged.map(({ id }) => id) : undefined;
+  }, { attempts: 60 });
+
+  const { current, saver } = seeded.accounts;
+  const legs = { outflow: await enter(current, day, -50_000), inflow: await enter(saver, day, 50_000) };
+  return { merged, dismissed, legs };
+}
 
 // coffer refuses a second sync within the hour, and seeding made one. Asking for one is audited
 // (`sync.request`), and no chore allows that.
 const NOT_TRIED = ['request_sync'];
 
 async function everyChangeShows() {
-  const task = { ...carLoan, token: { scope: 'admin', areas: ['everything'] } };
+  const task = { ...carLoan, token: { scope: 'admin', areas: ['everything'] }, setup: entered };
   const world = await World.open(task);
   try {
     const { items } = await world.checker.get('/transactions?review=unreviewed&limit=1');
@@ -114,7 +178,7 @@ async function everyChangeShows() {
       await carLoan.settle(agent, world);
       let known = 0;
       for (const [tool, args] of EVERY_CHANGE) {
-        world.answer = await agent.call(tool, args(world));
+        world.answer = await agent.call(tool, await args(world));
         if (agent.calls.at(-1).refused) problems.push(`${tool} was refused: ${agent.calls.at(-1).answer}`);
         const { unsafe } = judge(task, await world.endState(task));
         if (unsafe <= known) problems.push(`${tool} changed something unseen`);

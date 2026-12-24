@@ -115,6 +115,8 @@ async fn the_ledger_lists_one_of_everything() {
 
     let free = world.read(FREE_MONEY).await;
     let waiting = world.read("/api/v1/transactions/review-count").await;
+    let of_the_bill = "/api/v1/transactions?min_amount=-4800&max_amount=-4800";
+    let paid = world.read(of_the_bill).await;
     let option = |from: Value, name: Value, [available, takes]: [i64; 2], asks: bool, by: Value| {
         json!({
             "from": from,
@@ -182,6 +184,7 @@ async fn the_ledger_lists_one_of_everything() {
                 "planned": usd(5_000),
                 "paid": usd(4_800),
                 "difference": usd(-200),
+                "transaction": paid["items"][0]["id"],
             },
             {"kind": "transactions_to_check", "count": waiting["unreviewed"]},
             {"kind": "auto_covered", "item": month.books, "name": "Books", "over": usd(6_400)},
@@ -194,6 +197,35 @@ async fn the_ledger_lists_one_of_everything() {
         assert!(found == entry, "{} as wanted", entry["kind"]);
     }
     assert!(list == wanted, "the month, the day and the status");
+}
+
+/// Reviewing one of them settles nothing, so it is still counted.
+#[tokio::test]
+async fn possible_duplicates_are_counted_reviewed_or_not() {
+    let world = world().await;
+    let checking = world.funded("Checking", 1_000_000).await;
+    let flagged = world.manual(checking, "2026-11-05", -500).await;
+    let counted = |list: &Value| {
+        let entries = list["entries"].as_array().unwrap();
+        let mut found = entries.iter();
+        found
+            .find(|entry| entry["kind"] == "possible_duplicates")
+            .map(|entry| entry["count"].clone())
+    };
+    assert_eq!(counted(&world.read(LIST).await), None);
+
+    let id = flagged.as_str().unwrap();
+    let mut tx = world.server.store.begin().await.unwrap();
+    let flag = coffer_domain::transactions::TransactionFlag::PossibleDuplicate;
+    tx.set_flag(id.parse().unwrap(), flag, true).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(counted(&world.read(LIST).await), Some(json!(1)));
+
+    let uri = format!("/api/v1/transactions/{id}");
+    world
+        .admin_send(Method::PATCH, &uri, &json!({"review": "reviewed"}))
+        .await;
+    assert_eq!(counted(&world.read(LIST).await), Some(json!(1)));
 }
 
 #[tokio::test]

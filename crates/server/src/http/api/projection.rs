@@ -18,7 +18,7 @@ use crate::http::problem::{CommonProblems, Problem};
 #[serde(deny_unknown_fields)]
 pub struct ProjectionQuery {
     /// Whether to answer each currency's line day by day. `false` leaves every `days` empty and
-    /// changes nothing else: enough for the low point and its causes, in a much shorter answer.
+    /// changes nothing else, for a much shorter answer.
     #[param(default = true)]
     pub days: Option<bool>,
 }

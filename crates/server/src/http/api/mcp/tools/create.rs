@@ -30,20 +30,46 @@ pub(super) struct Creation<T> {
 /// The path, which keeps the keys of operations apart, is the document's. One with
 /// parameters is refused: unfilled, it would let one resource's key answer for another.
 pub(super) fn creation<T>(
-    mut arguments: Arguments,
+    arguments: Arguments,
     operation: &'static str,
 ) -> Result<Creation<T>, Problem>
 where
     T: DeserializeOwned + ToSchema,
 {
-    let path = Operation::find(operation)
-        .ok()
-        .map(|operation| operation.path())
-        .filter(|path| !path.contains('{'))
-        .ok_or_else(internal_problem)?;
+    let path = path_of(operation)?;
+    creation_at(arguments, path.to_owned())
+}
+
+/// As [`creation`], for an operation on one resource: `parameter` is the name of its path
+/// parameter and the resource's id, as the API's own path writes it.
+pub(super) fn creation_on<T>(
+    arguments: Arguments,
+    operation: &'static str,
+    (name, id): (&str, &str),
+) -> Result<Creation<T>, Problem>
+where
+    T: DeserializeOwned + ToSchema,
+{
+    let path = path_of(operation)?.replace(&format!("{{{name}}}"), id);
+    creation_at(arguments, path)
+}
+
+fn path_of(operation: &'static str) -> Result<&'static str, Problem> {
+    let found = Operation::find(operation).map_err(|_| internal_problem())?;
+    Ok(found.path())
+}
+
+fn creation_at<T>(mut arguments: Arguments, path: String) -> Result<Creation<T>, Problem>
+where
+    T: DeserializeOwned + ToSchema,
+{
+    if path.contains('{') {
+        return Err(internal_problem());
+    }
+    let uri = Uri::try_from(path).map_err(|_| internal_problem())?;
     let key = arguments.take_key()?;
     Ok(Creation {
-        uri: Uri::from_static(path),
+        uri,
         key,
         body: arguments.body_bytes()?,
     })

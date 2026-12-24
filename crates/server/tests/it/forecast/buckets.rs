@@ -110,6 +110,8 @@ async fn this_months_buckets() {
         .map(|bucket| &bucket["name"])
         .collect();
     assert_eq!(names, ["Rent", "Groceries", "Restaurants"]);
+    let of_the_rent = "/api/v1/transactions?min_amount=-201000&max_amount=-201000";
+    let rent = world.read(of_the_rent).await["items"][0].clone();
     assert_eq!(
         bucket(&answer, "Rent"),
         json!({
@@ -117,6 +119,8 @@ async fn this_months_buckets() {
             "planned": usd(200_000), "spent": usd(201_000), "left": usd(0), "over": usd(1_000),
             "covered_in": usd(0), "covered_out": usd(0), "covered_by_emergency_fund": usd(0),
             "uncovered": usd(1_000), "covers": [],
+            "payments": [{"on": "2026-11-05", "transaction": rent["id"],
+                          "posted_on": rent["posted_on"], "amount": usd(201_000)}],
             "period": null, "pace": null,
         })
     );
@@ -126,7 +130,7 @@ async fn this_months_buckets() {
             "name": "Groceries", "tier": "essentials", "kind": "budget", "effective_from": null,
             "planned": usd(60_000), "spent": usd(25_000), "left": usd(35_000), "over": usd(0),
             "covered_in": usd(0), "covered_out": usd(0), "covered_by_emergency_fund": usd(0),
-            "uncovered": usd(0), "covers": [],
+            "uncovered": usd(0), "covers": [], "payments": [],
             "period": null,
             "pace": {"elapsed_permille": 333, "spent_permille": 417, "ahead": true},
         })

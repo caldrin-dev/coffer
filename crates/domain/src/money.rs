@@ -284,14 +284,13 @@ impl utoipa::ToSchema for Currency {
     }
 }
 
-/// An amount: an integer number of minor units plus its ISO 4217 currency
-/// code. `{"minor_units": -1234, "currency": "USD"}` is -12.34 USD; negative
-/// is money out of the account. Never a floating-point number.
+/// An amount: an integer number of minor units and its ISO 4217 currency. Negative is
+/// money out of the account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Money {
-    /// The amount in the currency's minor units: `-1234` USD is -12.34 USD.
+    /// `-1234` USD is -12.34 USD.
     pub minor_units: i64,
     pub currency: Currency,
 }

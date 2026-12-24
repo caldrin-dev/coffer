@@ -13,7 +13,7 @@ use axum::extract::State;
 use axum::http::{Method, StatusCode, Uri};
 use axum::response::Response;
 use coffer_domain::ids::{AccountId, CategoryId, MemberId, RuleId, SourceRecordId, TransactionId};
-use coffer_domain::policy::AccountLevel;
+use coffer_domain::policy::{AccountLevel, WriteArea};
 use coffer_domain::transactions::{ReviewStatus, TransactionFlag};
 use coffer_store::{AssigneeFilter, PageRequest};
 use jiff::civil::Date;
@@ -95,8 +95,8 @@ impl<'de> Deserialize<'de> for SearchText {
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub struct TransactionQuery {
-    /// Only these accounts: 1 to 100 comma-separated account ids. An
-    /// account that does not exist, or that the token cannot see, is a 404.
+    /// Only these accounts: 1 to 100 comma-separated ids. One that doesn't exist, or that
+    /// the token can't see, is a 404.
     #[param(value_type = Option<String>)]
     account: Option<Listed<AccountId>>,
     /// Only transactions posted on or after this day (ISO 8601).
@@ -115,10 +115,9 @@ pub struct TransactionQuery {
     category: Option<Listed<CategoryId>>,
     /// `true`: only transactions without splits. `false` does not filter.
     uncategorized: Option<bool>,
-    /// `true`: only transactions with a split in a `transfer` category and in no transfer
-    /// link, which is what is left to match. `false` does not filter. A transaction linked to
-    /// one the token can't see is listed, since to the token it reads `transfer_link: null`;
-    /// linking it is refused.
+    /// `true`: only transactions with a split in a `transfer` category and no transfer link.
+    /// `false` does not filter. One linked to a transaction the token can't see is listed too,
+    /// and linking it is refused.
     unmatched_transfer: Option<bool>,
     /// Only what this rule filled and nobody has changed since, category or assignee. A rule
     /// since deleted still counts.
@@ -132,15 +131,14 @@ pub struct TransactionQuery {
     min_amount: Option<i64>,
     /// Only signed amounts of at most this many minor units.
     max_amount: Option<i64>,
-    /// 1 to 100 characters contained in the description, the payee or the
-    /// notes. Case is ignored for ASCII letters only; `%`, `_` and `\` are
-    /// matched literally.
+    /// 1 to 100 characters of the description, payee or notes. Case is ignored for ASCII
+    /// letters only; `%`, `_` and `\` match literally.
     #[param(value_type = Option<String>, min_length = 1, max_length = 100)]
     q: Option<SearchText>,
     /// The `next` cursor of the previous page.
     after: Option<String>,
-    /// The most transactions to return, clamped to 1 to 200 (default 50). For an agent
-    /// about 100 is the practical most: a longer answer may be cut before it reads it.
+    /// The most to return, clamped to 1 to 200 (default 50). An agent asks for about 100 at
+    /// most: a longer answer may be cut before it reads it.
     #[param(minimum = 0)]
     limit: Option<u32>,
     /// How much of each transaction to answer.
@@ -241,7 +239,7 @@ pub struct BatchRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MergeRequest {
-    /// An imported transaction of the same account; it is deleted.
+    /// Another transaction of the same account; it is deleted.
     pub duplicate: TransactionId,
     /// Merge even though the duplicate has notes, splits, a review, an
     /// assignee, an edited payee or a transfer link, discarding them (default
@@ -560,10 +558,15 @@ pub(super) async fn batch(
     tag = tags::TRANSACTIONS,
     description = "Merges `duplicate` into this transaction, of the same \
                    account: the duplicate's source records move here and the duplicate is \
-                   deleted. If one of the two was entered by hand (`entered_by_hand`), that one \
+                   deleted. If exactly one of the two was entered by hand (`entered_by_hand`), that one \
                    is kept whichever is named as the target, so read `id` in the answer. It keeps \
-                   the member's work and shows what the bank says from then on. Two that hold no \
-                   bank's record can't be merged. This transaction keeps its notes, splits, review, assignee and \
+                   the member's work and shows what the bank says from then on. If both were, this \
+                   transaction is kept, and the duplicate is deleted only with \
+                   `discard_duplicate_state`. Two that hold no \
+                   bank's record can't be merged. `unmergeTransaction` takes a bank's record out \
+                   again, into a new transaction. Nothing brings back what was discarded, a \
+                   duplicate entered by hand included: it is entered again from the audit log. \
+                   This transaction keeps its notes, splits, review, assignee and \
                    payee, so choose the one holding them as the target; a pending target \
                    merged with a posted duplicate takes its posted fields. The duplicate's \
                    own user state is never combined: unless `discard_duplicate_state` is \
@@ -581,15 +584,19 @@ pub(super) async fn batch(
                    dismissed or un-merged since) and the last answer that listed one didn't list \
                    the other. Send the `revision` you read of each as `expected_revision` and \
                    `expected_duplicate_revision`, so that a change made since is never merged \
-                   away unseen. Needs `write` on the account.",
+                   away unseen. Needs `write` on the account.\n\n\
+                   A token without the `everything` area merges two transactions only while one \
+                   lists the other in `duplicate_candidates`: any other pair is a 403, one told \
+                   apart included. It must send both revisions with `discard_duplicate_state`.",
     security(("bearer" = [])),
     params(TransactionPath),
     request_body = MergeRequest,
     responses(
         (status = 200, description = "The transaction kept, as it now is.",
          body = TransactionView),
-        (status = 409, description = "`merge_conflict`: the duplicate has user state and \
-                                      `discard_duplicate_state` is not `true`. Or the duplicate \
+        (status = 409, description = "`merge_conflict`: the duplicate has user state, or was \
+                                      entered by hand as this one was, and \
+                                      `discard_duplicate_state` is not `true`. Or only the duplicate \
                                       was entered by hand and this one has user state, which \
                                       only a merge into the one entered by hand can discard, \
                                       with `discard_duplicate_state`. `conflict`: one of the two \
@@ -630,7 +637,8 @@ pub(super) async fn merge(
     tag = tags::TRANSACTIONS,
     description = "Moves one of this transaction's source records into a new imported \
                    transaction of the same account, with the record's fields and no notes, \
-                   splits, review or assignee. This transaction keeps its user state \
+                   splits, review or assignee: what a merge discarded doesn't come back, nor does \
+                   a duplicate that was entered by hand. This transaction keeps its user state \
                    and shows the fields of its remaining records; a single split follows a \
                    new amount. One entered by hand can lose its only record: it is a manual \
                    transaction again, with the day, amount, description and memo that were \
@@ -678,7 +686,7 @@ pub(super) async fn unmerge(
     let authorize = async || {
         Ok(state
             .ledger
-            .authorize_transaction_access(&actor, transaction, AccountLevel::Write)
+            .authorize_transaction_change(&actor, transaction, WriteArea::Review)
             .await?)
     };
     idempotency::create(&state, &actor, request, authorize, async |slot| {
