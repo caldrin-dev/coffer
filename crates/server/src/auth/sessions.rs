@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use secrecy::ExposeSecret as _;
 use subtle::ConstantTimeEq as _;
 
-use super::{AuthError, audit};
+use super::{AuthError, TOUCH_WAIT, audit};
 use crate::config::Config;
 use crate::secrets::{SecretToken, ServerKey, TokenKind, mint};
 
@@ -77,7 +77,8 @@ impl Sessions {
     /// every call, so a role change or a disabled member takes effect at the
     /// next request. Activity is recorded at most once a minute, sliding the
     /// idle expiry but never past the absolute one; failing to record it is
-    /// logged and does not fail the request.
+    /// logged and does not fail the request, nor does a write that keeps it
+    /// waiting for longer than [`TOUCH_WAIT`]: the next request records it.
     ///
     /// # Errors
     ///
@@ -125,7 +126,11 @@ impl Sessions {
         now: Timestamp,
         idle_expires_at: Timestamp,
     ) -> Result<(), StoreError> {
-        let mut tx = self.store.begin().await?;
+        let Some(turn) = self.store.write_turn_within(TOUCH_WAIT).await else {
+            tracing::debug!(session = %id, "a write kept session activity from being recorded");
+            return Ok(());
+        };
+        let mut tx = turn.begin().await?;
         tx.touch_session(id, now, idle_expires_at).await?;
         tx.commit().await
     }

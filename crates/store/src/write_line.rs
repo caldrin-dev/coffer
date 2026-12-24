@@ -1,0 +1,82 @@
+//! The line every write transaction of this process waits in, before it takes a connection.
+//! `SQLite` lets one writer in at a time, and one that waits for its lock holds a connection
+//! while it does: enough of them would leave none for reading. Whoever waits here holds
+//! nothing, and turns come in the order they were asked for, which `SQLite`'s own wait,
+//! trying again now and then, doesn't promise.
+//!
+//! Another process isn't in this line. `SQLite`'s lock and [`BUSY_TIMEOUT`] stay behind it
+//! for those, and only the one writer whose turn it is waits there.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+use crate::writer::Writer;
+use crate::{BUSY_TIMEOUT, Store, StoreError, StoreTx};
+
+/// The line. Clones are the same line.
+#[derive(Debug, Clone)]
+pub(crate) struct WriteLine(Arc<Semaphore>);
+
+/// The turn to write. Dropping it lets the next in line go.
+#[derive(Debug)]
+pub(crate) struct Turn {
+    _permit: OwnedSemaphorePermit,
+}
+
+/// The wait for a turn ran out.
+#[derive(Debug, thiserror::Error)]
+#[error("no turn to write within {} s", .0.as_secs())]
+struct NoTurn(Duration);
+
+impl WriteLine {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(Semaphore::new(1)))
+    }
+
+    /// Waits for a turn as long as for `SQLite`'s own lock, and fails as that wait does.
+    pub(crate) async fn turn(&self) -> Result<Turn, StoreError> {
+        self.turn_within(BUSY_TIMEOUT)
+            .await
+            .ok_or_else(|| StoreError::DatabaseFault(Box::new(NoTurn(BUSY_TIMEOUT))))
+    }
+
+    async fn turn_within(&self, wait: Duration) -> Option<Turn> {
+        let turn = Arc::clone(&self.0).acquire_owned();
+        // The line is never closed, so the only way not to get a turn is to run out of time.
+        let permit = tokio::time::timeout(wait, turn).await.ok()?.ok()?;
+        Some(Turn { _permit: permit })
+    }
+}
+
+/// A turn to write that no transaction uses yet, from [`Store::write_turn_within`].
+#[derive(Debug)]
+pub struct WriteTurn {
+    store: Store,
+    turn: Turn,
+}
+
+impl Store {
+    /// A turn to write, if it comes within `wait`, for a write that isn't worth a longer one.
+    /// Waiting for it holds no connection.
+    pub async fn write_turn_within(&self, wait: Duration) -> Option<WriteTurn> {
+        let turn = self.write_line.turn_within(wait).await?;
+        Some(WriteTurn {
+            store: self.clone(),
+            turn,
+        })
+    }
+}
+
+impl WriteTurn {
+    /// Start the write transaction this turn is for, one of the server's own, as
+    /// [`Store::begin`] does.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Store::begin`].
+    pub async fn begin(self) -> Result<StoreTx, StoreError> {
+        self.store.open_tx(self.turn, Writer::System).await
+    }
+}

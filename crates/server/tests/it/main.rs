@@ -60,4 +60,5 @@ mod transactions_api;
 mod transactions_core;
 mod transactions_page;
 mod transfer_links;
+mod write_line;
 mod write_openings;

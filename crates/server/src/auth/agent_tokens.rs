@@ -14,8 +14,8 @@ use coffer_store::{AgentTokenRecord, Member, NewAgentToken, Store, StoreError, S
 use jiff::{SignedDuration, Timestamp};
 use secrecy::ExposeSecret as _;
 
-use super::AuthError;
 use super::checks::{Check, Guarded, NewToken, PasskeyChecks};
+use super::{AuthError, TOUCH_WAIT};
 use crate::secrets::{SecretToken, ServerKey, TokenKind, agent_token_prefix, mint};
 
 /// `last_used_at` is recorded at most this often per token.
@@ -301,7 +301,8 @@ impl AgentTokens {
     /// The actor behind a presented bearer token. The member is read from
     /// the store on every call, so a role change or a disabled member takes
     /// effect at the next request. `last_used_at` is recorded at most once a
-    /// minute.
+    /// minute, and left to the next request when another write keeps it
+    /// waiting for longer than [`TOUCH_WAIT`].
     ///
     /// # Errors
     ///
@@ -360,7 +361,11 @@ impl AgentTokens {
     }
 
     async fn touch(&self, id: AgentTokenId, now: Timestamp) -> Result<(), StoreError> {
-        let mut tx = self.store.begin().await?;
+        let Some(turn) = self.store.write_turn_within(TOUCH_WAIT).await else {
+            tracing::debug!(token = %id, "a write kept token use from being recorded");
+            return Ok(());
+        };
+        let mut tx = turn.begin().await?;
         tx.touch_agent_token(id, now).await?;
         tx.commit().await
     }

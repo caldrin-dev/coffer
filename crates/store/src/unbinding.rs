@@ -48,8 +48,11 @@ impl Store {
     /// Fails if no connection is available.
     pub async fn begin_read(&self) -> Result<StoreTx, StoreError> {
         let tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let writer = Writer::System;
-        Ok(StoreTx { tx, writer })
+        Ok(StoreTx {
+            tx,
+            writer: Writer::System,
+            _turn: None,
+        })
     }
 }
 
