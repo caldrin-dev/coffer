@@ -29,8 +29,8 @@ const ANSWER_PARTED: &str = "a member or an agent answered for a bill whose date
 pub(super) struct Standing {
     /// What each paid bill was paid at.
     paid: BTreeMap<Date, Money>,
-    /// Those somebody said are skipped, which a part may have been paid of.
-    skipped: BTreeSet<Date>,
+    /// Those that neither payments nor somebody's word closed, as far as they have a date.
+    open: BTreeSet<Date>,
     /// The links to payments filed to another category than their bill's.
     elsewhere: BTreeSet<(TransactionId, Date)>,
 }
@@ -66,18 +66,20 @@ impl Standing {
         let mut elsewhere = BTreeSet::new();
         for one in own {
             let on = one.bill.on;
-            let Some(due) = read.dates.iter().find(|due| due.on() == on) else {
-                continue;
-            };
-            // Nobody knows whether a payment that can't be read still pays its bill, so it does.
-            if payments.unreadable.contains(&one.transaction.to_string()) {
-                paid.insert(on, due.amount());
-            }
+            // A bill that has no date any more was of its month's category too.
+            let month = CalendarMonth::of(on).ok();
+            let category = month.map(|month| bills.item.values_in(month).category);
             let mut rows = payments.rows.iter();
             let row = rows.find(|row| row.transaction == one.transaction);
             let mut filed = row.into_iter().flat_map(|row| &row.parts);
-            if filed.any(|part| part.category.is_some() && part.category != due.category()) {
+            if filed.any(|part| part.category.is_some() && part.category != category) {
                 elsewhere.insert((one.transaction, on));
+            }
+            // Nobody knows whether a payment that can't be read still pays its bill, so it does.
+            if payments.unreadable.contains(&one.transaction.to_string())
+                && let Some(due) = read.dates.iter().find(|due| due.on() == on)
+            {
+                paid.insert(on, due.amount());
             }
         }
 
@@ -87,23 +89,26 @@ impl Standing {
         let read = Bills::new(&all);
         let closed = read.iter().filter(|bill| bill.state == BillState::Paid);
         paid.extend(closed.map(|bill| (bill.id.on, bill.amount)));
-        let skipped = read.iter().filter(|bill| bill.state == BillState::Skipped);
+        let is_closed = |state| matches!(state, BillState::Paid | BillState::Skipped);
+        let open = read.iter().filter(|bill| !is_closed(bill.state));
+        let open = open.map(|bill| bill.id.on);
         Ok(Self {
+            open: open.filter(|on| !paid.contains_key(on)).collect(),
             paid,
-            skipped: skipped.map(|bill| bill.id.on).collect(),
             elsewhere,
         })
     }
 
     /// Whether coffer judges its own `link` again for `why`. Every path asks this, and one that has
-    /// no reason judges nothing: a bill that is closed is never judged because the plan changed.
+    /// no reason judges nothing. The plan's change is a reason only while the bill is open: one that
+    /// is closed stays so, and one that has no date any more keeps what was paid of it.
     pub(super) fn is_judged_again(&self, link: &BillLink, why: WhyJudged) -> bool {
         let on = link.bill.on;
-        let is_closed = self.paid.contains_key(&on) || self.skipped.contains(&on);
+        let is_open = self.open.contains(&on);
         match why {
             WhyJudged::Itself => true,
-            WhyJudged::Filed => !is_closed || self.elsewhere.contains(&(link.transaction, on)),
-            WhyJudged::Plan => !is_closed,
+            WhyJudged::Filed => is_open || self.elsewhere.contains(&(link.transaction, on)),
+            WhyJudged::Plan => is_open,
         }
     }
 }

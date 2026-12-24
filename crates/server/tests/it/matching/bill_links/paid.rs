@@ -150,6 +150,34 @@ async fn a_paid_bill_an_end_took_away_comes_back_paid() {
     assert_eq!(rent.paying().await, paying);
 }
 
+/// The bill of the 15th was paid and is gone, and the rent is planned in Housing since. Its payment
+/// filed in Housing too says nothing new, and pays the bill once that is back. Filed in Clothes it
+/// is something else.
+#[tokio::test]
+async fn filing_the_payment_of_a_bill_that_is_gone_takes_it_off_only_when_it_is_elsewhere() {
+    for (name, still_pays) in [("Housing", true), ("Clothes", false)] {
+        let rent = due(USD_10, &fortnightly()).await;
+        let first = rent.pay("2026-11-02", USD_10).await;
+        let second = rent.pay("2026-11-14", USD_10).await;
+        let housing = rent.world.expense("Housing").await;
+        let clothes = rent.world.expense("Clothes").await;
+        rent.change(&json!({"schedule": ended()})).await;
+        rent.change(&json!({"category": housing})).await;
+
+        let to = if still_pays { housing } else { clothes };
+        let split = json!({"category": to, "minor_units": -USD_10});
+        let uri = format!("/api/v1/transactions/{second}");
+        let body = json!({"splits": [split]});
+        rent.world.admin_send(Method::PATCH, &uri, &body).await;
+
+        let mut paying = vec![on("2026-11-01", first)];
+        paying.extend(still_pays.then(|| on("2026-11-15", second)));
+        assert_eq!(rent.paying().await, paying, "filed in {name}");
+        rent.change(&json!({"schedule": fortnightly()})).await;
+        assert_eq!(rent.paying().await, paying, "in {name}, and it is back");
+    }
+}
+
 /// The rent goes on from March only, so the bill that was paid is gone, and a new item takes over
 /// from that day: the payment is the new item's, the only one with a bill of its amount.
 #[tokio::test]
