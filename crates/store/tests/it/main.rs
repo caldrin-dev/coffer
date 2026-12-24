@@ -23,6 +23,7 @@ mod provider_coverage;
 mod provider_dismissal;
 mod review_count;
 mod rules;
+mod server_key;
 mod spending;
 mod sync;
 mod thresholds;
