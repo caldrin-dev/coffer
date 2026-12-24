@@ -80,14 +80,14 @@ Spending by person gives **each such link a line**: "Cleo, 40.00". Two Cleos on 
 | What happens | Result |
 |---|---|
 | A member is renamed or disabled | Links stay. No new link to a disabled member |
-| The bank corrects only the buyer | The purchase follows, and it is audited |
+| The bank corrects only the buyer | The purchase follows, and it is audited. A statement's line is added beside it, on the list of possible duplicates, and the two show the new name once merged |
 | Two purchases are merged | The buyer of the record shown. Un-merged, each has its own again |
 | An account is unbound, then bound again | The buyers leave and return with their records |
 | A purchase entered by hand loses its last bank record | No buyer |
 | A statement import is undone | Purchases nobody worked on go, with their names. **One with a note, a category or a review stays with its record and buyer**, and so does one merged from two. Links stay, and the audit log keeps the names |
 
 So whatever compares, copies or restores the memo does the same for the buyer: `apply_imported_fields`, merging,
-unbinding (`left_shown`), rebinding, replacing a statement line, giving a purchase back to a person. Only a statement's
+unbinding (`left_shown`), rebinding, merging two statement lines, giving a purchase back to a person. Only a statement's
 print tells two purchases apart by buyer.
 
 ## 4. An account's holders

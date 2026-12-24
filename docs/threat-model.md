@@ -667,7 +667,7 @@
 ## Accepted residual risks
 
 - **The name of who bought stays in the audit log.** A statement names the buyer, who may be a child. The name goes with the
-  purchase's description and amount into the audit entries of an import, a replaced line and an un-merge, and stays there
+  purchase's description and amount into the audit entries of an import, a merge and an un-merge, and stays there
   after the purchase is deleted. Whoever reads the audit log reads it: members, and tokens with `transactions` on every
   account. No log line, error or `Debug` holds it.
 - **A server killed while it stores new credentials loses them.** Between the provider's answer and
