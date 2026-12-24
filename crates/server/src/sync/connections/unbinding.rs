@@ -8,14 +8,22 @@
 //! entered, the grouping or the answer. One another provider reports too stays with that
 //! provider, showing what it reports.
 //!
+//! With [`UnbindHistory::Keep`], for a bank account the bank gave a new id, only the binding ends,
+//! with the open holds: posted records stay in their transactions, and balances in the account.
+//! What a sync says of them later changes nothing until this one is bound again, and the new id's
+//! records are matched with them as another provider's (see `apply/renamed.rs`). A provider
+//! account of a removed connection is always unbound this way.
+//!
 //! [`Plan`] alone decides which is which. The preview is the plan, and the unbind carries it
 //! out, so the two can't differ.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::Actor;
-use coffer_domain::ids::{AccountId, ConnectionId, ProviderAccountId, TransactionId};
+use coffer_domain::ids::{
+    AccountId, ConnectionId, ProviderAccountId, SourceRecordId, TransactionId,
+};
 use coffer_domain::policy::{AccountLevel, Action, authorize, authorize_every_account};
 use coffer_domain::transactions::TransactionFlag;
 use coffer_store::{
@@ -24,7 +32,7 @@ use coffer_store::{
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{audit, requester};
@@ -37,17 +45,34 @@ use crate::sync::engine::SyncService;
 const NOT_BOUND: &str = "the provider account is not bound";
 const BOUND_ELSEWHERE: &str = "the provider account is bound to another account";
 
+/// What becomes of the history an unbound provider account brought.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UnbindHistory {
+    /// The binding was wrong: what nobody worked on leaves the account, with the balances.
+    #[default]
+    Remove,
+    /// The bank replaced the account's id: every posted transaction and balance stays.
+    Keep,
+}
+
 /// What unbinding a provider account does, or did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct UnbindView {
     pub provider_account: ProviderAccountId,
     /// The account it feeds, or fed.
     pub account: AccountId,
-    /// Its connection is removed, so nothing could bring its records back: every transaction
-    /// and balance stays in the account as it is and the counts below are 0. The account takes
-    /// transactions entered by hand since the removal, unless another connection feeds it.
+    /// Every posted transaction and balance stays in the account: it was asked for, or the
+    /// connection is removed, so nothing could bring its records back. `transactions_deleted`
+    /// and `transactions_kept` then count only what its open holds alone explained, and the
+    /// other counts below are 0. Once the connection is removed, the account takes transactions
+    /// entered by hand, unless another connection feeds it.
     pub history_stays: bool,
-    /// Its records, held again until it is bound.
+    /// Its open holds that end with the binding when the history stays: nothing would say that
+    /// they posted. Those of the transactions counted below are among them.
+    pub holds_ended: u32,
+    /// Its records, held again until it is bound. None when the history stays: the posted ones
+    /// stay in their transactions, and the open holds end.
     pub records_held: u32,
     /// Transactions only it reported and nobody touched, deleted.
     pub transactions_deleted: u32,
@@ -76,8 +101,10 @@ struct Plan {
     /// The provider account while it is bound.
     fed: ProviderAccountRecord,
     account: AccountId,
-    /// Its connection is removed: only the binding ends.
+    /// Only the binding ends, with the open holds: it was asked for, or the connection is
+    /// removed. `deleted` and `kept` are then what those holds alone explained.
     history_stays: bool,
+    holds_ended: u32,
     deleted: Vec<TransactionRecord>,
     kept: Vec<TransactionRecord>,
     left_to_another: Vec<TransactionRecord>,
@@ -92,14 +119,27 @@ impl Plan {
         tx: &mut StoreTx,
         fed: ProviderAccountRecord,
         account: AccountId,
+        history: UnbindHistory,
     ) -> Result<Self, SyncError> {
-        if tx.get_connection(fed.connection).await?.status == ConnectionStatus::Removed {
+        if history == UnbindHistory::Keep
+            || tx.get_connection(fed.connection).await?.status == ConnectionStatus::Removed
+        {
+            let holds = tx.pending_sources_since(fed.id, Date::MIN).await?;
+            let ending: HashSet<SourceRecordId> = holds.iter().map(|hold| hold.id).collect();
+            let ids: BTreeSet<TransactionId> =
+                holds.iter().filter_map(|hold| hold.transaction).collect();
+            let ids: Vec<TransactionId> = ids.into_iter().collect();
+            let left = tx.transactions_by_id(&ids).await?.into_values();
+            // One that keeps another record stays as it is.
+            let left = left.filter(|one| one.sources.iter().all(|it| ending.contains(&it.id)));
+            let (kept, deleted) = left.partition(TransactionRecord::is_someones);
             return Ok(Self {
                 fed,
                 account,
                 history_stays: true,
-                deleted: Vec::new(),
-                kept: Vec::new(),
+                holds_ended: count(holds.len()),
+                deleted,
+                kept,
                 left_to_another: Vec::new(),
                 days: ReportedDays {
                     own: 0,
@@ -121,6 +161,7 @@ impl Plan {
             fed,
             account,
             history_stays: false,
+            holds_ended: 0,
             deleted: Vec::new(),
             kept: Vec::new(),
             left_to_another: Vec::new(),
@@ -166,11 +207,13 @@ impl Plan {
     fn view(&self) -> UnbindView {
         let all = [&self.deleted, &self.kept, &self.left_to_another];
         let held = all.into_iter().flatten().map(|one| self.sides(one).0.len());
+        let held = if self.history_stays { 0 } else { held.sum() };
         UnbindView {
             provider_account: self.fed.id,
             account: self.account,
             history_stays: self.history_stays,
-            records_held: count(held.sum()),
+            holds_ended: self.holds_ended,
+            records_held: count(held),
             transactions_deleted: count(self.deleted.len()),
             oldest_deleted_on: self.deleted.iter().map(|one| one.posted_on).min(),
             transactions_kept: count(self.kept.len()),
@@ -193,10 +236,41 @@ impl SyncService {
         actor: &Actor,
         provider_account: ProviderAccountId,
     ) -> Result<UnbindView, SyncError> {
+        self.unbind_preview_with(actor, provider_account, UnbindHistory::Remove)
+            .await
+    }
+
+    /// What [`SyncService::unbind_with`] would do now, changing nothing and without the write
+    /// lock.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`SyncService::unbind`].
+    pub async fn unbind_preview_with(
+        &self,
+        actor: &Actor,
+        provider_account: ProviderAccountId,
+        history: UnbindHistory,
+    ) -> Result<UnbindView, SyncError> {
         self.authorize_unbinding(actor).await?;
         let mut tx = self.store.begin_read().await?;
         let (fed, account) = bound(&mut tx, provider_account).await?;
-        Ok(Plan::new(&mut tx, fed, account).await?.view())
+        Ok(Plan::new(&mut tx, fed, account, history).await?.view())
+    }
+
+    /// [`SyncService::unbind_with`] for a wrong binding: [`UnbindHistory::Remove`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`SyncService::unbind_with`].
+    pub async fn unbind(
+        &self,
+        actor: &Actor,
+        provider_account: ProviderAccountId,
+        account: AccountId,
+    ) -> Result<UnbindView, SyncError> {
+        self.unbind_with(actor, provider_account, account, UnbindHistory::Remove)
+            .await
     }
 
     /// Unbinds the provider account from `account`, in one transaction: see the module
@@ -208,11 +282,12 @@ impl SyncService {
     /// account; [`SyncError::NotFound`] for an unknown provider account;
     /// [`SyncError::Conflict`] when it is not bound, or bound to another account than
     /// `account`; storage failures.
-    pub async fn unbind(
+    pub async fn unbind_with(
         &self,
         actor: &Actor,
         provider_account: ProviderAccountId,
         account: AccountId,
+        history: UnbindHistory,
     ) -> Result<UnbindView, SyncError> {
         self.authorize_unbinding(actor).await?;
         let now = self.clock.now();
@@ -221,7 +296,7 @@ impl SyncService {
         if current != account {
             return Err(SyncError::Conflict(BOUND_ELSEWHERE));
         }
-        let plan = Plan::new(&mut tx, fed, account).await?;
+        let plan = Plan::new(&mut tx, fed, account, history).await?;
         let view = plan.view();
         carry_out(&mut tx, now, actor, plan).await?;
         tx.commit().await?;
@@ -261,9 +336,11 @@ async fn carry_out(
         let changes = AuditChanges::new()
             .unset("account", plan.account)
             .set("connection", plan.fed.connection)
-            .set("history_stays", true);
+            .set("history_stays", true)
+            .set("holds_ended", i64::from(plan.holds_ended));
         let entity = ("provider_account", plan.fed.id.to_string());
-        return audit(tx, now, actor, "provider_account.unbind", entity, changes).await;
+        audit(tx, now, actor, "provider_account.unbind", entity, changes).await?;
+        return crate::sync::apply::end_holds(tx, now, vec![plan.fed]).await;
     }
     let latest = tx.latest_record_of(plan.fed.id).await?;
     tx.unbind_provider_account(plan.fed.id).await?;
@@ -383,17 +460,22 @@ async fn leave_to_others(
         at: now,
     };
     let sources = plan.left_to_another.iter().flat_map(|one| &one.sources);
-    let connections: HashSet<ConnectionId> = sources.map(|source| source.connection).collect();
-    let mut removed = HashSet::new();
-    for connection in connections {
-        if tx.get_connection(connection).await?.status == ConnectionStatus::Removed {
-            removed.insert(connection);
+    let reporters: HashSet<(ProviderAccountId, ConnectionId)> = sources
+        .map(|source| (source.provider_account, source.connection))
+        .collect();
+    let mut silent = HashSet::new();
+    for (one, connection) in reporters {
+        if tx.get_provider_account(one).await?.account.is_none()
+            || tx.get_connection(connection).await?.status == ConnectionStatus::Removed
+        {
+            silent.insert(one);
         }
     }
     for transaction in &plan.left_to_another {
         let (own, mut others) = plan.sides(transaction);
-        // A removed connection reports nothing any more, so it owns nothing.
-        others.retain(|source| !removed.contains(&source.connection));
+        // One of a removed connection, or unbound with its history kept, reports nothing any
+        // more, so it owns nothing.
+        others.retain(|source| !silent.contains(&source.provider_account));
         let mut changes = plan.without_records(transaction);
         // A pending record never overwrites a posted transaction.
         if let Some(next) = handed_over(&others, &own)

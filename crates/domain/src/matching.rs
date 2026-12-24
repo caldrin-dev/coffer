@@ -189,6 +189,33 @@ pub enum Other {
     Record(usize),
 }
 
+/// What a bank says of a purchase each time it lists the record of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Listing<'a> {
+    pub posted_on: Date,
+    pub amount_minor: i64,
+    pub description: &'a str,
+}
+
+/// Whether `later`, which a bank lists under the id it listed `earlier` under in another of its
+/// accounts, is evidently the same purchase: at most [`DATE_TOLERANCE_DAYS`] apart, and either
+/// of its amount or, under its words, of one it may have posted with. An id alone doesn't say
+/// so, since some providers' are unique only within an account.
+#[must_use]
+pub fn is_same_purchase(earlier: &Listing<'_>, later: &Listing<'_>) -> bool {
+    let days = later.posted_on.duration_since(earlier.posted_on).as_hours() / 24;
+    if days.abs() > DATE_TOLERANCE_DAYS {
+        return false;
+    }
+    if earlier.amount_minor == later.amount_minor {
+        return true;
+    }
+    let key = description_key(earlier.description);
+    !key.is_empty()
+        && key == description_key(later.description)
+        && within_successor_tolerance(earlier.amount_minor, later.amount_minor)
+}
+
 /// Whether `amount` is within [`PENDING_SUCCESSOR_TOLERANCE_PERCENT`] of
 /// `pending_amount`. Computed in `i128`, so it never overflows.
 fn within_successor_tolerance(pending_amount: i64, amount: i64) -> bool {

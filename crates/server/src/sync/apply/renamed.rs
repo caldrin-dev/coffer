@@ -170,6 +170,74 @@ impl Apply<'_> {
         Some(lost)
     }
 
+    /// The record an old id of this bank account last posted in `row`, if this provider account
+    /// has none there: another one of the connection, unbound since with its history kept.
+    pub(super) fn replaced_listing<'r>(&self, row: &'r CandidateRow) -> Option<&'r SourceRecord> {
+        let mut sources = row.sources.iter();
+        if sources.any(|one| one.provider_account == self.provider_account) {
+            return None;
+        }
+        let sources = row.sources.iter();
+        sources
+            .filter(|one| one.connection == self.connection && !one.fields.pending)
+            .max_by_key(|one| (one.last_seen_at, one.first_seen_at, one.id))
+    }
+
+    /// Has the records of `incoming` join the purchases of the account's old id, where the bank
+    /// evidently lists its history again under the new one: [`FEWEST_RENAMED`] different
+    /// purchases at least, of [`FEWEST_DAYS`] days, come back with exactly the day, amount and
+    /// description. Then each such one joins, one for one, and one more than there were is new.
+    ///
+    /// Unlike [`Apply::join_renamed`], one that doesn't come back calls nothing off: a person
+    /// said that the two are one bank account. What isn't exact, or without that evidence
+    /// anything alike, is asked about.
+    pub(super) fn join_replaced(
+        &self,
+        new: &[Unplaced],
+        incoming: &mut [Incoming],
+        rows: &HashMap<TransactionId, CandidateRow>,
+    ) {
+        let mut had: BTreeMap<Purchase<'_>, Vec<TransactionId>> = BTreeMap::new();
+        for row in rows.values() {
+            if let Some(listing) = self.replaced_listing(row) {
+                let alike = had.entry(purchase_of(listing)).or_default();
+                alike.push(row.transaction);
+            }
+        }
+        if had.is_empty() {
+            return;
+        }
+        let mut found: BTreeMap<Purchase<'_>, Vec<usize>> = BTreeMap::new();
+        for (place, one) in new.iter().enumerate() {
+            let fields = &one.record.fields;
+            if !fields.pending && incoming[place].replaces.is_none() && one.apart.is_empty() {
+                let words = fields.description.as_str();
+                let purchase = (fields.posted_on, fields.amount_minor, words);
+                found.entry(purchase).or_default().push(place);
+            }
+        }
+        let mut pairs = Vec::new();
+        let mut different = BTreeSet::new();
+        let mut days = BTreeSet::new();
+        for (purchase, mut places) in found {
+            let Some(transactions) = had.get_mut(&purchase) else {
+                continue;
+            };
+            let (day, amount, words) = purchase;
+            days.insert(day);
+            different.insert((amount, words));
+            transactions.sort_unstable();
+            places.sort_by(|&a, &b| incoming[a].id.cmp(&incoming[b].id));
+            pairs.extend(places.into_iter().zip(transactions.iter().copied()));
+        }
+        if different.len() < FEWEST_RENAMED || days.len() < FEWEST_DAYS {
+            return;
+        }
+        for (place, transaction) in pairs {
+            incoming[place].replaces = Some(Replaced::Transaction(transaction));
+        }
+    }
+
     /// Has each record of `incoming` join the transaction it had, when the bank has given
     /// new ids to all it lists. That is taken as certain when all of this holds:
     ///

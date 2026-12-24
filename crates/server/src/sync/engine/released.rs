@@ -7,12 +7,13 @@ use coffer_domain::ids::{ConnectionId, ProviderAccountId, SourceRecordId};
 use coffer_store::{AccountRecord, ConnectionStatus, ProviderAccountRecord, StoreTx};
 use jiff::Timestamp;
 
-use super::accounts::ACCOUNT_NOT_STORED;
+use super::accounts::{ACCOUNT_NOT_STORED, account_error};
 use super::results::AccountOutcome;
 use super::{ReportedBalance, SyncService, record_balance};
 use crate::sync::SyncError;
 use crate::sync::apply::{
-    AccountBatch, ApplyReport, Coverage, NormalizedTransaction, apply_account_batch_beside,
+    AccountBatch, Answered, ApplyReport, Beside, Coverage, NormalizedTransaction,
+    apply_account_batch_beside,
 };
 
 /// How often a record is tried before it counts as failing: a failure that
@@ -20,7 +21,9 @@ use crate::sync::apply::{
 const ATTEMPTS: u32 = 2;
 
 /// What one account's one-by-one apply works on.
-pub(super) struct OneByOne {
+pub(super) struct OneByOne<'a> {
+    /// The accounts the fetch lists.
+    pub(super) answered: Option<&'a Answered>,
     pub(super) connection: ConnectionId,
     pub(super) provider_account: ProviderAccountId,
     pub(super) transactions: Vec<NormalizedTransaction>,
@@ -99,7 +102,7 @@ impl SyncService {
     /// database: nothing more is tried, so no record is given up for it.
     pub(super) async fn apply_one_by_one(
         &self,
-        job: OneByOne,
+        job: OneByOne<'_>,
     ) -> Result<AccountOutcome, SyncError> {
         let vanishing = self.vanishing_sources(&job).await?;
         let mut report = ApplyReport {
@@ -107,6 +110,8 @@ impl SyncService {
             ..ApplyReport::default()
         };
         let mut failing = 0_u32;
+        // What the account says if the cursor stays and they are still to store.
+        let mut why = ACCOUNT_NOT_STORED;
         let mut batches: VecDeque<(Vec<&NormalizedTransaction>, Vec<String>)> =
             with_those_they_name(&job.transactions)
                 .into_iter()
@@ -129,6 +134,9 @@ impl SyncService {
                     Attempt::ConnectionRemoved => return Ok(AccountOutcome::ConnectionRemoved),
                     Attempt::Failed(err) => {
                         tracing::warn!(error = ?err, "a provider record was not applied");
+                        if account_error(&err) != ACCOUNT_NOT_STORED {
+                            why = account_error(&err);
+                        }
                     }
                 }
             }
@@ -163,11 +171,8 @@ impl SyncService {
             tx.set_provider_account_applied(job.provider_account, job.now)
                 .await?;
         } else {
-            tx.set_provider_account_error(
-                job.provider_account,
-                Some(ACCOUNT_NOT_STORED.to_owned()),
-            )
-            .await?;
+            tx.set_provider_account_error(job.provider_account, Some(why.to_owned()))
+                .await?;
         }
         tx.commit().await?;
         if failing == 0 {
@@ -185,7 +190,7 @@ impl SyncService {
     /// record then finds its pending form.
     async fn vanishing_sources(
         &self,
-        job: &OneByOne,
+        job: &OneByOne<'_>,
     ) -> Result<HashSet<SourceRecordId>, SyncError> {
         let mut tx = self.store.begin().await?;
         let mut vanishing = HashSet::new();
@@ -202,7 +207,7 @@ impl SyncService {
     /// Applies one record, or one removal, in its own transaction.
     async fn apply_alone(
         &self,
-        job: &OneByOne,
+        job: &OneByOne<'_>,
         transactions: Vec<NormalizedTransaction>,
         removed: Vec<String>,
         vanishing: &HashSet<SourceRecordId>,
@@ -224,8 +229,11 @@ impl SyncService {
                 coverage: Coverage::Delta,
                 unusable: Vec::new(),
             },
-            vanishing,
-            None,
+            Beside {
+                vanishing,
+                zones: None,
+                answered: job.answered,
+            },
         )
         .await;
         match applied {

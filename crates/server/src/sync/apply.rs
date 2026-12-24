@@ -32,17 +32,19 @@ use coffer_store::{
 use jiff::Timestamp;
 use jiff::civil::Date;
 
+pub(super) use self::holding::Answered;
 pub(crate) use self::kept_apart::look_again;
 pub(super) use self::kept_apart::look_again_without;
 use self::record::{Record, last_reported};
 use self::regrouping::Changed;
 pub use self::rejoining::apply_held;
 use self::relisted::Listed;
-pub(super) use self::retiring::retire;
+pub(super) use self::retiring::{end_holds, retire};
 use super::SyncError;
 use super::dating::{RecordDating, Zones};
 use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
 
+mod around;
 mod holding;
 mod kept_apart;
 mod matching;
@@ -61,7 +63,14 @@ pub const RULES_REASON: &str = "system:rules";
 
 const CONNECTION_MISMATCH: &str = "the provider account belongs to another connection";
 const BINDING_MISMATCH: &str = "the account is not the provider account's binding";
-const RECORD_MOVED: &str = "a record moved to another provider account";
+/// Why an account can't take a record that another one of its connection has: unlike any
+/// other failure to store, the next sync meets it again. Dismissing the other account doesn't
+/// clear it, since that leaves its posted records where they are.
+pub(super) const RECORD_MOVED: &str = "the bank listed a record that belongs to another \
+    account of this connection, so it could not be stored. Fix the connection's error if it \
+    shows one. A replaced account's records move over once it is unlinked and the bank no \
+    longer lists it, and only into the account that holds its history; a record that is not \
+    the same purchase stays refused while the bank lists it";
 
 /// The longest provider record id, in characters.
 pub const MAX_PROVIDER_ID_CHARS: usize = 255;
@@ -224,6 +233,10 @@ struct Apply<'a> {
     /// Sources gone from the same fetch that another batch deletes: to
     /// matching they already are, and this one leaves them in place.
     vanishing: &'a HashSet<SourceRecordId>,
+    /// See [`Beside::answered`].
+    answered: Option<&'a Answered>,
+    /// The held records taken over from other provider accounts, by the one each was held for.
+    taken_over: BTreeMap<ProviderAccountId, Vec<SourceRecordId>>,
     report: ApplyReport,
     /// The rules, read when the first new transaction needs them.
     rules: Option<Vec<Rule>>,
@@ -262,6 +275,8 @@ impl<'a> Apply<'a> {
             unsure: HashSet::new(),
             succeeded: HashSet::new(),
             vanishing,
+            answered: None,
+            taken_over: BTreeMap::new(),
             report: ApplyReport::default(),
             rules: None,
             created: Vec::new(),
@@ -289,20 +304,35 @@ pub async fn apply_account_batch(
     connection: ConnectionId,
     batch: AccountBatch,
 ) -> Result<ApplyReport, SyncError> {
-    apply_account_batch_beside(tx, now, connection, batch, &HashSet::new(), None).await
+    let beside = Beside {
+        vanishing: &HashSet::new(),
+        zones: None,
+        answered: None,
+    };
+    apply_account_batch_beside(tx, now, connection, batch, beside).await
 }
 
-/// [`apply_account_batch`] for one batch of a fetch applied in several:
-/// `vanishing` are the sources another of them deletes, which matching takes
-/// as gone and this batch leaves in place. `zones` are those a window's first
-/// midnight and the stored days are read in: without them, both are in one.
+/// What a batch has beside it in its fetch.
+#[derive(Clone, Copy)]
+pub(super) struct Beside<'a> {
+    /// The sources another batch of the fetch deletes, which matching takes as gone and this
+    /// one leaves in place.
+    pub(super) vanishing: &'a HashSet<SourceRecordId>,
+    /// Those a window's first midnight and the stored days are read in: without them, both
+    /// are in one.
+    pub(super) zones: Option<&'a Zones>,
+    /// The accounts its answer lists: without them, only when each was last listed says
+    /// whether the bank still does.
+    pub(super) answered: Option<&'a Answered>,
+}
+
+/// [`apply_account_batch`] for one batch of a fetch applied in several.
 pub(super) async fn apply_account_batch_beside(
     tx: &mut StoreTx,
     now: Timestamp,
     connection: ConnectionId,
     batch: AccountBatch,
-    vanishing: &HashSet<SourceRecordId>,
-    zones: Option<&Zones>,
+    beside @ Beside { zones, .. }: Beside<'_>,
 ) -> Result<ApplyReport, SyncError> {
     let provider_account = &batch.provider_account;
     if provider_account.connection != connection {
@@ -336,7 +366,8 @@ pub(super) async fn apply_account_batch_beside(
     if skipped > 0 {
         tracing::warn!(skipped, "skipped malformed provider records");
     }
-    let mut apply = Apply::new(tx, now, provider_account, vanishing);
+    let mut apply = Apply::new(tx, now, provider_account, beside.vanishing);
+    apply.answered = beside.answered;
     apply.report.skipped = skipped;
     if let Some(account) = &batch.account {
         apply.latest_before = apply.tx.latest_record_of(provider_account.id).await?;
@@ -387,6 +418,10 @@ pub(super) async fn apply_account_batch_beside(
             }
         }
     }
+    if batch.account.is_none() {
+        // What an unbound provider account left in transactions is history: no fetch takes it.
+        vanished.retain(|_, source| source.transaction.is_none());
+    }
     apply.vanished = vanished.keys().copied().collect();
 
     // 2. Match the incoming records, together.
@@ -397,6 +432,7 @@ pub(super) async fn apply_account_batch_beside(
     } else {
         apply.hold_all(records, &vanished).await?;
     }
+    apply.audit_taken_over().await?;
 
     // 3. Remove the leftovers.
     let left = apply.remove_all(vanished).await?;
@@ -411,14 +447,14 @@ pub(super) async fn apply_account_batch_beside(
     Ok(report)
 }
 
-/// The connection owning the imported fields of a transaction with these
+/// The provider account owning the imported fields of a transaction with these
 /// live sources (spec §8.4): that of the earliest posted record, or without
 /// one, of the earliest record. Earliest is by first sighting, the record id
 /// settling a tie, so the answer depends only on what is stored.
-fn owner_of(live: &[&SourceRecord]) -> Option<ConnectionId> {
+fn owner_of(live: &[&SourceRecord]) -> Option<ProviderAccountId> {
     live.iter()
         .min_by_key(|source| (source.fields.pending, source.first_seen_at, source.id))
-        .map(|source| source.connection)
+        .map(|source| source.provider_account)
 }
 
 /// The record whose fields a transaction shows from now on, if losing `gone` changed who
@@ -436,11 +472,13 @@ pub(super) fn handed_over<'s>(
     latest_of_owner(live)
 }
 
-/// Of these `live` sources, the latest of the connection that owns the imported fields, a
+/// Of these `live` sources, the latest of the provider account that owns the imported fields, a
 /// posted one first.
 fn latest_of_owner<'s>(live: &[&'s SourceRecord]) -> Option<&'s SourceRecord> {
     let owner = owner_of(live)?;
-    let its = live.iter().filter(|source| source.connection == owner);
+    let its = live
+        .iter()
+        .filter(|source| source.provider_account == owner);
     its.min_by_key(|source| {
         (
             source.fields.pending,
@@ -509,32 +547,35 @@ impl Apply<'_> {
     }
 
     /// Those of `sources` that can own imported fields: not about to vanish,
-    /// and of a connection that is not removed and so can still report.
+    /// and of a provider account that still reports: bound, and of a connection
+    /// that is not removed.
     async fn live_sources<'s>(
         &mut self,
         sources: &'s [SourceRecord],
     ) -> Result<Vec<&'s SourceRecord>, SyncError> {
-        let mut checked = HashSet::from([self.connection]);
-        let mut removed = HashSet::new();
+        let mut checked = HashSet::from([self.provider_account]);
+        let mut silent = HashSet::new();
         for source in sources {
-            if checked.insert(source.connection)
-                && self.tx.get_connection(source.connection).await?.status
-                    == ConnectionStatus::Removed
+            let one = source.provider_account;
+            if checked.insert(one)
+                && (self.tx.get_provider_account(one).await?.account.is_none()
+                    || self.tx.get_connection(source.connection).await?.status
+                        == ConnectionStatus::Removed)
             {
-                removed.insert(source.connection);
+                silent.insert(one);
             }
         }
-        Ok(sources
-            .iter()
-            .filter(|source| !self.is_vanished(&source.id) && !removed.contains(&source.connection))
-            .collect())
+        let live = sources.iter().filter(|source| {
+            !self.is_vanished(&source.id) && !silent.contains(&source.provider_account)
+        });
+        Ok(live.collect())
     }
 
-    /// Whether this apply's connection owns the imported fields of a
+    /// Whether this apply's provider account owns the imported fields of a
     /// transaction with `sources`.
     async fn owns_imported_fields(&mut self, sources: &[SourceRecord]) -> Result<bool, SyncError> {
         let live = self.live_sources(sources).await?;
-        Ok(owner_of(&live) == Some(self.connection))
+        Ok(owner_of(&live) == Some(self.provider_account))
     }
 
     /// Forgets the stale candidate pairs of `transaction`, which just

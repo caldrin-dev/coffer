@@ -2,19 +2,53 @@
 //! bound (spec §8.4). One that is a later form of a held one takes its place, so that the
 //! binding puts it back in the transaction that one left.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use coffer_domain::audit::{AuditChanges, AuditEntry};
 use coffer_domain::ids::{AccountId, ProviderAccountId, SourceRecordId, TransactionId};
 use coffer_domain::matching::{
-    ByLooks, Candidate, Placement, Replaced, Reported, description_key, place,
+    ByLooks, Candidate, Listing, Placement, Replaced, Reported, description_key, is_same_purchase,
+    place,
 };
-use coffer_store::{ProviderAccountRecord, SourceRecord, StoreTx};
+use coffer_store::{AccountRecord, ImportedFields, ProviderAccountRecord, SourceRecord, StoreTx};
 use jiff::Timestamp;
 
 use super::kept_apart::look_again_without;
 use super::matching::incoming;
-use super::{Apply, RECORD_MOVED, Record};
+use super::{Apply, RECORD_MOVED, Record, sync_actor};
 use crate::sync::SyncError;
+use crate::sync::provider::FetchResult;
+
+/// The provider accounts one answer of a connection lists, which says whether an id is still in
+/// use.
+pub(in crate::sync) struct Answered {
+    ids: HashSet<String>,
+    /// Whether the provider reported no error: otherwise an account may be missing from the
+    /// answer and be in use as ever.
+    whole: bool,
+}
+
+impl Answered {
+    pub(in crate::sync) fn of(result: &FetchResult) -> Self {
+        let ids = result.accounts.iter();
+        Self {
+            ids: ids.map(|one| one.provider_account_id.clone()).collect(),
+            whole: result.connection_errors.is_empty(),
+        }
+    }
+
+    fn lists(&self, id: &str) -> bool {
+        self.ids.contains(id)
+    }
+}
+
+fn listing(fields: &ImportedFields) -> Listing<'_> {
+    Listing {
+        posted_on: fields.posted_on,
+        amount_minor: fields.amount_minor,
+        description: fields.description.as_str(),
+    }
+}
 
 /// A record held for the first time.
 struct New {
@@ -111,7 +145,7 @@ impl Apply<'_> {
             .tx
             .find_source(self.connection, &record.provider_id)
             .await?;
-        let Some(existing) = existing else {
+        let Some(mut existing) = existing else {
             let source = self.insert_source(&record, None).await?;
             let relisted = self.relisted.get(&record.provider_id);
             // Under a name that is refused it still leaves what the hold left: its name counts
@@ -129,10 +163,16 @@ impl Apply<'_> {
             self.report.held += 1;
             return Ok(Some(New { source, record }));
         };
-        if existing.provider_account != self.provider_account {
-            return Err(SyncError::Invalid(RECORD_MOVED));
-        }
         record.keep_known_date(&existing);
+        if existing.provider_account != self.provider_account {
+            existing = self.take_over(existing, &record).await?;
+        }
+        if existing.transaction.is_some() {
+            // History that stayed when the binding ended: it goes on from what the bank says
+            // then once this one is bound to that account.
+            self.tx.sight_source(existing.id, self.now).await?;
+            return Ok(None);
+        }
         self.tx
             .update_source(existing.id, record.update(self.now))
             .await?;
@@ -141,6 +181,95 @@ impl Apply<'_> {
         }
         known.push(existing);
         Ok(None)
+    }
+
+    /// Whether `other`, of the same connection, is an old id of this provider account's bank
+    /// account, as far as anyone can tell: it feeds nothing, and the bank no longer listed it
+    /// when it last listed this one. Two that one answer lists are two bank accounts, whichever
+    /// is applied first, and an answer that isn't whole doesn't say what is gone.
+    async fn is_replaced(&mut self, other: ProviderAccountId) -> Result<bool, SyncError> {
+        let other = self.tx.get_provider_account(other).await?;
+        let own = self.tx.get_provider_account(self.provider_account).await?;
+        let gone = self
+            .answered
+            .is_none_or(|answer| answer.whole && !answer.lists(&other.provider_account_id));
+        Ok(gone && other.account.is_none() && other.last_seen_at < own.last_seen_at)
+    }
+
+    /// `known`, stored under another provider account, is listed under this one as `record`: it
+    /// is this one's from now on, and stays in the transaction it is in or left.
+    ///
+    /// # Errors
+    ///
+    /// [`SyncError::Invalid`] when the other isn't an old id of this one, or `record` isn't
+    /// evidently the same purchase; storage failures.
+    async fn take_over(
+        &mut self,
+        mut known: SourceRecord,
+        record: &Record,
+    ) -> Result<SourceRecord, SyncError> {
+        let [earlier, later] = [&known.fields, &record.fields].map(listing);
+        let same = known.currency == record.currency && is_same_purchase(&earlier, &later);
+        if !same || !self.is_replaced(known.provider_account).await? {
+            return Err(SyncError::Invalid(RECORD_MOVED));
+        }
+        let own = self.provider_account;
+        if let Some(transaction) = known.transaction {
+            let changes = AuditChanges::new().set("source", known.id).change(
+                "provider_account",
+                known.provider_account,
+                own,
+            );
+            self.audit("transaction.move_source", transaction, changes)
+                .await?;
+        } else {
+            let from = self.taken_over.entry(known.provider_account).or_default();
+            from.push(known.id);
+        }
+        self.tx.rehome_source(known.id, own).await?;
+        known.provider_account = own;
+        Ok(known)
+    }
+
+    /// [`Apply::take_over`] for a provider account that feeds `account`.
+    ///
+    /// # Errors
+    ///
+    /// As there, and [`SyncError::Invalid`] when the transaction is in another account.
+    pub(super) async fn rehome(
+        &mut self,
+        account: &AccountRecord,
+        known: SourceRecord,
+        record: &Record,
+    ) -> Result<SourceRecord, SyncError> {
+        if let Some(transaction) = known.transaction {
+            if self.tx.get_transaction(transaction).await?.account != account.id {
+                return Err(SyncError::Invalid(RECORD_MOVED));
+            }
+            self.touched.insert(transaction);
+        } else {
+            self.tx.leave_behind(known.id).await?;
+        }
+        self.take_over(known, record).await
+    }
+
+    /// Audits the held records taken over, which are in no transaction to say it of: one entry
+    /// for each provider account they were held for.
+    pub(super) async fn audit_taken_over(&mut self) -> Result<(), SyncError> {
+        for (from, records) in std::mem::take(&mut self.taken_over) {
+            let records: Vec<String> = records.iter().map(ToString::to_string).collect();
+            let entry = AuditEntry {
+                actor: sync_actor(),
+                action: "provider_account.take_over_records".to_owned(),
+                entity_type: "provider_account".to_owned(),
+                entity_id: self.provider_account.to_string(),
+                changes: AuditChanges::new()
+                    .set("from", from)
+                    .set("sources", records.join(",")),
+            };
+            self.tx.append_audit(self.now, &entry).await?;
+        }
+        Ok(())
     }
 
     /// `source`, a new held record, says it replaces the one its provider calls `named`: if

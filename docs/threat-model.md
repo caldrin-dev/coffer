@@ -341,7 +341,8 @@
     Reconnecting a connection keeps them, as it keeps held records: new
     credentials may be a different login at the provider, and what the old one
     reported stays until a bind brings it in or the connection is removed.
-  - **Unbinding takes history out of an account** (spec §8.4), so it and its preview need what
+  - **Unbinding takes history out of an account,** or with `history: keep` ends only the binding and the
+    open holds (spec §8.4). Either way it and its preview need what
     binding needs: `write`, `everything`, and `all` at `write` for a token with grants. All of it is
     decided before anything is looked up, so a provider account feeding a hidden account is refused
     exactly like one that doesn't exist. The request names the account it is bound to now, and a
@@ -351,19 +352,32 @@
     reach it through one. A token holding that access can still unbind and then remove the
     connection. The records of the deleted transactions then stay in the database, but nothing in
     coffer can bind them again: only a backup brings those transactions back.
+  - **A bank account's new id takes over the old one's records** only within one connection, when the
+    provider lists a transaction id it listed under the old one. The old one has to be unbound by a member and
+    missing from the same answer, one without errors; the record has to be near the stored one in days and
+    agree in amount, or in words with an amount within 20%; and a transaction has to be in the account the new one
+    feeds. Anything else fails that account's sync and changes nothing. So a provider can't move a record between two
+    accounts in use, which are those bound and those its answer lists, unbound ones included, in whatever order. One that
+    leaves out an unbound account without reporting an error can still have a record of it move, but only as
+    the same purchase. Each move is audited (`transaction.move_source`, and
+    `provider_account.take_over_records` for held records).
   - **An imported transaction can be deleted by hand once no bank record explains it** (spec §8.4), with
     the access deleting one entered by hand needs: `write` on its account, and `everything` for a token.
     One that holds a record, or whose record is held for the next bind, is refused under the write
-    lock, so no token can take an imported purchase a bank still reports out of the household's numbers this way.
+    lock, so no token can take a posted purchase a bank still reports out of the household's numbers this way. A
+    pending one can go sooner: unbinding with the history kept, or dismissing the unbound provider account,
+    ends its hold, and both need the access a bind needs.
     That refusal says that a record is held, to someone who can already write to the transaction,
     and nothing of the provider account or connection. Each deletion is audited with the member
     and token, and there is no MCP tool for it.
-  - **Removing or forgetting a connection ends its open holds** (spec §8.4), in the removal's
-    transaction and with the access the removal needs. Only pending records go. A transaction a
+  - **Removing or forgetting a connection ends its open holds** (spec §8.4), and so do unbinding a provider
+    account with its history kept and dismissing one, for that one's. It happens in the same
+    transaction and with the access the operation needs. Only pending records go. A transaction a
     person did something with is kept and flagged, and each one deleted, kept or handed over is
-    audited as `system:sync`, beside the member's or token's `connection.remove` or
-    `connection.forget`. Held records of an unbound provider account have no transaction, so
-    they go without an entry of their own, as in a sync.
+    audited as `system:sync`, beside the member's or token's `connection.remove`,
+    `connection.forget`, `provider_account.unbind` or `provider_account.dismiss`. Held records of an unbound provider account have no transaction, so
+    they go without an entry of their own, as in a sync; `provider_account.unbind` and
+    `provider_account.dismiss` say how many holds ended (`holds_ended`).
   - **A bind after an unbind moves what was written.** The kept transactions go to the account
     it names with their notes and splits, so a token granted only that account can then read
     them, whatever account they were written on. The member who binds decides that, and the

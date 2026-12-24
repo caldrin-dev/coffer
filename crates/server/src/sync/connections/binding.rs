@@ -219,6 +219,32 @@ impl SyncService {
     }
 }
 
+/// Refuses to have `current` feed `account` while another provider account of its connection
+/// does, or while its own history is in another account.
+async fn ensure_feeds_alone(
+    tx: &mut StoreTx,
+    current: &ProviderAccountRecord,
+    account: AccountId,
+) -> Result<(), SyncError> {
+    // Two that a bank lists side by side are two bank accounts. Only one unbound since can be an
+    // old id of the other.
+    if tx
+        .connection_binding(current.connection, account)
+        .await?
+        .is_some()
+    {
+        return Err(SyncError::Conflict(ACCOUNT_ALREADY_FED));
+    }
+    if tx.has_history_elsewhere(current.id, account).await? {
+        return Err(SyncError::Conflict(
+            "its history was kept in another account: unbind whichever provider account of this \
+             connection feeds that one now, bind this one to it again, then unbind it with its \
+             history removed, and it can be bound here",
+        ));
+    }
+    Ok(())
+}
+
 /// Binds `provider_account` to `account` inside `tx`, applies its held
 /// records, brings in its kept balances and gives the account the balance last
 /// reported, none of them over a snapshot already there. Returns the account's
@@ -244,16 +270,7 @@ async fn bind_in(
     if target.closed_at.is_some() {
         return Err(SyncError::Conflict(ACCOUNT_CLOSED));
     }
-    // Two provider accounts of one connection feeding one account would
-    // import every record twice, and matching never pairs records of the
-    // same connection.
-    if tx
-        .connection_binding(current.connection, account)
-        .await?
-        .is_some()
-    {
-        return Err(SyncError::Conflict(ACCOUNT_ALREADY_FED));
-    }
+    ensure_feeds_alone(tx, &current, account).await?;
     let currency =
         Currency::parse(&current.currency_raw).map_err(|_| SyncError::CurrencyMismatch)?;
     if currency != target.currency {

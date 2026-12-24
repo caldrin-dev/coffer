@@ -19,7 +19,8 @@ use super::results::{AccountOutcome, Totals, joined_errors, outcome};
 use super::{ReportedBalance, SyncService, record_balance, same_credentials, still_current};
 use crate::sync::SyncError;
 use crate::sync::apply::{
-    AccountBatch, ApplyReport, Coverage, apply_account_batch_beside, sync_actor, valid_provider_id,
+    AccountBatch, Answered, ApplyReport, Beside, Coverage, RECORD_MOVED,
+    apply_account_batch_beside, sync_actor, valid_provider_id,
 };
 use crate::sync::dating::Zones;
 use crate::sync::provider::{
@@ -36,6 +37,15 @@ const RELEASE_OUTGROWN_REASON: &str =
     "the fetch holds more records for the account than the member agreed to";
 const RECORDS_GIVEN_UP: &str =
     "records of this account that could not be stored were given up, as a member asked";
+
+/// What an account says when storing its data failed with `err`: fixed text, so that nothing
+/// of the provider's or of a record shows.
+pub(super) fn account_error(err: &SyncError) -> &'static str {
+    match err {
+        SyncError::Invalid(RECORD_MOVED) => RECORD_MOVED,
+        _ => ACCOUNT_NOT_STORED,
+    }
+}
 
 /// What an account's fetched data means for the cursor; nothing for a
 /// provider without one.
@@ -186,7 +196,8 @@ async fn record_pass(
     let accounts: Vec<String> = passed.iter().map(|(id, _)| id.to_string()).collect();
     for (id, _) in passed {
         tx.clear_cursor_hold(*id).await?;
-        if tx.get_provider_account(*id).await?.error.as_deref() == Some(ACCOUNT_NOT_STORED) {
+        let error = tx.get_provider_account(*id).await?.error;
+        if matches!(error.as_deref(), Some(ACCOUNT_NOT_STORED | RECORD_MOVED)) {
             tx.set_provider_account_error(*id, Some(RECORDS_GIVEN_UP.to_owned()))
                 .await?;
         }
@@ -245,6 +256,7 @@ impl SyncService {
             .iter()
             .map(|data| data.provider_account_id.clone())
             .collect();
+        let answered = Answered::of(&result);
         // The accounts a member released, by their provider's id, each with how many records
         // the member agreed to give up.
         let released: HashMap<String, (ProviderAccountId, u32)> = self
@@ -261,7 +273,7 @@ impl SyncService {
         for data in result.accounts {
             let release = released.get(&data.provider_account_id).copied();
             let outcome = self
-                .apply_account(connection.id, data, release, asked)
+                .apply_account(connection.id, data, release, (asked, &answered))
                 .await;
             totals.add(&outcome);
             if totals.connection_removed {
@@ -357,7 +369,7 @@ impl SyncService {
         connection: ConnectionId,
         data: ProviderAccountData,
         released: Option<(ProviderAccountId, u32)>,
-        asked: Asked,
+        (asked, answered): (Asked, &Answered),
     ) -> AccountOutcome {
         let records = Records::of(&data, asked == Asked::Changes);
         // A member asked for the cursor to move past its failing records:
@@ -407,14 +419,14 @@ impl SyncService {
         };
         let coverage = data.coverage;
         match self
-            .try_apply_account(upsert.clone(), data, (&records, release), asked)
+            .try_apply_account(upsert.clone(), data, (&records, release), (asked, answered))
             .await
         {
             Ok(outcome) => outcome,
             Err(err) => {
                 tracing::warn!(connection = %connection, error = ?err, "provider account not applied");
                 match self
-                    .record_account_failure(upsert, &records, coverage)
+                    .record_account_failure(upsert, &records, coverage, account_error(&err))
                     .await
                 {
                     Ok(outcome) => outcome,
@@ -456,7 +468,7 @@ impl SyncService {
         mut upsert: ProviderAccountUpsert,
         data: ProviderAccountData,
         (records, release): (&Records, bool),
-        asked: Asked,
+        (asked, answered): (Asked, &Answered),
     ) -> Result<AccountOutcome, SyncError> {
         let now = upsert.seen_at;
         let connection = upsert.connection;
@@ -506,6 +518,7 @@ impl SyncService {
         if release {
             tx.commit().await?;
             let job = super::released::OneByOne {
+                answered: Some(answered),
                 connection,
                 provider_account: record.id,
                 transactions,
@@ -544,8 +557,11 @@ impl SyncService {
                 coverage,
                 unusable,
             },
-            &HashSet::new(),
-            Some(&zones),
+            Beside {
+                vanishing: &HashSet::new(),
+                zones: Some(&zones),
+                answered: Some(answered),
+            },
         )
         .await?;
         if let Some(balance) = balance {
@@ -568,6 +584,7 @@ impl SyncService {
         upsert: ProviderAccountUpsert,
         records: &Records,
         coverage: Coverage,
+        error: &'static str,
     ) -> Result<AccountOutcome, SyncError> {
         let mut tx = self.store.begin().await?;
         if tx.get_connection(upsert.connection).await?.status == ConnectionStatus::Removed {
@@ -575,7 +592,7 @@ impl SyncService {
         }
         let mut record = tx.upsert_failed_provider_account(upsert).await?;
         start_history(&mut tx, &mut record, coverage).await?;
-        tx.set_provider_account_error(record.id, Some(ACCOUNT_NOT_STORED.to_owned()))
+        tx.set_provider_account_error(record.id, Some(error.to_owned()))
             .await?;
         let hold = records.hold(&mut tx, &record).await?;
         let outcome = settle_failure(&mut tx, &record, records, hold).await?;

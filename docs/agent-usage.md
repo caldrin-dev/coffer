@@ -965,8 +965,10 @@ window of the first answer that lists it: older days were never promised and are
   provider account is meant to stay unbound, so it raises no forecast caution
   and is not counted as waiting to be set up; ask a member first. It stays in
   the list (`unbound=true` included) with `dismissed_at` set, sync keeps
-  tracking it, and binding it later clears the dismissal. `.../restore` takes
-  it back. Both need `write`, are audited as `provider_account.dismiss` and
+  tracking it, and binding it later clears the dismissal. Its open holds end
+  with the dismissal, since the bank may never list them again: a transaction
+  that waited for one can then be deleted. `.../restore` takes the dismissal
+  back, not that. Both need `write`, are audited as `provider_account.dismiss` and
   `provider_account.restore`, and answer 409 for a bound account, a state it
   is already in, or a removed connection.
 - `GET /api/v1/provider-accounts` (`unbound=true` for the unbound ones),
@@ -1056,10 +1058,28 @@ Until the bind, the account lacks what left it, and reports and forecasts change
 remove the connection in between: its records could then never be bound.
 
 **A bank that gives an account a new id is not a wrong binding.** The new id shows as another provider
-account, and the connection's old one still feeds the account. Unbinding the old one to make room takes
-out all the history nobody worked on, and the new one brings back only what its provider still
-reports, often about three months. Older history comes back only when the old one is bound again.
-`oldest_deleted_on` says how far back it goes: tell the member before they decide.
+account, and the connection's old one still feeds the account. Unbind the old one **with its history
+kept**: ask the preview with `?history=keep`, then send `{"account": "<id>", "history": "keep"}`. Every
+posted transaction and balance stays (`history_stays: true`); only its open holds end (`holds_ended`),
+and the transactions those alone explained are in `transactions_deleted` and `transactions_kept`. Then
+bind the new one to the same account. Where it reports the same history again, each purchase counts
+once. What isn't certain is flagged as a possible duplicate and counts twice until the member answers:
+go through `possible_duplicates` with them. Left out, `history` is `remove`, which takes out all the
+history nobody worked on, while the new id brings back often only about three months.
+
+Some banks keep a transaction's id under the new account id. Its record then moves to the new provider
+account, once the old one is unlinked and the bank no longer lists it, and only into the account that
+holds its history. Until it can, the new provider account's `error` says that the bank listed a record
+that belongs to another account of the connection, and nothing of that account is stored at any sync,
+its balance included. While the connection shows an error (`last_error`), nothing moves: an account
+missing from such an answer may still be in use. So one bank's lasting error on a connection shared with
+other banks blocks this at every bank of it, until the error is fixed. A record that isn't recognisably
+the same purchase stays refused while the bank lists it. Dismissing the old provider account clears
+neither, since its posted records stay. With a provider that sends changes, the connection's owner or an
+admin can also give such records up for good on the Connections page, once it shows the sync as held.
+
+Kept by mistake for a wrong binding: the bind to the right account is a 409. Unbind whichever provider
+account of the connection feeds the account it was in now, bind it to that account, unbind it with `remove`, then bind it to the right one.
 
 When the connection was removed, unbinding only ends the binding (`history_stays: true`): every
 transaction and balance stays. The account takes transactions entered by hand without it, since the

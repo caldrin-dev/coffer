@@ -959,10 +959,51 @@ the question or by un-merging them, is an answer about the provider records each
   was entered meanwhile (M9).
 - **Unbinding after the connection was removed only ends the binding.** Nothing could bring its records back, so
   every transaction and balance stays. Such a provider account can't be bound again.
+- **A bank account under a new id keeps its history** when the old provider account is unbound with
+  `history: keep`. `remove`, the default, undoes a wrong binding. With `keep`:
+  - Only the binding ends: posted transactions and balances stay. Its open holds, held ones too, end as
+    in the removal of a connection. What a later sync says of a record in the history, a removal included,
+    changes nothing until it is bound again, and it owns no imported fields. New records are held.
+  - From then on the account can hold records of several provider accounts of one connection. Who reported
+    a purchase is the provider account everywhere in §8.4 (M1 to M6, M8, stale questions, merging, who owns
+    the imported fields), except in M7, which goes on by connection: one bank doesn't date its own
+    purchase in two ways, and beside a second provider daily fares only the old id reported would be asked
+    about with those only the new one does.
+  - A new record never joins a purchase of an old id only by its looks (M3 to M5): it is asked about, or
+    the next day's coffee would go into the last one unseen. The exception is a bank that lists its history
+    again: when at least 5 purchases different in amount or description, of at least 2 days, come back in one
+    sync or bind with exactly their day, amount and description, each such one joins, one for one. One more
+    than there were is new, and one that isn't exact is asked about. Unlike under M8, one that doesn't come
+    back calls nothing off, since a person said that the two are one bank account.
+  - A record that keeps its id under the new account id is the new provider account's from then on, in the
+    transaction it is in, or back in the one it left at a `remove`, whether the new one is bound yet or
+    not. Some banks' ids are unique only within an account, so an id alone proves nothing. All of these
+    have to hold: the old one is unbound; the answer that lists the record doesn't list the old one,
+    whatever the order of its accounts, and reports no error, since an account may be missing from one
+    that does; the record is in the same currency, at most 4 days from the one stored, and of its amount
+    or, under the same words (the key of M3), within the 20% a hold may post with; and the history is in the account
+    the new one feeds, if it feeds one. Anything else fails that provider account's sync, as an id under
+    two accounts always did, and changes nothing. Unlike other failures to store, the next sync meets it
+    again, so the account says so in a fixed text of its own, with what clears it: the connection's error
+    fixed, the old account no longer listed, and for a record that isn't the same purchase only the bank
+    no longer listing it (or, where the cursor is held, a member's release, which gives it up).
+    Dismissing the old account leaves its posted records, so it clears nothing. One bank's lasting error
+    on a shared connection therefore blocks the move at every bank of it. Each move is audited: `transaction.move_source` for one in a
+    transaction, `provider_account.take_over_records` for held ones.
+  - Until the new one is bound, what the bank changes in a record of the history is not kept, so a provider
+    that sends only changes has to say it again after the bind.
+  - Binding another account that isn't the same one, such as a partner's, can join 5 purchases both made by
+    coincidence, and the new record's payee and memo replace the old ones. Unbinding it with `remove` takes
+    its records out again but doesn't restore those texts.
+  - The old one can be bound to the same account again while no other of its connection feeds it, and a third
+    id is treated as the second was. Bound to another account it is a 409, since its history can't be
+    split: bound back, once whichever provider account of the connection feeds that account is unbound,
+    and unbound with `remove`, it can be.
+- **Dismissing a provider account ends its open holds,** as the end of a replaced one does: the bank may never
+  list it again, and a purchase that waited for one could never be deleted. One still listed is held again.
 - **Undoing a wrong binding is an API call**, `GET /api/v1/provider-accounts/{id}/unbind-preview` then
   `POST .../unbind` naming the account it is bound to now (409 when it isn't), with the access of a bind.
-  The preview counts what leaves and what stays, and warns that an account the bank gave a new id would
-  lose the older history the new id doesn't report. A bind answers `rejoined`, `moved`, `left_behind`
+  The preview counts what leaves and what stays, for the choice of `history` it is asked with. A bind answers `rejoined`, `moved`, `left_behind`
   and `records_other_currency`. It is no MCP tool. An unbind takes back the balances that provider
   account reported, and doesn't restore one its sync wrote over, another provider's or a person's of
   the same day: the day stays empty until a balance is reported or recorded for it again. A category
@@ -2137,7 +2178,8 @@ unbound, such as a custodial or charity account, dismisses it and the forecast s
 it. `provider_accounts.dismissed_at` holds when, and a CHECK keeps it NULL on a bound one. A
 dismissed account is still an unbound one in every other way: it stays on `/connections` under its
 connection, marked as dismissed, with an undo; sync keeps tracking its last report, holds its records
-and keeps its balances exactly as for any unbound account, and writes nothing more; if the provider
+and keeps its balances exactly as for any unbound account, and writes nothing more; dismissing ends the
+open holds it has then (§8.4); if the provider
 drops it, it is treated as an unbound one is. It raises no `unbound_provider_account` caution and
 isn't counted among the accounts to set up (the navigation notice), and `suggested_kind` is
 unchanged. It can still be bound, by either route, and binding clears the dismissal. Dismissing and

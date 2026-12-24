@@ -6243,7 +6243,7 @@
           "connections"
         ],
         "summary": "Dismisses an unbound provider account.",
-        "description": "Says an unbound provider account is meant to stay unbound, such as a custodial or charity account: it then raises no forecast caution and is not counted as waiting to be set up. It stays listed, with `dismissed_at` set, and syncs and holds its records as any unbound account does. It can still be bound, which clears the dismissal, and `restoreProviderAccount` takes it back. Audited. Needs `write`; a token with account grants also needs `all` at `write`.",
+        "description": "Says an unbound provider account is meant to stay unbound, such as a custodial or charity account: it then raises no forecast caution and is not counted as waiting to be set up. It stays listed, with `dismissed_at` set, and syncs and holds its records as any unbound account does; the open holds it has now end, so a transaction that waited for one can be deleted. It can still be bound, which clears the dismissal, and `restoreProviderAccount` takes it back. Audited. Needs `write`; a token with account grants also needs `all` at `write`.",
         "operationId": "dismissProviderAccount",
         "parameters": [
           {
@@ -6479,7 +6479,7 @@
           "connections"
         ],
         "summary": "Unbinds a provider account from its account.",
-        "description": "Undoes a binding to the wrong account; `bindProviderAccount` then binds the right one. Transactions only this provider account reported and nobody touched leave the account, and so do the balances it reported. Those a person worked on stay, flagged `source_removed`, until a bind moves them. One entered by hand goes back to what was entered, unflagged, until then. Its records are held, syncs go on holding what they bring, and binding it again brings them back, unless its connection is removed first. An account the bank gave a new id is not a wrong binding: unbinding the old id takes out its older history too, which the new one doesn't report. With two provider accounts bound the wrong way round, unbind both before binding either, on one connection or two: otherwise a purchase alike in both can take the other's note. With the same bank account under a new connection, remove the old connection, or bind the new one before unbinding the old: otherwise each purchase a person worked on comes twice, flagged. When the connection is removed only the binding ends, and the history stays (`history_stays`). Ask `previewUnbindProviderAccount` first. Audited. Needs `write` and every area; a token with account grants also needs `all` at `write`.",
+        "description": "Undoes a binding to the wrong account; `bindProviderAccount` then binds the right one. Transactions only this provider account reported and nobody touched leave the account, and so do the balances it reported. Those a person worked on stay, flagged `source_removed`, until a bind moves them. One entered by hand goes back to what was entered, unflagged, until then. Its records are held, syncs go on holding what they bring, and binding it again brings them back, unless its connection is removed first. An account the bank gave a new id is not a wrong binding: unbind the old id with `history` `keep`, which ends the binding and leaves the history, then bind the new one to the same account. With two provider accounts bound the wrong way round, unbind both before binding either, on one connection or two: otherwise a purchase alike in both can take the other's note. With the same bank account under a new connection, remove the old connection, or bind the new one before unbinding the old: otherwise each purchase a person worked on comes twice, flagged. When the connection is removed only the binding ends, and the history stays (`history_stays`). Ask `previewUnbindProviderAccount` first. Audited. Needs `write` and every area; a token with account grants also needs `all` at `write`.",
         "operationId": "unbindProviderAccount",
         "parameters": [
           {
@@ -6617,6 +6617,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/ProviderAccountId"
+            }
+          },
+          {
+            "name": "history",
+            "in": "query",
+            "description": "What becomes of the history, as `unbindProviderAccount` takes it (default `remove`).",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/UnbindHistory"
             }
           }
         ],
@@ -19357,6 +19366,14 @@
           }
         }
       },
+      "UnbindHistory": {
+        "type": "string",
+        "description": "What becomes of the history an unbound provider account brought.",
+        "enum": [
+          "remove",
+          "keep"
+        ]
+      },
       "UnbindPreview": {
         "allOf": [
           {
@@ -19387,6 +19404,10 @@
           "account": {
             "$ref": "#/components/schemas/AccountId",
             "description": "The account it is bound to now, as `previewUnbindProviderAccount` gave it: the unbind is\nrefused if it was bound to another one since."
+          },
+          "history": {
+            "$ref": "#/components/schemas/UnbindHistory",
+            "description": "`remove` (the default) undoes a wrong binding; `keep` is for a bank account whose id the\nbank replaced, and leaves every posted transaction and balance in the account."
           }
         },
         "additionalProperties": false
@@ -19398,6 +19419,7 @@
           "provider_account",
           "account",
           "history_stays",
+          "holds_ended",
           "records_held",
           "transactions_deleted",
           "oldest_deleted_on",
@@ -19425,7 +19447,13 @@
           },
           "history_stays": {
             "type": "boolean",
-            "description": "Its connection is removed, so nothing could bring its records back: every transaction\nand balance stays in the account as it is and the counts below are 0. The account takes\ntransactions entered by hand since the removal, unless another connection feeds it."
+            "description": "Every posted transaction and balance stays in the account: it was asked for, or the\nconnection is removed, so nothing could bring its records back. `transactions_deleted`\nand `transactions_kept` then count only what its open holds alone explained, and the\nother counts below are 0. Once the connection is removed, the account takes transactions\nentered by hand, unless another connection feeds it."
+          },
+          "holds_ended": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its open holds that end with the binding when the history stays: nothing would say that\nthey posted. Those of the transactions counted below are among them.",
+            "minimum": 0
           },
           "oldest_deleted_on": {
             "type": [
@@ -19441,7 +19469,7 @@
           "records_held": {
             "type": "integer",
             "format": "int32",
-            "description": "Its records, held again until it is bound.",
+            "description": "Its records, held again until it is bound. None when the history stays: the posted ones\nstay in their transactions, and the open holds end.",
             "minimum": 0
           },
           "transactions_deleted": {

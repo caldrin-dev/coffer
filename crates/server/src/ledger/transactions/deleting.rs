@@ -41,8 +41,19 @@ async fn refusal(
     if !transaction.flags.contains(&TransactionFlag::SourceRemoved) {
         return Ok(Some(NOT_MANUAL));
     }
-    let held = tx.awaits_held_record(transaction.id).await?;
-    Ok(held.then_some(RECORD_HELD))
+    if !tx.awaits_held_record(transaction.id).await? {
+        return Ok(None);
+    }
+    let returns = tx
+        .awaits_held_record_in_its_currency(transaction.id)
+        .await?;
+    Ok(Some(if returns {
+        RECORD_HELD
+    } else {
+        "a bank's record of this transaction is held, now in another currency, and returns to it \
+         only if the bank reports it in this one again: it can be deleted once the bank withdraws \
+         that record or its connection is removed"
+    }))
 }
 
 impl Ledger {
