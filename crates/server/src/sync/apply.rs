@@ -63,7 +63,14 @@ pub const RULES_REASON: &str = "system:rules";
 
 const CONNECTION_MISMATCH: &str = "the provider account belongs to another connection";
 const BINDING_MISMATCH: &str = "the account is not the provider account's binding";
-const RECORD_MOVED: &str = "a record moved to another provider account";
+/// Why an account can't take a record that another one of its connection has: unlike any
+/// other failure to store, the next sync meets it again. Dismissing the other account doesn't
+/// clear it, since that leaves its posted records where they are.
+pub(super) const RECORD_MOVED: &str = "the bank listed a record that belongs to another \
+    account of this connection, so it could not be stored. Fix the connection's error if it \
+    shows one. A replaced account's records move over once it is unlinked and the bank no \
+    longer lists it, and only into the account that holds its history; a record that is not \
+    the same purchase stays refused while the bank lists it";
 
 /// The longest provider record id, in characters.
 pub const MAX_PROVIDER_ID_CHARS: usize = 255;

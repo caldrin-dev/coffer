@@ -1067,6 +1067,17 @@ once. What isn't certain is flagged as a possible duplicate and counts twice unt
 go through `possible_duplicates` with them. Left out, `history` is `remove`, which takes out all the
 history nobody worked on, while the new id brings back often only about three months.
 
+Some banks keep a transaction's id under the new account id. Its record then moves to the new provider
+account, once the old one is unlinked and the bank no longer lists it, and only into the account that
+holds its history. Until it can, the new provider account's `error` says that the bank listed a record
+that belongs to another account of the connection, and nothing of that account is stored at any sync,
+its balance included. While the connection shows an error (`last_error`), nothing moves: an account
+missing from such an answer may still be in use. So one bank's lasting error on a connection shared with
+other banks blocks this at every bank of it, until the error is fixed. A record that isn't recognisably
+the same purchase stays refused while the bank lists it. Dismissing the old provider account clears
+neither, since its posted records stay. With a provider that sends changes, the connection's owner or an
+admin can also give such records up for good on the Connections page, once it shows the sync as held.
+
 Kept by mistake for a wrong binding: the bind to the right account is a 409. Unbind whichever provider
 account of the connection feeds the account it was in now, bind it to that account, unbind it with `remove`, then bind it to the right one.
 

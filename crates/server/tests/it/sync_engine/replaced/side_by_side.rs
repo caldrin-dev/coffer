@@ -5,7 +5,7 @@
 use coffer_domain::ids::AccountId;
 use coffer_domain::sync::SyncRunStatus;
 use coffer_server::sync::apply::Coverage;
-use coffer_server::sync::connections::UnbindHistory;
+use coffer_server::sync::connections::{HELD_AFTER_SYNCS, UnbindHistory};
 use coffer_server::sync::provider::{FetchResult, ProviderTransaction};
 use coffer_store::TransactionRecord;
 use jiff::SignedDuration;
@@ -15,6 +15,13 @@ use super::{Bank, By};
 
 /// An account's id and its records.
 type Listed = (&'static str, Vec<ProviderTransaction>);
+
+/// What an account says while the bank lists a record it can't take: no sync alone clears it.
+const MOVED: &str = "the bank listed a record that belongs to another account of this \
+    connection, so it could not be stored. Fix the connection's error if it shows one. A \
+    replaced account's records move over once it is unlinked and the bank no longer lists it, \
+    and only into the account that holds its history; a record that is not the same purchase \
+    stays refused while the bank lists it";
 
 impl Bank {
     /// A run whose answer lists `accounts` in this order, `partial` when the bank says that
@@ -60,6 +67,10 @@ impl Bank {
 
     async fn failed(&self, id: &str) -> bool {
         self.world.provider_account(id).await.error.is_some()
+    }
+
+    async fn says(&self, id: &str) -> Option<String> {
+        self.world.provider_account(id).await.error
     }
 
     /// The day, amount and words of the only transaction of `account`.
@@ -148,28 +159,44 @@ async fn a_held_record_is_not_taken_by_an_account_listed_beside_it() {
 }
 
 /// An account missing from an answer that isn't whole may be in use as ever: nothing is taken
-/// from it. From one that a whole answer no longer lists, it is.
+/// from it, and the account that lists its record says why at every sync, a dismissal of the
+/// old one included. From one that a whole answer no longer lists, it is.
 #[tokio::test]
 async fn an_account_missing_from_a_partial_answer_keeps_its_records() {
     for by in BOTH {
         let mut bank = Bank::new(by).await;
         let out = bank.out();
-        bank.answers(vec![("acct-1", out), ("acct-2", Vec::new())], false)
+        bank.answers(vec![("acct-1", out), ("acct-2", Vec::new())], true)
             .await;
         bank.unbinds("acct-1", UnbindHistory::Keep).await;
         bank.binds("acct-2", bank.account).await;
         let old = bank.world.provider_account("acct-1").await.id;
 
-        let again = bank.out();
-        bank.answers(vec![("acct-2", again)], true).await;
+        for dismissed in [false, false, true] {
+            let case = format!("{by:?}, dismissed: {dismissed}");
+            if dismissed {
+                let (syncs, alice) = (&bank.world.server.sync, &bank.world.alice);
+                syncs.dismiss_provider_account(alice, old).await.unwrap();
+            }
+            let again = bank.out();
+            let ended = bank.answers(vec![("acct-2", again)], true).await;
 
-        assert!(bank.failed("acct-2").await, "not said, {by:?}");
-        let kept = bank.only(bank.account).await;
-        assert!(kept.sources[0].provider_account == old, "taken, {by:?}");
+            assert_eq!(ended, SyncRunStatus::Partial, "{case}");
+            assert_eq!(bank.says("acct-2").await.as_deref(), Some(MOVED), "{case}");
+            let kept = bank.only(bank.account).await;
+            assert!(kept.sources[0].provider_account == old, "taken, {case}");
+        }
 
         let again = bank.out();
-        // The run may still say that days are missing: the refused answer told of none.
-        bank.answers(vec![("acct-2", again)], false).await;
+        let ended = bank.answers(vec![("acct-2", again)], false).await;
+
+        // A window provider was never heard from on this account, so the days before the
+        // window may be missing; changes have no window to fall out of.
+        let expected = match by {
+            By::Window => SyncRunStatus::Partial,
+            By::Cursor => SyncRunStatus::Succeeded,
+        };
+        assert_eq!(ended, expected, "{by:?}");
         assert!(!bank.failed("acct-2").await, "refused for good, {by:?}");
         let goes_on = bank.only(bank.account).await;
         assert!(goes_on.sources[0].provider_account != old, "{by:?}");
@@ -195,11 +222,43 @@ async fn an_id_used_again_for_another_purchase_rewrites_nothing() {
             let coffee = txn("42", bank.world.days_ago(1), "-3.00");
             bank.answers(vec![("acct-2", vec![coffee])], false).await;
 
-            assert!(bank.failed("acct-2").await, "not said, {case}");
+            assert_eq!(bank.says("acct-2").await.as_deref(), Some(MOVED), "{case}");
             let rent = bank.only(bank.account).await;
             assert_eq!(rent.amount_minor, -80_000, "{case}");
         }
     }
+}
+
+/// A bank that sends changes holds its cursor for such a record, and a member may give it up:
+/// the account then says that, not that the record is still to come.
+#[tokio::test]
+async fn a_released_record_that_cannot_move_is_said_given_up() {
+    let mut bank = Bank::new(By::Cursor).await;
+    let out = bank.out();
+    bank.answers(vec![("acct-1", out), ("acct-2", Vec::new())], false)
+        .await;
+    bank.unbinds("acct-1", UnbindHistory::Keep).await;
+    bank.binds("acct-2", bank.account).await;
+    let day = bank.world.days_ago(1);
+    let coffee = || vec![("acct-2", vec![txn("7", day, "-3.00")])];
+    for _ in 0..HELD_AFTER_SYNCS {
+        bank.answers(coffee(), false).await;
+    }
+    let (syncs, alice) = (&bank.world.server.sync, &bank.world.alice);
+    let connections = syncs.list_connections(alice).await.unwrap();
+    let held = connections.into_iter().next().unwrap().held_cursor.unwrap();
+    syncs
+        .release_held_cursor(alice, bank.world.connection, &held.shown)
+        .await
+        .unwrap();
+
+    bank.answers(coffee(), false).await;
+
+    assert_eq!(
+        bank.says("acct-2").await.as_deref(),
+        Some("records of this account that could not be stored were given up, as a member asked")
+    );
+    assert_eq!(bank.only(bank.account).await.amount_minor, -10_000);
 }
 
 /// A bank that sends changes lists the history once under the new id, before the binding, and

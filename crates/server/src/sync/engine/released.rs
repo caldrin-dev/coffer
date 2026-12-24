@@ -7,7 +7,7 @@ use coffer_domain::ids::{ConnectionId, ProviderAccountId, SourceRecordId};
 use coffer_store::{AccountRecord, ConnectionStatus, ProviderAccountRecord, StoreTx};
 use jiff::Timestamp;
 
-use super::accounts::ACCOUNT_NOT_STORED;
+use super::accounts::{ACCOUNT_NOT_STORED, account_error};
 use super::results::AccountOutcome;
 use super::{ReportedBalance, SyncService, record_balance};
 use crate::sync::SyncError;
@@ -110,6 +110,8 @@ impl SyncService {
             ..ApplyReport::default()
         };
         let mut failing = 0_u32;
+        // What the account says if the cursor stays and they are still to store.
+        let mut why = ACCOUNT_NOT_STORED;
         let mut batches: VecDeque<(Vec<&NormalizedTransaction>, Vec<String>)> =
             with_those_they_name(&job.transactions)
                 .into_iter()
@@ -132,6 +134,9 @@ impl SyncService {
                     Attempt::ConnectionRemoved => return Ok(AccountOutcome::ConnectionRemoved),
                     Attempt::Failed(err) => {
                         tracing::warn!(error = ?err, "a provider record was not applied");
+                        if account_error(&err) != ACCOUNT_NOT_STORED {
+                            why = account_error(&err);
+                        }
                     }
                 }
             }
@@ -166,11 +171,8 @@ impl SyncService {
             tx.set_provider_account_applied(job.provider_account, job.now)
                 .await?;
         } else {
-            tx.set_provider_account_error(
-                job.provider_account,
-                Some(ACCOUNT_NOT_STORED.to_owned()),
-            )
-            .await?;
+            tx.set_provider_account_error(job.provider_account, Some(why.to_owned()))
+                .await?;
         }
         tx.commit().await?;
         if failing == 0 {

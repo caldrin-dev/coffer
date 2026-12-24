@@ -983,7 +983,12 @@ the question or by un-merging them, is an answer about the provider records each
     that does; the record is in the same currency, at most 4 days from the one stored, and of its amount
     or, under the same words (the key of M3), within the 20% a hold may post with; and the history is in the account
     the new one feeds, if it feeds one. Anything else fails that provider account's sync, as an id under
-    two accounts always did, and changes nothing. Each move is audited: `transaction.move_source` for one in a
+    two accounts always did, and changes nothing. Unlike other failures to store, the next sync meets it
+    again, so the account says so in a fixed text of its own, with what clears it: the connection's error
+    fixed, the old account no longer listed, and for a record that isn't the same purchase only the bank
+    no longer listing it (or, where the cursor is held, a member's release, which gives it up).
+    Dismissing the old account leaves its posted records, so it clears nothing. One bank's lasting error
+    on a shared connection therefore blocks the move at every bank of it. Each move is audited: `transaction.move_source` for one in a
     transaction, `provider_account.take_over_records` for held ones.
   - Until the new one is bound, what the bank changes in a record of the history is not kept, so a provider
     that sends only changes has to say it again after the bind.
