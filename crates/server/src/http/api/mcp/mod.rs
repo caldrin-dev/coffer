@@ -142,6 +142,9 @@ async fn answer(
         Ok(ApiActor(actor)) => actor,
         Err(problem) => return problem.into_response(),
     };
+    if let Err(problem) = agents_only(&actor) {
+        return problem.into_response();
+    }
     parts.extensions.insert(actor);
     let lateness = parts.extensions.get::<Lateness>().cloned();
     let handled = service.handle(Request::from_parts(parts, body));
@@ -370,9 +373,41 @@ fn took_too_long() -> Problem {
     .with_detail(READ_IT_BACK.to_owned())
 }
 
+/// Refuses the phone app: what a person does goes through the JSON API.
+fn agents_only(actor: &Actor) -> Result<(), Problem> {
+    if actor.is_person() {
+        return Err(
+            Problem::new(StatusCode::FORBIDDEN, ProblemCode::Forbidden, "Forbidden")
+                .with_detail("this endpoint takes an agent token only".to_owned()),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use coffer_domain::identity::{Role, Scope, Via};
+    use coffer_domain::ids::{AgentTokenId, AppSessionId, MemberId};
+    use coffer_domain::policy::TokenAreas;
+
     use super::*;
+
+    #[test]
+    fn an_app_session_is_refused_and_an_agent_token_is_not() {
+        let by = |via| Actor {
+            member: MemberId::new(),
+            role: Role::Admin,
+            via,
+        };
+        let refused = agents_only(&by(Via::App(AppSessionId::new()))).unwrap_err();
+        assert_eq!(refused.into_response().status(), StatusCode::FORBIDDEN);
+        let agent = Via::Agent {
+            token: AgentTokenId::new(),
+            scope: Scope::Read,
+            areas: TokenAreas::NONE,
+        };
+        assert!(agents_only(&by(agent)).is_ok());
+    }
 
     fn slots(free: usize) -> Arc<Semaphore> {
         Arc::new(Semaphore::new(free))

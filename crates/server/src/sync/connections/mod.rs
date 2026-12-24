@@ -285,7 +285,7 @@ fn visible(access: &AccountAccess, provider_account: &ProviderAccountRecord) -> 
 fn requester(actor: &Actor) -> (MemberId, Option<AgentTokenId>) {
     let agent = match actor.via {
         Via::Agent { token, .. } => Some(token),
-        Via::Session(_) => None,
+        Via::Session(_) | Via::App(_) => None,
     };
     (actor.member, agent)
 }

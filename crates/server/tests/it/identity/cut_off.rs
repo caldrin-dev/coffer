@@ -3,13 +3,15 @@
 
 use super::{audit, label, session, username, with_admin, with_bob};
 use axum::http::StatusCode;
-use coffer_domain::audit::AuditChanges;
-use coffer_domain::identity::{Role, Scope};
-use coffer_domain::ids::{MemberId, PasskeyId};
-use coffer_domain::policy::TokenAreas;
+use coffer_domain::audit::{AuditActor, AuditChanges};
+use coffer_domain::identity::{Actor, AppLabel, Role, Scope, Via};
+use coffer_domain::ids::{AppSessionId, MemberId, PasskeyId};
+use coffer_domain::policy::{AccountAccess, AccountLevel, DenyReason, TokenAreas};
+use coffer_domain::time::Clock as _;
 use coffer_server::auth::AuthError;
 use coffer_server::testkit::browser::Browser;
 use coffer_server::testkit::{TestServer, link_token};
+use coffer_store::{NewAppSession, StoreError};
 use jiff::SignedDuration;
 use secrecy::ExposeSecret as _;
 
@@ -157,6 +159,209 @@ async fn a_refused_removal_ends_nothing() {
         "still signed in"
     );
     assert_eq!(ended(&server, alice).await, []);
+}
+
+/// `member` in the phone app, and another sign-in whose code wasn't exchanged yet.
+async fn with_apps(server: &TestServer, member: MemberId) -> (Actor, AppSessionId) {
+    let now = server.clock.now();
+    let mut ids = Vec::new();
+    let mut tx = server.store.begin().await.unwrap();
+    for name in ["phone", "tablet"] {
+        let new = NewAppSession {
+            member,
+            label: AppLabel::parse(name).unwrap(),
+            created_at: now,
+            waits_until: now.checked_add(SignedDuration::from_mins(1)).unwrap(),
+        };
+        ids.push(tx.insert_app_session(new).await.unwrap());
+    }
+    let mut hash = [0; 32];
+    hash[..16].copy_from_slice(ids[0].as_uuid().as_bytes());
+    tx.start_app_session(ids[0], hash, now).await.unwrap();
+    tx.commit().await.unwrap();
+    let role = server.store.get_member(member).await.unwrap().role;
+    let app = Actor {
+        member,
+        role,
+        via: Via::App(ids[0]),
+    };
+    assert_eq!(server.access.current(&app, now).await.unwrap(), app);
+    (app, ids[1])
+}
+
+/// Neither app of [`with_apps`] can do anything any more, and the log says who ended each.
+async fn assert_apps_ended(
+    server: &TestServer,
+    (app, waiting): (Actor, AppSessionId),
+    by: MemberId,
+) {
+    let now = server.clock.now();
+    assert!(matches!(
+        server.access.current(&app, now).await,
+        Err(AuthError::Unauthenticated)
+    ));
+    assert!(
+        matches!(
+            server.store.begin_for(&app, now).await,
+            Err(StoreError::ActorGone)
+        ),
+        "a write in flight"
+    );
+    let mut tx = server.store.begin().await.unwrap();
+    assert!(
+        matches!(
+            tx.start_app_session(waiting, [9; 32], now).await,
+            Err(StoreError::NotFound)
+        ),
+        "a code from before"
+    );
+    drop(tx);
+
+    let entries: Vec<_> = audit(server)
+        .await
+        .into_iter()
+        .filter(|event| event.action == "app_session.end")
+        .collect();
+    let by = AuditActor::Member {
+        member: by,
+        agent: None,
+    };
+    assert_eq!(entries.len(), 2);
+    for (entry, (id, name)) in entries
+        .iter()
+        .zip([(app.app().unwrap(), "phone"), (waiting, "tablet")])
+    {
+        assert!(entry.actor == by, "{name}: who ended it");
+        assert!(entry.entity_id == id.to_string(), "{name}: which");
+        assert!(
+            entry.changes
+                == AuditChanges::new()
+                    .set("member", app.member)
+                    .set("label", name),
+            "{name}: whose"
+        );
+    }
+}
+
+#[tokio::test]
+async fn removing_a_passkey_ends_the_members_apps() {
+    let (server, _, alice) = with_admin().await;
+    let (_, bob) = with_bob(&server, alice).await;
+    let removed = with_second_passkey(&server, alice).await;
+    let apps = with_apps(&server, alice).await;
+    let (bobs, _) = with_apps(&server, bob).await;
+
+    server
+        .identity
+        .remove_passkey(
+            &session(alice, Role::Admin),
+            coffer_server::auth::Check::AssumedForTests,
+            removed,
+        )
+        .await
+        .unwrap();
+
+    assert_apps_ended(&server, apps, alice).await;
+    let now = server.clock.now();
+    assert!(
+        server.access.current(&bobs, now).await.is_ok(),
+        "another member's stays"
+    );
+}
+
+#[tokio::test]
+async fn enrolling_again_ends_the_members_apps() {
+    let (server, _, alice) = with_admin().await;
+    let apps = with_apps(&server, alice).await;
+    let link = server
+        .identity
+        .cli_admin_reenroll(&username("alice"))
+        .await
+        .unwrap();
+    let (ceremony, options) = server
+        .identity
+        .begin_enrollment(&link_token(&link), None, None)
+        .await
+        .unwrap();
+    let credential = server.authenticator().register(options).unwrap();
+
+    server
+        .identity
+        .finish_enrollment(ceremony, label("new phone"), credential)
+        .await
+        .unwrap();
+
+    assert_apps_ended(&server, apps, alice).await;
+}
+
+#[tokio::test]
+async fn disabling_a_member_ends_their_apps() {
+    let (server, _, alice) = with_admin().await;
+    let (_, bob) = with_bob(&server, alice).await;
+    let apps = with_apps(&server, bob).await;
+
+    server
+        .identity
+        .disable_member(&session(alice, Role::Admin), bob)
+        .await
+        .unwrap();
+
+    assert_apps_ended(&server, apps, alice).await;
+}
+
+/// An admin's app reads and writes every account, and reaches nobody's access.
+#[tokio::test]
+async fn an_admins_app_is_refused_what_gives_or_takes_access() {
+    let (server, _, alice) = with_admin().await;
+    let (_, bob) = with_bob(&server, alice).await;
+    let (app, _) = with_apps(&server, alice).await;
+    let passkey = server.store.list_passkeys(alice).await.unwrap()[0].id;
+    let identity = &server.identity;
+    let assumed = || coffer_server::auth::Check::AssumedForTests;
+
+    assert_eq!(
+        server.access.resolve(&app).await.unwrap(),
+        AccountAccess::Uniform(AccountLevel::Write)
+    );
+    for (what, answer) in [
+        (
+            "list tokens",
+            server.agent_tokens.list_all(&app).await.map(drop),
+        ),
+        (
+            "add a passkey",
+            identity.begin_add_passkey(&app).await.map(drop),
+        ),
+        (
+            "remove a passkey",
+            identity.remove_passkey(&app, assumed(), passkey).await,
+        ),
+        (
+            "invite",
+            identity
+                .create_invite(&app, assumed(), Role::Admin, None)
+                .await
+                .map(drop),
+        ),
+        (
+            "re-enroll",
+            identity
+                .create_reenroll(&app, assumed(), bob)
+                .await
+                .map(drop),
+        ),
+        (
+            "set a role",
+            identity.set_role(&app, assumed(), bob, Role::Admin).await,
+        ),
+        ("disable", identity.disable_member(&app, bob).await),
+    ] {
+        assert!(
+            matches!(&answer, Err(AuthError::Denied(denied))
+                if denied.reason == DenyReason::SessionRequired),
+            "{what}"
+        );
+    }
 }
 
 /// Both orders of a use and the removal must leave the session ended: recording the use

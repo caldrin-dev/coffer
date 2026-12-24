@@ -29,7 +29,9 @@ impl Writer {
             (_, AuditActor::System { .. })
             | (Self::Ceremony, AuditActor::Member { agent: None, .. }) => true,
             (Self::Actor(actor), by) => actor == by,
-            (Self::System | Self::Ceremony, AuditActor::Member { .. }) => false,
+            (Self::System | Self::Ceremony, AuditActor::Member { .. } | AuditActor::App { .. }) => {
+                false
+            }
         };
         if checked {
             Ok(())
@@ -43,8 +45,9 @@ impl Writer {
 
 impl Store {
     /// Start a write transaction for what `actor` asked, as [`Store::begin`] does, and check
-    /// inside it that the actor still holds: the session or token is neither ended nor
-    /// expired at `now`, the member isn't disabled, and one who came as an admin still is.
+    /// inside it that the actor still holds: the session, app session or token is neither
+    /// ended nor expired at `now`, the member isn't disabled, and one who came as an admin
+    /// still is.
     ///
     /// # Errors
     ///
@@ -60,6 +63,16 @@ impl Store {
                  AND c.idle_expires_at > ? AND c.absolute_expires_at > ?",
             )
             .bind(session.to_string())
+            .bind(actor.member.to_string())
+            .bind(now)
+            .bind(now),
+            Via::App(app) => sqlx::query(
+                "SELECT m.role FROM app_sessions c JOIN members m ON m.id = c.member_id \
+                 WHERE c.id = ? AND m.id = ? AND m.disabled_at IS NULL \
+                 AND c.token_hash IS NOT NULL AND c.ended_at IS NULL \
+                 AND c.idle_expires_at > ? AND c.absolute_expires_at > ?",
+            )
+            .bind(app.to_string())
             .bind(actor.member.to_string())
             .bind(now)
             .bind(now),
@@ -97,7 +110,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use coffer_domain::ids::{AgentTokenId, MemberId};
+    use coffer_domain::ids::{AgentTokenId, AppSessionId, MemberId};
 
     use super::*;
 
@@ -123,5 +136,25 @@ mod tests {
         assert!(Writer::Ceremony.check(&person).is_ok());
         assert!(Writer::System.check(&server).is_ok());
         assert!(Writer::Actor(person).check(&server).is_ok());
+    }
+
+    /// The app is never taken for its member proving who they are.
+    #[test]
+    fn an_app_session_is_recorded_only_where_it_was_checked() {
+        let member = MemberId::new();
+        let by = |app| AuditActor::App { member, app };
+        let app = by(AppSessionId::new());
+        let other = by(AppSessionId::new());
+        let person = AuditActor::Member {
+            member,
+            agent: None,
+        };
+
+        assert!(Writer::System.check(&app).is_err());
+        assert!(Writer::Ceremony.check(&app).is_err());
+        assert!(Writer::Actor(person.clone()).check(&app).is_err());
+        assert!(Writer::Actor(app.clone()).check(&person).is_err());
+        assert!(Writer::Actor(app.clone()).check(&other).is_err());
+        assert!(Writer::Actor(app.clone()).check(&app).is_ok());
     }
 }

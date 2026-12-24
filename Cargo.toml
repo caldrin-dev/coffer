@@ -85,6 +85,9 @@ base64 = "0.23.1"
 # Splits a statement a person shares (crates/server/src/statement).
 csv = "1.4.0"
 subtle = "2.6.1"
+# The PKCE challenge of an app signing in (crates/server/src/auth/app_sessions.rs), which its
+# RFC fixes to SHA-256. No new crate in Cargo.lock.
+sha2 = { version = "0.11.3", default-features = false }
 http = "1.4"
 # The trait of a request's body, for the one that has a deadline (crates/server/src/http/late_body.rs).
 # No new crate in Cargo.lock: http bodies already come through it.

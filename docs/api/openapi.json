@@ -912,6 +912,293 @@
         ]
       }
     },
+    "/api/v1/app-sessions": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Exchange a sign-in code for a token.",
+        "description": "Signs the phone app in: exchanges the one-use code of coffer's sign-in page, with the verifier only the app holds, for the token it uses from then on. Takes no credential. A wrong, used or expired code, a wrong verifier and an access ended meanwhile all get the same answer, and any try spends the code.",
+        "operationId": "createAppSession",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAppSession"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The app is signed in; the token is shown only here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAppSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/app-sessions/current": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "The app session the request came with.",
+        "description": "Who the phone app is signed in as, and until when. Only for an app's own token: an agent token gets a 404, and asks `GET /api/v1/me` instead.",
+        "operationId": "getAppSession",
+        "responses": {
+          "200": {
+            "description": "The app's session and its member.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSessionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Sign the app out.",
+        "description": "Signs the phone app out: its token stops working at once. Only for an app's own token.",
+        "operationId": "endAppSession",
+        "responses": {
+          "204": {
+            "description": "The app is signed out."
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/audit": {
       "get": {
         "tags": [
@@ -10939,6 +11226,49 @@
           }
         }
       },
+      "AppSessionId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "UUIDv7"
+      },
+      "AppSessionView": {
+        "type": "object",
+        "description": "A phone app signed in as a member, without its token.",
+        "required": [
+          "id",
+          "label",
+          "member",
+          "started_at",
+          "expires_at",
+          "latest_expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ends if the app isn't used again. Each use moves it."
+          },
+          "id": {
+            "$ref": "#/components/schemas/AppSessionId"
+          },
+          "label": {
+            "type": "string",
+            "description": "What the app calls the device it runs on."
+          },
+          "latest_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ends however much the app is used."
+          },
+          "member": {
+            "$ref": "#/components/schemas/MemberView"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "AttributionView": {
         "type": "object",
         "description": "Who made a change: a member, possibly through one of their agent\ntokens, or the system with its reason.",
@@ -10999,10 +11329,11 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "A member, through a session (`agent` is `null`) or an agent token.",
+            "description": "A member, through an agent token, the phone app, or a browser session when both `agent`\nand `app` are `null`.",
             "required": [
               "member",
               "agent",
+              "app",
               "kind"
             ],
             "properties": {
@@ -11010,6 +11341,16 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/AgentTokenId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "app": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AuditAppView"
                   },
                   {
                     "type": "null"
@@ -11049,6 +11390,27 @@
           }
         ],
         "description": "Who made an audited change."
+      },
+      "AuditAppView": {
+        "type": "object",
+        "description": "The phone app a member acted through.",
+        "required": [
+          "id",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/AppSessionId",
+            "description": "The app session."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the app calls its device; `null` when coffer doesn't hold it any more."
+          }
+        }
       },
       "AuditChanges": {
         "type": "object",
@@ -13476,6 +13838,23 @@
           "to": {
             "$ref": "#/components/schemas/PlannedItemId",
             "description": "The planned item of the bucket that was over."
+          }
+        }
+      },
+      "CreatedAppSession": {
+        "type": "object",
+        "description": "An app that has just signed in. It holds a secret, so it has no `Debug`.",
+        "required": [
+          "token",
+          "session"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/AppSessionView"
+          },
+          "token": {
+            "type": "string",
+            "description": "The bearer token of every later request. It is shown only here."
           }
         }
       },
@@ -17073,6 +17452,25 @@
                 "type": "null"
               }
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewAppSession": {
+        "type": "object",
+        "description": "What the app sends to be signed in. It holds secrets, so it has no `Debug`.",
+        "required": [
+          "code",
+          "verifier"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The `code` the sign-in page handed to the app. Any try spends it."
+          },
+          "verifier": {
+            "type": "string",
+            "description": "The text whose SHA-256, in base64url, the app sent as `challenge` when it opened the\nsign-in page."
           }
         },
         "additionalProperties": false

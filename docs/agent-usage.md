@@ -269,9 +269,15 @@ other operation for an agent needs at least `read`:
 `kind` of caution, say). A client must accept a value or a kind it doesn't know, and treat it as
 "other", rather than fail on the answer.
 
+Three operations are the phone app's, not an agent's. `POST /api/v1/app-sessions` takes no token: it
+exchanges the one-use code of coffer's sign-in page, with its verifier, for the app's own token.
+`GET /api/v1/app-sessions/current` says who the app is signed in as and until when, and `DELETE` on the
+same address signs it out. An agent token has no app session, so `GET` answers it 404.
+
 
 - `GET /api/v1/me` identifies the member and token behind the request, and
-  the token's account access.
+  the token's account access. It is about agent tokens: it answers the phone app 403, and says
+  where the app asks instead.
 - `GET /api/v1/members` returns `{"items": [{id, username, display_name, role, disabled_at}]}`.
 - `GET /api/v1/audit` returns `{"items": [...], "next": "<cursor>|null"}`, newest
   first. Query parameters: `entity_type`, `entity_id`, `member`, `agent`

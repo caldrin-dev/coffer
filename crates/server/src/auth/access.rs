@@ -42,6 +42,12 @@ impl AccessResolver {
                 }
                 Via::Session(session)
             }
+            Via::App(app) => {
+                if !self.store.app_session_is_live(member.id, app, now).await? {
+                    return Err(AuthError::Unauthenticated);
+                }
+                Via::App(app)
+            }
             Via::Agent { token, .. } => {
                 let record = match self.store.get_agent_token(token).await {
                     Ok(record) => record,
@@ -83,7 +89,7 @@ impl AccessResolver {
         let actor = *actor;
         async move {
             match actor.via {
-                Via::Session(_) => Ok(account_access_for_scope(&actor)),
+                Via::Session(_) | Via::App(_) => Ok(account_access_for_scope(&actor)),
                 Via::Agent { token, .. } => {
                     let grants = store.token_grants(token).await?;
                     Ok(account_access_with_grants(&actor, &grants))

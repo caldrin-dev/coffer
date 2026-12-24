@@ -1,9 +1,9 @@
 //! Idempotent creates. A client may send `Idempotency-Key` with a create:
 //! the first request with a key is performed, a retry with the same key and
 //! request gets the first response back, and a different request with the
-//! same key is refused. A key belongs to the credential that sent it (the
-//! session or one agent token): tokens of one member may see different
-//! accounts, so one never replays another's response.
+//! same key is refused. A key belongs to one agent token, or to the member
+//! themselves, whose browser sessions and phone apps share it: tokens of one
+//! member may see different accounts, so one never replays another's response.
 //!
 //! [`reserve`] records the key as pending in its own transaction; the
 //! service that creates the resource completes it (with the response) in
@@ -170,13 +170,14 @@ impl Drop for HeldKey {
     }
 }
 
-/// The credential `actor` acts through: its session or its agent token.
+/// Who `actor`'s keys belong to: its agent token or, for a person, the member. The app's are
+/// the member's, so a retry sent after signing in again gets the first answer.
 fn owner(actor: &Actor) -> IdempotencyOwner {
     IdempotencyOwner {
         member: actor.member,
         agent: match actor.via {
             Via::Agent { token, .. } => Some(token),
-            Via::Session(_) => None,
+            Via::Session(_) | Via::App(_) => None,
         },
     }
 }

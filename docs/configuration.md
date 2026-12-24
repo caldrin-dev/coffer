@@ -368,7 +368,9 @@ backup taken before the upgrade. To put a backup back, stop
 coffer, delete the database's `-wal` and `-shm` files, which belong to the file it replaces and
 would damage it, then copy it over the database. Restoring an older backup brings back agent tokens,
 their grants, areas and revocations as they were then, so check them on `/admin/members`
-afterwards.
+afterwards. It also brings back phone apps signed out since the backup, a lost or stolen
+phone's included, which stay signed in until they expire. No admin page lists them: every member
+should check "Phone apps" on `/account` afterwards, or use "Sign out every app" there.
 
 ### A missing or wrong server key
 
@@ -388,13 +390,13 @@ first start after updating from such a version.
 
 If the key is lost for good, stop coffer and run `coffer replace-server-key`, with the same
 `COFFER_SECRET_KEY_FILE` as `serve`. It says which key file it looked at, whether it would make a
-new key or adopt the one there, and how many connections, agent tokens, sessions and links stop
+new key or adopt the one there, and how many connections, agent tokens, sessions, phone apps and links stop
 working, and ends nothing. Check that the file is the one `serve` reads: a key kept elsewhere is
 not lost. With `--old-key-is-lost` it goes on, in one transaction, and can't be undone. If it
 fails after making the key, run it again with the flag before starting coffer:
 
 - It adopts the key file that is there, or makes a new one. Back it up.
-- Every session, agent token and unused link ends. Sign in again with your passkey, which keeps
+- Every session, phone app session, agent token and unused link ends. Sign in again with your passkey, which keeps
   working, and create new tokens.
 - Every connection the key doesn't open asks to be connected again. SimpleFin takes a new setup
   token and keeps its accounts bound. A Plaid connection has to be forgotten on the Connections

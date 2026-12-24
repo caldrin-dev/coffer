@@ -72,11 +72,14 @@ pub struct AuditEventView {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AuditActorView {
-    /// A member, through a session (`agent` is `null`) or an agent token.
+    /// A member, through an agent token, the phone app, or a browser session when both `agent`
+    /// and `app` are `null`.
     Member {
         member: MemberId,
         #[schema(required)]
         agent: Option<AgentTokenId>,
+        #[schema(required)]
+        app: Option<AuditAppView>,
     },
     /// coffer itself, for example a provider sync.
     System {
@@ -85,12 +88,31 @@ pub enum AuditActorView {
     },
 }
 
+/// The phone app a member acted through.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AuditAppView {
+    /// The app session.
+    pub id: coffer_domain::ids::AppSessionId,
+    /// What the app calls its device; `null` when coffer doesn't hold it any more.
+    #[schema(required)]
+    pub label: Option<String>,
+}
+
 impl From<&AuditEvent> for AuditEventView {
     fn from(event: &AuditEvent) -> Self {
         let actor = match &event.actor {
             AuditActor::Member { member, agent } => AuditActorView::Member {
                 member: *member,
                 agent: *agent,
+                app: None,
+            },
+            AuditActor::App { member, app } => AuditActorView::Member {
+                member: *member,
+                agent: None,
+                app: Some(AuditAppView {
+                    id: *app,
+                    label: event.app_label.as_ref().map(ToString::to_string),
+                }),
             },
             AuditActor::System { reason } => AuditActorView::System {
                 reason: reason.clone(),

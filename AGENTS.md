@@ -20,7 +20,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
 
 - `coffer-domain` (`crates/domain`): pure domain types (ids, identity, policy,
   audit entry types, money, transactions, matching, sync run
-  triggers and statuses, clock; `accounts`, with whose money an account is
+  triggers and statuses, clock; `text`, which characters text from outside may hold; `accounts`, with whose money an account is
   (`belonging.rs`) and the guess at a kind from a provider's name (`suggest.rs`); `plan` (planned items, schedules and, in `plan/schedules.rs`, which one each month reads, goals,
   the one rule for which currency of a goal's spending counts (`plan/goal_spending.rs`),
   forecast settings, the emergency fund target per currency, and in `plan/thresholds.rs` the amount
@@ -67,6 +67,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `bills/pauses.rs` the months an item was paused through), the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
+  the phone app's sessions (`app_sessions.rs`, those waiting for their code included, with how long one lasts),
   what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),
   what undoing a binding takes out and puts back (`unbinding.rs`, `rebinding.rs`, and `parted.rs`,
   the records of two provider accounts a bind took apart),
@@ -91,7 +92,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per
-  username), identity (`identity/passkey_use.rs`: a member's passkeys and signing in),
+  username), identity (`identity/links.rs` issues enrollment links; `identity/passkey_use.rs`: a member's passkeys and signing in; `identity/app_sign_in.rs`:
+  a passkey approving the phone app, with the one address its code goes to),
+  `app_sessions.rs` (that code exchanged for the app's token, and the token's life),
   sessions, agent tokens, and in `checks.rs` the passkey asked for again before what outlives
   a session (`checks/allowed.rs` is the one place that says what such a change is refused for,
   before the prompt and again when it is made), with `credentials.rs`, how a stored passkey is read and marked used; the pages
@@ -359,6 +362,9 @@ a throwaway server and seed. What holds it together:
   `impl From<Denied> for Problem`. Whether a planned item exists for an actor
   is decided only by `plan_item_visible`, whose hidden answer is the missing one, and
   whether a connection does only by `connection_visible`.
+- An app session (`Via::App`) is a person but not a browser session. What needs a person and not
+  an agent asks `Actor::is_person`; what gives or takes access asks for `Actor::session`. Whatever
+  ends a member's sessions also calls `sessions::end_apps`, in the same transaction.
 - A write an area opens names its `WriteArea` through `authorize_change`,
   `authorize_account_change` or `authorize_every_account_change`. One that names none
   needs a token holding `everything`, so leaving it out is the safe default. Every API

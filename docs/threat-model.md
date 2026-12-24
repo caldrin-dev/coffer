@@ -67,7 +67,7 @@
   it already allow. It is never logged, shown or audited. `coffer replace-server-key`, for the
   host operator only, goes on without a lost key: in one audited transaction
   (`server_key.replace`, and `connection.key_lost` for each connection) it ends every session,
-  agent token and unused link and erases the sealed credentials the new key can't open. A
+  app session, agent token and unused link and erases the sealed credentials the new key can't open. A
   Plaid token stays sealed, so that removal stays refused and a member has to forget the
   connection as described below, told that its billing goes on. Idempotency keys stay for
   their day: a retry is refused rather than done twice. Accepted risk: a server still running
@@ -194,6 +194,38 @@
   earlier passkeys: the pages say so and where to revoke them, since a lost device that still
   holds a passkey can sign in again until that passkey is removed, and one that had a session
   could have made any of them.
+- **An app session is its member in the household's data, and never in who has access.** The
+  phone app acts through a credential of its own, in its own table, of which only the keyed hash
+  is kept. It has its member's role, every account and every area. It is refused what asks for a
+  browser session (passkeys, agent tokens, enrollment links, forgetting a connection), and managing
+  members and invites by name, so a stolen phone can't make its access permanent or reach another
+  member's. `/mcp` refuses it. It ends after 90 days without use and a year after its passkey at
+  most, and in the same transaction as the member's browser sessions: when a passkey is removed,
+  when the member re-enrolls or is disabled, and when a lost server key is replaced. One a passkey
+  approved whose code wasn't exchanged yet ends too, so no code outlives an end. Each is audited
+  as `app_session.end`, and what the app changes names its session and its label.
+- **Only the member's passkey, on coffer's own page, signs a phone app in.** The page
+  (`/app/sign-in`) opens only for a request with the header `X-Coffer-App`, which a link sent to
+  a member can't carry, and is sealed for 10 minutes under a key derived from the server's to
+  exactly what that request said. The passkey approves that page and nothing else, once: it starts no
+  browser session, and a browser's sign-in approves no app. The page has the default content
+  security policy. The app's name for itself is anyone's text: it is escaped, set apart from the
+  sentence on a line of its own, refused if it holds control, format or blank characters or line
+  breaks, wide spaces or stacked marks enough to push its words onto a line that looks like
+  coffer's or to draw over one, or nothing visible, and proves nothing, as the page says.
+  Pending approvals are kept with the browser sign-ins, so a stranger can't push out a member's by
+  naming them; a flood large enough to push out one kind pushes out both.
+  The code goes only to one address compiled into coffer, which no request can change. It lives 60 seconds in memory
+  as a hash (presented in that time, it can still be accepted a little later, once its turn to write comes), any try spends it, and it is worth nothing without the verifier the app kept, compared by
+  its SHA-256 in constant time. Every failed exchange answers the same. **What remains:** a
+  hostile app on the phone can open this page itself, in its own sign-in sheet, with the begin
+  header and its own verifier, state and name. That is the whole flow run by another client, so
+  neither the verifier, the header, `iss` nor the sheet stops it, and the server can't tell it
+  from coffer's app (RFC 8252 §8.6): only the page's words and the member's passkey stand in the
+  way, and the account page shows the app and ends it. Another app can also register the same
+  private scheme, which the system's sign-in sheet and the verifier cover; and the begin header
+  follows redirects, so a false server can lead to the real page. Only the app's own check that
+  `iss` is the server it opened stops that.
 - **Waiting writes leave the server reading.** Write transactions wait in one line inside the
   process, first come first served, for up to 15 s and without a database connection, so any
   number of them leaves reads and `/healthz` their connections. Only the one whose turn it is
@@ -203,10 +235,11 @@
   either, and a connection that can't be rolled back is closed.
 - **Every write waits in that line, short ones too.** Finishing a sign-in is one: its page and
   its challenge don't wait, but starting the session once the passkey is verified waits behind
-  every write ahead of it. Several long ones, such as a sync's, can make it fail after 15 s
+  every write ahead of it. The phone app's waits twice, for the approval and for the exchange of
+  its code, whose 60 seconds run during the first wait; one that fails has to be begun again. Several long ones, such as a sync's, can make it fail after 15 s
   though none of them lasted that long. No deadline covers a request's waits together.
-- **Recording that a session or token was used waits a second at most in the line,** once a
-  minute, then the request goes on and the next one records it. The second doesn't cover what
+- **Recording that a browser session, an app session or a token was used waits a second at most
+  in the line,** once a minute, then the request goes on and the next one records it. The second doesn't cover what
   follows its turn: behind another process it can wait `SQLite`'s 15 s too. After it, recorded
   or not, the credential and its member are read again, so one whose end was committed meanwhile
   is refused. Behind a write longer than a second, a request can still be let in on a credential
@@ -418,9 +451,10 @@
     it names with their notes and splits, so a token granted only that account can then read
     them, whatever account they were written on. The member who binds decides that, and the
     bind's API description says it.
-  - Idempotency keys belong to the credential that sent them, so a token
-    never receives a stored response another token (or the member's
-    session) earned, and a create is authorized before its key is
+  - Idempotency keys belong to one agent token, or to the member themselves,
+    whose browser sessions and phone apps share them, so a token never receives
+    a stored response another token (or the member) earned, and a create is
+    authorized before its key is
     reserved, so a refused request leaves nothing behind.
 - **Agent tokens can never create, list or revoke tokens, nor issue
   enrollment links.** Those actions require a passkey session, so a leaked
@@ -715,7 +749,9 @@
   - The memory figures are estimates, from the growth of a debug test server's
     memory on macOS with software passkeys: about 1.6 KB a pending sign-in plus
     0.4 KB for each passkey. So a flood holds about 32 MB when members have one
-    passkey and 50 MB at both limits. About 120 MB, if every passkey had the
+    passkey and 50 MB at both limits. A phone app's pending approval holds about 0.5 KB
+    more, by arithmetic and not measured, for the page it approves: about 8 MB more if
+    every place held one. About 120 MB, if every passkey had the
     longest id allowed, is arithmetic. Linux and real authenticators weren't
     measured.
   - A sign-in expires 120 seconds after it began and is refused from then on.

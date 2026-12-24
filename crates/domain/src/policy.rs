@@ -16,6 +16,11 @@
 //! hidden account is answered first, then scope, area and account level. A
 //! session is never limited by areas.
 //!
+//! An app session is its member as a browser session is: every account, every area, the
+//! member's role. What it never may is what asks for a browser session, and
+//! [`Action::ManageMembers`] and [`Action::ManageInvites`], refused by name. Where a person is
+//! needed and either will do, ask [`Actor::is_person`].
+//!
 //! Actions that touch more than one account, or accounts not yet granted,
 //! need an `all` grant ([`AccountAccess::sees_every_account`], checked by
 //! [`authorize_every_account`]):
@@ -81,7 +86,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::identity::{Actor, Role, Scope, Via, role_ceiling};
+use crate::identity::{Actor, Role, Scope, role_ceiling};
 use crate::ids::{AccountId, MemberId, ParseIdError};
 
 pub use areas::{AreaError, AreaSet, EVERYTHING, TokenAreas, WriteArea, validate_areas};
@@ -393,12 +398,12 @@ pub fn account_access_for_scope(actor: &Actor) -> AccountAccess {
 }
 
 /// The access of `actor` holding `grants`: uniform at its scope for a
-/// session or when `grants` is empty, otherwise limited to the grants and
+/// person or when `grants` is empty, otherwise limited to the grants and
 /// capped at its effective scope. A target granted twice keeps its best
 /// level, still capped.
 #[must_use]
 pub fn account_access_with_grants(actor: &Actor, grants: &[TokenGrant]) -> AccountAccess {
-    if grants.is_empty() || matches!(actor.via, Via::Session(_)) {
+    if grants.is_empty() || actor.is_person() {
         return account_access_for_scope(actor);
     }
     let ceiling = grant_ceiling(actor.effective_scope());
@@ -559,6 +564,11 @@ fn decide(actor: &Actor, action: Action, area: Option<WriteArea>) -> Result<(), 
         }
         Action::AccessAccount { .. } => Requirement::Never(DenyReason::AccountHidden),
         Action::ManageOwnCredentials => Requirement::Session,
+        // The app is its member in the household's data only: whoever holds a stolen phone
+        // must not reach the other members' access.
+        Action::ManageMembers | Action::ManageInvites if actor.app().is_some() => {
+            Requirement::Never(DenyReason::SessionRequired)
+        }
         Action::ManageMembers | Action::ManageInvites | Action::ManageHousehold => {
             Requirement::Scope(Scope::Admin)
         }
@@ -566,7 +576,7 @@ fn decide(actor: &Actor, action: Action, area: Option<WriteArea>) -> Result<(), 
         | Action::ReleaseHeldCursor { .. }
         | Action::IssueEnrollmentLink => Requirement::SessionWithScope(Scope::Admin),
     };
-    let session = matches!(actor.via, Via::Session(_));
+    let session = actor.session().is_some();
     let reason = match requirement {
         Requirement::Never(reason) => reason,
         Requirement::Session | Requirement::SessionWithScope(_) if !session => {
