@@ -5,8 +5,9 @@
 //!   the request's [`TagSlot`] before the handler runs, from what it read before it even
 //!   looked the credential up.
 //! - **Only for the phone app.** The state moves with every write, so it would tell an agent
-//!   whose token misses an account that something changed there. No token gets it, limited or
-//!   not, so that a token's answers look alike whatever it may see.
+//!   whose token misses an account that something changed there. No token's answer is tagged,
+//!   limited or not, so that they look alike whatever it may see: one that sees every account
+//!   has `GET /api/v1/changes` to ask.
 //! - **`304` replaces an answer that was given.** The handler always runs, so whatever it
 //!   refuses stays refused, whichever tag came with the request. What a `304` spares is the
 //!   sending; `GET /api/v1/changes` is the question that is cheap to answer.
@@ -37,10 +38,10 @@ pub(super) struct Tag {
 impl TagSlot {
     /// Keeps the state at `moment` for `actor`, if they are the phone app.
     pub(in crate::http) fn fill(&self, household: &HouseholdState, actor: &Actor, moment: Moment) {
-        let Some(app) = actor.app() else {
+        if actor.app().is_none() {
             return;
-        };
-        let state = household.state(&moment, app);
+        }
+        let state = household.state(&moment, actor);
         // Filled already by the same request: the first is the older, and stands.
         let _ = self.0.set(Tag { state, moment });
     }

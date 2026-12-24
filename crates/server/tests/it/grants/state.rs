@@ -1,6 +1,6 @@
 //! `GET /api/v1/changes`, the tags on the phone app's answers and `304`: what moves the state,
-//! that no agent token gets it, and that a refusal stays one. That every operation keeps to it
-//! is walked in `areas/state.rs`.
+//! which agent tokens may ask for it, and that a refusal stays one. That every operation keeps
+//! to it is walked in `areas/state.rs`.
 
 use coffer_domain::policy::{AccountLevel, GrantTarget};
 use coffer_server::household_state::HouseholdState;
@@ -229,10 +229,66 @@ async fn a_tag_that_still_holds_gets_no_body() {
     assert_eq!(full.tag(), Some(format!("W/\"{now}\"").as_str()));
 }
 
+/// It can read everything already, so its state tells it nothing new.
+#[tokio::test]
+async fn a_token_that_sees_every_account_may_ask_what_the_state_is() {
+    let (world, mut auth) = world_with_passkey().await;
+    world.account("One").await;
+    let phone = world.phone(&mut auth).await;
+    let all = vec![grant(GrantTarget::All, AccountLevel::Transactions)];
+    let agents = [
+        world.agent(Scope::Read, Vec::new()).await,
+        world.agent(Scope::Read, all).await,
+    ];
+    let ask_all = async || {
+        let mut states = vec![state_of(&world, &phone).await];
+        for agent in &agents {
+            let answer = read(&world, CHANGES, agent, &[]).await;
+            assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+            assert_eq!(answer.json()["today"], "2027-01-15");
+            states.push(answer.json()["state"].as_str().unwrap().to_owned());
+        }
+        states
+    };
+    let before = ask_all().await;
+    assert_eq!(ask_all().await, before);
+    world.account("Two").await;
+    let after = ask_all().await;
+
+    // Each asker's is its own, and each moved.
+    let different: std::collections::BTreeSet<_> = before.iter().chain(&after).collect();
+    assert_eq!(different.len(), 6);
+    // Its own state sent back is no tag: only the app's answers have one.
+    let sent = format!("W/\"{}\"", after[1]);
+    let again = read(&world, CHANGES, &agents[0], &[("if-none-match", &sent)]).await;
+    assert_eq!((again.status, again.tag()), (StatusCode::OK, None));
+}
+
+/// A token limited to some accounts, though they are all there are, or to balances on one of
+/// them, would learn of what it can't see.
+#[tokio::test]
+async fn a_token_limited_in_what_it_sees_may_not_ask() {
+    let (world, _) = world_with_passkey().await;
+    let (one, two) = (world.account("One").await, world.account("Two").await);
+    let balances = grant(GrantTarget::All, AccountLevel::Balances);
+    let (write, see) = (AccountLevel::Write, AccountLevel::Transactions);
+    for grants in [
+        vec![balances],
+        vec![on(one, see)],
+        vec![on(one, write), on(two, write)],
+        vec![balances, on(one, write), on(two, write)],
+    ] {
+        let agent = world.agent(Scope::Write, grants).await;
+        let answer = read(&world, CHANGES, &agent, &[]).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN);
+        assert_eq!(answer.json()["state"], Value::Null);
+    }
+}
+
 /// Neither a token that misses an account nor one that sees them all: were it only the first,
 /// the headers of its answers would say that something is hidden from it.
 #[tokio::test]
-async fn an_agent_token_learns_nothing_of_the_state() {
+async fn an_agent_tokens_answers_have_no_tag() {
     let (world, mut auth) = world_with_passkey().await;
     let one = world.account("One").await;
     world.account("Two").await;
@@ -241,15 +297,16 @@ async fn an_agent_token_learns_nothing_of_the_state() {
     let sent = [("if-none-match", tag.as_str())];
     let all = |level| vec![grant(GrantTarget::All, level)];
 
-    for (scope, grants) in [
-        (Scope::Admin, Vec::new()),
-        (Scope::Read, all(AccountLevel::Transactions)),
-        (Scope::Read, all(AccountLevel::Balances)),
-        (Scope::Read, vec![on(one, AccountLevel::Transactions)]),
+    let (yes, no) = (StatusCode::OK, StatusCode::FORBIDDEN);
+    for (scope, grants, changes) in [
+        (Scope::Admin, Vec::new(), yes),
+        (Scope::Read, all(AccountLevel::Transactions), yes),
+        (Scope::Read, all(AccountLevel::Balances), no),
+        (Scope::Read, vec![on(one, AccountLevel::Transactions)], no),
     ] {
         let agent = world.agent(scope, grants).await;
         for (uri, status) in [
-            (CHANGES, StatusCode::FORBIDDEN),
+            (CHANGES, changes),
             (ACCOUNTS, StatusCode::OK),
             ("/api/v1/me", StatusCode::OK),
             ("/api/v1/nothing", StatusCode::NOT_FOUND),
@@ -385,7 +442,7 @@ fn every_quiet_transaction_is_known() {
     // Its definition.
     let store = [("changes.rs".to_owned(), 1)].to_vec();
     assert_eq!(calls_of("../store/src", "commit_quietly("), store);
-    // What it ends with is the one way around it.
+    // What it ends with is the one way around it, which a read that wrote nothing takes too.
     let around: Vec<_> = calls_of("../store/src", "self.tx.commit()");
-    assert_eq!(around, [("changes.rs".to_owned(), 1)].to_vec());
+    assert_eq!(around, [("changes.rs".to_owned(), 2)].to_vec());
 }

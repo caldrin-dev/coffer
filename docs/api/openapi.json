@@ -2296,7 +2296,7 @@
           "meta"
         ],
         "summary": "Whether anything changed.",
-        "description": "One value for everything the household's answers depend on. It moves with every write, at midnight in the household's time zone and when the server restarts, and is another one for each app session. An answer kept from before is current while its own `ETag` holds this value; it may move when that answer didn't change. Only for the phone app: an agent token gets a 403, since it would tell of changes in accounts the token can't see.",
+        "description": "One value for everything the household's answers depend on. It moves with every write, at midnight in the household's time zone and when the server restarts, and is another one for each app session and each token. The phone app's answer kept from before is current while its own `ETag` holds this value. An agent's answers have no `ETag`: ask this first, read, and read again once the value differs. It may move when no answer changed. A token needs every account at `transactions`: for any other it would tell of changes in accounts the token can't see.",
         "operationId": "getChanges",
         "responses": {
           "200": {
@@ -13610,7 +13610,7 @@
         "properties": {
           "state": {
             "type": "string",
-            "description": "Opaque: compare it, never order it or read it. An answer kept from before is current\nwhile the `ETag` it came with is `W/\"<state>\"`.",
+            "description": "Opaque: compare it, never order it or read it. An answer the phone app kept from\nbefore is current while the `ETag` it came with is `W/\"<state>\"`.",
             "example": "k3J9xQ2mT0aVb7LrYc5NwA"
           },
           "today": {

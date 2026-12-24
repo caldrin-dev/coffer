@@ -74,7 +74,12 @@ impl StoreTx {
     /// # Errors
     ///
     /// Fails if the database rejects the commit.
-    pub async fn commit(self) -> Result<(), StoreError> {
+    pub async fn commit(mut self) -> Result<(), StoreError> {
+        // The count takes SQLite's lock to write even when it finds nothing to count, which a
+        // read has no turn for: it would wait for a writer, or be refused after one.
+        if self.tx.only_reads() && rows_changed(&mut self.tx).await? == self.changed_before {
+            return self.tx.commit().await;
+        }
         // Without its row nothing would ever say that something changed: the number is then
         // NULL, which the table refuses, and the commit fails.
         let count = format!(

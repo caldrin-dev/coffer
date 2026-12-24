@@ -1,6 +1,8 @@
 //! However a transaction ends, the next writer's turn comes once `SQLite`'s lock is free, not
 //! before, and the connection goes back only if it is clean.
 
+mod counting;
+
 use std::convert::Infallible;
 use std::future::{Future, poll_fn};
 use std::path::PathBuf;

@@ -2,8 +2,8 @@
 //! changed, so the phone app can show what it kept without asking for it again.
 //!
 //! It is a keyed digest of everything an answer can depend on: the number the store moves
-//! with every write ([`coffer_store::HouseholdChanges`]), the household's day, the app
-//! session asking, and a key made anew at each start. That key stands for what only a restart
+//! with every write ([`coffer_store::HouseholdChanges`]), the household's day, the app session
+//! or token asking, and a key made anew at each start. That key stands for what only a restart
 //! can change: the version, the configuration, and a restored backup whose number went back.
 //!
 //! What follows the clock within a day isn't in it. An answer that does carries no state
@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use coffer_domain::ids::AppSessionId;
+use coffer_domain::identity::{Actor, Via};
 use coffer_domain::time::Clock;
 use coffer_store::{Store, StoreError};
 use jiff::civil::Date;
@@ -101,13 +101,20 @@ impl HouseholdState {
         self.time.today_in(&moment.zone) == moment.today
     }
 
-    /// The state at `moment` for the app session `app`: another one's never equals it.
+    /// The state at `moment` for `actor`'s session or token: another one's never equals it, nor
+    /// does a token's equal an app's.
     #[must_use]
-    pub fn state(&self, moment: &Moment, app: AppSessionId) -> String {
+    pub fn state(&self, moment: &Moment, actor: &Actor) -> String {
+        let (kind, id) = match actor.via {
+            Via::Session(session) => (0u8, session.to_string()),
+            Via::Agent { token, .. } => (1, token.to_string()),
+            Via::App(app) => (2, app.to_string()),
+        };
         // The ids are all of one length, so no two inputs read the same.
         let mut hasher = blake3::Hasher::new_keyed(&self.key);
         hasher.update(&moment.number.to_be_bytes());
-        hasher.update(app.to_string().as_bytes());
+        hasher.update(&[kind]);
+        hasher.update(id.as_bytes());
         hasher.update(moment.today.to_string().as_bytes());
         URL_SAFE_NO_PAD.encode(&hasher.finalize().as_bytes()[..STATE_LEN])
     }

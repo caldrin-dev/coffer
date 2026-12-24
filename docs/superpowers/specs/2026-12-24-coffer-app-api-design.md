@@ -169,7 +169,7 @@ is current while its own tag holds that `state`.** Opening the app costs one sma
 | A number in the database, one more for each transaction that changed a row | Every write: people, agents, syncs, rates, daily values, settings, roles, disabled members, and commands run beside the server |
 | The household's day | Midnight, and a change of time zone |
 | A random value made when the server starts | A new version that calculates differently, a changed environment variable, a restored backup whose number went back |
-| The credential | One person's stored answer used for another on the same phone |
+| Who asks: the app session, or the agent's token | One person's stored answer used for another on the same phone; a token's state never equals an app's |
 
 Not one number per area: a change to a transaction moves nearly every screen, and a map from tables to screens is
 exactly where a wrong "nothing changed" would come from.
@@ -196,7 +196,7 @@ exactly where a wrong "nothing changed" would come from.
 
 As built in step 3, beyond the points above:
 
-- The number is read before the credential is looked up too, so a role or grant changed in between can't leave an
+- The number is read before the app session is looked up too, so a member's role changed in between can't leave an
   answer made with the old one under the new state.
 - An answer during which the household's day changed gets no tag: a clock put right could bring that day's state back.
 - `If-None-Match: *` gets a whole answer: it doesn't say which one is held.
@@ -206,11 +206,12 @@ What it does wrongly say is "changed": a sync that found nothing costs one reloa
 
 ### 4.4 Who gets it, and caches
 
-Only app sessions get the state, the tags, `304` and `/changes`. An agent's token never does, limited or not: `/changes`
-answers it 403, and its other answers keep exactly the headers they had. A token limited to some accounts would learn
-from the state that something moved in accounts it can't see, which `revision` was built never to tell. Were tags given
-to tokens that see everything, a missing one would say that something is hidden; and the app is what this is for. A
-browser session never reaches the API, which takes bearer tokens only.
+`/changes` answers app sessions, and an agent's token that sees every account at `transactions`: it can read everything
+already, so the state tells it nothing new. Any other token gets a 403. It would learn from the state that something
+moved in accounts it can't see, which `revision` was built never to tell.
+The tags, `304` and the cache headers are for app sessions only: every other answer to a token keeps exactly the headers
+it had, whatever the token may see. A token's state never equals an app's or another token's. A browser session never
+reaches the API, which takes bearer tokens only.
 Tagged answers get `Cache-Control: private, no-cache` and `Vary: Authorization`: no shared cache may store them, and a
 private one must ask before using them [7]. Every other `/api` answer to the app's token gets `no-store`.
 The app keeps its own copy in a file under complete protection, with the tag beside each answer, and turns `URLCache`
@@ -483,7 +484,7 @@ Steps 1 to 3 let work on the app start against a real server; 5 to 9 don't depen
 3. **The state.** The number, quiet transactions, `/api/v1/changes` without `wait`, tags, `304` and cache headers.
    *Accepted when* the tests of §4.3 pass, a corrected clock among them; `listConnections` and `getAppSession` carry
    no tag; an old tag gets a full answer even when `/changes` has nothing new; no agent's token gets a tag, and `/changes`
-   answers each 403; a restart moves the state; the cost is measured on a small machine and written in the pull request.
+   answers 403 to each that doesn't see every account at `transactions`; a restart moves the state; the cost is measured on a small machine and written in the pull request.
 4. **The held question.** `wait`, waking, limits, stopping. *Accepted when* a write by an agent answers a question
    **already held** in under 2 seconds; a write just before the deadline doesn't push the answer past it; ending the
    session answers `401`; the server stops at once with 32 waiting, some in their last

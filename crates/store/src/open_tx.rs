@@ -70,6 +70,11 @@ impl OpenTx {
         Ok(self)
     }
 
+    /// Whether this was opened to read: it has no turn to write.
+    pub(crate) fn only_reads(&self) -> bool {
+        self.turn.is_none()
+    }
+
     pub(crate) async fn commit(mut self) -> Result<(), StoreError> {
         run(&mut self, "COMMIT")
             .await

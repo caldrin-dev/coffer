@@ -93,8 +93,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   the one read transaction for what needs a look (buckets, thresholds and the review count).
 - `coffer-server` (`crates/server`): `config` and `secrets`; `listener` (how many connections are
   open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
-  (the household's zone and day, read from its settings at each asking); `household_state` (the opaque state the API's answers are
-  tagged with: the number of changes, the household's day, the credential and a key made at each start); `auth` (passkey
+  (the household's zone and day, read from its settings at each asking); `household_state` (the opaque state the phone app's answers are
+  tagged with: the number of changes, the household's day, who asks and a key made at each start); `auth` (passkey
   ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per
   username), identity (`identity/links.rs` issues enrollment links; `identity/passkey_use.rs`: a member's passkeys and signing in; `identity/app_sign_in.rs`:
   a passkey approving the phone app, with the one address its code goes to),
@@ -391,8 +391,8 @@ a throwaway server and seed. What holds it together:
   never in the database, a log, an error, the audit log or a response.
 - **Every write moves the household's state, and the phone app shows what it kept while the state stands.**
   `StoreTx::commit` does it by itself. `commit_quietly` is only for what no tagged answer shows, and
-  `tests/it/grants/state.rs` lists each. Only the app gets the state, never an agent's token, whose answers' headers must
-  not tell that something is hidden from it. A `GET` added with `ApiRouter::op` carries the state, so its answer depends
+  `tests/it/grants/state.rs` lists each. Only the app's answers are tagged, never an agent's, whose headers must
+  not tell that something is hidden from it; `getChanges` answers a token only if it sees every account at `transactions`. A `GET` added with `ApiRouter::op` carries the state, so its answer depends
   only on what is stored, the configuration and the household's day. One that follows the time of day, shows a last
   use, reads something kept in memory or refuses the app is added with `op_untagged`. `tests/it/grants/areas/state.rs` walks both,
   but can't see what is only in memory.
