@@ -77,7 +77,8 @@ Every answer to the phone app says how it may be kept, and a proxy must pass the
 
 Don't have a proxy cache `/api`, whatever its rules for other paths: an old figure would be shown as current.
 The tags change each time coffer starts, so after a restart, an upgrade or a restored backup the app loads
-everything once again.
+everything once again. If a command of a newer coffer is run on the database beside a server still on the older
+version, restart that server: what the newer version's migrations change moves no tag by itself.
 
 ### Connections that go silent
 

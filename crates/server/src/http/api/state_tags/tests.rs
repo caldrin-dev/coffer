@@ -89,3 +89,29 @@ async fn an_answer_the_day_changes_in_has_no_tag() {
         assert_eq!(tag.await, None);
     }
 }
+
+/// The figures are the next day's, and by the end it is the tag's day again. Nothing is written,
+/// so the tag would hold them until the next write.
+#[tokio::test]
+async fn an_answer_read_past_midnight_before_the_clock_is_put_right_has_no_tag() {
+    let (server, token) = server().await;
+    let last_second = "2027-01-15T23:59:59Z".parse().unwrap();
+    server.clock.set(last_second);
+    let ledger = Arc::clone(&server.app_state().ledger);
+    let read_on = Arc::new(OnceLock::new());
+    let (clock, day) = (Arc::clone(&server.clock), Arc::clone(&read_on));
+    let tag = tag_of(&server, &token, move || {
+        let (ledger, clock, day) = (Arc::clone(&ledger), Arc::clone(&clock), Arc::clone(&day));
+        async move {
+            clock.advance(SignedDuration::from_secs(1));
+            day.set(ledger.today().await.unwrap()).unwrap();
+            clock.set(last_second);
+        }
+    });
+    assert_eq!(tag.await, None);
+    assert_eq!(read_on.get(), Some(&jiff::civil::date(2027, 1, 16)));
+
+    // A clock that stands still again is no reason to go without.
+    let later = tag_of(&server, &token, async || {});
+    assert!(later.await.is_some());
+}

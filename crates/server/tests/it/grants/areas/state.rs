@@ -254,10 +254,12 @@ async fn an_answer_with_a_tag_stands_still_all_day() {
             ask(&world, Method::GET, uri, &phone, &[], None).await
         };
         let first: Asked = at(midnight).await;
-        let last = at(midnight + SignedDuration::from_mins(23 * 60 + 58)).await;
-        // The one read that refuses the app.
-        if first.status.is_success() == (operation == "getMe") {
-            wrong.push(format!("{operation}: {} {}", first.status, first.body));
+        let last = at("2027-01-15T23:59:59Z".parse().unwrap()).await;
+        for answer in [&first, &last] {
+            // The one read that refuses the app.
+            if answer.status.is_success() == (operation == "getMe") {
+                wrong.push(format!("{operation}: {} {}", answer.status, answer.body));
+            }
         }
         let same = first.body == last.body;
         if !same {
@@ -300,6 +302,11 @@ async fn the_document_names_the_answers_with_a_tag() {
             let tagged = responses["200"]["headers"]["ETag"].is_object();
             let name = operation["operationId"].as_str().unwrap();
             assert!(method == "get" || !tagged, "{name}");
+            let sent = operation["parameters"].as_array().into_iter().flatten();
+            let mut sent = sent.filter(|one| one["name"] == "If-None-Match");
+            let takes_it = sent.next().is_some_and(|one| one["in"] == "header");
+            assert_eq!(takes_it, tagged, "{name}");
+            assert_eq!(sent.next(), None, "{name}: named once");
             if method == "get" && !tagged {
                 without.insert(name.to_owned());
             }

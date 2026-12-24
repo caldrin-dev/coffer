@@ -392,7 +392,46 @@ async fn a_restart_moves_the_state() {
     let sent = [("if-none-match", before.as_str())];
     let answer = ask_of(restarted, Method::GET, CHANGES, &phone, &sent, None).await;
     assert_eq!(answer.status, StatusCode::OK);
+    let state = answer.json()["state"].as_str().unwrap().to_owned();
+    assert_eq!(answer.tag(), Some(format!("W/\"{state}\"").as_str()));
     assert_ne!(answer.tag(), Some(before.as_str()));
+}
+
+/// Midnight passes at each reading of the clock in turn while it is answered. Yesterday's state
+/// told after it would have the app show yesterday's figures until it asks again.
+#[tokio::test]
+async fn a_state_and_its_day_go_together_over_midnight() {
+    let (world, mut auth) = world_with_passkey().await;
+    let phone = world.phone(&mut auth).await;
+    let agent = world.agent(Scope::Read, Vec::new()).await;
+    let clock = &world.server.clock;
+    let midnight: jiff::Timestamp = "2027-01-16T00:00:00Z".parse().unwrap();
+    let second = SignedDuration::from_secs(1);
+    for (who, by) in [("app", &phone), ("agent", &agent)] {
+        let told = |answer: &Asked| {
+            assert_eq!(answer.status, StatusCode::OK, "{who}");
+            let answer = answer.json();
+            (answer["state"].clone(), answer["today"].clone())
+        };
+        clock.set(midnight - second);
+        let before = told(&read(&world, CHANGES, by, &[]).await);
+        clock.set(midnight);
+        let after = told(&read(&world, CHANGES, by, &[]).await);
+        assert_ne!(before.0, after.0, "{who}");
+        for readings in 1..=12 {
+            clock.set(midnight - second * readings);
+            clock.tick_by(second);
+            let answer = read(&world, CHANGES, by, &[]).await;
+            clock.tick_by(SignedDuration::ZERO);
+            let told = told(&answer);
+            let at = format!("{who}, midnight at reading {readings}");
+            assert!(told == before || told == after, "{at}");
+            // One reading comes after what is told: whether the answer gets its tag.
+            if clock.now() > midnight {
+                assert_eq!(told, after, "{at}");
+            }
+        }
+    }
 }
 
 #[tokio::test]

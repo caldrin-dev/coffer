@@ -270,7 +270,9 @@ other operation for an agent needs at least `read`:
 "other", rather than fail on the answer.
 
 `GET /api/v1/changes` answers one opaque `state` that moves with every write, so a program can ask it, read
-what it needs, and read again only once the `state` differs. Ask it before reading, not after. It takes a token that
+what it needs, and read again only once the `state` differs. Ask it before reading, not after. One answer follows the clock
+rather than the `state`: `GET /api/v1/connections` (`listConnections`), whose `next_sync_at` can move with nothing
+written, so read it again whenever you need it. `/changes` takes a token that
 sees every account at `transactions`, and answers any other 403. It has no tool. The `ETag` the API's document shows on
 answers is for the phone app only: an agent's answers never carry one.
 

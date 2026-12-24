@@ -74,7 +74,8 @@ pub(super) async fn tag(
     let Some(tag) = slot.tag() else {
         return response;
     };
-    if response.status() != StatusCode::OK || !state.household_state.same_day(&tag.moment) {
+    let household = &state.household_state;
+    if response.status() != StatusCode::OK || !household.is_still_day_of(&tag.moment) {
         return response;
     }
     let Ok(etag) = HeaderValue::from_str(&format!("W/\"{}\"", tag.state)) else {

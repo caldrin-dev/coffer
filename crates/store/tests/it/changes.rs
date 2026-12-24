@@ -75,6 +75,7 @@ async fn a_write_that_says_why_leaves_it_and_the_next_on_its_connection_moves_it
     write(&mut tx, 1).await;
     tx.commit_quietly(Quiet::LastUse).await.unwrap();
     assert_eq!(number(&store).await, before);
+    assert!(!store.thresholds().await.unwrap().is_empty(), "it is kept");
 
     let mut tx = store.begin().await.unwrap();
     write(&mut tx, 2).await;

@@ -22,6 +22,12 @@ impl Rent {
         assert_eq!(self.links().await, []);
     }
 
+    async fn look_again(&self) {
+        coffer_server::bills::look_again(self.store())
+            .await
+            .unwrap();
+    }
+
     async fn no_links(&self) {
         self.alter(
             "CREATE TRIGGER no_audit BEFORE INSERT ON audit_events \
@@ -81,6 +87,52 @@ async fn a_link_is_counted_when_nothing_else_was_written() {
 
     assert_eq!(rent.links().await, one("2026-11-05", 1_000, "exact"));
     assert_eq!(rent.number().await, before + 1);
+}
+
+/// The job looks every few minutes for as long as the payment waits. Counted, each look would have
+/// the app load everything again for nothing.
+#[tokio::test]
+async fn a_look_that_changes_nothing_is_not_counted_and_the_one_that_links_is() {
+    let rent = rent().await;
+    rent.confirm_name().await;
+    let day = date(2026, 11, 17);
+    rent.insert(rent.checking, day, -1_000, "Purchase").await;
+    let before = rent.number().await;
+
+    for _ in 0..2 {
+        rent.look_again().await;
+        assert_eq!(rent.links().await, []);
+        assert_eq!(rent.number().await, before);
+    }
+    assert!(rent.store().bills_wait().await.unwrap());
+
+    let two_days = jiff::SignedDuration::from_hours(48);
+    rent.world.server.clock.advance(two_days);
+    rent.look_again().await;
+    assert_eq!(rent.links().await, one("2026-11-05", 1_000, "name"));
+    assert_eq!(rent.number().await, before + 1);
+    assert!(!rent.store().bills_wait().await.unwrap());
+}
+
+/// What still can't be read is noted once, with since when, and stays as it is after that.
+#[tokio::test]
+async fn a_look_at_what_still_fails_is_not_counted() {
+    let rent = rent().await;
+    let day = date(2026, 11, 6);
+    let paid = rent.insert(rent.checking, day, -900, "Purchase").await;
+    let broken = "UPDATE transactions SET currency = '???' WHERE id = ?";
+    rent.plant(broken, &paid.to_string()).await;
+    rent.confirm_name().await;
+    rent.look_again().await;
+    assert!(rent.store().bills_wait().await.unwrap());
+    let before = rent.number().await;
+
+    let minutes = jiff::SignedDuration::from_mins(5);
+    rent.world.server.clock.advance(minutes);
+    rent.look_again().await;
+
+    assert!(rent.store().bills_wait().await.unwrap());
+    assert_eq!(rent.number().await, before);
 }
 
 /// A commit that isn't counted, or that only read, makes no link: nobody would hear of it.

@@ -37,7 +37,8 @@ pub struct ChangesView {
                    restarts, and is another one for each app session and each token. The \
                    phone app's answer kept from before is current while its own `ETag` holds \
                    this value. An agent's answers have no `ETag`: ask this first, read, and \
-                   read again once the value differs. It may move when no answer changed. A \
+                   read again once the value differs. It may move when no answer changed. It \
+                   says nothing of `listConnections`, whose `next_sync_at` follows the clock. A \
                    token needs every account at `transactions`: for any other it would tell of \
                    changes in accounts the token can't see.",
     security(("bearer" = [])),
@@ -52,22 +53,27 @@ pub(super) async fn get(
     Extension(slot): Extension<TagSlot>,
 ) -> Result<Json<ChangesView>, Problem> {
     authorize(&actor, Action::ReadHousehold)?;
-    if actor.app().is_some() {
-        let Some(tag) = slot.tag() else {
-            return Err(AuthError::Internal("the household's state could not be read").into());
-        };
-        return Ok(Json(ChangesView {
-            state: tag.state.clone(),
-            today: tag.moment.today(),
-        }));
-    }
     let household = &state.household_state;
-    // Before the grants are read, so a token limited meanwhile learns of nothing later.
-    let moment = household.moment().await.map_err(AuthError::from)?;
-    let access = state.access.resolve(&actor).await?;
-    authorize_every_account(&actor, &access, AccountLevel::Transactions)?;
-    Ok(Json(ChangesView {
-        state: household.state(&moment, &actor),
-        today: moment.today(),
-    }))
+    // The state of the answer's own tag, for the app.
+    let mut moment = match slot.tag() {
+        Some(tag) => tag.moment.clone(),
+        None => household.moment().await.map_err(AuthError::from)?,
+    };
+    loop {
+        if actor.app().is_none() {
+            // After the state is read, so a token whose grants are cut meanwhile learns of
+            // nothing later. One revoked or narrowed since it was looked up gets this last
+            // answer, as from any operation.
+            let access = state.access.resolve(&actor).await?;
+            authorize_every_account(&actor, &access, AccountLevel::Transactions)?;
+        }
+        if household.is_still_day_of(&moment) {
+            return Ok(Json(ChangesView {
+                state: household.state(&moment, &actor),
+                today: moment.today(),
+            }));
+        }
+        // Midnight passed: yesterday's state would have yesterday's answers taken for current.
+        moment = household.moment().await.map_err(AuthError::from)?;
+    }
 }

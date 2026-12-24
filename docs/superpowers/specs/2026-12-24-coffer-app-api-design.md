@@ -201,15 +201,20 @@ As built in step 3, beyond the points above:
 - The number is read before the app session is looked up too, so a member's role changed in between can't leave an
   answer made with the old one under the new state.
 - An answer during which the household's day changed gets no tag: a clock put right could bring that day's state back.
+  Nor does one during which the clock went back at all, even to the same day: its figures may have been read past
+  midnight. `Clock::times_back` counts each reading earlier than the one before it, whoever asked. While that count
+  stands, every reading in between lies between the first and the last, so no calculation needs to be handed its day.
+- The number and the day are read as one: the number between two readings of the same day. `/changes` checks the day
+  again before it answers, and starts over if midnight passed.
 - `If-None-Match: *` gets a whole answer: it doesn't say which one is held.
 - The handler runs before a `304`, which so spares the sending and not the work. `/changes` is the cheap question.
 
 - A quiet commit matches no bills, since the links it made would go uncounted. What waits is matched by the next write that
   counts, or by the job.
 
-What it does wrongly say is "changed": a sync that found nothing costs one reload. So does each look of the bill
-matching's job, every 5 minutes, while something waits for it: a payment dated after today, or an item that can't be
-matched.
+What it does wrongly say is "changed": a sync that found nothing costs one reload. The bill matching's job costs none
+while what it looks at every 5 minutes still waits, such as a payment dated after today: a look that leaves the notes
+and the audit log as they were is rolled back, not committed. One that links a payment commits and counts.
 
 ### 4.4 Who gets it, and caches
 

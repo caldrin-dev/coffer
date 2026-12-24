@@ -5,7 +5,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware::map_request;
 use utoipa::IntoResponses as _;
-use utoipa::openapi::path::Paths;
+use utoipa::openapi::path::{ParameterBuilder, ParameterIn, Paths};
 use utoipa::openapi::schema::Type;
 use utoipa::openapi::{Header, ObjectBuilder, OpenApi, RefOr};
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter, UtoipaMethodRouterExt as _};
@@ -77,6 +77,18 @@ fn document_tags(paths: &mut Paths) {
         if let Some(RefOr::T(answer)) = responses.get_mut("200") {
             answer.headers.insert("ETag".to_owned(), RefOr::T(tag()));
         }
+        // The `304` is only in words: among the responses, a client of the last release would
+        // meet a success it doesn't know, which `api_grows.py` refuses.
+        let held = ParameterBuilder::new()
+            .name("If-None-Match")
+            .parameter_in(ParameterIn::Header)
+            .description(Some(
+                "Only for the phone app: the `ETag` of the answer it kept. While it holds, the \
+                 answer is a `304` without a body. Ignored from an agent token.",
+            ))
+            .schema(Some(ObjectBuilder::new().schema_type(Type::String)));
+        let parameters = operation.parameters.get_or_insert_default();
+        parameters.push(RefOr::T(held.build()));
     }
 }
 

@@ -29,6 +29,8 @@ const STATE_LEN: usize = 16;
 #[derive(Debug, Clone)]
 pub struct Moment {
     number: i64,
+    /// [`Clock::times_back`] from before anything was read.
+    times_back: u64,
     zone: TimeZone,
     today: Date,
 }
@@ -44,6 +46,8 @@ impl Moment {
 /// Works out the household's state.
 pub struct HouseholdState {
     store: Store,
+    /// The one the answers are worked out with: another wouldn't tell when that one went back.
+    clock: Arc<dyn Clock>,
     time: HouseholdTime,
     /// Made at each start, and never stored.
     key: Zeroizing<[u8; blake3::KEY_LEN]>,
@@ -70,7 +74,8 @@ impl HouseholdState {
             panic!("operating system random source failed: {err}");
         }
         Self {
-            time: HouseholdTime::new(store.clone(), clock, default_zone),
+            time: HouseholdTime::new(store.clone(), Arc::clone(&clock), default_zone),
+            clock,
             store,
             key,
         }
@@ -84,21 +89,33 @@ impl HouseholdState {
     ///
     /// Backend failures, including a stored name that is not a zone.
     pub async fn moment(&self) -> Result<Moment, StoreError> {
-        let changes = self.store.household_changes().await?;
-        let zone = self.time.applying(changes.timezone.as_ref());
-        Ok(Moment {
-            number: changes.number,
-            today: self.time.today_in(&zone),
-            zone,
-        })
+        loop {
+            let times_back = self.clock.times_back();
+            let before = self.clock.now();
+            let changes = self.store.household_changes().await?;
+            let zone = self.time.applying(changes.timezone.as_ref());
+            let moment = Moment {
+                number: changes.number,
+                times_back,
+                today: before.to_zoned_datetime(zone.clone()).date(),
+                zone,
+            };
+            // Over midnight, the number may be of the one day and the day the other.
+            if self.is_still_day_of(&moment) {
+                return Ok(moment);
+            }
+        }
     }
 
-    /// Whether it is still the day of `moment`. An answer read over midnight, or while the
-    /// clock was put right, may be of the other day, and the state of `moment` could come
-    /// back with its day.
+    /// Whether the household's day has been that of `moment` ever since, for whoever asked. An
+    /// answer read over midnight may be of the other day, and the state of `moment` comes back
+    /// with its day once the clock is put right: even before the answer ends, so the day now
+    /// doesn't tell.
     #[must_use]
-    pub fn same_day(&self, moment: &Moment) -> bool {
+    pub fn is_still_day_of(&self, moment: &Moment) -> bool {
+        // The count last: it tells of every reading up to this one.
         self.time.today_in(&moment.zone) == moment.today
+            && self.clock.times_back() == moment.times_back
     }
 
     /// The state at `moment` for `actor`'s session or token: another one's never equals it, nor
