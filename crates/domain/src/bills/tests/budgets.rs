@@ -3,7 +3,7 @@
 use jiff::civil::{Date, date};
 
 use super::Home;
-use crate::bills::{BillId, BillLent, BillSaid, PaymentPart};
+use crate::bills::{BillId, BillLent, BillSaid, LinkBasis, PaymentPart};
 use crate::ids::CategoryId;
 
 const NOV: Date = date(2026, 11, 1);
@@ -64,10 +64,11 @@ fn refusing_a_payment_can_show_that_it_paid_an_older_bill() {
     assert_eq!(need(&home), 2_000);
 }
 
-/// The sixth thing on that list. Two weeks of 80, and 160 paid of which a member linked 10 to the second. The
-/// first lent 70 to a budget of 100. Held are 10 and 70, and the 150 not linked leave 20 of the
-/// budget's 170: 100 are needed. The second week ends, so the 160 are matched again and may be
-/// the first's, which holds 10: they take only 10 off, and 170 are needed.
+/// The sixth thing on that list. Two weeks of 80, and 160 paid of which an agent linked 10 to the
+/// second, so the rest isn't offered for the first. The first lent 70 to a budget of 100. Held are
+/// 10 and 70, and the 150 not linked leave 20 of the budget's 170: 100 are needed. The second week
+/// ends, so the 160 are matched again and may be the first's, which holds 10: they take only 10
+/// off, and 170 are needed.
 #[test]
 fn ending_a_date_can_put_its_payment_in_question() {
     let second = date(2026, 11, 8);
@@ -75,6 +76,7 @@ fn ending_a_date_can_put_its_payment_in_question() {
     let cleaner = home.bill(80, &[NOV, second]);
     let paid = home.pay("TRANSFER", 160, NOV);
     home.link(paid, cleaner, second, 10);
+    home.input.links[0].basis = LinkBasis::Agent;
     let bill = BillId {
         item: cleaner,
         on: NOV,

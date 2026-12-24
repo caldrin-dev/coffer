@@ -32,7 +32,8 @@ pub use names::{BillName, BillNameError, PaymentWords};
 pub use state::{Bill, BillState, Bills};
 pub use types::{
     BillAnswer, BillId, BillItem, BillLent, BillLink, BillPayment, BillRefusal, BillSaid,
-    BillsInput, DueDate, LinkBasis, PaymentPart, Weight,
+    BillsInput, BillsInputError, DueDate, LinkBasis, LinkNotCounted, PaymentPart, Weight,
+    WhyNotCounted,
 };
 
 /// How many days before a bill's date a payment may already be its own.

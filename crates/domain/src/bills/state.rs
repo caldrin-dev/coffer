@@ -1,6 +1,6 @@
 //! Every bill's state on one day, the one answer that all readers share (design §8).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
@@ -9,7 +9,7 @@ use super::book::{Book, Closed, Standing, days_from};
 use super::budgets::{BudgetSpending, spending};
 use super::caution::{BillUnpaid, unpaid};
 use super::may_be::{Candidates, candidates};
-use super::types::{BillId, BillLink, BillSaid, BillsInput};
+use super::types::{BillId, BillLink, BillSaid, BillsInput, LinkNotCounted};
 use crate::ids::{CategoryId, PlannedItemId};
 use crate::money::Money;
 
@@ -40,7 +40,7 @@ pub struct Bill {
     pub held_minor: i64,
     /// Somebody said it is still owed, so it isn't asked about again.
     pub is_said_owed: bool,
-    /// The links that count.
+    /// The links that count, in a fixed order.
     pub payments: Vec<BillLink>,
     /// The payments that may be its own.
     pub may_be_paid_by: Candidates,
@@ -52,6 +52,7 @@ pub struct Bills {
     by_id: BTreeMap<BillId, Bill>,
     unpaid: Vec<BillUnpaid>,
     spending: Vec<BudgetSpending>,
+    not_counted: Vec<LinkNotCounted>,
 }
 
 impl Bills {
@@ -76,11 +77,12 @@ impl Bills {
             })
             .collect();
         let unpaid = unpaid(&book, &by_id, input.day);
-        let spending = spending(&book, |id| by_id.get(&id));
+        let spending = spending(&book, &by_id);
         Self {
             by_id,
             unpaid,
             spending,
+            not_counted: book.not_counted,
         }
     }
 
@@ -105,24 +107,26 @@ impl Bills {
     pub fn spending(&self) -> &[BudgetSpending] {
         &self.spending
     }
+
+    /// The links that count for nothing, and why. One to a date before its item's `owed_from`
+    /// isn't among them: it paid a bill that is history.
+    #[must_use]
+    pub fn links_not_counted(&self) -> &[LinkNotCounted] {
+        &self.not_counted
+    }
 }
 
 /// For each item, its latest date paid by a payment with one of its names: a date before it that
 /// is still open was missed, since coffer does see this biller's payments (rule 2).
 fn seen_until(book: &Book<'_>) -> BTreeMap<PlannedItemId, Date> {
-    let named: BTreeSet<_> = book
-        .payments
-        .iter()
-        .flat_map(|paid| {
-            let transaction = paid.payment.transaction;
-            paid.named.iter().map(move |item| (transaction, item.item))
-        })
-        .collect();
     let mut seen = BTreeMap::new();
     // By date within an item, so the last insert is the latest.
     for (id, bill) in &book.bills {
-        let mut links = bill.links.iter();
-        if links.any(|link| named.contains(&(link.transaction, id.item))) {
+        let is_named = |link: &BillLink| {
+            let paid = book.payment(link.transaction);
+            paid.is_some_and(|paid| paid.has_name_of(id.item))
+        };
+        if bill.links.iter().any(is_named) {
             seen.insert(id.item, id.on);
         }
     }

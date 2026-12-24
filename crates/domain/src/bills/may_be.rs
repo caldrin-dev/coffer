@@ -1,8 +1,11 @@
 //! The payments that may be an open bill's, and why coffer didn't link them (rule 5).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::EARLY_DAYS;
 use super::book::{Book, Paid, Standing, days_from};
 use super::matching::{is_in_category, is_partly_in_category, judge};
+use super::types::Weight;
 use crate::ids::TransactionId;
 
 /// The most payments shown for one bill or one item: the closest in amount.
@@ -23,6 +26,8 @@ pub enum NotLinked {
     NoName,
     /// It may be a duplicate, which coffer never links.
     MayBeDuplicate,
+    /// A part of it is linked already, and coffer links only a whole payment.
+    PartlyLinked,
     /// Matching hasn't reached the item, or failed for it.
     NotMatchedYet,
 }
@@ -38,15 +43,14 @@ pub struct Candidate {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Candidates {
     pub shown: Vec<Candidate>,
-    /// How many others that may be its own, or are filed in its category at another amount, are
-    /// linked to nothing and not shown.
+    /// How many others that may be its own, or are filed in its category at another amount, have
+    /// something linked to nothing and are not shown.
     pub others: usize,
 }
 
-/// Whether `paid` has what a payment of `of` for this bill has, linked or not: the item's name at
-/// any amount, or the category, or none yet, at half to double `of`.
-pub(super) fn looks_like(paid: &Paid<'_>, bill: &Standing<'_>, of: i128) -> bool {
-    let amount = paid.amount();
+/// Whether `amount` of `paid` has what a payment of `of` for this bill has, linked or not: the
+/// item's name at any amount, or the category, or none yet, at half to double `of`.
+pub(super) fn looks_like(paid: &Paid<'_>, amount: i128, bill: &Standing<'_>, of: i128) -> bool {
     is_since(paid, bill)
         && (paid.has_name_of(bill.item.item)
             || is_partly_in_category(paid, bill.due) && amount * 2 >= of && amount <= of * 2)
@@ -58,38 +62,69 @@ fn is_since(paid: &Paid<'_>, bill: &Standing<'_>) -> bool {
         && days_from(bill.due.on, paid.payment.posted_on) >= -EARLY_DAYS
 }
 
-/// Whether nobody and nothing said what `paid` is to this bill.
+/// Whether nobody and nothing said what `paid`, or its rest, is to this bill. The rest of one
+/// that an agent linked to a date of the item isn't offered for another date of it: a member who
+/// refused it would take off the agent's link too.
 fn is_free(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> bool {
-    let transaction = paid.payment.transaction;
-    bill.takes_payments()
-        && book.linked(transaction).is_none()
-        && !book.is_refused(transaction, bill.item.item)
+    let is_its = |&(id, by): &(super::BillId, Weight)| {
+        id == bill.id() || id.item == bill.item.item && by < Weight::Member
+    };
+    paid.rest() > 0
+        && bill.takes_payments()
+        && !book.is_refused(paid.payment.transaction, bill.item.item)
+        && !paid.links.iter().any(is_its)
 }
 
-/// Whether `paid` may be this bill's, or its rest once a part of it is paid.
-pub(super) fn may_be(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> bool {
-    looks_like(paid, bill, bill.left()) && is_free(book, paid, bill)
+/// The places of the payments of which all, or the part linked to nothing, may be this bill's, or
+/// its rest once a part of it is paid.
+pub(super) fn may_be(book: &Book<'_>, bill: &Standing<'_>) -> BTreeSet<usize> {
+    if !bill.takes_payments() {
+        return BTreeSet::new();
+    }
+    let named = book.named_since(bill).iter();
+    let places = named
+        .chain(book.filed_since(None, bill))
+        .chain(book.filed_since(bill.due.category, bill));
+    let left = bill.left();
+    let is_it = |at: &usize| {
+        let paid = &book.payments[*at];
+        looks_like(paid, paid.rest(), bill, left) && is_free(book, paid, bill)
+    };
+    places.copied().filter(is_it).collect()
 }
 
 /// The payments to show for `bills`, one bill or the open ones of an item.
 pub(super) fn candidates(book: &Book<'_>, bills: &[&Standing<'_>]) -> Candidates {
-    let mut found = Vec::new();
-    let mut others = 0;
-    for paid in &book.payments {
-        let own = bills.iter().filter(|bill| may_be(book, paid, bill));
-        let off = |bill: &&&Standing<'_>| (paid.amount() - bill.left()).abs();
-        if let Some(bill) = own.min_by_key(off) {
-            found.push((off(&bill), paid, *bill));
-        } else if bills.iter().any(|bill| is_of_category(book, paid, bill)) {
-            others += 1;
+    // For the place of each payment, the bill it is closest to.
+    let mut closest = BTreeMap::new();
+    for &bill in bills {
+        for at in may_be(book, bill) {
+            let off = (book.payments[at].rest() - bill.left()).abs();
+            let known = closest.entry(at).or_insert((off, bill));
+            if off < known.0 {
+                *known = (off, bill);
+            }
         }
     }
-    found.sort_by_key(|(off, paid, _)| (*off, paid.payment.posted_on, paid.payment.transaction));
-    others += found.len().saturating_sub(MOST_CANDIDATES);
+    let mut others = BTreeSet::new();
+    for &bill in bills {
+        if bill.due.category.is_some() && bill.takes_payments() {
+            let is_other = |at: &usize| {
+                let paid = &book.payments[*at];
+                !closest.contains_key(at) && is_since(paid, bill) && is_free(book, paid, bill)
+            };
+            let filed = book.filed_since(bill.due.category, bill).iter();
+            others.extend(filed.copied().filter(is_other));
+        }
+    }
+    let others = others.len() + closest.len().saturating_sub(MOST_CANDIDATES);
+    let mut found: Vec<_> = closest.into_iter().collect();
+    // Places follow the day and then the transaction.
+    found.sort_by_key(|&(at, (off, _))| (off, at));
     let shown = found.into_iter().take(MOST_CANDIDATES);
-    let shown = shown.map(|(_, paid, bill)| Candidate {
-        transaction: paid.payment.transaction,
-        why: why(book, paid, bill),
+    let shown = shown.map(|(at, (_, bill))| Candidate {
+        transaction: book.payments[at].payment.transaction,
+        why: why(book, &book.payments[at], bill),
     });
     Candidates {
         shown: shown.collect(),
@@ -97,18 +132,13 @@ pub(super) fn candidates(book: &Book<'_>, bills: &[&Standing<'_>]) -> Candidates
     }
 }
 
-/// Whether some of it is filed in the bill's category, whatever its amount.
-fn is_of_category(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> bool {
-    let mut parts = paid.payment.parts.iter();
-    is_free(book, paid, bill)
-        && is_since(paid, bill)
-        && parts.any(|part| part.category.is_some() && part.category == bill.due.category)
-}
-
 /// Why `paid`, which may be this bill's, wasn't linked to it.
 fn why(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> NotLinked {
     if paid.payment.may_be_duplicate {
         return NotLinked::MayBeDuplicate;
+    }
+    if paid.is_linked() {
+        return NotLinked::PartlyLinked;
     }
     if !paid.has_name_of(bill.item.item) {
         if !bill.item.names.is_empty() {

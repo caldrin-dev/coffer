@@ -6,11 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
 
+use super::names::BillName;
 use super::types::{
-    BillId, BillItem, BillLink, BillPayment, BillRefusal, BillSaid, BillsInput, DueDate, Weight,
+    BillId, BillItem, BillLink, BillPayment, BillSaid, BillsInput, DueDate, LinkNotCounted, Weight,
+    WhyNotCounted,
 };
 use super::{EARLY_DAYS, LATE_DAYS};
-use crate::ids::{PlannedItemId, TransactionId};
+use crate::ids::{CategoryId, PlannedItemId, TransactionId};
+use crate::money::{Currency, Money};
 
 /// How many days `later` is after `on`, negative when it is before.
 pub(super) fn days_from(on: Date, later: Date) -> i64 {
@@ -88,11 +91,23 @@ impl Standing<'_> {
 pub(super) struct Paid<'a> {
     pub payment: &'a BillPayment,
     pub named: Vec<&'a BillItem>,
+    /// What it is linked to, and by whose word.
+    pub links: Vec<(BillId, Weight)>,
+    linked_minor: i128,
 }
 
 impl Paid<'_> {
     pub fn amount(&self) -> i128 {
         i128::from(self.payment.amount.minor_units)
+    }
+
+    /// What of it is linked to nothing.
+    pub fn rest(&self) -> i128 {
+        self.amount() - self.linked_minor
+    }
+
+    pub fn is_linked(&self) -> bool {
+        !self.links.is_empty()
     }
 
     pub fn has_name_of(&self, item: PlannedItemId) -> bool {
@@ -104,102 +119,152 @@ pub(super) struct Book<'a> {
     pub bills: BTreeMap<BillId, Standing<'a>>,
     /// The oldest first.
     pub payments: Vec<Paid<'a>>,
-    /// How much of each linked payment is linked.
-    linked: BTreeMap<TransactionId, i128>,
-    refused: BTreeSet<BillRefusal>,
+    /// The links that count for nothing, the heaviest word first.
+    pub not_counted: Vec<LinkNotCounted>,
+    /// Dates that owe nothing any more. What paid one stays linked to it.
+    history: BTreeSet<BillId>,
+    /// The heaviest word that refused each payment for an item.
+    refused: BTreeMap<(TransactionId, PlannedItemId), Weight>,
+    /// The place of each payment in `payments`.
+    places: BTreeMap<TransactionId, usize>,
+    by_amount: BTreeMap<(Currency, i64), Vec<BillId>>,
+    /// The places of the payments that have an item's name, the oldest first.
+    by_item: BTreeMap<PlannedItemId, Vec<usize>>,
+    /// The same for those with a part in a category, or with one that nobody filed.
+    by_category: BTreeMap<Option<CategoryId>, Vec<usize>>,
 }
 
 impl<'a> Book<'a> {
     pub fn new(input: &'a BillsInput) -> Self {
+        Self::since(input, |item| item.owed_from)
+    }
+
+    /// Reads each item's dates from the day that `first` gives.
+    pub fn since(input: &'a BillsInput, first: impl Fn(&BillItem) -> Date) -> Self {
         let answers: BTreeMap<_, _> = input.answers.iter().map(|a| (a.bill, a.said)).collect();
-        let mut bills = BTreeMap::new();
+        let mut book = Self {
+            bills: BTreeMap::new(),
+            payments: payments(input),
+            not_counted: Vec::new(),
+            history: BTreeSet::new(),
+            refused: BTreeMap::new(),
+            places: BTreeMap::new(),
+            by_amount: BTreeMap::new(),
+            by_item: BTreeMap::new(),
+            by_category: BTreeMap::new(),
+        };
         for item in &input.items {
-            for due in item.dates.iter().filter(|due| due.on >= item.owed_from) {
-                let mut standing = Standing {
+            let first = first(item);
+            for due in &item.dates {
+                let id = BillId {
+                    item: item.item,
+                    on: due.on,
+                };
+                if due.on < first {
+                    book.history.insert(id);
+                    continue;
+                }
+                let standing = Standing {
                     item,
                     due,
-                    said: None,
+                    said: answers.get(&id).copied(),
                     links: Vec::new(),
                     paid_minor: 0,
                 };
-                standing.said = answers.get(&standing.id()).copied();
-                bills.insert(standing.id(), standing);
+                book.bills.insert(id, standing);
+                let amount = (due.amount.currency, due.amount.minor_units);
+                book.by_amount.entry(amount).or_default().push(id);
             }
         }
-        let counts = |one: &&BillPayment| one.posted_on <= input.day && one.amount.minor_units > 0;
-        let mut payments: Vec<Paid<'a>> = input
-            .payments
-            .iter()
-            .filter(counts)
-            .map(|payment| Paid {
-                payment,
-                named: input
-                    .items
-                    .iter()
-                    .filter(|item| item.names.iter().any(|name| name.fits(&payment.words)))
-                    .collect(),
-            })
-            .collect();
-        payments.sort_by_key(|paid| (paid.payment.posted_on, paid.payment.transaction));
-        let mut book = Self {
-            bills,
-            payments,
-            linked: BTreeMap::new(),
-            refused: input.refusals.iter().copied().collect(),
-        };
+        for one in &input.refusals {
+            let known = book.refused.entry((one.transaction, one.item));
+            let known = known.or_insert(one.by);
+            *known = one.by.max(*known);
+        }
+        book.index_payments();
         book.read_links(input);
         book
     }
 
-    /// The links of a payment count for no more than it, the heaviest word first.
-    fn read_links(&mut self, input: &BillsInput) {
-        let by_id: BTreeMap<_, _> = self
-            .payments
-            .iter()
-            .map(|paid| (paid.payment.transaction, paid.payment))
-            .collect();
-        let mut links: Vec<&BillLink> = input.links.iter().collect();
-        links.sort_by_key(|link| (Reverse(link.basis.weight()), link.bill));
-        for link in links {
-            let Some(payment) = by_id.get(&link.transaction) else {
-                continue;
-            };
-            if payment.may_be_duplicate && link.basis.weight() == Weight::Coffer {
-                continue;
+    fn index_payments(&mut self) {
+        for (at, paid) in self.payments.iter().enumerate() {
+            self.places.insert(paid.payment.transaction, at);
+            for item in &paid.named {
+                self.by_item.entry(item.item).or_default().push(at);
             }
-            self.add(link, payment);
+            for part in &paid.payment.parts {
+                let places = self.by_category.entry(part.category).or_default();
+                if places.last() != Some(&at) {
+                    places.push(at);
+                }
+            }
         }
     }
 
-    /// Counts `link` for what is left of `payment`. A bill in another currency gets nothing from
-    /// it, and stays open.
-    pub fn add(&mut self, link: &BillLink, payment: &BillPayment) {
-        let linked = self.linked.entry(link.transaction).or_default();
-        let free = i128::from(payment.amount.minor_units) - *linked;
-        let amount = i128::from(link.amount_minor).clamp(0, free);
-        *linked += amount;
+    /// The links of a payment count for no more than it, the heaviest word first (rule 6).
+    fn read_links(&mut self, input: &BillsInput) {
+        let mut links = input.links.clone();
+        links.sort_by_key(|link| {
+            let weight = Reverse(link.basis.weight());
+            (weight, link.bill, link.transaction, link.amount_minor)
+        });
+        for link in links {
+            let why = match self.places.get(&link.transaction) {
+                None => Some(WhyNotCounted::NoPayment),
+                Some(&at) => self.why_not(&link, at).or_else(|| self.add(&link, at)),
+            };
+            if let Some(why) = why {
+                self.not_counted.push(LinkNotCounted { link, why });
+            }
+        }
+    }
+
+    /// Why `link` is read as if it weren't there.
+    fn why_not(&self, link: &BillLink, at: usize) -> Option<WhyNotCounted> {
+        let weight = link.basis.weight();
+        let refused = self.refused.get(&(link.transaction, link.bill.item));
+        if refused.is_some_and(|by| *by > weight) {
+            Some(WhyNotCounted::Refused)
+        } else if self.payments[at].payment.may_be_duplicate && weight == Weight::Coffer {
+            Some(WhyNotCounted::MayBeDuplicate)
+        } else {
+            None
+        }
+    }
+
+    /// Counts `link` for what is left of the payment in place `at`, or says why it pays nothing.
+    /// What it takes of the payment is no spending even then: somebody said what it was for.
+    pub fn add(&mut self, link: &BillLink, at: usize) -> Option<WhyNotCounted> {
+        let paid = &mut self.payments[at];
+        let amount = i128::from(link.amount_minor).clamp(0, paid.rest());
+        paid.linked_minor += amount;
+        paid.links.push((link.bill, link.basis.weight()));
+        // It is no more than the payment, so it fits.
+        let amount_minor = i64::try_from(amount).unwrap_or(0);
+        if amount_minor == 0 {
+            return Some(WhyNotCounted::NothingLeft);
+        }
         let Some(bill) = self.bills.get_mut(&link.bill) else {
-            return;
+            let is_history = self.history.contains(&link.bill);
+            return (!is_history).then_some(WhyNotCounted::DateGone);
         };
-        if let Ok(amount_minor) = i64::try_from(amount)
-            && amount_minor > 0
-            && bill.due.amount.currency == payment.amount.currency
-        {
-            bill.paid_minor += amount;
-            bill.links.push(BillLink {
-                amount_minor,
-                ..*link
-            });
+        if bill.due.amount.currency != paid.payment.amount.currency {
+            return Some(WhyNotCounted::OtherCurrency);
         }
-    }
-
-    /// How much of it is linked, `None` when it is linked to nothing.
-    pub fn linked(&self, transaction: TransactionId) -> Option<i128> {
-        self.linked.get(&transaction).copied()
+        bill.paid_minor += amount;
+        bill.links.push(BillLink {
+            amount_minor,
+            ..*link
+        });
+        None
     }
 
     pub fn is_refused(&self, transaction: TransactionId, item: PlannedItemId) -> bool {
-        self.refused.contains(&BillRefusal { transaction, item })
+        self.refused.contains_key(&(transaction, item))
+    }
+
+    pub fn payment(&self, transaction: TransactionId) -> Option<&Paid<'a>> {
+        self.places.get(&transaction).map(|&at| &self.payments[at])
     }
 
     /// The bills of one item, the oldest first.
@@ -209,4 +274,59 @@ impl<'a> Book<'a> {
             .range(day(Date::MIN)..=day(Date::MAX))
             .map(|(_, bill)| bill)
     }
+
+    /// The bills of exactly this amount.
+    pub fn of_amount(&self, amount: Money) -> impl Iterator<Item = &Standing<'a>> {
+        let ids = self.by_amount.get(&(amount.currency, amount.minor_units));
+        ids.into_iter().flatten().map(|id| &self.bills[id])
+    }
+
+    /// The places of the payments that have the item's name, from 7 days before the bill on.
+    pub fn named_since(&self, bill: &Standing<'_>) -> &[usize] {
+        self.those_since(bill, self.by_item.get(&bill.item.item))
+    }
+
+    /// The places of those with a part in `category`, from the same day on.
+    pub fn filed_since(&self, category: Option<CategoryId>, bill: &Standing<'_>) -> &[usize] {
+        self.those_since(bill, self.by_category.get(&category))
+    }
+
+    fn those_since<'b>(&self, bill: &Standing<'_>, places: Option<&'b Vec<usize>>) -> &'b [usize] {
+        let places = places.map_or(&[][..], Vec::as_slice);
+        let is_before =
+            |&at: &usize| days_from(bill.due.on, self.payments[at].payment.posted_on) < -EARLY_DAYS;
+        &places[places.partition_point(is_before)..]
+    }
+}
+
+/// The payments of `input` that count by its day, the oldest first, with the items they name.
+fn payments(input: &BillsInput) -> Vec<Paid<'_>> {
+    // A name fits only a payment that has its first word.
+    let mut by_word: BTreeMap<&str, Vec<(usize, &BillName)>> = BTreeMap::new();
+    for (at, item) in input.items.iter().enumerate() {
+        for name in &item.names {
+            if let Some(word) = name.words().next() {
+                by_word.entry(word).or_default().push((at, name));
+            }
+        }
+    }
+    let named = |payment: &BillPayment| -> Vec<&BillItem> {
+        let words = payment.words.iter();
+        let names = words.filter_map(|word| by_word.get(word)).flatten();
+        let fits = names.filter(|(_, name)| name.fits(&payment.words));
+        let items: BTreeSet<usize> = fits.map(|(at, _)| *at).collect();
+        items.into_iter().map(|at| &input.items[at]).collect()
+    };
+    let payments = input.payments.iter();
+    let mut payments: Vec<_> = payments
+        .filter(|payment| payment.posted_on <= input.day)
+        .map(|payment| Paid {
+            payment,
+            named: named(payment),
+            links: Vec::new(),
+            linked_minor: 0,
+        })
+        .collect();
+    payments.sort_by_key(|paid| (paid.payment.posted_on, paid.payment.transaction));
+    payments
 }

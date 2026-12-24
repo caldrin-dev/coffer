@@ -26,12 +26,13 @@ pub struct CommonWord {
 }
 
 /// The most common words among the last 12 months' payments that are linked to `item` or may be
-/// its own, whether or not the bill is open: its paid bills say most about who is paid. A word
-/// too short to be a name by itself is left out.
+/// its own, whether or not the bill is open: its paid bills say most about who is paid, and so do
+/// its dates of those months that owe nothing any more. A word too short to be a name by itself
+/// is left out.
 #[must_use]
 pub fn common_words(input: &BillsInput, item: PlannedItemId) -> Vec<CommonWord> {
-    let book = Book::new(input);
     let from = input.day.checked_sub(12.months()).unwrap_or(Date::MIN);
+    let book = Book::since(input, |item| item.owed_from.min(from));
     let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for paid in book.payments.iter().filter(|p| p.payment.posted_on > from) {
         let is_own = is_own(&book, paid, item);
@@ -56,11 +57,9 @@ pub fn common_words(input: &BillsInput, item: PlannedItemId) -> Vec<CommonWord> 
 }
 
 fn is_own(book: &Book<'_>, paid: &Paid<'_>, item: PlannedItemId) -> bool {
-    let transaction = paid.payment.transaction;
-    if book.linked(transaction).is_some() {
-        let mut links = book.of_item(item).flat_map(|bill| &bill.links);
-        return links.any(|link| link.transaction == transaction);
+    if paid.is_linked() {
+        return paid.links.iter().any(|(bill, _)| bill.item == item);
     }
-    let mut bills = book.of_item(item);
-    !book.is_refused(transaction, item) && bills.any(|bill| looks_like(paid, bill, bill.amount()))
+    let is_like = |bill| looks_like(paid, paid.amount(), bill, bill.amount());
+    !book.is_refused(paid.payment.transaction, item) && book.of_item(item).any(is_like)
 }

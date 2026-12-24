@@ -47,28 +47,86 @@ pub struct BillItem {
     pub matching_failed: bool,
 }
 
+/// Why a date or a payment can't be one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum BillsInputError {
+    #[error("the amount of a bill or a payment has to be above 0")]
+    NotPositive,
+    #[error("a payment needs at least one part")]
+    NoPart,
+}
+
+fn positive(amount: Money) -> Result<Money, BillsInputError> {
+    if amount.minor_units > 0 {
+        Ok(amount)
+    } else {
+        Err(BillsInputError::NotPositive)
+    }
+}
+
 /// One date of an item, with what the plan said for its month.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DueDate {
-    pub on: Date,
-    /// A positive amount.
-    pub amount: Money,
-    pub category: Option<CategoryId>,
+    pub(super) on: Date,
+    pub(super) amount: Money,
+    pub(super) category: Option<CategoryId>,
+}
+
+impl DueDate {
+    /// # Errors
+    /// [`BillsInputError::NotPositive`] when `amount` isn't above 0.
+    pub fn new(
+        on: Date,
+        amount: Money,
+        category: Option<CategoryId>,
+    ) -> Result<Self, BillsInputError> {
+        Ok(Self {
+            on,
+            amount: positive(amount)?,
+            category,
+        })
+    }
 }
 
 /// Money that left an account.
 #[derive(Debug, Clone)]
 pub struct BillPayment {
-    pub transaction: TransactionId,
-    pub posted_on: Date,
-    /// What was paid, as a positive amount. One that isn't positive pays nothing.
-    pub amount: Money,
-    /// The words of the payee and the description as the bank sent them.
-    pub words: PaymentWords,
-    /// Where it is filed: one part, or one for each split, adding up to `amount`.
-    pub parts: Vec<PaymentPart>,
-    /// It is flagged as a possible duplicate, so only a person can say it paid anything.
-    pub may_be_duplicate: bool,
+    pub(super) transaction: TransactionId,
+    pub(super) posted_on: Date,
+    pub(super) amount: Money,
+    pub(super) words: PaymentWords,
+    pub(super) parts: Vec<PaymentPart>,
+    pub(super) may_be_duplicate: bool,
+}
+
+impl BillPayment {
+    /// `amount` is what was paid, as a positive amount. `words` are those of the payee and the
+    /// description as the bank sent them. `parts` say where it is filed: one, or one for each
+    /// split, adding up to `amount`. While it `may_be_duplicate`, only a person can say that it
+    /// paid anything.
+    ///
+    /// # Errors
+    /// [`BillsInputError`] when `amount` isn't above 0 or there is no part.
+    pub fn new(
+        transaction: TransactionId,
+        posted_on: Date,
+        amount: Money,
+        words: PaymentWords,
+        parts: Vec<PaymentPart>,
+        may_be_duplicate: bool,
+    ) -> Result<Self, BillsInputError> {
+        if parts.is_empty() {
+            return Err(BillsInputError::NoPart);
+        }
+        Ok(Self {
+            transaction,
+            posted_on,
+            amount: positive(amount)?,
+            words,
+            parts,
+            may_be_duplicate,
+        })
+    }
 }
 
 /// A part of a payment, in the payment's currency.
@@ -108,14 +166,6 @@ pub enum Weight {
     Member,
 }
 
-impl Weight {
-    /// Whether this word may take the place of an `earlier` one: never of a heavier one.
-    #[must_use]
-    pub fn may_replace(self, earlier: Self) -> bool {
-        self >= earlier
-    }
-}
-
 impl LinkBasis {
     #[must_use]
     pub fn weight(self) -> Weight {
@@ -125,6 +175,29 @@ impl LinkBasis {
             Self::Name | Self::Exact => Weight::Coffer,
         }
     }
+}
+
+/// A link that pays nothing, so that it isn't passed over in silence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkNotCounted {
+    pub link: BillLink,
+    pub why: WhyNotCounted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhyNotCounted {
+    /// Its payment isn't among those that count on the day.
+    NoPayment,
+    /// coffer made it, and its payment may be a duplicate.
+    MayBeDuplicate,
+    /// A heavier word says that the payment isn't the item's.
+    Refused,
+    /// The payment's other links take all of it.
+    NothingLeft,
+    /// The item no longer has that date.
+    DateGone,
+    /// The bill is in another currency than the payment.
+    OtherCurrency,
 }
 
 /// What somebody said of one bill.
@@ -145,11 +218,13 @@ pub enum BillSaid {
     StillOwed,
 }
 
-/// "This payment isn't that item's."
+/// "This payment isn't that item's." A link of the two that is a lighter word counts for nothing:
+/// coffer's always, and an agent's when a member refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct BillRefusal {
     pub transaction: TransactionId,
     pub item: PlannedItemId,
+    pub by: Weight,
 }
 
 /// What a cover takes from one bill, in the bill's currency.

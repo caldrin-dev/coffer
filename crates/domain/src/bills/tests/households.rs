@@ -42,6 +42,9 @@ fn measure_on(threads: u64, households: u64, names: Names, who: Who, pace: Pace)
 
 /// At most 3 % of the bills that were never paid went silent, and 1 % of those paid late. By the
 /// rules this design replaces it was 93 % of the first.
+///
+/// The margin is small on purpose: of the 58 never paid in these households at most one is silent
+/// now, and a second fails the test. Of the 414 paid late one is, and a fifth fails it.
 fn assert_said(tally: &Tally) {
     let report = tally.report();
     assert!(tally.never.owed >= 40, "too few to say anything: {report}");

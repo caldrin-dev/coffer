@@ -5,7 +5,7 @@ use jiff::civil::Date;
 use super::{
     Bill, BillAnswer, BillId, BillItem, BillLink, BillName, BillPayment, BillRefusal, BillSaid,
     BillUnpaid, Bills, BillsInput, DueDate, LinkBasis, NotLinked, PaymentPart, PaymentWords,
-    match_payments,
+    Weight, match_payments,
 };
 use crate::ids::{CategoryId, PlannedItemId, TransactionId};
 use crate::money::{Currency, Money};
@@ -14,10 +14,12 @@ mod asked;
 mod budgets;
 mod held;
 mod households;
+mod links;
 mod matching;
 mod names;
 mod need;
 mod properties;
+mod words;
 
 fn usd(minor_units: i64) -> Money {
     Money {
@@ -116,8 +118,13 @@ impl Home {
         self.input.answers.push(BillAnswer { bill, said });
     }
 
+    /// A member's refusal.
     fn refuse(&mut self, transaction: TransactionId, item: PlannedItemId) {
-        self.input.refusals.push(BillRefusal { transaction, item });
+        self.input.refusals.push(BillRefusal {
+            transaction,
+            item,
+            by: Weight::Member,
+        });
     }
 
     /// A member's link.

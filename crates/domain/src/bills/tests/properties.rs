@@ -243,7 +243,8 @@ proptest! {
             let of = |sums: &BTreeMap<_, i64>| sums.get(&payment.transaction).copied().unwrap_or(0);
             let (linked, spent, amount) = (of(&linked), of(&spent), payment.amount.minor_units);
             prop_assert!(linked + spent <= amount);
-            if linked > 0 {
+            let mut shown = bills.iter().flat_map(|bill| &bill.may_be_paid_by.shown);
+            if linked > 0 && !shown.any(|one| one.transaction == payment.transaction) {
                 prop_assert_eq!(linked + spent, amount, "the rest of it is spending");
             }
         }
@@ -253,6 +254,14 @@ proptest! {
     #[test]
     fn coffer_links_only_what_nobody_linked(input in home()) {
         let made = match_payments(&input);
+        // A link that a heavier refusal took off says nothing any more.
+        let mut input = input;
+        let bills = crate::bills::Bills::new(&input);
+        let refused = |link: &BillLink| {
+            let mut out = bills.links_not_counted().iter();
+            out.any(|one| one.link == *link && one.why == crate::bills::WhyNotCounted::Refused)
+        };
+        input.links.retain(|link| !refused(link));
         for link in &made {
             let same = |other: &&BillLink| other.transaction == link.transaction;
             prop_assert_eq!(made.iter().filter(same).count(), 1);
@@ -273,6 +282,8 @@ proptest! {
         turned.items.reverse();
         turned.payments.reverse();
         turned.answers.reverse();
+        turned.links.reverse();
+        turned.refusals.reverse();
         let turned = matched(turned);
         prop_assert_eq!(crate::bills::Bills::new(&turned), crate::bills::Bills::new(&once));
     }

@@ -31,7 +31,7 @@ pub fn match_payments(input: &BillsInput) -> Vec<BillLink> {
         for at in 0..book.payments.len() {
             let paid = &book.payments[at];
             let payment = paid.payment;
-            if payment.may_be_duplicate || book.linked(payment.transaction).is_some() {
+            if payment.may_be_duplicate || paid.is_linked() {
                 continue;
             }
             let Ok((bill, basis)) = judge(&book, paid) else {
@@ -43,7 +43,8 @@ pub fn match_payments(input: &BillsInput) -> Vec<BillLink> {
                 amount_minor: payment.amount.minor_units,
                 basis,
             };
-            book.add(&link, payment);
+            // It is judged for open bills in its currency only, so it counts.
+            book.add(&link, at);
             made.push(link);
         }
         // A link closes a bill, which can leave one bill for a payment that had two.
@@ -144,9 +145,8 @@ fn by_amount(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
     let transaction = paid.payment.transaction;
     let posted_on = paid.payment.posted_on;
     let alike = || {
-        book.bills
-            .values()
-            .filter(|bill| bill.due.amount == paid.payment.amount && !bill.is_outside())
+        book.of_amount(paid.payment.amount)
+            .filter(|bill| !bill.is_outside())
             .filter(|bill| days_from(bill.due.on, posted_on).abs() <= SAME_AMOUNT_DAYS)
             .filter(|bill| is_partly_in_category(paid, bill.due))
             .filter(|bill| !book.is_refused(transaction, bill.item.item))

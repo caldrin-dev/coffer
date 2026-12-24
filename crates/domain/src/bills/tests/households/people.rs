@@ -304,14 +304,19 @@ impl<'a> Home<'a> {
         true
     }
 
-    /// Links the payments that really paid a bill, wherever coffer had put them. Whether one of
-    /// them wasn't linked to it before.
-    fn link_what_paid(&mut self, at: usize, bill: BillId) -> bool {
-        let basis = if self.who == Who::Agent {
+    /// Whose word an answer is.
+    fn basis(&self) -> LinkBasis {
+        if self.who == Who::Agent {
             LinkBasis::Agent
         } else {
             LinkBasis::Member
-        };
+        }
+    }
+
+    /// Links the payments that really paid a bill, wherever coffer had put them. Whether one of
+    /// them wasn't linked to it before.
+    fn link_what_paid(&mut self, at: usize, bill: BillId) -> bool {
+        let basis = self.basis();
         let mut is_new = false;
         for (row, &transaction) in self.life.rows.iter().zip(&self.rows) {
             if row.posted > self.input.day || row.pays != Some(at) {
@@ -339,6 +344,7 @@ impl<'a> Home<'a> {
             let refusal = BillRefusal {
                 transaction,
                 item: self.items[item],
+                by: self.basis().weight(),
             };
             let is_its = row.pays.is_some_and(|at| self.life.owed[at].item == item);
             if row.posted <= self.input.day

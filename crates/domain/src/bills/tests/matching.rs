@@ -383,22 +383,109 @@ fn a_failing_item_gets_no_link_and_a_payment_with_its_name_waits() {
     }
 }
 
+/// A rent of 1,000 linked, and said not to be paid by that payment: with the link still there, it
+/// is held in full unless the link is the heavier word or as heavy.
 #[test]
-fn a_word_takes_the_place_of_one_as_heavy_or_lighter() {
-    let weights = [Weight::Coffer, Weight::Agent, Weight::Member];
-    for (at, new) in weights.into_iter().enumerate() {
-        for (other, earlier) in weights.into_iter().enumerate() {
-            assert_eq!(new.may_replace(earlier), at >= other);
-        }
+fn a_refusal_takes_off_a_link_that_is_a_lighter_word() {
+    use LinkBasis::{Agent, Exact, Member, Name};
+    for (basis, by, held) in [
+        (Exact, Weight::Agent, 1_000),
+        (Name, Weight::Agent, 1_000),
+        (Name, Weight::Member, 1_000),
+        (Agent, Weight::Agent, 0),
+        (Agent, Weight::Member, 1_000),
+        (Member, Weight::Agent, 0),
+        (Member, Weight::Member, 0),
+    ] {
+        let mut home = Home::on(date(2026, 11, 10));
+        let rent = home.named("landlord", 1_000, &[NOV]);
+        let paid = home.pay("LANDLORD", 1_000, NOV);
+        home.link(paid, rent, NOV, 1_000);
+        home.input.links[0].basis = basis;
+        home.refuse(paid, rent);
+        home.input.refusals[0].by = by;
+        home.say(rent, NOV, BillSaid::StillOwed);
+        assert_eq!(home.matches(), 0);
+        let bill = home.get(rent, NOV);
+        assert_eq!(bill.held_minor, held, "{basis:?}, refused by {by:?}");
+        assert_eq!(bill.may_be_paid_by.shown, [], "never offered again");
     }
-    let bases = [
-        LinkBasis::Exact,
-        LinkBasis::Name,
-        LinkBasis::Agent,
-        LinkBasis::Member,
-    ];
-    let of = bases.map(LinkBasis::weight);
-    assert_eq!(of, [weights[0], weights[0], weights[1], weights[2]]);
+}
+
+/// An agent and a member linked the same payment, each to another bill: the member's stands.
+#[test]
+fn the_heaviest_word_about_a_payment_counts_first() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let (phone, water) = (home.bill(100, &[NOV]), home.bill(100, &[NOV]));
+    let paid = home.pay("TRANSFER", 100, NOV);
+    home.link(paid, phone, NOV, 100);
+    home.input.links[0].basis = LinkBasis::Agent;
+    home.link(paid, water, NOV, 100);
+    assert_eq!(home.get(water, NOV).state, BillState::Paid);
+    assert_eq!(home.get(phone, NOV).state, BillState::Open);
+}
+
+/// A phone and a tablet of 41 under one name, and the payment isn't the phone's.
+#[test]
+fn a_refusal_leaves_the_name_to_the_other_item() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let [phone, tablet] = [41, 41].map(|amount| home.named("orange", amount, &[NOV]));
+    let paid = home.pay("ORANGE", 41, NOV);
+    home.refuse(paid, phone);
+    assert_eq!(home.matches(), 1);
+    assert_eq!(home.get(tablet, NOV).state, BillState::Paid);
+}
+
+#[test]
+fn a_name_pays_no_bill_in_another_currency() {
+    let mut home = Home::on(date(2026, 11, 10));
+    home.named("landlord", 1_000, &[NOV]);
+    let paid = home.pay("LANDLORD", 1_000, NOV);
+    home.payment(paid).amount.currency = Currency::parse("EUR").unwrap();
+    assert_eq!(home.matches(), 0);
+}
+
+/// Another item of that amount, always paid where coffer can't see, can't be what was paid here.
+#[test]
+fn an_item_paid_outside_leaves_the_amount_to_another() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let rent = home.bill(1_000, &[NOV]);
+    let cash = home.bill(1_000, &[NOV]);
+    home.pay("TRANSFER", 1_000, NOV);
+    assert_eq!(home.matches(), 0);
+    home.item(cash).paid_outside_from = Some(OCT);
+    assert_eq!(home.matches(), 1);
+    assert_eq!(home.get(rent, NOV).state, BillState::Paid);
+}
+
+/// 1,000 of which 400 are filed elsewhere aren't all the rent's.
+#[test]
+fn an_exact_amount_needs_all_its_parts_in_the_category() {
+    for (elsewhere, linked) in [(Some(CategoryId::new()), 0), (None, 1)] {
+        let mut home = Home::on(date(2026, 11, 10));
+        let rent = home.bill(1_000, &[NOV]);
+        let paid = home.pay("TRANSFER", 1_000, NOV);
+        let mut parts = [home.payment(paid).parts[0]; 2];
+        (parts[0].amount_minor, parts[1].amount_minor) = (600, 400);
+        parts[1].category = elsewhere;
+        home.payment(paid).parts = parts.to_vec();
+        assert_eq!(home.matches(), linked);
+        assert_eq!(home.whys(rent, NOV).len(), 1 - linked, "it is offered");
+    }
+}
+
+/// Two halves of one bill are listed the same way whatever order they are given in.
+#[test]
+fn a_bills_payments_have_a_fixed_order() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let rent = home.bill(1_000, &[NOV]);
+    for _ in 0..2 {
+        let paid = home.pay("TRANSFER", 500, NOV);
+        home.link(paid, rent, NOV, 500);
+    }
+    let listed = home.get(rent, NOV).payments;
+    home.input.links.reverse();
+    assert_eq!(home.get(rent, NOV).payments, listed);
 }
 
 /// A bill planned in dollars isn't paid by a link from a payment in euros.

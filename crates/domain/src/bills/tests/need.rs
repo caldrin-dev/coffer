@@ -2,13 +2,15 @@
 //! payment's raises what the household needs, and before any answer the need is at least that of
 //! every reading in which one payment pays one bill.
 
+use jiff::civil::date;
 use proptest::prelude::Strategy;
 use proptest::{collection, prop_assert, proptest};
 
+use super::Home;
 use super::properties::{home, matched};
 use crate::bills::{
-    Bill, BillAnswer, BillId, BillLent, BillLink, BillRefusal, BillSaid, BillState, Bills,
-    BillsInput, LinkBasis,
+    Bill, BillAnswer, BillId, BillLent, BillLink, BillRefusal, BillSaid, Bills, BillsInput,
+    LinkBasis, Weight,
 };
 use crate::ids::TransactionId;
 
@@ -43,10 +45,13 @@ impl Need {
         of.map(|one| one.amount_minor).sum()
     }
 
-    fn amount_of(&self, transaction: TransactionId) -> i64 {
+    /// What of a payment is linked to nothing.
+    fn rest_of(&self, bills: &Bills, transaction: TransactionId) -> i64 {
         let mut payments = self.input.payments.iter();
         let payment = payments.find(|one| one.transaction == transaction).unwrap();
-        payment.amount.minor_units
+        let links = bills.iter().flat_map(|bill| &bill.payments);
+        let links = links.filter(|link| link.transaction == transaction);
+        payment.amount.minor_units - links.map(|link| link.amount_minor).sum::<i64>()
     }
 
     fn close(&mut self, bill: BillId, said: BillSaid) {
@@ -71,11 +76,13 @@ impl Need {
         }
     }
 
+    /// A member links what is left of the payment.
     fn link(&mut self, transaction: TransactionId, bill: BillId) {
+        let amount_minor = self.rest_of(&self.bills(), transaction);
         self.input.links.push(BillLink {
             transaction,
             bill,
-            amount_minor: self.amount_of(transaction),
+            amount_minor,
             basis: LinkBasis::Member,
         });
     }
@@ -147,6 +154,7 @@ fn answer(need: &Need, kind: usize, place: usize) -> Option<Need> {
             3 => next.input.refusals.push(BillRefusal {
                 transaction,
                 item: bill.item,
+                by: Weight::Member,
             }),
             4 => {
                 next.link(transaction, bill);
@@ -159,27 +167,43 @@ fn answer(need: &Need, kind: usize, place: usize) -> Option<Need> {
     Some(next)
 }
 
+fn is_shown(bill: &Bill, transaction: TransactionId) -> bool {
+    let mut shown = bill.may_be_paid_by.shown.iter();
+    shown.any(|one| one.transaction == transaction)
+}
+
 /// Whether the answer brought one of the new things that may raise the need, as the design lists
-/// them (§8, I5): an older date turns out missed and is held again, or a bill paid in part has
-/// another payment in question. Or coffer then links the payment to a bill no longer held:
-/// `refusing_a_payment_can_show_that_it_paid_an_older_bill` has the amounts.
+/// them (§8, I5).
 fn brings_something_new(before: &Bills, after: &Bills) -> bool {
+    let was_linked = |transaction| {
+        let mut links = before.iter().flat_map(|one| &one.payments);
+        links.any(|link| link.transaction == transaction)
+    };
     after.iter().any(|bill| {
         let was = before.get(bill.id).unwrap();
+        // coffer then links the payment to a bill no longer held:
+        // `refusing_a_payment_can_show_that_it_paid_an_older_bill` has the amounts.
         if !was.is_held && bill.paid_minor > was.paid_minor {
             return true;
         }
-        // Or the payment of a date that ended is then in question for another bill.
+        // The payment of a date that ended is then in question for another bill.
         // `ending_a_date_can_put_its_payment_in_question` has the amounts.
-        let mut linked = before.iter().flat_map(|one| &one.payments);
-        let shown = &bill.may_be_paid_by.shown;
-        if linked.any(|link| shown.iter().any(|one| one.transaction == link.transaction)) {
+        let mut shown = bill.may_be_paid_by.shown.iter();
+        if shown.any(|one| was_linked(one.transaction) && !is_shown(was, one.transaction)) {
             return true;
         }
-        let is_part = bill.state != BillState::Paid
-            && bill.paid_minor > was.paid_minor
-            && !bill.may_be_paid_by.shown.is_empty();
-        bill.is_held && !was.is_held || is_part
+        // A part payment while another is in question for the bill, whether or not coffer then
+        // links that one too: `a_part_payment_beside_another_in_question_can_raise_the_need`.
+        let is_known = |link: &BillLink| {
+            let mut links = was.payments.iter();
+            links.any(|old| old.transaction == link.transaction)
+        };
+        let mut links = bill.payments.iter();
+        let is_part = links.any(|link| !is_known(link) && link.amount_minor < was.left_minor);
+        let has_another =
+            was.may_be_paid_by.shown.len() > 1 || !bill.may_be_paid_by.shown.is_empty();
+        // Or an older date turns out missed and is held again.
+        bill.is_held && !was.is_held || is_part && has_another
     })
 }
 
@@ -206,11 +230,10 @@ fn worst_reading(need: &Need) -> i64 {
             worst = worst.max(still + (need.budget - spent).max(0));
             continue;
         };
-        let amount = need.amount_of(transaction);
+        let amount = need.rest_of(&bills, transaction);
         stack.push((at + 1, paid.clone(), spent + amount));
         for (place, bill) in held.iter().enumerate() {
-            let mut shown = bill.may_be_paid_by.shown.iter();
-            if paid[place].is_none() && shown.any(|one| one.transaction == transaction) {
+            if paid[place].is_none() && is_shown(bill, transaction) {
                 for left in [0, (bill.held_minor - amount).max(0)] {
                     let mut next = paid.clone();
                     next[place] = Some(left);
@@ -220,6 +243,37 @@ fn worst_reading(need: &Need) -> i64 {
         }
     }
     worst
+}
+
+/// Films of 100 at a shop that sells other things, 60 of them lent to a budget that has 360 with
+/// them. 70 and 30 paid there are in question: 40 are held, the 70 take 40 off the budget and the
+/// 30 all of it, so 330 are needed. "The 70 paid the films" leaves 30 to pay, which the other
+/// payment is to the cent. Neither is spending then, and 360 are needed.
+#[test]
+fn a_part_payment_beside_another_in_question_can_raise_the_need() {
+    let on = date(2026, 11, 1);
+    let mut home = Home::on(date(2026, 11, 10));
+    let films = home.bill(100, &[on]);
+    home.confirm(films, "shop", true);
+    let part = home.pay("SHOP", 70, on);
+    home.pay("SHOP", 30, on);
+    let bill = BillId { item: films, on };
+    home.input.lent.push(BillLent {
+        bill,
+        amount_minor: 60,
+    });
+    assert_eq!(home.matches(), 0);
+    let mut need = Need {
+        input: home.input,
+        budget: 360,
+        to_budget: vec![bill],
+    };
+    assert_eq!(need.total(), 330);
+    let before = need.bills();
+    need.link(part, bill);
+    need.input = matched(need.input);
+    assert_eq!(need.total(), 360);
+    assert!(brings_something_new(&before, &need.bills()));
 }
 
 proptest! {
