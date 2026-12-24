@@ -1286,8 +1286,8 @@ those from next month on, so a bill paid this month stays paid. A one-off given 
 its earlier marks too. A bill marked for this month can't become a budget or income this month until
 its mark is taken back. A change that would leave a payment a member or an agent linked to a bill without that bill, or make it
 another's, is a 409 `conflict`, also when the item becomes a budget or income: unlink that payment first, or send
-`effective_from: "next_month"`. What somebody said of a bill with a payment moves with it, and a change that would leave it
-to another bill or put it over another answer is a 409 too: choose another day, or change from next month. What a member settled
+`effective_from: "next_month"`. Whatever somebody said of a bill, paid or not, moves with it to its new day, and a change that would have another
+bill take the day of an answer that isn't about it is a 409 too: choose another day, or change from next month. What a member settled
 themselves an agent can't replace or take back (409 `conflict`): ask the member. Settling marks one month of an item paid or skipped and moves no money;
 `unsettle_plan_item` takes the mark back and answers `{}`.
 

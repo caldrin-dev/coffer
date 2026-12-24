@@ -207,10 +207,9 @@ pub(super) async fn get(
                                       a payment that a member or an agent linked to a bill that \
                                       would lose that bill or pay another, also because the item \
                                       becomes a budget or income in that month: unlink it first, \
-                                      or make the change from next month. Or what somebody said \
-                                      of a bill with a payment would be left to another bill or \
-                                      replace another answer: choose another day, or make the \
-                                      change from next month.",
+                                      or make the change from next month. Or somebody answered for \
+                                      a bill, paid or not, whose day another bill would take: \
+                                      choose another day, or make the change from next month.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
