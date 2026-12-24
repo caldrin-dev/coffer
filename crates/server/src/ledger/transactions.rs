@@ -1,6 +1,6 @@
 //! Transactions: creating manual ones, and the fields members and agents set
 //! on any — splits, payee, notes, review and assignee — with who categorized
-//! and who reviewed. Deleting one is in [`deleting`].
+//! and who reviewed. Deleting one is in `transactions/deleting.rs`.
 
 use std::collections::HashSet;
 
