@@ -5,11 +5,14 @@ what `tag` publishes: nothing is rebuilt, and no tag can move in between.
 
 `start` runs the image for one platform the way docs/container.md says to: its own
 user, a read-only root filesystem, no capabilities and a new named volume. It passes
-once `coffer healthcheck` does inside the container, which needs a database the
-server made and can read. The container and its volume are removed either way.
+once `coffer healthcheck` has passed several times in a row inside the container,
+which needs a database the server made and can read, and the container is then still
+running and was never restarted. The container and its volume are removed either way.
 
 `tag` points a tag at the image and checks that the registry answers with the digest
-that was tested.
+that was tested. A tag never moves: one that holds another digest is refused, as is a
+registry that answers neither with a digest nor that there is no such tag. The check
+and the write are two requests, so the workflow runs one publish of a tag at a time.
 
 Usage: release_image.py start IMAGE@DIGEST --platform linux/ARCH
        release_image.py tag IMAGE@DIGEST TAG
@@ -26,6 +29,8 @@ BY_DIGEST = re.compile(r"[a-z0-9][a-z0-9./_-]*@(sha256:[0-9a-f]{64})", re.ASCII)
 USER = "65532:65532"
 ATTEMPTS = 60
 INTERVAL = 1.0
+# Passing health checks in a row, INTERVAL apart, before the server counts as up.
+HEALTHY_PROBES = 5
 # For any one docker command; pulling the image is the longest.
 TIMEOUT = 300
 
@@ -55,22 +60,31 @@ def digest_of(image: str) -> str:
     return match[1]
 
 
+def require_running(name: str) -> None:
+    """Fail if the container has stopped, or was ever restarted."""
+    state = docker("container", "inspect", "--format", "{{.State.Running}} {{.RestartCount}}", name)
+    if state != "true 0":
+        msg = f"the server exited instead of serving (running and restarts: {state})"
+        raise ImageError(msg)
+
+
 def wait_healthy(name: str) -> None:
-    """Return once the server in the container is healthy; fail if it exits or never is."""
+    """Return once the server in the container stays healthy; fail if it exits or never does."""
+    passed = 0
     for _ in range(ATTEMPTS):
-        if docker("container", "inspect", "--format", "{{.State.Running}}", name) != "true":
-            msg = "the server exited instead of serving"
-            raise ImageError(msg)
+        require_running(name)
         probe = subprocess.run(
             ["docker", "exec", name, "/coffer", "healthcheck"],
             check=False,
             capture_output=True,
             timeout=TIMEOUT,
         )
-        if probe.returncode == 0:
+        passed = passed + 1 if probe.returncode == 0 else 0
+        if passed == HEALTHY_PROBES:
+            require_running(name)
             return
         time.sleep(INTERVAL)
-    msg = f"the server was not healthy after {ATTEMPTS} attempts"
+    msg = f"the server was not healthy {HEALTHY_PROBES} times in a row in {ATTEMPTS} attempts"
     raise ImageError(msg)
 
 
@@ -103,6 +117,28 @@ def start(image: str, platform: str) -> None:
             subprocess.run(["docker", *leftover], check=False, timeout=TIMEOUT)
 
 
+def digest_at(target: str) -> str | None:
+    """Return the digest the registry holds for the tag `target`, or None if it has no such tag.
+
+    Any other answer is a failure: it does not show that the tag is free.
+    """
+    done = subprocess.run(
+        ["docker", "buildx", "imagetools", "inspect", "--format", "{{.Manifest.Digest}}", target],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT,
+    )
+    found = done.stdout.strip()
+    if done.returncode == 0 and re.fullmatch(r"sha256:[0-9a-f]{64}", found):
+        return found
+    error = done.stderr.strip()
+    if done.returncode != 0 and error == f"ERROR: {target}: not found":
+        return None
+    msg = f"could not tell what {target} holds: exit {done.returncode}, {error or found!r}"
+    raise ImageError(msg)
+
+
 def tag(image: str, target: str) -> None:
     """Point `target`, a full `name:tag`, at `image` and check what the registry then holds."""
     digest = digest_of(image)
@@ -110,11 +146,18 @@ def tag(image: str, target: str) -> None:
     if not re.fullmatch(rf"{re.escape(name)}:[0-9A-Za-z][0-9A-Za-z._-]*", target, re.ASCII):
         msg = f"{target!r} is not one tag of {name}"
         raise ImageError(msg)
+    existing = digest_at(target)
+    if existing == digest:
+        return
+    if existing is not None:
+        msg = (
+            f"{target} is already published as {existing}, and a version never moves to "
+            f"another image ({digest}). Release a new version instead."
+        )
+        raise ImageError(msg)
     # From a single image index, this copies the index as it is, so its digest stays.
     docker("buildx", "imagetools", "create", "--tag", target, image)
-    published = docker(
-        "buildx", "imagetools", "inspect", "--format", "{{.Manifest.Digest}}", target
-    )
+    published = digest_at(target)
     if published != digest:
         msg = f"{target} is {published}, not the tested {digest}"
         raise ImageError(msg)

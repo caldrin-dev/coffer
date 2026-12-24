@@ -27,19 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       # Pull requests check Cargo.lock against their base, but a push straight to
-      # main skips that, so every version added since the previous release is
-      # checked again here. The first release has no previous tag and checks all.
+      # main skips that, so every locked version is checked again here. There is no
+      # base to compare with: an earlier tag may be one whose release was refused.
       - name: Refuse crate versions published less than 7 days ago
-        run: |
-          if [ -z "$(git tag --list 'v[0-9]*' --merged HEAD^)" ]; then
-            python3 -I .github/scripts/crate_age.py --no-base
-          else
-            previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^)
-            python3 -I .github/scripts/crate_age.py --base "$previous"
-          fi
+        run: python3 -I .github/scripts/crate_age.py --no-base
 
   ci:
     needs: on-main
@@ -124,6 +117,11 @@ jobs:
   publish:
     needs: [build, starts]
     runs-on: ubuntu-latest
+    # release_image.py looks at the version and then writes it, so two runs of one
+    # tag must not do that at the same time.
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: false
     env:
       IMAGE: ghcr.io/${{ github.repository }}
     permissions:

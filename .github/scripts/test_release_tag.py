@@ -130,21 +130,28 @@ class Migrations(Release):
                 self.assertIn("since v0.5.0", out)
                 self.assertIn(files[0][0], out)
 
-    def test_a_patch_is_compared_with_the_newest_release_before_it(self) -> None:
-        """By number, not by text, and never with a later one, a pre-release or another minor."""
-        self.release("v0.5.2", "v0.5.9")
+    def test_a_refused_patch_does_not_excuse_the_next_one(self) -> None:
+        """Its tag stays in git, but the comparison is still with the minor's .0."""
         self.migrate("0002_b.sql", "two")
-        self.release("v0.5.10", "v0.5.12", "v0.5.11-rc.1", "v0.4.11", "v0.50.10", "v0.5.10x")
-        self.assertEqual(self.check_release("0.5.11")[0], 0)
-        self.git("tag", "--delete", "v0.5.10")
-        self.assertIn("since v0.5.9", self.check("v0.5.11")[1])
-
-    def test_a_patch_with_nothing_before_it_is_refused(self) -> None:
-        """Tags that were never fetched must not let a migration through."""
-        self.git("tag", "--delete", "v0.5.0")
-        code, out = self.check_release("0.5.1")
+        self.assertEqual(self.check_release("0.5.1")[0], 1)
+        code, out = self.check_release("0.5.2")
         self.assertEqual(code, 1)
-        self.assertIn("no earlier release", out)
+        self.assertIn("since v0.5.0", out)
+        self.assertIn("0002_b.sql", out)
+
+    def test_a_patch_is_compared_with_the_dot_zero_of_its_own_minor(self) -> None:
+        """No other tag stands in for it: a later patch, another minor or a pre-release."""
+        self.migrate("0002_b.sql", "two")
+        self.release("v0.4.0", "v0.50.0", "v0.5.0-rc.1", "v0.5.9")
+        self.assertEqual(self.check_release("0.5.10")[0], 1)
+
+    def test_a_patch_without_its_dot_zero_is_refused(self) -> None:
+        """A missing tag, or tags never fetched, must not let a migration through."""
+        self.git("tag", "--delete", "v0.5.0")
+        self.release("v0.5.1")
+        code, out = self.check_release("0.5.2")
+        self.assertEqual(code, 1)
+        self.assertIn("there is no v0.5.0", out)
 
     def test_a_minor_or_major_may_migrate(self) -> None:
         """A .0 is compared with nothing."""

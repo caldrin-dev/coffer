@@ -1,10 +1,11 @@
 """Refuse a release tag that names another version, or a patch that migrates the database.
 
 The tag must be `v` and the workspace version in Cargo.toml. A patch, vX.Y.Z with Z above
-0, must also hold the same files in crates/store/migrations as the newest earlier release
-of its minor, so a deployer can take patches without a migration. A patch with no earlier
-release to compare with is refused, which also catches a checkout without its tags.
-vX.Y.0 may migrate. Run it on a checkout of the tag with every tag fetched.
+0, must also hold the same files in crates/store/migrations as vX.Y.0, so a deployer can
+take any patch of a minor without a migration. No later tag is compared with: a refused
+tag stays in git, and would excuse the next patch. A patch without the vX.Y.0 tag is
+refused, which also catches a checkout without its tags. vX.Y.0 may migrate. Run it on a
+checkout of the tag with every tag fetched.
 
 Usage: release_tag.py TAG
 """
@@ -48,38 +49,22 @@ def git(root: Path, *args: str) -> str:
     ).stdout
 
 
-def earlier_release(tag: str, tags: list[str]) -> str | None:
-    """Return the newest release in `tags` of the same minor as `tag`, before it.
-
-    Pre-releases are not compared with: each was itself held to the release before it.
-    """
-    major, minor, patch, _ = TAG.fullmatch(tag).groups()
-    earlier = [
-        int(match[3])
-        for match in map(TAG.fullmatch, tags)
-        if match
-        and match[4] is None
-        and (match[1], match[2]) == (major, minor)
-        and int(match[3]) < int(patch)
-    ]
-    return f"v{major}.{minor}.{max(earlier)}" if earlier else None
-
-
 def check_migrations(tag: str, root: Path) -> None:
-    """Refuse a patch `tag` whose migrations differ from the release before it."""
-    if TAG.fullmatch(tag)[3] == "0":
+    """Refuse a patch `tag` whose migrations differ from those of its minor's `.0`."""
+    major, minor, patch, _ = TAG.fullmatch(tag).groups()
+    if patch == "0":
         return
-    previous = earlier_release(tag, git(root, "tag", "--list").splitlines())
-    if previous is None:
-        msg = f"{tag} is a patch, but no earlier release of its minor was found to compare with"
+    base = f"v{major}.{minor}.0"
+    if base not in git(root, "tag", "--list").splitlines():
+        msg = f"{tag} is a patch, but there is no {base} to compare its migrations with"
         raise RefusedError(msg)
     changed = git(
-        root, "diff", "--name-only", "--no-renames", f"refs/tags/{previous}", "HEAD",
+        root, "diff", "--name-only", "--no-renames", f"refs/tags/{base}", "HEAD",
         "--", MIGRATIONS,
     ).splitlines()  # fmt: skip
     if changed:
         msg = (
-            f"{tag} is a patch but changes migrations since {previous}, so it must be "
+            f"{tag} is a patch but changes migrations since {base},so it must be "
             f"a minor release: {', '.join(changed)}"
         )
         raise RefusedError(msg)

@@ -16,14 +16,26 @@ NAME = "ghcr.io/example/coffer"
 IMAGE = f"{NAME}@{DIGEST}"
 
 # Records its calls and answers from the FAKE_ variables. `exec` is the health check,
-# which passes from its FAKE_HEALTHY_AT-th call on.
+# which passes from its FAKE_HEALTHY_AT-th call on, except on its FAKE_UNHEALTHY_AT-th.
+# From the FAKE_EXITS_AT-th check on, the container answers FAKE_STATE_THEN. A tag holds
+# FAKE_EXISTING before `imagetools create` and FAKE_PUBLISHED after it; empty, the
+# registry has no such tag. FAKE_REGISTRY_ERROR makes every look at a tag fail with it.
 FAKE_DOCKER = """#!/bin/sh
 echo "$*" >> "$FAKE_CALLS"
+probes() { grep -c '^exec' "$FAKE_CALLS"; }
 case "$1 $2" in
   "image inspect") echo "$FAKE_IMAGE" ;;
-  "container inspect") echo "$FAKE_RUNNING" ;;
-  "buildx imagetools") [ "$3" = create ] || echo "$FAKE_PUBLISHED" ;;
-  exec*) [ "$(grep -c '^exec' "$FAKE_CALLS")" -ge "$FAKE_HEALTHY_AT" ] ;;
+  "container inspect")
+    if [ "$(probes)" -ge "$FAKE_EXITS_AT" ]; then echo "$FAKE_STATE_THEN"; else echo "true 0"; fi ;;
+  "buildx imagetools")
+    [ "$3" = create ] && exit 0
+    for target; do :; done
+    if [ -n "$FAKE_REGISTRY_ERROR" ]; then echo "$FAKE_REGISTRY_ERROR" >&2; exit 1; fi
+    if grep -q '^buildx imagetools create' "$FAKE_CALLS"; then held=$FAKE_PUBLISHED
+    else held=$FAKE_EXISTING; fi
+    if [ -z "$held" ]; then echo "ERROR: $target: not found" >&2; exit 1; fi
+    echo "$held" ;;
+  exec*) [ "$(probes)" -ge "$FAKE_HEALTHY_AT" ] && [ "$(probes)" -ne "$FAKE_UNHEALTHY_AT" ] ;;
   "$FAKE_FAILS "*) exit 1 ;;
 esac
 """
@@ -52,9 +64,13 @@ class WithDocker(unittest.TestCase):
             "PATH": self.path,
             "FAKE_CALLS": str(self.calls),
             "FAKE_IMAGE": "linux/arm64 65532:65532",
-            "FAKE_RUNNING": "true",
+            "FAKE_EXITS_AT": "1000",
+            "FAKE_STATE_THEN": "false 0",
             "FAKE_HEALTHY_AT": "1",
+            "FAKE_UNHEALTHY_AT": "0",
+            "FAKE_EXISTING": "",
             "FAKE_PUBLISHED": DIGEST,
+            "FAKE_REGISTRY_ERROR": "",
             "FAKE_FAILS": "nothing",
             **answers,
         }
@@ -99,12 +115,27 @@ class Start(WithDocker):
 
     def test_a_server_that_exits_fails_with_its_logs(self) -> None:
         """A crash is reported at once."""
-        code, out = self.start(FAKE_RUNNING="false")
+        code, out = self.start(FAKE_EXITS_AT="0")
         self.assertEqual(code, 1)
         self.assertIn("exited", out)
         self.assertEqual(len(self.called("logs ")), 1)
         self.assertEqual(self.called("exec "), [])
         self.assert_nothing_left()
+
+    def test_one_passing_check_is_not_enough(self) -> None:
+        """The checks must pass in a row: a failure starts the count again."""
+        self.assertEqual(self.start(FAKE_UNHEALTHY_AT="3")[0], 0)
+        self.assertEqual(len(self.called("exec ")), 3 + release_image.HEALTHY_PROBES)
+
+    def test_a_server_that_exits_or_restarts_after_passing_checks_fails(self) -> None:
+        """Between the checks, or right after the last one."""
+        for at in (2, release_image.HEALTHY_PROBES):
+            for state in ("false 0", "true 1"):
+                with self.subTest(at=at, state=state):
+                    self.calls.write_text("")
+                    code, out = self.start(FAKE_EXITS_AT=str(at), FAKE_STATE_THEN=state)
+                    self.assertEqual(code, 1)
+                    self.assertIn(state, out)
 
     def test_a_server_that_never_gets_healthy_fails(self) -> None:
         """The wait ends."""
@@ -144,6 +175,36 @@ class Tag(WithDocker):
             self.called("buildx imagetools create"),
             [f"buildx imagetools create --tag {NAME}:0.5.0 {IMAGE}"],
         )
+
+    def test_a_version_that_already_holds_this_digest_is_left_alone(self) -> None:
+        """Running a publish again writes nothing."""
+        self.assertEqual(self.run_script("tag", IMAGE, f"{NAME}:0.5.0", FAKE_EXISTING=DIGEST)[0], 0)
+        self.assertEqual(self.called("buildx imagetools create"), [])
+
+    def test_a_published_version_never_moves(self) -> None:
+        """A rebuild has another digest, for a release and for a pre-release."""
+        for version in ("0.5.0", "0.5.0-rc.1"):
+            with self.subTest(version):
+                code, out = self.run_script("tag", IMAGE, f"{NAME}:{version}", FAKE_EXISTING=OTHER)
+                self.assertEqual(code, 1)
+                self.assertIn(f"already published as {OTHER}", out)
+        self.assertEqual(self.called("buildx imagetools create"), [])
+
+    def test_a_registry_that_does_not_say_the_tag_is_free_is_refused(self) -> None:
+        """Only a clear "not found" for that tag lets it be written."""
+        for error in (
+            "ERROR: unexpected status from HEAD request: 500 Internal Server Error",
+            "ERROR: failed to authorize: 403 Forbidden",
+            'ERROR: exec: "docker-credential-x": executable file not found in $PATH',
+            f"ERROR: {NAME}:0.4.0: not found",
+        ):
+            with self.subTest(error):
+                code, out = self.run_script(
+                    "tag", IMAGE, f"{NAME}:0.5.0", FAKE_REGISTRY_ERROR=error
+                )
+                self.assertEqual(code, 1)
+                self.assertIn("could not tell", out)
+        self.assertEqual(self.called("buildx imagetools create"), [])
 
     def test_a_registry_that_holds_another_digest_fails(self) -> None:
         """The release fails if the version is not the tested image."""
