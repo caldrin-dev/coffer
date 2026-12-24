@@ -26,7 +26,9 @@ mod provider_accounts;
 mod reports;
 mod router;
 mod rules;
+mod server;
 mod spending;
+mod spending_comparison;
 mod transactions;
 mod transfer_links;
 
@@ -108,6 +110,7 @@ fn routes() -> ApiRouter {
         .op(routes!(reports::plan_vs_actual))
         .op(routes!(reports::net_worth))
         .op(routes!(spending::get))
+        .op(routes!(spending_comparison::get))
         .op(routes!(fx::coverage))
         .op(routes!(fx::rates))
         .op(routes!(fx::manual_rates))
@@ -125,6 +128,7 @@ fn routes() -> ApiRouter {
         .op(routes!(provider_accounts::create_account))
         .op(routes!(provider_accounts::dismiss))
         .op(routes!(provider_accounts::restore))
+        .op(routes!(server::get))
         .op(routes!(openapi::serve))
 }
 

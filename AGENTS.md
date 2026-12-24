@@ -44,7 +44,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   for which budget of a category each purchase counts on, never two, and `needs_a_look.rs` lists
   what needs attention this month from the buckets and free money, storing nothing, with in
   `needs_a_look/overspent.rs` how far this month took each bucket over); `spending`,
-  the report of where money went over a period; `future`, net worth 25 years ahead in today's
+  the report of where money went over a period; `spending_comparison`, that report for the same
+  dates of earlier years, side by side, with the categories set apart; `future`, net worth 25 years ahead in today's
   money, with a range, a target's dates and the monthly saving the data says; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
@@ -83,7 +84,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   with `found.rs`, an existing database looked at and copied read-only, before anything migrates it,
   `writer.rs`, who a write transaction is for (`Store::begin_for` checks the actor's session or
   token again under the write lock), and with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
-  (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
+  (`spending.rs`, whose queries `spending_comparison.rs` runs a year at a time) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
   which the domain's one rule for the saving (`future/saving.rs`) reads, and `needs_a_look.rs`,
   the one read transaction for what needs a look (buckets, thresholds and the review count).
@@ -139,7 +140,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   admin, audited, and read only with the forecast's access), `thresholds` (each currency's, listed
   for those in use and changed by an admin, both with the forecast's access), the `forecast` and
   its what-if (`forecast/items.rs` turns stored items, with what goals spent, into its input),
-  the `spending` report (the forecast's access),
+  the `spending` report and `spending_comparison`, the same against earlier years (the forecast's access),
   `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
   input and access, `buckets` (a month's, from that input and access and, for budgets that repeat
   less often than monthly, the months of their periods, all from the store's one read in
@@ -165,7 +166,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   HTTPS client: per-provider host allow-lists, public-address resolver,
   `HTTPS_PROXY` or an operator's relay, no redirects, time and size caps); `vault` (provider
   credentials sealed with XChaCha20-Poly1305 under a key derived from the
-  server key, bound to their connection id); `sync` (the provider interface
+  server key, bound to their connection id); `statement`, the pure reader of a card statement's CSV
+  by a `Layout` it is handed, and each line's print, used by nothing yet; `sync` (the provider interface
   and the `ProviderRegistry`, the one place providers are registered; `dating`, which
   keeps a record reported again on its day after a change of zone; the
   `SimpleFin` provider and `sync::plaid` (`client.rs`, Plaid's API over
@@ -270,6 +272,13 @@ a throwaway server and seed. What holds it together:
   Dependabot bump fails the e2e job until someone runs
   `node support/install-browser.mjs --update` in `staging/e2e`, which refuses a browser younger
   than 7 days, reviews the versions and commits the file.
+- **Agent evals (`staging/evals/`, `scripts/staging.sh eval`): code alone judges the result, never a
+  model and never from the reply:** what coffer holds at the end and its audit log. What the agent
+  replied is a column beside it, read blind by two readers (`eval --report`), and no word patterns
+  judge it. How the agent got there and its estimated cost stand beside too (`prices.json`: only from
+  the makers' own pages, dated, never from memory). Run `eval --check` after changing a chore, a tool
+  or the audit log. Runs with models spend the owner's usage: only when asked, with `--max-runs` and
+  `--max-minutes`, never in CI.
 - **The seeded passkeys' private keys are public** (`staging/fixtures/passkeys.json`).
   `serve` refuses a database where an admin holds that key unless `COFFER_PUBLIC_URL` is
   localhost (`cli/staging_seed.rs`), and registering those keys is refused away from localhost
@@ -300,6 +309,10 @@ a throwaway server and seed. What holds it together:
   again. Its rules are in `.github/scripts/release_tag.py` (what a tag may be) and
   `release_image.py` (starting and tagging), with their tests beside them. Deployers verify
   attestations made by this workflow for the tag, so don't rename the file.
+- `/api/v1` only grows: `openapi-lint` runs `.github/scripts/api_grows.py`, which compares
+  `docs/api/openapi.json` with the last release tag's and refuses what a client of it can't take.
+  What must break goes to `/api/v2`. An addition an app may need raises `LEVEL` in
+  `http/api/server.rs`.
 - `crate-age` refuses `Cargo.lock` versions younger than 7 days (README,
   "Dependency age"). Pin an older version with
   `cargo update -p <crate> --precise <version>`; an allow-list entry

@@ -236,6 +236,7 @@ pub(super) async fn update_category(
         kind: Some(kind_of(&form.kind)?),
         position: Some(position_of(&form.position)?),
         archived: None,
+        set_apart: None,
     };
     let category = state
         .ledger

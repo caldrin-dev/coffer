@@ -28,6 +28,9 @@ pub struct UpdateCategoryRequest {
     position: Option<u32>,
     /// `true` archives the category, `false` restores it.
     archived: Option<bool>,
+    /// `true` keeps its spending apart from the everyday when periods are compared, past ones
+    /// included. For what is big and not monthly, such as taxes or school.
+    set_apart: Option<bool>,
 }
 
 impl From<UpdateCategoryRequest> for CategoryPatch {
@@ -38,6 +41,7 @@ impl From<UpdateCategoryRequest> for CategoryPatch {
             kind: None,
             position: request.position,
             archived: request.archived,
+            set_apart: request.set_apart,
         }
     }
 }

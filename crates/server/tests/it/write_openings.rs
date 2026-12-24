@@ -132,6 +132,7 @@ fn every_transaction_the_store_opens_itself_is_known() {
             ("planned_items.rs", 1),
             ("rules.rs", 1),
             ("spending.rs", 1),
+            ("spending_comparison.rs", 1),
             ("transactions.rs", 2),
             // `begin_read`, which refuses what an actor changed as every opening here does.
             ("unbinding.rs", 1),
