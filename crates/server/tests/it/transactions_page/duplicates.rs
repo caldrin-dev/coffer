@@ -361,6 +361,44 @@ async fn one_entered_whose_record_the_bank_withdrew_is_deleted_from_its_page() {
         .await;
 }
 
+/// An imported one a person wrote on is offered for deletion once no bank record explains it:
+/// not while it holds one, nor while a bind would put one back in it.
+#[tokio::test]
+async fn an_imported_one_no_record_explains_is_deleted_from_its_page() {
+    let mut world = world().await;
+    let mut feed = feed(&world).await;
+    apply(&world, &feed, vec![record("pending-1", 5, true)]).await;
+    let listed = world.api("/api/v1/transactions", StatusCode::OK).await;
+    let id: TransactionId = listed["items"][0]["id"].as_str().unwrap().parse().unwrap();
+    let note = [("payee", ""), ("notes", "with Sam"), ("assignee", "")];
+    let reply = world.post(&format!("{}/details", detail(id)), &note).await;
+    assert_redirect(&reply, &detail(id));
+    let offers = |body: &str| body.contains("Delete this transaction");
+    assert!(!offers(&world.page(&detail(id)).await.body), "it holds one");
+
+    let syncs = world.server.app_state().sync;
+    let own = feed.provider_account.id;
+    let unbound = syncs.unbind(&world.alice, own, feed.account.id);
+    unbound.await.unwrap();
+    assert!(!offers(&world.page(&detail(id)).await.body), "one is held");
+    let reply = world.post(&format!("{}/delete", detail(id)), &[]).await;
+    assert_refused(&reply, StatusCode::CONFLICT, "bound again", "with Sam");
+
+    let bound = syncs.bind(&world.alice, own, feed.account.id);
+    bound.await.unwrap();
+    feed.provider_account = world.server.store.get_provider_account(own).await.unwrap();
+    take_back(&world, &feed, "pending-1").await;
+    let page = world.page(&detail(id)).await;
+    assert!(offers(&page.body), "nothing explains it");
+    assert!(page.body.contains("No bank reports it any more"));
+    assert!(!page.body.contains("It was entered by hand"));
+    let reply = world.post(&format!("{}/delete", detail(id)), &[]).await;
+    assert_redirect(&reply, LIST);
+    world
+        .api(&format!("/api/v1/transactions/{id}"), StatusCode::NOT_FOUND)
+        .await;
+}
+
 #[tokio::test]
 async fn merging_one_that_holds_something_needs_the_box_ticked() {
     let mut world = world().await;

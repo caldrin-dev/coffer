@@ -231,9 +231,17 @@ impl Apply<'_> {
     pub(super) async fn place_new(
         &mut self,
         account: &AccountRecord,
-        new: Vec<Unplaced>,
+        mut new: Vec<Unplaced>,
         repriced: Vec<Repriced>,
     ) -> Result<(), SyncError> {
+        for one in &mut new {
+            if let Some(relisted) = self.relisted.get(&one.record.provider_id) {
+                one.apart.extend(&relisted.apart);
+                if relisted.in_doubt {
+                    one.by_looks = ByLooks::Asks;
+                }
+            }
+        }
         let named = self.named_replacements(&new).await?;
         let mut incoming: Vec<Incoming> = new
             .iter()
@@ -312,6 +320,7 @@ impl Apply<'_> {
                         placed.becomes.insert(place, here);
                         continue;
                     }
+                    self.add_refused(&one.record, &mut may_be);
                     let created = self.create(account, &one.record, one.held, &may_be).await?;
                     placed.becomes.insert(place, created);
                     self.created.push(Changed {
@@ -330,6 +339,8 @@ impl Apply<'_> {
                 self.attach(*transaction, &one.record, one.held).await?;
             }
         }
+        self.ask_about_refused(account, &new, &placements, &placed.becomes)
+            .await?;
         self.flag_all_repriced(account, &around, &joined, placed.repriced)
             .await
     }
@@ -465,7 +476,8 @@ impl Apply<'_> {
     /// For each of `new`, where the record it says it replaces is: in the same
     /// fetch, or stored in a transaction that no other record of this
     /// connection is still in. One parted from a record of the account goes to that one's in
-    /// the same way. A name says nothing where someone said the two are two purchases.
+    /// the same way. A name says nothing where someone said the two are two purchases, nor
+    /// where they said it of a bill this fetch takes back (see [`super::kept_apart::Relisted`]).
     async fn named_replacements(
         &mut self,
         new: &[Unplaced],
@@ -487,7 +499,8 @@ impl Apply<'_> {
                 found.push(Some(Replaced::Transaction(place)));
                 continue;
             }
-            let Some(named) = one.record.replaces.as_deref() else {
+            let named = one.record.replaces.as_deref();
+            let Some(named) = named.filter(|_| !self.only_its_name_is_refused(&one.record)) else {
                 found.push(None);
                 continue;
             };
@@ -513,36 +526,10 @@ impl Apply<'_> {
                     && source.connection == self.connection
                     && !self.is_vanished(&source.id)
             });
-            let joins = free
-                && !self
-                    .lost_what_it_was_told_from(transaction, &one.record)
-                    .await?;
+            let joins = free && !one.apart.contains(&transaction);
             found.push(joins.then_some(Replaced::Transaction(transaction)));
         }
         Ok(found)
-    }
-
-    /// Whether someone said `transaction` is another purchase than one that loses, in this
-    /// fetch, a record naming what `record` names: `record` is that one under a new id.
-    async fn lost_what_it_was_told_from(
-        &mut self,
-        transaction: TransactionId,
-        record: &Record,
-    ) -> Result<bool, SyncError> {
-        let told = self.told.iter();
-        let told = told.filter(|side| side.transaction == transaction);
-        let others: Vec<TransactionId> = told.map(|side| side.from).collect();
-        for other in others {
-            let sources = self.tx.sources_of(other).await?;
-            if sources.iter().any(|source| {
-                source.connection == self.connection
-                    && source.replaces == record.replaces
-                    && self.is_vanished(&source.id)
-            }) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     /// The account's imported transactions near the days from `first` to `last`.

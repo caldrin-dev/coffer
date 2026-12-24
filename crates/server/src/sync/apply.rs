@@ -18,7 +18,7 @@
 //! that describe one purchase differently never rewrite it in turn.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId, SourceRecordId, TransactionId};
@@ -240,6 +240,9 @@ struct Apply<'a> {
     /// what looks like one of them is asked about, never joined. A sync has none.
     ask_about: HashSet<TransactionId>,
     listed: Listed,
+    /// The new records of this fetch that name a hold someone said is another purchase than a
+    /// bill it takes back, by their provider's id.
+    relisted: HashMap<String, kept_apart::Relisted>,
 }
 
 impl<'a> Apply<'a> {
@@ -250,6 +253,7 @@ impl<'a> Apply<'a> {
         vanishing: &'a HashSet<SourceRecordId>,
     ) -> Self {
         Self {
+            relisted: HashMap::new(),
             tx,
             now,
             connection: provider_account.connection,
@@ -387,6 +391,7 @@ pub(super) async fn apply_account_batch_beside(
 
     // 2. Match the incoming records, together.
     let records = last_reported(records);
+    apply.find_relisted(&records).await?;
     if let Some(account) = &batch.account {
         apply.match_records(account, records).await?;
     } else {
@@ -592,13 +597,20 @@ impl Apply<'_> {
             })
             .await?;
         // What was said of the record it names is said of it: that is the same purchase, unless
-        // it was placed in another transaction.
-        if let Some(named) = record.replaces.as_deref()
+        // it was placed in another transaction, or is what someone told apart from that one. A
+        // name that is refused says so only of one placed in that transaction all the same.
+        let refused = self.only_its_name_is_refused(record);
+        let relisted = self.relisted.get(&record.provider_id);
+        if let Some(relisted) = relisted.filter(|_| !refused).cloned() {
+            self.tell_of_relisted(source.id, &relisted).await?;
+        } else if let Some(named) = record.replaces.as_deref()
             && let Some(earlier) = self.tx.find_source(self.connection, named).await?
             && earlier.provider_account == self.provider_account
-            && (transaction.is_none()
-                || earlier.transaction.is_none()
-                || transaction == earlier.transaction)
+            && if transaction.is_none() || earlier.transaction.is_none() {
+                !refused
+            } else {
+                transaction == earlier.transaction
+            }
         {
             self.tx.follow_replacement(earlier.id, source.id).await?;
         }

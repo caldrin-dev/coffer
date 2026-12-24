@@ -129,7 +129,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   the `plan_report`, `net_worth` (net worth and the FX endpoints: authorizes, gathers
   what the actor sees at `balances`, and hands it to the domain's report),
   `manual_rates` (exchange rates an admin enters: validated, audited and marked),
-  transactions and their splits, `review_count` (how many wait for a review, in the accounts
+  transactions and their splits (`transactions/deleting.rs` alone says which can be deleted by
+  hand, for the deletion and the page that offers it), `review_count` (how many wait for a review, in the accounts
   the actor reads), merging, un-merging and dismissing possible duplicates, `rules` (keeping them, with `run.rs` trying one and running it by hand in short batches; `coffer_domain::rules::decide` alone says what they fill), `transfer_links` (two
   transactions that are one movement of money); `unseen.rs` holds what a token with grants
   doesn't get of a transaction it can read: duplicate candidates and transfer links with a side in

@@ -219,6 +219,27 @@ impl StoreTx {
             .collect()
     }
 
+    /// Whether a held record left `transaction` when its provider account was unbound, and could
+    /// go back to it: one of a removed connection can't, since nothing binds that again.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn awaits_held_record(
+        &mut self,
+        transaction: TransactionId,
+    ) -> Result<bool, StoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM transaction_sources s \
+             JOIN connections c ON c.id = s.connection_id \
+             WHERE s.left_transaction_id = ? AND c.status <> 'removed')",
+        )
+        .bind(transaction.to_string())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)
+    }
+
     /// The held records that left an imported transaction of `account` posted from `from` to
     /// `to` (both included).
     ///
