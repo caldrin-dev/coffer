@@ -439,7 +439,8 @@ async fn replacing_the_key_ends_every_app_session() {
         .map(|event| event.entity_id)
         .collect();
     ended.sort();
-    assert!(ended == ids.iter().map(ToString::to_string).collect::<Vec<_>>());
+    let wanted: Vec<_> = ids.iter().map(ToString::to_string).collect();
+    assert!(ended == wanted, "each is audited by itself");
 }
 
 /// Someone whose `serve` keeps its key elsewhere must see that this looked at another file,
