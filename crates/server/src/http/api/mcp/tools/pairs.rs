@@ -31,7 +31,7 @@ pub(super) const ROWS: &[Row] = &[
                back. A 409 `merge_conflict` means the other holds a person's work or was entered \
                by hand: send `discard_duplicate_state`, with both revisions, only if the member \
                agrees to lose it. `unmerge_transaction` takes a bank record out again, not what \
-               was discarded, which only the audit log keeps. It needs the `review` area and \
+               was discarded. It needs the `review` area and \
                `write` on the account.",
         input: as_operation,
         call: |mut call| {
@@ -120,7 +120,7 @@ pub(super) const ROWS: &[Row] = &[
         lead: "What may be the other side of a transaction's transfer between the household's \
                accounts: the opposite amount in the same currency on another account, within 5 \
                days, nearest first. `list_transactions` with `unmatched_transfer` finds those to \
-               ask about. Compare the two before `create_transfer_link`. One with a fee taken or \
+               ask about. One with a fee taken or \
                in another currency is never suggested, but can be linked.",
         input: as_operation,
         call: |mut call| {
