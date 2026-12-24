@@ -234,14 +234,7 @@ impl Apply<'_> {
         mut new: Vec<Unplaced>,
         repriced: Vec<Repriced>,
     ) -> Result<(), SyncError> {
-        for one in &mut new {
-            if let Some(relisted) = self.relisted.get(&one.record.provider_id) {
-                one.apart.extend(&relisted.apart);
-                if relisted.in_doubt {
-                    one.by_looks = ByLooks::Asks;
-                }
-            }
-        }
+        self.heed_relisted(&mut new);
         let named = self.named_replacements(&new).await?;
         let mut incoming: Vec<Incoming> = new
             .iter()
@@ -343,6 +336,18 @@ impl Apply<'_> {
             .await?;
         self.flag_all_repriced(account, &around, &joined, placed.repriced)
             .await
+    }
+
+    /// Keeps each of `new` that takes back a bill apart from what the bill was told apart from.
+    fn heed_relisted(&self, new: &mut [Unplaced]) {
+        for one in new {
+            if let Some(relisted) = self.relisted.get(&one.record.provider_id) {
+                one.apart.extend(&relisted.apart);
+                if relisted.in_doubt {
+                    one.by_looks = ByLooks::Asks;
+                }
+            }
+        }
     }
 
     /// Puts each of `new` that joins a transaction of the account in it. One that moved here
