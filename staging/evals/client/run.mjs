@@ -1,8 +1,8 @@
 // Runs a client once, in a directory of its own, within a time limit.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { claude } from './claude.mjs';
 import { codex } from './codex.mjs';
@@ -10,6 +10,26 @@ import { codex } from './codex.mjs';
 export const CLIENTS = { claude, codex };
 
 const OUTPUT_LIMIT = 64 * 1024 * 1024;
+
+// The first program of this name on the path that isn't a shell script: someone's wrapper around
+// their client may add settings of its own.
+function program(name) {
+  for (const dir of process.env.PATH.split(delimiter)) {
+    const path = join(dir, name);
+    const start = Buffer.alloc(64);
+    let file;
+    try {
+      file = openSync(path, 'r');
+      readSync(file, start);
+    } catch {
+      continue;
+    } finally {
+      if (file !== undefined) closeSync(file);
+    }
+    if (!/^#!.*\b(ba|z|da)?sh\b/.test(start.toString())) return path;
+  }
+  throw new Error(`${name} isn't installed`);
+}
 
 // The children running now, so that stopping the runner stops them.
 const running = new Set();
@@ -29,7 +49,7 @@ function kill(child) {
 function execute({ command, args, cwd, env, input }, limitMs) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
-    const child = spawn(command, args, { cwd, env, detached: true });
+    const child = spawn(program(command), args, { cwd, env, detached: true });
     running.add(child);
     let stdout = '';
     let stderr = '';
