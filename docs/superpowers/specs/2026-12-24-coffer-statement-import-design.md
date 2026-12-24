@@ -142,6 +142,11 @@ the old file adds nothing when it comes again, and un-merging takes the two apar
 | The same; then a file with 12.00 and 14.40 | Nothing added. "1 purchase in coffer is two in this file" (§5.1) | 14.40, and 26.40 once taken apart |
 | The same; then a file with 12.00 only | Nothing added. "1 entry is there as it was before" (§5.2) | 14.40, and 26.40 if it is taken apart |
 
+**Of several equal purchases, which one is merged can matter.** Three of 1.00 are corrected, in two files. A line is listed
+only with the purchases its file doesn't list, so one line may have a single candidate and another line several. If a person
+merges the second line with the first one's only candidate, the last old 1.00 leaves the list and still counts. They had
+been told, but coffer doesn't tell them again: they delete it or merge it by hand if no file shows the two are apart.
+
 **Which purchases a file lists.** A merged purchase keeps the records of what it showed before. So a line stands first for
 a purchase that shows it, and only without one for a purchase that did. What an import lists (§3) stays the lowest-numbered
 records, whoever holds them.

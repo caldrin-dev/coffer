@@ -203,7 +203,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `statements/`, the import of a card statement a person shares, once however often it is shared, which nothing
   offers yet (`mod.rs` previews and imports in one transaction, `types.rs` what it takes and answers,
   `worked.rs` works out what a file would do and the plan, a digest of the preview and all the result depends on,
-  `changed.rs` says which line can only be a changed version of one purchase and which others to put on the list of possible duplicates, `apply/statements.rs` adds them);
+  `standing.rs` which purchases its lines stand for, merged ones included, `resembling.rs` which purchases a new line is listed with as a possible duplicate, `apply/statements.rs` adds the lines, and nothing there changes a purchase);
   the scheduler, whose worker performs queued runs and whose ticker queues
   scheduled ones, started by `serve`); `canonical` (changes to
   canonical transactions shared by `sync` and `ledger`: imported fields and
