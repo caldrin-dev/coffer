@@ -8079,7 +8079,7 @@
           "transactions"
         ],
         "summary": "Lists transactions.",
-        "description": "The transactions of every account the token may see, newest posting day first (ties newest first), each with its splits. Every filter given must hold. Needs `read`. Pages with the opaque `next` cursor.",
+        "description": "The transactions of every account the token may see, newest posting day first (ties newest first), each with its splits. Every filter given must hold. Needs `read`. Pages with the opaque `next` cursor. Pages are read one by one from what is there then: a sync can change a posting day between two, which moves a transaction between pages, so that it shows twice or on none. So end a review pass by reading the review queue, the unreviewed transactions, again from the first page.",
         "operationId": "listTransactions",
         "parameters": [
           {
@@ -8150,7 +8150,7 @@
           {
             "name": "unmatched_transfer",
             "in": "query",
-            "description": "`true`: only transactions with a split in a `transfer` category and in no transfer\nlink, which is what is left to match. `false` does not filter. A transaction linked to\none the token can't see stays out, since it has a link.",
+            "description": "`true`: only transactions with a split in a `transfer` category and in no transfer\nlink, which is what is left to match. `false` does not filter. A transaction linked to\none the token can't see is listed, since to the token it reads `transfer_link: null`;\nlinking it is refused.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -8459,7 +8459,7 @@
           "transactions"
         ],
         "summary": "Changes several transactions at once.",
-        "description": "Applies 1 to 200 patches, each to a different transaction, in order and atomically: all of them or none. Each is authorized, recorded and attributed like `PATCH /api/v1/transactions/{transaction_id}`. When one fails, the problem has its status and code, and its `detail` starts with `operations[<index>]: `. Each patch takes the `expected_revision` of its own transaction. Needs `write` on every account involved.",
+        "description": "Applies 1 to 200 patches, each to a different transaction, in order and atomically: all of them or none. Each is authorized, recorded and attributed like `PATCH /api/v1/transactions/{transaction_id}`. When one fails, the problem has its status and code, and its `detail` starts with `operations[<index>]: `, also for one that can't be read (a wrong type or value, an unknown field) and for one naming a transaction a second time. Each patch takes the `expected_revision` of its own transaction. Needs `write` on every account involved.",
         "operationId": "batchUpdateTransactions",
         "requestBody": {
           "content": {
@@ -9281,7 +9281,7 @@
           "transactions"
         ],
         "summary": "Transactions that might be the other leg of a transfer.",
-        "description": "What might be the other leg of this transaction, for a person or agent to confirm with `createTransferLink`: the same amount the other way, in the same currency, on another account the token can read, posted within 5 days, in no link and with at most one split, nearest first. Empty for a transaction that can't be linked itself. A leg of another amount or currency is never suggested, and may still be linked. It changes nothing. Needs `read`.",
+        "description": "What might be the other leg of this transaction, for a person or agent to confirm with `createTransferLink`: the same amount the other way, in the same currency, on another account the token can read, posted within 5 days, in no link the token sees and with at most one split, nearest first. Empty for a transaction that can't be linked itself. A leg of another amount or currency is never suggested, and may still be linked. It changes nothing. Needs `read`.\n\nA suggestion can be refused: with account grants, a side may be linked to an account the token can't see, and `createTransferLink` then answers 409 `conflict`. Don't retry that pair, though it is suggested again: ask a member.",
         "operationId": "listTransferCandidates",
         "parameters": [
           {

@@ -164,6 +164,30 @@ async fn a_review_is_all_or_nothing_and_says_which_failed() {
     assert_eq!(seen["review"], "unreviewed");
 }
 
+/// An operation that can't be read at all is named by its index too.
+#[tokio::test]
+async fn a_review_says_which_operation_is_malformed() {
+    let household = household().await;
+    let Household {
+        server,
+        write,
+        transaction,
+        ..
+    } = &household;
+    let malformed = json!({"operations": [
+        {"id": transaction, "review": "reviewed"},
+        {"id": transaction, "review": "complete"},
+    ]});
+
+    let answer = tool(server, write, "review_transactions", malformed).await;
+
+    let Answer::Problem(problem) = answer else {
+        panic!("a malformed operation must refuse the whole batch");
+    };
+    let detail = problem["detail"].as_str().unwrap_or_default();
+    assert!(detail.starts_with("operations[1]: "));
+}
+
 /// The revision an agent read through a tool is the API's, and refuses the same way once a
 /// person has changed the transaction.
 #[tokio::test]

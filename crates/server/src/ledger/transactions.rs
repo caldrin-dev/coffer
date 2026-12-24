@@ -673,10 +673,10 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// [`LedgerError::Invalid`] for an empty batch, one of more than
-    /// [`MAX_BATCH_OPERATIONS`], or one naming a transaction twice;
-    /// [`LedgerError::Operation`] with the index of the first operation
-    /// that fails and its error; storage failures.
+    /// [`LedgerError::Invalid`] for an empty batch or one of more than
+    /// [`MAX_BATCH_OPERATIONS`]; [`LedgerError::Operation`] with the index
+    /// of the operation that names a transaction a second time, or of the
+    /// first that fails, and its error; storage failures.
     pub async fn apply_batch(
         &self,
         actor: &Actor,
@@ -686,8 +686,12 @@ impl Ledger {
             return Err(LedgerError::Invalid(BATCH_SIZE_INVALID));
         }
         let mut seen = HashSet::new();
-        if !operations.iter().all(|operation| seen.insert(operation.id)) {
-            return Err(LedgerError::Invalid(BATCH_REPEATED));
+        if let Some(index) = operations
+            .iter()
+            .position(|operation| !seen.insert(operation.id))
+        {
+            let repeated = LedgerError::Invalid(BATCH_REPEATED);
+            return Err(LedgerError::operation(index, repeated));
         }
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();

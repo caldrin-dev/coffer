@@ -21,6 +21,7 @@ use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
+mod batch_errors;
 mod review_count;
 mod revisions;
 

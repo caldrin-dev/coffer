@@ -176,10 +176,14 @@ impl Store {
                 .push_bind(agent.to_string());
         }
         if let Some(from) = filter.from {
-            query.push(" AND at >= ").push_bind(from.as_millisecond());
+            query
+                .push(" AND at >= ")
+                .push_bind(first_millisecond_from(from));
         }
         if let Some(to) = filter.to {
-            query.push(" AND at < ").push_bind(to.as_millisecond());
+            query
+                .push(" AND at < ")
+                .push_bind(first_millisecond_from(to));
         }
         if let Some(after) = after {
             query.push(" AND id < ").push_bind(after.to_string());
@@ -205,6 +209,17 @@ impl Store {
             None
         };
         Ok(Page { items, next })
+    }
+}
+
+/// The first whole millisecond at or after `bound`. Events are stored in whole milliseconds, so
+/// one is at or after `bound` exactly when it is at or after this, and before it otherwise.
+fn first_millisecond_from(bound: Timestamp) -> i64 {
+    // `as_millisecond` drops what is left over towards 1970, so after 1970 it falls short.
+    let whole = bound.as_millisecond();
+    match Timestamp::from_millisecond(whole) {
+        Ok(kept) if kept < bound => whole + 1,
+        _ => whole,
     }
 }
 
