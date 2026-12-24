@@ -29,7 +29,7 @@ can be a second layout later (cof-c25r).
 | `Description`, `Merchant` | Description, payee | |
 | `Type` | Only checks the sign | The full list of words |
 | `Amount (USD)` | Amount, and the currency from the header | Sign, separators, zero |
-| `Purchased By` | Part of the line's print (§3), and the record's memo (§10) | Whether it is always there |
+| `Purchased By` | Part of the line's print (§3), and the record's `buyer` (§10) | Whether it is always there |
 | `Category` | Ignored: rules and people file purchases | |
 
 | Type | Sign in the file | In coffer |
@@ -65,7 +65,7 @@ a description with nothing left counts as empty. Lengths count what is left.
 | Not one final line | `nothing_final` |
 
 **An error holds its code, a column name of the layout and a line number. Never a value, never the parser's message.** The
-text is neither logged nor kept. Its records are, and the audit log has their descriptions and memos even after an undo.
+text is neither logged nor kept. Its records are, and the audit log has their descriptions and buyers even after an undo.
 
 ## 3. Which lines are already there
 
@@ -157,13 +157,14 @@ For each purchase with a record that this import lists and no other does, the fi
 |---|---|
 | A person merged it from two statement purchases | Stays whole, with all its records, over any number of undos: café 12.00 and bakery 12.00, merged, both imports undone, is still one of 12.00 |
 | Another of its records is listed | This record goes; it shows the latest left. 45.00 replaced by 54.00, the second import undone: 45.00 |
-| Entered by hand as 30.00, then merged with a line | The record goes, and it is the person's again at 30.00 (`return_to_person`) |
+| Entered by hand as 30.00, then merged with a line | The record goes, and it is the person's again at 30.00, without a buyer (`return_to_person`) |
 | Someone worked on it (`is_someones`): a note, a category, a review, a transfer | **Kept, with its record** |
 | None of these | Deleted, with its record |
 
-- **A kept purchase keeps its statement record,** so its note can't move to another purchase, and the same file later finds
-  it "already there". The undone import's receipt lists it. **It can be deleted by hand,** with its records, when none of
-  them is listed: one more case in `refusal` (`ledger/transactions/deleting.rs`). A transfer leg is unlinked first, as today.
+- **A kept purchase keeps its statement record,** buyer included, so its note can't move to another purchase, and the same
+  file later finds it "already there". The undone import's receipt lists it. **It can be deleted by hand,** with its records,
+  when none of them is listed: one more case in `refusal` (`ledger/transactions/deleting.rs`). A transfer leg is unlinked
+  first, as today.
 - **The preview** says each number: "Undo removes 2 purchases. 1 stays because someone worked on it." It carries a `plan`, a
   digest of each purchase's revision and outcome, which the undo sends back. If it differs by then: 409 `conflict`.
 - An undo is worked out under the write lock, by code of its own. From unbinding it shares only `delete_untouched`, made to
@@ -220,6 +221,7 @@ nowhere but in the import's list. `to_check` is how many of the purchases it lis
 | `statement_import_records`: import and source record, both the key, `ON DELETE CASCADE` on the record. An undo deletes its import's rows, but for kept purchases | Several imports list one purchase |
 | `statement_operations`: member, operation id, import, the first two the key | `idempotency_keys` expire after 24 hours |
 | `statement_versions`: a record, the key, `ON DELETE CASCADE` on it, and the line it is a version of. A line that replaces has the line of the record it replaced; a record that a person un-merged gets a new one; every other is its own | A purchase holding records of more than one line was merged by a person, and §6 keeps it whole. Records of one line are a changed purchase, also once an undo took the first of them |
+| `transaction_sources.buyer`, `transactions.buyer` and its `buyer_key`, for comparing names | §10. Empty for every other provider until it reads one |
 
 **At most 500,000 rows of `statement_import_records`,** about ten years of a file every day. Then an import is refused with
 409, "Undo older imports first": undoing one whose lines a later file has too removes no purchase and frees its rows.
@@ -257,9 +259,11 @@ POST /api/v1/statement-imports    { "operation": "<uuid>", "plan": "…", "conte
 ## 10. For the owner
 
 **Needed: one real export,** as CSV, of a month with a payment and, if possible, a refund. Only its layout is kept.
-**One decision: should the buyer's name show on each purchase?** Shown, as the memo "Purchased by Ada", the household sees
-it, and so does every agent that can read the card. Hidden, it still tells identical purchases apart, but nobody can see
-why there are two. *Recommended: show it.*
+
+**The buyer's name is kept as a field of its own, `buyer`,** on the record and the purchase, not in the memo. Somebody says
+once which member it is, and past and later purchases show them, unless a person was set by hand:
+[who bought it](2026-12-24-coffer-buyers-design.md). The stored assignee doesn't change, so a name alone never makes a
+purchase one that someone worked on (§6). Every agent that can read the card's purchases sees the name.
 
 ## 11. Steps, each one pull request, 2 to 4 with a security review
 
@@ -267,7 +271,7 @@ why there are two. *Recommended: show it.*
 |---|---|---|
 | 1 | The reader and the print (§2.2, §3), pure functions, with a made-up layout in the tests. **Can start now** | Each row of §2.2 is a test, and no error holds a value. Generated garbage neither panics nor takes more than linear time. Equal prints for lines that differ in merchant, type or category, others for each field of the print |
 | | *From the owner's export:* Apple's layout, the two tables of §2.1 | A made-up file of the real form reads exactly. Nothing "to confirm" is left |
-| 2 | The tables, provider `statement`, preview and import (§5, §7) | Each row of §5, §7 and, without undos, §3 is a test. A failure at each write leaves nothing. 5,000 lines of one print, and 5,000 changed ones, into an account with 20,000 purchases, stay in the test's time limit, with the time under the write lock written in the PR. No bank test changes |
+| 2 | The tables, the `buyer` field, provider `statement`, preview and import (§5, §7) | Each row of §5, §7 and, without undos, §3 is a test. A failure at each write leaves nothing. 5,000 lines of one print, and 5,000 changed ones, into an account with 20,000 purchases, stay in the test's time limit, with the time under the write lock written in the PR. No bank test changes |
 | 3 | Undo, its preview, deleting a kept purchase (§6) | Each row of §3 and §6 is a test. Generated orders of import, undo, merge, un-merge and deletion keep the three statements of §3. A stale plan is refused |
 | 4 | The API (§9), once the app's sign-in has shipped | An agent token with `everything` gets a 403 from each operation, reads included, before its body is read |
 | 5 | The share extension (the app's repository) | On a real phone: share, one tap, receipt; again, all there; the network cut after sending, "Try again" shows the first receipt |
