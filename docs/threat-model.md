@@ -203,8 +203,22 @@
   most, and in the same transaction as the member's browser sessions: when a passkey is removed,
   when the member re-enrolls or is disabled, and when a lost server key is replaced. One a passkey
   approved whose code wasn't exchanged yet ends too, so no code outlives an end. Each is audited
-  as `app_session.end`, and what the app changes names its session and its label. Nothing creates
-  one yet: the sign-in is not built.
+  as `app_session.end`, and what the app changes names its session and its label.
+- **Only the member's passkey, on coffer's own page, signs a phone app in.** The page
+  (`/app/sign-in`) opens only for a request with the header `X-Coffer-App`, which a link sent to
+  a member can't carry, and is sealed for 10 minutes under a key derived from the server's to
+  exactly what that request said. The passkey approves that page and nothing else, once: it starts no
+  browser session, and a browser's sign-in approves no app. The page has the default content
+  security policy. The app's name for itself is anyone's text: it is escaped, set apart from the
+  sentence, refused if it holds control or format characters, and proves nothing, as the page says.
+  Pending approvals are kept with the browser sign-ins, so a stranger can't push out a member's by
+  naming them; a flood large enough to push out one kind pushes out both.
+  The code goes only to an address compiled into coffer, matched whole. It lives 60 seconds in memory
+  as a hash, any try spends it, and it is worth nothing without the verifier the app kept, compared by
+  its SHA-256 in constant time. Every failed exchange answers the same. **What remains:** another app
+  on the phone can register the same private scheme, which the system's sign-in sheet and the
+  verifier cover; and the begin header follows redirects, so a false server can lead to the real
+  page. Only the app's own check that `iss` is the server it opened stops that.
 - **What outlives a session needs the passkey again** (spec §6.3), so a stolen signed-in
   browser can't take its member over: adding or removing a passkey, creating an agent token or
   widening its grants or areas, creating an invite or a re-enroll link, and raising a member to

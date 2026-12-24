@@ -66,6 +66,8 @@ fn every_write_for_nobody_is_known() {
         known(&[
             // When a token was last used: only a token not revoked is touched.
             ("auth/agent_tokens.rs", 1),
+            // When an app session was last used: only one still in use is touched.
+            ("auth/app_sessions.rs", 1),
             // The setup link and the operator's recovery link, both from the host.
             ("auth/identity.rs", 2),
             // When a session was last used: only one still stored is touched. The other is
@@ -163,8 +165,11 @@ fn every_ceremony_is_known() {
     assert_eq!(
         calls_of(SERVER, ".begin_ceremony("),
         known(&[
-            // Finishing an enrollment, then a sign-in.
+            // The phone app's code, which a passkey gave, exchanged for its token.
+            ("auth/app_sessions.rs", 1),
+            // Finishing an enrollment, then a passkey approving the phone app, then a sign-in.
             ("auth/identity.rs", 1),
+            ("auth/identity/app_sign_in.rs", 1),
             ("auth/identity/passkey_use.rs", 1),
             // Signing out.
             ("auth/sessions.rs", 1),

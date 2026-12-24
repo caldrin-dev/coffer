@@ -3,6 +3,7 @@
 
 pub mod access;
 pub mod agent_tokens;
+pub mod app_sessions;
 pub mod checks;
 mod credentials;
 pub mod identity;
@@ -19,8 +20,9 @@ use webauthn_rs::prelude::WebauthnError;
 
 pub use access::AccessResolver;
 pub use agent_tokens::AgentTokens;
+pub use app_sessions::AppSessions;
 pub use checks::{Check, Guarded, NewToken, PasskeyChecks};
-pub use identity::{Identity, InvitePreview};
+pub use identity::{AppRequest, Identity, InvitePreview};
 pub use passkeys::{CeremonyId, MAX_PER_SESSION, Passkeys};
 pub use sessions::{COOKIE_NAME, Sessions, SignedIn, clear_session_cookie, session_cookie};
 
@@ -32,6 +34,10 @@ pub enum AuthError {
     /// The actor may not perform the action.
     #[error("{}", denied_message(*.0))]
     Denied(Denied),
+    /// An app's code, its verifier or the session it opens doesn't hold. Says nothing about
+    /// which.
+    #[error("this sign-in can't be completed; start again in the app")]
+    AppCodeRefused,
     /// The link is unknown, revoked or expired.
     #[error("this link is invalid or has expired")]
     InviteInvalid,

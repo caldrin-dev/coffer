@@ -96,7 +96,9 @@ async fn a_write_is_refused_to_a_token_holding_every_other_area() {
             world
                 .token_with(match row.needs {
                     Needs::Area(area) => all_but(Some(area)),
-                    Needs::Everything | Needs::PersistsNothing => all_but(None),
+                    Needs::Everything | Needs::PersistsNothing | Needs::NoCredential => {
+                        all_but(None)
+                    }
                 })
                 .await,
         );
@@ -115,6 +117,7 @@ async fn a_write_is_refused_to_a_token_holding_every_other_area() {
                 assert_eq!(status, StatusCode::OK, "{}: {body}", row.operation);
                 continue;
             }
+            Needs::NoCredential => continue,
         };
         // A batch names the failing operation before the reason.
         let refused = status == StatusCode::FORBIDDEN
@@ -136,7 +139,9 @@ async fn a_write_is_allowed_by_its_area_alone_or_by_everything() {
     for row in writes(&world).await {
         let areas = match row.needs {
             Needs::Area(area) => TokenAreas::only([area]),
-            Needs::Everything | Needs::PersistsNothing => TokenAreas::Everything,
+            Needs::Everything | Needs::PersistsNothing | Needs::NoCredential => {
+                TokenAreas::Everything
+            }
         };
         let token = world.token_with(areas).await;
         let (status, body) = world.call(row.method, &row.uri, &token, row.body).await;
@@ -145,6 +150,7 @@ async fn a_write_is_allowed_by_its_area_alone_or_by_everything() {
         let allowed = match row.needs {
             Needs::Area(_) | Needs::PersistsNothing => status.is_success(),
             Needs::Everything => status != StatusCode::FORBIDDEN && !status.is_server_error(),
+            Needs::NoCredential => status == StatusCode::BAD_REQUEST,
         };
         if !allowed {
             wrong.push(format!("{} not allowed: {status} {body}", row.operation));
@@ -161,7 +167,8 @@ async fn a_write_held_until_its_token_is_revoked_changes_nothing() {
     let mut browser = coffer_server::testkit::browser::Browser::new(&world.server);
     let mut held = 0;
     for row in writes {
-        let (Some(body), false) = (row.body, row.needs == Needs::PersistsNothing) else {
+        let held_by_no_token = matches!(row.needs, Needs::PersistsNothing | Needs::NoCredential);
+        let (Some(body), false) = (row.body, held_by_no_token) else {
             continue;
         };
         let (id, token) = world.token(Scope::Admin, Vec::new()).await;
@@ -363,6 +370,13 @@ async fn a_writing_token_without_areas_is_refused_every_write() {
             continue;
         }
         let (status, body) = world.call(row.method, &row.uri, &token, row.body).await;
+        if row.needs == Needs::NoCredential {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{}: {body}", row.operation);
+            let (alice, now) = (world.alice.member, world.server.clock.now());
+            let apps = world.server.store.list_app_sessions(alice, now).await;
+            assert!(apps.unwrap().is_empty(), "{}", row.operation);
+            continue;
+        }
         assert_eq!(status, StatusCode::FORBIDDEN, "{}: {body}", row.operation);
     }
     assert_eq!(world.audit_count().await, before);
@@ -487,6 +501,7 @@ async fn a_tool_is_listed_and_marked_by_what_its_operation_needs() {
             Needs::Area(area) => (TokenAreas::only([area]), all_but(Some(area))),
             Needs::Everything => (TokenAreas::Everything, all_but(None)),
             Needs::PersistsNothing => panic!("{name} writes nothing: mark it read-only"),
+            Needs::NoCredential => panic!("{name} takes no credential: no tool may call it"),
         };
         let lists = |tools: Vec<Value>| tools.iter().any(|tool| tool["name"] == name);
         assert!(lists(listed_tools(&world, enough).await), "{name} hidden");

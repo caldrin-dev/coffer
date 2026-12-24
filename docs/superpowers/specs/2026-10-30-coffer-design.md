@@ -363,7 +363,13 @@ coffer uses:
   use or one year in all. One acts as its member in the household's data, and never manages
   passkeys, tokens, links, members or invites. Whatever ends every session of a member ends these
   too, waiting ones included, each audited as `app_session.end`; no browser session is kept back
-  for them. The sign-in itself is not built yet.
+  for them. The app opens `/app/sign-in`, where the passkey approves it, and exchanges the code it
+  gets at `POST /api/v1/app-sessions` (`2026-12-24-coffer-app-api-design.md`, §3.2). Three points
+  differ from that section: approvals wait with the browser sign-ins rather than in a budget of
+  their own, so no stranger can push one out by username; the page's one-use value is sealed, not
+  stored; and `return_to` may name one of the return addresses compiled into coffer, whole, the
+  first being meant without it. A member sees and ends their apps on the account page; an app reads
+  and ends its own at `/api/v1/app-sessions/current`. `getMe` refuses an app and says where to ask.
 - **Sessions:** cookie-based, `HttpOnly`, `Secure`, `SameSite=Strict`, CSRF
   protection on forms, idle and absolute expiry. Sessions are only for the
   web pages; the JSON API and MCP accept agent tokens. (A future UI will call

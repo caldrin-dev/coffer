@@ -9,6 +9,8 @@ pub(super) enum Needs {
     Everything,
     /// It answers a question and stores nothing.
     PersistsNothing,
+    /// It takes no credential, so a token changes nothing about it.
+    NoCredential,
 }
 
 pub(super) struct Write {
@@ -42,6 +44,18 @@ pub(super) async fn writes(world: &World) -> Vec<Write> {
     rows.extend(rule_writes(world, &full, category).await);
     rows.extend(connection_writes(account));
     rows.extend(household_writes(world, account, category).await);
+    rows.push(row(
+        "createAppSession",
+        Needs::NoCredential,
+        "POST app-sessions",
+        json!({"code": "x", "verifier": "x"}),
+    ));
+    rows.push(row(
+        "endAppSession",
+        Needs::Everything,
+        "DELETE app-sessions/current",
+        None,
+    ));
     rows.push(row(
         "whatIfForecast",
         Needs::PersistsNothing,

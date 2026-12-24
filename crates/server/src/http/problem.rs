@@ -260,6 +260,7 @@ impl From<AuthError> for Problem {
         let message = err.to_string();
         match err {
             AuthError::Denied(denied) => Self::from(denied),
+            AuthError::AppCodeRefused => Self::invalid_request(&message),
             AuthError::MemberDisabled => {
                 Self::new(StatusCode::FORBIDDEN, ProblemCode::Forbidden, "Forbidden")
                     .with_detail(message)

@@ -60,7 +60,15 @@ pub struct Identity {
     checks: Arc<PasskeyChecks>,
     clock: Arc<dyn Clock>,
     config: Config,
+    apps: AppSessions,
+    spent_pages: app_sign_in::SpentPages,
 }
+
+mod app_sign_in;
+
+use super::app_sessions::AppSessions;
+pub use app_sign_in::AppRequest;
+pub(crate) use app_sign_in::OpenPage;
 
 impl std::fmt::Debug for Identity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -87,6 +95,7 @@ impl Identity {
             Arc::clone(&passkeys),
             Arc::clone(&clock),
         ));
+        let apps = AppSessions::new(store.clone(), Arc::clone(&key), Arc::clone(&clock));
         Ok(Self {
             store,
             key,
@@ -94,7 +103,15 @@ impl Identity {
             checks,
             clock,
             config,
+            apps,
+            spent_pages: app_sign_in::SpentPages::default(),
         })
+    }
+
+    /// The phone app's sessions, which this service approves.
+    #[must_use]
+    pub fn apps(&self) -> &AppSessions {
+        &self.apps
     }
 
     /// The passkey checks, whose challenges this service and the agent token

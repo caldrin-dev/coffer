@@ -79,6 +79,18 @@ pub(super) async fn me(
     State(state): State<AppState>,
     ApiActor(actor): ApiActor,
 ) -> Result<Json<MeResponse>, Problem> {
+    if actor.app().is_some() {
+        return Err(crate::http::problem::Problem::new(
+            axum::http::StatusCode::FORBIDDEN,
+            crate::http::problem::ProblemCode::Forbidden,
+            "Forbidden",
+        )
+        .with_detail(
+            "this is about agent tokens, and the phone app is signed in as a person: \
+             GET /api/v1/app-sessions/current says who"
+                .to_owned(),
+        ));
+    }
     let (member, token) = state.agent_tokens.describe(&actor).await?;
     let access = state.access.resolve(&actor).await?.summary();
     Ok(Json(MeResponse {

@@ -21,7 +21,7 @@ use crate::secrets::{SecretToken, ServerKey, TokenKind, mint};
 pub const COOKIE_NAME: &str = "coffer_session";
 
 /// Activity is recorded, and the idle expiry slid, at most this often.
-const TOUCH_INTERVAL: SignedDuration = SignedDuration::from_mins(1);
+pub(super) const TOUCH_INTERVAL: SignedDuration = SignedDuration::from_mins(1);
 
 /// Cookie attributes shared by setting and clearing the cookie.
 const COOKIE_ATTRIBUTES: &str = "HttpOnly; Secure; SameSite=Strict; Path=/";

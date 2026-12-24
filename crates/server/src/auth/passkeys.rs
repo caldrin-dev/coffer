@@ -155,6 +155,16 @@ pub(crate) enum Ceremony {
         passkeys: Vec<(CredentialID, PasskeyId)>,
         state: Box<PasskeyAuthentication>,
     },
+    /// A member's passkey asked to approve the phone app that opened `page`, and nothing else:
+    /// it starts no browser session, and a [`Ceremony::Login`] approves no app. Anyone can
+    /// begin one, so it is kept with the sign-ins.
+    AppSignIn {
+        member: MemberId,
+        /// As for a sign-in.
+        passkeys: usize,
+        page: Box<OpenPage>,
+        state: Box<PasskeyAuthentication>,
+    },
 }
 
 /// The kinds that need a session or a link to begin.
@@ -190,7 +200,7 @@ impl Ceremony {
             Self::Enrollment { .. } => Place::Table(Kind::Enrollment),
             Self::AddPasskey { .. } => Place::Table(Kind::AddPasskey),
             Self::Check { .. } => Place::Table(Kind::Check),
-            Self::Login { passkeys, .. } => Place::SignIns {
+            Self::Login { passkeys, .. } | Self::AppSignIn { passkeys, .. } => Place::SignIns {
                 passkeys: *passkeys,
             },
         }
@@ -200,10 +210,12 @@ impl Ceremony {
     fn session(&self) -> Option<SessionId> {
         match self {
             Self::Check { session, .. } | Self::AddPasskey { session, .. } => Some(*session),
-            Self::Enrollment { .. } | Self::Login { .. } => None,
+            Self::Enrollment { .. } | Self::Login { .. } | Self::AppSignIn { .. } => None,
         }
     }
 }
+
+use super::identity::OpenPage;
 
 struct Pending {
     ceremony: Ceremony,
