@@ -54,7 +54,8 @@ impl Store {
     /// [`StoreError::ActorGone`] and [`StoreError::NoLongerAdmin`] when they don't; those of
     /// [`Store::begin`].
     pub async fn begin_for(&self, actor: &Actor, now: Timestamp) -> Result<StoreTx, StoreError> {
-        let mut tx = self.begin_as(Writer::Actor(actor.into())).await?;
+        let (writer, credential) = (Writer::Actor(actor.into()), (&actor.via).into());
+        let mut tx = self.begin_as(writer, Some(credential)).await?;
         let now = now.as_millisecond();
         let query = match actor.via {
             Via::Session(session) => sqlx::query(
@@ -104,7 +105,7 @@ impl Store {
     ///
     /// Those of [`Store::begin`].
     pub async fn begin_ceremony(&self) -> Result<StoreTx, StoreError> {
-        self.begin_as(Writer::Ceremony).await
+        self.begin_as(Writer::Ceremony, None).await
     }
 }
 

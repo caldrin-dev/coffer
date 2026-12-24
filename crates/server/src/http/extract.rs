@@ -35,6 +35,7 @@ impl FromRequestParts<AppState> for ApiActor {
             state.agent_tokens.resolve(token).await
         };
         let actor = resolved.map_err(Problem::from)?;
+        super::busy::begun(parts, state, &actor);
         Ok(Self(actor))
     }
 }
@@ -52,6 +53,7 @@ impl FromRequestParts<AppState> for PageActor {
             .resolve(cookie)
             .await
             .map_err(Problem::from)?;
+        super::busy::begun(parts, state, &actor);
         Ok(Self(actor))
     }
 }
