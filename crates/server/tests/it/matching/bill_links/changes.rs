@@ -375,7 +375,7 @@ impl Life {
 
 async fn a_life_holds(seed: u64) -> Result<usize, String> {
     let mut chance = Chance(seed);
-    let mut life = Life::new(seed % 3 == 0).await;
+    let mut life = Life::new(seed.is_multiple_of(3)).await;
     let mut done: Vec<String> = Vec::new();
     let mut linked = 0;
     for step in 0..STEPS {
