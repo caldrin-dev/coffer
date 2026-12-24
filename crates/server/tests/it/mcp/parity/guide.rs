@@ -16,7 +16,7 @@ const GUIDE: &str = include_str!("../../../../../../docs/agent-usage.md");
 /// What clients cut a description at, some without a word.
 const LONGEST: usize = 2_048;
 /// All of them together are read by a model before it does anything.
-const ALL_TOGETHER: usize = 43_000;
+const ALL_TOGETHER: usize = 37_000;
 
 #[tokio::test]
 async fn no_description_is_cut_and_all_of_them_stay_short() {

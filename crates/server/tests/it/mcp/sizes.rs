@@ -11,7 +11,7 @@ use super::parity::{api, household, listed_tools};
 use super::rpc;
 
 /// The whole list, which a client may put in a model's context before anything is asked.
-const LIST_LIMIT: usize = 105_000;
+const LIST_LIMIT: usize = 95_000;
 /// The same without the descriptions: names, annotations and the schemas of the arguments.
 const LIST_WITHOUT_DESCRIPTIONS_LIMIT: usize = 65_000;
 /// The longest page there is, 200 categorized transactions.

@@ -13,10 +13,10 @@ with a bearer token a household member [creates](#create-a-token). A week's chor
    you file one, check `categorized_by` with `view: "full"` or in `get_transaction`: empty
    `splits` may be a category a person cleared, and a category there a person's choice or a rule's
    guess. Leave what you aren't sure of unreviewed, and ask.
-4. **Possible duplicates.** `list_transactions` with `flag: "possible_duplicate"`. **No tool
-   settles one**, and reviewing one doesn't either: both purchases go on counting. Tell the
-   member which look the same, and ask them to merge the two or say they are different, on the
-   transaction's page.
+4. **Possible duplicates.** `list_transactions` with `flag: "possible_duplicate"`. Reviewing
+   one doesn't settle it: both purchases go on counting. Compare the two with `get_transaction`,
+   then `merge_transactions` if they are one purchase or `dismiss_duplicate` if they are two. When
+   you aren't sure, or the token may not, ask the member, who can do it on the transaction's page.
 5. **What needs a look?** `get_needs_a_look`: overspent budgets, bills that cost something else.
    The member chooses what covers an overspend, then `create_cover`.
 6. **Tell the member.** `get_spending` for the week, `get_free_money` or `get_forecast` for what
@@ -97,7 +97,7 @@ A `write` or `admin` token names what it may change: one or more areas, or
 
 | Area | On the pages | Operations |
 |---|---|---|
-| `review` | Review transactions | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee and notes), `POST /api/v1/transactions/batch`, `POST /api/v1/transactions/{transaction_id}/merge`, `.../unmerge` and `.../dismiss-duplicate`, `POST /api/v1/transfer-links` and `DELETE /api/v1/transfer-links/{transfer_link_id}`. A merge removes the duplicate. Not deleting a transaction. |
+| `review` | Review transactions | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee and notes), `POST /api/v1/transactions/batch`, `POST /api/v1/transactions/{transaction_id}/merge`, `.../unmerge` and `.../dismiss-duplicate`, `POST /api/v1/transfer-links` and `DELETE /api/v1/transfer-links/{transfer_link_id}`. A merge takes any two transactions of one account, flagged or not, and removes the duplicate. Not deleting a transaction. |
 | `categories` | Change categories | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}`, `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` |
 | `plan` | Change the plan | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}`, `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}`, `POST /api/v1/covers`, `DELETE /api/v1/covers/{cover_id}`, and `PATCH /api/v1/future/settings`. Not deleting a planned item. |
 | `balances` | Record balances | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` |

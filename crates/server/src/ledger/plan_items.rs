@@ -221,15 +221,10 @@ pub struct PlannedItemInput {
     pub active: Option<bool>,
     /// Its type never changes once it exists.
     pub schedule: PlanSchedule,
-    /// Only on a recurring outflow, where it is `bill` by default: a `budget`
-    /// counts all of this month's occurrences, those already past too, less
-    /// what was spent in its category so far this month; a `bill` counts in
-    /// full.
+    /// Only on a recurring outflow, where it is `bill` by default.
     pub spending: Option<PlanSpending>,
-    /// The tier of an outflow, which pages call its bucket: `must_pay`, `essentials` or
-    /// `flexible`, and `saving_toward` on a goal, which can be nothing else. Income has none.
-    /// By default a bill and a one-off are `must_pay`, a budget is `flexible` and a goal
-    /// `saving_toward`.
+    /// An outflow's bucket: `must_pay` (the default of a bill or one-off), `essentials` or
+    /// `flexible` (a budget's), and always `saving_toward` on a goal. Income has none.
     pub tier: Option<PlanTier>,
 }
 
@@ -264,25 +259,23 @@ pub struct PlannedItemPatch {
     /// outflow loses its kind; one that becomes an outflow is a `bill` unless
     /// this says otherwise.
     pub spending: Option<PlanSpending>,
-    /// Only on an item left an outflow: `saving_toward` on a goal and nothing else, and
-    /// `must_pay`, `essentials` or `flexible` on anything else. Absent, an outflow keeps its
-    /// tier, even from bill to budget; an item that becomes income loses it, and one that
-    /// becomes an outflow takes its kind's default.
+    /// Only on an item left an outflow: always `saving_toward` on a goal, and one of the others
+    /// on anything else. Absent, an outflow keeps its tier, even from bill to budget; an item
+    /// that becomes income loses it, and one that becomes an outflow takes its kind's default.
     pub tier: Option<PlanTier>,
     /// From when `category`, `amount`, `direction`, `spending`, `tier` and `schedule` change:
     /// `this_month` (the default), `next_month` (only on a recurring item), or a month written
     /// `YYYY-MM` that is this month or next. A past month's plan and dates never change, so any
     /// other month is refused, and so is a change to a one-off dated in a past month, but for its
-    /// date. Only `end_on` reaches back, as an item has one end, the last one said: a past one takes
-    /// away the dates since, and one put right gives them back. A field
-    /// sent counts from its month on, even when it says what is already in force, so it replaces
-    /// what waits for a later month; a field left out keeps what waits. A budget goes on as it was until its new
-    /// `schedule`'s first date, and values sent with it start then too. Sending another `schedule`
-    /// before that moves those values to its first date, and sending the one the budget has now
-    /// drops them. A bill already paid stays
-    /// paid when its amount changes; when its `schedule` changes from this month, this month's is
-    /// matched again to the new dates, so use `next_month` for one already paid. Ignored when none
-    /// of those six changes.
+    /// date. Only `end_on` reaches back: a past one takes away the dates since, and one put right
+    /// gives them back. A field sent counts from its month on and replaces what waits for a later
+    /// month, even when it says what is already in force; a field left out keeps what waits. A
+    /// budget goes on as it was until its new `schedule`'s first date, and values sent with it
+    /// start then too. Sending another `schedule` before that moves those values to its first
+    /// date, and sending the one the budget has now drops them. A bill already paid stays paid
+    /// when its amount changes; a new `schedule` from this month matches this month's again to the
+    /// new dates, so use `next_month` for one already paid. Ignored when none of those six
+    /// changes.
     pub effective_from: Option<EffectiveFrom>,
 }
 

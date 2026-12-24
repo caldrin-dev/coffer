@@ -170,8 +170,7 @@ pub(super) const ROWS: &[Row] = &[
                means nothing it can read. The answer is short: `left_out` says what is missing, \
                and `view` `full` gives all of it, with `amount_raw`, which never says which way \
                money moved: `amount` does. `flag` finds what asks for a look, reviewed or not: a \
-               possible duplicate counts twice until a member settles it (see \
-               `list_review_queue`).",
+               possible duplicate counts twice until settled (see `list_review_queue`).",
         input: |operation| operation.input_compact(None),
         call: |mut call| {
             Box::pin(async move {
@@ -188,7 +187,7 @@ pub(super) const ROWS: &[Row] = &[
         operation: "listTransactions",
         needs: Needs::Read,
         lead: "The transactions nobody has reviewed, newest first: `list_transactions` with the \
-               same filters and short answer, held to unreviewed ones. `to` is not included. File \
+               same filters and short answer, held to unreviewed ones. File \
                them with `review_transactions`, and leave what you aren't sure of for a member. \
                For more, send the answer's `next` as `after`, and end a pass by reading the first \
                page again, since a sync can move a transaction between pages.\n\n\
@@ -316,8 +315,7 @@ pub(super) const ROWS: &[Row] = &[
         needs: Needs::Read,
         lead: "`get_forecast` with other settings or with items that aren't in the plan, such as \
                a new roof. It saves nothing. Say that it is imagined. `items` are written as in \
-               `create_plan_item`, but a category is optional. `emergency_funds` replaces the \
-               whole set: a currency left out has none. Read `status` as in `get_forecast`: never \
+               `create_plan_item`, but a category is optional. Read `status` as in `get_forecast`: never \
                give a `provisional` number without its `cautions`, nor one that `blockers` \
                prevent, and go by each one's `kind`.",
         input: as_operation,
@@ -384,8 +382,8 @@ pub(super) const ROWS: &[Row] = &[
         title: "What needs a look this month",
         operation: "getNeedsALook",
         needs: Needs::Read,
-        lead: "The answer to \"what needs a look this month?\". Each entry has its bucket's name \
-               and amounts, so this call is enough to say \"Groceries is 40 over\". By `kind`:\n\
+        lead: "What needs a look this month. Each entry has its bucket's name \
+               and amounts. By `kind`:\n\
                - `needs_a_source`: overspent past what free money absorbs. Tell the member its \
                `sources` and let them choose; never choose for them. Send the one they choose to \
                `create_cover` with its `takes` as the amount, and `confirmed: true` only once \
@@ -514,8 +512,8 @@ pub(super) const ROWS: &[Row] = &[
         operation: "getSpending",
         needs: Needs::Read,
         lead: "Where the money went, with income beside it, by category, group, payee or \
-               assignee. `from` and `to` are required and both included: October is `from` \
-               2026-10-01 `to` 2026-10-31, unlike in `list_transactions`. `monthly` makes a long \
+               assignee. `from` and `to` are required and both included, unlike in \
+               `list_transactions`: October is 2026-10-01 to 2026-10-31. `monthly` makes a long \
                answer: ask for it with a small `limit` or a short period. Give each currency on \
                its own, never added together.\n\n\
                What surprises: `uncategorized` outflows are in no line: say how much. While \

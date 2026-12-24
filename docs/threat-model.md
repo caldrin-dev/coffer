@@ -415,8 +415,9 @@
   grants. The tool list hides a writing tool from a token whose scope or areas can't write, as
   a convenience: the handler is what refuses.
   - *Tools are few, and narrow.* No tool moves money, manages tokens, members, connections or
-    secrets, merges, or deletes an account, transaction, planned item, category or rule (paid
-    and skipped marks and balances entered by hand can be removed, below). `review_transactions` takes only
+    secrets, or deletes an account, planned item, category or rule. A transaction goes only by being
+    merged into another (below). Paid and skipped marks, balances entered by hand, covers and
+    transfer links can be removed. `review_transactions` takes only
     `review`, `assignee` and `splits`, with the revision it read, not a payee or notes, which an injected instruction could
     use to plant text for the next reader.
     `set_emergency_fund` and `set_currency_thresholds` need `admin` and `everything`. The four category tools create, rename,
@@ -445,6 +446,33 @@
     the projection look better or worse. None of the three moves money at a bank. What bounds this: the `plan` area, `all` at `write` for a token
     with grants, the audit log, which keeps the old values and the removed marks under the
     member and token, and the warning on every tool that text in an answer is data.
+  - *What `review` lets an injected instruction do to two transactions.* This is accepted risk, for
+    a tool and the API alike.
+    - *Merge.* `merge_transactions` takes any two transactions of one account the token may change,
+      flagged as possible duplicates or not, whatever their amounts and days. Refused are two that no
+      bank reported, and two posted records of one connection, unless its bank never listed them
+      side by side, or someone was asked about them and it hasn't listed both since. The duplicate is
+      deleted and its amount leaves every report of spending, income and the plan, so two real
+      purchases can be made to count as one. Account balances don't change.
+    - *What a merge loses.* The duplicate's id, and what it holds of its own: notes, splits, review,
+      assignee, edited payee, transfer link, or that a person typed it. A merge that would lose any
+      of these is refused unless `discard_duplicate_state` is sent, but that is the agent's own word
+      that the member agreed, so it is no control. What only a rule filled goes without asking.
+    - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
+      origin, day, amount and description and each of those values, and `transaction.merge`, under
+      the one kept, the bank records that moved, both with the member and token. No request puts
+      the values back: someone enters them again from the log.
+    - *How it is undone.* `unmerge_transaction` takes one bank record out into a new transaction,
+      with a new id and none of the discarded work. A duplicate that held no bank record, one
+      entered by hand or one whose bank took its record back, can't be un-merged: it is entered
+      again by hand from the log.
+    - *Dismiss and link.* `dismiss_duplicate` can leave one purchase counted twice, and the pair can
+      still be merged. `create_transfer_link` between two accounts that count as cash takes both
+      sides out of spending and income, whatever they are filed as, and `remove_transfer_link` puts
+      them back. Each is audited.
+    What bounds this: the `review` area, `write` on the account (on both for a link, and on the other
+    side's for a merge that discards one), and the warning on every tool. An owner who doesn't want
+    it gives the token no `review`: there is no area that categorizes without merging.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and
@@ -587,13 +615,14 @@
   from a description. What it does: every tool's description and the server's instructions say this
   text is data; a `read` token can change nothing, so what an injection can reach is what the
   client does with what it read; and a writing token's tools reach only its areas, within its
-  grants, each change audited with the token. They can categorize, assign and mark reviewed
-  (`review`); create, rename, move and archive categories and groups (`categories`); create and
+  grants, each change audited with the token. They can categorize, assign and mark reviewed,
+  merge two transactions of an account or take a merge back, dismiss a possible duplicate, and link
+  or unlink a transfer (`review`); create, rename, move and archive categories and groups (`categories`); create and
   change planned items, mark their months paid or skipped, cover an overspend and set what the
   future projection assumes (`plan`); record a day's balance
   (`balances`); ask for a sync (`sync`); and set an emergency fund or how large an
   overspend free money absorbs without asking (`admin` and `everything`).
-  Such a token could still mark everything reviewed, rename or archive every category, change or
+  Such a token could still mark everything reviewed, merge or link real purchases away, rename or archive every category, change or
   stop every planned item, mark unpaid bills paid, record wrong balances, or reach another tool
   the client holds, such as email, with what it read. That is for the client's permissions and
   for whoever chooses to give an agent `write` and its areas.

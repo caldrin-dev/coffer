@@ -21,12 +21,11 @@ use crate::ledger::forecast::{ForecastOptions, WhatIfRequest};
 #[serde(deny_unknown_fields)]
 pub struct ForecastQuery {
     /// The first day of the window, written exactly `YYYY-MM-DD`, in the years 1970 to
-    /// 2200: by default the household's today. A balance is the latest on or before
-    /// it. Any other day than today raises the caution `as_of_not_today`, since what
-    /// falls due before the month before that day's is left out, as is planned income dated on or
-    /// before that day and any hypothetical item dated before it. Planned income counts
-    /// only from the day after it, today or not, since a balance of that day may already
-    /// hold that day's money.
+    /// 2200: by default the household's today. A balance is the latest on or before it.
+    /// Planned income counts only from the day after it, since that day's balance may already
+    /// hold that day's money. Any other day than today raises the caution `as_of_not_today`,
+    /// since what falls due before the month before that day's is left out, as is any
+    /// hypothetical item dated before that day.
     #[serde(default, deserialize_with = "strict_date::deserialize_option")]
     pub as_of: Option<Date>,
     /// How many months the window covers, by default the household's setting.

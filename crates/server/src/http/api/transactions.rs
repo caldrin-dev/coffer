@@ -95,8 +95,8 @@ impl<'de> Deserialize<'de> for SearchText {
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub struct TransactionQuery {
-    /// Only these accounts: 1 to 100 comma-separated account ids. An
-    /// account that does not exist, or that the token cannot see, is a 404.
+    /// Only these accounts: 1 to 100 comma-separated ids. One that doesn't exist, or that
+    /// the token can't see, is a 404.
     #[param(value_type = Option<String>)]
     account: Option<Listed<AccountId>>,
     /// Only transactions posted on or after this day (ISO 8601).
@@ -115,10 +115,9 @@ pub struct TransactionQuery {
     category: Option<Listed<CategoryId>>,
     /// `true`: only transactions without splits. `false` does not filter.
     uncategorized: Option<bool>,
-    /// `true`: only transactions with a split in a `transfer` category and in no transfer
-    /// link, which is what is left to match. `false` does not filter. A transaction linked to
-    /// one the token can't see is listed, since to the token it reads `transfer_link: null`;
-    /// linking it is refused.
+    /// `true`: only transactions with a split in a `transfer` category and no transfer link.
+    /// `false` does not filter. One linked to a transaction the token can't see is listed too,
+    /// and linking it is refused.
     unmatched_transfer: Option<bool>,
     /// Only what this rule filled and nobody has changed since, category or assignee. A rule
     /// since deleted still counts.
@@ -132,15 +131,14 @@ pub struct TransactionQuery {
     min_amount: Option<i64>,
     /// Only signed amounts of at most this many minor units.
     max_amount: Option<i64>,
-    /// 1 to 100 characters contained in the description, the payee or the
-    /// notes. Case is ignored for ASCII letters only; `%`, `_` and `\` are
-    /// matched literally.
+    /// 1 to 100 characters of the description, payee or notes. Case is ignored for ASCII
+    /// letters only; `%`, `_` and `\` match literally.
     #[param(value_type = Option<String>, min_length = 1, max_length = 100)]
     q: Option<SearchText>,
     /// The `next` cursor of the previous page.
     after: Option<String>,
-    /// The most transactions to return, clamped to 1 to 200 (default 50). For an agent
-    /// about 100 is the practical most: a longer answer may be cut before it reads it.
+    /// The most to return, clamped to 1 to 200 (default 50). An agent asks for about 100 at
+    /// most: a longer answer may be cut before it reads it.
     #[param(minimum = 0)]
     limit: Option<u32>,
     /// How much of each transaction to answer.

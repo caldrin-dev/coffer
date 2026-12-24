@@ -127,10 +127,12 @@ the API.
 **How much an agent may change without asking: only the areas its token names** (owner's decision,
 2026-12-22). Not chosen: a person approving every change, and adding tools under today's scopes.
 
-**Agents do all of the chores** (owner's decision, 2026-12-24, cof-1526). `review` also opens possible
-duplicates and transfer links, and taking either back. A token that held `review` gains them. A merge
-removes the duplicate, but its bank records move and un-merging gives them back, and what a merge
-discards of a person's work, only when told to, stays in the audit log.
+**Agents settle duplicates and transfers** (owner's decision, 2026-12-24, cof-1526). `review` also opens
+possible duplicates and transfer links, and taking either back. A token that held `review` gains them. A
+merge takes any two transactions of one account that can be merged, flagged or not, and removes the
+duplicate. Its bank records move, and un-merging gives each a new transaction. What a merge discards of a
+person's work, only when told to, stays in the audit log and is entered again by hand. A duplicate without
+a bank record can't be un-merged. Rules stay with `everything`, and no tool changes one.
 
 Designer's calls, open to override:
 
