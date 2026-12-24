@@ -1128,10 +1128,17 @@ There is no OAuth, so a hosted client that insists on it can't connect.
 **A tool is its API operation.** Each one calls the same handler with the same token,
 so scopes, [areas](#areas), [account grants](#account-grants), refusals and the audit log
 can't differ:
-an account the token can't see answers `not_found` here as it does there. A tool's
-schemas are read from the OpenAPI document and it answers the same values, in
-`structuredContent` and as JSON text. Everything above about money, `status`, cautions and
-blockers applies word for word.
+an account the token can't see answers `not_found` here as it does there. The schema of a
+tool's arguments is read from the OpenAPI document, and it answers the same values, once, as JSON
+text. It has no output schema: what each field means is in `GET /api/v1/openapi.json`. Everything
+above about money, `status`, cautions and blockers applies word for word.
+
+**Three tools answer a short view unless asked otherwise.** `list_transactions`,
+`list_review_queue` and `review_transactions` answer `view=compact`; give `view: "full"` for all of
+it. `GET /api/v1/transactions` and `POST /api/v1/transactions/batch` take the same `view` as a
+query parameter, `full` when left out. A compact page leaves out what filing a transaction doesn't
+need, and any field that is false, `null` or empty; a compact batch answers each transaction's `id`
+and new `revision`. `left_out` says what is missing and how to get it.
 
 | Tool | Operation | Needs |
 |---|---|---|
@@ -1205,7 +1212,7 @@ nothing is created.
 A writing tool is listed only when the token's scope and areas allow it, and is refused if
 called anyway.
 `list_transactions` takes the `rule` filter, and a transaction says which rule filled it in
-`categorized_by` and `assigned_by`, as on the API. No tool moves money, manages tokens,
+`categorized_by` and `assigned_by` with `view: "full"` or in `get_transaction`. No tool moves money, manages tokens,
 members, connections or secrets, merges, or deletes an account, transaction, planned item or
 category (`unsettle_plan_item` and `update_plan_item` can remove paid and skipped marks, and
 `remove_account_balance` a balance entered by hand), and

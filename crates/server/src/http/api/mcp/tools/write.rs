@@ -14,9 +14,10 @@ use utoipa::openapi::path::ParameterIn::Path;
 
 use super::super::schema::input_of;
 use super::{Needs, Row, as_operation, done, reply};
-use crate::http::api::extract::{TypedJson, TypedPath};
+use crate::http::api::extract::{TypedJson, TypedPath, TypedQuery};
 use crate::http::api::household::{self, EmergencyFundPath};
-use crate::http::api::transactions::{self, BatchRequest};
+use crate::http::api::transactions::compact::{AnswerView, tool_batch_view};
+use crate::http::api::transactions::{self, BatchQuery, BatchRequest};
 use crate::http::api::{accounts, connections, future};
 use crate::ledger::transactions::{BatchOperation, Patch, Revision, TransactionPatch};
 
@@ -50,6 +51,8 @@ pub struct ReviewOperation {
 pub struct ReviewRequest {
     /// 1 to 200 operations, each naming a different transaction.
     operations: Vec<ReviewOperation>,
+    #[schema(schema_with = tool_batch_view)]
+    view: Option<AnswerView>,
 }
 
 impl From<ReviewRequest> for BatchRequest {
@@ -101,10 +104,14 @@ pub(super) const ROWS: &[Row] = &[
         call: |call| {
             Box::pin(async move {
                 let request: ReviewRequest = call.arguments.body()?;
+                let query = BatchQuery {
+                    view: Some(request.view.unwrap_or(AnswerView::Compact)),
+                };
                 reply(
                     transactions::batch(
                         State(call.state),
                         call.actor,
+                        TypedQuery(query),
                         TypedJson(BatchRequest::from(request)),
                     )
                     .await,

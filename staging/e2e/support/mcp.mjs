@@ -1,7 +1,5 @@
 // Hand-written JSON-RPC to a server's MCP endpoint, as the protocol has a client send it, with
 // no SDK between a test and the wire.
-import Ajv2020 from 'ajv/dist/2020.js';
-import addFormats from 'ajv-formats';
 
 export const OLDER_REVISION = '2025-11-25';
 export const CURRENT_REVISION = '2026-07-28';
@@ -51,16 +49,9 @@ export class Mcp {
   }
 }
 
-// The problems with `value` against a tool's `outputSchema`, none if it matches. A client may
-// check this, so a mismatch would break the tool for it.
-export function problemsAgainst(schema, value) {
-  const ajv = new Ajv2020({
-    strict: false,
-    allErrors: true,
-    formats: { int32: true, int64: true, password: true },
-  });
-  addFormats(ajv);
-  const validate = ajv.compile(schema);
-  if (validate(value)) return [];
-  return validate.errors.map(({ instancePath, message }) => `${instancePath} ${message}`);
+// What a tool's result says, a refusal's problem too: one JSON text, which must be all it holds.
+export function valueOf(result) {
+  if ('structuredContent' in result) throw new Error('a result says its answer twice');
+  if (result.content.length !== 1) throw new Error('a result must hold one text');
+  return JSON.parse(result.content[0].text);
 }

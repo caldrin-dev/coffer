@@ -8263,6 +8263,20 @@
               "format": "int32",
               "minimum": 0
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "How much of each transaction to answer: `full` is all of it, and `compact` what filing it needs, about half as long. A compact page's `left_out` says what is missing and how to get it.",
+              "default": "full",
+              "enum": [
+                "full",
+                "compact"
+              ]
+            }
           }
         ],
         "responses": {
@@ -8271,7 +8285,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TransactionPage"
+                  "$ref": "#/components/schemas/ViewedTransactionPage"
                 }
               }
             }
@@ -8491,6 +8505,22 @@
         "summary": "Changes several transactions at once.",
         "description": "Applies 1 to 200 patches, each to a different transaction, in order and atomically: all of them or none. Each is authorized, recorded and attributed like `PATCH /api/v1/transactions/{transaction_id}`. When one fails, the problem has its status and code, and its `detail` starts with `operations[<index>]: `, also for one that can't be read (a wrong type or value, an unknown field) and for one naming a transaction a second time. Each patch takes the `expected_revision` of its own transaction. Needs `write` on every account involved.",
         "operationId": "batchUpdateTransactions",
+        "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "How much to answer of each transaction changed: `full` is all of it, and `compact` its `id` and new `revision` alone.",
+              "default": "full",
+              "enum": [
+                "full",
+                "compact"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -8507,7 +8537,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TransactionList"
+                  "$ref": "#/components/schemas/ViewedTransactionList"
                 }
               }
             }
@@ -10383,6 +10413,14 @@
           }
         }
       },
+      "AnswerView": {
+        "type": "string",
+        "description": "How much of each transaction an answer holds.",
+        "enum": [
+          "full",
+          "compact"
+        ]
+      },
       "AttributionView": {
         "type": "object",
         "description": "Who made a change: a member, possibly through one of their agent\ntokens, or the system with its reason.",
@@ -12221,6 +12259,185 @@
           }
         ],
         "description": "Something that keeps the number but stops it being firm."
+      },
+      "ChangedTransaction": {
+        "type": "object",
+        "description": "A transaction a batch changed.",
+        "required": [
+          "id",
+          "revision"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TransactionId"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Its version now, to send as `expected_revision` with the next change."
+          }
+        }
+      },
+      "CompactTransaction": {
+        "type": "object",
+        "description": "A transaction without what filing it doesn't need. A field that is false, `null` or empty\non the transaction isn't there, but for `splits`.",
+        "required": [
+          "id",
+          "revision",
+          "account",
+          "amount",
+          "posted_on",
+          "description",
+          "review",
+          "splits"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountId"
+          },
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Negative is money out of the account."
+          },
+          "assignee": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MemberId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "type": "string",
+            "description": "The description as its source gave it."
+          },
+          "duplicate_candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionId"
+            },
+            "description": "The transactions it may duplicate while flagged `possible_duplicate`."
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionFlag"
+            }
+          },
+          "id": {
+            "$ref": "#/components/schemas/TransactionId"
+          },
+          "memo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payee": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "posted_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The calendar day it posted (ISO 8601)."
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewStatus"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Which version of the transaction this is, to send back as `expected_revision`: the\nsame value as in the full view."
+          },
+          "splits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SplitInput"
+            },
+            "description": "In order, as a patch takes them; empty when uncategorized."
+          },
+          "transfer_link": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TransferLinkRef",
+                "description": "The transfer link it is one leg of."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CompactTransactionList": {
+        "type": "object",
+        "description": "The transactions a batch changed, in the order of the request's operations.",
+        "required": [
+          "view",
+          "left_out",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangedTransaction"
+            }
+          },
+          "left_out": {
+            "type": "string",
+            "description": "What is missing here, and how to get it."
+          },
+          "view": {
+            "$ref": "#/components/schemas/AnswerView",
+            "description": "Always `compact`."
+          }
+        }
+      },
+      "CompactTransactionPage": {
+        "type": "object",
+        "description": "One page of transactions, each without what filing it doesn't need.",
+        "required": [
+          "view",
+          "left_out",
+          "items",
+          "next"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompactTransaction"
+            }
+          },
+          "left_out": {
+            "type": "string",
+            "description": "What each transaction here lacks, and how to get it."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `after` for the next page; `null` on the last page."
+          },
+          "view": {
+            "$ref": "#/components/schemas/AnswerView",
+            "description": "Always `compact`."
+          }
+        }
       },
       "ConnectionId": {
         "type": "string",
@@ -19588,6 +19805,28 @@
           }
         },
         "additionalProperties": false
+      },
+      "ViewedTransactionList": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/TransactionList"
+          },
+          {
+            "$ref": "#/components/schemas/CompactTransactionList"
+          }
+        ],
+        "description": "The answer in the `view` asked for: full, or compact."
+      },
+      "ViewedTransactionPage": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/TransactionPage"
+          },
+          {
+            "$ref": "#/components/schemas/CompactTransactionPage"
+          }
+        ],
+        "description": "The answer in the `view` asked for: full, or compact."
       },
       "WhatIfRequest": {
         "type": "object",
