@@ -150,8 +150,8 @@ impl AppSessions {
     pub async fn exchange(&self, code: &str, verifier: &str) -> Result<AppSignedIn, AuthError> {
         let now = self.clock.now();
         let hash = self.key.hash(TokenKind::AppCode, code);
-        let taken = self.lock()?.waiting.remove(&hash);
-        let waiting = taken.ok_or(AuthError::AppCodeRefused)?;
+        let found = self.lock()?.waiting.remove(&hash);
+        let waiting = found.ok_or(AuthError::AppCodeRefused)?;
         let answered: [u8; 32] = Sha256::digest(verifier.as_bytes()).into();
         let matches = bool::from(answered.ct_eq(&waiting.challenge));
         if !matches || waiting.expires_at <= now {

@@ -343,7 +343,7 @@ async fn an_approval_is_neither_a_browsers_sign_in_nor_the_reverse() {
     let for_login = json!({"ceremony": begun["ceremony"], "credential": credential});
     let as_app = sheet.post_json("/auth/app/finish", &for_login).await;
     assert_eq!(as_app.status, StatusCode::BAD_REQUEST);
-    assert!(audited(&server).await.is_empty());
+    assert_eq!(audited(&server).await, []);
 }
 
 /// Whatever is wrong, the answer is the same, and any try spends the code.
@@ -510,7 +510,7 @@ async fn an_exchange_racing_the_end_of_access_leaves_no_app() {
         }
         let now = server.clock.now();
         let left = server.store.list_app_sessions(bob, now).await.unwrap();
-        assert!(left.is_empty());
+        assert_eq!(left, []);
     }
 }
 

@@ -382,7 +382,7 @@ mod tests {
         let now = Timestamp::from_second(1_800_000_000).unwrap();
         let sealed = seal(&mine, &request(), now).unwrap();
 
-        assert!(unseal(&mine, &sealed, now).unwrap().request == request());
+        assert_eq!(unseal(&mine, &sealed, now).unwrap().request, request());
         assert!(unseal(&other, &sealed, now).is_none(), "another server");
         assert!(
             unseal(&mine, &sealed, now + PAGE_TTL).is_none(),
