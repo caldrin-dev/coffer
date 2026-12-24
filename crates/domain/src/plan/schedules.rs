@@ -25,7 +25,7 @@ pub struct ScheduleSpan {
 /// first change, and its changes in the order they were written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanSchedules {
-    /// By month, each with its end as [`cut`] leaves it, and no two in a row the same.
+    /// By month, each with its end as [`ended`] leaves it, and no two in a row the same.
     timeline: Vec<ScheduleSpan>,
 }
 
@@ -40,7 +40,7 @@ impl PlanSchedules {
             return Err(PlanError::ScheduleChangeNeedsRecurring);
         }
         Ok(Self {
-            timeline: merged(cut(in_force(first, changes))),
+            timeline: merged(ended(in_force(first, changes))),
         })
     }
 
@@ -171,23 +171,25 @@ fn in_force(first: PlanSchedule, changes: &[ScheduleChange]) -> Vec<ScheduleSpan
     found
 }
 
-/// `spans` without the dates a later one says never were: an end day before the month a schedule
-/// starts in says when the item stopped, so the months between lose what fell after it. Only an
-/// end day reaches back, and it only takes dates away.
-fn cut(mut spans: Vec<ScheduleSpan>) -> Vec<ScheduleSpan> {
-    let mut stopped: Option<Date> = None;
+/// `spans` with the item's end as last said. When an item ends is one fact about it, not about a
+/// schedule, so each takes the end of the one after it: a past end takes away the dates since, and
+/// one put right gives them back. Only a schedule whose first date is after the end is the item
+/// taken up again, and what ended before it stays ended.
+fn ended(mut spans: Vec<ScheduleSpan>) -> Vec<ScheduleSpan> {
+    let mut later: Option<(Date, Option<Date>)> = None;
     for one in spans.iter_mut().rev() {
-        let PlanSchedule::Recurring { end_on, .. } = &mut one.schedule else {
+        let PlanSchedule::Recurring {
+            anchor_on, end_on, ..
+        } = &mut one.schedule
+        else {
             continue;
         };
-        if let Some(stop) = stopped {
-            *end_on = Some(end_on.map_or(stop, |end| end.min(stop)));
-        }
-        if let (Some(from), Some(end)) = (one.span.from, *end_on)
-            && end < from.first_day()
+        if let Some((first_on, last_word)) = later
+            && end_on.is_none_or(|end| first_on <= end)
         {
-            stopped = Some(stopped.map_or(end, |stop| stop.min(end)));
+            *end_on = last_word;
         }
+        later = Some((*anchor_on, *end_on));
     }
     spans
 }

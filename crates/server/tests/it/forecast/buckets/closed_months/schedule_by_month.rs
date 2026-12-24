@@ -273,23 +273,27 @@ async fn a_quarter_under_way_runs_until_the_new_first_date() {
     assert_eq!(home.rollover("2026-10", 2).await, [30_000, 15_000]);
 }
 
-/// 100 a month until October, then 300 a quarter whose next date is in January: until then it
-/// plans nothing, and what is spent is on no budget in either answer.
+/// 100 a month, made 300 a quarter in November, whose next date is in January: until then it goes
+/// on as it was.
 #[tokio::test]
-async fn a_monthly_budget_made_quarterly_waits_for_its_first_date() {
+async fn a_monthly_budget_made_quarterly_goes_on_until_the_first_quarter() {
     let home = Household::on("2026-11-10", &["2026-11-09"]).await;
     let clothes = super::budget("Clothes", 10_000, home.home, &monthly("2026-01-01"));
     let clothes = home.plan(&clothes).await;
     home.spend(&[("2026-10-10", 4_000), ("2026-11-05", 3_000)])
         .await;
 
-    home.change(&clothes, &json!({"schedule": quarterly("2026-10-01")}))
-        .await;
+    home.change(
+        &clothes,
+        &json!({"schedule": quarterly("2026-10-01"), "amount": usd(30_000)}),
+    )
+    .await;
 
     let october = home.month("2026-10").await;
     assert_eq!(figures(&october, "Clothes"), [10_000, 4_000, 6_000, 0]);
-    assert!(!has_bucket(&home.month("2026-11").await, "Clothes"));
-    assert_eq!(home.rollover("2026-10", 2).await, [10_000, 4_000]);
+    let november = home.month("2026-11").await;
+    assert_eq!(figures(&november, "Clothes"), [10_000, 3_000, 7_000, 0]);
+    assert_eq!(home.rollover("2026-10", 2).await, [20_000, 7_000]);
 }
 
 /// The 10th from next month, then the 28th from this one: the 10th never holds.
@@ -334,10 +338,125 @@ async fn a_change_from_this_month_replaces_one_pending_for_the_next() {
     );
 }
 
-/// A gym cancelled in June and ended in October owes nothing since June. Taken up again in
+/// Rent of 1,000 since January. On 31 October its end is saved as 30 June 2026, for 2027, and it
+/// is put right the next day: no month since lost its rent.
+#[tokio::test]
+async fn an_end_day_put_right_later_gives_back_the_months_it_took() {
+    let home = Household::on("2026-10-31", &["2026-10-30"]).await;
+    let rent = home.bill("Rent", 100_000, &monthly("2026-01-05")).await;
+    let ending = |day: &str| with(monthly("2026-01-05"), "end_on", json!(day));
+    home.change(&rent, &json!({"schedule": ending("2026-06-30")}))
+        .await;
+    assert!(!has_bucket(&home.month("2026-09").await, "Rent"));
+
+    home.world
+        .server
+        .clock
+        .set(super::super::super::noon("2026-11-01"));
+    let item = home
+        .change(&rent, &json!({"schedule": ending("2027-06-30")}))
+        .await;
+
+    assert_eq!(
+        home.planned("2026-06", 6).await,
+        months(
+            &[
+                "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"
+            ]
+            .map(|month| (month, 100_000))
+        )
+    );
+    assert!(has_bucket(&home.month("2026-09").await, "Rent"));
+    assert_eq!(
+        item["schedules"],
+        json!([{"from": null, "until": null, "schedule": ending("2027-06-30")}])
+    );
+}
+
+/// 300 for October to December, 120 of it spent. In November it becomes 100 a month from 1
+/// January: the quarter keeps its 300 until then, and the new amount starts with the new rhythm.
+#[tokio::test]
+async fn a_quarter_under_way_keeps_its_money_until_the_budget_is_monthly() {
+    let home = Household::on("2026-11-10", &["2026-11-09"]).await;
+    let clothes = super::budget("Clothes", 30_000, home.home, &quarterly("2026-10-01"));
+    let clothes = home.plan(&clothes).await;
+    home.spend(&[("2026-10-10", 12_000)]).await;
+    let patch = json!({"schedule": monthly("2027-01-01"), "amount": usd(10_000)});
+
+    let item = home.change(&clothes, &patch).await;
+
+    assert_eq!(item["amount"], usd(30_000), "this month's");
+    assert_eq!(item["schedule"]["every"], 3, "this month's");
+    assert_eq!(item["schedules"][1]["from"], "2027-01");
+    assert_eq!(item["versions"][1]["from"], "2027-01");
+    assert_eq!(home.change(&clothes, &patch).await, item, "asked twice");
+    let quarter = [30_000, 12_000, 18_000, 0];
+    let clothes_in = async |month: &str| figures(&home.month(month).await, "Clothes");
+    assert_eq!(clothes_in("2026-11").await, quarter);
+    assert_eq!(home.rollover("2026-10", 2).await, [30_000, 12_000]);
+
+    let clock = &home.world.server.clock;
+    clock.set(super::super::super::noon("2026-12-10"));
+    assert_eq!(clothes_in("2026-12").await, quarter);
+    clock.set(super::super::super::noon("2027-01-10"));
+    assert_eq!(clothes_in("2027-01").await, [10_000, 0, 10_000, 0]);
+    assert_eq!(clothes_in("2026-11").await, quarter);
+}
+
+/// While 100 a month waits for January, another change to the amount this month is for the quarter
+/// under way and what follows it, and one to the category leaves the 100 for January.
+#[tokio::test]
+async fn a_change_while_a_new_rhythm_waits_keeps_what_waits() {
+    let home = Household::on("2026-11-10", &["2026-11-09"]).await;
+    let clothes = super::budget("Clothes", 30_000, home.home, &quarterly("2026-10-01"));
+    let clothes = home.plan(&clothes).await;
+    home.change(
+        &clothes,
+        &json!({"schedule": monthly("2027-01-01"), "amount": usd(10_000)}),
+    )
+    .await;
+
+    let item = home.change(&clothes, &json!({"tier": "essentials"})).await;
+
+    let held: Vec<[&Value; 3]> = item["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| [&one["from"], &one["amount"]["minor_units"], &one["tier"]])
+        .collect();
+    assert_eq!(
+        held[held.len() - 2..],
+        [
+            [&json!("2026-11"), &json!(30_000), &json!("essentials")],
+            [&json!("2027-01"), &json!(10_000), &json!("essentials")],
+        ]
+    );
+}
+
+/// A gym due on 5 October and paid. Ending it after this month changes nothing October owed.
+#[tokio::test]
+async fn a_mark_stays_while_its_months_dates_are_the_same() {
+    let home = Household::on("2026-10-10", &["2026-10-09"]).await;
+    let gym = home.bill("Gym", 5_000, &monthly("2026-01-05")).await;
+    home.settle(&gym, "2026-10").await;
+
+    let ended = with(monthly("2026-01-05"), "end_on", json!("2026-10-31"));
+    home.change(
+        &gym,
+        &json!({"schedule": ended, "effective_from": "next_month"}),
+    )
+    .await;
+    assert_eq!(home.settled_months(&gym).await, ["2026-10"]);
+
+    home.change(&gym, &json!({"schedule": quarterly("2026-07-05")}))
+        .await;
+    assert_eq!(home.settled_months(&gym).await, ["2026-10"], "5 October");
+}
+
+/// A gym cancelled in June and ended in October owes nothing since June. Taken up again on 5
 /// November, it owes nothing for the months between.
 #[tokio::test]
-async fn a_past_end_day_takes_the_months_since_away_for_good() {
+async fn an_item_taken_up_again_owes_nothing_for_the_months_between() {
     let home = Household::on("2026-10-10", &["2026-10-09"]).await;
     let gym = home.bill("Gym", 5_000, &monthly("2026-01-05")).await;
 
@@ -354,7 +473,7 @@ async fn a_past_end_day_takes_the_months_since_away_for_good() {
         .server
         .clock
         .set(super::super::super::noon("2026-11-10"));
-    home.change(&gym, &json!({"schedule": monthly("2026-01-05")}))
+    home.change(&gym, &json!({"schedule": monthly("2026-11-05")}))
         .await;
 
     assert_eq!(

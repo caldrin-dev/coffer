@@ -73,10 +73,11 @@ pub enum SettlementAfter {
 }
 
 /// What becomes of the settlement of `month` when its item goes from `before` to `after`: each
-/// month is compared with itself, at the version and the schedule in force in it. A new schedule
-/// ends those of the months it is in force for, from `this_month` on, and a new amount or currency
-/// those after it, since a bill paid this month stays paid. A month before `this_month` is history, but for a one-off that moves: it has only one
-/// occurrence, so moved back later, perhaps at another amount, it would find itself settled.
+/// month is compared with itself, at the version in force in it and the dates it holds. A new
+/// schedule ends those of the months whose dates it changes, from `this_month` on, and a new amount
+/// or currency those after it, since a bill paid this month stays paid. A month before `this_month`
+/// is history, but for a one-off that moves: it has only one occurrence, so moved back later,
+/// perhaps at another amount, it would find itself settled.
 #[must_use]
 pub fn settlement_after(
     month: CalendarMonth,
@@ -84,11 +85,11 @@ pub fn settlement_after(
     before: PlanTerms,
     after: PlanTerms,
 ) -> SettlementAfter {
-    let (dated, now_dated) = (
-        before.schedules.in_force(month),
-        after.schedules.in_force(month),
-    );
     if month < this_month {
+        let (dated, now_dated) = (
+            before.schedules.in_force(month),
+            after.schedules.in_force(month),
+        );
         let one_off_moved = matches!(dated, PlanSchedule::OneOff { .. }) && dated != now_dated;
         return if one_off_moved {
             SettlementAfter::Ends
@@ -103,8 +104,8 @@ pub fn settlement_after(
         before.versions.in_force(month),
         after.versions.in_force(month),
     );
-    let owes_another_way =
-        dated != now_dated || was.direction != is.direction || was.spending != is.spending;
+    let moved = before.schedules.occurrences_in(month) != after.schedules.occurrences_in(month);
+    let owes_another_way = moved || was.direction != is.direction || was.spending != is.spending;
     if owes_another_way || (month > this_month && was.amount != is.amount) {
         SettlementAfter::Ends
     } else {

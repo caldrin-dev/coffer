@@ -105,27 +105,64 @@ fn a_change_undone_leaves_no_trace() {
     assert_eq!(undone.before(month("2026-10")), None);
 }
 
-/// A gym cancelled in June and ended in October owes nothing since June, and resuming it in
-/// November brings none of those months back.
+/// A gym cancelled in June and ended in October owes nothing since June. Whether the months since
+/// come back depends on what is said of the end later.
 #[test]
-fn an_end_day_reaches_back_and_only_takes_dates_away() {
+fn the_last_word_on_the_end_counts_unless_the_item_starts_anew() {
     let gym = monthly(date(2026, 1, 5));
     let cancelled = ending(gym, date(2026, 6, 30));
-    assert_eq!(
-        dates_from_june(&changed(gym, &[("2026-10", cancelled)])),
-        [1, 0, 0, 0, 0, 0, 0],
-        "ended"
-    );
-    assert_eq!(
-        dates_from_june(&changed(gym, &[("2026-10", cancelled), ("2026-11", gym)])),
-        [1, 0, 0, 0, 0, 1, 1],
-        "resumed"
-    );
-    assert_eq!(
-        dates_from_june(&changed(gym, &[("2026-10", cancelled), ("2026-10", gym)])),
-        [1, 1, 1, 1, 1, 1, 1],
-        "ended by mistake and undone the same month"
-    );
+    let october = ("2026-10", cancelled);
+    let ended = [1, 0, 0, 0, 0, 0, 0];
+    let whole = [1, 1, 1, 1, 1, 1, 1];
+    let anew = monthly(date(2026, 11, 5));
+    let until_november = |schedule| ending(schedule, date(2026, 11, 30));
+    for (what, changes, expected) in [
+        ("ended", vec![october], ended),
+        ("no end after all", vec![october, ("2026-11", gym)], whole),
+        (
+            "put right the same month",
+            vec![october, ("2026-10", gym)],
+            whole,
+        ),
+        (
+            "another end",
+            vec![october, ("2026-11", until_november(gym))],
+            [1, 1, 1, 1, 1, 1, 0],
+        ),
+        (
+            "put right with another day",
+            vec![october, ("2026-11", monthly(date(2026, 1, 28)))],
+            whole,
+        ),
+        (
+            "moved, then put right",
+            vec![
+                october,
+                (
+                    "2026-11",
+                    ending(monthly(date(2026, 1, 28)), date(2026, 6, 30)),
+                ),
+                ("2026-12", monthly(date(2026, 1, 28))),
+            ],
+            whole,
+        ),
+        (
+            "taken up again",
+            vec![october, ("2026-11", anew)],
+            [1, 0, 0, 0, 0, 1, 1],
+        ),
+        (
+            "taken up again, then ended",
+            vec![
+                october,
+                ("2026-11", anew),
+                ("2026-12", until_november(anew)),
+            ],
+            [1, 0, 0, 0, 0, 1, 0],
+        ),
+    ] {
+        assert_eq!(dates_from_june(&changed(gym, &changes)), expected, "{what}");
+    }
 }
 
 /// Which months from October 2026 to January 2027 an item changed in November recurs over.
