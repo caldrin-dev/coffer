@@ -22,6 +22,12 @@ strip = false
 [profile.release.package."*"]
 debug = false
 
+# Tests run mostly dependencies' code (SQLite, sqlx, cryptography), and unoptimised it brought the
+# test of a whole household to its time limit in CI. Overflow checks and debug assertions stay on,
+# and coffer's own crates stay unoptimised, so they build and debug as before.
+[profile.dev.package."*"]
+opt-level = 1
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
