@@ -2,6 +2,10 @@
 //! and the new one is bound to the same account (spec §8.4). Nothing counts twice in silence,
 //! and no purchase disappears.
 
+mod beside;
+mod speed;
+mod totals;
+
 use std::collections::BTreeSet;
 use std::ops::Range;
 

@@ -30,7 +30,7 @@ use side_by_side::{Question, reported_as_two};
 /// Who posted `sources`: the provider accounts of their posted records, leaving out
 /// `ignored` ones. Two of one connection are two ids the bank gave the account in turn, and
 /// each reports the same purchases.
-pub(crate) fn posted_connections(
+pub(crate) fn posted_by(
     sources: &[SourceRecord],
     ignored: &[&HashSet<SourceRecordId>],
 ) -> HashSet<ProviderAccountId> {
@@ -118,7 +118,7 @@ pub(crate) async fn drop_stale_candidates(
     ignored: &[&HashSet<SourceRecordId>],
 ) -> Result<(), StoreError> {
     let current = tx.get_transaction(transaction).await?;
-    if posted_connections(&current.sources, ignored).is_empty() {
+    if posted_by(&current.sources, ignored).is_empty() {
         return Ok(());
     }
     let apart = async |tx: &mut StoreTx, other: TransactionId| -> Result<bool, StoreError> {
@@ -378,7 +378,7 @@ mod tests {
     use jiff::Timestamp;
     use jiff::civil::date;
 
-    use super::posted_connections;
+    use super::posted_by;
 
     fn source(connection: ConnectionId, pending: bool, seen: i64, amount: i64) -> SourceRecord {
         SourceRecord {
@@ -418,7 +418,7 @@ mod tests {
         let skip = HashSet::from([ignored.id]);
         let by = posted.provider_account;
         assert_eq!(
-            posted_connections(&[posted, pending, ignored], &[&skip]),
+            posted_by(&[posted, pending, ignored], &[&skip]),
             HashSet::from([by])
         );
     }

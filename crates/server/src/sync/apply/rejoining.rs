@@ -37,7 +37,7 @@ use super::kept_apart::look_again_without;
 use super::matching::{Repriced, Unplaced};
 use super::{Apply, ApplyReport, BINDING_MISMATCH, Record, latest_of_owner, sync_actor};
 use crate::canonical::by_hand::hold_records;
-use crate::canonical::{drop_candidate, posted_connections};
+use crate::canonical::{drop_candidate, posted_by};
 use crate::ledger::duplicates::absorb;
 use crate::sync::SyncError;
 
@@ -182,7 +182,7 @@ impl Apply<'_> {
         for (id, records) in by_transaction {
             let transaction = transactions.remove(&id).ok_or(StoreError::NotFound)?;
             if transaction.account == account.id {
-                let posted = posted_connections(&transaction.sources, &[]);
+                let posted = posted_by(&transaction.sources, &[]);
                 if !posted.contains(&own) {
                     let asked_about = asked_about.contains_key(&id);
                     let back = self.rejoin(&transaction, &records, &shown, asked_about);

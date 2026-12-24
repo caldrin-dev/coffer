@@ -21,7 +21,7 @@ use super::kept_apart::Pairs;
 use super::regrouping::Changed;
 use super::rejoining::Moving;
 use super::{Apply, RULES_REASON, Record};
-use crate::canonical::{fill_from_rules, posted_connections};
+use crate::canonical::{fill_from_rules, posted_by};
 use crate::sync::SyncError;
 
 /// A record without a transaction yet.
@@ -474,7 +474,7 @@ impl Apply<'_> {
             Elsewhere::new(open.map(|one| {
                 let row = around.rows.get(&one.transaction);
                 let sources = row.map_or(&[][..], |row| &row.sources);
-                let posted = posted_connections(sources, &ignored);
+                let posted = posted_by(sources, &ignored);
                 (one, posted.into_iter().collect())
             }))
         };
@@ -522,7 +522,7 @@ impl Apply<'_> {
         known.extend(&current.duplicate_candidates);
         known.extend(apart.of(one.transaction));
         // One connection reports a purchase once: two it posted are two.
-        let posted = posted_connections(&current.sources, &[&self.vanished, self.vanishing]);
+        let posted = posted_by(&current.sources, &[&self.vanished, self.vanishing]);
         let posted = posted.into_iter().collect();
         let others = elsewhere.of_amount(&one.by, &posted, |other| known.contains(other));
         if others.is_empty() {

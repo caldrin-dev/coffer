@@ -17,7 +17,7 @@ use coffer_domain::ids::{ProviderAccountId, SourceRecordId};
 use coffer_domain::matching::DATE_TOLERANCE_DAYS;
 use coffer_store::{SourceRecord, StoreError, StoreTx};
 
-use super::posted_connections;
+use super::posted_by;
 
 /// Whether a person was asked if two transactions are one purchase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,16 +31,6 @@ pub(crate) enum Question {
 /// Whether the times the two were listed don't overlap.
 pub(crate) fn never_side_by_side(one: &SourceRecord, other: &SourceRecord) -> bool {
     one.last_seen_at < other.first_seen_at || other.last_seen_at < one.first_seen_at
-}
-
-/// Whether the last answer that listed the one listed the other. Each provider account's records
-/// are applied at a time of their own, so for two of them overlapping times have to do.
-fn in_one_answer(one: &SourceRecord, other: &SourceRecord) -> bool {
-    if one.provider_account == other.provider_account {
-        one.last_seen_at == other.last_seen_at
-    } else {
-        !never_side_by_side(one, other)
-    }
 }
 
 fn near(one: &SourceRecord, other: &SourceRecord) -> bool {
@@ -105,8 +95,9 @@ pub(crate) async fn forget_renamed(
     Ok(())
 }
 
-/// Whether a connection has a posted record in both `one` and `other`, the records of two
-/// transactions, that make them two purchases. The posted records `ignored`, such as ones a sync
+/// Whether a provider account has a posted record in both `one` and `other`, the records of two
+/// transactions, that make them two purchases. Two ids the bank gave one account in turn are two
+/// provider accounts, and say nothing of each other. The posted records `ignored`, such as ones a sync
 /// is about to remove, make nothing two, but still say what was listed beside them.
 ///
 /// # Errors
@@ -121,10 +112,11 @@ pub(crate) async fn reported_as_two(
 ) -> Result<bool, StoreError> {
     let together = |a: &SourceRecord, b: &SourceRecord| match question {
         Question::Never => !never_side_by_side(a, b),
-        Question::Asked => in_one_answer(a, b),
+        // Whether the last answer that listed the one listed the other.
+        Question::Asked => a.last_seen_at == b.last_seen_at,
     };
-    let posted = posted_connections(one, ignored);
-    for by in posted.intersection(&posted_connections(other, ignored)) {
+    let posted = posted_by(one, ignored);
+    for by in posted.intersection(&posted_by(other, ignored)) {
         let its = |sources: &'_ [SourceRecord]| -> Vec<SourceRecord> {
             let its = sources.iter().filter(|one| one.provider_account == *by);
             its.cloned().collect()
@@ -134,8 +126,7 @@ pub(crate) async fn reported_as_two(
         if pairs().any(|(a, b)| together(a, b)) || !pairs().any(|(a, b)| near(a, b)) {
             return Ok(true);
         }
-        let fed_by = one.iter().chain(&other).map(|one| one.provider_account);
-        if !listed_by_windows(tx, &fed_by.collect()).await? {
+        if !listed_by_windows(tx, &BTreeSet::from([*by])).await? {
             return Ok(true);
         }
     }

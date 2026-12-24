@@ -9,13 +9,13 @@ use crate::ids::{ProviderAccountId, TransactionId};
 
 /// Transactions by who posted them: a household has few connections, so these are few
 /// groups however many transactions there are.
-type ByConnections = BTreeMap<BTreeSet<ProviderAccountId>, BTreeSet<TransactionId>>;
+type ByReporters = BTreeMap<BTreeSet<ProviderAccountId>, BTreeSet<TransactionId>>;
 
 /// The transactions around a fetch that no record of its connection is in, apart from
 /// that connection's holds, found by amount and day without going through them all.
 #[derive(Debug, Default)]
 pub struct Elsewhere {
-    by_amount: HashMap<(i64, i64), ByConnections>,
+    by_amount: HashMap<(i64, i64), ByReporters>,
 }
 
 impl Elsewhere {
@@ -24,7 +24,7 @@ impl Elsewhere {
     pub fn new<'a>(
         candidates: impl IntoIterator<Item = (&'a Candidate, BTreeSet<ProviderAccountId>)>,
     ) -> Self {
-        let mut by_amount: HashMap<(i64, i64), ByConnections> = HashMap::new();
+        let mut by_amount: HashMap<(i64, i64), ByReporters> = HashMap::new();
         for (candidate, posted) in candidates {
             if candidate.own_form == Reported::Nothing && !candidate.own_hold {
                 let near = (candidate.amount_minor, day_number(candidate.posted_on));

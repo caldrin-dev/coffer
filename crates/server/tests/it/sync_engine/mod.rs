@@ -13,6 +13,7 @@ mod deadline;
 mod provider_accounts;
 mod records;
 mod relisted;
+mod replaced;
 mod reporting;
 mod windows;
 
