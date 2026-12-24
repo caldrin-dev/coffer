@@ -1109,6 +1109,33 @@ posts. A removed connection's posted fields stay until the owner next reports a 
 holds go with them, as with any vanished record. With one connection nothing
 differs: all its records write as they always did.
 
+**Changing what was read.** An agent reads a transaction, thinks, and changes it; a person may have
+changed it in between. So every transaction is served with a `revision`, an opaque value that says which
+version it is, and a change may name the one it was decided on. If the transaction is no longer that, the
+change is a 409 `conflict`, nothing is written, and the answer names the transaction and says to read it
+again. Naming none compares nothing, as before revisions.
+
+- **What it is.** A digest of the transaction exactly as this caller is served it. Nothing is stored, so no
+  writer can forget to move it, and each caller has its own.
+- **What moves it.** Anything served in the transaction: its splits and their goals, payee, notes, review
+  and assignee, with who set them and when; its amount, days, pending state, texts, records and flags; its
+  duplicate candidates and transfer link. A field set back to what it was gives another revision when the
+  time of the change differs.
+- **What doesn't.** A patch or a sync that changes nothing, a category or goal renamed or archived, which is
+  another thing's change, and whatever the caller can't see (§8.2): a hidden duplicate candidate or leg
+  of a link, and which goal a split has. Moving for one would say that something hidden had changed. An
+  edit that gives a split a hidden goal still moves it, since who changed the splits, when, and the new
+  splits' ids are served to every reader of the transaction.
+- **What takes one.** A patch, alone or for each operation of a batch, a deletion, and a merge, for each of
+  the two. Each replaces or removes what a person may have written. A batch stays all or nothing, and names
+  the operation. Dismissing a duplicate doesn't, since it names the candidates it answers about; nor does
+  un-merging, which names the record and gives nothing up, nor making or removing a transfer link, which
+  replaces nothing in either leg.
+- **When it is compared.** Under the write lock, after the caller is known to have `write` on the account
+  and before the values sent are checked. A replayed create answers its first answer, old revision included.
+- **An upgrade may move every revision once,** when what a transaction is served with changes. A change
+  decided before it is then refused, and reading again is enough.
+
 ### 8.5 Outbound network
 
 §5's "limited to SimpleFin and the FX rate source" now reads: SimpleFin Bridge

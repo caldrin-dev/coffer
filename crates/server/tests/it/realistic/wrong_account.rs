@@ -329,14 +329,21 @@ async fn same_answers(
 }
 
 /// Every transaction as the API gives it, without ids, when it was written and what it is
-/// asked about.
+/// asked about, nor the revision, a digest of those too.
 async fn rows(world: &World<'_>) -> Vec<String> {
+    const LEFT_OUT: [&str; 5] = [
+        "id",
+        "revision",
+        "created_at",
+        "updated_at",
+        "duplicate_candidates",
+    ];
     let listed = world.list("").await;
     let by_id: HashMap<_, _> = listed.iter().map(|one| (one["id"].as_str(), one)).collect();
     let row = |one: &Value| {
         let mut row = one.clone();
         let fields = row.as_object_mut().unwrap();
-        for left_out in ["id", "created_at", "updated_at", "duplicate_candidates"] {
+        for left_out in LEFT_OUT {
             fields.remove(left_out).unwrap();
         }
         // Who or which rule filed it, not when or in what job: a purchase made again is filed

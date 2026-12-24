@@ -21,6 +21,7 @@ mod mcp_channels;
 mod net_worth_channels;
 mod plan_channels;
 mod proptests;
+mod revisions;
 mod settings;
 
 use axum::body::Body;

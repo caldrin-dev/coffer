@@ -137,7 +137,8 @@ token's access.
 
 - A hidden account, its transactions and its provider accounts answer
   exactly like ones that do not exist: 404 `not_found`, never listed, never
-  named in an error (a batch names the failing operation by index only) or
+  named in an error (a batch names the failing operation by its index, and a transaction by
+  its id only when you may write to it and it changed since the revision you sent) or
   in another transaction's `duplicate_candidates` or `transfer_link`. A planned item
   hinted at one answers likewise, and a split linked to such a goal reads `goal: null`.
 - `GET /api/v1/household/settings`, and the answer of a settings patch or of setting an
@@ -457,6 +458,23 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   for example `operations[1]: a split names an archived category`. Use it
   to review a page of transactions with the owner in one call: categorize,
   assign and mark them reviewed together.
+
+  **Send the `revision` you read.** Someone may have changed a transaction since you read it, and
+  without a revision your change replaces theirs. Every transaction comes with one; send it back in
+  the patch as `expected_revision`:
+
+  ```json
+  {"operations": [{"id": "<transaction id>", "patch": {
+    "expected_revision": "mDU4prkQCgwz7WNb", "review": "reviewed"}}]}
+  ```
+
+  If the transaction isn't that any more, it is a 409 `conflict`, nothing is applied, and `detail`
+  names the operation and the transaction. Read it again and decide again: resending your change
+  with the new revision is what this prevents. If your change went through but its answer was lost, sending it
+  again is a 409 too: read the transaction, and your change is there. `PATCH` takes it too, `DELETE` as the query parameter
+  `?expected_revision=`, and a merge as `expected_revision` for the transaction in the path and
+  `expected_duplicate_revision` for the duplicate. A revision is opaque and belongs to the token
+  that read it: only compare it. An upgrade of coffer may change them all once.
 
 - `POST /api/v1/transactions/{transaction_id}/merge` (`write`) merges
   `{"duplicate": "<transaction id>"}` into this transaction: the
@@ -1113,7 +1131,7 @@ blockers applies word for word.
 | `get_spending` | `GET /api/v1/reports/spending` | `read`, and `all` at `transactions` |
 | `get_net_worth` | `GET /api/v1/reports/net-worth` | `read` |
 | `get_fx_coverage`, `list_fx_rates` | `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` | `read`, and `all` at `balances` |
-| `review_transactions` | `POST /api/v1/transactions/batch`, limited to `review`, `assignee` and `splits` | `write` on each account, and the `review` area |
+| `review_transactions` | `POST /api/v1/transactions/batch`, limited to `review`, `assignee` and `splits`, with `expected_revision` | `write` on each account, and the `review` area |
 | `set_emergency_fund` | `PUT /api/v1/household/emergency-funds/{currency}` | `admin`, and the `everything` area |
 | `set_currency_thresholds` | `PUT /api/v1/household/thresholds/{currency}` | `admin`, `all` at `transactions` for a token with grants, and the `everything` area |
 | `create_category`, `update_category` | `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` without `kind` | `write`, `all` at `write` for a token with grants, and the `categories` area |
@@ -1193,7 +1211,8 @@ A typical pass over newly synced transactions with the owner:
    `{"unreviewed": 12}`, counting only the accounts the token can see.
 2. Categorize, assign and mark reviewed in batches of up to 200 with
    `POST /api/v1/transactions/batch`; each patch sets `splits`, `assignee`
-   and `review: "reviewed"` as needed, and the batch applies atomically.
+   and `review: "reviewed"` as needed, with the `revision` you read as
+   `expected_revision`, and the batch applies atomically.
 3. For each flagged duplicate, compare it with its `duplicate_candidates`:
    merge the same purchase with `.../merge`, or dismiss distinct purchases
    with `.../dismiss-duplicate`, naming the candidates you compared. A dismissal is remembered for the pair, so a

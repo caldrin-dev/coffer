@@ -9,6 +9,7 @@ use coffer_domain::policy::{AccountLevel, authorize_account};
 use coffer_domain::transactions::TransactionFlag;
 use coffer_store::{StoreError, StoreTx, TransactionRecord};
 
+use super::{Revision, check_revision};
 use crate::canonical::by_hand::ask_about_entered;
 use crate::canonical::drop_candidate;
 use crate::http::problem::ProblemCode;
@@ -91,12 +92,29 @@ impl Ledger {
         actor: &Actor,
         id: TransactionId,
     ) -> Result<(), LedgerError> {
+        self.delete_transaction_as_read(actor, id, None).await
+    }
+
+    /// [`Ledger::delete_transaction`], but only while the transaction is still the revision
+    /// `expected`, if one is given: what a person wrote on it since would go with it.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::ChangedSince`] when it is another; those of
+    /// [`Ledger::delete_transaction`].
+    pub async fn delete_transaction_as_read(
+        &self,
+        actor: &Actor,
+        id: TransactionId,
+        expected: Option<&Revision>,
+    ) -> Result<(), LedgerError> {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
         // Read under the write lock: a sync or a bind may be about to give it a record.
         let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_transaction(id).await?;
         authorize_account(actor, &access, current.account, AccountLevel::Write)?;
+        check_revision(&mut tx, &access, &current, expected).await?;
         if let Some(why) = refusal(&mut tx, &current).await? {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, why));
         }

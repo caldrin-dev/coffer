@@ -13,6 +13,7 @@ mod dismissing;
 mod entered_by_hand;
 mod kept_apart;
 mod merging;
+mod revisions;
 mod stale_answers;
 mod transfer_links;
 mod unmerging;

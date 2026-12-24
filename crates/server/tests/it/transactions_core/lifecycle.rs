@@ -158,6 +158,7 @@ async fn no_op_patch_not_audited() {
         review: Some(ReviewStatus::Reviewed),
         assignee: Patch::Set(bob),
         splits: Some(splits(&[(food, -700)])),
+        ..TransactionPatch::default()
     };
     let first = world
         .ledger
@@ -191,6 +192,7 @@ async fn no_op_patch_not_audited() {
                 assignee: Patch::Clear,
                 review: Some(ReviewStatus::Unreviewed),
                 splits: Some(Vec::new()),
+                ..TransactionPatch::default()
             },
         )
         .await
