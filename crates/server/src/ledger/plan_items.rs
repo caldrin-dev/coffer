@@ -95,8 +95,8 @@ pub struct PlannedItemView {
     /// one in force this month. A version replaced before it began is not listed.
     pub versions: Vec<PlanVersionView>,
     /// Each schedule that is ever in force, oldest first, with the months whose dates it says:
-    /// `schedule` above is this month's, and one more follows it here while a change is pending
-    /// for next month. A one-off and a goal have one.
+    /// `schedule` above is this month's, and any after it waits for its month. A one-off and a goal
+    /// have one.
     pub schedules: Vec<PlanScheduleView>,
     /// A goal's progress today. `null` on anything else, and on every goal for a token without
     /// `all` at `transactions`: the spending it counts may be on any account.
@@ -273,9 +273,11 @@ pub struct PlannedItemPatch {
     /// `this_month` (the default), `next_month` (only on a recurring item), or a month written
     /// `YYYY-MM` that is this month or next. A past month's plan and dates never change, so any
     /// other month is refused, and so is a change to a one-off dated in a past month, but for its
-    /// date. Only a past `end_on` reaches back: it takes away the dates since. A new `schedule`
-    /// from this month also replaces one pending for next month. A bill already paid stays paid
-    /// when its amount changes; when its `schedule` changes from this month, this month's is
+    /// date. Only `end_on` reaches back, as an item has one end, the last one said: a past one takes
+    /// away the dates since, and one put right gives them back. A new `schedule` drops every one
+    /// waiting to start in its month or later. A budget goes on as it was until its new
+    /// `schedule`'s first date, and values sent with it start then too. A bill already paid stays
+    /// paid when its amount changes; when its `schedule` changes from this month, this month's is
     /// matched again to the new dates, so use `next_month` for one already paid. Ignored when none
     /// of those six changes.
     pub effective_from: Option<EffectiveFrom>,
@@ -509,15 +511,15 @@ impl Ledger {
     }
 
     /// Changes a planned item. A patch that changes nothing writes nothing. One that changes
-    /// its schedule removes its settlements of the months the new one says, from the household's
-    /// current month on, and one
+    /// its schedule removes its settlements of the months whose dates it changes, from the
+    /// household's current month on, and one
     /// that changes what a later month owes (its amount, currency or kind) that month's (a bill
     /// settled for this month stays paid), in the same transaction and audit entry, and earlier
     /// ones stay. A change to the category, amount,
     /// direction, spending kind or tier is a new version of the item's values, effective from
-    /// this month or next as `effective_from` says; one from this month also applies its fields to
-    /// a change already pending for next month, as a second version. A recurring item's schedule
-    /// changes from that month too, and one from this month replaces one pending for next month.
+    /// this month or next as `effective_from` says; its fields also go to each change already
+    /// waiting for a later month, as another version. A recurring item's schedule changes from
+    /// that month too, or on a budget from its first date since, and drops every one waiting.
     ///
     /// # Errors
     ///

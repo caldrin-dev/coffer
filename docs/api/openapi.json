@@ -5506,7 +5506,7 @@
           "plan"
         ],
         "summary": "Changes a planned item.",
-        "description": "Changes the fields given and checks them against the item they would leave. `null` clears `account_hint` and `notes`. `schedule` replaces the whole schedule, and its `type` must stay the item's own. `spending` is refused unless the item is left a recurring outflow. Changing `direction` to `inflow` drops its kind; changing it to `outflow` makes it a `bill` unless `spending` says otherwise. An outflow keeps its `tier` unless one is sent, a bill made a budget included; changing `direction` to `inflow` drops it, and to `outflow` gives the default for its kind unless `tier` is sent. Changing `schedule` removes the item's settlements from the household's current month on; changing `amount`, its currency included, removes those from next month on, so a bill paid this month stays paid. A recurring item's new `schedule` counts from `effective_from`: earlier months keep their dates, and one from next month also keeps this month's settlement. Making it a budget or income does the same as a new amount. Only a month whose own amount or kind changes loses its settlement, a change already pending from next month included. Nobody said the new terms were paid: the answer shows what is left, the audit entry says which went, and earlier months stay, except that a one-off's new date removes its settlement in any month. Any other change keeps them, and an item settled for this month can't become a budget or income this month until that settlement is deleted. Needs `write`; a token with account grants also needs `all` at `write`.",
+        "description": "Changes the fields given and checks them against the item they would leave. `null` clears `account_hint` and `notes`. `schedule` replaces the whole schedule, and its `type` must stay the item's own. `spending` is refused unless the item is left a recurring outflow. Changing `direction` to `inflow` drops its kind; changing it to `outflow` makes it a `bill` unless `spending` says otherwise. An outflow keeps its `tier` unless one is sent, a bill made a budget included; changing `direction` to `inflow` drops it, and to `outflow` gives the default for its kind unless `tier` is sent. Changing `schedule` removes the item's settlements of the months whose dates it changes, from the household's current month on; changing `amount`, its currency included, removes those from next month on, so a bill paid this month stays paid. A recurring item's new `schedule` counts from `effective_from`, and earlier months keep their dates. Making it a budget or income does the same as a new amount. Only a month whose own dates, amount or kind change loses its settlement, a change already pending from next month included. Nobody said the new terms were paid: the answer shows what is left, the audit entry says which went, and earlier months stay, except that a one-off's new date removes its settlement in any month. Any other change keeps them, and an item settled for this month can't become a budget or income this month until that settlement is deleted. Needs `write`; a token with account grants also needs `all` at `write`.",
         "operationId": "updatePlanItem",
         "parameters": [
           {
@@ -16863,7 +16863,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/EffectiveFrom",
-                "description": "From when `category`, `amount`, `direction`, `spending`, `tier` and `schedule` change:\n`this_month` (the default), `next_month` (only on a recurring item), or a month written\n`YYYY-MM` that is this month or next. A past month's plan and dates never change, so any\nother month is refused, and so is a change to a one-off dated in a past month, but for its\ndate. Only a past `end_on` reaches back: it takes away the dates since. A new `schedule`\nfrom this month also replaces one pending for next month. A bill already paid stays paid\nwhen its amount changes; when its `schedule` changes from this month, this month's is\nmatched again to the new dates, so use `next_month` for one already paid. Ignored when none\nof those six changes."
+                "description": "From when `category`, `amount`, `direction`, `spending`, `tier` and `schedule` change:\n`this_month` (the default), `next_month` (only on a recurring item), or a month written\n`YYYY-MM` that is this month or next. A past month's plan and dates never change, so any\nother month is refused, and so is a change to a one-off dated in a past month, but for its\ndate. Only `end_on` reaches back, as an item has one end, the last one said: a past one takes\naway the dates since, and one put right gives them back. A new `schedule` drops every one\nwaiting to start in its month or later. A budget goes on as it was until its new\n`schedule`'s first date, and values sent with it start then too. A bill already paid stays\npaid when its amount changes; when its `schedule` changes from this month, this month's is\nmatched again to the new dates, so use `next_month` for one already paid. Ignored when none\nof those six changes."
               },
               {
                 "type": "null"
@@ -16996,14 +16996,15 @@
             ]
           },
           "schedule": {
-            "$ref": "#/components/schemas/PlanSchedule"
+            "$ref": "#/components/schemas/PlanSchedule",
+            "description": "When it falls due this month. `schedules` below has it for every month, one waiting to\nstart included."
           },
           "schedules": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PlanScheduleView"
             },
-            "description": "Each schedule that is ever in force, oldest first, with the months whose dates it says:\n`schedule` above is this month's, and one more follows it here while a change is pending\nfor next month. A one-off and a goal have one."
+            "description": "Each schedule that is ever in force, oldest first, with the months whose dates it says:\n`schedule` above is this month's, and any after it waits for its month. A one-off and a goal\nhave one."
           },
           "settlements": {
             "type": "array",

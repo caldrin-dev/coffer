@@ -7,7 +7,7 @@ use super::super::super::super::{monthly, noon, usd};
 use super::{Household, caution_kinds, figures, has_bucket, months};
 
 impl Household {
-    async fn is_now(&self, now: &str) {
+    fn is_now(&self, now: &str) {
         self.world.server.clock.set(now.parse().unwrap());
     }
 
@@ -138,7 +138,7 @@ async fn a_waiting_schedule_starts_when_the_month_turns() {
 async fn a_zone_that_moves_the_month_keeps_what_waits() {
     let home = Household::on("2026-10-31", &["2026-10-30"]).await;
     let rent = home.bill("Rent", 100_000, &monthly("2026-01-05")).await;
-    home.is_now("2026-10-31T20:00:00Z").await;
+    home.is_now("2026-10-31T20:00:00Z");
     let from_next = |day: &str, minor: i64| json!({"schedule": monthly(day), "amount": usd(minor), "effective_from": "next_month"});
     home.change(&rent, &from_next("2026-01-15", 110_000)).await;
 
@@ -194,7 +194,7 @@ async fn a_zone_that_moves_the_month_keeps_what_waits() {
 async fn a_zone_that_moves_the_month_keeps_an_amount_that_waits() {
     let home = Household::on("2026-10-31", &["2026-10-30"]).await;
     let rent = home.bill("Rent", 100_000, &monthly("2026-01-05")).await;
-    home.is_now("2026-10-31T20:00:00Z").await;
+    home.is_now("2026-10-31T20:00:00Z");
     home.world
         .settings(&json!({"timezone": "Pacific/Auckland"}))
         .await;

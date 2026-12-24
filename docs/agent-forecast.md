@@ -315,9 +315,12 @@ its fields to a change already pending for next month, as a second version for n
 A recurring item's `schedule` changes from `effective_from` too, and every month reads the
 schedule it had, so a new day or rhythm never moves a past month's dates. The item answers its
 `schedules` (each with `from`, `until` and `schedule`), and its top-level `schedule` is this
-month's. One from this month replaces one pending for next month. The one thing that reaches
-back is an `end_on` in a past month: it takes away the dates since, for good. Moved from this
-month, a bill is matched again to its new day, so one already paid this month can read as
+month's. A change drops every schedule waiting to start in its month or later. A budget goes on
+as it was until the new schedule's first date, which may be months away, and what else the
+`PATCH` changes of its values starts with it. An item has one end, the last one said: an
+`end_on` in a past month takes away the dates since, and a later one gives them back, unless the
+new schedule's first date is after the old end: the item is then taken up again, and the months
+between stay empty. Moved from this month, a bill is matched again to its new day, so one already paid this month can read as
 unpaid: use `next_month` for it. A one-off and a goal have one schedule, changed in place.
 
 ### Settling a month
@@ -360,8 +363,8 @@ objects in its `settlements`, ordered by month.
   An item settled for this month can't become a budget or income this month: that
   `PATCH` is a 409 `conflict` until the settlement is deleted.
 - **Changing the item:** a settlement was made on what the item then owed and when.
-  A `PATCH` that really changes its `schedule` removes its settlements from the
-  household's current month on, or from next month when it starts then; one that really changes what a later month owes (its
+  A `PATCH` to its `schedule` removes its settlements of the months whose dates it changes,
+  from the household's current month on; one that really changes what a later month owes (its
   `amount`, currency included, or bill to budget or income) removes that month's, and a
   bill settled for this month stays paid. Each month is compared with what it held
   before, so sending this month's amount again can end next month's settlement when

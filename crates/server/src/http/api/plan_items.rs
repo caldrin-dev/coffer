@@ -182,13 +182,13 @@ pub(super) async fn get(
                    otherwise. An outflow keeps its `tier` unless one is sent, a bill made a \
                    budget included; changing `direction` to `inflow` drops it, and to `outflow` \
                    gives the default for its kind unless `tier` is sent. Changing `schedule` removes the \
-                   item's settlements from the household's current month on; changing `amount`, \
+                   item's settlements of the months whose dates it changes, from the household's \
+                   current month on; changing `amount`, \
                    its currency included, removes those from next month on, so a bill paid this \
                    month stays paid. A recurring item's new `schedule` counts from \
-                   `effective_from`: earlier months keep their dates, and one from next month also \
-                   keeps this month's settlement. Making it a budget or income does the same as a \
-                   new amount. Only a month \
-                   whose own amount or kind changes loses its settlement, a change already pending \
+                   `effective_from`, and earlier months keep their dates. Making it a budget or \
+                   income does the same as a new amount. Only a month \
+                   whose own dates, amount or kind change loses its settlement, a change already pending \
                    from next month included. Nobody said the new \
                    terms were paid: the answer shows what is left, the audit entry says which went, \
                    and earlier months stay, except that a one-off's new date removes its \

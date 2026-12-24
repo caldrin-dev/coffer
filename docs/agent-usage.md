@@ -741,8 +741,9 @@ short:
 - `PATCH /api/v1/plan-items/{id}` changes the `category`, `amount`, `direction`, `spending`,
   `tier` and `schedule` from `effective_from`: `this_month` (the default), `next_month`
   (recurring items only) or a `YYYY-MM` month that is this month or next. The past never
-  changes, but for a past `end_on`, which takes away the dates since. The item answers its
-  `versions`, and its `schedules` by month.
+  changes, but for a past `end_on`, which takes away the dates since until it is put right. A
+  budget's new `schedule` starts with its first date. The item answers its `versions`, and its
+  `schedules` by month.
 - `PUT` and `DELETE /api/v1/plan-items/{id}/settlements/{month}` mark one month of a
   bill or one-off `paid` or `skipped`, for one paid with no transaction to
   categorize; the forecast then counts it as nothing and lists it in `settled`.
@@ -1185,8 +1186,7 @@ A change to a planned item's amount, category, direction, spending, tier or sche
 from `effective_from`, this month or next, and earlier months keep their plan and dates. When this
 month's bill is already paid, move its day from `next_month`: moved from this month, it is matched
 again to the new date and can read as unpaid. Changing `schedule` removes the item's paid and
-skipped marks of the months the new one says, this month's too unless it starts next month;
-changing `amount`, its currency included, removes those from next month on, so a bill paid
+skipped marks of the months whose dates it changes, from this month on; changing `amount`, its currency included, removes those from next month on, so a bill paid
 this month stays paid. Settling marks one month of an item paid or skipped and moves no money;
 `unsettle_plan_item` takes the mark back and answers `{}`.
 

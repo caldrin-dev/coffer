@@ -193,11 +193,7 @@ impl CheckedPatch {
         let mut new_schedule = None;
         if schedule != dated && !(from > asked && current.schedules.awaits(&schedule, from)) {
             effective.as_ref().map_err(|&err| invalid(err))?;
-            let text = schedule_text(&schedule)?;
-            audited = audited.change("schedule", schedule_text(&dated)?, text.clone());
-            if let Some(replaced) = current.schedules.pending_after(asked) {
-                audited = audited.change("next_month_schedule", schedule_text(&replaced)?, text);
-            }
+            audited = schedule_audited(audited, current, asked, &schedule)?;
             if item_type == PlanItemType::Recurring {
                 new_schedule = Some(NewSchedule {
                     asked,
@@ -222,18 +218,11 @@ impl CheckedPatch {
             let mut reads = values;
             for (later, pending) in pending_after(current, from) {
                 let carried = self.carried(tx, &pending, &schedule).await?;
-                if carried == reads {
-                    continue;
+                if carried != reads {
+                    audited = carried_audited(audited, this_month, later, &pending, &carried);
+                    versions.push((later, carried));
+                    reads = carried;
                 }
-                let prefix = if later == this_month.next() {
-                    "next_month_".to_owned()
-                } else {
-                    format!("{later}_")
-                };
-                audited = values_audited(audited, &pending, &carried, &prefix)
-                    .set(&format!("{prefix}effective_from"), later.to_string());
-                versions.push((later, carried));
-                reads = carried;
             }
         }
         if new_schedule.is_some() || !versions.is_empty() {
@@ -324,6 +313,40 @@ impl CheckedPatch {
         }
         Ok((changes, audited))
     }
+}
+
+/// `audited` with `item`'s schedule changed to `schedule` from `asked`, and the one waiting for a
+/// later month that it drops.
+fn schedule_audited(
+    audited: AuditChanges,
+    item: &PlannedItemRecord,
+    asked: CalendarMonth,
+    schedule: &PlanSchedule,
+) -> Result<AuditChanges, LedgerError> {
+    let before = schedule_text(&item.schedules.in_force(asked))?;
+    let after = schedule_text(schedule)?;
+    let audited = audited.change("schedule", before, after.clone());
+    let Some(dropped) = item.schedules.pending_after(asked) else {
+        return Ok(audited);
+    };
+    Ok(audited.change("next_month_schedule", schedule_text(&dropped)?, after))
+}
+
+/// `audited` with what a change waiting for `later` becomes, under names that say the month.
+fn carried_audited(
+    audited: AuditChanges,
+    this_month: CalendarMonth,
+    later: CalendarMonth,
+    pending: &PlanValues,
+    carried: &PlanValues,
+) -> AuditChanges {
+    let prefix = if later == this_month.next() {
+        "next_month_".to_owned()
+    } else {
+        format!("{later}_")
+    };
+    values_audited(audited, pending, carried, &prefix)
+        .set(&format!("{prefix}effective_from"), later.to_string())
 }
 
 /// The changes to `item`'s values that wait for a month after `from`, soonest first.

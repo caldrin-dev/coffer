@@ -1683,8 +1683,8 @@ against a month that is a budget's or income's all the same is ignored by every 
 budget needs what is unspent.
 
 A settlement doesn't outlive the facts it was made on. A `PATCH` that changes an item's schedule
-removes its settlements of the months whose schedule is another, from the household's current month
-on (R21): one from next month keeps this month's. One that changes what a later
+removes its settlements of the months whose dates it changes, from the household's current month
+on (R21): rent made every 2 months from the day it was paid keeps this month's. One that changes what a later
 month owes (its amount, currency included, or its kind: bill, budget or income) removes that
 month's, so a bill paid this month stays paid. Every settled month is compared with itself, the
 version in force in it before against the one after, so a change that replaces another pending
@@ -1860,14 +1860,15 @@ forecast, free money, the projection, buckets, the record of closed months, plan
 settlements. A change counts from this month or next, as `effective_from` says, and never moves an
 earlier date: rent moved in October from the 5th to the 28th was due on 5 September.
 
-- Of two changes for one month the last written holds, and one from this month also replaces one
-  pending for next month. A change undone leaves no trace.
-- An end day before the month it is written in is the one thing that reaches back. It says when the
-  item stopped, so the dates since are taken away, and taking the item up again later doesn't bring
-  them back. It never adds a date.
-- A budget that repeats less often than monthly keeps the period under way until the new schedule's
-  first date, and its rollover counts the same months. One that was monthly plans nothing before
-  that date.
+- Of two changes for one month the last written holds, and a change drops every one waiting to start
+  in its month or later. A change undone leaves no trace.
+- When an item ends is one fact about it, and the last word counts. An end day in a past month takes
+  away the dates since, and one put right gives them back. Only a schedule whose first date is after
+  the end takes the item up again, and the months between stay empty.
+- A bill's new schedule holds from the month asked for. A budget goes on as it was until the new
+  schedule's first date, and values sent in the same change start with it. If it repeats less often
+  than monthly, the period under way is made to last until then, and its rollover counts the same
+  months.
 - Moving this month's day matches this month again, so one paid on its old day can read as unpaid.
   A change from next month doesn't.
 - A one-off and a goal have one schedule, which changes in place.
