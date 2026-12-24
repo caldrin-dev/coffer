@@ -2210,7 +2210,8 @@ either transaction: a leg keeps its category, and its other fields, as they were
 and a member or agent confirms. `transfer-candidates` suggests the same amount the other way, same
 currency, another account the actor can read, within 5 days, in no link and with at most one split,
 nearest first. `GET /transactions?unmatched_transfer=true` lists what is filed in a `transfer`
-category with no link. Neither writes anything.
+category with no link. Neither writes anything. For both, a link the actor can't see (T3) is no
+link: an absence from either would tell of it.
 
 **T3. Access.** Creating or removing a link needs `write` on both accounts, and reading one
 `transactions` on both. A token with one side hidden gets the answer a missing transaction or link

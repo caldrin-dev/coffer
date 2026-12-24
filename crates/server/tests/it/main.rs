@@ -7,6 +7,7 @@ mod agent_tokens;
 mod api;
 mod appearance;
 mod assets;
+mod audit_range;
 mod browser_reports;
 mod categories;
 mod categories_page;

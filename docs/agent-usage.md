@@ -405,7 +405,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
     (`uncategorized=false` does not filter).
   - `pending`: `true` or `false`.
   - `unmatched_transfer=true`: only transactions filed in a `transfer` category with no
-    [transfer link](#transfer-links), which is what is left to match.
+    [transfer link](#transfer-links), which is what is left to match. A link whose other side
+    the token cannot see counts as none, as in `transfer_link`.
   - `flag`: `possible_duplicate`, `source_removed` or `split_mismatch`.
   - `min_amount` and `max_amount` (both inclusive): the signed amount in
     minor units, so `max_amount=-1` is every outflow.
@@ -419,6 +420,11 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   An unknown or repeated parameter, or a value that does not parse, is a
   400 `invalid` naming the parameter; a cursor that does not parse is a 400
   `invalid_cursor`.
+
+  Each page is read from what is there at that moment. A sync can change a posting day between
+  two pages (a pending purchase posting, say), which moves the transaction between pages: it can
+  show twice, or on none. There is no snapshot of a listing, so end a review pass by reading the
+  queue (`review=unreviewed`) again from the first page.
 - `POST /api/v1/transactions` (`write` on the account) creates a manual
   transaction in an open account from `account`, `posted_on`, `minor_units`,
   `description` and optionally `payee`, `memo` and `notes`; it takes the
@@ -455,7 +461,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   answers `{"items": [...]}` in operation order, or, when one operation
   fails, nothing is applied and the problem carries that failure's status
   and code with a `detail` starting `operations[<index>]: ` (zero-based),
-  for example `operations[1]: a split names an archived category`. Use it
+  for example `operations[1]: a split names an archived category`. That goes for an operation
+  that can't be read at all, too (a wrong type or value, an unknown field: 400 `invalid`), and
+  for one naming a transaction a second time. Use it
   to review a page of transactions with the owner in one call: categorize,
   assign and mark them reviewed together.
 
@@ -523,10 +531,14 @@ one movement of money. Coffer never links anything by itself: it suggests, and y
 confirm.
 
 - `GET /api/v1/transactions?unmatched_transfer=true` lists what is filed as a `transfer` with
-  no link. Outflows you recognize as transfers may also be uncategorized.
+  no link. Outflows you recognize as transfers may also be uncategorized. With account grants,
+  one linked to an account you cannot see is listed too, and linking it again is a 409
+  `conflict`: don't retry it.
 - `GET /api/v1/transactions/{transaction_id}/transfer-candidates` suggests the other leg: the
   same amount the other way, in the same currency, on another account you can read, within 5
-  days, nearest first. A guess to check, and it changes nothing.
+  days, nearest first. A guess to check, and it changes nothing. A suggestion can be refused:
+  with account grants, a side may be linked to an account you cannot see, and linking it is a 409
+  `conflict`. Don't retry that pair, though it is suggested again: ask a member.
 - `POST /api/v1/transfer-links` (`write` on both accounts) links `{"outflow": "<id>", "inflow":
   "<id>"}`. Answers 201 with `difference`, what arrived less what left (`null` across
   currencies, where `rate_check` compares them), and `one_movement`. Amounts may differ, as for a fee, and currencies too.
@@ -1223,7 +1235,8 @@ A typical pass over newly synced transactions with the owner:
 2. Categorize, assign and mark reviewed in batches of up to 200 with
    `POST /api/v1/transactions/batch`; each patch sets `splits`, `assignee`
    and `review: "reviewed"` as needed, with the `revision` you read as
-   `expected_revision`, and the batch applies atomically.
+   `expected_revision`, and the batch applies atomically. End the pass by reading the queue
+   again: a sync can have moved a transaction between the pages you read.
 3. For each flagged duplicate, compare it with its `duplicate_candidates`:
    merge the same purchase with `.../merge`, or dismiss distinct purchases
    with `.../dismiss-duplicate`, naming the candidates you compared. A dismissal is remembered for the pair, so a

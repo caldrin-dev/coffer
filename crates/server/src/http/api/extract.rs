@@ -114,8 +114,27 @@ pub(super) fn parse_json<T: DeserializeOwned + ToSchema>(bytes: &[u8]) -> Result
         Err(error) => {
             let names = schema_names::<T>();
             let path = loggable_path(error.path(), |name| names.iter().any(|known| known == name));
-            Err(body_rejected(&path, json_category(error.inner())))
+            let category = json_category(error.inner());
+            let problem = body_rejected(&path, category);
+            // Text that isn't JSON is no one operation's fault.
+            match operation_at(error.path()).filter(|_| category == "data") {
+                Some(index) => Err(Problem::invalid_request(&format!(
+                    "operations[{index}]: {BODY_INVALID}"
+                ))),
+                None => Err(problem),
+            }
         }
+    }
+}
+
+/// Which operation of a batch `path` is in: a batch refused for one says which.
+fn operation_at(path: &serde_path_to_error::Path) -> Option<usize> {
+    let mut segments = path.iter();
+    match (segments.next(), segments.next()) {
+        (Some(Segment::Map { key }), Some(Segment::Seq { index })) if key == "operations" => {
+            Some(*index)
+        }
+        _ => None,
     }
 }
 
