@@ -12,6 +12,7 @@
 mod deadline;
 mod provider_accounts;
 mod records;
+mod relisted;
 mod reporting;
 mod windows;
 
@@ -159,31 +160,34 @@ impl World {
     }
 
     async fn transactions(&self, account: AccountId) -> Vec<TransactionRecord> {
-        self.server
-            .store
-            .list_transactions(
-                &TransactionFilter {
-                    scope: AccountScope::All,
-                    accounts: vec![account],
-                    from: None,
-                    to: None,
-                    review: None,
-                    assignee: None,
-                    categories: Vec::new(),
-                    uncategorized: false,
-                    unmatched_transfer: false,
-                    rule: None,
-                    pending: None,
-                    flag: None,
-                    min_minor: None,
-                    max_minor: None,
-                    text: None,
-                },
-                &PageRequest::default(),
-            )
-            .await
-            .unwrap()
-            .items
+        let filter = TransactionFilter {
+            scope: AccountScope::All,
+            accounts: vec![account],
+            from: None,
+            to: None,
+            review: None,
+            assignee: None,
+            categories: Vec::new(),
+            uncategorized: false,
+            unmatched_transfer: false,
+            rule: None,
+            pending: None,
+            flag: None,
+            min_minor: None,
+            max_minor: None,
+            text: None,
+        };
+        let mut found = Vec::new();
+        let mut page = PageRequest::default();
+        loop {
+            let store = &self.server.store;
+            let listed = store.list_transactions(&filter, &page).await.unwrap();
+            found.extend(listed.items);
+            if listed.next.is_none() {
+                return found;
+            }
+            page.after = listed.next;
+        }
     }
 }
 

@@ -90,6 +90,7 @@ pub async fn apply_held(
     apply.place_new(&account, new, repriced).await?;
     let id = provider_account.id;
     apply.tx.answers_follow(id, account.id).await?;
+    apply.ask_about_relisted(&account).await?;
     apply.flag_regroupable(&account).await?;
     let report = apply.report;
     for (old, OldAccount { told, asked }) in old {

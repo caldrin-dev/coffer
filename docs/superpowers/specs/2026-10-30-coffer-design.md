@@ -792,6 +792,36 @@ A flag set on a transaction that was already there, by a new amount or by M7, is
 `transaction.possible_duplicate` with the candidates added; one set on a new transaction
 is part of its `transaction.import`.
 
+**M8. A posted record listed again under a new id is asked about.** This is for providers that list
+by windows (§6.2): one that sends changes says itself what is gone. A posted record an answer leaves
+out never counts as gone, since the answer may be short: it stays, and so does its transaction. A new
+transaction may still be that purchase when the connection had stopped listing the other before
+it first listed this one (`last_seen_at` before `first_seen_at`). After a sync or a bind has placed its
+records, each transaction it created is paired with such an earlier one of the same amount within 4 days,
+the window's first day and the days before it included, as under M9: one for one, as many pairs as there can
+be, then the fewest days apart, words choosing between pairs as many days apart. The new one is flagged
+with the earlier. Both count until someone answers.
+- An earlier one that is in a question with a transaction of the connection already, or was told apart from
+  one, is asked about again only with a new one of the same day and description. Otherwise each day's coffee
+  would be asked about with one coffee a bank left out.
+- **Two records a bank listed side by side are two purchases,** as ever: neither asked about nor mergeable.
+  When both are listed in one answer later, the question ends by itself. Until then the two can be
+  merged, though one connection posted both.
+- **A bank that gives everything a new id at once is certain,** and asking would be one question for each
+  purchase of the 88 days a whole window goes back: some 260 at three a day, all counted twice until
+  answered. So a new record joins the transaction of the one left out, as a named replacement would (M2), when
+  no record listed was already known when that one was last listed; when day, amount and description are
+  exactly the same, as many new ones as were left out; and when at least 5 purchases different in amount or
+  description come back so in one answer. New purchases would have to repeat every one of them. Nothing
+  is removed: the transaction keeps both records, each join is audited, and un-merging takes one out. If any
+  of this doesn't hold, each is asked about, so a bank that renames some and keeps others can raise as many
+  questions as it renamed.
+- Accepted: an amount that changes with the id isn't asked about. A renaming while the account is unbound is
+  asked about one by one by the bind. A purchase really new, beside an earlier one already asked about or
+  answered, isn't asked about with it on another day, so a new id that comes later and on another day than
+  the earlier one's goes unasked. If two were merged, or joined as renamed, and the bank then lists both ids,
+  they stay one until someone un-merges them.
+
 **M9. A purchase entered by hand that a bank reports too is asked about, never joined.** After a sync
 or a bind has placed its records, after a merge or an un-merge, when a person enters or deletes a
 transaction, and when one dismisses a question,

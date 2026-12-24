@@ -507,7 +507,8 @@ pub(super) async fn batch(
                    the answers that it is not a duplicate of others, until its record is \
                    un-merged. Two \
                    transactions that each hold a posted record of the same connection are \
-                   distinct purchases and are refused. Needs `write` on the account.",
+                   distinct purchases and are refused, unless its bank never listed the two side \
+                   by side: it may have given one purchase a new id. Needs `write` on the account.",
     security(("bearer" = [])),
     params(TransactionPath),
     request_body = MergeRequest,

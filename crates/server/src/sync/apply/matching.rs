@@ -163,6 +163,7 @@ impl Apply<'_> {
     ) -> Result<(), SyncError> {
         let mut new = Vec::new();
         let mut repriced = Vec::new();
+        let mut listed = Vec::new();
         for record in records {
             let known = self
                 .tx
@@ -176,11 +177,13 @@ impl Apply<'_> {
                 return Err(SyncError::Invalid(RECORD_MOVED));
             }
             let held = Some(known.id);
+            listed.push(known.clone());
             let (record, transaction) = self.update_known(record, known, &mut repriced).await?;
             if transaction.is_none() {
                 new.push(Unplaced::of_sync(record, held));
             }
         }
+        self.settle_listed_together(&listed).await?;
         self.place_new(account, new, repriced).await
     }
 
@@ -231,7 +234,7 @@ impl Apply<'_> {
         repriced: Vec<Repriced>,
     ) -> Result<(), SyncError> {
         let named = self.named_replacements(&new).await?;
-        let incoming: Vec<Incoming> = new
+        let mut incoming: Vec<Incoming> = new
             .iter()
             .zip(named)
             .map(|(one, replaces)| one.incoming(replaces))
@@ -244,6 +247,7 @@ impl Apply<'_> {
             return Ok(());
         };
         let around = self.around(account, first, last).await?;
+        self.join_renamed(&new, &mut incoming, &around.rows).await?;
         let placements = place(&incoming, &around.candidates);
 
         let mut placed = Placed {

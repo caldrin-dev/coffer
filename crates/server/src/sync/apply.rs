@@ -37,6 +37,7 @@ pub(super) use self::kept_apart::look_again_without;
 use self::record::{Record, last_reported};
 use self::regrouping::Changed;
 pub use self::rejoining::apply_held;
+use self::relisted::Listed;
 pub(super) use self::retiring::retire;
 use super::SyncError;
 use super::dating::{RecordDating, Zones};
@@ -48,6 +49,7 @@ mod matching;
 mod record;
 mod regrouping;
 mod rejoining;
+mod relisted;
 mod retiring;
 
 /// The reason every sync change is attributed to.
@@ -233,6 +235,7 @@ struct Apply<'a> {
     /// The transactions told apart from any other, while a provider account is being bound:
     /// what looks like one of them is asked about, never joined. A sync has none.
     ask_about: HashSet<TransactionId>,
+    listed: Listed,
 }
 
 impl<'a> Apply<'a> {
@@ -258,6 +261,7 @@ impl<'a> Apply<'a> {
             latest_before: None,
             told: Vec::new(),
             ask_about: HashSet::new(),
+            listed: Listed::default(),
         }
     }
 }
@@ -329,6 +333,7 @@ pub(super) async fn apply_account_batch_beside(
     if let Some(account) = &batch.account {
         apply.latest_before = apply.tx.latest_record_of(provider_account.id).await?;
         apply.told = apply.tx.kept_apart(account.id, &[]).await?;
+        apply.note_unread(&present, &records).await?;
     }
 
     // 1. The vanished set; nothing is deleted yet.
@@ -384,8 +389,9 @@ pub(super) async fn apply_account_batch_beside(
     // 3. Remove the leftovers.
     let left = apply.remove_all(vanished).await?;
 
-    // 4. Flag what could have been paired otherwise.
+    // 4. Flag what the bank may have listed before, and what could have been paired otherwise.
     if let Some(account) = &batch.account {
+        apply.ask_about_relisted(account).await?;
         apply.flag_regroupable(account).await?;
     }
     let report = apply.report;

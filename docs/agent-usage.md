@@ -458,6 +458,12 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   transaction holding the notes, splits and review as the target; a
   duplicate with user state of its own, a transfer link included, is a 409
   `merge_conflict` unless `discard_duplicate_state` is `true`.
+  Two that each hold a posted record of one connection are two purchases and are refused (422), unless its
+  bank never listed the two side by side. A bank can leave out a **posted record and list the purchase under
+  a new id**: the new transaction is flagged with the earlier one, and both count until it is answered. Merge
+  the new one into the earlier if they are one purchase, dismiss it if not. The question ends by itself if the
+  bank lists both later. A bank that gives all its records new ids at once raises no question: each joins
+  the transaction it had, which then lists two sources.
   A purchase **entered by hand** that a bank reports too is flagged, one question for each, and both
   count until it is answered: merge the two if they are one purchase, dismiss it if not. The one
   entered by hand is kept whichever you name as the target, so read the `id` in the answer. It keeps the
