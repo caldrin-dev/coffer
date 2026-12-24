@@ -34,6 +34,7 @@ chacha20poly1305.workspace = true
 clap.workspace = true
 coffer-domain = { workspace = true, features = ["openapi"] }
 coffer-store.workspace = true
+csv.workspace = true
 getrandom.workspace = true
 http.workspace = true
 jiff = { workspace = true, features = ["serde"] }
@@ -56,6 +57,7 @@ tokio.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+unicode-normalization.workspace = true
 unicode-properties.workspace = true
 url.workspace = true
 utoipa.workspace = true
