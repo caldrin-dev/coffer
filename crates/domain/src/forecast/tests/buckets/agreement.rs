@@ -2,12 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jiff::civil::date;
+use jiff::civil::{Date, date};
 use proptest::{prop_assert_eq, proptest};
 
 use super::super::bills_paid::taken_this_month;
 use super::super::properties::input;
-use super::super::{currency, monthly, paid_on, usd};
+use super::super::{currency, every, monthly, paid_on, usd};
 use super::{
     LAST_OF_OCTOBER, TODAY, figures, food_budget, gathered, month, named, quarterly, rent_from,
 };
@@ -19,7 +19,10 @@ use crate::forecast::{
 use crate::fx::RateBook;
 use crate::ids::{CategoryId, PlannedItemId};
 use crate::money::Currency;
-use crate::plan::{PlanDirection, PlanSchedules, PlanValues, PlanVersion, PlanVersions};
+use crate::plan::{
+    IntervalUnit, PlanDirection, PlanSchedules, PlanValues, PlanVersion, PlanVersions,
+    ScheduleChange,
+};
 use crate::plan_report::{MonthActual, MonthPaid, PlanReportInput, ReportItem, plan_vs_actual};
 use crate::transactions::CategoryKind;
 
@@ -93,18 +96,17 @@ fn reported(item: &ItemInput) -> ReportItem {
     ReportItem {
         id,
         name: item.name.clone(),
-        versions: PlanVersions::new(vec![PlanVersion {
-            seq: 1,
-            effective_from: month(date(2026, 1, 1)),
-            written_on: date(2026, 1, 1),
-            values: PlanValues {
+        versions: PlanVersions::new(vec![version(
+            1,
+            "2026-01",
+            PlanValues {
                 amount: item.amount,
                 direction: item.direction,
                 category: item.category.unwrap(),
                 spending: item.spending,
                 tier: item.tier,
             },
-        }])
+        )])
         .unwrap(),
         schedules: PlanSchedules::always(item.schedule),
         active: true,
@@ -191,6 +193,144 @@ fn every_answer_agrees_on_one_household() {
     // December's rent, internet and groceries: 1,000, 200 and 400.
     assert_eq!(line(date(2026, 12, 31)), usd(998_050));
     assert_eq!(month_end(month(date(2026, 12, 1))), usd(998_050));
+}
+
+/// Asked on 10 November: rent of 1,000 on the 5th, paid in October and November, due on the 28th
+/// from December; clothes of 300 a quarter from October, 120 spent, made 100 a month from 1 January.
+/// No answer moves a date of a month gone by, and none misses the new ones.
+#[test]
+fn every_answer_agrees_across_a_change_of_schedule() {
+    let (home, wardrobe) = (CategoryId::new(), CategoryId::new());
+    let rent = rent_from(date(2026, 10, 5), home);
+    let rent_days = changed(&rent, date(2026, 10, 28), "2026-12", "2026-12");
+    let clothes = quarterly(date(2026, 10, 1), wardrobe);
+    let clothes_days = changed(&clothes, date(2027, 1, 1), "2026-11", "2027-01");
+    let mut items = by_schedule(&rent, &rent_days);
+    items.extend(by_schedule(&clothes, &clothes_days));
+    items.last_mut().unwrap().amount = usd(100);
+    let rows = [
+        paid_on(home, usd(1_000), date(2026, 10, 5)),
+        paid_on(wardrobe, usd(120), date(2026, 10, 12)),
+        paid_on(home, usd(1_000), date(2026, 11, 5)),
+    ];
+
+    let october = compute_buckets(&gathered(LAST_OF_OCTOBER, items.clone(), &rows)).unwrap();
+    let input = gathered(TODAY, items, &rows);
+    let november = compute_buckets(&input).unwrap();
+    for answer in [&october, &november] {
+        assert_eq!(figures(answer, "Rent"), [1_000, 1_000, 0, 0]);
+        assert_eq!(figures(answer, "Clothes"), [300, 120, 180, 0]);
+    }
+
+    let free = &input.free_money.as_ref().unwrap().currencies[0];
+    assert_eq!(free.still_need.must_pay_this_month, usd(0));
+    assert_eq!(
+        free.still_need.must_pay_coming,
+        usd(0),
+        "28 December is more than 30 days away"
+    );
+    let forecast = compute_forecast(&input.forecast).unwrap();
+    let projection = compute_cash_projection(&input.forecast).unwrap();
+    for (on, spent) in [
+        (date(2026, 12, 5), 0),
+        (date(2026, 12, 28), 1_000),
+        (date(2027, 1, 1), 1_100),
+        (date(2027, 1, 28), 2_100),
+    ] {
+        let mut days = projection.currencies[0].days.iter();
+        let day = days.find(|day| day.on == on).unwrap();
+        assert_eq!(day.projected, usd(1_000_000 - spent), "{on}");
+    }
+    let december = month(date(2026, 12, 1));
+    let of_december = forecast.months.iter().find(|one| one.month == december);
+    assert_eq!(of_december.unwrap().lines[0].projected_cash, usd(999_000));
+
+    let mut clothes_reported = in_report(&clothes, clothes_days);
+    let mut from_january = *clothes_reported.versions.in_force(december);
+    from_january.amount = usd(100);
+    clothes_reported.versions = PlanVersions::new(vec![
+        version(1, "2026-01", *clothes_reported.versions.in_force(december)),
+        version(2, "2027-01", from_january),
+    ])
+    .unwrap();
+    let report = plan_vs_actual(&PlanReportInput {
+        from: month(LAST_OF_OCTOBER),
+        months: 4,
+        average_months: 1,
+        today: TODAY,
+        items: vec![in_report(&rent, rent_days), clothes_reported],
+        actuals: Vec::new(),
+        bills_paid: Vec::new(),
+        uncategorized: Vec::new(),
+        not_household: Vec::new(),
+        moved: Vec::new(),
+        cross_currency_links: Vec::new(),
+        rates: RateBook::default(),
+    })
+    .unwrap();
+    let planned = |category| -> Vec<(String, i64)> {
+        let rows = report.rows.iter().filter(|row| row.category == category);
+        rows.map(|row| (row.month.to_string(), row.planned.minor_units))
+            .filter(|(_, planned)| *planned != 0)
+            .collect()
+    };
+    let said = |months: &[(&str, i64)]| -> Vec<(String, i64)> {
+        let months = months.iter();
+        months.map(|&(of, minor)| (of.to_owned(), minor)).collect()
+    };
+    assert_eq!(
+        planned(home),
+        said(&[
+            ("2026-10", 1_000),
+            ("2026-11", 1_000),
+            ("2026-12", 1_000),
+            ("2027-01", 1_000)
+        ])
+    );
+    assert_eq!(
+        planned(wardrobe),
+        said(&[("2026-10", 300), ("2027-01", 100)])
+    );
+}
+
+/// The schedules of `item` once it is made monthly from `anchor_on`: asked for from `asked`, it
+/// starts in `starts`.
+fn changed(item: &ItemInput, anchor_on: Date, asked: &str, starts: &str) -> PlanSchedules {
+    let change = ScheduleChange {
+        effective_from: asked.parse().unwrap(),
+        starts: starts.parse().unwrap(),
+        schedule: every(1, IntervalUnit::Months, anchor_on),
+    };
+    PlanSchedules::new(item.schedule, &[change]).unwrap()
+}
+
+/// `item` as a forecast is given it: one input for each of its schedules.
+fn by_schedule(item: &ItemInput, schedules: &PlanSchedules) -> Vec<ItemInput> {
+    let spans = schedules.timeline().iter();
+    spans
+        .map(|one| ItemInput {
+            schedule: one.schedule,
+            in_force: one.span,
+            earlier: one.span.from.and_then(|from| schedules.before(from)),
+            ..item.clone()
+        })
+        .collect()
+}
+
+fn in_report(item: &ItemInput, schedules: PlanSchedules) -> ReportItem {
+    ReportItem {
+        schedules,
+        ..reported(item)
+    }
+}
+
+fn version(seq: u32, from: &str, values: PlanValues) -> PlanVersion {
+    PlanVersion {
+        seq,
+        effective_from: from.parse().unwrap(),
+        written_on: date(2026, 1, 1),
+        values,
+    }
 }
 
 proptest! {

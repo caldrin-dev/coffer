@@ -2,6 +2,7 @@
 //! next, never to a past month, and the item answers its versions.
 
 use axum::http::StatusCode;
+use coffer_domain::audit::{AuditChanges, AuditValue};
 use serde_json::{Value, json};
 
 use super::{goal, one_off, recurring, with, world};
@@ -203,6 +204,50 @@ async fn a_change_from_this_month_carries_over_to_a_pending_next_month() {
     assert!(names.contains(&"tier"), "{names:?}");
     assert!(names.contains(&"next_month_tier"), "{names:?}");
     assert!(names.contains(&"next_month_effective_from"), "{names:?}");
+}
+
+/// A new day from this month drops the one waiting for next month, and the one audit entry of the
+/// change says both.
+#[tokio::test]
+async fn a_pending_schedule_dropped_by_a_change_is_in_its_audit_entry() {
+    let world = world_on_november_10().await;
+    let id = world.create(&recurring(world.expense)).await;
+    let monthly = |anchor_on: &str| {
+        json!({"type": "recurring", "every": 1, "unit": "months", "anchor_on": anchor_on,
+               "end_on": null})
+    };
+    world
+        .patch(
+            &id,
+            &json!({"schedule": monthly("2026-01-28"), "effective_from": "next_month"}),
+        )
+        .await;
+    let audited = world.audit().await;
+    let names = |changes: &AuditChanges| -> Vec<String> {
+        changes.iter().map(|(name, _)| name.to_owned()).collect()
+    };
+    assert_eq!(names(&audited[0].changes), ["effective_from", "schedule"]);
+
+    world
+        .patch(&id, &json!({"schedule": monthly("2026-01-20")}))
+        .await;
+
+    let events = world.audit().await;
+    assert_eq!(events.len(), audited.len() + 1, "one entry");
+    let dropped = events[0]
+        .changes
+        .iter()
+        .find(|(name, _)| *name == "next_month_schedule")
+        .unwrap()
+        .1;
+    let read = |value: &AuditValue| -> Value {
+        let AuditValue::Text(text) = value else {
+            panic!("a schedule is written as text");
+        };
+        serde_json::from_str(text).unwrap()
+    };
+    assert_eq!(read(&dropped.before), monthly("2026-01-28"));
+    assert_eq!(read(&dropped.after), monthly("2026-01-20"));
 }
 
 /// A field the patch doesn't name keeps the pending version's value, and a patch that leaves

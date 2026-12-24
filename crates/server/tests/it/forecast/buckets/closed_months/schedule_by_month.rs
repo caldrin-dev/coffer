@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use super::super::super::{ITEMS, line, monthly, one_off_on, outflow, usd, with};
 use super::{Household, caution_kinds, figures, quarterly};
 
+mod around_a_change;
+
 const REPORT: &str = "/api/v1/reports/plan-vs-actual";
 
 fn weekly(anchor_on: &str) -> Value {

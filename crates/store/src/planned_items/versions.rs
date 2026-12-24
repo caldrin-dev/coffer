@@ -202,14 +202,15 @@ impl StoreTx {
             .await
     }
 
-    /// Append a version that starts with a schedule the item was given, in `starts`, which may be
-    /// later than next month for a budget waiting for its new schedule's first date.
+    /// Append a version for `starts`, a month a schedule or a version of the item already waits
+    /// for. It may be later than next month: a budget waits for its new schedule's first date, and
+    /// a change of zone can take the household back a month.
     ///
     /// # Errors
     ///
-    /// As [`Self::add_plan_version`], and `Invalid` for a month past or none of the item's
-    /// schedules starts in.
-    pub async fn add_plan_version_with_schedule(
+    /// As [`Self::add_plan_version`], and `Invalid` for a past month or one nothing of the item
+    /// starts in.
+    pub async fn add_waiting_plan_version(
         &mut self,
         id: PlannedItemId,
         today: Date,
@@ -217,18 +218,20 @@ impl StoreTx {
         values: PlanValues,
     ) -> Result<PlanVersion, StoreError> {
         let schedule = self.first_schedule(id).await?;
-        let (starts_one,): (bool,) = sqlx::query_as(
+        let (awaited,): (bool,) = sqlx::query_as(
             "SELECT EXISTS (SELECT 1 FROM planned_item_schedules \
-             WHERE item_id = ? AND starts_in = ?)",
+             WHERE item_id = ?1 AND starts_in = ?2) \
+             OR EXISTS (SELECT 1 FROM planned_item_versions \
+             WHERE item_id = ?1 AND effective_from = ?2)",
         )
         .bind(id.to_string())
         .bind(starts.to_string())
         .fetch_one(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        if !starts_one || starts.first_day() < today.first_of_month() {
+        if !awaited || starts.first_day() < today.first_of_month() {
             return Err(StoreError::Invalid(
-                "no schedule of the item starts in that month",
+                "nothing of the item waits for that month",
             ));
         }
         self.append_version(id, today, starts, values, &schedule)

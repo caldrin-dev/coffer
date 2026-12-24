@@ -98,6 +98,53 @@ async fn each_month_reads_the_schedule_it_had() {
     }
 }
 
+/// A budget of June made yearly from 1 September starts in September and is monthly until then,
+/// where a bill's new schedule holds from the month it is asked for. The values that come with the
+/// budget's start with it, and none can wait for a month nothing starts in.
+#[tokio::test]
+async fn a_budgets_schedule_starts_with_its_first_date_and_its_values_too() {
+    let world = world().await;
+    let june = monthly(date(2027, 1, 5));
+    let yearly = PlanSchedule::Recurring {
+        every: 1,
+        unit: IntervalUnit::Years,
+        anchor_on: date(2027, 9, 1),
+        end_on: None,
+    };
+    for (what, of_budget, in_july) in [("a budget", true, june), ("a bill", false, yearly)] {
+        let item = world.insert(world.new_item(june)).await;
+        let mut tx = world.store.begin().await.unwrap();
+        tx.add_plan_schedule(item, TODAY, EffectiveFrom::ThisMonth, yearly, of_budget)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let read = world.store.get_planned_item(item, read_month()).await;
+        let read = read.unwrap();
+        assert_eq!(read.schedules.in_force(month("2027-07")), in_july, "{what}");
+        assert_eq!(read.schedules.in_force(month("2027-09")), yearly, "{what}");
+
+        let mut values = *read.versions.in_force(month("2027-06"));
+        values.amount.minor_units += 1;
+        for (starts, allowed) in [
+            ("2027-09", of_budget),
+            ("2027-10", false),
+            ("2027-05", false),
+        ] {
+            let mut tx = world.store.begin().await.unwrap();
+            let written = tx
+                .add_waiting_plan_version(item, TODAY, month(starts), values)
+                .await;
+            assert_eq!(written.is_ok(), allowed, "{what}, {starts}");
+            tx.commit().await.unwrap();
+        }
+        let read = world.store.get_planned_item(item, read_month()).await;
+        let versions = read.unwrap().versions;
+        assert_ne!(*versions.in_force(month("2027-08")), values, "{what}");
+        let started = *versions.in_force(month("2027-09")) == values;
+        assert_eq!(started, of_budget, "{what}");
+    }
+}
+
 #[tokio::test]
 async fn the_store_refuses_a_change_for_another_month_or_type() {
     let world = world().await;
@@ -247,6 +294,12 @@ INSERT INTO planned_items (id, name, category_id, amount_minor, currency, direct
         .unwrap();
     tx.commit().await.unwrap();
     let read = store.get_planned_item(bill, read_month()).await.unwrap();
-    assert_eq!(read.schedules.in_force(month("2027-05")), fortnightly);
+    for past in ["2027-01", "2027-05"].map(month) {
+        assert_eq!(
+            read.schedules.occurrences_in(past),
+            fortnightly.occurrences(past.first_day(), past.next().first_day()),
+            "{past}"
+        );
+    }
     assert_eq!(read.schedules.in_force(month("2027-06")), new);
 }

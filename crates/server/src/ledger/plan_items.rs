@@ -75,6 +75,8 @@ pub struct PlannedItemView {
     /// An inactive item stays stored, but is left out of forecasts and of
     /// lists that don't ask for it.
     pub active: bool,
+    /// When it falls due this month. `schedules` below has it for every month, one waiting to
+    /// start included.
     pub schedule: PlanSchedule,
     /// A recurring outflow's kind; `null` on anything else. A `budget` counts
     /// all of this month's occurrences, those already past too, less what was
@@ -559,7 +561,7 @@ impl Ledger {
         }
         for (month, values) in versions {
             if month > this_month.next() {
-                tx.add_plan_version_with_schedule(id, today, month, values)
+                tx.add_waiting_plan_version(id, today, month, values)
                     .await?;
             } else {
                 tx.add_plan_version(id, today, EffectiveFrom::Month(month), values)
