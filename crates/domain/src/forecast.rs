@@ -31,6 +31,7 @@ mod reduction;
 mod settled;
 mod settled_budgets;
 mod settled_pools;
+mod todays_bills;
 mod types;
 
 pub use bill_matching::{
@@ -175,7 +176,7 @@ fn forecast_with(
         blockers,
         cautions,
         rule_filed_transfers: reported_rule_filed_transfers(input),
-        settled: settled::settled_lines(input, end_exclusive)?,
+        settled: settled::settled_lines(input, &reduction.by_item, end_exclusive)?,
         settled_budgets: settled_budgets::settled_budgets(input, &reduction)?,
     })
 }

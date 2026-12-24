@@ -280,13 +280,12 @@ fn add_outflow<'a>(
         }
         return Ok(());
     }
-    let late = adjustment.payments.iter().filter(|payment| {
-        payment.on < days.as_of && payment.paid_by.is_none() && !payment.before_history
-    });
-    let late = late.map(|payment| Claim {
+    let late = adjustment.bills.iter();
+    let late = late.filter(|bill| bill.is_held && bill.id.on < days.as_of);
+    let late = late.map(|bill| Claim {
         at: 0,
-        on: payment.on,
-        amount: i128::from(payment.amount.minor_units),
+        on: bill.id.on,
+        amount: i128::from(bill.held_minor),
         item,
     });
     let due = still_needed(item, adjustment, days.as_of, days.end_exclusive)?.dates;

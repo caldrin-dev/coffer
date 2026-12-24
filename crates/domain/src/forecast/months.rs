@@ -10,10 +10,14 @@
 //! What a month spent is added up from the same transactions the payments are among, so a bill
 //! can't take what the month never counted.
 //!
+//! What became of a closed month's bills reaches its readers as [`Bills`](crate::bills::Bills), by
+//! way of [`todays_bills`](super::todays_bills), and what bills take off budgets as the
+//! [`TakenFromBudgets`] that `Bills` holds too.
+//!
 //! Today's month isn't closed: it stays what the forecast says ([`this_month`]), which may give
 //! one of its payments to last month's missed bill where the record calls that bill missed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use jiff::Span;
 use jiff::civil::Date;
@@ -22,7 +26,9 @@ use super::bill_matching::{
     BILL_EARLY_PAYMENT_DAYS, Bill, Matching, Seen, after_refunds, payments_read_from,
 };
 use super::reduction::PoolKey;
+use super::todays_bills::budgets_of;
 use super::{ForecastError, ForecastInput, ItemInput, LineSource, SpentTransaction, money};
+use crate::bills::{Taken, TakenFromBudgets};
 use crate::ids::{CategoryId, PlannedItemId};
 use crate::money::Money;
 use crate::plan::{CalendarMonth, SettlementKind};
@@ -94,16 +100,8 @@ fn occurrence_of(items: &[ItemInput], bill: &Bill) -> Option<OccurrenceId> {
     }
 }
 
-/// What one month did with one category's money in one currency.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Pool {
-    /// Net of refunds.
-    spent: i128,
-    /// What its bills leave of it. Below 0 only when refunds exceed what was spent.
-    on_budgets: i128,
-    /// What bills settled as paid, that no payment fits, took of it.
-    claimed: i128,
-}
+/// What each month spent in each category and currency, net of refunds.
+type SpentByMonth = BTreeMap<(CalendarMonth, PoolKey), i128>;
 
 /// What bills and one-offs take from a month's spending in one category, which is then no
 /// budget's.
@@ -124,7 +122,9 @@ pub struct MonthsRecord {
     pub(super) rows: Vec<SpentTransaction>,
     /// What paid each occurrence.
     pub(super) seen: BTreeMap<OccurrenceId, Seen>,
-    pools: BTreeMap<(CalendarMonth, PoolKey), Pool>,
+    spent: SpentByMonth,
+    /// What bills take of `spent`.
+    pub(super) taken: TakenFromBudgets,
     /// The refunds that undid no charge.
     refunds_alone: Vec<usize>,
 }
@@ -193,20 +193,12 @@ pub fn record_months(input: MonthsInput) -> Result<MonthsRecord, ForecastError> 
             0
         }
     };
-    let mut pools = pools(
-        &rows,
-        &bills,
-        &paired.seen,
-        from..=through.min(last_closed(current)),
-        paid,
-    );
+    let months = from..=through.min(last_closed(current));
+    let (mut spent, mut taken) = spent_and_taken(&rows, &bills, &paired.seen, months, paid);
     if let Some(this_month) = this_month.filter(|_| through == current) {
-        pools.extend(
-            this_month
-                .pools
-                .into_iter()
-                .map(|(key, pool)| ((current, key), pool)),
-        );
+        let of_month = this_month.spent.into_iter();
+        spent.extend(of_month.map(|(key, minor)| ((current, key), minor)));
+        taken = taken.iter().chain(this_month.taken.iter()).collect();
     }
     let seen = bills
         .iter()
@@ -219,7 +211,8 @@ pub fn record_months(input: MonthsInput) -> Result<MonthsRecord, ForecastError> 
         items,
         rows,
         seen,
-        pools,
+        spent,
+        taken,
         refunds_alone,
     })
 }
@@ -232,16 +225,17 @@ fn last_closed(current: CalendarMonth) -> CalendarMonth {
         .unwrap_or(current)
 }
 
-/// What each of `months` spent and its bills left to the budgets: `paid` says how much of a
+/// What each of `months` spent, and what its bills took of it: `paid` says how much of a
 /// transaction paid a bill.
-fn pools(
+fn spent_and_taken(
     rows: &[SpentTransaction],
     bills: &[Bill],
     seen: &[Seen],
     months: std::ops::RangeInclusive<CalendarMonth>,
     paid: impl Fn(usize, &SpentTransaction) -> i128,
-) -> BTreeMap<(CalendarMonth, PoolKey), Pool> {
-    let mut pools: BTreeMap<(CalendarMonth, PoolKey), Pool> = BTreeMap::new();
+) -> (SpentByMonth, TakenFromBudgets) {
+    let mut spent = SpentByMonth::new();
+    let mut by_payments = SpentByMonth::new();
     for (at, row) in rows.iter().enumerate() {
         let Some(month) = CalendarMonth::of(row.posted_on)
             .ok()
@@ -249,26 +243,34 @@ fn pools(
         else {
             continue;
         };
-        let pool = pools
-            .entry((month, (row.category, row.currency)))
-            .or_default();
-        let spent = i128::from(row.spent_minor);
-        pool.spent += spent;
-        pool.on_budgets += spent - paid(at, row);
+        let of = (month, (row.category, row.currency));
+        *spent.entry(of).or_default() += i128::from(row.spent_minor);
+        *by_payments.entry(of).or_default() += paid(at, row);
     }
     // By date, so that two bills claiming from too little share it the same way every time.
+    let mut claimed = SpentByMonth::new();
     for (bill, seen) in bills.iter().zip(seen) {
         if bill.settled == Some(SettlementKind::Paid)
             && *seen == Seen::Nothing
             && let Ok(month) = CalendarMonth::of(bill.on)
-            && let Some(pool) = pools.get_mut(&(month, bill.key))
+            && let Some(spent) = spent.get(&(month, bill.key))
         {
-            let claim = bill.amount.min(pool.on_budgets.max(0));
-            pool.on_budgets -= claim;
-            pool.claimed += claim;
+            let of = (month, bill.key);
+            let paid = by_payments.get(&of).copied().unwrap_or_default();
+            let claimed = claimed.entry(of).or_default();
+            *claimed += bill.amount.min((spent - paid - *claimed).max(0));
         }
     }
-    pools
+    let taken = by_payments.into_iter().map(|(of @ (month, key), paid)| {
+        let claimed = claimed.get(&of).copied().unwrap_or_default();
+        let taken = Taken {
+            in_the_forecast: paid + claimed,
+            in_the_months: paid + claimed,
+            is_assumed: claimed > 0,
+        };
+        (budgets_of(month, key), taken)
+    });
+    (spent, taken.collect())
 }
 
 impl MonthsRecord {
@@ -279,41 +281,17 @@ impl MonthsRecord {
 
     /// What `month`'s bills leave to the budgets of `key`.
     pub(super) fn on_budgets(&self, month: CalendarMonth, key: PoolKey) -> i128 {
-        self.pools
-            .get(&(month, key))
-            .map_or(0, |pool| pool.on_budgets)
+        let spent = self.spent.get(&(month, key)).copied().unwrap_or_default();
+        spent - self.taken.of(budgets_of(month, key)).in_the_months
     }
 
     /// What each category and currency spent in `month`.
     pub(super) fn spent_in(&self, month: CalendarMonth) -> BTreeMap<PoolKey, i128> {
-        self.of(month, |pool| pool.spent).collect()
-    }
-
-    /// What the bills of `month` leave to the budgets, and where one settled as paid claimed some
-    /// of it.
-    pub(super) fn left_in(
-        &self,
-        month: CalendarMonth,
-    ) -> (BTreeMap<PoolKey, i128>, BTreeSet<PoolKey>) {
-        let claimed = self.of(month, |pool| pool.claimed);
-        (
-            self.of(month, |pool| pool.on_budgets).collect(),
-            claimed
-                .filter(|&(_, minor)| minor > 0)
-                .map(|(key, _)| key)
-                .collect(),
-        )
-    }
-
-    fn of(
-        &self,
-        month: CalendarMonth,
-        amount: impl Fn(&Pool) -> i128,
-    ) -> impl Iterator<Item = (PoolKey, i128)> {
-        self.pools
+        self.spent
             .iter()
-            .filter(move |((of, _), _)| *of == month)
-            .map(move |(&(_, key), pool)| (key, amount(pool)))
+            .filter(|((of, _), _)| *of == month)
+            .map(|(&(_, key), &minor)| (key, minor))
+            .collect()
     }
 
     /// What the record says of `bills`, those of `items` a forecast from `as_of`, a closed month's
@@ -351,15 +329,14 @@ impl MonthsRecord {
     /// # Errors
     /// [`ForecastError::OutOfRange`] when a total does not fit in `i64`.
     pub fn taken_by_bills(&self) -> Result<Vec<TakenByBills>, ForecastError> {
-        self.pools
+        self.taken
             .iter()
-            .map(|(&(month, key), pool)| (month, key, pool.spent - pool.on_budgets))
-            .filter(|&(_, _, minor)| minor != 0)
-            .map(|(month, (category, currency), minor)| {
+            .filter(|(_, taken)| taken.in_the_months != 0)
+            .map(|(of, taken)| {
                 Ok(TakenByBills {
-                    month,
-                    category,
-                    amount: money(minor, currency)?,
+                    month: of.month,
+                    category: of.category,
+                    amount: money(taken.in_the_months, of.currency)?,
                 })
             })
             .collect()

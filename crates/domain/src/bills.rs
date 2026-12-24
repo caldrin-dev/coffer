@@ -21,6 +21,7 @@ mod names;
 mod state;
 #[cfg(test)]
 mod tests;
+mod todays;
 mod types;
 
 pub use budgets::BudgetSpending;
@@ -29,7 +30,8 @@ pub use common_words::{CommonWord, MOST_WORDS, common_words};
 pub use matching::match_payments;
 pub use may_be::{Candidate, Candidates, MOST_CANDIDATES, NotLinked};
 pub use names::{BillName, BillNameError, PaymentWords};
-pub use state::{Bill, BillState, Bills};
+pub use state::{Bill, BillState, Bills, PaidWith};
+pub use todays::{BudgetsOf, ByTodaysRules, Taken, TakenFromBudgets};
 pub use types::{
     BillAnswer, BillId, BillItem, BillLent, BillLink, BillPayment, BillRefusal, BillSaid,
     BillsInput, BillsInputError, DueDate, LinkBasis, LinkNotCounted, PaymentPart, Weight,
