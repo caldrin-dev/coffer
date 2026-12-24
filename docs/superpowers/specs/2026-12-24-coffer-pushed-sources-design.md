@@ -1,6 +1,6 @@
 # coffer: accounts that are sent to it
 
-Date: 2026-12-24. Status: proposed; the owner's decisions are in §12. Bead cof-fr60.4. Written against 0.5.0.
+Date: 2026-12-24. Status: proposed; the owner's decisions are in §11. Bead cof-fr60.4. Written against 0.5.0.
 It extends §6.2 and §8.4 of the [main design](2026-10-30-coffer-design.md) and builds on the app sign-in of
 `2026-12-24-coffer-app-api-design.md` (on its own branch), called "the app design" here.
 
@@ -12,8 +12,8 @@ coffer fetches from banks. Apple Card can't be fetched: its data is on an iPhone
   A browser or an agent can send the same file. This comes first.
 - **The phone.** The app reads Wallet with Apple's FinanceKit and sends what changed, with nothing to tap.
 
-Both end in the function that applies a bank's answer today (`SyncService::apply`), so account binding, matching, the
-duplicate questions, rules and audit are the ones there are. Only how the answer arrives is new.
+Both end in the function that applies a bank's answer today (`SyncService::apply`), so binding, matching, the duplicate
+questions, rules and audit are the ones there are.
 
 ## 2. What is known about Apple's side
 
@@ -35,8 +35,8 @@ duplicate questions, rules and audit are the ones there are. Only how the answer
 | U | The file's name and type as shared; whether an export holds pending charges; if its dates follow the phone's time zone; if OFX ids are the same in two exports |
 | U | If narrowing the earliest day reports older purchases as deleted; if ids survive a reinstall; if a hold keeps its id when it books; how installments show; if data can be read while the phone is locked; what Wallet shows once Chase takes over |
 
-The owner reports that in other apps the second person's purchases do show from the owner's phone, which fits the
-first line. Where an unknown matters, the rule below is chosen to be safe either way.
+The owner sees the second person's purchases in other apps, from the owner's phone, which fits the first line.
+Where an unknown matters, the rule below is safe either way.
 
 ## 3. The source
 
@@ -60,8 +60,8 @@ posted. Two kinds join `ProviderKind`: `statement` and `apple_wallet`. The `prov
 **The new area, `import`, is "Bring in statement files".** `sync` won't do: tokens hold it today for "Ask for a sync", and
 would suddenly be able to write purchases.
 
-**Never accepted from a source:** a category, note, review, assignee or link; a coffer id; a change to another
-connection's records; a date more than a day ahead; the deletion of a booked purchase (§5.3); text as an instruction.
+**Never accepted from a source:** a category, note, review, assignee or link; a change to another connection's records; a
+date more than a day ahead; the deletion of a booked purchase (§5.3).
 
 ## 4. A statement, shared from Wallet
 
@@ -89,10 +89,8 @@ sender only turns bytes into text: UTF-8, else Windows-1252, which older OFX use
 - **Limits:** 2 MiB, 10,000 records, 4 KiB a field, 400 days. A family's year is about 300 KB. The route gets its own body
   limit, since the API's is 256 KiB. The MCP tool stays under that one, enough for several months.
 - **Hostile input.** CSV by the `csv` crate. OFX by a small scanner of our own that knows a dozen tags, since OFX 1 isn't
-  XML: linear time, no recursion, no entities but the five standard ones and numeric ones. A file with `<!DOCTYPE` or
-  `<!ENTITY` is refused.
+  XML: linear time, no recursion, only standard and numeric entities. `<!DOCTYPE` or `<!ENTITY` refuses the file.
 - **All or nothing.** An amount or date that can't be read refuses the file, naming the line and never its content.
-  Unlike a bank's answer, a file can be sent again.
 - **The file isn't kept,** in the database, on disk, in a log or in an error. The records stay, as with a bank. An
   `Idempotency-Key` keeps its usual keyed digest of the request for 24 hours. A card number in an OFX is cut to its last four digits as it is read.
 
@@ -118,8 +116,8 @@ exports show it is stable.
 
 > **Id = both dates + amount + description + "the nth such line in this file".**
 
-- **Inside one file every line counts.** Two coffees of 4.50 at one shop on one day are the 1st and the 2nd. Both are kept.
-- **Between files, the nth is the nth.** The same file again, or one that overlaps, gives the same ids: nothing is new.
+**Inside one file every line counts:** two coffees of 4.50 at one shop on one day are the 1st and the 2nd, and both are kept.
+**Between files, the nth is the nth:** the same file again, or one that overlaps, gives the same ids, and nothing is new.
 
 | Case | What happens |
 |---|---|
@@ -147,16 +145,14 @@ range, so it is the first to last day found in it, for each of the two dates. Th
 - **A wrong card is caught** when the file has at least 5 entries in days an earlier one covered and repeats fewer than half
   of the known ones there: "This doesn't look like the card you shared before. Which account is it?" Without any overlap
   it can't be: a second card's first file goes into the first card, and Undo is for that.
-
-While coffer asks, it stores nothing. The app holds the text and sends it again with the answer.
+- **While coffer asks, it stores nothing.** The app holds the text and sends it again with the answer.
 
 ### 4.6 Undoing an import
 
 It takes out what only this import lists; a record another import also lists stays. What becomes of the transactions is
 decided as for an unbind (`Plan` in `unbinding.rs`): one that only this record fed and nobody worked on is deleted; one
-somebody worked on stays, flagged; one the phone or a bank also reports stays with that. When something was worked on, the
-preview is shown first. Sharing the file again brings the entries back. The account stays, and so does a text that the
-import updated on a record already known.
+somebody worked on stays, flagged, and the preview says so first; one the phone or a bank also reports stays with that.
+Sharing the file again brings the entries back. A text the import updated on a record already known isn't restored.
 
 ## 5. The phone
 
@@ -169,15 +165,11 @@ now (`visible_from`), and one of:
 - **`listing`:** everything between two days. Sent at first, after `historyTokenInvalid`, when the visible days change,
   and when the server asks. A long history goes as one listing per year, newest first.
 
-The app sends Apple's own words and the server translates, so that a mistake there is fixed on the server. Days come from
-Apple's instants in the household's zone, as for other providers.
-
-| Apple says | coffer |
-|---|---|
-| `authorized`, `pending`; `booked` | Pending; posted |
-| `rejected`; `memo` | As if deleted; left out and counted |
-| Debit or credit, on a transaction or a balance | Negative or positive, for cards and savings alike. A card that owes 300 is −300 |
-| Both balances | The booked one, with its instant. An older one never replaces a newer (`judge_reported`) |
+The app sends Apple's own words and the server translates, so that a mistake there is fixed on the server:
+- `authorized` and `pending` are pending, `booked` is posted, `rejected` is as if deleted, `memo` is left out and counted.
+- Debit is negative and credit positive, on transactions and balances, cards and savings alike. A card that owes 300 is −300.
+- Of two balances the booked one counts, with its instant. An older one never replaces a newer (`judge_reported`).
+- Days come from Apple's instants in the household's zone, as for other providers.
 
 ### 5.2 Nothing lost and nothing twice
 
@@ -196,13 +188,12 @@ and its new token to disk before sending, and moves on only when the server acce
 | A new phone, or a reinstall that lost its place | A new connection. "Does this phone take over from Ada's old phone?" binds its accounts to the same ones, waits until the first listings are stored, then removes the old connection |
 | Ids change though the app stayed | A listing brings new ids and leaves the old out: M8 joins them all, or asks |
 
-A new phone's history has other ids and the same days, amounts and descriptions, so M3 pairs it one for one with what is
-there. Categories, notes and links belong to coffer's transaction, not to the record.
+A new phone's history has the same days, amounts and descriptions, so M3 pairs it one for one with what is there.
+Categories, notes and links belong to coffer's transaction, not to the record, so they stay.
 
 ### 5.3 What "deleted" may do
 
-Narrowing the visible days, or unticking an account, may come as deletions. So a deletion is believed only as far as the
-phone can vouch for it:
+Narrowing the visible days may come as deletions, so one is believed only as far as the phone can vouch for it:
 
 | Deleted record | Dated on or after `visible_from` | Dated before |
 |---|---|---|
@@ -223,17 +214,16 @@ while the phone is locked, and the app design (§5.4) has no background work. Th
   exists. It gets counts back. It can't read a figure, choose an account, undo or remove anything.
 - It can be read after the phone's first unlock, never on another device.
 
-The share extension uses it too, so a normal share needs no Face ID; the first one's question and Undo do. If Wallet's data
-can't be read while locked, sending waits for the next unlock.
+- The share extension uses it too, so only the first share's question and Undo need Face ID.
 
 ## 6. Kinds of entries
 
 - **Pending against booked:** M1 when the id stays, M3 or M4 (a tip) when it changes. A file's entry joins the phone's
   posted record, or a hold that hasn't booked yet, by M3.
-- **Refunds** are money in on the day they post, never tied to the purchase by themselves.
+- **Refunds** are money in on the day they post, never tied to the purchase by themselves. **Interest and fees** are
+  spending on the card, filed by a rule.
 - **Card payments** are money in on the card and out of the bank. coffer suggests the pair within 5 days and a person or
-  agent confirms, as for every card today (T2). A rule can file them as transfers.
-- **Interest and fees** are spending on the card, filed by a rule.
+  agent confirms, as for every card today (T2).
 - **Installments:** coffer takes what Apple lists and works nothing out. If a real card shows both the full price and each
   month's part, they need a rule of their own before step 8 ships.
 - **Who made it:** `purchased_by`, a nullable text on the source record, up to 100 characters. The transaction serves it
@@ -266,8 +256,6 @@ late; the statement then asks about them (M9). So `is_linked` in the store passe
 | `POST /api/v1/connections/apple-wallet` (`createWalletConnection`) | The app | None |
 | `POST /api/v1/connections/{id}/batches` (`sendBatch`) | The app, or its send-only key | None |
 
-Binding, creating an account, unbinding and removing are the operations there are.
-
 ```json
 POST /api/v1/statement-imports        Idempotency-Key: <a new one for each share>
 { "content": "Transaction Date,Clearing Date,…" }
@@ -282,15 +270,14 @@ POST /api/v1/connections/{id}/batches
 { "id": "<uuid>", "after": "<uuid or null>", "accounts": [ {
     "id": "<uuid>", "name": "Apple Card", "type": "liability", "currency": "USD", "visible_from": "2026-01-03T17:20:00Z",
     "balance": { "amount": "300.00", "mark": "debit", "kind": "booked", "at": "2026-12-24T08:00:00Z" },
-    "changes": { "deleted": ["<uuid>"], "records": [ {
-        "id": "<uuid>", "amount": "4.50", "mark": "debit", "status": "booked", "type": "point_of_sale",
-        "made_at": "…", "posted_at": "…", "description": "…", "merchant": "…" } ] } } ] }
+    "changes": { "deleted": ["<uuid>"], "records": [ { "id": "<uuid>", "amount": "4.50", "mark": "debit",
+      "status": "booked", "type": "point_of_sale", "made_at": "…", "posted_at": "…", "description": "…", "merchant": "…" } ] } } ] }
 200 { "status": "applied", "new": 1, "changed": 0, "ignored_deletions": 0 }
 ```
 
 `joined` are purchases another source had brought. A retry with the same key gets the first answer, so a lost answer doesn't
 turn "3 new" into "0 new"; the question's answer is a new request with a new key. Amounts are decimal text, never JSON
-numbers. A batch holds 5,000 records and 2 MiB at most.
+numbers. A batch holds 5,000 records and 2 MiB at most. Binding, unbinding and removing use today's operations.
 
 | New in the store | Why nothing there will do |
 |---|---|
@@ -299,17 +286,16 @@ numbers. A batch holds 5,000 records and 2 MiB at most.
 | `transaction_sources.purchased_by` | `memo` is written only by the record that owns the imported fields |
 | App session: the send-only key's hash | §5.4 |
 
-A run is opened for the actor and audited (`statement.import`, `wallet.batch`), then applied as the server's own work, as with
-a requested sync. A batch that changes nothing only moves the connection's last success, and makes no run.
+A run is opened for the actor and audited, then applied as the server's own work, as with a requested sync. A batch that
+changes nothing only moves the connection's last success.
 
 **What the connections list shows and says.** `delivery` is `fetched` or `sent`, and `next_sync_at` is `null` for a sent one.
 
 - Phone: "Ada's phone, sent today 08:10". After 3 days: "Nothing from Ada's phone since Monday. Open coffer on it while
   your server can be reached."
-- Files: "Statements, up to 30 November", the latest imports each with Undo, and gaps of 10 days or more: "No statement
-  covers 1 to 28 February." Shorter ones may be days without entries. 35 days after the last one ends: "December's
-  statement may be ready in Wallet." Neither is said while a phone feeds the account.
-- A file button that does what the share does, for a computer.
+- Files: "Statements, up to 30 November", the latest imports each with Undo, gaps of 10 days or more ("No statement covers
+  1 to 28 February"), and 35 days after the last one ends, "December's statement may be ready in Wallet." Neither is said
+  while a phone feeds the account. A file button does what the share does, for a computer.
 
 ## 9. Attacks
 
@@ -322,12 +308,10 @@ a requested sync. A batch that changes nothing only moves the connection's last 
 | Oversized or endless input | §4.2 and §8. In 24 hours at most 200 batches and 50,000 records a connection, and 60 imports a member. One runs at a time; another gets a 409 to retry |
 | Merchant names as code or orders | Sanitized as any bank text (`Description::from_provider`), shown as plain text, never in a log. The import tool answers with counts and no text from the file |
 
-## 10. Left out
+**Left out:** the PDF (§4.1); other banks' files, whose CSV each need a reader and whose OFX signs differ; Plaid, which would
+read the same data on the same phone; notifications, which the app design leaves out.
 
-Reading the PDF (§4.1). Other banks' files: each CSV needs its own reader, and OFX signs differ between banks, so only Apple
-Card's is taken at first. Plaid: it would read the same data on the same phone. Notifications: the app design has none.
-
-## 11. Steps
+## 10. Steps
 
 **Before step 1, no code:** the owner exports one month as CSV and as OFX, each twice a day apart, and one date range that
 ends today. An agent notes their shape, which corrects §2 and §4 first. The files stay out of the repository; the tests
@@ -341,11 +325,11 @@ use made-up ones of the same shape. Each step is one pull request with a securit
 | 4 | Undo and its preview | Import then undo leaves transactions, splits and flags as before; of two overlapping imports only the undone one's own entries go |
 | 5 | The Connections page: file button, imports, the words of §8 | A statement goes in from a browser on staging, end to end |
 | 6 | The send-only key, and the app's share extension (app repository) | After app sign-in ships. On a real phone: share, one question, "42 new"; share again, "0 new"; the PDF is explained. The key is refused everywhere else |
-| 7 | `createWalletConnection`, `sendBatch` | Every row of §5.1 to §5.3 is a test, with batches repeated, swapped and cut |
+| 7 | `createWalletConnection`, `sendBatch` | Every case of §5.1 to §5.3 is a test, with batches repeated, swapped and cut |
 | 8 | The app reads FinanceKit and sends | Needs Apple's entitlement. After two weeks on a real card a statement brings 0 new, and the balance equals Wallet's, sign included |
 | 9 | Taking over from an old phone, or from a card under a new id | Every category, note and link stays in place, and no question is asked |
 
-## 12. Decisions for the owner
+## 11. Decisions for the owner
 
 1. **May coffer send from your phone while it is locked?** It needs a second key on the phone, less protected than the one
    you open with Face ID. Whoever stole it could add false purchases to that card but see nothing. Without it, purchases
@@ -359,10 +343,7 @@ use made-up ones of the same shape. Each step is one pull request with a securit
 4. **May agents bring in statement files?** Handy if one already handles your files. It could also bring in a false one,
    which you would undo with one tap. *Recommended: yes, but only an agent you give that right to; none has it today.*
 
-## Sources
-
-Apple: [1] [Get started](https://developer.apple.com/financekit/), [2] [WWDC24 talk](https://developer.apple.com/videos/play/wwdc2024/2023/),
-[3] [reference](https://developer.apple.com/documentation/financekit), [4] [statements and exports](https://support.apple.com/en-us/102284).
-Others: [5] [MacRumors](https://www.macrumors.com/how-to/export-apple-card-data-to-spreadsheet/), [Apple Community](https://discussions.apple.com/thread/251275807);
+**Sources.** Apple: [1] [Get started](https://developer.apple.com/financekit/), [2] [WWDC24 talk](https://developer.apple.com/videos/play/wwdc2024/2023/),
+[3] [reference](https://developer.apple.com/documentation/financekit), [4] [statements and exports](https://support.apple.com/en-us/102284). Others: [5] [MacRumors](https://www.macrumors.com/how-to/export-apple-card-data-to-spreadsheet/), [Apple Community](https://discussions.apple.com/thread/251275807);
 [6] notes of [one project](https://github.com/dflippojr/financial-planner/issues/14) and [another](https://github.com/sildani/financial-scraper/issues/67), which says its own are unchecked;
 [7] [a bug report](https://github.com/MattFaz/actuali/issues/678); [8] [MacRumors on Chase](https://www.macrumors.com/2026/01/07/jpmorgan-chase-apple-card-takeover/).
