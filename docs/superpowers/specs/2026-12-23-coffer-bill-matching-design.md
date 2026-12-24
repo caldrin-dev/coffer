@@ -47,8 +47,9 @@ so can a person. coffer has the first and doesn't read it, and has no place to k
 6. **A member's word stands above an agent's, and an agent's above coffer's.** None is replaced by a lower one.
    So "not this payment" takes off coffer's links of that payment and item, and a member's takes off an agent's too.
 7. **A payment in question takes no more off a budget than the bill it may be still holds,** the smallest if it
-   may be one of several. Once none of them is held, it is spending. This goes for each payment in question: of twenty
-   purchases of 30 at the shop that a held bill of 10 is paid to, each takes 10 off until somebody answers.
+   may be one of several. Once none of them is held, it is spending. In each category and month this goes for no more
+   payments than there are held bills that those in question may be: the ones it lowers most. The others count in full.
+   Of twenty purchases of 30 at the shop that a held bill of 10 is paid to, one takes 10 off and nineteen take 30.
 
 A payment **may be** a bill's when it, or a rest of it, is linked to nothing, was not refused for the item, was posted from 7 days
 before the bill's date on, however late, and either has the item's name, at any amount, or is in the bill's category
@@ -63,7 +64,9 @@ the same item, because a member's "not this payment" would take off the agent's 
 
 Rule 7 makes a question safe. Take a budget of 500, a bill of 450 and a payment of 480 that may be either. If it
 was the bill's, 500 are needed. If it was spending, 450 + 20 = 470. coffer holds the bill's 450 and lets the
-payment take 450 off the budget: 500, never under any reading's need.
+payment take 450 off the budget: 500, never under any reading's need. With several payments in question, each bill was
+paid by one of them at most, so lowering the ones it lowers most covers every reading. It goes by category because the
+bill may be any one's: a film ticket of 10 is held, and 30 in groceries or 31 in clothes may have paid it. Both take 10.
 
 ## 3. Why these signals
 
@@ -251,8 +254,9 @@ more than the date still holds. That is chosen when it is made, and the upgrade 
 **One caution.** `bill_unpaid` is one for each item: the number of open dates, the first of them, the amount, how
 much of it is held, how much no longer is, and `may_be_paid_by`. For example "Cleaner: 10 dates since 3 October, 600.
 540 are held, 60 no longer". It replaces `bill_not_seen`, `bill_unpaid_last_month`, `last_month_loose_ends`,
-`bill_history_missing` and `settled_budgets`. A payment in question can hide part of a budget's overspend, by as much
-as it is above what the bill holds. Until it is answered only this caution says so.
+`bill_history_missing` and `settled_budgets`. A payment that rule 7 lowers can hide part of a budget's overspend, by as
+much as it is above what the bill holds. In a category and month there are no more of those than held bills that may be
+meant. Until it is answered only this caution says so.
 
 **What always holds,** as property tests:
 
@@ -271,7 +275,8 @@ as it is above what the bill holds. Until it is answered only this caution says 
   that a payment which may be the failing item's waits.
 
 I5 was tried on its arithmetic, with covers, part payments and dates that end: 400,000 random categories, up to six
-answers in a row each. None failed. Six things can raise the need, because they bring something new:
+answers in a row each. None failed. The tests of the code have two budgets and payments split between them, and passed
+with 100,000 households each. Six things can raise the need, because they bring something new:
 
 - "still owed" after the 60 days;
 - any other answer about a bill no longer held;

@@ -41,6 +41,86 @@ fn a_payment_in_question_takes_no_more_than_the_bill_holds() {
     assert_eq!(need(&home), 500);
 }
 
+/// Films of 10 due on 1 November, at a shop that sells other things.
+fn films() -> Home {
+    let mut home = Home::on(date(2026, 11, 10));
+    let films = home.bill(10, &[NOV]);
+    home.confirm(films, "shop", true);
+    home
+}
+
+/// If the 30 paid the films, nothing is held and the whole budget of 100 is still needed.
+#[test]
+fn a_payment_that_paid_a_smaller_bill_leaves_the_budget_whole() {
+    let mut home = films();
+    home.pay("SHOP", 30, NOV);
+    assert_eq!(home.matches(), 0);
+    assert_eq!(10 + (100 - taken(&home)).max(0), 100);
+}
+
+/// The 31 in another budget are the larger payment, but the 30 may be the films' just as well:
+/// then the groceries' whole 100 are needed. So the films lower one payment in each budget.
+#[test]
+fn a_bill_lowers_one_payment_in_each_budget() {
+    let mut home = films();
+    let clothes = CategoryId::new();
+    home.pay("SHOP", 30, NOV);
+    let other = home.pay("SHOP", 31, NOV);
+    home.file(other, Some(clothes));
+    assert_eq!(home.matches(), 0);
+    assert_eq!((taken(&home), taken_in(&home, clothes)), (10, 10));
+    assert_eq!(10 + (100 - taken(&home)).max(0), 100);
+}
+
+/// Twenty purchases at the shop, of which one can be the subscription's, and 36 spent elsewhere.
+#[test]
+fn a_bill_lowers_one_of_many_purchases_at_its_shop() {
+    let mut home = films();
+    for _ in 0..20 {
+        home.pay("SHOP", 30, NOV);
+    }
+    home.pay("BAKER", 36, NOV);
+    assert_eq!(home.matches(), 0);
+    assert_eq!(taken(&home), 616, "of 636");
+}
+
+/// The largest are lowered, since any of them may be the bill's: 50 and 40 to 10 each.
+#[test]
+fn two_bills_lower_the_two_largest_payments_of_a_month() {
+    let mut home = films();
+    let music = home.bill(10, &[NOV]);
+    home.confirm(music, "shop", true);
+    for amount in [30, 50, 40] {
+        home.pay("SHOP", amount, NOV);
+    }
+    assert_eq!(home.matches(), 0);
+    assert_eq!(taken(&home), 30 + 10 + 10);
+}
+
+#[test]
+fn a_bill_lowers_one_payment_in_each_month() {
+    let mut home = films();
+    home.pay("SHOP", 30, date(2026, 10, 31));
+    home.pay("SHOP", 40, NOV);
+    home.pay("SHOP", 50, NOV);
+    assert_eq!(home.matches(), 0);
+    assert_eq!(taken(&home), 10 + 40 + 10);
+}
+
+/// Both parts of the 30 are in one budget, so one bill lowers them together.
+#[test]
+fn two_parts_in_one_category_are_one_payment() {
+    let mut home = films();
+    let paid = home.pay("SHOP", 30, NOV);
+    let part = PaymentPart {
+        category: Some(home.category),
+        amount_minor: 15,
+    };
+    home.payment(paid).parts = vec![part, part];
+    assert_eq!(home.matches(), 0);
+    assert_eq!(taken(&home), 10);
+}
+
 /// The fifth thing on the design's list that can raise the need (I5), and rightly: the rent is
 /// really still owed, and the roof turns out to be paid. The roof of 1 September is no longer held on 5 November, the rent of 1
 /// November is, both 1,000, and 1,000 were paid on 30 October. In question it takes 1,000 off a

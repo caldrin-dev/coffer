@@ -10,7 +10,8 @@ use proptest::{collection, option, prop_assert, prop_assert_eq, proptest};
 
 use super::Home;
 use crate::bills::{
-    BillId, BillLink, BillSaid, BillState, BillsInput, LinkBasis, SAID_FROM_DAYS, match_payments,
+    BillId, BillLink, BillSaid, BillState, BillsInput, LinkBasis, PaymentPart, SAID_FROM_DAYS,
+    match_payments,
 };
 use crate::ids::{CategoryId, TransactionId};
 
@@ -37,8 +38,24 @@ struct PaymentPlan {
     amount: i64,
     name: Option<usize>,
     on: i64,
-    is_filed: bool,
+    filed: Filed,
     is_duplicate: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Filed {
+    Nowhere,
+    /// In the household's category.
+    Usual,
+    /// In [`other_category`].
+    Other,
+    /// Split between the two, a fifth in the usual one.
+    Both,
+}
+
+/// The category that some bills and payments are in instead of the household's.
+pub(super) fn other_category() -> CategoryId {
+    CategoryId::from_uuid(uuid::Uuid::max())
 }
 
 /// Amounts and days close enough that most payments may be several bills'.
@@ -70,21 +87,25 @@ fn payment() -> impl Strategy<Value = PaymentPlan> {
         1_i64..=26,
         option::of(0..NAMES.len()),
         0_i64..120,
-        proptest::bool::weighted(0.8),
+        prop_oneof![
+            4 => Just(Filed::Usual),
+            2 => Just(Filed::Other),
+            1 => Just(Filed::Both),
+            2 => Just(Filed::Nowhere),
+        ],
         proptest::bool::weighted(0.1),
     )
-        .prop_map(|(fives, name, on, is_filed, is_duplicate)| PaymentPlan {
+        .prop_map(|(fives, name, on, filed, is_duplicate)| PaymentPlan {
             amount: fives * 5,
             name,
             on,
-            is_filed,
+            filed,
             is_duplicate,
         })
 }
 
 fn build(items: &[ItemPlan], payments: &[PaymentPlan], on: i64) -> Home {
     let mut home = Home::on(day(on));
-    let elsewhere = CategoryId::new();
     for plan in items {
         let dates: Vec<_> = (0..plan.count)
             .map(|at| day(plan.first + at * plan.every))
@@ -95,15 +116,26 @@ fn build(items: &[ItemPlan], payments: &[PaymentPlan], on: i64) -> Home {
         }
         if plan.elsewhere {
             for due in &mut home.item(item).dates {
-                due.category = Some(elsewhere);
+                due.category = Some(other_category());
             }
         }
     }
     for plan in payments {
         let text = plan.name.map_or("transfer", |name| NAMES[name]);
         let paid = home.pay(text, plan.amount, day(plan.on));
-        if !plan.is_filed {
-            home.file(paid, None);
+        match plan.filed {
+            Filed::Usual => {}
+            Filed::Nowhere => home.file(paid, None),
+            Filed::Other => home.file(paid, Some(other_category())),
+            Filed::Both => {
+                let usual = plan.amount / 5;
+                let parts = &mut home.payment(paid).parts;
+                parts[0].amount_minor = usual;
+                parts.push(PaymentPart {
+                    category: Some(other_category()),
+                    amount_minor: plan.amount - usual,
+                });
+            }
         }
         home.payment(paid).may_be_duplicate = plan.is_duplicate;
     }

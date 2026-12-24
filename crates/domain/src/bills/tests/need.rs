@@ -4,24 +4,38 @@
 
 use jiff::civil::date;
 use proptest::prelude::Strategy;
-use proptest::{collection, prop_assert, proptest};
+use proptest::{collection, option, prop_assert, proptest};
 
 use super::Home;
-use super::properties::{home, matched};
+use super::properties::{home, matched, other_category};
 use crate::bills::{
     Bill, BillAnswer, BillId, BillLent, BillLink, BillRefusal, BillSaid, Bills, BillsInput,
     LinkBasis, Weight,
 };
-use crate::ids::TransactionId;
+use crate::ids::{CategoryId, TransactionId};
 
-/// A household, one budget over everything it spends, and what covers did.
+/// An amount for each budget: that of everything else, and that of [`other_category`].
+type InBudgets = [i64; 2];
+
+fn budget_of(category: Option<CategoryId>) -> usize {
+    usize::from(category == Some(other_category()))
+}
+
+fn plus(mut sums: InBudgets, more: InBudgets) -> InBudgets {
+    for (sum, more) in sums.iter_mut().zip(more) {
+        *sum += more;
+    }
+    sums
+}
+
+/// A household, two budgets over everything it spends, and what covers did.
 #[derive(Debug, Clone)]
 struct Need {
     input: BillsInput,
-    /// With what the covers in `to_budget` gave it.
-    budget: i64,
-    /// The bills whose cover went to the budget. The others' went elsewhere.
-    to_budget: Vec<BillId>,
+    /// With what the covers in `to_budget` gave them.
+    budgets: InBudgets,
+    /// The bills whose cover went to a budget, and to which. The others' went elsewhere.
+    to_budget: Vec<(BillId, usize)>,
 }
 
 impl Need {
@@ -32,12 +46,40 @@ impl Need {
     fn total(&self) -> i64 {
         let bills = self.bills();
         let held: i64 = bills.iter().map(|bill| bill.held_minor).sum();
-        let spent: i64 = bills
-            .spending()
-            .iter()
-            .map(|one| one.amount.minor_units)
-            .sum();
-        held + (self.budget - spent).max(0)
+        let mut spent = [0, 0];
+        for one in bills.spending() {
+            spent[budget_of(one.category)] += one.amount.minor_units;
+        }
+        held + self.left_after(spent)
+    }
+
+    fn left_after(&self, spent: InBudgets) -> i64 {
+        let budgets = self.budgets.iter().zip(spent);
+        budgets.map(|(budget, spent)| (budget - spent).max(0)).sum()
+    }
+
+    /// What of a payment is linked to nothing, by budget. What it paid comes out of the category
+    /// of a bill it paid first.
+    fn rest_by_budget(&self, bills: &Bills, transaction: TransactionId) -> InBudgets {
+        let mut payments = self.input.payments.iter();
+        let payment = payments.find(|one| one.transaction == transaction).unwrap();
+        let mut linked = payment.amount.minor_units - self.rest_of(bills, transaction);
+        let paid_in = |category| {
+            let mut paid = bills.iter().filter(|bill| {
+                let mut links = bill.payments.iter();
+                links.any(|link| link.transaction == transaction)
+            });
+            paid.any(|bill| bill.category == category)
+        };
+        let mut parts = payment.parts.clone();
+        parts.sort_by_key(|part| (!paid_in(part.category), part.category));
+        let mut rest = [0, 0];
+        for part in parts {
+            let taken = linked.min(part.amount_minor);
+            linked -= taken;
+            rest[budget_of(part.category)] += part.amount_minor - taken;
+        }
+        rest
     }
 
     fn lent(&self, bill: BillId) -> i64 {
@@ -61,8 +103,9 @@ impl Need {
 
     /// The date is no longer one of its item's: its cover goes back.
     fn end(&mut self, bill: BillId) {
-        if self.to_budget.contains(&bill) {
-            self.budget -= self.lent(bill);
+        let mut covers = self.to_budget.iter();
+        if let Some(&(_, budget)) = covers.find(|(lent_by, _)| *lent_by == bill) {
+            self.budgets[budget] -= self.lent(bill);
         }
         self.input.lent.retain(|one| one.bill != bill);
         self.input.links.retain(|one| one.bill != bill);
@@ -104,13 +147,14 @@ fn asked(bills: &Bills) -> Vec<(TransactionId, BillId)> {
 
 fn needs() -> impl Strategy<Value = Need> {
     let lent = collection::vec(
-        (0_usize..9, 0_i64..=12, proptest::bool::weighted(0.6)),
+        (0_usize..9, 0_i64..=12, option::weighted(0.6, 0_usize..2)),
         0..3,
     );
-    (home(), 0_i64..=40, lent).prop_map(|(input, tens, lent)| {
+    let budgets = [0_i64..=40, 0_i64..=40];
+    (home(), budgets, lent).prop_map(|(input, tens, lent)| {
         let mut need = Need {
             input: matched(input),
-            budget: tens * 10,
+            budgets: tens.map(|tens| tens * 10),
             to_budget: Vec::new(),
         };
         for (place, most, to_budget) in lent {
@@ -125,9 +169,9 @@ fn needs() -> impl Strategy<Value = Need> {
                     bill: bill.id,
                     amount_minor,
                 });
-                if to_budget {
-                    need.budget += amount_minor;
-                    need.to_budget.push(bill.id);
+                if let Some(budget) = to_budget {
+                    need.budgets[budget] += amount_minor;
+                    need.to_budget.push((bill.id, budget));
                 }
             }
         }
@@ -215,9 +259,12 @@ fn worst_reading(need: &Need) -> i64 {
     let mut open: Vec<TransactionId> = asked(&bills).into_iter().map(|one| one.0).collect();
     open.sort();
     open.dedup();
-    let certain = bills.spending().iter();
+    // Every other payment is spending, whatever rule 7 counts of it.
+    let certain = need.input.payments.iter();
+    let certain = certain.filter(|one| one.posted_on <= need.input.day);
     let certain = certain.filter(|one| !open.contains(&one.transaction));
-    let certain: i64 = certain.map(|one| one.amount.minor_units).sum();
+    let certain = certain.map(|one| need.rest_by_budget(&bills, one.transaction));
+    let certain = certain.fold([0, 0], plus);
     let mut worst = 0;
     // Payments decided, what is held for each bill if one paid it, and what was spent.
     let mut stack = vec![(0, vec![None; held.len()], certain)];
@@ -227,11 +274,12 @@ fn worst_reading(need: &Need) -> i64 {
             let still: i64 = still
                 .map(|(bill, paid)| paid.unwrap_or(bill.held_minor))
                 .sum();
-            worst = worst.max(still + (need.budget - spent).max(0));
+            worst = worst.max(still + need.left_after(spent));
             continue;
         };
         let amount = need.rest_of(&bills, transaction);
-        stack.push((at + 1, paid.clone(), spent + amount));
+        let rest = need.rest_by_budget(&bills, transaction);
+        stack.push((at + 1, paid.clone(), plus(spent, rest)));
         for (place, bill) in held.iter().enumerate() {
             if paid[place].is_none() && is_shown(bill, transaction) {
                 for left in [0, (bill.held_minor - amount).max(0)] {
@@ -265,8 +313,8 @@ fn a_part_payment_beside_another_in_question_can_raise_the_need() {
     assert_eq!(home.matches(), 0);
     let mut need = Need {
         input: home.input,
-        budget: 360,
-        to_budget: vec![bill],
+        budgets: [360, 0],
+        to_budget: vec![(bill, 0)],
     };
     assert_eq!(need.total(), 330);
     let before = need.bills();
