@@ -66,37 +66,56 @@ pub(crate) async fn begin(
 impl StoreTx {
     /// Writes that `item`, active until now, is paused in `month`, the household's current one.
     ///
+    /// Returns the pause of an earlier month that was still open, as if it had ended in `month`.
+    /// Something that writes no pauses took the item up again, and since when it was active isn't
+    /// known: that pause is kept but covers no month, so those it returns are owed.
+    ///
     /// # Errors
     ///
-    /// Backend failures, including an item that does not exist or is paused already.
+    /// Backend failures, including an item that does not exist.
     pub async fn begin_bill_pause(
         &mut self,
         item: PlannedItemId,
         month: CalendarMonth,
-    ) -> Result<(), StoreError> {
-        begin(&mut self.tx, item, month).await
+    ) -> Result<Option<BillPauseRecord>, StoreError> {
+        let left_open = sqlx::query(
+            "UPDATE planned_item_pauses SET resumed_in = paused_in \
+             WHERE item_id = ? AND resumed_in IS NULL AND paused_in <> ? RETURNING *",
+        )
+        .bind(item.to_string())
+        .bind(month.to_string())
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        begin(&mut self.tx, item, month).await?;
+        let left_open = left_open.as_ref().map(from_row).transpose()?;
+        Ok(left_open.map(|pause| BillPauseRecord {
+            resumed_in: Some(month),
+            ..pause
+        }))
     }
 
     /// Writes that `item`, paused until now, is taken up again in `month`, and returns the pause
-    /// that ends.
+    /// that ends. `None` when none is written, as something that writes no pauses paused the item:
+    /// since when isn't known, so no month is forgiven.
     ///
     /// # Errors
     ///
-    /// `NotFound` if it isn't paused; backend failures.
+    /// Backend failures.
     pub async fn end_bill_pause(
         &mut self,
         item: PlannedItemId,
         month: CalendarMonth,
-    ) -> Result<BillPauseRecord, StoreError> {
+    ) -> Result<Option<BillPauseRecord>, StoreError> {
         let row = sqlx::query(
             "UPDATE planned_item_pauses SET resumed_in = ? \
              WHERE item_id = ? AND resumed_in IS NULL RETURNING *",
         )
         .bind(month.to_string())
         .bind(item.to_string())
-        .fetch_one(&mut *self.tx)
+        .fetch_optional(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        from_row(&row)
+        row.as_ref().map(from_row).transpose()
     }
 }

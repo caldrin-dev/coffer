@@ -56,7 +56,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use coffer_domain::time::{Clock as _, SystemClock};
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
@@ -186,12 +185,10 @@ impl Store {
             .map_err(StoreError::backend)?;
         let mut rebuild_claim = path.as_os_str().to_owned();
         rebuild_claim.push(".rebuild-lock");
-        let store = Self {
+        Ok(Self {
             pool,
             rebuild_claim: Path::new(&rebuild_claim).into(),
-        };
-        bills::settled::copy_waiting(&store, SystemClock.now()).await?;
-        Ok(store)
+        })
     }
 
     /// Whether the database answers a trivial query.

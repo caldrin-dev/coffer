@@ -4,9 +4,14 @@
 use std::path::Path;
 
 use coffer_domain::audit::{AuditActor, AuditValue};
-use coffer_store::{AuditFilter, PageRequest, Store};
-use sqlx::SqlitePool;
+use coffer_domain::bills::{BillAnswer, BillId, BillSaid};
+use coffer_domain::plan::SettlementKind;
+use coffer_store::{AuditFilter, BillAnswerRecord, PageRequest, RunsThrough, SaidBy, Store};
+use jiff::Timestamp;
+use jiff::civil::date;
+use jiff::tz::TimeZone;
 use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{AssertSqlSafe, SqlitePool};
 
 use crate::account_belonging::{dump, dump_all};
 use crate::plan_tiers::migrations_up_to;
@@ -171,12 +176,28 @@ async fn assert_every_answer(store: &Store) {
     assert!(found == expected, "one answer for each date settled");
 }
 
-/// The first of the month before the one it is where a month comes last, at UTC-12.
-async fn month_before_where_it_is_latest(pool: &SqlitePool) -> String {
-    sqlx::query_scalar("SELECT date('now', '-12 hours', 'start of month', '-1 month')")
-        .fetch_one(pool)
-        .await
-        .unwrap()
+/// A database at 0047 that holds the seed, at `path`.
+async fn seeded(path: &Path) -> SqlitePool {
+    let old = pool(path).await;
+    migrations_up_to(47).run(&old).await.unwrap();
+    sqlx::raw_sql(SEED).execute(&old).await.unwrap();
+    old
+}
+
+/// Opens the database at `path` as a server does that starts at `at`, by its default zone.
+async fn started_at(path: &Path, at: &str, default_zone: &str) -> Store {
+    let store = Store::open(path).await.unwrap();
+    let at = at.parse().unwrap();
+    let today = RunsThrough::HouseholdDay {
+        at,
+        default_zone: TimeZone::get(default_zone).unwrap(),
+    };
+    store.answer_old_settlements(&today, at).await.unwrap();
+    store
+}
+
+async fn started(path: &Path) -> Store {
+    started_at(path, "2026-12-15T12:00:00Z", "UTC").await
 }
 
 /// The settlements still listed as no answer, and why, `waits` for one to try again.
@@ -247,14 +268,12 @@ async fn a_settlement_that_cannot_be_read_waits_for_the_next_opening() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("coffer.db");
-        let old = pool(&path).await;
-        migrations_up_to(47).run(&old).await.unwrap();
-        sqlx::raw_sql(SEED).execute(&old).await.unwrap();
+        let old = seeded(&path).await;
         sqlx::query(breaks).execute(&old).await.unwrap();
         old.close().await;
 
         for _ in 0..2 {
-            let store = Store::open(&path).await.unwrap();
+            let store = started(&path).await;
             assert_copied(&store, [5, 9, 3, 1, 1]).await;
             let answers = store.bill_records().await.unwrap().answers.len();
             assert_eq!(answers, ANSWERS.len() - 1, "{what}: the others");
@@ -263,9 +282,289 @@ async fn a_settlement_that_cannot_be_read_waits_for_the_next_opening() {
         assert!(left(&new).await.iter().any(|one| one == waiting), "{what}");
         sqlx::query(mends).execute(&new).await.unwrap();
 
-        let store = Store::open(&path).await.unwrap();
+        let store = started(&path).await;
         assert_every_answer(&store).await;
         assert_copied(&store, [1, 1, 0, 0, 0]).await;
+    }
+}
+
+/// A settlement whose second date fails gives none of its answers, and the others all of theirs.
+/// The next start completes it.
+#[tokio::test]
+async fn a_settlement_is_copied_whole_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coffer.db");
+    let old = failing_on_the_second_of_four_dates(&path).await;
+
+    let store = started(&path).await;
+
+    let answers = store.bill_records().await.unwrap().answers;
+    assert!(
+        answers.iter().all(|one| !is_item(one, "10")),
+        "none of its four"
+    );
+    assert_eq!(answers.len(), ANSWERS.len() - 4, "all of the others");
+    assert_copied(&store, [5, 6, 3, 1, 1]).await;
+    assert_eq!(left(&old).await[0], "10 2026-10 waits");
+
+    sqlx::query("DROP TRIGGER second_fails")
+        .execute(&old)
+        .await
+        .unwrap();
+    let store = started(&path).await;
+    assert_every_answer(&store).await;
+    assert_copied(&store, [1, 4, 0, 0, 0]).await;
+}
+
+/// The seed, migrated, where the second of the four answers of item 10 can't be written.
+async fn failing_on_the_second_of_four_dates(path: &Path) -> SqlitePool {
+    let old = seeded(path).await;
+    migrations_up_to(48).run(&old).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE TRIGGER second_fails BEFORE INSERT ON bill_answers \
+         WHEN NEW.due_on = '2026-10-12' AND NEW.item_id LIKE '%10' \
+         BEGIN SELECT RAISE(ABORT, 'the second fails'); END",
+    )
+    .execute(&old)
+    .await
+    .unwrap();
+    old
+}
+
+fn is_item(one: &BillAnswerRecord, item: &str) -> bool {
+    one.answer.bill.item.to_string().ends_with(item)
+}
+
+/// The settlements on the list that are no more, or say something else: which, why they gave no
+/// answer, and what they said, by whom and when.
+async fn kept_aside(pool: &SqlitePool) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT substr(item_id, -2) || ' ' || month || ' ' || gives_none || ' ' || kind || ' ' \
+         || substr(settled_by_member, -2) || ' ' || coalesce(substr(settled_by_agent, -2), '-') \
+         || ' ' || settled_at \
+         FROM settlements_to_answer WHERE kind IS NOT NULL ORDER BY item_id, month",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// What an old settlement said, by whom and when stays listed when a change of plan ends it before
+/// it gave an answer, or another replaces it, whatever becomes of that one.
+#[tokio::test]
+async fn an_old_settlement_that_gave_no_answer_outlives_its_end_and_its_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coffer.db");
+    let old = failing_on_the_second_of_four_dates(&path).await;
+    sqlx::query("UPDATE planned_item_settlements SET settled_by_agent = ? WHERE settled_at = 170")
+        .bind(BOBS_TOKEN)
+        .execute(&old)
+        .await
+        .unwrap();
+    let store = started(&path).await;
+    let settlements = store.settlements().await.unwrap();
+    let of = |at: i64| {
+        let mut all = settlements.iter();
+        let found = all.find(|one| one.settled_at.as_millisecond() == at);
+        found.unwrap().clone()
+    };
+    let (waiting, no_date, not_a_bill, other) = (of(100), of(160), of(170), of(150));
+
+    let mut tx = store.begin().await.unwrap();
+    for ended in [&waiting, &not_a_bill] {
+        tx.end_settlement(ended.item, ended.month).await.unwrap();
+    }
+    let mut again = no_date.clone();
+    again.kind = SettlementKind::Skipped;
+    again.settled_at = "2026-12-16T12:00:00Z".parse().unwrap();
+    tx.put_settlement(&again).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let kept = [
+        "10 2026-10 ended paid a1 - 100",
+        "16 2026-10 no_date paid a1 - 160",
+        "17 2026-10 not_a_bill paid a1 b1 170",
+    ];
+    assert_eq!(kept_aside(&old).await, kept);
+
+    // The one that replaced it ends, and the next is taken back: neither is the old one.
+    let mut tx = store.begin().await.unwrap();
+    tx.end_settlement(again.item, again.month).await.unwrap();
+    tx.put_settlement(&again).await.unwrap();
+    tx.delete_settlement(again.item, again.month).await.unwrap();
+    // This one a person takes back while it still stands, so it goes.
+    tx.delete_settlement(other.item, other.month).await.unwrap();
+    tx.commit().await.unwrap();
+    sqlx::query("DROP TRIGGER second_fails")
+        .execute(&old)
+        .await
+        .unwrap();
+    let store = started(&path).await;
+    assert_eq!(kept_aside(&old).await, kept);
+    assert!(!left(&old).await.iter().any(|one| one.starts_with("15")));
+    // The plan has changed since, so which dates it spoke of isn't known any more.
+    let answers = store.bill_records().await.unwrap().answers;
+    assert!(answers.iter().all(|one| !is_item(one, "10")));
+}
+
+/// What somebody said of a date since is the last word on it: the copy of an old settlement that
+/// had to wait leaves it.
+#[tokio::test]
+async fn a_late_copy_leaves_what_was_said_since() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coffer.db");
+    let old = failing_on_the_second_of_four_dates(&path).await;
+    let store = started(&path).await;
+    sqlx::query("DROP TRIGGER second_fails")
+        .execute(&old)
+        .await
+        .unwrap();
+    let settlements = store.settlements().await.unwrap();
+    let waiting = settlements
+        .iter()
+        .find(|one| one.month.to_string() == "2026-10");
+    let waiting = waiting.unwrap();
+    let said = |day, at| BillAnswerRecord {
+        answer: BillAnswer {
+            bill: BillId {
+                item: waiting.item,
+                on: date(2026, 10, day),
+            },
+            said: BillSaid::Skipped,
+        },
+        by: SaidBy {
+            member: waiting.member,
+            agent: None,
+        },
+        at: Timestamp::from_millisecond(at).unwrap(),
+    };
+    let (before, since) = (said(5, 99), said(12, 101));
+    let mut tx = store.begin().await.unwrap();
+    for one in [&before, &since] {
+        tx.put_bill_answer(one).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    let store = started(&path).await;
+
+    let mut answers = store.bill_records().await.unwrap().answers;
+    answers.retain(|one| is_item(one, "10"));
+    assert_eq!(answers.len(), 4);
+    assert!(answers[1] == since, "said since");
+    for (nth, one) in answers.iter().enumerate().filter(|&(nth, _)| nth != 1) {
+        let is_the_settlements =
+            one.answer.said == BillSaid::PaidAnotherWay && one.at == waiting.settled_at;
+        assert!(is_the_settlements, "date {nth}");
+    }
+}
+
+/// A one-off is read as it stands in the household's month, which is the same whoever asks: a bill
+/// of November that is income from January on is a bill until January has come to the household.
+#[tokio::test]
+async fn the_copy_reads_a_one_off_in_the_month_of_the_household() {
+    const ONE_OFF: &str = "
+INSERT INTO planned_items (id, name, active, item_type, one_off_on, created_at, updated_at)
+    VALUES ('019a0000-0000-7000-8000-000000000018', 'Turned round', 1, 'one_off', '2026-11-20',
+        1, 1);
+INSERT INTO planned_item_versions (item_id, seq, effective_from, written_on, amount_minor,
+        currency, direction, category_id, spending, tier) VALUES
+    ('019a0000-0000-7000-8000-000000000018', 1, '2026-11', '2026-11-01', 10000, 'USD',
+        'outflow', '019a0000-0000-7000-8000-0000000000d1', NULL, 'must_pay'),
+    ('019a0000-0000-7000-8000-000000000018', 2, '2027-01', '2026-12-01', 10000, 'USD',
+        'inflow', '019a0000-0000-7000-8000-0000000000d1', NULL, NULL);
+INSERT INTO planned_item_settlements (item_id, month, kind, settled_by_member, settled_at)
+    VALUES ('019a0000-0000-7000-8000-000000000018', '2026-11', 'paid',
+        '019a0000-0000-7000-8000-0000000000a1', 180);
+";
+    let (last_of_december, first_of_january) = ("2026-12-31T20:00:00Z", "2027-01-01T03:00:00Z");
+    let (auckland, new_york) = ("Pacific/Auckland", "America/New_York");
+    for (at, default_zone, chosen, is_a_bill) in [
+        (last_of_december, "UTC", None, true),
+        (last_of_december, auckland, None, false),
+        (last_of_december, "UTC", Some(auckland), false),
+        (first_of_january, "UTC", None, false),
+        (first_of_january, new_york, None, true),
+        (first_of_january, auckland, Some(new_york), true),
+    ] {
+        let case = format!("{at}, {default_zone}, {chosen:?}");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("coffer.db");
+        let old = seeded(&path).await;
+        sqlx::raw_sql(ONE_OFF).execute(&old).await.unwrap();
+        choose_zone(&old, chosen).await;
+
+        let store = started_at(&path, at, default_zone).await;
+
+        let answers = store.bill_records().await.unwrap().answers;
+        let answered = answers.iter().any(|one| is_item(one, "18"));
+        assert_eq!(answered, is_a_bill, "{case}");
+        let listed = left(&old).await;
+        let listed = listed.iter().any(|one| one == "18 2026-11 not_a_bill");
+        assert_eq!(listed, !is_a_bill, "{case}");
+    }
+}
+
+/// A zone that can't be read says nothing of the settlements: they wait, and the server starts.
+#[tokio::test]
+async fn old_settlements_wait_while_the_zone_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coffer.db");
+    let old = seeded(&path).await;
+    choose_zone(&old, Some("Nowhere/Known")).await;
+
+    let store = started(&path).await;
+    assert!(store.bill_records().await.unwrap().answers.is_empty());
+
+    choose_zone(&old, None).await;
+    assert_every_answer(&started(&path).await).await;
+}
+
+async fn choose_zone(pool: &SqlitePool, name: Option<&str>) {
+    sqlx::query(
+        "INSERT INTO household_settings (id, include_income, default_horizon_months, \
+         stale_after_days, timezone) VALUES (1, 1, 3, 7, ?) \
+         ON CONFLICT (id) DO UPDATE SET timezone = excluded.timezone",
+    )
+    .bind(name)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The migration's own day, at the instants around which the last place on Earth turns a month.
+#[tokio::test]
+async fn items_owe_from_the_month_before_the_upgrade() {
+    for (now, owed_from, paused_in) in [
+        ("2026-12-15 12:00:00", "2026-11-01", "2026-10"),
+        ("2027-01-01 11:59:59", "2026-11-01", "2026-10"),
+        ("2027-01-01 12:00:00", "2026-12-01", "2026-11"),
+        ("2027-03-31 23:00:00", "2027-02-01", "2027-01"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let old = seeded(&dir.path().join("coffer.db")).await;
+        let all = migrations_up_to(48);
+        let bills = all.iter().find(|one| one.version == 48).unwrap();
+        let sql = bills.sql.as_str();
+        assert_eq!(sql.matches("'now'").count(), 1, "one clock to set");
+        let at_now = sql.replace("'now'", &format!("'{now}'"));
+        sqlx::raw_sql(AssertSqlSafe(at_now))
+            .execute(&old)
+            .await
+            .unwrap();
+
+        let found: Vec<String> = sqlx::query_scalar("SELECT DISTINCT owed_from FROM planned_items")
+            .fetch_all(&old)
+            .await
+            .unwrap();
+        assert_eq!(found, [owed_from], "{now}");
+        let paused: Vec<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT substr(item_id, -2), paused_in, resumed_in FROM planned_item_pauses",
+        )
+        .fetch_all(&old)
+        .await
+        .unwrap();
+        let the_paused_one = ("14".to_owned(), paused_in.to_owned(), None);
+        assert_eq!(paused, [the_paused_one], "{now}: every month it could owe");
     }
 }
 
@@ -273,14 +572,11 @@ async fn a_settlement_that_cannot_be_read_waits_for_the_next_opening() {
 async fn every_settlement_becomes_answers_and_no_row_is_lost() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("coffer.db");
-    let old = pool(&path).await;
-    migrations_up_to(47).run(&old).await.unwrap();
-    sqlx::raw_sql(SEED).execute(&old).await.unwrap();
+    let old = seeded(&path).await;
     let before = dump_all(&old).await;
-    let month_before = month_before_where_it_is_latest(&old).await;
     old.close().await;
 
-    let store = Store::open(&path).await.unwrap();
+    let store = started(&path).await;
 
     assert_every_answer(&store).await;
     assert_copied(&store, [6, 10, 3, 1, 0]).await;
@@ -310,29 +606,6 @@ async fn every_settlement_becomes_answers_and_no_row_is_lost() {
         .await
         .unwrap();
     assert_eq!(orphans, 0, "no row is orphaned");
-    let owed_from: Vec<String> = sqlx::query_scalar("SELECT DISTINCT owed_from FROM planned_items")
-        .fetch_all(&new)
-        .await
-        .unwrap();
-    // The two differ only when a month turned at UTC-12 while this ran.
-    let expected = [month_before, month_before_where_it_is_latest(&new).await];
-    assert_eq!(owed_from.len(), 1, "one day for all");
-    assert!(
-        expected.contains(&owed_from[0]),
-        "owed from the month before on"
-    );
-    let paused: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT substr(item_id, -2), date(paused_in || '-01', '+1 month'), resumed_in \
-         FROM planned_item_pauses",
-    )
-    .fetch_all(&new)
-    .await
-    .unwrap();
-    assert_eq!(
-        paused,
-        [("14".to_owned(), owed_from[0].clone(), None)],
-        "the paused one, for every month it could owe"
-    );
     let marked: i64 =
         sqlx::query_scalar("SELECT count(*) FROM planned_item_versions WHERE is_approximate <> 0")
             .fetch_one(&new)
@@ -346,13 +619,11 @@ async fn every_settlement_becomes_answers_and_no_row_is_lost() {
 async fn an_upgrade_stopped_half_way_goes_on_at_the_next_opening() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("coffer.db");
-    let old = pool(&path).await;
-    migrations_up_to(47).run(&old).await.unwrap();
-    sqlx::raw_sql(SEED).execute(&old).await.unwrap();
+    let old = seeded(&path).await;
     migrations_up_to(48).run(&old).await.unwrap();
     old.close().await;
 
-    let store = Store::open(&path).await.unwrap();
+    let store = started(&path).await;
     assert_every_answer(&store).await;
 
     // What is taken back later isn't copied again.
@@ -361,7 +632,7 @@ async fn an_upgrade_stopped_half_way_goes_on_at_the_next_opening() {
     tx.delete_bill_answer(gone).await.unwrap();
     tx.commit().await.unwrap();
     drop(store);
-    let again = Store::open(&path).await.unwrap();
+    let again = started(&path).await;
     assert_eq!(
         again.bill_records().await.unwrap().answers.len(),
         ANSWERS.len() - 1

@@ -39,6 +39,7 @@ use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 
 mod patch;
+mod pauses;
 mod progress;
 
 pub use self::progress::GoalProgress;
@@ -558,16 +559,8 @@ impl Ledger {
             let goal = GoalProgress::of(&current, &used, today);
             return Ok(PlannedItemView::new(&current, views_of(&settlements), goal));
         }
-        match changes.active {
-            Some(false) => tx.begin_bill_pause(id, this_month).await?,
-            Some(true) => {
-                if let Some((first, last)) = tx.end_bill_pause(id, this_month).await?.months() {
-                    audited = audited
-                        .set("not_owed_from", first.to_string())
-                        .set("not_owed_through", last.to_string());
-                }
-            }
-            None => {}
+        if let Some(active) = changes.active {
+            audited = pauses::record(&mut tx, id, this_month, active, audited).await?;
         }
         tx.update_planned_item(id, changes, now).await?;
         if let Some(new) = schedule {

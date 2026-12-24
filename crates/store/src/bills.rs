@@ -290,17 +290,19 @@ async fn records(
     })
 }
 
-/// Writes an answer, replacing the one its bill has.
+/// Writes an answer, replacing the one its bill has. `of_settlement` when the settlement its month
+/// has gives it.
 async fn put_answer(
     conn: &mut SqliteConnection,
     record: &BillAnswerRecord,
+    of_settlement: bool,
 ) -> Result<(), StoreError> {
     sqlx::query(
-        "INSERT INTO bill_answers (item_id, due_on, said, said_by_member, said_by_agent, said_at) \
-         VALUES (?, ?, ?, ?, ?, ?) \
+        "INSERT INTO bill_answers (item_id, due_on, said, said_by_member, said_by_agent, said_at, \
+         of_settlement) VALUES (?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT (item_id, due_on) DO UPDATE SET said = excluded.said, \
          said_by_member = excluded.said_by_member, said_by_agent = excluded.said_by_agent, \
-         said_at = excluded.said_at",
+         said_at = excluded.said_at, of_settlement = excluded.of_settlement",
     )
     .bind(record.answer.bill.item.to_string())
     .bind(record.answer.bill.on.to_string())
@@ -308,6 +310,7 @@ async fn put_answer(
     .bind(record.by.member.to_string())
     .bind(record.by.agent.map(|agent| agent.to_string()))
     .bind(record.at.as_millisecond())
+    .bind(of_settlement)
     .execute(conn)
     .await
     .map_err(StoreError::from_sqlx)?;
@@ -398,7 +401,7 @@ impl StoreTx {
     ///
     /// Backend failures, including an item that does not exist.
     pub async fn put_bill_answer(&mut self, record: &BillAnswerRecord) -> Result<(), StoreError> {
-        put_answer(&mut self.tx, record).await
+        put_answer(&mut self.tx, record, false).await
     }
 
     /// Takes back what was said of `bill`.

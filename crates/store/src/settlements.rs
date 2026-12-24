@@ -113,15 +113,16 @@ impl StoreTx {
     }
 
     /// Writes a settlement, replacing the one its item already has for that month, and the answer it
-    /// gives about each bill of the month, on the dates the item has there now.
+    /// gives about each bill of the month, on the dates the item has there now. It is the last word
+    /// on those. What was said of other dates stays.
     ///
     /// # Errors
     ///
     /// `NotFound` for an item that does not exist; backend failures.
     pub async fn put_settlement(&mut self, record: &SettlementRecord) -> Result<(), StoreError> {
         let item = planned_items::fetch(&mut self.tx, record.item, record.month).await?;
-        settled::write(&mut self.tx, record, &item).await?;
-        settled::no_longer_waits(&mut self.tx, record.item, record.month).await?;
+        settled::let_go(&mut self.tx, record.item, record.month).await?;
+        settled::write(&mut self.tx, record, &item, false).await?;
         sqlx::query(
             "INSERT INTO planned_item_settlements \
              (item_id, month, kind, settled_by_member, settled_by_agent, settled_at) \
@@ -143,7 +144,8 @@ impl StoreTx {
         Ok(())
     }
 
-    /// Deletes `item`'s settlement for `month`, with the answers it gave.
+    /// Deletes `item`'s settlement for `month`, which a person takes back, with the answers it gave
+    /// and no other.
     ///
     /// # Errors
     ///
@@ -154,11 +156,13 @@ impl StoreTx {
         month: CalendarMonth,
     ) -> Result<(), StoreError> {
         delete(&mut self.tx, item, month).await?;
-        settled::take_back(&mut self.tx, item, month).await
+        settled::take_back(&mut self.tx, item, month).await?;
+        settled::no_longer_waits(&mut self.tx, item, month).await
     }
 
     /// Deletes `item`'s settlement for `month` because the plan changed, and leaves the answers it
-    /// gave: a change of plan never changes what was said to be paid.
+    /// gave: a change of plan never changes what was said to be paid. One that an upgrade couldn't
+    /// make answers of stays on the list of those, with what it said, by whom and when.
     ///
     /// # Errors
     ///
@@ -168,6 +172,7 @@ impl StoreTx {
         item: PlannedItemId,
         month: CalendarMonth,
     ) -> Result<(), StoreError> {
+        settled::let_go(&mut self.tx, item, month).await?;
         delete(&mut self.tx, item, month).await
     }
 }

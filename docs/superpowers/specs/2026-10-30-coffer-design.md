@@ -1696,7 +1696,7 @@ transfer or from an account coffer doesn't track, and the safe default of R9 wou
 count it until the month ends. A settlement records that one item's occurrences in one
 calendar month are `paid` or `skipped`, with who and when, in a table keyed by item and
 month. The same transaction writes an answer on each date the item has in that month, and takes
-them back when somebody takes back the settlement, but not when a change of plan ends it, in the tables of the
+them back when somebody takes back the settlement, but not when a change of plan ends it, nor any that an earlier settlement gave, in the tables of the
 [bill matching design](2026-12-23-coffer-bill-matching-design.md) §5: `bill_payments`,
 `bill_answers`, `bill_refusals`, `bill_names` and `bill_amounts`, with each item's `owed_from`
 and `planned_item_pauses`. Nothing reads those yet. A settlement never changes the item and is deleted with it. Only a recurring bill or a one-off

@@ -162,6 +162,114 @@ async fn an_end_moved_back_and_taken_away_leaves_the_answers_given() {
     }
 }
 
+/// Taking back a settlement takes back what it said, and nothing an earlier one did that a change
+/// of plan ended. Of a date both spoke of, the last word is what is taken back.
+#[tokio::test]
+async fn taking_back_a_settlement_leaves_the_answers_of_one_that_ended() {
+    let world = settling_world().await;
+    let item = with(recurring(world.expense), "schedule", weekly(None));
+    let id = world.create(&item).await;
+    world.settled(&id, "2027-01").await;
+    let sooner = json!({"schedule": weekly(Some("2027-01-15"))});
+    world.patch(&id, &sooner).await;
+    assert!(world.months_of(&id).await.is_empty(), "it ended");
+    let paid = |day| (date(2027, 1, day), BillSaid::PaidAnotherWay);
+    let skipped = |day| (date(2027, 1, day), BillSaid::Skipped);
+
+    let skip = json!({"kind": "skipped"});
+    let (status, _) = world
+        .put_settlement(&world.admin, &id, "2027-01", &skip)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let both = [skipped(4), skipped(11), paid(18), paid(25)];
+    assert_eq!(world.answers().await, both, "each date's last word");
+
+    let gone = uri(&id, "2027-01");
+    let (status, _) = world.call(Method::DELETE, &gone, &world.admin, None).await;
+    assert!(status.is_success());
+    world.patch(&id, &json!({"schedule": weekly(None)})).await;
+    assert_eq!(world.answers().await, [paid(18), paid(25)]);
+}
+
+/// Marking a month another way speaks of the dates it has by then. What was said before of the
+/// others isn't the new settlement's to take back.
+#[tokio::test]
+async fn taking_back_a_settlement_leaves_the_answers_of_the_one_it_replaced() {
+    let world = settling_world().await;
+    let item = with(recurring(world.expense), "schedule", weekly(None));
+    let id = world.create(&item).await;
+    world.settled(&id, "2026-12").await;
+    let ended = json!({"schedule": weekly(Some("2026-12-15"))});
+    world.patch(&id, &ended).await;
+    assert_eq!(world.months_of(&id).await, ["2026-12"], "it stands");
+    let skip = json!({"kind": "skipped"});
+    let (status, _) = world
+        .put_settlement(&world.admin, &id, "2026-12", &skip)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let gone = uri(&id, "2026-12");
+    let (status, _) = world.call(Method::DELETE, &gone, &world.admin, None).await;
+
+    assert!(status.is_success());
+    assert_eq!(
+        world.answers().await,
+        mondays_of_december(BillSaid::PaidAnotherWay, &[21, 28])
+    );
+}
+
+/// A coffer older than the pauses, left running during the upgrade, changes an item and writes no
+/// pause. Resuming and pausing still work, forgive only what is known to have been paused, and say
+/// so in the entry of the change.
+#[tokio::test]
+async fn an_item_whose_pauses_disagree_with_it_can_be_paused_and_resumed() {
+    const SET_ACTIVE: &str = "UPDATE planned_items SET active = 1 WHERE id = ?";
+    const SET_PAUSED: &str = "UPDATE planned_items SET active = 0 WHERE id = ?";
+    let world = settling_world().await;
+    let store = &world.server.store;
+    let on_day = |day: &str| world.server.clock.set(at(&format!("{day}T12:00:00Z")));
+    let entry_says = async |field: &str| {
+        let entry = world.audit().await.remove(0);
+        let change = entry.changes.iter().find(|(name, _)| *name == field);
+        change.map(|(_, change)| change.after.clone())
+    };
+
+    // Paused with no pause written.
+    let id = world.create(&long_running(world.expense)).await;
+    let owed_from = world.owed_from(&id).await;
+    store
+        .execute_unchecked_for_tests(SET_PAUSED, &id)
+        .await
+        .unwrap();
+    on_day("2027-04-10");
+    world.patch(&id, &json!({"active": true})).await;
+    assert_eq!(entry_says("pause_start_unknown").await, Some(true.into()));
+    assert_eq!(entry_says("not_owed_from").await, None);
+    assert!(store.bill_records().await.unwrap().pauses.is_empty());
+    assert_eq!(world.owed_from(&id).await, owed_from);
+
+    // Resumed with the pause left open: since when it was active isn't known.
+    world.patch(&id, &json!({"active": false})).await;
+    store
+        .execute_unchecked_for_tests(SET_ACTIVE, &id)
+        .await
+        .unwrap();
+    on_day("2027-08-10");
+    world.patch(&id, &json!({"active": false})).await;
+    assert_eq!(entry_says("owed_again_from").await, Some("2027-05".into()));
+    assert_eq!(
+        entry_says("owed_again_through").await,
+        Some("2027-07".into())
+    );
+    on_day("2027-10-10");
+    world.patch(&id, &json!({"active": true})).await;
+    assert_eq!(entry_says("not_owed_from").await, Some("2027-09".into()));
+    assert_eq!(entry_says("not_owed_through").await, Some("2027-09".into()));
+    let pauses = store.bill_records().await.unwrap().pauses;
+    let months: Vec<_> = pauses.iter().map(|one| one.months().is_some()).collect();
+    assert_eq!(months, [false, true], "the first is kept, and covers none");
+}
+
 /// Nobody said a word of the dates an end taken away brings into a month settled before.
 #[tokio::test]
 async fn a_date_brought_into_a_settled_month_is_unanswered() {

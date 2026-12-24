@@ -57,7 +57,9 @@ BEGIN
     SELECT RAISE(ABORT, 'the links of a transaction add up to more than it');
 END;
 
--- What somebody said of a bill: one word for each, the last.
+-- What somebody said of a bill: one word for each, the last. `of_settlement` marks what the
+-- settlement its month has now said: taking that back takes these back and no others. Once the
+-- settlement ends or another replaces it, its answers are nobody's to take back but one by one.
 CREATE TABLE bill_answers (
     item_id TEXT NOT NULL REFERENCES planned_items (id) ON DELETE CASCADE,
     due_on TEXT NOT NULL
@@ -67,7 +69,9 @@ CREATE TABLE bill_answers (
     said_by_member TEXT NOT NULL REFERENCES members (id),
     said_by_agent TEXT REFERENCES agent_tokens (id),
     said_at INTEGER NOT NULL,
-    PRIMARY KEY (item_id, due_on)
+    of_settlement INTEGER NOT NULL CHECK (of_settlement IN (0, 1)),
+    PRIMARY KEY (item_id, due_on),
+    CHECK (of_settlement = 0 OR said IN ('paid_another_way', 'skipped'))
 ) STRICT, WITHOUT ROWID;
 
 -- "This payment isn't that item's."
@@ -185,17 +189,27 @@ INSERT INTO planned_item_pauses (item_id, paused_in)
 SELECT id, strftime('%Y-%m', owed_from, '-1 month') FROM planned_items WHERE active = 0;
 
 -- The settlements that aren't answers yet. Which dates a month holds is worked out by the
--- domain's rule of schedules, never a second one written here, so opening the database copies
--- them, in one transaction that also takes them out of this list. What stays on it is one that
--- can't be read, which each opening tries again, and one that gives no answer, with why: its item
+-- domain's rule of schedules, never a second one written here, so the server copies them as it
+-- starts, in one transaction that also takes them out of this list. What stays on it is one that
+-- can't be read, which each start tries again, and one that gives no answer, with why: its item
 -- has no date in that month, or is a budget or income in it, where a settlement says nothing.
+--
+-- What one said is in `planned_item_settlements` while it stands there. When a change of plan ends
+-- it or another replaces it, this is the only place left that says so, and takes it over, with who
+-- and when. One still waiting then has `ended`: the dates it spoke of may be gone.
 CREATE TABLE settlements_to_answer (
-    item_id TEXT NOT NULL,
+    item_id TEXT NOT NULL REFERENCES planned_items (id) ON DELETE CASCADE,
     month TEXT NOT NULL,
-    gives_none TEXT CHECK (gives_none IN ('no_date', 'not_a_bill')),
+    gives_none TEXT CHECK (gives_none IN ('no_date', 'not_a_bill', 'ended')),
+    kind TEXT CHECK (kind IN ('paid', 'skipped')),
+    settled_by_member TEXT REFERENCES members (id),
+    settled_by_agent TEXT REFERENCES agent_tokens (id),
+    settled_at INTEGER,
     PRIMARY KEY (item_id, month),
-    FOREIGN KEY (item_id, month)
-        REFERENCES planned_item_settlements (item_id, month) ON DELETE CASCADE
+    CHECK ((kind IS NULL) = (settled_by_member IS NULL)),
+    CHECK ((kind IS NULL) = (settled_at IS NULL)),
+    CHECK (kind IS NOT NULL OR settled_by_agent IS NULL),
+    CHECK (kind IS NULL OR gives_none IS NOT NULL)
 ) STRICT, WITHOUT ROWID;
 
 INSERT INTO settlements_to_answer (item_id, month)

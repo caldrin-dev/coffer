@@ -7,19 +7,18 @@ use coffer_domain::bills::{BillAnswer, BillId, BillSaid};
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::{CalendarMonth, PlanTerms};
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use sqlx::{Connection as _, SqliteConnection};
 
 use super::{BillAnswerRecord, SaidBy};
 use crate::planned_items::{self, PlannedItemRecord};
 use crate::settlements::{self, SettlementRecord};
-use crate::{Store, StoreError, StoreTx};
+use crate::{RunsThrough, Store, StoreError, StoreTx};
 
 /// Who the audit log says made the copy: nobody asked for it.
 const COPIED_BY: &str = "system:bills";
 
-/// Takes back the answers a settlement of `month` gives. "That was all of it" and "still owed" are
-/// never a settlement's, and stay.
+/// Takes back the answers the settlement `month` has gave. Those of an earlier one, which a change
+/// of plan ended or which this one replaced, and what somebody said of one bill, stay.
 pub(crate) async fn take_back(
     conn: &mut SqliteConnection,
     item: PlannedItemId,
@@ -27,12 +26,44 @@ pub(crate) async fn take_back(
 ) -> Result<(), StoreError> {
     sqlx::query(
         "DELETE FROM bill_answers WHERE item_id = ? AND substr(due_on, 1, 7) = ? \
-         AND said IN (?, ?)",
+         AND of_settlement = 1",
     )
     .bind(item.to_string())
     .bind(month.to_string())
-    .bind(BillSaid::PaidAnotherWay.as_str())
-    .bind(BillSaid::Skipped.as_str())
+    .execute(conn)
+    .await
+    .map_err(StoreError::from_sqlx)?;
+    Ok(())
+}
+
+/// Before the settlement `month` has ends or is replaced: its answers stay as they were given, and
+/// no later settlement takes them back. One an upgrade couldn't make answers of keeps what it
+/// said, by whom and when on the list of those, unless an earlier one is kept there.
+pub(crate) async fn let_go(
+    conn: &mut SqliteConnection,
+    item: PlannedItemId,
+    month: CalendarMonth,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE bill_answers SET of_settlement = 0 \
+         WHERE item_id = ? AND substr(due_on, 1, 7) = ? AND of_settlement = 1",
+    )
+    .bind(item.to_string())
+    .bind(month.to_string())
+    .execute(&mut *conn)
+    .await
+    .map_err(StoreError::from_sqlx)?;
+    sqlx::query(
+        "UPDATE settlements_to_answer SET gives_none = coalesce(gives_none, 'ended'), \
+         kind = settled.kind, settled_by_member = settled.settled_by_member, \
+         settled_by_agent = settled.settled_by_agent, settled_at = settled.settled_at \
+         FROM planned_item_settlements AS settled \
+         WHERE settled.item_id = settlements_to_answer.item_id \
+         AND settled.month = settlements_to_answer.month AND settlements_to_answer.kind IS NULL \
+         AND settlements_to_answer.item_id = ? AND settlements_to_answer.month = ?",
+    )
+    .bind(item.to_string())
+    .bind(month.to_string())
     .execute(conn)
     .await
     .map_err(StoreError::from_sqlx)?;
@@ -40,11 +71,13 @@ pub(crate) async fn take_back(
 }
 
 /// Says what `record` settles of each date `item` has in its month, and returns how many it has.
-/// Answers on dates the item no longer has stay as they were given.
+/// Answers on dates the item no longer has stay as they were given. `is_copy` when the month was
+/// settled some time ago: what was said of a date since then is the last word on it, and stays.
 pub(crate) async fn write(
     conn: &mut SqliteConnection,
     record: &SettlementRecord,
     item: &PlannedItemRecord,
+    is_copy: bool,
 ) -> Result<i64, StoreError> {
     let mut dates = 0;
     for on in item.schedules.occurrences_in(record.month) {
@@ -62,48 +95,54 @@ pub(crate) async fn write(
             },
             at: record.settled_at,
         };
-        settle_bill(conn, &answer).await?;
+        settle_bill(conn, &answer, is_copy).await?;
         dates += 1;
     }
     Ok(dates)
 }
 
 /// Writes one answer of a settled month, unless somebody said of that very bill what settling
-/// never says: that it is still owed, or that what was paid was all of it.
+/// never says: that it is still owed, or that what was paid was all of it. A copy leaves anything
+/// said after the month was settled too.
 async fn settle_bill(
     conn: &mut SqliteConnection,
     record: &BillAnswerRecord,
+    is_copy: bool,
 ) -> Result<(), StoreError> {
-    let said_apart: bool = sqlx::query_scalar(
+    let stays: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM bill_answers WHERE item_id = ? AND due_on = ? \
-         AND said IN (?, ?))",
+         AND (said IN (?, ?) OR (? AND said_at > ?)))",
     )
     .bind(record.answer.bill.item.to_string())
     .bind(record.answer.bill.on.to_string())
     .bind(BillSaid::StillOwed.as_str())
     .bind(BillSaid::PaidInFull.as_str())
+    .bind(is_copy)
+    .bind(record.at.as_millisecond())
     .fetch_one(&mut *conn)
     .await
     .map_err(StoreError::from_sqlx)?;
-    if said_apart {
+    if stays {
         return Ok(());
     }
-    super::put_answer(conn, record).await
+    super::put_answer(conn, record, true).await
 }
 
-/// Takes the settlement of `month` off the list an upgrade left to copy, now that its answers are
-/// written.
+/// Takes the settlement `month` has off the list an upgrade left to copy, now that its answers are
+/// written or a person took it back. One that ended or was replaced stays on it.
 pub(crate) async fn no_longer_waits(
     conn: &mut SqliteConnection,
     item: PlannedItemId,
     month: CalendarMonth,
 ) -> Result<(), StoreError> {
-    sqlx::query("DELETE FROM settlements_to_answer WHERE item_id = ? AND month = ?")
-        .bind(item.to_string())
-        .bind(month.to_string())
-        .execute(conn)
-        .await
-        .map_err(StoreError::from_sqlx)?;
+    sqlx::query(
+        "DELETE FROM settlements_to_answer WHERE item_id = ? AND month = ? AND kind IS NULL",
+    )
+    .bind(item.to_string())
+    .bind(month.to_string())
+    .execute(conn)
+    .await
+    .map_err(StoreError::from_sqlx)?;
     Ok(())
 }
 
@@ -134,49 +173,72 @@ enum Outcome {
 const NO_DATE: &str = "no_date";
 const NOT_A_BILL: &str = "not_a_bill";
 
-/// Copies into answers the settlements an upgrade left to copy, in one transaction with its audit
-/// entry: stopped half-way, the next opening does it. The settlements stay as they are. One that
-/// can't be read stays on the list for the next opening, and one that gives no answer stays on it
-/// with the reason, for whoever removes the old table (design §14, step 10).
-pub(crate) async fn copy_waiting(store: &Store, now: Timestamp) -> Result<(), StoreError> {
-    const WAITING: &str =
-        "SELECT EXISTS (SELECT 1 FROM settlements_to_answer WHERE gives_none IS NULL)";
-    // Without the write lock, which another process may hold: there is nearly always nothing.
-    let waiting: bool = sqlx::query_scalar(WAITING)
-        .fetch_one(&store.pool)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-    if !waiting {
-        return Ok(());
-    }
-    let today = TimeZone::UTC.to_datetime(now).date();
-    let this_month = CalendarMonth::of(today).map_err(StoreError::backend)?;
-    let mut tx = store.begin().await?;
-    let mut copied = Copied::default();
-    for record in settlements::waiting_for_answers(&mut tx.tx).await? {
-        match copy_one(&mut tx, record, this_month).await {
-            Ok(Outcome::Answered(answers)) => {
-                copied.settlements += 1;
-                copied.answers += answers;
-            }
-            Ok(Outcome::None(NOT_A_BILL)) => copied.not_a_bill += 1,
-            Ok(Outcome::None(_)) => copied.without_a_date += 1,
-            // The database itself failed, which says nothing of the row.
-            Err(fault) if fault.is_database_fault() => return Err(fault),
-            Err(_) => copied.unreadable += 1,
+impl Store {
+    /// Copies into answers the settlements an upgrade left to copy, in one transaction with its
+    /// audit entry: stopped half-way, the next start does it. The settlements stay as they are. One
+    /// that can't be read stays on the list for the next start, and one that gives no answer stays
+    /// on it with the reason, for whoever removes the old table (design §14, step 10).
+    ///
+    /// `today` is the household's day, as its month decides what a one-off is read as. The server
+    /// calls this as it starts, before a request can reach the database.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, but for a settlement, or a zone, that can't be read.
+    pub async fn answer_old_settlements(
+        &self,
+        today: &RunsThrough,
+        now: Timestamp,
+    ) -> Result<(), StoreError> {
+        const WAITING: &str =
+            "SELECT EXISTS (SELECT 1 FROM settlements_to_answer WHERE gives_none IS NULL)";
+        // Without the write lock, which another process may hold: there is nearly always nothing.
+        let waiting: bool = sqlx::query_scalar(WAITING)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        if !waiting {
+            return Ok(());
         }
+        let mut tx = self.begin().await?;
+        let today = match today.day(&mut tx).await {
+            Ok(today) => today,
+            Err(fault) if fault.is_database_fault() => return Err(fault),
+            Err(_) => {
+                tracing::warn!(
+                    "the household's time zone can't be read, so its settled months are not \
+                     answers yet; the next start tries again"
+                );
+                return Ok(());
+            }
+        };
+        let this_month = CalendarMonth::of(today).map_err(StoreError::backend)?;
+        let mut copied = Copied::default();
+        for record in settlements::waiting_for_answers(&mut tx.tx).await? {
+            match copy_one(&mut tx, record, this_month).await {
+                Ok(Outcome::Answered(answers)) => {
+                    copied.settlements += 1;
+                    copied.answers += answers;
+                }
+                Ok(Outcome::None(NOT_A_BILL)) => copied.not_a_bill += 1,
+                Ok(Outcome::None(_)) => copied.without_a_date += 1,
+                // The database itself failed, which says nothing of the row.
+                Err(fault) if fault.is_database_fault() => return Err(fault),
+                Err(_) => copied.unreadable += 1,
+            }
+        }
+        if copied.changed() {
+            tx.append_audit(now, &audit_entry(&copied)).await?;
+        }
+        tx.commit().await?;
+        if copied.unreadable > 0 {
+            tracing::warn!(
+                count = copied.unreadable,
+                "settled months that can't be read are not answers yet; the next start tries again"
+            );
+        }
+        Ok(())
     }
-    if copied.changed() {
-        tx.append_audit(now, &audit_entry(&copied)).await?;
-    }
-    tx.commit().await?;
-    if copied.unreadable > 0 {
-        tracing::warn!(
-            count = copied.unreadable,
-            "settled months that can't be read are not answers yet; the next start tries again"
-        );
-    }
-    Ok(())
 }
 
 /// Copies one settlement, whole or not at all.
@@ -194,7 +256,7 @@ async fn copy_one(
     };
     // One of a month that is a budget's or income's says nothing (spec §8.9 R9a).
     let outcome = if terms.may_settle(record.month, this_month) {
-        match write(&mut whole, &record, &item).await? {
+        match write(&mut whole, &record, &item, true).await? {
             0 => Outcome::None(NO_DATE),
             answers => Outcome::Answered(answers),
         }
