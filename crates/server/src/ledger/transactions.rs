@@ -1,6 +1,6 @@
-//! Transactions: creating and deleting manual ones, and the fields members
-//! and agents set on any — splits, payee, notes, review and assignee — with
-//! who categorized and who reviewed.
+//! Transactions: creating manual ones, and the fields members and agents set
+//! on any — splits, payee, notes, review and assignee — with who categorized
+//! and who reviewed. Deleting one is in [`deleting`].
 
 use std::collections::HashSet;
 
@@ -30,13 +30,14 @@ use jiff::civil::Date;
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
 
-use super::transfer_links::{check_splits_on_leg, refuse_deleting_leg};
+use super::transfer_links::check_splits_on_leg;
 use super::unseen::{hide_unseen_in_tx, keep_unseen_links, splits_as_shown};
 use super::{Ledger, LedgerError, audit, complete_created};
 use crate::canonical::by_hand::ask_about_entered;
-use crate::canonical::drop_candidate;
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
+
+mod deleting;
 
 const PAYEE_INVALID: &str = "payee must be 1 to 200 characters without control characters";
 const DESCRIPTION_INVALID: &str =
@@ -53,8 +54,6 @@ const GOAL_CURRENCY: &str =
     "a split's goal must be in the transaction's currency in the month it posted";
 const GOAL_CATEGORY: &str = "only a split in an expense category can count towards a goal";
 const ACCOUNT_CLOSED: &str = "the account is closed";
-const NOT_MANUAL: &str = "only manual transactions can be deleted, and those entered by hand \
-                          once the bank has withdrawn every record they held";
 const ACCOUNT_LINKED: &str =
     "the account is linked to a provider: its transactions come from syncs only";
 const BATCH_SIZE_INVALID: &str = "a batch has 1 to 200 operations";
@@ -294,12 +293,6 @@ impl TransactionView {
             created_at: record.created_at,
             updated_at: record.updated_at,
         }
-    }
-
-    /// Whether a person may delete it: they entered it and it holds no bank's record, whether
-    /// none ever did or the bank took its last one back.
-    pub(crate) fn deletable_by_hand(&self) -> bool {
-        self.entered_by_hand && self.sources.is_empty()
     }
 }
 
@@ -765,61 +758,6 @@ impl Ledger {
         tx.commit().await?;
         let [view] = views;
         Ok(view)
-    }
-
-    /// Deletes a manual transaction, or one entered by hand that holds no bank's record any
-    /// more. Other imported ones are never deleted by hand: a sync removes them when their
-    /// source does, and one that holds a record is un-merged first.
-    ///
-    /// # Errors
-    ///
-    /// [`LedgerError::NotFound`] for an unknown transaction or one in a
-    /// hidden account; [`LedgerError::Denied`] without write access to its
-    /// account; [`LedgerError::Conflict`] for an imported transaction;
-    /// storage failures.
-    pub async fn delete_transaction(
-        &self,
-        actor: &Actor,
-        id: TransactionId,
-    ) -> Result<(), LedgerError> {
-        let access = self.access.resolve(actor).await?;
-        let now = self.clock.now();
-        let mut tx = self.store.begin_for(actor, now).await?;
-        let current = tx.get_transaction(id).await?;
-        authorize_account(actor, &access, current.account, AccountLevel::Write)?;
-        if !TransactionView::new(&current).deletable_by_hand() {
-            return Err(LedgerError::Conflict(ProblemCode::Conflict, NOT_MANUAL));
-        }
-        if let Some(side) = &current.transfer_link {
-            return Err(refuse_deleting_leg(&mut tx, &access, side).await);
-        }
-        let mut asking = tx.listed_as_candidate(id).await?;
-        tx.delete_transaction(id).await?;
-        let changes = AuditChanges::new()
-            .unset("account", current.account)
-            .unset("origin", current.origin.as_str())
-            .unset("posted_on", current.posted_on)
-            .unset("amount_minor", current.amount_minor)
-            .unset("description", current.raw_description.as_str());
-        audit(
-            &mut tx,
-            now,
-            actor,
-            "transaction.delete",
-            "transaction",
-            id,
-            changes,
-        )
-        .await?;
-        // What was asked about it is over: its other side may be the same purchase as another.
-        for one in &asking {
-            drop_candidate(&mut tx, now, &actor.into(), *one, id).await?;
-        }
-        asking.extend(&current.duplicate_candidates);
-        let by = crate::sync::apply::sync_actor();
-        ask_about_entered(&mut tx, now, &by, current.account, &asking, &[]).await?;
-        tx.commit().await?;
-        Ok(())
     }
 
     /// One transaction with its splits.

@@ -176,19 +176,17 @@ async fn delete(world: &World, id: TransactionId) -> StatusCode {
     app.oneshot(request).await.unwrap().status()
 }
 
-/// Left with no record of the bank's, it is deleted like any entered by hand. An imported one
-/// that a person only worked on isn't.
+/// Left with no record of the bank's, it is deleted like any entered by hand, and so is an
+/// imported one that a person only worked on.
 #[tokio::test]
 async fn it_is_deleted_by_hand_once_no_record_is_left() {
-    for (case, entered_by_hand, answer, stand) in [
-        ("entered by hand", true, StatusCode::NO_CONTENT, 0),
-        ("imported, with a note", false, StatusCode::CONFLICT, 1),
-    ] {
+    for (case, entered_by_hand) in [("entered by hand", true), ("imported, with a note", false)] {
         let (world, link, kept) = withdrawn(entered_by_hand).await;
 
-        assert_eq!(delete(&world, kept).await, answer, "{case}");
+        let answer = delete(&world, kept).await;
 
+        assert_eq!(answer, StatusCode::NO_CONTENT, "{case}");
         let left = transactions(&world, link.account.id).await;
-        assert_eq!(left.len(), stand, "{case}");
+        assert!(left.is_empty(), "{case}: it stays");
     }
 }

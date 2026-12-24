@@ -1,6 +1,6 @@
 //! One transaction's page: what `GET /api/v1/transactions/{id}` answers, in words, with the
 //! forms that review it, file or split it, edit its payee, notes and assignee, link it with its
-//! other leg, merge or dismiss its possible duplicates, and delete one entered by hand.
+//! other leg, merge or dismiss its possible duplicates, and delete one no bank record explains.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -45,6 +45,8 @@ pub(super) async fn render(
     let names = Names::read(state, &actor).await?;
     let link = LinkState::read(state, session, &transaction).await?;
     let candidates = duplicates::candidates(state, session, &transaction).await?;
+    let deletable = state.ledger.deletable_by_hand(&actor, id);
+    let deletable = deletable.await.map_err(refused)?;
     let viewer = viewer(state, session).await;
     let frame = Frame {
         look: session.look(state).await,
@@ -56,6 +58,7 @@ pub(super) async fn render(
         &transaction,
         &link,
         &candidates,
+        deletable,
         &names,
         &viewer.csrf,
         notice,
@@ -67,13 +70,15 @@ pub(super) async fn render(
     })
 }
 
-/// The page, with `candidates` the transactions it may duplicate. Forms the service would
+/// The page, with `candidates` the transactions it may duplicate and `deletable` whether no
+/// bank record keeps it from being deleted. Forms the service would
 /// refuse, for an actor who can't change the transaction's account, are left out, and what they
 /// hold is shown as text.
 fn content(
     transaction: &TransactionView,
     link: &LinkState,
     candidates: &[TransactionView],
+    deletable: bool,
     names: &Names,
     csrf: &str,
     notice: Option<&str>,
@@ -109,7 +114,7 @@ fn content(
         }
         (links::card(transaction, link, names, csrf))
         (duplicates::card(transaction, candidates, names, csrf))
-        @if writes && transaction.deletable_by_hand() {
+        @if writes && deletable {
             (delete_card(transaction, csrf))
         }
     }
@@ -268,7 +273,11 @@ fn delete_card(transaction: &TransactionView, csrf: &str) -> Markup {
         section.card id="delete" {
             h2 { "Delete" }
             p.fine {
-                "It was entered by hand, so it can be deleted, with its parts. "
+                @if transaction.entered_by_hand {
+                    "It was entered by hand, so it can be deleted, with its parts. "
+                } @else {
+                    "No bank reports it any more, so it can be deleted, with its parts. "
+                }
                 "The audit log keeps what it was. One in a transfer link stays until the link is removed."
             }
             form method="post" action={ (detail_path(transaction.id)) "/delete" } {

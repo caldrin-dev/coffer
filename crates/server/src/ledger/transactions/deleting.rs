@@ -1,0 +1,123 @@
+//! Deleting a transaction by hand (spec §8.4): one a person entered that holds no bank record,
+//! or an imported one that no bank record explains any more. [`refusal`] alone decides, for the
+//! deletion and for the page that offers it.
+
+use coffer_domain::audit::AuditChanges;
+use coffer_domain::identity::Actor;
+use coffer_domain::ids::TransactionId;
+use coffer_domain::policy::{AccountLevel, authorize_account};
+use coffer_domain::transactions::TransactionFlag;
+use coffer_store::{StoreError, StoreTx, TransactionRecord};
+
+use crate::canonical::by_hand::ask_about_entered;
+use crate::canonical::drop_candidate;
+use crate::http::problem::ProblemCode;
+use crate::ledger::transfer_links::refuse_deleting_leg;
+use crate::ledger::{Ledger, LedgerError, audit};
+
+const NOT_MANUAL: &str = "only manual transactions can be deleted, and those entered by hand \
+                          once the bank has withdrawn every record they held";
+const RECORD_HELD: &str = "a bank's record of this transaction is held and returns to it when its \
+                           provider account is bound again: it can be deleted once the bank \
+                           withdraws that record or its connection is removed";
+
+/// Why `transaction` can't be deleted by hand, if it can't, its transfer link aside.
+///
+/// While it holds a bank's record it never can. Without one, what a person entered is theirs
+/// to delete: a held record of it comes in as the bank's own at the next bind. An imported one
+/// must be flagged `SourceRemoved`, and no held record may be waiting to go back to it, or that
+/// bind would bring the purchase back without what a person did to it.
+async fn refusal(
+    tx: &mut StoreTx,
+    transaction: &TransactionRecord,
+) -> Result<Option<&'static str>, StoreError> {
+    if !transaction.sources.is_empty() {
+        return Ok(Some(NOT_MANUAL));
+    }
+    if transaction.entered_by_hand {
+        return Ok(None);
+    }
+    if !transaction.flags.contains(&TransactionFlag::SourceRemoved) {
+        return Ok(Some(NOT_MANUAL));
+    }
+    let held = tx.awaits_held_record(transaction.id).await?;
+    Ok(held.then_some(RECORD_HELD))
+}
+
+impl Ledger {
+    /// Whether deleting transaction `id` by hand would be refused for a bank's record. Says
+    /// nothing of whether `actor` may write to its account, nor of a transfer link.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::NotFound`] for an unknown transaction or one in a hidden account;
+    /// [`LedgerError::Denied`] without transaction access to its account; storage failures.
+    pub(crate) async fn deletable_by_hand(
+        &self,
+        actor: &Actor,
+        id: TransactionId,
+    ) -> Result<bool, LedgerError> {
+        let access = self.access.resolve(actor).await?;
+        let mut tx = self.store.begin_read().await?;
+        let current = tx.get_transaction(id).await?;
+        authorize_account(actor, &access, current.account, AccountLevel::Transactions)?;
+        Ok(refusal(&mut tx, &current).await?.is_none())
+    }
+
+    /// Deletes a transaction a person entered that holds no bank's record, or an imported one
+    /// that no record explains any more: it holds none, and none is held that a bind would put
+    /// back in it. One that holds a record is never deleted by hand: a sync removes it when its
+    /// source does, and one entered by hand is un-merged first.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::NotFound`] for an unknown transaction or one in a
+    /// hidden account; [`LedgerError::Denied`] without write access to its
+    /// account; [`LedgerError::Conflict`] while a bank's record explains it, or
+    /// it is a leg of a transfer link; storage failures.
+    pub async fn delete_transaction(
+        &self,
+        actor: &Actor,
+        id: TransactionId,
+    ) -> Result<(), LedgerError> {
+        let access = self.access.resolve(actor).await?;
+        let now = self.clock.now();
+        // Read under the write lock: a sync or a bind may be about to give it a record.
+        let mut tx = self.store.begin_for(actor, now).await?;
+        let current = tx.get_transaction(id).await?;
+        authorize_account(actor, &access, current.account, AccountLevel::Write)?;
+        if let Some(why) = refusal(&mut tx, &current).await? {
+            return Err(LedgerError::Conflict(ProblemCode::Conflict, why));
+        }
+        if let Some(side) = &current.transfer_link {
+            return Err(refuse_deleting_leg(&mut tx, &access, side).await);
+        }
+        let mut asking = tx.listed_as_candidate(id).await?;
+        tx.delete_transaction(id).await?;
+        let changes = AuditChanges::new()
+            .unset("account", current.account)
+            .unset("origin", current.origin.as_str())
+            .unset("posted_on", current.posted_on)
+            .unset("amount_minor", current.amount_minor)
+            .unset("description", current.raw_description.as_str());
+        audit(
+            &mut tx,
+            now,
+            actor,
+            "transaction.delete",
+            "transaction",
+            id,
+            changes,
+        )
+        .await?;
+        // What was asked about it is over: its other side may be the same purchase as another.
+        for one in &asking {
+            drop_candidate(&mut tx, now, &actor.into(), *one, id).await?;
+        }
+        asking.extend(&current.duplicate_candidates);
+        let by = crate::sync::apply::sync_actor();
+        ask_about_entered(&mut tx, now, &by, current.account, &asking, &[]).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}

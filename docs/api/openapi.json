@@ -8759,8 +8759,8 @@
         "tags": [
           "transactions"
         ],
-        "summary": "Deletes a manual transaction.",
-        "description": "Deletes a manual transaction and its splits, or one entered by hand (`entered_by_hand`) that holds no bank record any more, its `sources` empty because the bank withdrew them. Other imported transactions are never deleted by hand: one entered by hand that still holds a record is un-merged first. One in a transfer link stays until the link is removed. Needs `write` on its account.",
+        "summary": "Deletes a transaction no bank record explains.",
+        "description": "Deletes a manual transaction and its splits, or one entered by hand (`entered_by_hand`) that holds no bank record any more, its `sources` empty because the bank withdrew them. Another imported one is deleted the same way once no bank record explains it: it is flagged `source_removed`, its `sources` are empty, and no record of it is held for when an unbound provider account is bound again, since that bind would bring it back. One that still holds a record is never deleted by hand: one entered by hand is un-merged first. One in a transfer link stays until the link is removed. Needs `write` on its account.",
         "operationId": "deleteTransaction",
         "parameters": [
           {
@@ -8828,7 +8828,7 @@
             }
           },
           "409": {
-            "description": "The transaction is imported, or in a transfer link.",
+            "description": "A bank's record explains the transaction, one it holds or one held for it, or it is in a transfer link.",
             "content": {
               "application/problem+json": {
                 "schema": {

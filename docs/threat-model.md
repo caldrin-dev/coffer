@@ -339,6 +339,13 @@
     reach it through one. A token holding that access can still unbind and then remove the
     connection. The records of the deleted transactions then stay in the database, but nothing in
     coffer can bind them again: only a backup brings those transactions back.
+  - **An imported transaction can be deleted by hand once no bank record explains it** (spec §8.4), with
+    the access deleting one entered by hand needs: `write` on its account, and `everything` for a token.
+    One that holds a record, or whose record is held for the next bind, is refused under the write
+    lock, so no token can take an imported purchase a bank still reports out of the household's numbers this way.
+    That refusal says that a record is held, to someone who can already write to the transaction,
+    and nothing of the provider account or connection. Each deletion is audited with the member
+    and token, and there is no MCP tool for it.
   - **Removing or forgetting a connection ends its open holds** (spec §8.4), in the removal's
     transaction and with the access the removal needs. Only pending records go. A transaction a
     person did something with is kept and flagged, and each one deleted, kept or handed over is
