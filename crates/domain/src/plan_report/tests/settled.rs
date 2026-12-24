@@ -4,7 +4,7 @@ use jiff::civil::date;
 
 use super::{bill, dollars, input, month, only_row, report};
 use crate::ids::CategoryId;
-use crate::plan::{IntervalUnit, PlanSchedule, SettlementKind};
+use crate::plan::{IntervalUnit, PlanSchedule, PlanSchedules, SettlementKind};
 
 #[test]
 fn a_settled_month_stays_planned_and_says_how_much_is_settled() {
@@ -35,12 +35,12 @@ fn only_the_settled_months_occurrences_show() {
     let food = CategoryId::new();
     let mut asked = input(2);
     let mut item = bill(food, 600);
-    item.schedule = PlanSchedule::Recurring {
+    item.schedules = PlanSchedules::always(PlanSchedule::Recurring {
         every: 2,
         unit: IntervalUnit::Months,
         anchor_on: date(2026, 1, 10),
         end_on: None,
-    };
+    });
     item.settled
         .insert(month("2026-02"), SettlementKind::Skipped);
     asked.items = vec![item];

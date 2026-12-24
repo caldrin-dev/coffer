@@ -21,7 +21,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
 - `coffer-domain` (`crates/domain`): pure domain types (ids, identity, policy,
   audit entry types, money, transactions, matching, sync run
   triggers and statuses, clock; `accounts`, with whose money an account is
-  (`belonging.rs`) and the guess at a kind from a provider's name (`suggest.rs`); `plan` (planned items, schedules, goals,
+  (`belonging.rs`) and the guess at a kind from a provider's name (`suggest.rs`); `plan` (planned items, schedules and, in `plan/schedules.rs`, which one each month reads, goals,
   the one rule for which currency of a goal's spending counts (`plan/goal_spending.rs`),
   forecast settings, the emergency fund target per currency, and in `plan/thresholds.rs` the amount
   per currency under which free money absorbs an overspend without asking), `forecast` and `plan_report`, the pure calculations
@@ -48,12 +48,19 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   money, with a range, a target's dates and the monthly saving the data says; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
-  periods and the report). No I/O.
+  periods and the report; `bills`, which payment paid which bill by links and answers
+  (`docs/superpowers/specs/2026-12-23-coffer-bill-matching-design.md`), read by nothing yet: `types.rs`
+  what it is given, `names.rs` a biller's name and which payments it fits, `book.rs` what is paid of
+  each bill and whether it is closed, `matching.rs` with `match_payments`, the only place that links a
+  payment by itself, `may_be.rs` the payments offered for an open bill and why they weren't linked,
+  `state.rs` with `Bills`, each bill's state and what it holds, `caution.rs` the one caution of an item,
+  `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name). No I/O.
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds
   transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
-  counted without reading them in `transactions/count.rs` with the listing's own filter), planned items and their settlements, the household settings (with the
+  counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
+  its first in `planned_items/schedules.rs`, both append-only) and their settlements, the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),
@@ -66,7 +73,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   or, past 25,000 rows, asks for a rebuild that runs in short transactions,
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
-  with `writer.rs`, who a write transaction is for (`Store::begin_for` checks the actor's session or
+  with `found.rs`, an existing database looked at and copied read-only, before anything migrates it,
+  `writer.rs`, who a write transaction is for (`Store::begin_for` checks the actor's session or
   token again under the write lock), and with the SQL fragments both share in `spending_sql.rs`, which the spending report's read
   (`spending.rs`) uses too, and `future.rs`, the future projection's settings and its one read, net worth included,
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
@@ -79,10 +87,11 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   a session (`checks/allowed.rs` is the one place that says what such a change is refused for,
   before the prompt and again when it is made), with `credentials.rs`, how a stored passkey is read and marked used; the pages
   carry that check through `pages/account/passkey_check.rs`); `http` (router, request
-  extractors, problem bodies, idempotency keys, `api/` JSON v1 and, in `api/mcp/`, its tools over
+  extractors, problem bodies, idempotency keys, `api/` JSON v1 (`transactions/compact.rs`, the short
+  `view` of a page of transactions and of a batch, the default of the tools) and, in `api/mcp/`, its tools over
   MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
   then by what they change `write.rs`, `categories.rs` and `plan.rs`, with what creates share in
-  `create.rs`; `schema.rs`, a tool's schemas read from the OpenAPI document), `health`,
+  `create.rs`; `schema.rs`, the schema of a tool's arguments read from the OpenAPI document), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,
   Activity, More: inline links on a wide screen, a bar fixed to the bottom of a phone's),
   whose `home.rs` is Home at `/`, read-only (net worth with its change this month and
@@ -92,7 +101,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   forecast page, read-only but for settling a bill it asks about, whose `categories.rs` is the
   categories page (groups and categories created, changed and archived, its handlers in
   `categories/forms.rs`), whose `plan.rs` is the plan page (planned items listed by tier, added,
-  changed, paused and deleted after a page that asks, in `plan/edit.rs`, `plan/delete.rs`,
+  changed, paused and deleted after a page that asks, in `plan/edit.rs`, `plan/delete.rs`, with
+  `plan/change.rs` sending only what a person changed and `plan/waiting.rs` what waits for a later month,
   the shared form in `plan/form.rs` and its words in `plan/words.rs`), whose `net_worth.rs` is the read-only net worth page
   and its `chart.rs`, an SVG drawn in integers, whose `areas.rs` is what a token may change
   (the area choices, the form and its route), whose `accounts/` is the accounts list and each

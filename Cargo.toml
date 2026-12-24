@@ -22,6 +22,12 @@ strip = false
 [profile.release.package."*"]
 debug = false
 
+# Tests run mostly dependencies' code (SQLite, sqlx, cryptography), and unoptimised it brought the
+# test of a whole household to its time limit in CI. Overflow checks and debug assertions stay on,
+# and coffer's own crates stay unoptimised, so they build and debug as before.
+[profile.dev.package."*"]
+opt-level = 1
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
@@ -81,6 +87,9 @@ http = "1.4"
 # Safe access to umask(2); already in the tree through tempfile.
 rustix = { version = "1.1.5", default-features = false, features = ["std", "fs", "process"] }
 url = "2.5.8"
+# Folds accents in the names of billers (crates/domain/src/bills/names.rs). No new crate in
+# Cargo.lock: rmcp already names it.
+unicode-normalization = "0.1.26"
 # Unicode categories for the allow-list of a browser report's text
 # (crates/server/src/http/browser_reports/fields.rs). No new crate in Cargo.lock:
 # stringprep already names it.

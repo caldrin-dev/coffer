@@ -738,10 +738,16 @@ short:
   where 0 always asks; `{"auto_cover": null}` puts the default back, and a field left out
   stays. Set only an amount the member asked for: a higher one means they are asked less.
   A change is audited as `household.thresholds.set`.
-- `PATCH /api/v1/plan-items/{id}` changes the `category`, `amount`, `direction`, `spending`
-  and `tier` from `effective_from`: `this_month` (the default), `next_month` (recurring items
-  only) or a `YYYY-MM` month that is this month or next. The past never changes. The item
-  answers its `versions`.
+- `PATCH /api/v1/plan-items/{id}` changes the `category`, `amount`, `direction`, `spending`,
+  `tier` and `schedule` from `effective_from`: `this_month` (the default), `next_month`
+  (recurring items only) or a `YYYY-MM` month that is this month or next. The past never
+  changes, but for a past `end_on`, which takes away the dates since until it is put right. A
+  budget's new `schedule` starts with its first date, and values sent with it move or go with it. A new `amount`
+  also replaces the one planned with the new schedule.
+  A field sent counts from then on, even when
+  it says what is already in force, so it drops what waits for a later month: send only what the
+  member asked to change. A field left out keeps what waits. The item answers its `versions`, and
+  its `schedules` by month.
 - `PUT` and `DELETE /api/v1/plan-items/{id}/settlements/{month}` mark one month of a
   bill or one-off `paid` or `skipped`, for one paid with no transaction to
   categorize; the forecast then counts it as nothing and lists it in `settled`.
@@ -1128,10 +1134,17 @@ There is no OAuth, so a hosted client that insists on it can't connect.
 **A tool is its API operation.** Each one calls the same handler with the same token,
 so scopes, [areas](#areas), [account grants](#account-grants), refusals and the audit log
 can't differ:
-an account the token can't see answers `not_found` here as it does there. A tool's
-schemas are read from the OpenAPI document and it answers the same values, in
-`structuredContent` and as JSON text. Everything above about money, `status`, cautions and
-blockers applies word for word.
+an account the token can't see answers `not_found` here as it does there. The schema of a
+tool's arguments is read from the OpenAPI document, and it answers the same values, once, as JSON
+text. It has no output schema: what each field means is in `GET /api/v1/openapi.json`. Everything
+above about money, `status`, cautions and blockers applies word for word.
+
+**Three tools answer a short view unless asked otherwise.** `list_transactions`,
+`list_review_queue` and `review_transactions` answer `view=compact`; give `view: "full"` for all of
+it. `GET /api/v1/transactions` and `POST /api/v1/transactions/batch` take the same `view` as a
+query parameter, `full` when left out. A compact page leaves out what filing a transaction doesn't
+need, and any field that is false, `null` or empty; a compact batch answers each transaction's `id`
+and new `revision`. `left_out` says what is missing and how to get it.
 
 | Tool | Operation | Needs |
 |---|---|---|
@@ -1180,10 +1193,11 @@ budget, then with `retry_after`, the seconds to wait. `list_connections` shows n
 A balance for a day after today is refused. `remove_account_balance` takes back one entered by
 hand, never an imported one, and answers `{}`; an imported one it had replaced doesn't come back.
 
-A change to a planned item's amount, category, direction, spending or tier takes effect from
-`effective_from`, this month or next. `schedule` has no `effective_from` and applies at once.
-Changing `schedule` removes the item's paid and skipped marks from the household's current month
-on; changing `amount`, its currency included, removes those from next month on, so a bill paid
+A change to a planned item's amount, category, direction, spending, tier or schedule takes effect
+from `effective_from`, this month or next, and earlier months keep their plan and dates. When this
+month's bill is already paid, move its day from `next_month`: moved from this month, it is matched
+again to the new date and can read as unpaid. Changing `schedule` removes the item's paid and
+skipped marks of the months whose dates it changes, from this month on; changing `amount`, its currency included, removes those from next month on, so a bill paid
 this month stays paid. Settling marks one month of an item paid or skipped and moves no money;
 `unsettle_plan_item` takes the mark back and answers `{}`.
 
@@ -1205,7 +1219,7 @@ nothing is created.
 A writing tool is listed only when the token's scope and areas allow it, and is refused if
 called anyway.
 `list_transactions` takes the `rule` filter, and a transaction says which rule filled it in
-`categorized_by` and `assigned_by`, as on the API. No tool moves money, manages tokens,
+`categorized_by` and `assigned_by` with `view: "full"` or in `get_transaction`. No tool moves money, manages tokens,
 members, connections or secrets, merges, or deletes an account, transaction, planned item or
 category (`unsettle_plan_item` and `update_plan_item` can remove paid and skipped marks, and
 `remove_account_balance` a balance entered by hand), and

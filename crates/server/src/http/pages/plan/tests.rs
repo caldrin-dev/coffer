@@ -37,6 +37,7 @@ fn budget(name: &str, tier: PlanTier) -> PlannedItemView {
         tier: Some(tier),
         settlements: Vec::new(),
         versions: Vec::new(),
+        schedules: Vec::new(),
         goal: None,
         created_at: Timestamp::UNIX_EPOCH,
         updated_at: Timestamp::UNIX_EPOCH,
@@ -52,6 +53,7 @@ fn a_viewer_sees_tiers_but_no_form() {
     let names = Names {
         categories: HashMap::new(),
         accounts: HashMap::new(),
+        this_month: "2026-11".parse().expect("a month"),
     };
     let choices = Choices {
         groups: &[],

@@ -1,7 +1,7 @@
 //! What a change to a planned item does to the months it is settled for (money redesign
 //! §10.3): a paid bill stays paid when its values change from this month, and the months
 //! after it, settled on the amount they then held, go with an amount change. A new schedule
-//! ends them from this month.
+//! ends those of the months whose dates it changes.
 
 use coffer_domain::audit::AuditValue;
 use serde_json::json;
@@ -95,20 +95,29 @@ async fn a_new_tier_leaves_every_settlement() {
     assert_eq!(world.months_of(&id).await, ["2027-01", "2027-02"]);
 }
 
-/// A new schedule ends them from this month, the paid one too: its occurrences moved.
+/// A new schedule ends this month's, the paid one too, when it moves or drops this month's date. A
+/// month that still owes the same payment on the same day keeps its mark.
 #[tokio::test]
-async fn a_new_schedule_ends_settlements_from_this_month() {
-    let world = settling_world().await;
-    let id = world.create(&recurring(world.expense)).await;
-    world.settled(&id, "2027-01").await;
+async fn a_new_schedule_ends_this_months_settlement_only_when_its_date_changes() {
+    for (what, every, anchor_on, kept) in [
+        ("another day", 1, "2027-01-20", false),
+        ("nothing due this month", 2, "2027-02-01", false),
+        ("every 2 months from the same day", 2, "2027-01-01", true),
+    ] {
+        let world = settling_world().await;
+        let id = world.create(&recurring(world.expense)).await;
+        world.settled(&id, "2027-01").await;
 
-    world
-        .patch(
-            &id,
-            &json!({"schedule": {"type": "recurring", "every": 2, "unit": "months",
-                                 "anchor_on": "2027-01-01"}}),
-        )
-        .await;
+        world
+            .patch(
+                &id,
+                &json!({"schedule": {"type": "recurring", "every": every, "unit": "months",
+                                     "anchor_on": anchor_on}}),
+            )
+            .await;
 
-    assert_eq!(world.months_of(&id).await, Vec::<String>::new());
+        let left = world.months_of(&id).await;
+        assert_eq!(left == ["2027-01"], kept, "{what}");
+        assert_eq!(left.is_empty(), !kept, "{what}");
+    }
 }

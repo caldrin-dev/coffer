@@ -12,6 +12,7 @@
 mod access;
 mod areas;
 mod bucket_channels;
+mod compact_answers;
 mod endpoints;
 mod fx_channels;
 mod hidden_accounts;

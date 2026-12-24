@@ -85,7 +85,8 @@ pub struct Bucket {
     pub tier: PlanTier,
     pub kind: BucketKind,
     pub category: CategoryId,
-    /// The month the values used here took effect from; null when they are the item's first.
+    /// The month the values and schedule used here took effect from; null when they are the item's
+    /// first.
     #[cfg_attr(feature = "openapi", schema(required))]
     pub effective_from: Option<CalendarMonth>,
     /// Its occurrences in the month, or in `period`, at the values in force in the month.
@@ -115,7 +116,8 @@ pub struct Bucket {
     /// `period`'s so far.
     pub covers: Vec<CoverId>,
     /// The whole months `planned` and `spent` cover, for a budget that repeats less often than
-    /// monthly; null for any other bucket, which covers `month`.
+    /// monthly; null for any other bucket, which covers `month`. A new schedule that starts within
+    /// the period cuts it short, and `planned` stays whole.
     #[cfg_attr(feature = "openapi", schema(required))]
     pub period: Option<BucketPeriod>,
     /// Only for this month's budgets that repeat monthly or more often.

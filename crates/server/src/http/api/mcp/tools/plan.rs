@@ -46,9 +46,10 @@ pub(super) const ROWS: &[Row] = &[
         title: "Change a planned item",
         operation: "updatePlanItem",
         needs: Needs::Area(WriteArea::Plan),
-        lead: "A change of amount, category, direction, spending or tier takes effect from \
-               `effective_from`: this month (the default) or next month, and past months keep \
-               their plan. `schedule` has no `effective_from` and applies at once. A new \
+        lead: "A change of amount, category, direction, spending, tier or schedule takes effect \
+               from `effective_from`: this month (the default) or next month, and past months \
+               keep their plan and dates. When this month's bill is already paid, move its day \
+               from `next_month`, or it reads as unpaid again. A new \
                `schedule` or `amount` removes paid and skipped marks, as said below. A goal \
                already spent can't get a later start or due date: make a new goal for its next \
                round, and complete the old one after its last payment. For the \

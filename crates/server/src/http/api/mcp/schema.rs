@@ -15,6 +15,10 @@ const COMPONENT_PREFIX: &str = "#/components/schemas/";
 const DEFS_PREFIX: &str = "#/$defs/";
 /// The argument of a create tool that stands for the API's `Idempotency-Key` header.
 pub(super) const IDEMPOTENCY_KEY: &str = "idempotency_key";
+/// The parameter saying how much of each transaction to answer, and its short value, which is
+/// the default of the tools that have it: whoever calls one pays for all it reads.
+pub(super) const VIEW: &str = "view";
+pub(super) const COMPACT: &str = "compact";
 
 /// Something a tool needs that the document doesn't hold: a bug in the tool table or the
 /// document, which a test catches.
@@ -149,15 +153,26 @@ impl Operation {
         !self.body["responses"]["202"].is_null()
     }
 
-    /// The schema of what the tool answers, the operation's `200`, `201` or `202`; an
-    /// empty object for a `204`.
-    pub(super) fn output(&self) -> Result<JsonObject, MissingFromDocument> {
+    /// [`Self::input`] of a tool that answers the `compact` [`VIEW`] unless asked for another.
+    pub(super) fn input_compact(
+        &self,
+        omit: Option<&str>,
+    ) -> Result<JsonObject, MissingFromDocument> {
+        let mut input = self.input(omit)?;
+        input
+            .get_mut("properties")
+            .and_then(|properties| properties.get_mut(VIEW))
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| MissingFromDocument(format!("`{VIEW}` of {}", self.id)))?
+            .insert("default".to_owned(), Value::from(COMPACT));
+        Ok(input)
+    }
+
+    /// Whether what the operation answers, its `200`, `201` or `202`, holds a money amount;
+    /// a `204` holds nothing.
+    pub(super) fn answers_amounts(&self) -> Result<bool, MissingFromDocument> {
         if !self.body["responses"]["204"].is_null() {
-            return standalone(json!({
-                "type": "object",
-                "properties": {},
-                "additionalProperties": false,
-            }));
+            return Ok(false);
         }
         let status = if self.creates() {
             "201"
@@ -170,7 +185,10 @@ impl Operation {
         if schema.is_null() {
             return Err(MissingFromDocument(format!("answer of {}", self.id)));
         }
-        standalone(schema.clone())
+        let answer = standalone(schema.clone())?;
+        Ok(answer
+            .values()
+            .any(|part| part.to_string().contains("\"minor_units\"")))
     }
 }
 

@@ -10,6 +10,7 @@ use super::super::{World, monthly, noon, one_off_on, outflow, usd, with, world};
 use super::{bucket, budget};
 
 mod doubts;
+mod schedule_by_month;
 
 fn quarterly(anchor_on: &str) -> Value {
     json!({"type": "recurring", "every": 3, "unit": "months", "anchor_on": anchor_on})

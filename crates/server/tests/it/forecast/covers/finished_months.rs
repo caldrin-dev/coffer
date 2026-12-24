@@ -12,18 +12,19 @@ fn weekly() -> Value {
 }
 
 /// Lessons of 100.00 a week, four in November, lend 250.00 of their 400.00. In December their
-/// schedule changes, which applies to past months too: November's bucket that was covered keeps
-/// all it was given, and the lessons plan nothing less than 0.
+/// schedule changes, which leaves November as it was, but for an end day in it, which takes away
+/// the dates since. The bucket that was covered keeps all it was given either way, and the lessons
+/// plan nothing less than 0.
 #[tokio::test]
 async fn a_source_whose_schedule_changes_leaves_what_it_covered() {
     for (name, schedule, planned) in [
-        ("monthly", monthly("2026-11-05"), Some(0)),
+        ("monthly", monthly("2026-11-05"), Some(15_000)),
         (
             "ended after one",
             with(weekly(), "end_on", json!("2026-11-10")),
             Some(0),
         ),
-        ("from December", monthly("2026-12-05"), None),
+        ("from December", monthly("2026-12-05"), Some(15_000)),
     ] {
         let world = world().await;
         let plan = world.overspent().await;

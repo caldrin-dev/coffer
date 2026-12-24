@@ -99,4 +99,11 @@ impl Arguments {
         self.0
             .insert(name.to_owned(), Value::String(value.to_owned()));
     }
+
+    /// Fills in `name` if it was left out or `null`.
+    pub(super) fn set_default(&mut self, name: &str, value: &str) {
+        if self.0.get(name).is_none_or(Value::is_null) {
+            self.set(name, value);
+        }
+    }
 }

@@ -33,6 +33,7 @@ mod matching;
 mod mcp;
 mod members;
 mod net_worth;
+mod older_database;
 mod openapi;
 mod pages;
 mod panics;
