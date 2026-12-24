@@ -82,6 +82,8 @@ zeroize = "1.9.1"
 # the Vec-returning encrypt/decrypt and `zeroize` wipes the cipher state on drop.
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 base64 = "0.23.1"
+# Splits a statement a person shares (crates/server/src/statement).
+csv = "1.4.0"
 subtle = "2.6.1"
 http = "1.4"
 # Safe access to umask(2); already in the tree through tempfile.

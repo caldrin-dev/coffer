@@ -146,6 +146,8 @@ pub(super) fn first_month(schedule: &PlanSchedule) -> Result<CalendarMonth, Stor
     CalendarMonth::of(day).map_err(StoreError::backend)
 }
 
+/// Writes `version`. A bill stays marked approximate as it was in that month until now, since no
+/// change of its values says otherwise, and what isn't a bill can't be.
 pub(super) async fn insert(
     conn: &mut SqliteConnection,
     item: PlannedItemId,
@@ -154,8 +156,12 @@ pub(super) async fn insert(
     let values = &version.values;
     sqlx::query(
         "INSERT INTO planned_item_versions (item_id, seq, effective_from, written_on, \
-         amount_minor, currency, direction, category_id, spending, tier) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         amount_minor, currency, direction, category_id, spending, tier, is_approximate) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
+         CASE WHEN ?7 = 'outflow' AND ?9 IS NOT 'budget' THEN coalesce(\
+         (SELECT is_approximate FROM planned_item_versions \
+          WHERE item_id = ?1 AND effective_from <= ?3 ORDER BY seq DESC LIMIT 1), 0) \
+         ELSE 0 END)",
     )
     .bind(item.to_string())
     .bind(i64::from(version.seq))

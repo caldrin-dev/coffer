@@ -17,6 +17,7 @@ pub mod household_time;
 pub mod http;
 pub mod ledger;
 pub mod secrets;
+pub mod statement;
 pub mod sync;
 mod tasks;
 #[cfg(feature = "testkit")]
