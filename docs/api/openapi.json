@@ -10505,6 +10505,11 @@
           }
         }
       },
+      "AppSessionId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "UUIDv7"
+      },
       "AttributionView": {
         "type": "object",
         "description": "Who made a change: a member, possibly through one of their agent\ntokens, or the system with its reason.",
@@ -10565,10 +10570,11 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "A member, through a session (`agent` is `null`) or an agent token.",
+            "description": "A member, through an agent token, the phone app, or a browser session when both `agent`\nand `app` are `null`.",
             "required": [
               "member",
               "agent",
+              "app",
               "kind"
             ],
             "properties": {
@@ -10576,6 +10582,16 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/AgentTokenId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "app": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AuditAppView"
                   },
                   {
                     "type": "null"
@@ -10615,6 +10631,27 @@
           }
         ],
         "description": "Who made an audited change."
+      },
+      "AuditAppView": {
+        "type": "object",
+        "description": "The phone app a member acted through.",
+        "required": [
+          "id",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/AppSessionId",
+            "description": "The app session."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the app calls its device; `null` when coffer doesn't hold it any more."
+          }
+        }
       },
       "AuditChanges": {
         "type": "object",

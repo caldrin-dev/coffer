@@ -170,13 +170,14 @@ impl Drop for HeldKey {
     }
 }
 
-/// The credential `actor` acts through: its session or its agent token.
+/// Who `actor`'s keys belong to: its agent token or, for a person, the member. The app's are
+/// the member's, so a retry sent after signing in again gets the first answer.
 fn owner(actor: &Actor) -> IdempotencyOwner {
     IdempotencyOwner {
         member: actor.member,
         agent: match actor.via {
             Via::Agent { token, .. } => Some(token),
-            Via::Session(_) => None,
+            Via::Session(_) | Via::App(_) => None,
         },
     }
 }

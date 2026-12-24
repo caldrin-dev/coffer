@@ -1,6 +1,7 @@
 //! Append-only audit log.
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry, AuditValue};
+use coffer_domain::identity::AppLabel;
 use coffer_domain::ids::{AgentTokenId, AuditEventId, MemberId};
 use jiff::Timestamp;
 use serde_json::{Map, Value};
@@ -16,6 +17,8 @@ pub struct AuditEvent {
     pub id: AuditEventId,
     pub at: Timestamp,
     pub actor: AuditActor,
+    /// What the app that acted calls its device; `None` for any other actor.
+    pub app_label: Option<AppLabel>,
     pub action: String,
     pub entity_type: String,
     pub entity_id: String,
@@ -25,7 +28,7 @@ pub struct AuditEvent {
 /// `changes_version` of rows written by this code.
 const CHANGES_VERSION: i64 = 2;
 
-/// Each entry binds 11 values, and `SQLite` takes 32,766 in one statement.
+/// Each entry binds 12 values, and `SQLite` takes 32,766 in one statement.
 const ENTRIES_A_STATEMENT: usize = 500;
 
 /// Narrowing criteria for [`Store::list_audit`]; unset fields match anything.
@@ -94,24 +97,36 @@ impl StoreTx {
         }
         let mut query = QueryBuilder::<Sqlite>::new(
             "INSERT INTO audit_events \
-             (id, at, actor_kind, actor_member_id, actor_agent_id, actor_system_reason, \
-              action, entity_type, entity_id, changes_json, changes_version) ",
+             (id, at, actor_kind, actor_member_id, actor_agent_id, actor_app_id, \
+              actor_system_reason, action, entity_type, entity_id, changes_json, \
+              changes_version) ",
         );
         query.push_values(rows, |mut row, (id, entry, changes)| {
-            let (kind, member, agent, reason) = match &entry.actor {
+            let (kind, member, agent, app, reason) = match &entry.actor {
                 AuditActor::Member { member, agent } => (
                     "member",
                     Some(member.to_string()),
                     agent.map(|a| a.to_string()),
                     None,
+                    None,
                 ),
-                AuditActor::System { reason } => ("system", None, None, Some(reason.as_str())),
+                AuditActor::App { member, app } => (
+                    "member",
+                    Some(member.to_string()),
+                    None,
+                    Some(app.to_string()),
+                    None,
+                ),
+                AuditActor::System { reason } => {
+                    ("system", None, None, None, Some(reason.as_str()))
+                }
             };
             row.push_bind(id.to_string())
                 .push_bind(at.as_millisecond())
                 .push_bind(kind)
                 .push_bind(member)
                 .push_bind(agent)
+                .push_bind(app)
                 .push_bind(reason)
                 .push_bind(&entry.action)
                 .push_bind(&entry.entity_type)
@@ -155,8 +170,9 @@ impl Store {
             .transpose()?;
 
         let mut query = QueryBuilder::<Sqlite>::new(
-            "SELECT id, at, actor_kind, actor_member_id, actor_agent_id, actor_system_reason, \
-             action, entity_type, entity_id, changes_json, changes_version \
+            "SELECT id, at, actor_kind, actor_member_id, actor_agent_id, actor_app_id, \
+             (SELECT label FROM app_sessions WHERE app_sessions.id = actor_app_id) AS app_label, \
+             actor_system_reason, action, entity_type, entity_id, changes_json, changes_version \
              FROM audit_events WHERE 1 = 1",
         );
         if let Some(entity_type) = &filter.entity_type {
@@ -243,7 +259,13 @@ fn audit_event_from_row(row: &SqliteRow) -> Result<AuditEvent, StoreError> {
                 .map(|a| a.parse())
                 .transpose()
                 .map_err(StoreError::backend)?;
-            AuditActor::Member { member, agent }
+            match get_opt("actor_app_id")? {
+                Some(app) => AuditActor::App {
+                    member,
+                    app: app.parse().map_err(StoreError::backend)?,
+                },
+                None => AuditActor::Member { member, agent },
+            }
         }
         "system" => AuditActor::System {
             reason: get_opt("actor_system_reason")?
@@ -251,6 +273,10 @@ fn audit_event_from_row(row: &SqliteRow) -> Result<AuditEvent, StoreError> {
         },
         _ => return Err(corrupt("unknown actor kind")),
     };
+    let app_label = get_opt("app_label")?
+        .map(|label| AppLabel::parse(&label))
+        .transpose()
+        .map_err(StoreError::backend)?;
     let at = Timestamp::from_millisecond(row.try_get("at").map_err(StoreError::from_sqlx)?)
         .map_err(StoreError::backend)?;
     let action = get("action")?;
@@ -267,6 +293,7 @@ fn audit_event_from_row(row: &SqliteRow) -> Result<AuditEvent, StoreError> {
         id: get("id")?.parse().map_err(StoreError::backend)?,
         at,
         actor,
+        app_label,
         action,
         entity_type: get("entity_type")?,
         entity_id: get("entity_id")?,

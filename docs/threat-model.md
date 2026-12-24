@@ -67,7 +67,7 @@
   it already allow. It is never logged, shown or audited. `coffer replace-server-key`, for the
   host operator only, goes on without a lost key: in one audited transaction
   (`server_key.replace`, and `connection.key_lost` for each connection) it ends every session,
-  agent token and unused link and erases the sealed credentials the new key can't open. A
+  app session, agent token and unused link and erases the sealed credentials the new key can't open. A
   Plaid token stays sealed, so that removal stays refused and a member has to forget the
   connection as described below, told that its billing goes on. Idempotency keys stay for
   their day: a retry is refused rather than done twice. Accepted risk: a server still running
@@ -190,6 +190,17 @@
   earlier passkeys: the pages say so and where to revoke them, since a lost device that still
   holds a passkey can sign in again until that passkey is removed, and one that had a session
   could have made any of them.
+- **An app session is its member in the household's data, and never in who has access.** The
+  phone app acts through a credential of its own, in its own table, of which only the keyed hash
+  is kept. It has its member's role, every account and every area. It is refused what asks for a
+  browser session (passkeys, agent tokens, enrollment links, forgetting a connection), and managing
+  members and invites by name, so a stolen phone can't make its access permanent or reach another
+  member's. `/mcp` refuses it. It ends after 90 days without use and a year after its passkey at
+  most, and in the same transaction as the member's browser sessions: when a passkey is removed,
+  when the member re-enrolls or is disabled, and when a lost server key is replaced. One a passkey
+  approved whose code wasn't exchanged yet ends too, so no code outlives an end. Each is audited
+  as `app_session.end`, and what the app changes names its session and its label. Nothing creates
+  one yet: the sign-in is not built.
 - **What outlives a session needs the passkey again** (spec §6.3), so a stolen signed-in
   browser can't take its member over: adding or removing a passkey, creating an agent token or
   widening its grants or areas, creating an invite or a re-enroll link, and raising a member to

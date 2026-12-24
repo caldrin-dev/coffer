@@ -140,6 +140,7 @@ async fn ending_key_bound_access_counts_what_still_worked() {
         ended,
         EndedAccess {
             sessions: 1,
+            app_sessions: Vec::new(),
             agent_tokens: 2,
             links: 1
         }

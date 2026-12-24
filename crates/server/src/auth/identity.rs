@@ -612,6 +612,7 @@ impl Identity {
         }
         tx.set_member_disabled(member, now).await?;
         tx.delete_sessions_for_member(member, None, now).await?;
+        sessions::end_apps(&mut tx, now, &actor.into(), member).await?;
         tx.revoke_tokens_for_member(member, now).await?;
         revoke_invites_created_by(&mut tx, now, &actor.into(), member).await?;
         audit(

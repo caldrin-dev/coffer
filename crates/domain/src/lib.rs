@@ -17,6 +17,7 @@ pub mod policy;
 pub mod rules;
 pub mod spending;
 pub mod sync;
+pub mod text;
 pub mod time;
 pub mod transactions;
 pub mod transfer_rate;

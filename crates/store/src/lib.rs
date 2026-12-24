@@ -3,6 +3,7 @@
 
 mod accounts;
 mod agent_tokens;
+mod app_sessions;
 mod audit;
 mod balances;
 mod categories;
@@ -60,6 +61,9 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 
 pub use accounts::{AccountChanges, AccountRecord, NewAccount};
 pub use agent_tokens::{AgentTokenRecord, NewAgentToken};
+pub use app_sessions::{
+    APP_SESSION_IDLE, APP_SESSION_LIFETIME, AppSessionRecord, EndedAppSession, NewAppSession,
+};
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
 pub use categories::{

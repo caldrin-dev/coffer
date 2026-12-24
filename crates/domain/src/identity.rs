@@ -5,8 +5,9 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentTokenId, MemberId, SessionId};
+use crate::ids::{AgentTokenId, AppSessionId, MemberId, SessionId};
 use crate::policy::TokenAreas;
+use crate::text::is_format_char;
 
 /// Why an identity value was rejected. Messages never echo the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -17,6 +18,8 @@ pub enum IdentityError {
     InvalidDisplayName,
     #[error("token name must be 1 to 64 characters without control characters")]
     InvalidTokenName,
+    #[error("app label must be 1 to 64 characters without control or format characters")]
+    InvalidAppLabel,
     #[error("unknown role")]
     UnknownRole,
     #[error("unknown scope")]
@@ -307,12 +310,31 @@ label_type!(
     max = 64
 );
 
+/// [`parse_label`], refusing format characters too.
+fn parse_app_label(input: &str, max: usize) -> Option<String> {
+    parse_label(input, max).filter(|label| !label.chars().any(is_format_char))
+}
+
+label_type!(
+    /// What an app calls the device it runs on. The app says it before anyone signed in, and
+    /// the member reads it to decide, so nothing in it may make it read as something else.
+    #[derive(Debug)]
+    AppLabel,
+    IdentityError::InvalidAppLabel,
+    max = 64,
+    rule = " without control or format characters",
+    check = parse_app_label
+);
+
 /// How an actor authenticated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Via {
     /// A browser session, always named, so what ends a member's other sessions can keep
     /// the one that asked.
     Session(SessionId),
+    /// The phone app, signed in as the member with a passkey. It is the member in the
+    /// household's data, and never in what gives or takes access to it.
+    App(AppSessionId),
     Agent {
         token: AgentTokenId,
         scope: Scope,
@@ -336,28 +358,54 @@ impl Actor {
     pub fn effective_scope(&self) -> Scope {
         let ceiling = role_ceiling(self.role);
         match self.via {
-            Via::Session(_) => ceiling,
+            Via::Session(_) | Via::App(_) => ceiling,
             Via::Agent { scope, .. } => ceiling.min(scope),
         }
     }
 
     /// What this actor may change, as far as its scope and access allow: everything for a
-    /// session, the token's areas for an agent.
+    /// person, the token's areas for an agent.
     #[must_use]
     pub fn areas(&self) -> TokenAreas {
         match self.via {
-            Via::Session(_) => TokenAreas::Everything,
+            Via::Session(_) | Via::App(_) => TokenAreas::Everything,
             Via::Agent { areas, .. } => areas,
         }
     }
 
-    /// The session this actor acts through; none for an agent.
+    /// The browser session this actor acts through; none for the app or an agent.
     #[must_use]
     pub fn session(&self) -> Option<SessionId> {
         match self.via {
             Via::Session(session) => Some(session),
-            Via::Agent { .. } => None,
+            Via::App(_) | Via::Agent { .. } => None,
         }
+    }
+
+    /// The app session this actor acts through; none in a browser or for an agent.
+    #[must_use]
+    pub fn app(&self) -> Option<AppSessionId> {
+        match self.via {
+            Via::App(app) => Some(app),
+            Via::Session(_) | Via::Agent { .. } => None,
+        }
+    }
+
+    /// The agent token this actor acts through; none for a person.
+    #[must_use]
+    pub fn agent(&self) -> Option<AgentTokenId> {
+        match self.via {
+            Via::Agent { token, .. } => Some(token),
+            Via::Session(_) | Via::App(_) => None,
+        }
+    }
+
+    /// Whether the member acts, signed in with a passkey in a browser or in the app, and not
+    /// an agent for them. It isn't enough for what gives or takes access: that asks for a
+    /// browser session.
+    #[must_use]
+    pub fn is_person(&self) -> bool {
+        self.agent().is_none()
     }
 }
 
@@ -391,6 +439,31 @@ mod tests {
                 Err(IdentityError::InvalidDisplayName)
             );
         }
+    }
+
+    #[test]
+    fn an_app_label_cannot_hide_or_reorder_what_it_says() {
+        assert_eq!(
+            AppLabel::parse(" Zoë's phone ").unwrap().as_str(),
+            "Zoë's phone"
+        );
+        assert!(AppLabel::parse(&"é".repeat(64)).is_ok());
+        for (case, bad) in [
+            ("empty", "  "),
+            ("too long", &*"x".repeat(65)),
+            ("a new line", "a\nb"),
+            ("text reversed", "a\u{202e}b"),
+            ("a zero-width space", "a\u{200b}b"),
+            ("a byte order mark at the end", "a\u{feff}"),
+        ] {
+            assert_eq!(
+                AppLabel::parse(bad),
+                Err(IdentityError::InvalidAppLabel),
+                "{case}"
+            );
+        }
+        // Labels stored already keep their rule.
+        assert!(TokenName::parse("a\u{200b}b").is_ok());
     }
 
     #[test]

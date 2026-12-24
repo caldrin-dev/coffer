@@ -361,13 +361,13 @@ first start after updating from such a version.
 
 If the key is lost for good, stop coffer and run `coffer replace-server-key`, with the same
 `COFFER_SECRET_KEY_FILE` as `serve`. It says which key file it looked at, whether it would make a
-new key or adopt the one there, and how many connections, agent tokens, sessions and links stop
+new key or adopt the one there, and how many connections, agent tokens, sessions, phone apps and links stop
 working, and ends nothing. Check that the file is the one `serve` reads: a key kept elsewhere is
 not lost. With `--old-key-is-lost` it goes on, in one transaction, and can't be undone. If it
 fails after making the key, run it again with the flag before starting coffer:
 
 - It adopts the key file that is there, or makes a new one. Back it up.
-- Every session, agent token and unused link ends. Sign in again with your passkey, which keeps
+- Every session, phone app session, agent token and unused link ends. Sign in again with your passkey, which keeps
   working, and create new tokens.
 - Every connection the key doesn't open asks to be connected again. SimpleFin takes a new setup
   token and keeps its accounts bound. A Plaid connection has to be forgotten on the Connections

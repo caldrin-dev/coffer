@@ -7,7 +7,7 @@ use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::ids::{MemberId, SessionId};
 use coffer_domain::time::Clock;
-use coffer_store::{NewSession, Store, StoreError, StoreTx};
+use coffer_store::{EndedAppSession, NewSession, Store, StoreError, StoreTx};
 use http::HeaderValue;
 use jiff::{SignedDuration, Timestamp};
 use secrecy::ExposeSecret as _;
@@ -225,7 +225,8 @@ pub(super) async fn start(
 }
 
 /// Ends every session of `member` but `keep` in `tx`, and audits `session.end` with how many
-/// were live, never which. Ending none is not audited.
+/// were live, never which. Ending none is not audited. Every app session of the member ends
+/// too, as [`end_apps`] says: `keep` is a browser's.
 ///
 /// # Errors
 ///
@@ -238,19 +239,64 @@ pub(super) async fn end_all_but(
     keep: Option<SessionId>,
 ) -> Result<(), AuthError> {
     let ended = tx.delete_sessions_for_member(member, keep, now).await?;
-    if ended == 0 {
-        return Ok(());
+    if ended > 0 {
+        audit(
+            tx,
+            now,
+            actor,
+            "session.end",
+            "member",
+            member,
+            AuditChanges::new().set("sessions", i64::from(ended)),
+        )
+        .await?;
     }
-    audit(
-        tx,
-        now,
-        actor,
-        "session.end",
-        "member",
-        member,
-        AuditChanges::new().set("sessions", i64::from(ended)),
-    )
-    .await
+    end_apps(tx, now, actor, member).await
+}
+
+/// Ends every app session of `member` in `tx`, those still waiting for their code included,
+/// and audits each that worked or waited.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(super) async fn end_apps(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    actor: &AuditActor,
+    member: MemberId,
+) -> Result<(), AuthError> {
+    let ended = tx.end_app_sessions(Some(member), now).await?;
+    audit_ended_apps(tx, now, actor, &ended).await
+}
+
+/// Audits `app_session.end` for each of `ended`, with whose it was and its label: a session
+/// that was never used leaves no row to read them from.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(crate) async fn audit_ended_apps(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    actor: &AuditActor,
+    ended: &[EndedAppSession],
+) -> Result<(), AuthError> {
+    for session in ended {
+        audit(
+            tx,
+            now,
+            actor,
+            "app_session.end",
+            "app_session",
+            session.id,
+            AuditChanges::new()
+                .set("member", session.member)
+                .set("label", session.label.as_str()),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 fn add(time: Timestamp, by: SignedDuration) -> Result<Timestamp, AuthError> {
