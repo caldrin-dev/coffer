@@ -105,7 +105,15 @@ pub(super) async fn end_outdated(
     let (mut kept, mut ended) = (Vec::new(), Vec::new());
     for one in settlements {
         match settlement_after(one.month, this_month, terms(before), terms(after)) {
-            SettlementAfter::Stands => kept.push(one),
+            SettlementAfter::Stands => {
+                let dates = |item: &PlannedItemRecord| item.schedules.occurrences_in(one.month);
+                if dates(before) != dates(after) {
+                    // An end can take dates off an earlier month or give them back. Its
+                    // settlement is of all of them, and so are the answers it writes.
+                    tx.put_settlement(&one).await?;
+                }
+                kept.push(one);
+            }
             SettlementAfter::Ends => {
                 tx.delete_settlement(one.item, one.month).await?;
                 ended.push(one);

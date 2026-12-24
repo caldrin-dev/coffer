@@ -194,6 +194,10 @@ impl CheckedPatch {
         }
 
         let (mut changes, mut audited) = self.own_changes(tx, current).await?;
+        if changes.active == Some(true) {
+            // What fell due while it was paused is owed by nobody.
+            changes.owed_from = Some(today.first_of_month());
+        }
 
         let values = PlanValues {
             amount,

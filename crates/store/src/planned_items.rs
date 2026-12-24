@@ -26,7 +26,8 @@ mod versions;
 macro_rules! columns {
     () => {
         "id, name, account_hint_id, notes, active, item_type, every, unit, anchor_on, end_on, \
-         one_off_on, goal_start_on, goal_due_on, goal_completed, created_at, updated_at"
+         one_off_on, goal_start_on, goal_due_on, goal_completed, created_at, updated_at, \
+         owed_from"
     };
 }
 
@@ -55,6 +56,9 @@ pub struct PlannedItemRecord {
     pub tier: Option<PlanTier>,
     /// Every version of the values above, oldest write first.
     pub versions: PlanVersions,
+    /// Its bills before this day, the first of a month, are history and owe nothing (bill
+    /// matching design §5).
+    pub owed_from: Date,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -97,6 +101,8 @@ pub struct PlannedItemChanges {
     /// `Some(None)` clears the notes.
     pub notes: Option<Option<Notes>>,
     pub active: Option<bool>,
+    /// The first of a month: see [`PlannedItemRecord::owed_from`].
+    pub owed_from: Option<Date>,
     /// Another date or progress of a one-off or a goal, of the item's own type. The table refuses
     /// any other, and a recurring item's, which changes by month
     /// ([`StoreTx::add_plan_schedule`]).
@@ -211,6 +217,7 @@ fn from_row(
         spending: values.spending,
         tier: values.tier,
         versions,
+        owed_from: parsed(row, "owed_from")?,
         created_at: time(row, "created_at")?,
         updated_at: time(row, "updated_at")?,
     })
@@ -244,7 +251,29 @@ pub(crate) async fn read_all(
         .collect()
 }
 
-async fn fetch(
+/// From when an item created on `today` owes: the first of the month before, or of this month
+/// when no transaction is from before it, as nothing could then show that an older bill was paid.
+async fn owed_from_when_created(
+    conn: &mut SqliteConnection,
+    today: Date,
+) -> Result<Date, StoreError> {
+    let this_month = today.first_of_month();
+    let seen_before: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM transactions WHERE posted_on < ?)")
+            .bind(this_month.to_string())
+            .fetch_one(conn)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+    if seen_before {
+        let last_month = this_month.yesterday().map_err(StoreError::backend)?;
+        Ok(last_month.first_of_month())
+    } else {
+        Ok(this_month)
+    }
+}
+
+/// Item `id` as it stands in `month`.
+pub(crate) async fn fetch(
     conn: &mut SqliteConnection,
     id: PlannedItemId,
     month: CalendarMonth,
@@ -315,11 +344,12 @@ impl StoreTx {
         };
         versions::check_values(&first.values, &new.schedule).map_err(StoreError::Invalid)?;
         let id = PlannedItemId::new();
+        let owed_from = owed_from_when_created(&mut self.tx, new.written_on).await?;
         let columns = ScheduleColumns::of(&new.schedule);
         sqlx::query(concat!(
             "INSERT INTO planned_items (",
             columns!(),
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ))
         .bind(id.to_string())
         .bind(new.name.as_str())
@@ -337,6 +367,7 @@ impl StoreTx {
         .bind(columns.goal_completed)
         .bind(new.created_at.as_millisecond())
         .bind(new.created_at.as_millisecond())
+        .bind(owed_from.to_string())
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
@@ -355,6 +386,7 @@ impl StoreTx {
             spending: new.spending,
             tier: new.tier,
             versions: PlanVersions::new(vec![first]).map_err(StoreError::backend)?,
+            owed_from,
             created_at: new.created_at,
             updated_at: new.created_at,
         })
@@ -392,6 +424,11 @@ impl StoreTx {
         }
         if let Some(active) = changes.active {
             query.push(", active = ").push_bind(active);
+        }
+        if let Some(owed_from) = changes.owed_from {
+            query
+                .push(", owed_from = ")
+                .push_bind(owed_from.to_string());
         }
         if let Some(schedule) = &changes.schedule {
             // `item_type` stays as it was, so the table's check refuses

@@ -60,7 +60,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   type, so a different database backend changes only this crate. It holds
   transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
   counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
-  its first in `planned_items/schedules.rs`, both append-only) and their settlements, the household settings (with the
+  its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
+  bills (`bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/settled.rs` the
+  answers each settlement writes and takes back, and their copy when an upgraded database is first opened), the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),

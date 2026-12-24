@@ -54,10 +54,10 @@ const FIRST: &str = "019a0000-0000-7000-8000-000000000001";
 /// chosen class, and something in every table that refers to them.
 const SEED: &str = "
 INSERT INTO members (id, username, display_name, role, created_at)
-    VALUES ('member-a', 'member-a', 'Member A', 'admin', 1);
+    VALUES ('019a0000-0000-7000-8000-0000000000a1', 'member-a', 'Member A', 'admin', 1);
 INSERT INTO connections (id, provider, label, owner_id, credentials, provider_state, status,
         last_error, last_attempt_at, last_success_at, created_at, reauth_generation)
-    VALUES ('bank', 'simplefin', 'Bank', 'member-a', x'0102ff', 'cursor', 'active', 'late', 2, 3,
+    VALUES ('bank', 'simplefin', 'Bank', '019a0000-0000-7000-8000-0000000000a1', x'0102ff', 'cursor', 'active', 'late', 2, 3,
         1, 4);
 INSERT INTO accounts (id, name, kind, currency, liquidity, liquidity_overridden,
         include_in_net_worth, include_in_forecast, closed_at, created_at) VALUES
@@ -97,16 +97,18 @@ INSERT INTO account_daily_values (account_id, on_date, balance_minor, balance_on
         '2026-09-30', 'held', 'converted');
 INSERT INTO category_groups (id, name, position, created_at) VALUES ('group', 'Home', 0, 1);
 INSERT INTO categories (id, group_id, name, kind, position, created_at)
-    VALUES ('category', 'group', 'Rent', 'expense', 0, 1);
+    VALUES ('019a0000-0000-7000-8000-0000000000c1', 'group', 'Rent', 'expense', 0, 1);
 INSERT INTO planned_items (id, name, category_id, amount_minor, currency, direction,
         account_hint_id, active, item_type, one_off_on, every, unit, anchor_on, spending,
         goal_start_on, goal_due_on, goal_completed, created_at, updated_at) VALUES
-    ('bill', 'Rent', 'category', 100, 'USD', 'outflow', '019a0000-0000-7000-8000-000000000001', 1,
+    ('019a0000-0000-7000-8000-0000000000b1', 'Rent', '019a0000-0000-7000-8000-0000000000c1',
+        100, 'USD', 'outflow', '019a0000-0000-7000-8000-000000000001', 1,
         'recurring', NULL, 1, 'months', '2026-01-01', 'bill', NULL, NULL, NULL, 40, 41),
-    ('goal', 'Roof', 'category', 900, 'USD', 'outflow', NULL, 1,
+    ('goal', 'Roof', '019a0000-0000-7000-8000-0000000000c1', 900, 'USD', 'outflow', NULL, 1,
         'goal', NULL, NULL, NULL, NULL, NULL, '2026-01-01', '2027-01-01', 0, 42, 43);
 INSERT INTO planned_item_settlements (item_id, month, kind, settled_by_member, settled_at)
-    VALUES ('bill', '2026-10', 'paid', 'member-a', 44);
+    VALUES ('019a0000-0000-7000-8000-0000000000b1', '2026-10', 'paid',
+        '019a0000-0000-7000-8000-0000000000a1', 44);
 INSERT INTO transactions (id, account_id, origin, posted_on, pending, amount_minor, currency,
         raw_description, payee_edited, review, flag_possible_duplicate, flag_source_removed,
         flag_split_mismatch, created_at, updated_at) VALUES
@@ -120,13 +122,13 @@ INSERT INTO transaction_sources (id, connection_id, provider_account_ref, provid
     ('source', 'bank', 'feed-bound', 'ext-txn', 'txn-1', '2026-10-01', '-1.00', -100, 'Rent', 0,
         'print', 1, 54, 55);
 INSERT INTO transaction_splits (id, transaction_id, category_id, minor_units, position, goal_id)
-    VALUES ('split-1', 'txn-1', 'category', -60, 0, NULL),
-        ('split-2', 'txn-1', 'category', -40, 1, 'goal');
+    VALUES ('split-1', 'txn-1', '019a0000-0000-7000-8000-0000000000c1', -60, 0, NULL),
+        ('split-2', 'txn-1', '019a0000-0000-7000-8000-0000000000c1', -40, 1, 'goal');
 INSERT INTO duplicate_candidates (transaction_id, candidate_id) VALUES ('txn-1', 'txn-2');
 INSERT INTO sync_runs (id, connection_id, trigger, status, queued_at)
     VALUES ('run', 'bank', 'manual', 'succeeded', 60);
 INSERT INTO agent_tokens (id, member_id, name, scope, token_hash, prefix, created_at)
-    VALUES ('token', 'member-a', 'Helper', 'read', x'aa', 'cof', 70);
+    VALUES ('token', '019a0000-0000-7000-8000-0000000000a1', 'Helper', 'read', x'aa', 'cof', 70);
 INSERT INTO agent_token_grants (token_id, target, level) VALUES
     ('token', '019a0000-0000-7000-8000-000000000001', 'balances'),
     ('token', 'all', 'transactions');
@@ -207,7 +209,7 @@ async fn columns_of(pool: &SqlitePool, table: &str) -> Vec<String> {
 }
 
 /// Every named column of every row, each as an SQL literal so a type change shows too.
-async fn dump(pool: &SqlitePool, table: &str, columns: &[String]) -> Vec<String> {
+pub(crate) async fn dump(pool: &SqlitePool, table: &str, columns: &[String]) -> Vec<String> {
     let quoted: Vec<String> = columns.iter().map(|c| format!("quote(\"{c}\")")).collect();
     strings(
         pool,
@@ -252,7 +254,7 @@ async fn planned_items_with_first_versions(pool: &SqlitePool, columns: &[String]
 }
 
 /// Every table and its columns and rows, but for the migrator's own.
-async fn dump_all(pool: &SqlitePool) -> BTreeMap<String, (Vec<String>, Vec<String>)> {
+pub(crate) async fn dump_all(pool: &SqlitePool) -> BTreeMap<String, (Vec<String>, Vec<String>)> {
     let tables = strings(
         pool,
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \

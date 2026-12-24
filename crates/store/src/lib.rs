@@ -5,6 +5,7 @@ mod accounts;
 mod agent_tokens;
 mod audit;
 mod balances;
+mod bills;
 mod categories;
 mod connections;
 mod convert;
@@ -62,6 +63,10 @@ pub use accounts::{AccountChanges, AccountRecord, NewAccount};
 pub use agent_tokens::{AgentTokenRecord, NewAgentToken};
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
+pub use bills::{
+    BillAmountRecord, BillAnswerRecord, BillNameRecord, BillNameState, BillPaymentRecord,
+    BillRecords, BillRefusalRecord, LinkMadeBy, SaidBy,
+};
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
     NewCategoryGroup,
@@ -178,6 +183,7 @@ impl Store {
             .run(&pool)
             .await
             .map_err(StoreError::backend)?;
+        bills::settled::copy_waiting(&pool).await?;
         let mut rebuild_claim = path.as_os_str().to_owned();
         rebuild_claim.push(".rebuild-lock");
         Ok(Self {
