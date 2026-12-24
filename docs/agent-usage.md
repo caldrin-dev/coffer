@@ -254,6 +254,11 @@ level on accounts. A `read` token's is `transactions`.
 whether it and this server fit: `{"product": "coffer", "level": 1, "oldest_app_level": 1}`. Every
 other operation for an agent needs at least `read`:
 
+`/api/v1` only grows, and that includes new enum values and new kinds of a tagged answer (a new
+`kind` of caution, say). A client must accept a value or a kind it doesn't know, and treat it as
+"other", rather than fail on the answer.
+
+
 - `GET /api/v1/me` identifies the member and token behind the request, and
   the token's account access.
 - `GET /api/v1/members` returns `{"items": [{id, username, display_name, role, disabled_at}]}`.
