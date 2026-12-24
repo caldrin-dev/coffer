@@ -495,6 +495,8 @@ async fn no_change_of_plan_changes_what_was_paid() {
     all_hold(TRIED).await;
     // Once opened a paid one-off that was due before the first month owed.
     all_hold(1_164..1_165).await;
+    // Once lost the payment of a paid bill.
+    all_hold(930..931).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]

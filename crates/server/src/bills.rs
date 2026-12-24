@@ -289,18 +289,32 @@ impl Household {
             }
         });
         let mut input = input::without_payments(self.day, items.collect(), &of);
-        input.payments = input::payments(payments, &kept);
+        // What was linked is judged first: while it still pays its bill, no other payment takes it.
+        let had_one = judged.iter().chain(&kept).map(|link| link.transaction);
+        let had_one: BTreeSet<TransactionId> = had_one.collect();
+        let (first, others): (Vec<_>, Vec<_>) = payments
+            .into_iter()
+            .partition(|row| had_one.contains(&row.transaction));
+        input.payments = input::payments(first, &kept);
         input.links = kept;
+        let mut new = if judged.is_empty() {
+            Vec::new()
+        } else {
+            match_payments(&input)
+        };
+        input.links.extend(&new);
+        input.payments.extend(input::payments(others, &[]));
         let mut made = Vec::new();
         let mut since = since.unwrap_or(Date::MAX);
         loop {
-            let new = match_payments(&input);
+            let found = match_payments(&input);
+            input.links.extend(&found);
+            new.extend(found);
             // Under names, a bill that is paid can leave one bill to a payment that had none: to
             // one from its first days on.
             let by_name = new.iter().filter(|link| link.basis == LinkBasis::Name);
             let oldest = by_name.map(|link| link.bill.on).min();
-            made.extend(&new);
-            input.links.extend(new);
+            made.append(&mut new);
             let Some(from) = oldest.map(|on| on.saturating_sub(Span::new().days(EARLY_DAYS)))
             else {
                 break;
