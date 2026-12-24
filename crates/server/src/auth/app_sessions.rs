@@ -20,7 +20,7 @@ use secrecy::ExposeSecret as _;
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq as _;
 
-use super::sessions::{TOUCH_INTERVAL, audit_ended_apps, end_apps};
+use super::sessions::{TOUCH_INTERVAL, active_member, audit_ended_apps, begin_touch, end_apps};
 use super::{AuthError, audit};
 use crate::secrets::{SecretToken, ServerKey, TokenKind, mint};
 
@@ -192,7 +192,9 @@ impl AppSessions {
 
     /// The actor behind an app's `token`. The member is read on every call, so a role change or
     /// a disabled member takes effect at the next request. Use is recorded, and the idle expiry
-    /// slid, at most once a minute; failing to record it does not fail the request.
+    /// slid, at most once a minute; failing to record it does not fail the request, nor does
+    /// waiting in the write line for longer than a second: the next request records it. The
+    /// session and the member are read again after it.
     ///
     /// # Errors
     ///
@@ -201,16 +203,7 @@ impl AppSessions {
     pub async fn resolve(&self, token: &str) -> Result<Actor, AuthError> {
         let now = self.clock.now();
         let hash = self.key.hash(TokenKind::App, token);
-        let session = match self.store.find_live_app_session(&hash, now).await {
-            Ok(session) => session,
-            Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
-            Err(err) => return Err(err.into()),
-        };
-        let member = match self.store.get_member(session.member).await {
-            Ok(member) if member.disabled_at.is_none() => member,
-            Ok(_) | Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
-            Err(err) => return Err(err.into()),
-        };
+        let (mut session, mut member) = self.live(&hash, now).await?;
         if now.duration_since(session.last_used_at) >= TOUCH_INTERVAL {
             match self.touch(session.id, now).await {
                 // Ended while this request was in flight.
@@ -221,6 +214,9 @@ impl AppSessions {
                 }
                 Ok(()) => {}
             }
+            // That may have waited behind the write that ended the session or changed its
+            // member, whether or not the use was recorded after it.
+            (session, member) = self.live(&hash, self.clock.now()).await?;
         }
         Ok(Actor {
             member: member.id,
@@ -229,8 +225,26 @@ impl AppSessions {
         })
     }
 
+    /// The session behind `hash` and its member, if both hold at `now`.
+    async fn live(
+        &self,
+        hash: &[u8; 32],
+        now: Timestamp,
+    ) -> Result<(AppSessionRecord, Member), AuthError> {
+        let session = match self.store.find_live_app_session(hash, now).await {
+            Ok(session) => session,
+            Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
+            Err(err) => return Err(err.into()),
+        };
+        let member = active_member(&self.store, session.member).await?;
+        Ok((session, member))
+    }
+
     async fn touch(&self, id: AppSessionId, now: Timestamp) -> Result<(), StoreError> {
-        let mut tx = self.store.begin().await?;
+        let Some(mut tx) = begin_touch(&self.store).await? else {
+            tracing::debug!(app_session = %id, "a write kept app session use from being recorded");
+            return Ok(());
+        };
         tx.touch_app_session(id, now).await?;
         tx.commit().await
     }

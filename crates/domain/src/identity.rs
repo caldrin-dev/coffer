@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentTokenId, AppSessionId, MemberId, SessionId};
 use crate::policy::TokenAreas;
-use crate::text::{is_blank_looking, is_format_char};
+use crate::text::{is_blank_looking, is_format_char, is_visible};
 
 /// Why an identity value was rejected. Messages never echo the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -19,8 +19,8 @@ pub enum IdentityError {
     #[error("token name must be 1 to 64 characters without control characters")]
     InvalidTokenName,
     #[error(
-        "app label must be 1 to 64 characters without control, format or blank characters or \
-         line breaks"
+        "app label must be 1 to 64 characters, one of them visible, without control, format or \
+         blank characters or line breaks"
     )]
     InvalidAppLabel,
     #[error("unknown role")]
@@ -315,7 +315,8 @@ label_type!(
 
 /// [`parse_label`], refusing too what shows nothing, reorders text or breaks a line: control,
 /// format and blank-looking characters and the line and paragraph separators, anywhere in
-/// `input`, so none is trimmed away first.
+/// `input`, so none is trimmed away first. Something in it has to be visible: marks alone, such
+/// as variation selectors, show nothing.
 fn parse_app_label(input: &str, max: usize) -> Option<String> {
     let hides = input.chars().any(|c| {
         c.is_control()
@@ -323,7 +324,7 @@ fn parse_app_label(input: &str, max: usize) -> Option<String> {
             || is_blank_looking(c)
             || matches!(c, '\u{2028}' | '\u{2029}')
     });
-    parse_label(input, max).filter(|_| !hides)
+    parse_label(input, max).filter(|label| !hides && label.chars().any(is_visible))
 }
 
 label_type!(
@@ -333,7 +334,7 @@ label_type!(
     AppLabel,
     IdentityError::InvalidAppLabel,
     max = 64,
-    rule = " without control, format or blank characters or line breaks",
+    rule = ", one of them visible, without control, format or blank characters or line breaks",
     check = parse_app_label
 );
 
@@ -487,6 +488,31 @@ mod tests {
         }
         // Labels stored already keep their rule.
         assert!(TokenName::parse("a\u{200b}b").is_ok());
+    }
+
+    #[test]
+    fn an_app_label_shows_something() {
+        for (case, empty) in [
+            ("a variation selector", "\u{fe0f}"),
+            ("a variation selector of the supplement", "\u{e0100}"),
+            ("a combining grapheme joiner", "\u{34f}"),
+            ("a Khmer inherent vowel", "\u{17b4}"),
+            ("invisible characters around a space", "\u{fe0f} \u{34f}"),
+            ("a no-break space between them", "\u{fe0f}\u{a0}\u{fe0f}"),
+            ("a character for private use", "\u{e000}"),
+            ("an unassigned character", "\u{fff0}"),
+            ("a null notehead", "\u{1d159}"),
+            ("a blank hieroglyph", "\u{13441}"),
+        ] {
+            assert_eq!(
+                AppLabel::parse(empty),
+                Err(IdentityError::InvalidAppLabel),
+                "{case}"
+            );
+        }
+        for shown in ["❤\u{fe0f}", "नीला", "电话", "7", "…", "e\u{301}"] {
+            assert!(AppLabel::parse(shown).is_ok(), "{shown}");
+        }
     }
 
     #[test]

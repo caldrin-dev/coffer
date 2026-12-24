@@ -101,9 +101,8 @@ string_enum!(
 );
 
 string_enum!(
-    /// How a recurring outflow relates to what was spent in its category so
-    /// far this month: a bill counts in full, a budget counts all of this
-    /// month's occurrences, those already past too, less that spending.
+    /// A bill counts in full. A budget counts all of this month's occurrences, those already
+    /// past too, less what its category spent this month.
     PlanSpending, PlanError::UnknownSpending,
     {
         Bill => "bill",
@@ -112,9 +111,8 @@ string_enum!(
 );
 
 string_enum!(
-    /// How a planned item's occurrences in one month were settled: `paid` some way the
-    /// forecast can't see, or `skipped`. The forecast treats both alike, and the word
-    /// says what the person meant.
+    /// How a planned item's month was settled: `paid` some way the forecast can't see, or
+    /// `skipped`. The forecast treats both alike.
     SettlementKind, PlanError::UnknownSettlementKind,
     {
         Paid => "paid",
@@ -134,8 +132,8 @@ label_type!(
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlanSchedule {
-    /// The k-th occurrence is `anchor_on + k × every unit`, always counted
-    /// from the anchor, so a month-end anchor clamps without drifting.
+    /// The k-th occurrence is `anchor_on + k × every unit`, so a month-end anchor clamps
+    /// without drifting.
     Recurring {
         /// How many `unit`s lie between occurrences: 1 to 999.
         #[cfg_attr(feature = "openapi", schema(minimum = 1, maximum = 999))]

@@ -42,13 +42,16 @@ pub(super) const AREAS_HELP: &str = "Choose what a write or admin token may chan
 const EVERYTHING_LABEL: &str = "Everything";
 
 const EVERYTHING_HINT: &str = "Every change above, and those no choice above covers: accounts, bank \
-                               connections, rules, transfer links, merged duplicates, transactions \
-                               entered or deleted by hand, deleted planned items, exchange rates, \
-                               emergency funds and household settings. Choose it alone.";
+                               connections, rules, transactions entered or deleted by hand, \
+                               deleted planned items, exchange rates, emergency funds and \
+                               household settings. Choose it alone.";
 
 const fn label(area: WriteArea) -> &'static str {
     match area {
-        WriteArea::Review => "Review transactions",
+        WriteArea::Review => {
+            "Review transactions, merge flagged duplicates (not always undoable), undo merges, link \
+             and unlink transfers"
+        }
         WriteArea::Categories => "Change categories",
         WriteArea::Plan => "Change the plan",
         WriteArea::Balances => "Record balances",
@@ -59,7 +62,12 @@ const fn label(area: WriteArea) -> &'static str {
 const fn hint(area: WriteArea) -> &'static str {
     match area {
         WriteArea::Review => {
-            "Categorize, split, assign and review transactions, and edit their payee and notes."
+            "Categorize, split, assign and review transactions and edit their payee and notes. \
+             Merge two that coffer flagged as possible duplicates, tell them apart, or undo a \
+             merge, anyone's. Link and unlink transfers between accounts. A merge deletes the \
+             duplicate. Undoing it brings back what the bank reported, but not notes, splits or \
+             other work the merge discarded, nor a transaction someone entered by hand: only the \
+             audit log keeps those."
         }
         WriteArea::Categories => "Create, change and archive categories and their groups.",
         WriteArea::Plan => {

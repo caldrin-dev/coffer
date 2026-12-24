@@ -7,13 +7,15 @@ use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::ids::{MemberId, SessionId};
 use coffer_domain::time::Clock;
-use coffer_store::{EndedAppSession, NewSession, Store, StoreError, StoreTx};
+use coffer_store::{
+    EndedAppSession, Member, NewSession, SessionRecord, Store, StoreError, StoreTx,
+};
 use http::HeaderValue;
 use jiff::{SignedDuration, Timestamp};
 use secrecy::ExposeSecret as _;
 use subtle::ConstantTimeEq as _;
 
-use super::{AuthError, audit};
+use super::{AuthError, TOUCH_WAIT, audit};
 use crate::config::Config;
 use crate::secrets::{SecretToken, ServerKey, TokenKind, mint};
 
@@ -77,7 +79,9 @@ impl Sessions {
     /// every call, so a role change or a disabled member takes effect at the
     /// next request. Activity is recorded at most once a minute, sliding the
     /// idle expiry but never past the absolute one; failing to record it is
-    /// logged and does not fail the request.
+    /// logged and does not fail the request, nor does waiting in the write
+    /// line for longer than a second: the next request records it. The
+    /// session and the member are read again after it.
     ///
     /// # Errors
     ///
@@ -86,16 +90,7 @@ impl Sessions {
     pub async fn resolve(&self, cookie_value: &str) -> Result<Actor, AuthError> {
         let now = self.clock.now();
         let hash = self.key.hash(TokenKind::Session, cookie_value);
-        let session = match self.store.find_live_session(&hash, now).await {
-            Ok(session) => session,
-            Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
-            Err(err) => return Err(err.into()),
-        };
-        let member = match self.store.get_member(session.member).await {
-            Ok(member) if member.disabled_at.is_none() => member,
-            Ok(_) | Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
-            Err(err) => return Err(err.into()),
-        };
+        let (mut session, mut member) = self.live(&hash, now).await?;
         if now.duration_since(session.last_seen_at) >= TOUCH_INTERVAL {
             let idle_expires_at =
                 add(now, self.config.session_idle)?.min(session.absolute_expires_at);
@@ -111,6 +106,9 @@ impl Sessions {
                 }
                 Ok(()) => {}
             }
+            // That may have waited behind the write that ended the session or changed its
+            // member, whether or not the activity was recorded after it.
+            (session, member) = self.live(&hash, self.clock.now()).await?;
         }
         Ok(Actor {
             member: member.id,
@@ -119,13 +117,31 @@ impl Sessions {
         })
     }
 
+    /// The session behind `hash` and its member, if both hold at `now`.
+    async fn live(
+        &self,
+        hash: &[u8; 32],
+        now: Timestamp,
+    ) -> Result<(SessionRecord, Member), AuthError> {
+        let session = match self.store.find_live_session(hash, now).await {
+            Ok(session) => session,
+            Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
+            Err(err) => return Err(err.into()),
+        };
+        let member = active_member(&self.store, session.member).await?;
+        Ok((session, member))
+    }
+
     async fn touch(
         &self,
         id: SessionId,
         now: Timestamp,
         idle_expires_at: Timestamp,
     ) -> Result<(), StoreError> {
-        let mut tx = self.store.begin().await?;
+        let Some(mut tx) = begin_touch(&self.store).await? else {
+            tracing::debug!(session = %id, "a write kept session activity from being recorded");
+            return Ok(());
+        };
         tx.touch_session(id, now, idle_expires_at).await?;
         tx.commit().await
     }
@@ -193,6 +209,32 @@ impl Sessions {
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+}
+
+/// The transaction that records the use of a session, a browser's or an app's, or `None` when
+/// its turn doesn't come within [`TOUCH_WAIT`]: the next request records it then.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(super) async fn begin_touch(store: &Store) -> Result<Option<StoreTx>, StoreError> {
+    match store.write_turn_within(TOUCH_WAIT).await {
+        Some(turn) => turn.begin().await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The member a session is for, a browser's or an app's, if they may still sign in.
+///
+/// # Errors
+///
+/// [`AuthError::Unauthenticated`] for a disabled or missing member; storage failures.
+pub(super) async fn active_member(store: &Store, id: MemberId) -> Result<Member, AuthError> {
+    match store.get_member(id).await {
+        Ok(member) if member.disabled_at.is_none() => Ok(member),
+        Ok(_) | Err(StoreError::NotFound) => Err(AuthError::Unauthenticated),
+        Err(err) => Err(err.into()),
     }
 }
 

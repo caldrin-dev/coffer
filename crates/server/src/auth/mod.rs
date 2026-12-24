@@ -11,6 +11,8 @@ pub mod passkeys;
 pub mod sessions;
 pub mod staging_fixture;
 
+use std::time::Duration;
+
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::identity::{IdentityError, Scope};
 use coffer_domain::policy::{Action, AreaError, Denied, DenyReason, GrantError, WriteArea};
@@ -25,6 +27,12 @@ pub use checks::{Check, Guarded, NewToken, PasskeyChecks};
 pub use identity::{AppRequest, Identity, InvitePreview};
 pub use passkeys::{CeremonyId, MAX_PER_SESSION, Passkeys};
 pub use sessions::{COOKIE_NAME, Sessions, SignedIn, clear_session_cookie, session_cookie};
+
+/// How long a request waits in the write line to record that its session or token was used.
+/// Long enough to meet a write that is ending that very credential, which then refuses the
+/// request; short, since every request passes here and a sync can hold writes up for seconds.
+/// Once it has its turn, `SQLite`'s own wait for a lock another process holds comes on top.
+const TOUCH_WAIT: Duration = Duration::from_secs(1);
 
 /// Why an identity operation failed. Every message is safe to show the
 /// person who attempted it: none echoes input, tokens or internal detail.

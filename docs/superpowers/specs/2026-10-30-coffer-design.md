@@ -919,9 +919,11 @@ binds it again. A pair told apart isn't asked about again, nor while the answer 
 unbound provider account, as under M7. Once such a record is taken back, or its connection is removed while it
 is an open hold, the answer ends and the pair is looked at in that same operation. Dismissing a question, losing its other side, or merging that
 into another it was told apart from, asks about each side left with its next nearest at once, in the same transaction.
-- **Merging keeps the one entered by hand, whichever way it is asked,** with its category, splits, notes,
-  review, assignee, goal, transfer link and payee. If the bank's side holds work of a person too, that is a 409
-  `merge_conflict`, and it is discarded only by a merge into the one entered by hand that says so.
+- **When exactly one was entered by hand, merging keeps it, whichever way it is asked,** with its category,
+  splits, notes, review, assignee, goal, transfer link and payee. If the bank's side holds work of a person
+  too, that is a 409 `merge_conflict`, and it is discarded only by a merge into the one entered by hand that
+  says so. Of two entered by hand, the one named as the target is kept, and the other is deleted only by a
+  merge that says so: an un-merge takes out bank records, never what was typed or discarded.
 - It then holds the bank's records, shows what they say, and is an imported transaction to every rule
   here. What was entered is kept (`entered_by_hand`, migration 0043) and no record that goes deletes it.
 - **When a sync withdraws its last record, it is a hold a person worked on, like any other:** it stays as

@@ -11,7 +11,9 @@ use coffer_domain::fx::RateBook;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, TransactionId, TransferLinkId};
 use coffer_domain::money::{Currency, Money};
-use coffer_domain::policy::{AccountAccess, AccountLevel, authorize_account};
+use coffer_domain::policy::{
+    AccountAccess, AccountLevel, WriteArea, authorize_account, authorize_account_change,
+};
 use coffer_domain::transactions::{SplitInput, TransactionFlag};
 use coffer_domain::transfer_rate::{CrossCurrencyLink, RateCheck, check_rate};
 use coffer_store::{
@@ -297,7 +299,7 @@ pub(super) async fn discard_in_merge(
     target: TransactionId,
 ) -> Result<(), LedgerError> {
     let other = tx.get_transaction(side.other).await?;
-    if authorize_account(actor, access, other.account, AccountLevel::Write).is_err() {
+    if authorize_account_change(actor, access, other.account, WriteArea::Review).is_err() {
         return Err(LedgerError::Conflict(
             ProblemCode::MergeConflict,
             MERGE_NOT_WITH_THIS_ACCESS,
@@ -358,9 +360,9 @@ impl Ledger {
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
         let outflow = tx.get_transaction(outflow).await?;
-        authorize_account(actor, &access, outflow.account, AccountLevel::Write)?;
+        authorize_account_change(actor, &access, outflow.account, WriteArea::Review)?;
         let inflow = tx.get_transaction(inflow).await?;
-        authorize_account(actor, &access, inflow.account, AccountLevel::Write)?;
+        authorize_account_change(actor, &access, inflow.account, WriteArea::Review)?;
         if outflow.account == inflow.account {
             return Err(LedgerError::Invalid(SAME_ACCOUNT));
         }
@@ -436,7 +438,7 @@ impl Ledger {
         let accounts = [outflow.account, inflow.account];
         hidden_is_missing(&access, accounts)?;
         for account in accounts {
-            authorize_account(actor, &access, account, AccountLevel::Write)?;
+            authorize_account_change(actor, &access, account, WriteArea::Review)?;
         }
         tx.delete_transfer_link(link.id).await?;
         audit_removal(&mut tx, now, actor, &link, AuditChanges::new()).await?;

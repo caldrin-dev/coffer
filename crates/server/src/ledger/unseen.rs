@@ -5,16 +5,18 @@
 //! nothing.
 //!
 //! The link itself is not the token's to lose by not knowing of it, so a patch keeps
-//! it: see [`keep_unseen_links`].
+//! it: see [`keep_unseen_links`], and [`carry_unseen_links`] for a merge.
 
 use std::collections::{HashMap, HashSet};
 
+use coffer_domain::audit::AuditChanges;
 use coffer_domain::ids::{AccountId, PlannedItemId, TransactionId};
 use coffer_domain::policy::{AccountAccess, AccountLevel, plan_item_visible};
 use coffer_domain::transactions::{CategoryKind, SplitInput};
 use coffer_store::{StoreTx, TransactionRecord};
 
-use super::transactions::TransactionView;
+use super::transactions::{TransactionView, check_goals, current_splits, splits_value};
+use super::transfer_links::check_splits_on_leg;
 use super::{Ledger, LedgerError};
 
 /// What `access` may see of what some transactions name in other accounts.
@@ -189,6 +191,101 @@ pub(super) async fn splits_as_shown(
     Ok(shown)
 }
 
+/// Moves the links of `duplicate` that `access` can't see to the splits of `target`, which it is
+/// merged into, by the rule of [`keep_unseen_links`], and appends that to `changes`. The token
+/// agreed to discard what it was shown, which said nothing of them.
+///
+/// A link needs a split a person filed, so one stays in the duplicate's audit entry alone when
+/// `target` has none that fits, and when only a rule filed it: taking back what the rule filled
+/// would take the link too. So does one a person couldn't make on `target`, by the checks their
+/// own goes through: the goal's currency in the month `target` posted, and the leg of a transfer
+/// that can't count towards one. Giving `target` a split to hold it would tell the token.
+///
+/// A split of `target` on a goal keeps it, and says nothing of the others. The same goal there for
+/// the same amount is that link already. For another amount, a person said how much of the purchase
+/// counts, and the two together would be more than either did.
+pub(super) async fn carry_unseen_links(
+    tx: &mut StoreTx,
+    access: &AccountAccess,
+    duplicate: &TransactionRecord,
+    target: TransactionId,
+    changes: AuditChanges,
+) -> Result<AuditChanges, LedgerError> {
+    let held = current_splits(duplicate);
+    let shown = splits_as_shown(tx, access, &held).await?;
+    if held == shown {
+        return Ok(changes);
+    }
+    let target = tx.get_transaction(target).await?;
+    let by_a_person = target
+        .categorized
+        .as_ref()
+        .is_some_and(|by| by.rule.is_none());
+    if !by_a_person {
+        return Ok(changes);
+    }
+    let before = current_splits(&target);
+    let mut fitting = Vec::new();
+    for link in missing_links(&unseen_links(&held, &shown), &before) {
+        let checked = check_goals(tx, None, &target, std::slice::from_ref(link)).await;
+        if allowed(checked)? {
+            fitting.push(link);
+        }
+    }
+    let after = place_links(tx, &fitting, before.clone()).await?;
+    if after == before {
+        return Ok(changes);
+    }
+    if let Some(side) = &target.transfer_link
+        && !allowed(check_splits_on_leg(tx, access, side, &after).await)?
+    {
+        return Ok(changes);
+    }
+    for (split, linked) in target.splits.iter().zip(&after) {
+        if let Some(goal) = linked.goal.filter(|goal| split.goal != Some(*goal)) {
+            tx.set_split_goal(split.id, goal).await?;
+        }
+    }
+    Ok(changes.change("splits", splits_value(&before)?, splits_value(&after)?))
+}
+
+/// Whether a check let its splits through. What it refuses is only not carried: telling the token
+/// why would tell it of the link.
+fn allowed(checked: Result<(), LedgerError>) -> Result<bool, LedgerError> {
+    match checked {
+        Ok(()) => Ok(true),
+        Err(LedgerError::Invalid(_)) => Ok(false),
+        Err(other) => Err(other),
+    }
+}
+
+/// The splits of `held` whose link isn't in `shown`, the same splits as a token reads them.
+fn unseen_links<'a>(held: &'a [SplitInput], shown: &[SplitInput]) -> Vec<&'a SplitInput> {
+    let both = held.iter().zip(shown);
+    both.filter_map(|(held, seen)| (held.goal != seen.goal).then_some(held))
+        .collect()
+}
+
+/// The `links` that `splits` don't have: each of theirs stands for one of the same goal and
+/// amount, and a goal they have for another amount is left as it is.
+fn missing_links<'a>(links: &[&'a SplitInput], splits: &[SplitInput]) -> Vec<&'a SplitInput> {
+    let mut theirs: Vec<&SplitInput> = splits.iter().filter(|split| split.goal.is_some()).collect();
+    let mut missing = Vec::new();
+    for link in links {
+        let same = theirs
+            .iter()
+            .position(|split| split.goal == link.goal && split.minor_units == link.minor_units);
+        match same {
+            Some(at) => {
+                theirs.swap_remove(at);
+            }
+            None => missing.push(*link),
+        }
+    }
+    missing.retain(|link| theirs.iter().all(|split| split.goal != link.goal));
+    missing
+}
+
 /// `sent`, a patch's splits, with the links `access` can't see back on them, since a
 /// split sent without a `goal` is all a token not shown one can send. Refusing would
 /// say a link is there, and dropping it would move a goal's figures unseen.
@@ -203,15 +300,20 @@ pub(super) async fn keep_unseen_links(
     tx: &mut StoreTx,
     before: &[SplitInput],
     shown: &[SplitInput],
-    mut sent: Vec<SplitInput>,
+    sent: Vec<SplitInput>,
+) -> Result<Vec<SplitInput>, LedgerError> {
+    place_links(tx, &unseen_links(before, shown), sent).await
+}
+
+/// `splits` with each of `links` on one that has no goal, by the rule of [`keep_unseen_links`].
+async fn place_links(
+    tx: &mut StoreTx,
+    links: &[&SplitInput],
+    mut splits: Vec<SplitInput>,
 ) -> Result<Vec<SplitInput>, LedgerError> {
     let mut unplaced = Vec::new();
-    for link in before
-        .iter()
-        .zip(shown)
-        .filter_map(|(held, seen)| (held.goal != seen.goal).then_some(held))
-    {
-        match sent.iter_mut().find(|split| {
+    for link in links {
+        match splits.iter_mut().find(|split| {
             split.goal.is_none()
                 && split.category == link.category
                 && split.minor_units == link.minor_units
@@ -221,7 +323,7 @@ pub(super) async fn keep_unseen_links(
         }
     }
     for link in unplaced {
-        for split in &mut sent {
+        for split in &mut splits {
             if split.goal.is_none()
                 && split.minor_units == link.minor_units
                 && tx.get_category(split.category).await?.kind == CategoryKind::Expense
@@ -231,5 +333,5 @@ pub(super) async fn keep_unseen_links(
             }
         }
     }
-    Ok(sent)
+    Ok(splits)
 }

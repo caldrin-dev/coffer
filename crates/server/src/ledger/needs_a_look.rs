@@ -9,7 +9,8 @@ use coffer_domain::forecast::{
     BucketsInput, ForecastError, NeedsALook, NeedsALookInput, compute_buckets, needs_a_look,
 };
 use coffer_domain::identity::Actor;
-use coffer_domain::plan::Thresholds;
+use coffer_domain::transactions::TransactionFlag;
+use coffer_store::{NeedsALookData, TransactionFilter};
 
 use super::buckets::{Asked, gather, months_to_read, refused, unread};
 use super::{Ledger, LedgerError};
@@ -24,31 +25,33 @@ impl Ledger {
     pub async fn needs_a_look(&self, actor: &Actor) -> Result<NeedsALook, LedgerError> {
         self.authorize_forecast(actor).await?;
         let waiting = self.waiting_for_review(actor).await?;
+        let duplicates = TransactionFilter {
+            review: None,
+            flag: Some(TransactionFlag::PossibleDuplicate),
+            ..waiting.clone()
+        };
         let today = self.today().await?;
         let asked = Asked::this_month(today)?;
+        let months = |data: &_| months_to_read(data, asked);
         let data = self
             .store
-            .needs_a_look_data(today, |data| months_to_read(data, asked), &waiting)
+            .needs_a_look_data(today, months, &waiting, &duplicates)
             .await
             .map_err(unread)?;
-        gather(asked, data.buckets)
-            .and_then(|input| listed(&input, &data.thresholds, data.to_review))
-            .map_err(refused)
+        listed(asked, data).map_err(refused)
     }
 }
 
-fn listed(
-    input: &BucketsInput,
-    thresholds: &Thresholds,
-    to_review: u64,
-) -> Result<NeedsALook, ForecastError> {
+fn listed(asked: Asked, data: NeedsALookData) -> Result<NeedsALook, ForecastError> {
+    let input: BucketsInput = gather(asked, data.buckets)?;
     let free_money = input.free_money.as_ref();
     needs_a_look(&NeedsALookInput {
         forecast: &input.forecast,
-        buckets: &compute_buckets(input)?,
+        buckets: &compute_buckets(&input)?,
         free_money: free_money.ok_or(ForecastError::IncompleteInput)?,
         months: input.months.as_ref(),
-        thresholds,
-        to_review,
+        thresholds: &data.thresholds,
+        to_review: data.to_review,
+        possible_duplicates: data.possible_duplicates,
     })
 }

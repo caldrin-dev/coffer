@@ -56,7 +56,12 @@ fn at(today: Date, held: Money, items: &[ItemInput], rows: &[SpentTransaction]) 
     }
 }
 
-fn look_with(input: &ForecastInput, thresholds: &Thresholds, to_review: u64) -> NeedsALook {
+/// The list with these many transactions to review and flagged as possible duplicates.
+fn look_with(
+    input: &ForecastInput,
+    thresholds: &Thresholds,
+    (to_review, possible_duplicates): (u64, u64),
+) -> NeedsALook {
     needs_a_look(&NeedsALookInput {
         forecast: input,
         buckets: &buckets_of(input),
@@ -64,12 +69,13 @@ fn look_with(input: &ForecastInput, thresholds: &Thresholds, to_review: u64) -> 
         months: Some(&months_of(input)),
         thresholds,
         to_review,
+        possible_duplicates,
     })
     .unwrap()
 }
 
 fn look(input: &ForecastInput) -> Vec<LookEntry> {
-    look_with(input, &Thresholds::new(), 0).entries
+    look_with(input, &Thresholds::new(), (0, 0)).entries
 }
 
 fn option(from: &ItemInput, available: Money, takes: Money) -> CoverOption {
@@ -212,7 +218,7 @@ fn an_emergency_fund_with_no_target_is_no_source() {
 fn an_overspend_with_no_free_money_number_is_still_listed() {
     let mut evening = Evening::new();
     evening.input.accounts[0].balance = None;
-    let answer = look_with(&evening.input, &Thresholds::new(), 0);
+    let answer = look_with(&evening.input, &Thresholds::new(), (0, 0));
     assert_eq!(answer.status, ForecastStatus::Unavailable);
     let mut sources = evening.sources();
     sources.pop();
@@ -352,7 +358,7 @@ fn the_threshold_is_inclusive() {
         } else {
             LookEntry::CoveredFromFreeMoney { item, name, over }
         };
-        let answer = look_with(&input, &thresholds, 0);
+        let answer = look_with(&input, &thresholds, (0, 0));
         assert_eq!(answer.entries, [entry], "{case}");
     }
 }
@@ -437,20 +443,21 @@ fn bills_over_and_under_are_listed() {
     }
     let entries = look(&at(date(2026, 11, 17), d(5_000), &items, &rows));
     let item = id(&cleaner);
-    let differs = |day, paid: i64| LookEntry::BillDiffers {
+    let differs = |row: usize, day, paid: i64| LookEntry::BillDiffers {
         item,
         name: "Cleaner".to_owned(),
         on: date(2026, 11, day),
         planned: d(100),
         paid: d(paid),
         difference: d(paid - 100),
+        transaction: rows[row].transaction,
     };
     let over = LookEntry::AutoCovered {
         item,
         name: "Cleaner".to_owned(),
         over: d(8),
     };
-    assert_eq!(entries, [differs(2, 108), differs(9, 95), over]);
+    assert_eq!(entries, [differs(0, 2, 108), differs(1, 9, 95), over]);
 }
 
 /// Half of the plan is spent. 7 days of 30 are 233 thousandths, and 8 are 267: 150 last 8 days, so
@@ -544,11 +551,15 @@ fn a_covered_overspend_is_gone() {
 }
 
 #[test]
-fn transactions_to_check_only_when_some() {
+fn transactions_to_check_and_duplicates_only_when_some() {
     let input = at(TODAY, d(5_000), &[], &[]);
-    let entries = |to_review| look_with(&input, &Thresholds::new(), to_review).entries;
-    assert_eq!(entries(0), []);
-    assert_eq!(entries(3), [LookEntry::TransactionsToCheck { count: 3 }]);
+    let entries = |counts| look_with(&input, &Thresholds::new(), counts).entries;
+    assert_eq!(entries((0, 0)), []);
+    let to_check = LookEntry::TransactionsToCheck { count: 3 };
+    let duplicates = LookEntry::PossibleDuplicates { count: 2 };
+    assert_eq!(entries((3, 0)), std::slice::from_ref(&to_check));
+    assert_eq!(entries((0, 2)), std::slice::from_ref(&duplicates));
+    assert_eq!(entries((3, 2)), [to_check, duplicates]);
 }
 
 /// One of each. The insurance was given 100 for an overspend that is now 40.
@@ -587,7 +598,7 @@ fn the_order_is_fixed() {
         covers: vec![cover],
         ..at(TODAY, d(550 + 300 - 1_160), &items, &rows)
     });
-    let entries = look_with(&input, &Thresholds::new(), 2).entries;
+    let entries = look_with(&input, &Thresholds::new(), (2, 1)).entries;
     let wanted = [
         LookEntry::NeedsASource {
             item: id(&big),
@@ -619,8 +630,10 @@ fn the_order_is_fixed() {
             planned: d(1_000),
             paid: d(1_040),
             difference: d(40),
+            transaction: rows[4].transaction,
         },
         LookEntry::TransactionsToCheck { count: 2 },
+        LookEntry::PossibleDuplicates { count: 1 },
         LookEntry::AutoCovered {
             item: id(&small),
             name: "Small".to_owned(),
@@ -654,6 +667,7 @@ fn parts_of_another_day_are_refused() {
             months: None,
             thresholds: &BTreeMap::new(),
             to_review: 0,
+            possible_duplicates: 0,
         });
         assert_eq!(answer, Err(ForecastError::IncompleteInput), "{name}");
     }

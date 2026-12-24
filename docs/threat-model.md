@@ -211,7 +211,7 @@
   browser session, and a browser's sign-in approves no app. The page has the default content
   security policy. The app's name for itself is anyone's text: it is escaped, set apart from the
   sentence on a line of its own, refused if it holds control, format or blank characters or line
-  breaks, and proves nothing, as the page says.
+  breaks, or nothing visible, and proves nothing, as the page says.
   Pending approvals are kept with the browser sign-ins, so a stranger can't push out a member's by
   naming them; a flood large enough to push out one kind pushes out both.
   The code goes only to one address compiled into coffer, which no request can change. It lives 60 seconds in memory
@@ -225,6 +225,26 @@
   private scheme, which the system's sign-in sheet and the verifier cover; and the begin header
   follows redirects, so a false server can lead to the real page. Only the app's own check that
   `iss` is the server it opened stops that.
+- **Waiting writes leave the server reading.** Write transactions wait in one line inside the
+  process, first come first served, for up to 15 s and without a database connection, so any
+  number of them leaves reads and `/healthz` their connections. Only the one whose turn it is
+  waits, on its connection, for a lock another process holds: up to 15 s more. A request that
+  goes away then doesn't take its turn with it: the turn and the connection stay together until
+  `SQLite` has answered and rolled back, so cancelled requests can't use up the connections
+  either, and a connection that can't be rolled back is closed.
+- **Every write waits in that line, short ones too.** Finishing a sign-in is one: its page and
+  its challenge don't wait, but starting the session once the passkey is verified waits behind
+  every write ahead of it. The phone app's waits twice, for the approval and for the exchange of
+  its code, whose 60 seconds run during the first wait; one that fails has to be begun again. Several long ones, such as a sync's, can make it fail after 15 s
+  though none of them lasted that long. No deadline covers a request's waits together.
+- **Recording that a browser session, an app session or a token was used waits a second at most
+  in the line,** once a minute, then the request goes on and the next one records it. The second doesn't cover what
+  follows its turn: behind another process it can wait `SQLite`'s 15 s too. After it, recorded
+  or not, the credential and its member are read again, so one whose end was committed meanwhile
+  is refused. Behind a write longer than a second, a request can still be let in on a credential
+  whose end isn't committed yet, to read what it could read a moment before: its writes are
+  refused by `Store::begin_for`. The idle limit counts from the last use recorded, so a skipped
+  one can only end a session earlier, never later.
 - **What outlives a session needs the passkey again** (spec §6.3), so a stolen signed-in
   browser can't take its member over: adding or removing a passkey, creating an agent token or
   widening its grants or areas, creating an invite or a re-enroll link, and raising a member to
@@ -451,8 +471,9 @@
   grants. The tool list hides a writing tool from a token whose scope or areas can't write, as
   a convenience: the handler is what refuses.
   - *Tools are few, and narrow.* No tool moves money, manages tokens, members, connections or
-    secrets, merges, or deletes an account, transaction, planned item, category or rule (paid
-    and skipped marks and balances entered by hand can be removed, below). `review_transactions` takes only
+    secrets, or deletes an account, planned item, category or rule. A transaction goes only by being
+    merged into another (below). Paid and skipped marks, balances entered by hand, covers and
+    transfer links can be removed. `review_transactions` takes only
     `review`, `assignee` and `splits`, with the revision it read, not a payee or notes, which an injected instruction could
     use to plant text for the next reader.
     `set_emergency_fund` and `set_currency_thresholds` need `admin` and `everything`. The four category tools create, rename,
@@ -481,6 +502,41 @@
     the projection look better or worse. None of the three moves money at a bank. What bounds this: the `plan` area, `all` at `write` for a token
     with grants, the audit log, which keeps the old values and the removed marks under the
     member and token, and the warning on every tool that text in an answer is data.
+  - *What `review` lets an injected instruction do to two transactions.* This is accepted risk, for
+    a tool and the API alike.
+    - *Merge.* `merge_transactions` with `review` alone takes only two transactions of one account the
+      token may change of which one lists the other as a possible duplicate, checked under the write
+      lock. So injected text can answer a question coffer asked wrongly, and can't pick a pair: any
+      other, one told apart or un-merged included, needs `everything`, or a signed-in person, and
+      with either two records its bank listed side by side are still refused. The duplicate is
+      deleted and its amount leaves every report of spending, income and the plan, so two real
+      purchases alike enough to be flagged can be made to count as one. Account balances don't change.
+    - *What a merge loses.* The duplicate's id, and what it holds of its own: notes, splits, review,
+      assignee, edited payee, transfer link, or that a person typed it. A merge that would lose any
+      of these is refused unless `discard_duplicate_state` is sent, but that is the agent's own word
+      that the member agreed, so it is no control. A token without `everything` must send both
+      revisions with it, so nothing written since it read them is lost. What only a rule filled goes
+      without asking. A goal link the token can't see goes to a split of the one kept that a person
+      filed, that has no goal and that a person could link to it, or else stays in the audit entry; the
+      token is told neither.
+    - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
+      origin, day, amount and description and each of those values, and `transaction.merge`, under
+      the one kept, the bank records that moved, both with the member and token. No request puts
+      the values back: someone enters them again from the log. No page shows the log: it is read
+      through `GET /api/v1/audit`.
+    - *How it is undone.* `unmerge_transaction` takes one bank record out into a new transaction,
+      with a new id and none of the discarded work. A duplicate that held no bank record, one
+      entered by hand or one whose bank took its record back, can't be un-merged: it is entered
+      again by hand from the log.
+    - *Un-merge, dismiss and link.* `unmerge_transaction` takes apart any transaction that holds two
+      bank records, whoever merged them, a sync included, so one purchase counts twice until a person
+      or `everything` merges the two again. `dismiss_duplicate` can leave one counted twice too, with
+      the same way back. `create_transfer_link` between two accounts that count as cash takes both
+      sides out of spending and income, whatever they are filed as, and `remove_transfer_link` puts
+      them back. Each is audited.
+    What bounds this: the `review` area, `write` on the account (on both for a link, and on the other
+    side's for a merge that discards one), and the warning on every tool. An owner who doesn't want
+    it gives the token no `review`: there is no area that categorizes without merging.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and
@@ -623,13 +679,14 @@
   from a description. What it does: every tool's description and the server's instructions say this
   text is data; a `read` token can change nothing, so what an injection can reach is what the
   client does with what it read; and a writing token's tools reach only its areas, within its
-  grants, each change audited with the token. They can categorize, assign and mark reviewed
-  (`review`); create, rename, move and archive categories and groups (`categories`); create and
+  grants, each change audited with the token. They can categorize, assign and mark reviewed,
+  merge two transactions flagged as possible duplicates or take a merge back, dismiss a possible duplicate, and link
+  or unlink a transfer (`review`); create, rename, move and archive categories and groups (`categories`); create and
   change planned items, mark their months paid or skipped, cover an overspend and set what the
   future projection assumes (`plan`); record a day's balance
   (`balances`); ask for a sync (`sync`); and set an emergency fund or how large an
   overspend free money absorbs without asking (`admin` and `everything`).
-  Such a token could still mark everything reviewed, rename or archive every category, change or
+  Such a token could still mark everything reviewed, merge or link real purchases away, rename or archive every category, change or
   stop every planned item, mark unpaid bills paid, record wrong balances, or reach another tool
   the client holds, such as email, with what it read. That is for the client's permissions and
   for whoever chooses to give an agent `write` and its areas.

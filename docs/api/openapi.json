@@ -1464,7 +1464,7 @@
           {
             "name": "days",
             "in": "query",
-            "description": "Whether to answer each currency's line day by day. `false` leaves every `days` empty and\nchanges nothing else: enough for the low point and its causes, in a much shorter answer.",
+            "description": "Whether to answer each currency's line day by day. `false` leaves every `days` empty and\nchanges nothing else, for a much shorter answer.",
             "required": false,
             "schema": {
               "type": "boolean",
@@ -3307,7 +3307,7 @@
           {
             "name": "as_of",
             "in": "query",
-            "description": "The first day of the window, written exactly `YYYY-MM-DD`, in the years 1970 to\n2200: by default the household's today. A balance is the latest on or before\nit. Any other day than today raises the caution `as_of_not_today`, since what\nfalls due before the month before that day's is left out, as is planned income dated on or\nbefore that day and any hypothetical item dated before it. Planned income counts\nonly from the day after it, today or not, since a balance of that day may already\nhold that day's money.",
+            "description": "The first day of the window, written exactly `YYYY-MM-DD`, in the years 1970 to\n2200: by default the household's today. A balance is the latest on or before it.\nPlanned income counts only from the day after it, since that day's balance may already\nhold that day's money. Any other day than today raises the caution `as_of_not_today`,\nsince what falls due before the month before that day's is left out, as is any\nhypothetical item dated before that day.",
             "required": false,
             "schema": {
               "type": "string",
@@ -5252,7 +5252,7 @@
           "forecast"
         ],
         "summary": "What needs a look this month.",
-        "description": "What needs the household's attention this month, as of today. Nothing is stored or changed by reading it: an entry is gone from the next answer once what it speaks of is over. `entries` holds, in this order:\n\n- `needs_a_source`: a bucket is over its plan by `over`, less what covers took, and free money absorbs only `free_money_covers` of it, the smallest overspends first. `rest` is to be found elsewhere, and `sources` says where: each can be sent to `createCover` as it is, with `takes` as the amount and, when `needs_confirmation`, `confirmed: true` once a person said yes. **Two entries can offer the same money, so read the list again after each cover.** `free_money_covers` is `null` when free money has no number in this currency. `sources` can be empty: a person can then take back a cover this item gave (`listCovers`, `deleteCover`; this month only), which gives it that money back and leaves as much uncovered in the bucket it covered, or leave the overspend. Taking back 50 to clear an overspend of 8 leaves 50 to cover elsewhere.\n- `covered_from_free_money`: an overspend free money absorbed whole, above the currency's `auto_cover` threshold (`listThresholds`).\n- `cover_not_needed`: `unused` of a cover pays for nothing any more. Take it back (`deleteCover`) before the month ends.\n- `ahead_of_pace`: a budget with money left that runs out on `runs_out_on` if it goes on being spent as it was. Never before a quarter of the month has gone by.\n- `bill_differs`: a bill or a one-off paid at another amount than planned, more or less. One that cost more is an overspend too, listed apart.\n- `transactions_to_check`: how many transactions wait for a review, as `countReviewQueue` counts them.\n- `auto_covered`: an overspend at or below the threshold, which free money absorbed. It needs no action.\n\nOf a budget that repeats less often than monthly, only what this month added to its overspend is listed: what it was already over by when last month ended is left out, though `getBuckets` still shows it.\n\nA cover from the `emergency_fund` moves no money. On the next read the overspend it covered is listed for that much less, and leaves the list when covered whole. What the fund already answers for is not asked for again.\n\n`cover_limit_reached` says the month holds as many covers as it may, so a new one would be refused: every `sources` is empty until one is taken back (`deleteCover`).\n\nAn entry's or a source's `name` is its planned item's, as `getBuckets` gives it (of a `cover_not_needed`, that of `to`; the emergency fund has none). `status` is free money's: `provisional` or `unavailable` when something is missing or in doubt, and `blockers` and `cautions` say what.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
+        "description": "What needs the household's attention this month, as of today. Nothing is stored or changed by reading it: an entry is gone from the next answer once what it speaks of is over. `entries` holds, in this order:\n\n- `needs_a_source`: a bucket is over its plan by `over`, less what covers took, and free money absorbs only `free_money_covers` of it, the smallest overspends first. `rest` is to be found elsewhere, and `sources` says where: each can be sent to `createCover` as it is, with `takes` as the amount and, when `needs_confirmation`, `confirmed: true` once a person said yes. **Two entries can offer the same money, so read the list again after each cover.** `free_money_covers` is `null` when free money has no number in this currency. `sources` can be empty: a person can then take back a cover this item gave (`listCovers`, `deleteCover`; this month only), which gives it that money back and leaves as much uncovered in the bucket it covered, or leave the overspend. Taking back 50 to clear an overspend of 8 leaves 50 to cover elsewhere.\n- `covered_from_free_money`: an overspend free money absorbed whole, above the currency's `auto_cover` threshold (`listThresholds`).\n- `cover_not_needed`: `unused` of a cover pays for nothing any more. Take it back (`deleteCover`) before the month ends.\n- `ahead_of_pace`: a budget with money left that runs out on `runs_out_on` if it goes on being spent as it was. Never before a quarter of the month has gone by.\n- `bill_differs`: a bill or a one-off paid at another amount than planned, more or less, by `transaction`. One that cost more is an overspend too, listed apart.\n- `transactions_to_check`: how many transactions wait for a review, as `countReviewQueue` counts them.\n- `possible_duplicates`: how many transactions are flagged `possible_duplicate`, of any date, reviewed or not, as `listTransactions` finds them with `flag`. One purchase may count twice until it is merged (`mergeTransactions`) or told apart (`dismissDuplicate`).\n- `auto_covered`: an overspend at or below the threshold, which free money absorbed. It needs no action.\n\nOf a budget that repeats less often than monthly, only what this month added to its overspend is listed: what it was already over by when last month ended is left out, though `getBuckets` still shows it.\n\nA cover from the `emergency_fund` moves no money. On the next read the overspend it covered is listed for that much less, and leaves the list when covered whole. What the fund already answers for is not asked for again.\n\n`cover_limit_reached` says the month holds as many covers as it may, so a new one would be refused: every `sources` is empty until one is taken back (`deleteCover`).\n\nAn entry's or a source's `name` is its planned item's, as `getBuckets` gives it (of a `cover_not_needed`, that of `to`; the emergency fund has none). `status` is free money's: `provisional` or `unavailable` when something is missing or in doubt, and `blockers` and `cautions` say what.\n\nNeeds `read`; a token with account grants also needs `all` at `transactions`, since the answer sums every account. The refusal is the same whatever exists.",
         "operationId": "getNeedsALook",
         "responses": {
           "200": {
@@ -8618,7 +8618,7 @@
           {
             "name": "account",
             "in": "query",
-            "description": "Only these accounts: 1 to 100 comma-separated account ids. An\naccount that does not exist, or that the token cannot see, is a 404.",
+            "description": "Only these accounts: 1 to 100 comma-separated ids. One that doesn't exist, or that\nthe token can't see, is a 404.",
             "required": false,
             "schema": {
               "type": "string"
@@ -8683,7 +8683,7 @@
           {
             "name": "unmatched_transfer",
             "in": "query",
-            "description": "`true`: only transactions with a split in a `transfer` category and in no transfer\nlink, which is what is left to match. `false` does not filter. A transaction linked to\none the token can't see is listed, since to the token it reads `transfer_link: null`;\nlinking it is refused.",
+            "description": "`true`: only transactions with a split in a `transfer` category and no transfer link.\n`false` does not filter. One linked to a transaction the token can't see is listed too,\nand linking it is refused.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -8739,7 +8739,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "1 to 100 characters contained in the description, the payee or the\nnotes. Case is ignored for ASCII letters only; `%`, `_` and `\\` are\nmatched literally.",
+            "description": "1 to 100 characters of the description, payee or notes. Case is ignored for ASCII\nletters only; `%`, `_` and `\\` match literally.",
             "required": false,
             "schema": {
               "type": "string",
@@ -8759,7 +8759,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "The most transactions to return, clamped to 1 to 200 (default 50). For an agent\nabout 100 is the practical most: a longer answer may be cut before it reads it.",
+            "description": "The most to return, clamped to 1 to 200 (default 50). An agent asks for about 100 at\nmost: a longer answer may be cut before it reads it.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -8773,7 +8773,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "description": "How much of each transaction to answer: `full` is all of it, and `compact` what filing it needs, about half as long. A compact page's `left_out` says what is missing and how to get it.",
+              "description": "`full` answers all of each transaction, and `compact` what filing it needs, about half as long: `left_out` says what is missing and how to get it.",
               "default": "full",
               "enum": [
                 "full",
@@ -9716,7 +9716,7 @@
           "transactions"
         ],
         "summary": "Merges a duplicate into a transaction.",
-        "description": "Merges `duplicate` into this transaction, of the same account: the duplicate's source records move here and the duplicate is deleted. If one of the two was entered by hand (`entered_by_hand`), that one is kept whichever is named as the target, so read `id` in the answer. It keeps the member's work and shows what the bank says from then on. Two that hold no bank's record can't be merged. This transaction keeps its notes, splits, review, assignee and payee, so choose the one holding them as the target; a pending target merged with a posted duplicate takes its posted fields. The duplicate's own user state is never combined: unless `discard_duplicate_state` is `true`, a duplicate that has any is refused with `merge_conflict`, and discarded values are recorded in the audit log. A transfer link is user state, and discarding it needs `write` on the other leg's account too. Its candidacies move here, and `possible_duplicate` clears once no candidate is left. So do the answers that it is not a duplicate of others, until its record is un-merged. Two transactions that each hold a posted record of the same connection are distinct purchases and are refused. The exception is a bank that may have given one purchase a new id, for two posted within 4 days of each other: it never listed them side by side, or they were asked about (the question still open, or dismissed or un-merged since) and the last answer that listed one didn't list the other. Send the `revision` you read of each as `expected_revision` and `expected_duplicate_revision`, so that a change made since is never merged away unseen. Needs `write` on the account.",
+        "description": "Merges `duplicate` into this transaction, of the same account: the duplicate's source records move here and the duplicate is deleted. If exactly one of the two was entered by hand (`entered_by_hand`), that one is kept whichever is named as the target, so read `id` in the answer. It keeps the member's work and shows what the bank says from then on. If both were, this transaction is kept, and the duplicate is deleted only with `discard_duplicate_state`. Two that hold no bank's record can't be merged. `unmergeTransaction` takes a bank's record out again, into a new transaction. Nothing brings back what was discarded, a duplicate entered by hand included: it is entered again from the audit log. This transaction keeps its notes, splits, review, assignee and payee, so choose the one holding them as the target; a pending target merged with a posted duplicate takes its posted fields. The duplicate's own user state is never combined: unless `discard_duplicate_state` is `true`, a duplicate that has any is refused with `merge_conflict`, and discarded values are recorded in the audit log. A transfer link is user state, and discarding it needs `write` on the other leg's account too. Its candidacies move here, and `possible_duplicate` clears once no candidate is left. So do the answers that it is not a duplicate of others, until its record is un-merged. Two transactions that each hold a posted record of the same connection are distinct purchases and are refused. The exception is a bank that may have given one purchase a new id, for two posted within 4 days of each other: it never listed them side by side, or they were asked about (the question still open, or dismissed or un-merged since) and the last answer that listed one didn't list the other. Send the `revision` you read of each as `expected_revision` and `expected_duplicate_revision`, so that a change made since is never merged away unseen. Needs `write` on the account.\n\nA token without the `everything` area merges two transactions only while one lists the other in `duplicate_candidates`: any other pair is a 403, one told apart included. It must send both revisions with `discard_duplicate_state`.",
         "operationId": "mergeTransactions",
         "parameters": [
           {
@@ -9801,7 +9801,7 @@
             }
           },
           "409": {
-            "description": "`merge_conflict`: the duplicate has user state and `discard_duplicate_state` is not `true`. Or the duplicate was entered by hand and this one has user state, which only a merge into the one entered by hand can discard, with `discard_duplicate_state`. `conflict`: one of the two isn't the revision expected of it any more; `detail` names it. Read both again and decide again.",
+            "description": "`merge_conflict`: the duplicate has user state, or was entered by hand as this one was, and `discard_duplicate_state` is not `true`. Or only the duplicate was entered by hand and this one has user state, which only a merge into the one entered by hand can discard, with `discard_duplicate_state`. `conflict`: one of the two isn't the revision expected of it any more; `detail` names it. Read both again and decide again.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9952,7 +9952,7 @@
           "transactions"
         ],
         "summary": "Moves a source record into a transaction of its own.",
-        "description": "Moves one of this transaction's source records into a new imported transaction of the same account, with the record's fields and no notes, splits, review or assignee. This transaction keeps its user state and shows the fields of its remaining records; a single split follows a new amount. One entered by hand can lose its only record: it is a manual transaction again, with the day, amount, description and memo that were entered. Later syncs keep the two apart, unless a provider takes back a record of one or gives it a new id. Either may come back with `possible_duplicate` set about another transaction. Needs `write` on the account. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response.",
+        "description": "Moves one of this transaction's source records into a new imported transaction of the same account, with the record's fields and no notes, splits, review or assignee: what a merge discarded doesn't come back, nor does a duplicate that was entered by hand. This transaction keeps its user state and shows the fields of its remaining records; a single split follows a new amount. One entered by hand can lose its only record: it is a manual transaction again, with the day, amount, description and memo that were entered. Later syncs keep the two apart, unless a provider takes back a record of one or gives it a new id. Either may come back with `possible_duplicate` set about another transaction. Needs `write` on the account. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response.",
         "operationId": "unmergeTransaction",
         "parameters": [
           {
@@ -11478,6 +11478,7 @@
           "covered_by_emergency_fund",
           "uncovered",
           "covers",
+          "payments",
           "period",
           "pace"
         ],
@@ -11543,6 +11544,13 @@
               }
             ]
           },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BucketPayment"
+            },
+            "description": "For a bill or a one-off, what paid each occurrence that a transaction paid, by date. An\noccurrence a person settled isn't here, nor what a budget was spent on."
+          },
           "period": {
             "oneOf": [
               {
@@ -11579,6 +11587,34 @@
           "budget",
           "one_off"
         ]
+      },
+      "BucketPayment": {
+        "type": "object",
+        "description": "The transaction that paid one occurrence of a bill or a one-off.",
+        "required": [
+          "on",
+          "transaction",
+          "posted_on",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What it spent in the item's category, a positive magnitude, after any refund of it."
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "description": "The day the occurrence was planned for."
+          },
+          "posted_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "transaction": {
+            "$ref": "#/components/schemas/TransactionId"
+          }
+        }
       },
       "BucketPeriod": {
         "type": "object",
@@ -13721,7 +13757,7 @@
       },
       "EffectiveFrom": {
         "type": "string",
-        "description": "From when the change applies: this_month (the default), next_month, or a month written YYYY-MM that is this month or next.",
+        "description": "`this_month`, `next_month`, or either of them written `YYYY-MM`.",
         "pattern": "^(this_month|next_month|[0-9]{4}-(0[1-9]|1[0-2]))$"
       },
       "EmergencyFund": {
@@ -15888,6 +15924,7 @@
               "planned",
               "paid",
               "difference",
+              "transaction",
               "kind"
             ],
             "properties": {
@@ -15917,6 +15954,10 @@
               },
               "planned": {
                 "$ref": "#/components/schemas/Money"
+              },
+              "transaction": {
+                "$ref": "#/components/schemas/TransactionId",
+                "description": "The transaction that paid it."
               }
             }
           },
@@ -15937,6 +15978,27 @@
                 "type": "string",
                 "enum": [
                   "transactions_to_check"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Transactions flagged `possible_duplicate`, of any date, reviewed or not. One purchase may\ncount twice until it is merged or told apart.",
+            "required": [
+              "count",
+              "kind"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "possible_duplicates"
                 ]
               }
             }
@@ -16225,7 +16287,7 @@
           },
           "duplicate": {
             "$ref": "#/components/schemas/TransactionId",
-            "description": "An imported transaction of the same account; it is deleted."
+            "description": "Another transaction of the same account; it is deleted."
           },
           "expected_duplicate_revision": {
             "type": [
@@ -16266,7 +16328,7 @@
       },
       "Money": {
         "type": "object",
-        "description": "An amount: an integer number of minor units plus its ISO 4217 currency\ncode. `{\"minor_units\": -1234, \"currency\": \"USD\"}` is -12.34 USD; negative\nis money out of the account. Never a floating-point number.",
+        "description": "An amount: an integer number of minor units and its ISO 4217 currency. Negative is\nmoney out of the account.",
         "required": [
           "minor_units",
           "currency"
@@ -16278,7 +16340,7 @@
           "minor_units": {
             "type": "integer",
             "format": "int64",
-            "description": "The amount in the currency's minor units: `-1234` USD is -12.34 USD."
+            "description": "`-1234` USD is -12.34 USD."
           }
         },
         "additionalProperties": false
@@ -17668,7 +17730,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "The k-th occurrence is `anchor_on + k × every unit`, always counted\nfrom the anchor, so a month-end anchor clamps without drifting.",
+            "description": "The k-th occurrence is `anchor_on + k × every unit`, so a month-end anchor clamps\nwithout drifting.",
             "required": [
               "every",
               "unit",
@@ -17797,7 +17859,7 @@
       },
       "PlanSpending": {
         "type": "string",
-        "description": "How a recurring outflow relates to what was spent in its category so\nfar this month: a bill counts in full, a budget counts all of this\nmonth's occurrences, those already past too, less that spending.",
+        "description": "A bill counts in full. A budget counts all of this month's occurrences, those already\npast too, less what its category spent this month.",
         "enum": [
           "bill",
           "budget"
@@ -17805,7 +17867,7 @@
       },
       "PlanTier": {
         "type": "string",
-        "description": "Which bucket a planned outflow's money is set in, deciding what may cover an\noverspend: never from must pay, and from saving toward only when a person chooses.",
+        "description": "A planned outflow's bucket, deciding what may cover an overspend: never must pay, and\nsaving toward only when a person chooses.",
         "enum": [
           "must_pay",
           "essentials",
@@ -17950,7 +18012,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PlanSpending",
-                "description": "Only on a recurring outflow, where it is `bill` by default: a `budget`\ncounts all of this month's occurrences, those already past too, less\nwhat was spent in its category so far this month; a `bill` counts in\nfull."
+                "description": "Only on a recurring outflow, where it is `bill` by default."
               },
               {
                 "type": "null"
@@ -17961,7 +18023,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PlanTier",
-                "description": "The tier of an outflow, which pages call its bucket: `must_pay`, `essentials` or\n`flexible`, and `saving_toward` on a goal, which can be nothing else. Income has none.\nBy default a bill and a one-off are `must_pay`, a budget is `flexible` and a goal\n`saving_toward`."
+                "description": "An outflow's bucket: `must_pay` (the default of a bill or one-off), `essentials` or\n`flexible` (a budget's), and always `saving_toward` on a goal. Income has none."
               },
               {
                 "type": "null"
@@ -18044,7 +18106,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/EffectiveFrom",
-                "description": "From when `category`, `amount`, `direction`, `spending`, `tier` and `schedule` change:\n`this_month` (the default), `next_month` (only on a recurring item), or a month written\n`YYYY-MM` that is this month or next. A past month's plan and dates never change, so any\nother month is refused, and so is a change to a one-off dated in a past month, but for its\ndate. Only `end_on` reaches back, as an item has one end, the last one said: a past one takes\naway the dates since, and one put right gives them back. A field\nsent counts from its month on, even when it says what is already in force, so it replaces\nwhat waits for a later month; a field left out keeps what waits. A budget goes on as it was until its new\n`schedule`'s first date, and values sent with it start then too. Sending another `schedule`\nbefore that moves those values to its first date, and sending the one the budget has now\ndrops them. A bill already paid stays\npaid when its amount changes; when its `schedule` changes from this month, this month's is\nmatched again to the new dates, so use `next_month` for one already paid. Ignored when none\nof those six changes."
+                "description": "From when `category`, `amount`, `direction`, `spending`, `tier` and `schedule` change:\n`this_month` (the default), `next_month` (only on a recurring item), or a month written\n`YYYY-MM` that is this month or next. A past month's plan and dates never change, so any\nother month is refused, and so is a change to a one-off dated in a past month, but for its\ndate. Only `end_on` reaches back: a past one takes away the dates since, and one put right\ngives them back. A field sent counts from its month on and replaces what waits for a later\nmonth, even when it says what is already in force; a field left out keeps what waits. A\nbudget goes on as it was until its new `schedule`'s first date, and values sent with it\nstart then too. Sending another `schedule` before that moves those values to its first\ndate, and sending the one the budget has now drops them. A bill already paid stays paid\nwhen its amount changes; a new `schedule` from this month matches this month's again to the\nnew dates, so use `next_month` for one already paid. Ignored when none of those six\nchanges."
               },
               {
                 "type": "null"
@@ -18091,7 +18153,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PlanTier",
-                "description": "Only on an item left an outflow: `saving_toward` on a goal and nothing else, and\n`must_pay`, `essentials` or `flexible` on anything else. Absent, an outflow keeps its\ntier, even from bill to budget; an item that becomes income loses it, and one that\nbecomes an outflow takes its kind's default."
+                "description": "Only on an item left an outflow: always `saving_toward` on a goal, and one of the others\non anything else. Absent, an outflow keeps its tier, even from bill to budget; an item\nthat becomes income loses it, and one that becomes an outflow takes its kind's default."
               },
               {
                 "type": "null"
@@ -19461,7 +19523,7 @@
       },
       "SettlementKind": {
         "type": "string",
-        "description": "How a planned item's occurrences in one month were settled: `paid` some way the\nforecast can't see, or `skipped`. The forecast treats both alike, and the word\nsays what the person meant.",
+        "description": "How a planned item's month was settled: `paid` some way the forecast can't see, or\n`skipped`. The forecast treats both alike.",
         "enum": [
           "paid",
           "skipped"
@@ -19948,7 +20010,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PlannedItemId",
-                "description": "The goal this part counts towards, which must exist, with its target in the\ntransaction's currency in the month it posted, on a split in an `expense` category: moving money to\nsavings for a goal isn't spending it. A completed or inactive goal may be named. One\nthe token can't see answers as missing. Left out, the part counts towards none,\nbut for a link the token can't see, which stays on a part of its amount."
+                "description": "The goal this part counts towards, on a split in an `expense` category: moving money to\nsavings for a goal isn't spending it. Its target is in the transaction's currency in the\nmonth it posted; it may be completed or inactive. One the token can't see answers as\nmissing. Left out, the part counts towards none, but for a link the token can't see,\nwhich stays on a part of its amount."
               },
               {
                 "type": "null"

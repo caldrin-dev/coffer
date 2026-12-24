@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
 
+use super::bills_paid::occurrences_paid;
 use super::covers::{Figures, Moves};
 use super::free_money::{self, set_aside};
 use super::lines::not_counted;
@@ -44,7 +45,8 @@ pub use period::{BucketPeriod, LongBudget, long_budgets};
 pub(super) use period::{is_long_budget, skips_a_month};
 pub(super) use shares::{carries_excess, long_budgets_spent};
 pub use types::{
-    Bucket, BucketKind, BucketTotals, Buckets, BucketsInput, EmergencyFundBucket, GoalBucket,
+    Bucket, BucketKind, BucketPayment, BucketTotals, Buckets, BucketsInput, EmergencyFundBucket,
+    GoalBucket,
 };
 
 /// What uses an item up.
@@ -281,9 +283,35 @@ fn bucket(
         covered_by_emergency_fund: money(from_fund, currency)?,
         uncovered: money(figures.over - from_fund, currency)?,
         covers: moves.covers.clone(),
+        payments: if matches!(used, Used::ByPayments) {
+            payments(item, adjustment, input.month)
+        } else {
+            Vec::new()
+        },
         period,
         pace,
     }))
+}
+
+/// What paid each occurrence of `item`, a bill or a one-off, in `month`, but those a person
+/// settled.
+fn payments(
+    item: &ItemInput,
+    adjustment: &ItemAdjustment,
+    month: CalendarMonth,
+) -> Vec<BucketPayment> {
+    occurrences_paid(item, adjustment, month)
+        .filter(|occurrence| occurrence.settled.is_none())
+        .filter_map(|occurrence| {
+            let paid = occurrence.paid?;
+            Some(BucketPayment {
+                on: occurrence.on,
+                transaction: paid.transaction,
+                posted_on: paid.posted_on,
+                amount: paid.amount,
+            })
+        })
+        .collect()
 }
 
 fn goal_bucket(

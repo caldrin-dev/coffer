@@ -7,9 +7,10 @@ use coffer_domain::bills::{BillAnswer, BillId, BillSaid};
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::{CalendarMonth, PlanTerms};
 use jiff::Timestamp;
-use sqlx::{Connection as _, SqliteConnection};
+use sqlx::SqliteConnection;
 
 use super::{BillAnswerRecord, SaidBy};
+use crate::open_tx::Part;
 use crate::planned_items::{self, PlannedItemRecord};
 use crate::settlements::{self, SettlementRecord};
 use crate::{RunsThrough, Store, StoreError, StoreTx};
@@ -248,15 +249,25 @@ async fn copy_one(
     this_month: CalendarMonth,
 ) -> Result<Outcome, StoreError> {
     let record = record?;
-    let mut whole = tx.tx.begin().await.map_err(StoreError::from_sqlx)?;
-    let item = planned_items::fetch(&mut whole, record.item, record.month).await?;
+    let mut part = Part::of(&mut tx.tx).begin().await?;
+    let outcome = copy_in_part(part.connection(), &record, this_month).await;
+    part.end(outcome.is_ok()).await?;
+    outcome
+}
+
+async fn copy_in_part(
+    conn: &mut SqliteConnection,
+    record: &SettlementRecord,
+    this_month: CalendarMonth,
+) -> Result<Outcome, StoreError> {
+    let item = planned_items::fetch(conn, record.item, record.month).await?;
     let terms = PlanTerms {
         schedules: &item.schedules,
         versions: &item.versions,
     };
     // One of a month that is a budget's or income's says nothing (spec §8.9 R9a).
     let outcome = if terms.may_settle(record.month, this_month) {
-        match write(&mut whole, &record, &item, true).await? {
+        match write(conn, record, &item, true).await? {
             0 => Outcome::None(NO_DATE),
             answers => Outcome::Answered(answers),
         }
@@ -264,7 +275,7 @@ async fn copy_one(
         Outcome::None(NOT_A_BILL)
     };
     match outcome {
-        Outcome::Answered(_) => no_longer_waits(&mut whole, record.item, record.month).await?,
+        Outcome::Answered(_) => no_longer_waits(conn, record.item, record.month).await?,
         Outcome::None(why) => {
             sqlx::query(
                 "UPDATE settlements_to_answer SET gives_none = ? WHERE item_id = ? AND month = ?",
@@ -272,12 +283,11 @@ async fn copy_one(
             .bind(why)
             .bind(record.item.to_string())
             .bind(record.month.to_string())
-            .execute(&mut *whole)
+            .execute(conn)
             .await
             .map_err(StoreError::from_sqlx)?;
         }
     }
-    whole.commit().await.map_err(StoreError::from_sqlx)?;
     Ok(outcome)
 }
 

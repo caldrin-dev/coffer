@@ -14,8 +14,8 @@ use coffer_store::{AgentTokenRecord, Member, NewAgentToken, Store, StoreError, S
 use jiff::{SignedDuration, Timestamp};
 use secrecy::ExposeSecret as _;
 
-use super::AuthError;
 use super::checks::{Check, Guarded, NewToken, PasskeyChecks};
+use super::{AuthError, TOUCH_WAIT};
 use crate::secrets::{SecretToken, ServerKey, TokenKind, agent_token_prefix, mint};
 
 /// `last_used_at` is recorded at most this often per token.
@@ -301,7 +301,9 @@ impl AgentTokens {
     /// The actor behind a presented bearer token. The member is read from
     /// the store on every call, so a role change or a disabled member takes
     /// effect at the next request. `last_used_at` is recorded at most once a
-    /// minute.
+    /// minute, and left to the next request when it waits in the write line
+    /// for longer than a second; the token and the member are read again
+    /// after it.
     ///
     /// # Errors
     ///
@@ -310,12 +312,7 @@ impl AgentTokens {
     pub async fn resolve(&self, bearer: &str) -> Result<Actor, AuthError> {
         let now = self.clock.now();
         let hash = self.key.hash(TokenKind::Agent, bearer);
-        let token = match self.store.find_live_agent_token(&hash, now).await {
-            Ok(token) => token,
-            Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
-            Err(err) => return Err(err.into()),
-        };
-        let member = self.active_member(&token).await?;
+        let (mut token, mut member) = self.live(&hash, now).await?;
         let stale = token
             .last_used_at
             .is_none_or(|last| now.duration_since(last) >= TOUCH_INTERVAL);
@@ -330,6 +327,9 @@ impl AgentTokens {
                 }
                 Ok(()) => {}
             }
+            // That may have waited behind the write that ended the token or changed its
+            // member, whether or not the use was recorded after it.
+            (token, member) = self.live(&hash, self.clock.now()).await?;
         }
         Ok(Actor {
             member: member.id,
@@ -360,14 +360,28 @@ impl AgentTokens {
     }
 
     async fn touch(&self, id: AgentTokenId, now: Timestamp) -> Result<(), StoreError> {
-        let mut tx = self.store.begin().await?;
+        let Some(turn) = self.store.write_turn_within(TOUCH_WAIT).await else {
+            tracing::debug!(token = %id, "a write kept token use from being recorded");
+            return Ok(());
+        };
+        let mut tx = turn.begin().await?;
         tx.touch_agent_token(id, now).await?;
         tx.commit().await
     }
 
-    async fn active_member(&self, token: &AgentTokenRecord) -> Result<Member, AuthError> {
+    /// The token behind `hash` and its member, if both hold at `now`.
+    async fn live(
+        &self,
+        hash: &[u8; 32],
+        now: Timestamp,
+    ) -> Result<(AgentTokenRecord, Member), AuthError> {
+        let token = match self.store.find_live_agent_token(hash, now).await {
+            Ok(token) => token,
+            Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
+            Err(err) => return Err(err.into()),
+        };
         match self.store.get_member(token.member).await {
-            Ok(member) if member.disabled_at.is_none() => Ok(member),
+            Ok(member) if member.disabled_at.is_none() => Ok((token, member)),
             Ok(_) | Err(StoreError::NotFound) => Err(AuthError::Unauthenticated),
             Err(err) => Err(err.into()),
         }

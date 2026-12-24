@@ -87,7 +87,7 @@ here stands in its way.
 - **Why the session starts with the passkey:** a code must not outlive an end. Whatever ends app sessions (§3.3) ends
   the waiting one too. One never exchanged expires with its code, is never listed, and is deleted at a later sign-in.
 - **Forms:** `challenge` is exactly 43 base64url characters and `state` 22 to 64, or there is no page. `device` is 1 to
-  64 characters with no control or Unicode format character, which could make text read as something else: move
+  64 characters with at least one visible and no control or Unicode format character, which could make text read as something else: move
   `is_format_char` from `sync/provider.rs` to the domain and share it. Existing labels keep their rule.
 - **The callback is a constant of the server**, never a parameter, and its query is written by a URL encoder.
 - **No browser session is started.** The page sets no cookie, and one that is there is never enough: it always asks

@@ -66,8 +66,6 @@ fn every_write_for_nobody_is_known() {
         known(&[
             // When a token was last used: only a token not revoked is touched.
             ("auth/agent_tokens.rs", 1),
-            // When an app session was last used: only one still in use is touched.
-            ("auth/app_sessions.rs", 1),
             // The setup link and the operator's recovery link, both from the host.
             ("auth/identity.rs", 2),
             // When a session was last used: only one still stored is touched. The other is
@@ -156,6 +154,21 @@ fn every_transaction_the_store_opens_itself_is_known() {
     for needle in ["Store::begin(", "Self::begin(", ".begin_ceremony("] {
         assert_eq!(calls_of(STORE, needle), known(&[]), "{needle}");
     }
+}
+
+/// A turn that may not come is only for a write the server can leave out, never for one that
+/// was asked for: it opens as the server's own work, too.
+#[test]
+fn every_write_that_may_be_left_out_is_known() {
+    assert_eq!(
+        calls_of(SERVER, ".write_turn_within("),
+        known(&[
+            // When a token and a session were last used.
+            ("auth/agent_tokens.rs", 1),
+            ("auth/sessions.rs", 1),
+        ])
+    );
+    assert_eq!(calls_of(STORE, ".write_turn_within("), known(&[]));
 }
 
 /// Only what proves who a member is, or ends the session that asks, may record a member whose
