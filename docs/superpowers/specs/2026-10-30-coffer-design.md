@@ -858,7 +858,8 @@ with the earlier. Both count until someone answers.
   asked about one by one by the bind. A purchase really new, beside an earlier one already asked about or
   answered, isn't asked about with it on another day, so a new id that comes later and on another day than
   the earlier one's goes unasked; so does one first listed by an answer that doesn't cover the earlier one's
-  day, though an answer before it did. If a person merged two and the bank then lists both ids, they stay
+  day, though an answer before it did. After two renamings with a return to the first ids between them, an answer that lists
+  an id of each parts nothing; an un-merge does. If a person merged two and the bank then lists both ids, they stay
   one until someone un-merges them.
 
 **M9. A purchase entered by hand that a bank reports too is asked about, never joined.** After a sync
