@@ -101,7 +101,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `view` of a page of transactions and of a batch, the default of the tools) and, in `api/mcp/`, its tools over
   MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
   then by what they change `write.rs`, `pairs.rs` (duplicates and transfer links), `categories.rs` and `plan.rs`, with what creates share in
-  `create.rs`, each row with its own short description; `schema.rs`, the schema of a tool's
+  `create.rs`, each row with its own short description and, in `needs.rs`, what it needs of a token,
+  from which `tools/list` and the instructions' sentence on what a token can't do are made; `schema.rs`, the schema of a tool's
   arguments read from the OpenAPI document), `api/explain.rs` (why a request was refused, from the
   schema's names alone), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,

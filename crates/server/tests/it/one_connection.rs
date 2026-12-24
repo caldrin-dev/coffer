@@ -42,16 +42,40 @@ fn passes_but(module: &str, elsewhere: &[&str]) {
     assert!(!said.contains("running 0 tests"), "no test is in {module}");
 }
 
-/// Every tool, and with them every operation a tool stands for.
+/// The modules of the tools' tests that `what_the_tools_say_and_review` runs.
+const SAYS_AND_REVIEWS: [&str; 4] = [
+    "mcp::parity::guide::",
+    "mcp::parity::mistakes::",
+    "mcp::parity::review::",
+    "mcp::parity::schemas::",
+];
+
+/// Every tool, and with them every operation a tool stands for. A new module of theirs runs
+/// here until it is named above.
 #[test]
 fn every_tool() {
-    passes("mcp::parity::");
+    passes_but("mcp::parity::", &SAYS_AND_REVIEWS);
+}
+
+/// What the tools say of themselves and of a wrong call, and reviewing through them.
+#[test]
+fn what_the_tools_say_and_review() {
+    for module in SAYS_AND_REVIEWS {
+        passes(module);
+    }
 }
 
 /// Every operation that isn't a `GET`: a new one is in the table these tests walk.
 #[test]
 fn every_write() {
-    passes("grants::areas::");
+    passes_but("grants::areas::", &["tool_lists::"]);
+}
+
+/// Listing the tools for each kind of token. Left out are the tests that then call every tool
+/// with each token: [`every_tool`] and [`every_write`] make those calls.
+#[test]
+fn listing_the_tools() {
+    passes_but("grants::areas::tool_lists::", &["is_shown_what_answers_it"]);
 }
 
 // The reads no tool stands for, each with the tests that ask for it, and the operations on
