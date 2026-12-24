@@ -1,16 +1,13 @@
 //! Transactions: creating manual ones, and the fields members and agents set
 //! on any — splits, payee, notes, review and assignee — with who categorized
-//! and who reviewed. Deleting one is in `transactions/deleting.rs`.
+//! and who reviewed. Deleting one is in `transactions/deleting.rs`, and what a caller is served
+//! of one, with the revision that says which version it read, in `transactions/view.rs`.
 
 use std::collections::HashSet;
 
 use coffer_domain::audit::{AuditChanges, AuditValue};
 use coffer_domain::identity::{Actor, Via};
-use coffer_domain::ids::{
-    AccountId, AgentTokenId, CategoryId, ConnectionId, MemberId, PlannedItemId, ProviderAccountId,
-    RuleId, SourceRecordId, SplitId, TransactionId, TransferLinkId,
-};
-use coffer_domain::money::Money;
+use coffer_domain::ids::{AccountId, CategoryId, MemberId, RuleId, TransactionId};
 use coffer_domain::plan::{CalendarMonth, PlanItemType};
 use coffer_domain::policy::{
     AccountAccess, AccountLevel, WriteArea, authorize_account, authorize_account_change,
@@ -22,8 +19,7 @@ use coffer_domain::transactions::{
 };
 use coffer_store::{
     AssigneeChange, AssigneeFilter, Attribution, NewTransaction, PageRequest, PayeeChange,
-    ReviewChange, SourceRecord, StoreError, StoreTx, TransactionFilter, TransactionRecord,
-    UserFieldChanges,
+    ReviewChange, StoreError, StoreTx, TransactionFilter, TransactionRecord, UserFieldChanges,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -31,13 +27,19 @@ use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
 
 use super::transfer_links::check_splits_on_leg;
-use super::unseen::{hide_unseen_in_tx, keep_unseen_links, splits_as_shown};
+use super::unseen::{keep_unseen_links, splits_as_shown, view_in_tx, views_in_tx};
 use super::{Ledger, LedgerError, audit, complete_created};
 use crate::canonical::by_hand::ask_about_entered;
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 
 mod deleting;
+mod view;
+
+pub(super) use view::check_revision;
+pub use view::{
+    AttributionView, Revision, SourceView, SplitView, TransactionView, TransferLinkRef,
+};
 
 const PAYEE_INVALID: &str = "payee must be 1 to 200 characters without control characters";
 const DESCRIPTION_INVALID: &str =
@@ -87,6 +89,11 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
 #[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TransactionPatch {
+    /// The `revision` the transaction had when it was read, for a change decided on what was
+    /// read: if it has changed since, this is a 409 `conflict` and nothing is written. Left
+    /// out or `null`, whatever is there now is replaced.
+    #[schema(value_type = Option<String>)]
+    pub expected_revision: Option<Revision>,
     /// 1 to 200 characters, without control characters; from then on a
     /// sync no longer changes it. `null` restores the payee the source
     /// gave.
@@ -111,189 +118,6 @@ pub struct TransactionPatch {
     /// a `goal` loses any link it had, unless it is one the token can't see: that
     /// stays on a split of its amount.
     pub splits: Option<Vec<SplitInput>>,
-}
-
-/// Who made a change: a member, possibly through one of their agent
-/// tokens, or the system with its reason.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct AttributionView {
-    #[schema(required)]
-    pub member: Option<MemberId>,
-    /// The agent token the member acted through; `null` when signed in.
-    #[schema(required)]
-    pub agent: Option<AgentTokenId>,
-    /// The system's reason, such as `system:sync`; `null` for a member.
-    #[schema(required)]
-    pub system: Option<String>,
-    /// The rule that chose the value, if one did, even one since deleted. A member
-    /// running a rule by hand is named beside it. Editing the value clears it.
-    #[schema(required)]
-    pub rule: Option<RuleId>,
-    pub at: Timestamp,
-}
-
-impl AttributionView {
-    pub(super) fn new(attribution: &Attribution) -> Self {
-        Self {
-            member: attribution.member,
-            agent: attribution.agent,
-            system: attribution.system.clone(),
-            rule: attribution.rule,
-            at: attribution.at,
-        }
-    }
-}
-
-/// One categorized part of a transaction.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct SplitView {
-    pub id: SplitId,
-    pub category: CategoryId,
-    pub amount: Money,
-    /// The goal this part counts towards; `null` for none, and for one the token
-    /// may not see, so that nothing says such a goal exists. A patch keeps that
-    /// link while it sends a split of the amount it is on.
-    #[schema(required)]
-    pub goal: Option<PlannedItemId>,
-}
-
-/// A provider record a transaction was imported from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct SourceView {
-    pub id: SourceRecordId,
-    pub connection: ConnectionId,
-    pub provider_account: ProviderAccountId,
-    pub pending: bool,
-    /// The day the provider says it posted (ISO 8601).
-    pub posted_on: Date,
-    /// The amount exactly as the provider wrote it, in its own sign.
-    pub amount_raw: String,
-    pub first_seen_at: Timestamp,
-}
-
-impl SourceView {
-    fn new(source: &SourceRecord) -> Self {
-        Self {
-            id: source.id,
-            connection: source.connection,
-            provider_account: source.provider_account,
-            pending: source.fields.pending,
-            posted_on: source.fields.posted_on,
-            amount_raw: source.amount_raw.clone(),
-            first_seen_at: source.first_seen_at,
-        }
-    }
-}
-
-/// The transfer link a transaction is one leg of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
-pub struct TransferLinkRef {
-    pub id: TransferLinkId,
-    /// The other leg.
-    pub other_transaction: TransactionId,
-}
-
-/// A transaction.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct TransactionView {
-    pub id: TransactionId,
-    pub account: AccountId,
-    /// Negative is money out of the account.
-    pub amount: Money,
-    /// The calendar day it posted (ISO 8601).
-    pub posted_on: Date,
-    /// The day it was made, when the source says (ISO 8601).
-    #[schema(required)]
-    pub transacted_on: Option<Date>,
-    pub pending: bool,
-    /// The description as its source gave it.
-    pub description: String,
-    #[schema(required)]
-    pub payee: Option<String>,
-    #[schema(required)]
-    pub memo: Option<String>,
-    #[schema(required)]
-    pub notes: Option<String>,
-    pub review: ReviewStatus,
-    #[schema(required)]
-    pub assignee: Option<MemberId>,
-    /// In order; empty when uncategorized.
-    pub splits: Vec<SplitView>,
-    pub flags: Vec<TransactionFlag>,
-    /// `manual` until a bank's record is merged into it, `imported` from then on.
-    pub origin: TransactionOrigin,
-    /// A person entered it, even if a bank's record was merged into it since and it is
-    /// `imported` now: it goes back to `manual` when a person takes its last record out,
-    /// un-merging it or unbinding the account.
-    pub entered_by_hand: bool,
-    /// The provider records it was imported from, oldest posting day
-    /// first; empty for a manual transaction.
-    pub sources: Vec<SourceView>,
-    /// The transactions it may duplicate while flagged
-    /// `possible_duplicate`.
-    pub duplicate_candidates: Vec<TransactionId>,
-    /// The transfer link it is one leg of; `null` for none, and for one with a side the token
-    /// can't read, so that nothing says that side exists.
-    #[schema(required)]
-    pub transfer_link: Option<TransferLinkRef>,
-    /// Who marked it reviewed; `null` while unreviewed.
-    #[schema(required)]
-    pub reviewed_by: Option<AttributionView>,
-    /// Who last changed its splits; `null` if nobody has.
-    #[schema(required)]
-    pub categorized_by: Option<AttributionView>,
-    /// Who last set or cleared its assignee; `null` if nobody has.
-    #[schema(required)]
-    pub assigned_by: Option<AttributionView>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl TransactionView {
-    pub(super) fn new(record: &TransactionRecord) -> Self {
-        let money = |minor_units| Money {
-            minor_units,
-            currency: record.currency,
-        };
-        Self {
-            id: record.id,
-            account: record.account,
-            amount: money(record.amount_minor),
-            posted_on: record.posted_on,
-            transacted_on: record.transacted_on,
-            pending: record.pending,
-            description: record.raw_description.as_str().to_owned(),
-            payee: record.payee.as_ref().map(|p| p.as_str().to_owned()),
-            memo: record.memo.as_ref().map(|m| m.as_str().to_owned()),
-            notes: record.notes.as_ref().map(|n| n.as_str().to_owned()),
-            review: record.review,
-            assignee: record.assignee,
-            splits: record
-                .splits
-                .iter()
-                .map(|split| SplitView {
-                    id: split.id,
-                    category: split.category,
-                    amount: money(split.minor_units),
-                    goal: split.goal,
-                })
-                .collect(),
-            flags: record.flags.clone(),
-            origin: record.origin,
-            entered_by_hand: record.entered_by_hand,
-            sources: record.sources.iter().map(SourceView::new).collect(),
-            duplicate_candidates: record.duplicate_candidates.clone(),
-            transfer_link: record.transfer_link.map(|side| TransferLinkRef {
-                id: side.id,
-                other_transaction: side.other,
-            }),
-            reviewed_by: record.reviewed.as_ref().map(AttributionView::new),
-            categorized_by: record.categorized.as_ref().map(AttributionView::new),
-            assigned_by: record.assigned.as_ref().map(AttributionView::new),
-            created_at: record.created_at,
-            updated_at: record.updated_at,
-        }
-    }
 }
 
 /// One page of transactions, newest posting day first.
@@ -550,6 +374,8 @@ async fn apply_patch(
 ) -> Result<TransactionRecord, LedgerError> {
     let current = tx.get_transaction(id).await?;
     authorize_account_change(actor, access, current.account, WriteArea::Review)?;
+    // Before the values: one that no longer fits was decided on what is no longer there.
+    check_revision(tx, access, &current, patch.expected_revision.as_ref()).await?;
     let new_payee = match &patch.payee {
         Patch::Absent => Patch::Absent,
         Patch::Clear => Patch::Clear,
@@ -726,7 +552,7 @@ impl Ledger {
         if ask_about_entered(&mut tx, now, &by, record.account, &new, &[]).await? > 0 {
             record = tx.get_transaction(record.id).await?;
         }
-        let view = TransactionView::new(&record);
+        let view = view_in_tx(&mut tx, &access, &record).await?;
         complete_created(&mut tx, slot, &view).await?;
         tx.commit().await?;
         Ok(view)
@@ -739,7 +565,8 @@ impl Ledger {
     ///
     /// [`LedgerError::NotFound`] for an unknown transaction or one in a
     /// hidden account; [`LedgerError::Denied`] without write access to its
-    /// account; [`LedgerError::Invalid`] for an invalid value (text, an
+    /// account; [`LedgerError::ChangedSince`] if it isn't the revision the
+    /// patch expects; [`LedgerError::Invalid`] for an invalid value (text, an
     /// assignee who is not an active member, splits that do not fit, an
     /// unknown or archived category, or a goal that can't be linked); storage
     /// failures.
@@ -753,10 +580,8 @@ impl Ledger {
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
         let record = apply_patch(&mut tx, actor, &access, now, id, patch).await?;
-        let mut views = [TransactionView::new(&record)];
-        hide_unseen_in_tx(&mut tx, &access, &mut views).await?;
+        let view = view_in_tx(&mut tx, &access, &record).await?;
         tx.commit().await?;
-        let [view] = views;
         Ok(view)
     }
 
@@ -775,10 +600,7 @@ impl Ledger {
         let access = self.access.resolve(actor).await?;
         let record = self.store.get_transaction(id).await?;
         authorize_account(actor, &access, record.account, AccountLevel::Transactions)?;
-        let mut views = [TransactionView::new(&record)];
-        self.hide_unseen(&access, &mut views).await?;
-        let [view] = views;
-        Ok(view)
+        self.view(&access, &record).await
     }
 
     /// Whether `actor` may use transaction `id` at `level`, decided before
@@ -838,10 +660,8 @@ impl Ledger {
             text: query.text,
         };
         let page = self.store.list_transactions(&filter, &query.page).await?;
-        let mut items: Vec<TransactionView> = page.items.iter().map(TransactionView::new).collect();
-        self.hide_unseen(&access, &mut items).await?;
         Ok(TransactionPage {
-            items,
+            items: self.views(&access, &page.items).await?,
             next: page.next,
         })
     }
@@ -872,14 +692,14 @@ impl Ledger {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
-        let mut views = Vec::new();
+        let mut records = Vec::new();
         for (index, operation) in operations.into_iter().enumerate() {
             let record = apply_patch(&mut tx, actor, &access, now, operation.id, operation.patch)
                 .await
                 .map_err(|error| LedgerError::operation(index, error))?;
-            views.push(TransactionView::new(&record));
+            records.push(record);
         }
-        hide_unseen_in_tx(&mut tx, &access, &mut views).await?;
+        let views = views_in_tx(&mut tx, &access, &records).await?;
         tx.commit().await?;
         Ok(views)
     }

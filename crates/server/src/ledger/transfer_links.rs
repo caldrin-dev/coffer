@@ -536,8 +536,8 @@ impl Ledger {
             let apart = (candidate.posted_on - record.posted_on).get_days().abs();
             (apart, Reverse(candidate.posted_on), Reverse(candidate.id))
         });
-        let mut items: Vec<TransactionView> = found.iter().map(TransactionView::new).collect();
-        self.hide_unseen(&access, &mut items).await?;
-        Ok(TransferCandidates { items })
+        Ok(TransferCandidates {
+            items: self.views(&access, &found).await?,
+        })
     }
 }

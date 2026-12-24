@@ -43,9 +43,11 @@ use coffer_store::{
 };
 use jiff::Timestamp;
 
-use super::transactions::{TransactionView, attribution, current_splits, splits_value};
+use super::transactions::{
+    Revision, TransactionView, attribution, check_revision, current_splits, splits_value,
+};
 use super::transfer_links::discard_in_merge;
-use super::unseen::hide_unseen_in_tx;
+use super::unseen::view_in_tx;
 use super::{Ledger, LedgerError, audit, complete_created};
 use crate::canonical::by_hand::{ask_about_entered, hold_records, return_to_person};
 use crate::canonical::{
@@ -289,6 +291,13 @@ pub(crate) async fn absorb(
     Ok(())
 }
 
+/// The versions a merge was decided on, each compared only if given.
+#[derive(Debug, Clone, Default)]
+pub struct MergedRevisions {
+    pub target: Option<Revision>,
+    pub duplicate: Option<Revision>,
+}
+
 impl Ledger {
     /// Merges `duplicate` into `target`: the duplicate's source records
     /// move to the target and the duplicate is deleted (see the module
@@ -315,6 +324,26 @@ impl Ledger {
         duplicate: TransactionId,
         discard_duplicate_state: bool,
     ) -> Result<TransactionView, LedgerError> {
+        let any = MergedRevisions::default();
+        self.merge_as_read(actor, target, duplicate, discard_duplicate_state, &any)
+            .await
+    }
+
+    /// [`Ledger::merge`], but only while the two are still the revisions `expected`, where
+    /// given: agreeing to discard what one held says nothing of what a person wrote on it since.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::ChangedSince`] naming the first that is another; those of
+    /// [`Ledger::merge`].
+    pub async fn merge_as_read(
+        &self,
+        actor: &Actor,
+        target: TransactionId,
+        duplicate: TransactionId,
+        discard_duplicate_state: bool,
+        expected: &MergedRevisions,
+    ) -> Result<TransactionView, LedgerError> {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
@@ -325,6 +354,8 @@ impl Ledger {
         }
         let duplicate = tx.get_transaction(duplicate).await?;
         authorize_account(actor, &access, duplicate.account, AccountLevel::Write)?;
+        check_revision(&mut tx, &access, &target, expected.target.as_ref()).await?;
+        check_revision(&mut tx, &access, &duplicate, expected.duplicate.as_ref()).await?;
         if target.account != duplicate.account {
             return Err(LedgerError::Invalid(MERGE_ACROSS_ACCOUNTS));
         }
@@ -402,10 +433,8 @@ impl Ledger {
             look_again(&mut tx, now, source, told, &looked_at).await?;
         }
         let record = tx.get_transaction(target.id).await?;
-        let mut views = [TransactionView::new(&record)];
-        hide_unseen_in_tx(&mut tx, &access, &mut views).await?;
+        let view = view_in_tx(&mut tx, &access, &record).await?;
         tx.commit().await?;
-        let [view] = views;
         Ok(view)
     }
 
@@ -516,7 +545,7 @@ impl Ledger {
         .await?;
         look_again(&mut tx, now, moving, told, &[current.id, created.id]).await?;
         let record = tx.get_transaction(created.id).await?;
-        let view = TransactionView::new(&record);
+        let view = view_in_tx(&mut tx, &access, &record).await?;
         complete_created(&mut tx, slot, &view).await?;
         tx.commit().await?;
         Ok(view)
@@ -556,10 +585,7 @@ impl Ledger {
             if named.is_empty() || !named.iter().all(|one| apart.contains(one)) {
                 return Err(LedgerError::Conflict(ProblemCode::Conflict, ASKED_ANEW));
             }
-            let mut views = [TransactionView::new(&current)];
-            hide_unseen_in_tx(&mut tx, &access, &mut views).await?;
-            let [view] = views;
-            return Ok(view);
+            return view_in_tx(&mut tx, &access, &current).await;
         }
         let flagged = current.flags.contains(&TransactionFlag::PossibleDuplicate);
         let mut changes = AuditChanges::new();
@@ -575,10 +601,7 @@ impl Ledger {
             changes = changes.change("possible_duplicate", true, false);
         }
         if changes.is_empty() {
-            let mut views = [TransactionView::new(&current)];
-            hide_unseen_in_tx(&mut tx, &access, &mut views).await?;
-            let [view] = views;
-            return Ok(view);
+            return view_in_tx(&mut tx, &access, &current).await;
         }
         // A dismissed candidate that lists this transaction back is not its
         // duplicate either.
@@ -612,10 +635,8 @@ impl Ledger {
         let by = apply::sync_actor();
         ask_about_entered(&mut tx, now, &by, current.account, &sides, &[]).await?;
         let record = tx.get_transaction(current.id).await?;
-        let mut views = [TransactionView::new(&record)];
-        hide_unseen_in_tx(&mut tx, &access, &mut views).await?;
+        let view = view_in_tx(&mut tx, &access, &record).await?;
         tx.commit().await?;
-        let [view] = views;
         Ok(view)
     }
 }

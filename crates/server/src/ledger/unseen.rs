@@ -12,50 +12,125 @@ use std::collections::{HashMap, HashSet};
 use coffer_domain::ids::{AccountId, PlannedItemId, TransactionId};
 use coffer_domain::policy::{AccountAccess, AccountLevel, plan_item_visible};
 use coffer_domain::transactions::{CategoryKind, SplitInput};
-use coffer_store::StoreTx;
+use coffer_store::{StoreTx, TransactionRecord};
 
 use super::transactions::TransactionView;
 use super::{Ledger, LedgerError};
 
+/// What `access` may see of what some transactions name in other accounts.
+pub(super) struct Seen<'a> {
+    access: &'a AccountAccess,
+    /// `None` when it sees every account, so there is nothing to leave out.
+    named: Option<Named>,
+}
+
+/// Where the transactions and goals named are. One in neither is hidden, which fails closed.
+struct Named {
+    accounts: HashMap<TransactionId, AccountId>,
+    hints: HashMap<PlannedItemId, Option<AccountId>>,
+}
+
+impl Seen<'_> {
+    /// Whether it may see `transaction`, a duplicate candidate or the other leg of a link.
+    pub(super) fn transaction(&self, transaction: TransactionId) -> bool {
+        self.named.as_ref().is_none_or(|named| {
+            let account = named.accounts.get(&transaction);
+            account.is_some_and(|account| {
+                self.access.level_for(*account) >= Some(AccountLevel::Transactions)
+            })
+        })
+    }
+
+    /// Whether it may see `goal`, which a split counts towards.
+    pub(super) fn goal(&self, goal: PlannedItemId) -> bool {
+        self.named
+            .as_ref()
+            .is_none_or(|named| goal_visible(self.access, &named.hints, goal))
+    }
+}
+
 impl Ledger {
-    /// Takes out of `views` what `access` may not see, for reads.
-    pub(super) async fn hide_unseen(
+    /// `records` as `access` reads them, in their order.
+    pub(super) async fn views(
         &self,
         access: &AccountAccess,
-        views: &mut [TransactionView],
-    ) -> Result<(), LedgerError> {
-        if access.sees_every_account(AccountLevel::Transactions) {
-            return Ok(());
-        }
-        let accounts = self
-            .store
-            .accounts_of_transactions(&candidates_of(views))
-            .await?;
-        keep_visible_candidates(access, views, &accounts);
-        let hints = self.store.hints_of_planned_items(&goals_of(views)).await?;
-        keep_visible_goals(access, views, &hints);
-        Ok(())
+        records: &[TransactionRecord],
+    ) -> Result<Vec<TransactionView>, LedgerError> {
+        let seen = self.seen(access, records).await?;
+        let views = records.iter().map(|one| TransactionView::new(one, &seen));
+        views.collect()
+    }
+
+    /// `record` as `access` reads it.
+    pub(super) async fn view(
+        &self,
+        access: &AccountAccess,
+        record: &TransactionRecord,
+    ) -> Result<TransactionView, LedgerError> {
+        let seen = self.seen(access, std::slice::from_ref(record)).await?;
+        TransactionView::new(record, &seen)
+    }
+
+    async fn seen<'a>(
+        &self,
+        access: &'a AccountAccess,
+        records: &[TransactionRecord],
+    ) -> Result<Seen<'a>, LedgerError> {
+        let named = if access.sees_every_account(AccountLevel::Transactions) {
+            None
+        } else {
+            let others = others_of(records);
+            Some(Named {
+                accounts: self.store.accounts_of_transactions(&others).await?,
+                hints: self
+                    .store
+                    .hints_of_planned_items(&goals_of(records))
+                    .await?,
+            })
+        };
+        Ok(Seen { access, named })
     }
 }
 
-/// Takes out of `views` what `access` may not see, inside `tx`, so a write fails
-/// before its commit if they cannot be read.
-pub(super) async fn hide_unseen_in_tx(
+async fn seen_in_tx<'a>(
+    tx: &mut StoreTx,
+    access: &'a AccountAccess,
+    records: &[TransactionRecord],
+) -> Result<Seen<'a>, LedgerError> {
+    let named = if access.sees_every_account(AccountLevel::Transactions) {
+        None
+    } else {
+        Some(Named {
+            accounts: tx.accounts_of_transactions(&others_of(records)).await?,
+            hints: tx.hints_of_planned_items(&goals_of(records)).await?,
+        })
+    };
+    Ok(Seen { access, named })
+}
+
+/// `records` as `access` reads them, in their order, inside `tx`, so a write fails before its
+/// commit if they cannot be read.
+pub(super) async fn views_in_tx(
     tx: &mut StoreTx,
     access: &AccountAccess,
-    views: &mut [TransactionView],
-) -> Result<(), LedgerError> {
-    if access.sees_every_account(AccountLevel::Transactions) {
-        return Ok(());
-    }
-    let accounts = tx.accounts_of_transactions(&candidates_of(views)).await?;
-    keep_visible_candidates(access, views, &accounts);
-    let hints = tx.hints_of_planned_items(&goals_of(views)).await?;
-    keep_visible_goals(access, views, &hints);
-    Ok(())
+    records: &[TransactionRecord],
+) -> Result<Vec<TransactionView>, LedgerError> {
+    let seen = seen_in_tx(tx, access, records).await?;
+    let views = records.iter().map(|one| TransactionView::new(one, &seen));
+    views.collect()
 }
 
-/// The distinct candidates and other legs of `views`.
+/// `record` as `access` reads it, inside `tx`: see [`views_in_tx`].
+pub(super) async fn view_in_tx(
+    tx: &mut StoreTx,
+    access: &AccountAccess,
+    record: &TransactionRecord,
+) -> Result<TransactionView, LedgerError> {
+    let seen = seen_in_tx(tx, access, std::slice::from_ref(record)).await?;
+    TransactionView::new(record, &seen)
+}
+
+/// The distinct candidates and other legs of `records`.
 ///
 /// For a candidate this is defence in depth: the server pairs candidates and merges
 /// only within one account, so a transaction the token can read should not list one
@@ -63,54 +138,24 @@ pub(super) async fn hide_unseen_in_tx(
 /// transaction. `possible_duplicate` stays: it says only that a member should look.
 ///
 /// A transfer link is between two accounts by what it is, so here it is the rule.
-fn candidates_of(views: &[TransactionView]) -> Vec<TransactionId> {
-    let distinct: HashSet<TransactionId> = views
+fn others_of(records: &[TransactionRecord]) -> Vec<TransactionId> {
+    let distinct: HashSet<TransactionId> = records
         .iter()
-        .flat_map(|view| {
-            view.duplicate_candidates
-                .iter()
-                .copied()
-                .chain(view.transfer_link.map(|link| link.other_transaction))
+        .flat_map(|record| {
+            let candidates = record.duplicate_candidates.iter().copied();
+            candidates.chain(record.transfer_link.map(|side| side.other))
         })
         .collect();
     distinct.into_iter().collect()
 }
 
-fn keep_visible_candidates(
-    access: &AccountAccess,
-    views: &mut [TransactionView],
-    accounts: &HashMap<TransactionId, AccountId>,
-) {
-    let readable = |transaction: &TransactionId| {
-        accounts
-            .get(transaction)
-            .is_some_and(|account| access.level_for(*account) >= Some(AccountLevel::Transactions))
-    };
-    for view in views {
-        view.duplicate_candidates.retain(&readable);
-        view.transfer_link = view
-            .transfer_link
-            .filter(|link| readable(&link.other_transaction));
-    }
-}
-
-/// The distinct goals the splits of `views` link to.
-fn goals_of(views: &[TransactionView]) -> Vec<PlannedItemId> {
-    let distinct: HashSet<PlannedItemId> = views
+/// The distinct goals the splits of `records` link to.
+fn goals_of(records: &[TransactionRecord]) -> Vec<PlannedItemId> {
+    let distinct: HashSet<PlannedItemId> = records
         .iter()
-        .flat_map(|view| view.splits.iter().filter_map(|split| split.goal))
+        .flat_map(|record| record.splits.iter().filter_map(|split| split.goal))
         .collect();
     distinct.into_iter().collect()
-}
-
-fn keep_visible_goals(
-    access: &AccountAccess,
-    views: &mut [TransactionView],
-    hints: &HashMap<PlannedItemId, Option<AccountId>>,
-) {
-    for split in views.iter_mut().flat_map(|view| view.splits.iter_mut()) {
-        split.goal = split.goal.filter(|goal| goal_visible(access, hints, *goal));
-    }
 }
 
 /// Whether `access` may see `goal`. One not in `hints` is hidden, which fails closed.

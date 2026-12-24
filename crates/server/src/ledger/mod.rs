@@ -37,7 +37,7 @@ use axum::http::StatusCode;
 use coffer_domain::audit::{AuditChanges, AuditEntry};
 use coffer_domain::fx::{FxRate, RateObservation, UnusualEntry};
 use coffer_domain::identity::Actor;
-use coffer_domain::ids::AccountId;
+use coffer_domain::ids::{AccountId, TransactionId};
 use coffer_domain::policy::{
     AccountLevel, Action, Denied, WriteArea, authorize, authorize_account, authorize_change,
     authorize_every_account, authorize_every_account_change,
@@ -202,6 +202,13 @@ pub enum LedgerError {
     /// The change conflicts with the current state.
     #[error("{1}")]
     Conflict(ProblemCode, &'static str),
+    /// The caller decided on a version of this transaction that is no longer what it would
+    /// read. Named only to a caller who may write to it.
+    #[error(
+        "transaction {0} has changed since the revision you sent: read it again, look at what \
+         it says now, and send the revision it has then"
+    )]
+    ChangedSince(TransactionId),
     /// Resolving the actor's access failed.
     #[error(transparent)]
     Auth(AuthError),
@@ -296,9 +303,14 @@ impl From<LedgerError> for Problem {
             LedgerError::Conflict(code, _) => {
                 Self::new(StatusCode::CONFLICT, code, "Conflict").with_detail(message)
             }
+            LedgerError::ChangedSince(_) => {
+                Self::new(StatusCode::CONFLICT, ProblemCode::Conflict, "Conflict")
+                    .with_detail(message)
+            }
             LedgerError::Auth(auth) => Self::from(auth),
-            // The status and code of the failure, its detail prefixed with
-            // the operation's index; never the transaction's id.
+            // The status and code of the failure, its detail prefixed with the operation's
+            // index. The transaction's id is only in a `ChangedSince`, whose caller may write
+            // to it: any other failure may be that it can't see it.
             LedgerError::Operation { source, .. } => {
                 let mut problem = Self::from(*source);
                 problem.detail = Some(message);

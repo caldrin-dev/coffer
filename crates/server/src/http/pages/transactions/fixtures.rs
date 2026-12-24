@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use jiff::civil::date;
 
 use super::Names;
-use crate::ledger::transactions::{AttributionView, SplitView, TransactionView};
+use crate::ledger::transactions::{AttributionView, Revision, SplitView, TransactionView};
 
 pub(super) fn usd(minor_units: i64) -> Money {
     Money {
@@ -21,6 +21,7 @@ pub(super) fn usd(minor_units: i64) -> Money {
 pub(super) fn transaction(account: AccountId, minor_units: i64) -> TransactionView {
     TransactionView {
         id: TransactionId::new(),
+        revision: Revision::default(),
         account,
         amount: usd(minor_units),
         posted_on: date(2026, 10, 2),
