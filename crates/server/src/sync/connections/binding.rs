@@ -288,14 +288,21 @@ async fn bind_in(
         DecimalAmount::parse(&reported.amount_raw)
             .and_then(|amount| amount.to_minor_units_rounded(currency))
             .ok()
-            .map(|balance_minor| (reported.on, balance_minor))
+            .map(|balance_minor| ((reported.on, reported.at), balance_minor))
     });
-    if let Some((reported_on, balance_minor)) = reported {
-        match judge_reported(tx, account, reported_on, balance_minor, today).await? {
+    if let Some((reported, balance_minor)) = reported {
+        match judge_reported(tx, account, reported.0, balance_minor, today).await? {
             Judged::Write(on) => {
-                if tx.balance_on(account, on).await?.is_none() {
+                let held = tx.balance_on(account, on).await?;
+                if held.is_none() {
                     let fed = (provider_account, account);
-                    write_balance(tx, now, fed, on, reported_on, balance_minor).await?;
+                    write_balance(tx, now, fed, on, reported, balance_minor).await?;
+                }
+                // The account has this report already, so the next sync's would repeat it.
+                let has_amount = held.is_none_or(|held| held.balance_minor == balance_minor);
+                let holder = tx.balance_reported_by(account, on).await?;
+                if has_amount && holder.is_some_and(|(by, _)| by == Some(provider_account)) {
+                    tx.set_balance_judged(provider_account, false).await?;
                 }
             }
             Judged::Known => {}

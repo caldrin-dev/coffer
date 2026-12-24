@@ -37,7 +37,7 @@ fn said(mut figures: Figures) -> Figures {
 #[derive(Debug, PartialEq)]
 struct Answers {
     /// By currency and category: the amount, what is left out of it and what may be a
-    /// duplicate.
+    /// duplicate, adding to it and lowering it.
     categories: Figures,
     /// By currency: how many, and how much.
     uncategorized: Figures,
@@ -65,6 +65,7 @@ impl Answers {
                             minor(&line["amount"]) - minor(&line["for_goals"]),
                             minor(&line["left_out"]),
                             minor(&line["possible_duplicate"]),
+                            minor(&line["possible_duplicate_lowering"]),
                         ],
                     );
                 }
@@ -107,6 +108,7 @@ impl Answers {
                     minor(&row["actual"]),
                     minor(&row["left_out"]),
                     minor(&row["possible_duplicate"]),
+                    minor(&row["possible_duplicate_lowering"]),
                 ],
             );
         }
@@ -185,7 +187,8 @@ async fn both_reports_agree_wherever_both_answer() {
     let saving = world.item(&goal("New roof", 100_000, roof)).await;
     world.posted(checking, "2026-09-03", -1_100, food).await;
     world.posted(checking, "2026-10-03", -2_200, food).await;
-    world.posted(checking, "2026-10-09", 300, food).await;
+    let refunded = world.posted(checking, "2026-10-09", 300, food).await;
+    world.plant(DUPLICATE, &refunded).await;
     world.posted(checking, "2026-10-10", -400, roof).await;
     world
         .posted_linked(checking, "2026-10-11", -5_000, roof, &saving)
@@ -213,8 +216,8 @@ async fn both_reports_agree_wherever_both_answer() {
     assert_eq!(ours, Answers::of_plan_versus_actual(&plan));
     // Fixed answers, so that the two can't agree on nothing.
     let of = |currency: &str| vec![currency.to_owned(), food.to_string()];
-    assert_eq!(ours.categories[&of("USD")], [3_800, 600, 700]);
-    assert_eq!(ours.categories[&of("EUR")], [440, 0, 0]);
+    assert_eq!(ours.categories[&of("USD")], [3_800, 600, 700, 300]);
+    assert_eq!(ours.categories[&of("EUR")], [440, 0, 0, 0]);
     assert_eq!(one(&ours.uncategorized, "USD"), [2, 1_350]);
     assert_eq!(one(&ours.moved, "USD"), [128_650, 3_650]);
     assert_eq!(one(&ours.moved, "EUR"), [0, 1_250]);

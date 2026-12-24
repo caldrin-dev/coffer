@@ -15,8 +15,9 @@ use sqlx::{Sqlite, query::Query};
 
 use crate::convert::{int, parsed, parsed_opt, text, text_opt};
 use crate::spending_sql::{
-    adds_to_category, count, left_out_of_category, not_the_households, spendable, splits_hold,
-    summed, the_households, uncategorized, without_splits,
+    adds_to_category, count, duplicate_lowering, duplicate_raising, left_out_of_category,
+    not_the_households, spendable, splits_hold, summed, the_households, uncategorized,
+    without_splits,
 };
 use crate::transfer_links::{
     after_moved, both_counted_when_posted, counted_when_posted, link_amount, link_legs,
@@ -93,13 +94,16 @@ const SPLITS: &str = concat!(
     " THEN ABS(",
     after_moved!("s.minor_units", both_counted_when_posted),
     ") ELSE 0 END AS left_out_minor, \
-     CASE WHEN t.flag_possible_duplicate = 1 AND ",
-    adds_to_category!(),
-    " AND ",
-    splits_hold!(),
+     CASE WHEN ",
+    duplicate_raising!(),
     " THEN ABS(",
     after_moved!("s.minor_units", both_counted_when_posted),
-    ") ELSE 0 END AS possible_duplicate_minor \
+    ") ELSE 0 END AS possible_duplicate_minor, \
+     CASE WHEN ",
+    duplicate_lowering!(),
+    " THEN ABS(",
+    after_moved!("s.minor_units", both_counted_when_posted),
+    ") ELSE 0 END AS possible_duplicate_lowering_minor \
      FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
      JOIN category_groups g ON g.id = c.group_id \
      JOIN transactions t ON t.id = s.transaction_id \
@@ -215,6 +219,7 @@ fn split_from_row(row: &SqliteRow) -> Result<SpendingSplit, StoreError> {
         net_minor: int(row, "net_minor")?,
         left_out_minor: int(row, "left_out_minor")?,
         possible_duplicate_minor: int(row, "possible_duplicate_minor")?,
+        possible_duplicate_lowering_minor: int(row, "possible_duplicate_lowering_minor")?,
     })
 }
 

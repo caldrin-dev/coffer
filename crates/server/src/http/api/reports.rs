@@ -38,10 +38,13 @@ use crate::ledger::plan_report::PlanReportQuery;
                    `income` category, whose provider removed it or revised it away from its \
                    splits stays out of `actual`, with the amount in `left_out`; a refund on such \
                    a transaction keeps counting. A possible duplicate stays in `actual`, with the \
-                   amount in `possible_duplicate`. A split linked to a goal counts only on that \
+                   amount it adds there in `possible_duplicate` and the amount it takes off, \
+                   such as a refund, in `possible_duplicate_lowering`: if those are copies, \
+                   `actual` is too low by that much. A split linked to a goal counts only on that \
                    goal's line in `goals`, as `spent_against` beside what its schedule `accrued`, \
                    and a removed, revised or possibly duplicate charge there is in that line's \
-                   `left_out`. Outflows with no splits are never spending: `uncategorized` lists \
+                   `left_out`, while what flagged refunds take off `spent_against` is in its \
+                   `possible_duplicate_lowering`. Outflows with no splits are never spending: `uncategorized` lists \
                    them, without invested and illiquid accounts. What a transfer link between two \
                    counted accounts says moved is out of all of these, whatever it is filed as: \
                    `moved_between_counted_accounts` says what left and what arrived, per month \

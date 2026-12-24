@@ -554,9 +554,10 @@ pub(super) fn rule_filed_transfers_sentence(filed: &RuleFiledTransfers) -> Strin
 
 fn duplicates_sentence(count: u32) -> String {
     format!(
-        "This month has {} that may be duplicated. That could inflate a category's spending, \
-         which could make the need look smaller than it is. A possible duplicate doesn't count as \
-         paying a bill until it is cleared.",
+        "This month has {} that may be duplicated. A copy of a purchase would inflate a \
+         category's spending, which could make the need look smaller than it is. A copy of a \
+         refund would lower it, which could show more left of a budget than there is. A possible \
+         duplicate doesn't count as paying a bill until it is cleared.",
         transactions(count),
     )
 }

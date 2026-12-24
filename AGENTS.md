@@ -277,6 +277,12 @@ a throwaway server and seed. What holds it together:
 - The Dockerfile pins the Rust base image by digest (the version in
   `rust-toolchain.toml`) and its build tools by version, each a release at
   least 7 days old; Dependabot proposes base image updates.
+- `release.yml` builds the image once, pushes it with no tag, starts it by digest on a native
+  runner for each platform (`starts`), and only then attests that digest and gives it its
+  version (`publish`). A new platform gets a line in `starts`, and nothing after `build` builds
+  again. Its rules are in `.github/scripts/release_tag.py` (what a tag may be) and
+  `release_image.py` (starting and tagging), with their tests beside them. Deployers verify
+  attestations made by this workflow for the tag, so don't rename the file.
 - `crate-age` refuses `Cargo.lock` versions younger than 7 days (README,
   "Dependency age"). Pin an older version with
   `cargo update -p <crate> --precise <version>`; an allow-list entry

@@ -44,6 +44,7 @@ fn split(n: u32, of: u32, net_minor: i64) -> SpendingSplit {
         net_minor,
         left_out_minor: 0,
         possible_duplicate_minor: 0,
+        possible_duplicate_lowering_minor: 0,
     }
 }
 
@@ -174,6 +175,27 @@ fn money_left_out_and_possible_duplicates_are_said_on_the_line() {
     assert_eq!(gone.amount.minor_units, 0);
     assert_eq!(gone.count, 0, "nothing of it is in the amount");
     assert_eq!(gone.left_out.minor_units, 800);
+}
+
+#[test]
+fn a_duplicate_that_lowers_a_total_is_said_apart_on_line_month_and_sums() {
+    let mut refund = split(1, 1, 300);
+    refund.possible_duplicate_lowering_minor = 300;
+    let mut asked = input(vec![split(2, 1, -1_000), refund]);
+    asked.monthly = true;
+
+    let found = only(&asked);
+
+    let line = &found.spending.lines[0];
+    assert_eq!(line.amount.minor_units, 700);
+    assert_eq!(line.possible_duplicate.minor_units, 0);
+    assert_eq!(line.possible_duplicate_lowering.minor_units, 300);
+    assert_eq!(
+        found.spending.total.possible_duplicate_lowering.minor_units,
+        300
+    );
+    let month = &line.months.as_ref().expect("months")[0];
+    assert_eq!(month.possible_duplicate_lowering.minor_units, 300);
 }
 
 #[test]

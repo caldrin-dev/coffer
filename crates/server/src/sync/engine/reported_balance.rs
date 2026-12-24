@@ -28,6 +28,8 @@ fn oldest_believed_day(today: Date) -> Date {
 #[derive(Debug, Clone, Copy)]
 pub(in crate::sync) struct ReportedBalance {
     pub(in crate::sync) on: Date,
+    /// The instant the provider gave for it, if any.
+    pub(in crate::sync) at: Option<Timestamp>,
     pub(in crate::sync) balance_minor: i64,
     pub(in crate::sync) currency: Currency,
 }
@@ -154,9 +156,34 @@ async fn keep_reported(
     Ok(())
 }
 
+/// Whether the report replaces what `account` holds of `day`, so that a provider that stopped
+/// updating doesn't write its old balance over a later one (spec §8.6). A provider account's
+/// last word always counts on its own balance. On another's, the later instant wins. Where an
+/// instant is missing, or a person entered the balance, only a repeat is left out, and an
+/// instant before the one that balance replaced.
+async fn replaces(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    (provider_account, account): (ProviderAccountId, AccountId),
+    day: Date,
+    balance: &ReportedBalance,
+) -> Result<bool, SyncError> {
+    let Some((by, held)) = tx.balance_reported_by(account, day).await? else {
+        return Ok(true);
+    };
+    let at = balance.at.filter(|at| *at <= now);
+    Ok(match (by, at, held) {
+        (Some(by), _, _) if by == provider_account => true,
+        (Some(_), Some(at), Some(held)) => at > held,
+        (None, Some(at), Some(held)) if at < held => false,
+        _ => !tx.balance_judged(provider_account).await?,
+    })
+}
+
 /// Records a balance a provider reported for `provider_account`. On the account it
-/// is bound to, as [`judge_reported`] says, noting a refusal and clearing an earlier
-/// one otherwise; a report not refused also replaces what [`later_days_past_today`] names.
+/// is bound to, as [`judge_reported`] and [`replaces`] say, noting a refusal and clearing an
+/// earlier one otherwise; a report not refused also replaces what [`later_days_past_today`]
+/// names, by the same rule.
 ///
 /// While unbound, it is kept for the bind to bring in only if its date is believed.
 /// There is no latest snapshot to judge it against, and nothing older is needed: the
@@ -176,9 +203,12 @@ pub(super) async fn record_balance(
     let minor = balance.balance_minor;
     let fed = (provider_account, account);
     let judged = judge_reported(tx, account, balance.on, minor, today).await?;
+    let reported = (balance.on, balance.at);
     match judged {
         Judged::Write(on) => {
-            write_balance(tx, now, fed, on, balance.on, minor).await?;
+            if replaces(tx, now, fed, on, &balance).await? {
+                write_balance(tx, now, fed, on, reported, minor).await?;
+            }
         }
         Judged::Known => {}
         Judged::Refused => {
@@ -188,12 +218,14 @@ pub(super) async fn record_balance(
     if judged != Judged::Refused {
         for day in later_days_past_today(balance.on.min(today), today) {
             let row = tx.balance_on(account, day).await?;
-            if row.is_some_and(|row| row.source == BalanceSource::Sync) {
-                write_balance(tx, now, fed, day, balance.on, minor).await?;
+            if row.is_some_and(|row| row.source == BalanceSource::Sync)
+                && replaces(tx, now, fed, day, &balance).await?
+            {
+                write_balance(tx, now, fed, day, reported, minor).await?;
             }
         }
     }
-    tx.set_old_balance_refused(provider_account, judged == Judged::Refused)
+    tx.set_balance_judged(provider_account, judged == Judged::Refused)
         .await?;
     Ok(())
 }

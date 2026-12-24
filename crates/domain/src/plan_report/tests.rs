@@ -151,6 +151,7 @@ fn actual(on: &str, category: CategoryId, kind: CategoryKind, net_minor: i64) ->
         net_minor,
         left_out_minor: 0,
         possible_duplicate_minor: 0,
+        possible_duplicate_lowering_minor: 0,
     }
 }
 
@@ -356,6 +357,22 @@ fn possible_duplicates_are_reported_within_actual() {
 }
 
 #[test]
+fn a_possible_duplicate_that_lowers_actual_keeps_a_row_of_zeros() {
+    let food = CategoryId::new();
+    let mut asked = input(1);
+    asked.actuals = vec![MonthActual {
+        possible_duplicate_lowering_minor: 10,
+        ..spent("2026-01", food, 0)
+    }];
+
+    let row = only_row(&report(&asked));
+
+    assert_eq!(row.actual, dollars(0));
+    assert_eq!(row.possible_duplicate, dollars(0));
+    assert_eq!(row.possible_duplicate_lowering, dollars(10));
+}
+
+#[test]
 fn a_row_of_zeros_is_left_out() {
     let food = CategoryId::new();
     let mut asked = input(1);
@@ -373,6 +390,7 @@ fn goal_split_counts_against_the_goal_not_the_category() {
         currency: usd(),
         spent_minor: 300,
         left_out_minor: 20,
+        possible_duplicate_lowering_minor: 10,
     }];
     let id = roof.id;
     let mut asked = input(1);
@@ -385,6 +403,28 @@ fn goal_split_counts_against_the_goal_not_the_category() {
     assert_eq!(answer.goals[0].goal, id);
     assert_eq!(answer.goals[0].spent_against, dollars(300));
     assert_eq!(answer.goals[0].left_out, dollars(20));
+    assert_eq!(answer.goals[0].possible_duplicate_lowering, dollars(10));
+}
+
+/// A charge and a flagged refund of it come to nothing, and the line still says so.
+#[test]
+fn a_goal_line_holding_only_a_flagged_lowering_is_kept() {
+    let mut roof = goal(CategoryId::new(), 620, date(2026, 1, 1), date(2026, 3, 4));
+    roof.active = false;
+    roof.goal_spent = vec![GoalMonth {
+        month: month("2026-01"),
+        currency: usd(),
+        spent_minor: 0,
+        left_out_minor: 0,
+        possible_duplicate_lowering_minor: 10,
+    }];
+    let mut asked = input(1);
+    asked.items = vec![roof];
+
+    let answer = report(&asked);
+
+    assert_eq!(answer.goals.len(), 1, "the line stays");
+    assert_eq!(answer.goals[0].possible_duplicate_lowering, dollars(10));
 }
 
 #[test]
@@ -410,6 +450,7 @@ fn an_inactive_goal_accrues_nothing_but_keeps_its_spending() {
         currency: usd(),
         spent_minor: 300,
         left_out_minor: 0,
+        possible_duplicate_lowering_minor: 0,
     }];
     let mut asked = input(1);
     asked.items = vec![roof];
@@ -432,6 +473,7 @@ fn a_goals_money_in_another_currency_is_said_apart() {
         currency: yen,
         spent_minor: 300,
         left_out_minor: 20,
+        possible_duplicate_lowering_minor: 0,
     }];
     let mut asked = input(1);
     asked.items = vec![roof];
