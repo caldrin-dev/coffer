@@ -151,6 +151,7 @@ fn actual(on: &str, category: CategoryId, kind: CategoryKind, net_minor: i64) ->
         net_minor,
         left_out_minor: 0,
         possible_duplicate_minor: 0,
+        possible_duplicate_lowering_minor: 0,
     }
 }
 
@@ -353,6 +354,22 @@ fn possible_duplicates_are_reported_within_actual() {
 
     assert_eq!(row.actual, dollars(30));
     assert_eq!(row.possible_duplicate, dollars(10));
+}
+
+#[test]
+fn a_possible_duplicate_that_lowers_actual_keeps_a_row_of_zeros() {
+    let food = CategoryId::new();
+    let mut asked = input(1);
+    asked.actuals = vec![MonthActual {
+        possible_duplicate_lowering_minor: 10,
+        ..spent("2026-01", food, 0)
+    }];
+
+    let row = only_row(&report(&asked));
+
+    assert_eq!(row.actual, dollars(0));
+    assert_eq!(row.possible_duplicate, dollars(0));
+    assert_eq!(row.possible_duplicate_lowering, dollars(10));
 }
 
 #[test]

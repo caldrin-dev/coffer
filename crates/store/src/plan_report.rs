@@ -17,8 +17,9 @@ use crate::forecast::{SpentTransactionRow, earliest_transaction, spent_transacti
 use crate::planned_items::read_all as read_planned_items;
 use crate::settlements;
 use crate::spending_sql::{
-    adds_to_category, count, counts_against_goal, left_out_of_category, not_the_households,
-    spendable, splits_hold, summed, the_households, uncategorized, without_splits,
+    adds_to_category, count, counts_against_goal, duplicate_lowering, duplicate_raising,
+    left_out_of_category, not_the_households, spendable, splits_hold, summed, the_households,
+    uncategorized, without_splits,
 };
 use crate::transfer_links::{
     after_moved, both_counted_when_posted, counted_when_posted, link_amount, link_legs,
@@ -77,11 +78,14 @@ const REPORT_ACTUALS: &str = concat!(
     ")), 0) AS left_out_minor, \
      COALESCE(ABS(SUM(",
     after_moved!("s.minor_units", both_counted_when_posted),
-    ") FILTER (WHERE t.flag_possible_duplicate = 1 AND ",
-    adds_to_category!(),
-    " AND ",
-    splits_hold!(),
-    ")), 0) AS possible_duplicate_minor \
+    ") FILTER (WHERE ",
+    duplicate_raising!(),
+    ")), 0) AS possible_duplicate_minor, \
+     COALESCE(ABS(SUM(",
+    after_moved!("s.minor_units", both_counted_when_posted),
+    ") FILTER (WHERE ",
+    duplicate_lowering!(),
+    ")), 0) AS possible_duplicate_lowering_minor \
      FROM transaction_splits s JOIN categories c ON c.id = s.category_id \
      JOIN transactions t ON t.id = s.transaction_id \
      JOIN accounts a ON a.id = t.account_id \
@@ -194,6 +198,7 @@ fn month_actual_from_row(row: &SqliteRow) -> Result<MonthActual, StoreError> {
         net_minor: summed(row, "net_minor")?,
         left_out_minor: summed(row, "left_out_minor")?,
         possible_duplicate_minor: summed(row, "possible_duplicate_minor")?,
+        possible_duplicate_lowering_minor: summed(row, "possible_duplicate_lowering_minor")?,
     })
 }
 

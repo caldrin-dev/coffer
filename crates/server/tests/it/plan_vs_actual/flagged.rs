@@ -126,7 +126,48 @@ async fn a_possible_duplicate_counts_and_is_reported() {
     let row = row(&report, "2026-10", food);
     assert_eq!(row["actual"], usd(523));
     assert_eq!(row["possible_duplicate"], usd(500), "the charge alone");
+    assert_eq!(
+        row["possible_duplicate_lowering"],
+        usd(7),
+        "the refund apart"
+    );
     assert_eq!(row["left_out"], usd(0));
+}
+
+/// A refund whose provider removed it still counts, so a flagged one is still said.
+#[tokio::test]
+async fn a_removed_refund_that_may_be_a_copy_is_still_said() {
+    let world = world().await;
+    let (checking, food) = world.food_on_checking().await;
+    world.posted(checking, "2026-10-06", -500, food).await;
+    let refund = world.posted(checking, "2026-10-07", 200, food).await;
+    world.plant(DUPLICATE, &refund).await;
+    world.plant(REMOVED, &refund).await;
+
+    let report = world.october().await;
+
+    let row = row(&report, "2026-10", food);
+    assert_eq!(row["actual"], usd(300));
+    assert_eq!(row["left_out"], usd(0));
+    assert_eq!(row["possible_duplicate_lowering"], usd(200));
+}
+
+/// In an `income` category it is money taken back that lowers the total.
+#[tokio::test]
+async fn a_possible_duplicate_that_takes_income_back_is_said_apart() {
+    let world = world().await;
+    let checking = world.checking().await;
+    let pay = world.category("Pay", "income").await;
+    world.posted(checking, "2026-10-06", 5_000, pay).await;
+    let taken = world.posted(checking, "2026-10-07", -900, pay).await;
+    world.plant(DUPLICATE, &taken).await;
+
+    let report = world.october().await;
+
+    let row = row(&report, "2026-10", pay);
+    assert_eq!(row["actual"], usd(4_100));
+    assert_eq!(row["possible_duplicate"], usd(0));
+    assert_eq!(row["possible_duplicate_lowering"], usd(900));
 }
 
 /// Left out is left out: it isn't a duplicate within `actual` as well.

@@ -779,7 +779,10 @@ short:
   another. Deposits nobody has filed on the household's cash and card accounts are
   in `uncategorized_inflows`, not in `income`: never say there was no income while
   that isn't 0. It counts possible duplicates and removed transactions too, so
-  don't add it to `income` without checking. Plan versus actual
+  don't add it to `income` without checking. A line's `possible_duplicate` is how
+  much of its `amount` may be a copy, and `possible_duplicate_lowering` how much
+  such a transaction, a refund for one, takes off it: say either when it isn't 0,
+  and never net them. Plan versus actual
   doesn't report them. `cautions` names a transfer link across currencies whose
   legs disagree, so money may be missing from the lines. With `monthly=true`, use
   a small `limit` or a short period: the answer is long. Payees and descriptions
