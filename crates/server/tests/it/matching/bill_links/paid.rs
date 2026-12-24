@@ -150,21 +150,44 @@ async fn a_paid_bill_an_end_took_away_comes_back_paid() {
     assert_eq!(rent.paying().await, paying);
 }
 
-/// The rent ends before the bill that was paid, and a new item takes over from that day: the
-/// payment is the new item's.
+/// The rent goes on from March only, so the bill that was paid is gone, and a new item takes over
+/// from that day: the payment is the new item's, the only one with a bill of its amount.
 #[tokio::test]
 async fn the_payment_of_a_bill_that_is_gone_pays_the_item_that_takes_over() {
-    let rent = due(USD_10, &fortnightly()).await;
+    let rent = due(USD_10, &monthly("2026-11-15")).await;
     let paid = rent.pay("2026-11-14", USD_10).await;
-    assert_eq!(rent.paying().await, [on("2026-11-15", paid)]);
-    let earlier = rent.pay("2026-11-02", USD_10).await;
 
-    rent.change(&json!({"schedule": ended()})).await;
-    let paying = [on("2026-11-01", earlier), on("2026-11-15", paid)];
+    rent.change(&json!({"schedule": monthly("2027-03-15")}))
+        .await;
+    let paying = [on("2026-11-15", paid)];
     assert_eq!(rent.paying().await, paying, "no other bill wants it");
     let body = outflow("Flat", USD_10, rent.category, &monthly("2026-11-13"));
     rent.world.item(&body).await;
 
+    assert_eq!(rent.paying().await, [on("2026-11-13", paid)]);
+}
+
+/// The rent keeps its bill of the 1st, of the same amount and category as the new item's. A payment
+/// that never paid anything is asked about then, and so is that of a bill that is gone, until the
+/// new item's name says whose it is.
+#[tokio::test]
+async fn the_payment_of_a_bill_that_is_gone_is_judged_as_any_other() {
+    let rent = due(USD_10, &fortnightly()).await;
+    let paid = rent.pay("2026-11-14", USD_10).await;
+    let earlier = rent.pay("2026-11-02", USD_10).await;
+
+    rent.change(&json!({"schedule": ended()})).await;
+    let body = outflow("Flat", USD_10, rent.category, &monthly("2026-11-13"));
+    let flat = rent.world.item(&body).await;
+    let new = rent.pay("2026-11-15", USD_10).await;
+    let paying = [on("2026-11-01", earlier), on("2026-11-15", paid)];
+    assert_eq!(rent.paying().await, paying, "neither is linked: {new:?}");
+
+    let mut tx = rent.world.server.store.begin().await.unwrap();
+    let mut name = rent.name();
+    name.item = id(&flat);
+    tx.put_bill_name(&name).await.unwrap();
+    tx.commit().await.unwrap();
     let paying = [on("2026-11-01", earlier), on("2026-11-13", paid)];
     assert_eq!(rent.paying().await, paying);
 }
