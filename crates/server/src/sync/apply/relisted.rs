@@ -217,19 +217,12 @@ impl Apply<'_> {
         let Some(came) = came.map(|(_, (_, sighted))| sighted.first).max() else {
             return Ok(());
         };
-        let mut lost = Vec::new();
-        for (row, sighted) in known.values() {
-            let own = row.sources.iter();
-            let own = own.filter(|one| one.connection == self.connection);
-            // None created is listed for the first time after `came`.
-            if sighted.first < came
-                && own.clone().any(|one| !one.fields.pending)
-                && listed_by_windows(self.tx, &own.map(|one| one.provider_account).collect())
-                    .await?
-            {
-                lost.push(*row);
-            }
-        }
+        // None created is listed for the first time after `came`. The answers are about this provider
+        // account, so they leave out only what it posted.
+        let lost = known
+            .values()
+            .filter(|(row, sighted)| sighted.first < came && self.last_listed(row).is_some());
+        let lost: Vec<&CandidateRow> = lost.map(|(row, _)| *row).collect();
         if lost.is_empty() {
             return Ok(());
         }
@@ -272,8 +265,10 @@ impl Apply<'_> {
             let alike = row.posted_on == other.posted_on && row.description == other.description;
             let same_day = row.posted_on == other.posted_on;
             let may_be_one = gone.gone_before(came) || (same_day && gone.swapped_with(came));
+            let last = self.last_listed(other);
             new == lost
                 || !may_be_one
+                || !last.is_some_and(|last| self.listed.covered(last, came.first))
                 || apart.of(new).any(|one| one == lost)
                 || (asked.contains(&lost) && !alike)
         });
