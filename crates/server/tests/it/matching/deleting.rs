@@ -243,7 +243,8 @@ async fn what_hangs_on_it_goes_or_is_released() {
     let other = only_transaction(&left.world, left.account.id).await;
     assert_eq!(records(&other), ["b"]);
     assert!(!flagged(&other), "still asked about one that is gone");
-    assert!(other.duplicate_candidates.is_empty());
+    let asked = &other.duplicate_candidates;
+    assert!(asked.is_empty(), "it still names one that is gone");
 }
 
 /// A leg stays until a person ends its link, as one entered by hand does.
@@ -274,7 +275,7 @@ async fn a_record_that_comes_back_meanwhile_keeps_it() {
     let store = &left.world.server.store;
     let mut sync = store.begin().await.unwrap();
     let ledger = left.world.ledger.clone();
-    let (alice, id) = (left.world.alice.clone(), left.id);
+    let (alice, id) = (left.world.alice, left.id);
     let deleting = tokio::spawn(async move { ledger.delete_transaction(&alice, id).await });
     // Long enough for the deletion to wait for the lock. Were it not, this still passes.
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -298,6 +299,6 @@ async fn a_record_that_comes_back_meanwhile_keeps_it() {
         "deleted under a bank's record"
     );
     let kept = only_transaction(&left.world, left.account.id).await;
-    assert!(kept.id == left.id);
+    assert!(kept.id == left.id, "another transaction");
     assert_eq!(records(&kept), ["b"]);
 }
