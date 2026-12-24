@@ -16,7 +16,7 @@ use utoipa::{PartialSchema as _, ToSchema};
 
 use crate::http::problem::ProblemBody;
 
-/// The security scheme every operation but this document's requires.
+/// The security scheme of every operation but the few that take no credential.
 pub(super) const BEARER: &str = "bearer";
 
 /// Operation tags; [`base`] describes each.
@@ -130,8 +130,8 @@ pub(super) fn base() -> OpenApi {
         .version(env!("CARGO_PKG_VERSION"))
         .description(Some(
             "The JSON API of a coffer server, a self-hosted household finance hub. \
-             Every operation but this document's takes an agent token as \
-             `Authorization: Bearer coffer_…`. Errors are `application/problem+json` \
+             An operation takes a credential as `Authorization: Bearer coffer_…`, but for the \
+             few that say they need none. Errors are `application/problem+json` \
              bodies whose `type` is `urn:coffer:problem:<code>`.",
         ))
         .contact(Some(

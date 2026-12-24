@@ -343,13 +343,20 @@ async fn openapi_served_without_auth() {
     assert_eq!(body, document_json());
 }
 
+/// The only operations without a credential.
+const WITHOUT_A_CREDENTIAL: [(Method, &str); 3] = [
+    (Method::GET, "/api/v1/openapi.json"),
+    (Method::GET, "/api/v1/server"),
+    (Method::POST, "/api/v1/app-sessions"),
+];
+
 #[test]
-fn every_operation_but_the_document_requires_a_bearer_token() {
+fn every_operation_but_those_listed_requires_a_bearer_token() {
     let doc = document_json();
     assert!(doc["components"]["securitySchemes"]["bearer"].is_object());
     for (path, method, operation) in operations(&doc) {
         let security = &operation["security"];
-        if path == "/api/v1/openapi.json" {
+        if WITHOUT_A_CREDENTIAL.contains(&(method.clone(), path.as_str())) {
             assert!(
                 security.is_null() || security == &serde_json::json!([]),
                 "{method} {path}"

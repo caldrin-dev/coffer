@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "coffer",
-    "description": "The JSON API of a coffer server, a self-hosted household finance hub. Every operation but this document's takes an agent token as `Authorization: Bearer coffer_…`. Errors are `application/problem+json` bodies whose `type` is `urn:coffer:problem:<code>`.",
+    "description": "The JSON API of a coffer server, a self-hosted household finance hub. An operation takes a credential as `Authorization: Bearer coffer_…`, but for the few that say they need none. Errors are `application/problem+json` bodies whose `type` is `urn:coffer:problem:<code>`.",
     "contact": {
       "name": "coffer",
       "url": "https://github.com/caldrin-dev/coffer"
@@ -8225,6 +8225,98 @@
             "bearer": []
           }
         ]
+      }
+    },
+    "/api/v1/server": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "Whether this is a coffer, and what its API offers.",
+        "description": "Says that this is a coffer, what its API offers (`level`) and the oldest app it still works with (`oldest_app_level`). Takes no credential, so an app can ask before anyone signs in.",
+        "operationId": "getServer",
+        "responses": {
+          "200": {
+            "description": "What this server offers an app.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/transactions": {
@@ -18807,6 +18899,33 @@
           "write",
           "admin"
         ]
+      },
+      "ServerView": {
+        "type": "object",
+        "description": "What a client needs to know before it signs in. coffer's version isn't here: an app must\nnot depend on it.",
+        "required": [
+          "product",
+          "level",
+          "oldest_app_level"
+        ],
+        "properties": {
+          "level": {
+            "type": "integer",
+            "format": "int32",
+            "description": "What the API offers: it goes up by one when something an app may need is added.",
+            "minimum": 0
+          },
+          "oldest_app_level": {
+            "type": "integer",
+            "format": "int32",
+            "description": "An app written for a lower level than this no longer works and has to be updated.",
+            "minimum": 0
+          },
+          "product": {
+            "type": "string",
+            "description": "Always `coffer`, so a wrong address is told from a server that is too old."
+          }
+        }
       },
       "SettledBudget": {
         "type": "object",
