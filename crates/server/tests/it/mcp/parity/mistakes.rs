@@ -37,10 +37,7 @@ fn mistakes_reading() -> Vec<Mistake> {
         (
             "get_buckets",
             json!({"month": SENT}),
-            says(
-                "the `month` argument is not valid: it must be a month written YYYY-MM, such as \
-                 2026-10",
-            ),
+            says("the `month` argument is not valid: it must be a month written YYYY-MM"),
         ),
         (
             "list_covers",

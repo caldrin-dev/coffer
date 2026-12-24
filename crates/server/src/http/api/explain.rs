@@ -26,10 +26,7 @@ const PATTERNS: &[(&str, &str)] = &[
         "^[A-Z]{3}$",
         "an ISO 4217 currency code in capitals, such as USD",
     ),
-    (
-        "^[0-9]{4}-(0[1-9]|1[0-2])$",
-        "a month written YYYY-MM, such as 2026-10",
-    ),
+    ("^[0-9]{4}-(0[1-9]|1[0-2])$", "a month written YYYY-MM"),
     (
         "^(this_month|next_month|[0-9]{4}-(0[1-9]|1[0-2]))$",
         "`this_month`, `next_month` or one of those two months written YYYY-MM",
