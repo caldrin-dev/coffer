@@ -557,8 +557,8 @@ fn transactions_to_check_and_duplicates_only_when_some() {
     assert_eq!(entries((0, 0)), []);
     let to_check = LookEntry::TransactionsToCheck { count: 3 };
     let duplicates = LookEntry::PossibleDuplicates { count: 2 };
-    assert_eq!(entries((3, 0)), [to_check.clone()]);
-    assert_eq!(entries((0, 2)), [duplicates.clone()]);
+    assert_eq!(entries((3, 0)), std::slice::from_ref(&to_check));
+    assert_eq!(entries((0, 2)), std::slice::from_ref(&duplicates));
     assert_eq!(entries((3, 2)), [to_check, duplicates]);
 }
 
