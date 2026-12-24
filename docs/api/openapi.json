@@ -225,6 +225,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "A request with this `Idempotency-Key` is still in progress.",
             "content": {
@@ -451,6 +461,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -727,6 +747,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1462,6 +1492,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "A request with this `Idempotency-Key` is still in progress.",
             "content": {
@@ -1582,6 +1622,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1711,6 +1761,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "A request with this `Idempotency-Key` is still in progress.",
             "content": {
@@ -1831,6 +1891,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2049,6 +2119,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2328,6 +2408,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2859,6 +2949,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The month already holds 200 covers, or a request with this `Idempotency-Key` is still in progress.",
             "content": {
@@ -3217,6 +3317,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "422": {
             "description": "A submitted value is not acceptable.",
             "content": {
@@ -3510,6 +3620,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3846,6 +3966,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4212,6 +4342,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "422": {
             "description": "A submitted value is not acceptable.",
             "content": {
@@ -4521,6 +4661,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "422": {
             "description": "A submitted value is not acceptable.",
             "content": {
@@ -4729,6 +4879,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5277,6 +5437,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The household already holds 500 planned items, or a request with this `Idempotency-Key` is still in progress.",
             "content": {
@@ -5620,6 +5790,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "A new currency on a goal with linked splits, a later start or due date on a goal already spent (completed with anything counted on it, or spent up to its amount), or an item settled for this month becoming a budget or income in it.",
             "content": {
@@ -5749,6 +5929,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6101,6 +6291,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`currency_mismatch` when the currencies differ; `conflict` when the provider account is already bound, its connection is removed, the account is closed, another provider account of the connection feeds it, or a transaction would move to the account its transfer's other leg is in.",
             "content": {
@@ -6221,6 +6421,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6585,6 +6795,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7531,6 +7751,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "A request with this `Idempotency-Key` is still in progress.",
             "content": {
@@ -7856,6 +8086,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8675,6 +8915,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The account is closed, or a request with this `Idempotency-Key` is still in progress.",
             "content": {
@@ -8800,6 +9050,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9257,6 +9517,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`conflict`: the transaction isn't the `expected_revision` any more, and nothing was changed. Read it again and decide again.",
             "content": {
@@ -9385,6 +9655,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`conflict`: `candidates` are not the transaction's `duplicate_candidates` as they are now. Read it again and answer that question.",
             "content": {
@@ -9505,6 +9785,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9761,6 +10051,16 @@
               }
             }
           },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The record is the only one of a transaction that wasn't entered by hand, or a request with this `Idempotency-Key` is still in progress.",
             "content": {
@@ -9884,6 +10184,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17965,6 +18275,7 @@
           "sync_in_progress",
           "currency_mismatch",
           "unusual_rate",
+          "request_timeout",
           "internal"
         ]
       },

@@ -37,6 +37,7 @@ coffer-store.workspace = true
 csv.workspace = true
 getrandom.workspace = true
 http.workspace = true
+http-body.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 maud.workspace = true
 percent-encoding.workspace = true

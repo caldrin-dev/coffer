@@ -517,8 +517,7 @@
     nothing to hijack or fix, and the token is read on every request: revoking it or disabling
     its member applies at the next one. There is no stream to leave open.
   - *Limits.* A body may be 256 KiB, as on the API, and is counted as it arrives. A tool has
-    30 seconds and a whole request 45, which bounds a client sending its body slowly, unlike the
-    routes under "No time limit on reading a request's body" below. At most 16 tools run at once,
+    30 seconds and a whole request 45, of which its body may take 20, as on every route. At most 16 tools run at once,
     across all tokens, and a call past that is refused at once and does nothing, so a holder of
     any token can make others' tool calls busy, though not the API or the pages. A panic in a tool
     gets the fixed answer and logs no message.
@@ -1090,10 +1089,16 @@
   `[token]`, so that anyone on the network cannot set off the operator's alert on
   secrets in logs with a few bytes. Other shapes pass. An alert on secrets in logs
   should ignore events with `trust` = `untrusted`.
-- **No time limit on reading a request's body.** A client that sends a report's body
-  slowly holds a connection and a task for as long as it likes, as on every other
-  POST route. It holds at most 8 KiB and writes nothing to the log. The network
-  boundary and the proxy's own timeouts are the mitigation.
+- **Connections can still be used up.** A connection silent for 5 minutes ends, a request's body
+  has 20 seconds to arrive, and at most 256 connections are open, each until its stream is
+  closed. So a client that says nothing, stops in the middle of a request or never reads its
+  answer holds one for 5 minutes at most. What stays possible for anyone on the network: opening
+  all 256, which keeps members and `/healthz` out until they end, and sending a head, or reading an
+  answer, one byte every few minutes, which holds one for as long as the client likes. A request
+  being worked on keeps its connection however long it takes, since ending it would drop its work.
+  A body is read only after what its route checks first, a credential for one, so a stranger can't
+  have 256 of the largest kept in memory. The network boundary is the mitigation, and a firewall
+  for a flood.
 - **The expected Plaid violation hides its twin.** A `style-src-elem` violation for
   inline content on a Link page is taken as Plaid's start-up check and dropped,
   uncounted. A second such violation on the page, the sign of a real change in

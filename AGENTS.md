@@ -87,14 +87,16 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
   which the domain's one rule for the saving (`future/saving.rs`) reads, and `needs_a_look.rs`,
   the one read transaction for what needs a look (buckets, thresholds and the review count).
-- `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
+- `coffer-server` (`crates/server`): `config` and `secrets`; `listener` (how many connections are
+  open and when a silent one ends, with the `Limits` tests shorten); `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies, identity (`identity/passkey_use.rs`: a member's passkeys and signing in),
   sessions, agent tokens, and in `checks.rs` the passkey asked for again before what outlives
   a session (`checks/allowed.rs` is the one place that says what such a change is refused for,
   before the prompt and again when it is made), with `credentials.rs`, how a stored passkey is read and marked used; the pages
   carry that check through `pages/account/passkey_check.rs`); `http` (router, request
-  extractors, problem bodies, idempotency keys, `api/` JSON v1 (`transactions/compact.rs`, the short
+  extractors, problem bodies, idempotency keys, `late_body.rs`, the time a request's body has to
+  arrive, `api/` JSON v1 (`transactions/compact.rs`, the short
   `view` of a page of transactions and of a batch, the default of the tools) and, in `api/mcp/`, its tools over
   MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
   then by what they change `write.rs`, `pairs.rs` (duplicates and transfer links), `categories.rs` and `plan.rs`, with what creates share in

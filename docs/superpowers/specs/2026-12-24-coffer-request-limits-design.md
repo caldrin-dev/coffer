@@ -82,10 +82,12 @@ stays as it is, with its 160 s.
 - **At most 256.** The wrapper takes a permit, then accepts. Past 256, new connections wait in the system's queue, and
   one `WARN` every 5 minutes says so. The number is a judgement: a browser opens 6. Step 2 measures the memory.
 - **Silence ends a connection after 5 minutes** without a byte read or written. This covers idle connections, half-sent
-  headers and an answer nobody reads. The longest silence that is right is about 200 s: 25 s for a place, 15 s to
-  reserve an idempotency key and up to 160 s to link a bank. A held question takes 25 s.
-- **A body has 20 seconds,** in a layer that reads it whole before any place is waited for. After that a 408. The size
-  limits stay, and so does the 413.
+  headers and an answer nobody reads. **A request being worked on is not silence,** however long it takes: ending its
+  connection would drop its work, and a long rule run on a small machine may pass 5 minutes.
+- **A body has 20 seconds,** counted from when coffer first waits for it, in a layer that puts the deadline on the body.
+  After that a 408. The size limits stay, and so does the 413. The body is still read where it was, after the credential
+  is checked and before the handler runs, so a stranger can't have bodies kept in memory. Step 6 takes its places after
+  that read.
 
 **What it doesn't stop:** a client that sends a header, or reads its answer, one byte every few minutes (`axum::serve`
 gives hyper no timer for its own limit), which holds 1 of the 256. Somebody who opens all 256: members can't get in and

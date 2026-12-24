@@ -51,6 +51,8 @@ pub enum ProblemCode {
     /// A rate entered by hand is over 1.5 times from a published one nearby, or looks like its
     /// inverse; `detail` says both. `confirm_unusual` keeps it.
     UnusualRate,
+    /// The request's body took too long to arrive. Nothing was done.
+    RequestTimeout,
     Internal,
 }
 
@@ -82,6 +84,7 @@ impl ProblemCode {
             Self::SyncInProgress => "sync_in_progress",
             Self::CurrencyMismatch => "currency_mismatch",
             Self::UnusualRate => "unusual_rate",
+            Self::RequestTimeout => "request_timeout",
             Self::Internal => "internal",
         }
     }
@@ -133,6 +136,15 @@ pub enum CommonProblems {
     /// The server failed.
     #[response(status = 500, content_type = "application/problem+json")]
     Internal(ProblemBody),
+}
+
+/// The answer to a body that came too late, which the API's router adds to the `responses`
+/// of every operation that takes one. Never constructed: `late_body` returns [`Problem`].
+#[derive(IntoResponses)]
+pub enum LateBodyProblem {
+    /// `request_timeout`: the request's body took too long to arrive. Nothing was done.
+    #[response(status = 408, content_type = "application/problem+json")]
+    Late(ProblemBody),
 }
 
 /// The answer of an operation the sync rate limits refuse, for its

@@ -54,6 +54,7 @@ mod scheduler_clock;
 mod serve;
 mod server_key;
 mod sessions;
+mod silent_clients;
 mod simplefin;
 mod staging_seed;
 mod sync_engine;
