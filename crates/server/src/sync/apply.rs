@@ -325,9 +325,8 @@ pub(super) async fn apply_account_batch_beside(
     now: Timestamp,
     connection: ConnectionId,
     batch: AccountBatch,
-    beside: Beside<'_>,
+    beside @ Beside { zones, .. }: Beside<'_>,
 ) -> Result<ApplyReport, SyncError> {
-    let zones = beside.zones;
     let provider_account = &batch.provider_account;
     if provider_account.connection != connection {
         return Err(SyncError::Invalid(CONNECTION_MISMATCH));

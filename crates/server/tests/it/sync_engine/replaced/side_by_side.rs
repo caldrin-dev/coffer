@@ -1,4 +1,4 @@
-//! Two bank accounts whose transaction ids are the same (spec §8.4): SimpleFIN's are unique only
+//! Two bank accounts whose transaction ids are the same (spec §8.4): SimpleFin's are unique only
 //! within an account. A record is taken over only from an account the bank stopped listing, and
 //! only as the purchase it is, whichever account the answer lists first.
 
