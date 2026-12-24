@@ -31,7 +31,9 @@ impl FromRequestParts<AppState> for ApiActor {
         let token = bearer_token(&parts.headers).ok_or_else(Problem::unauthenticated)?;
         if !is_app_token(token) {
             let resolved = state.agent_tokens.resolve(token).await;
-            return resolved.map(Self).map_err(Problem::from);
+            let actor = resolved.map_err(Problem::from)?;
+            super::busy::begun(parts, state, &actor);
+            return Ok(Self(actor));
         }
         let slot = parts.extensions.get::<super::api::TagSlot>().cloned();
         // Before the credential is looked up: an answer made with a role that changes
@@ -42,6 +44,7 @@ impl FromRequestParts<AppState> for ApiActor {
         };
         let resolved = state.identity.apps().resolve(token).await;
         let actor = resolved.map_err(Problem::from)?;
+        super::busy::begun(parts, state, &actor);
         match (slot, moment) {
             (Some(slot), Ok(Some(moment))) => slot.fill(&state.household_state, &actor, moment),
             (_, Err(error)) => {
@@ -72,6 +75,7 @@ impl FromRequestParts<AppState> for PageActor {
             .resolve(cookie)
             .await
             .map_err(Problem::from)?;
+        super::busy::begun(parts, state, &actor);
         Ok(Self(actor))
     }
 }

@@ -403,6 +403,7 @@ impl FromRequestParts<AppState> for PageSession {
             .ok_or_else(|| PageError::from(AuthError::Unauthenticated))?
             .to_owned();
         let actor = state.sessions.resolve(&cookie).await?;
+        super::busy::begun(parts, state, &actor);
         let member = state
             .store
             .get_member(actor.member)

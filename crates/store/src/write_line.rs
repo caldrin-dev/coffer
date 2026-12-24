@@ -10,11 +10,15 @@
 #[cfg(any(test, feature = "testkit"))]
 mod seen;
 
+use std::future::{Future as _, poll_fn};
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::busy::{Busy, Credential};
 use crate::writer::Writer;
 use crate::{BUSY_TIMEOUT, Store, StoreError, StoreTx};
 
@@ -25,6 +29,8 @@ pub use seen::WaitingWriters;
 #[derive(Debug, Clone)]
 pub(crate) struct WriteLine {
     turns: Arc<Semaphore>,
+    /// Who waits here, among the requests going on.
+    pub(crate) busy: Busy,
     #[cfg(any(test, feature = "testkit"))]
     pub(crate) seen: seen::Seen,
 }
@@ -44,6 +50,7 @@ impl WriteLine {
     pub(crate) fn new() -> Self {
         Self {
             turns: Arc::new(Semaphore::new(1)),
+            busy: Busy::default(),
             #[cfg(any(test, feature = "testkit"))]
             seen: seen::Seen::default(),
         }
@@ -51,12 +58,21 @@ impl WriteLine {
 
     /// Waits for a turn as long as for `SQLite`'s own lock, and fails as that wait does.
     pub(crate) async fn turn(&self) -> Result<Turn, StoreError> {
-        self.turn_within(BUSY_TIMEOUT)
+        self.asked_by(None).await
+    }
+
+    /// As [`WriteLine::turn`], for a request of `credential`, which counts as waiting meanwhile.
+    pub(crate) async fn turn_for(&self, credential: Credential) -> Result<Turn, StoreError> {
+        self.asked_by(Some(credential)).await
+    }
+
+    async fn asked_by(&self, credential: Option<Credential>) -> Result<Turn, StoreError> {
+        self.turn_within(BUSY_TIMEOUT, credential)
             .await
             .ok_or_else(|| StoreError::DatabaseFault(Box::new(NoTurn(BUSY_TIMEOUT))))
     }
 
-    async fn turn_within(&self, wait: Duration) -> Option<Turn> {
+    async fn turn_within(&self, wait: Duration, credential: Option<Credential>) -> Option<Turn> {
         #[cfg(any(test, feature = "testkit"))]
         let _in_line = {
             let here = self.seen.in_line.enter();
@@ -66,10 +82,17 @@ impl WriteLine {
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             here
         };
-        let turn = Arc::clone(&self.turns).acquire_owned();
+        let mut turn = pin!(Arc::clone(&self.turns).acquire_owned());
         // The line is never closed, so the only way not to get a turn is to run out of time.
-        let permit = tokio::time::timeout(wait, turn).await.ok()?.ok()?;
-        Some(Turn { _permit: permit })
+        let got = match poll_fn(|cx| Poll::Ready(turn.as_mut().poll(cx))).await {
+            Poll::Ready(got) => got,
+            // Only who isn't served at once is in line.
+            Poll::Pending => {
+                let _waits = self.busy.waits(credential);
+                tokio::time::timeout(wait, turn).await.ok()?
+            }
+        };
+        Some(Turn { _permit: got.ok()? })
     }
 }
 
@@ -84,7 +107,7 @@ impl Store {
     /// A turn to write, if it comes within `wait`, for a write that isn't worth a longer one.
     /// Waiting for it holds no connection.
     pub async fn write_turn_within(&self, wait: Duration) -> Option<WriteTurn> {
-        let turn = self.write_line.turn_within(wait).await?;
+        let turn = self.write_line.turn_within(wait, None).await?;
         Some(WriteTurn {
             store: self.clone(),
             turn,

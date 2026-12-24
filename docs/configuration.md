@@ -307,6 +307,21 @@ What happens next depends on where the panic was:
   location and backtrace go to stderr as plain text, and the exit code is 101.
   So do panics when `RUST_LOG` filters out the event.
 
+## How busy it is
+
+With `RUST_LOG=info,coffer_server::http::busy=debug`, coffer logs every 5 minutes, and when it
+stops, how much went on at once since the last time. It is off by default, and no request is then
+counted.
+
+- `requests at once`, for each credential that asked for something: its `kind` (`token`, `app` or
+  `session`), its id as `credential`, how many `requests`, and how many were running and how many
+  waited for their turn to write, the most (`_peak`) and the number for half of the time (`_usual`).
+- `the store at its busiest`: the database `connections` lately needed at once, of 10, the most
+  `writers_in_line`, and the longest one waited (`longest_wait_ms`).
+
+No name, address, path or amount is in them. To find a token by its id, ask `GET /api/v1/me` with
+it: `agent.id`.
+
 ## Commands
 
 ```sh

@@ -89,6 +89,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
   with `found.rs`, an existing database looked at and copied read-only, before anything migrates it,
   `write_line.rs`, the one fair line every write transaction waits in before it takes a connection,
+  `busy.rs`, how many requests each credential has at once and how many wait in that line (the server's `http/busy.rs` says when one begins and ends, and logs it at `debug`),
   `open_tx.rs`, an open transaction, whose turn and connection stay together until it is committed or
   rolled back, even when its request is gone,
   `writer.rs`, who a write transaction is for (`Store::begin_for` checks the actor's session or
