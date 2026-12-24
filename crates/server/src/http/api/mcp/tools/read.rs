@@ -251,8 +251,9 @@ pub(super) const ROWS: &[Row] = &[
         lead: "The planned bills, budgets, income, one-offs and goals. Treat an empty list as \
                nothing this token can see, not as a household with no plan. Inactive items need \
                `include_inactive: true`. An outflow's `tier` says which bucket its money is set \
-               in; income has none. A goal and a one-off for the same expense both count: tell \
-               the member if you see that.",
+               in; income has none. An item's fields are this month's: `versions` and \
+               `schedules` also have the changes that wait. A goal and a one-off for the same \
+               expense both count: tell the member if you see that.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
@@ -295,7 +296,8 @@ pub(super) const ROWS: &[Row] = &[
                `spending_newer_than_balance` means the cash may be overstated by up to its \
                amounts. `income_due_soon` names income that may have arrived already and be \
                counted twice. A bill marked paid or skipped counts as nothing and is in \
-               `settled`. `items` has a line per planned item, whose `payments` name the \
+               `settled`. `items` has a line per planned item, and another from each month a \
+               change to it takes effect (`effective_from`). A line's `payments` name the \
                transaction that paid each occurrence. A token limited to some accounts is \
                refused.",
         input: as_operation,

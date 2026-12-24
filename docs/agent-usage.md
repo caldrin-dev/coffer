@@ -772,10 +772,16 @@ short:
   where 0 always asks; `{"auto_cover": null}` puts the default back, and a field left out
   stays. Set only an amount the member asked for: a higher one means they are asked less.
   A change is audited as `household.thresholds.set`.
-- `PATCH /api/v1/plan-items/{id}` changes the `category`, `amount`, `direction`, `spending`
-  and `tier` from `effective_from`: `this_month` (the default), `next_month` (recurring items
-  only) or a `YYYY-MM` month that is this month or next. The past never changes. The item
-  answers its `versions`.
+- `PATCH /api/v1/plan-items/{id}` changes the `category`, `amount`, `direction`, `spending`,
+  `tier` and `schedule` from `effective_from`: `this_month` (the default), `next_month`
+  (recurring items only) or a `YYYY-MM` month that is this month or next. The past never
+  changes, but for a past `end_on`, which takes away the dates since until it is put right. A
+  budget's new `schedule` starts with its first date, and values sent with it move or go with it. A new `amount`
+  also replaces the one planned with the new schedule.
+  A field sent counts from then on, even when
+  it says what is already in force, so it drops what waits for a later month: send only what the
+  member asked to change. A field left out keeps what waits. The item answers its `versions`, and
+  its `schedules` by month.
 - `PUT` and `DELETE /api/v1/plan-items/{id}/settlements/{month}` mark one month of a
   bill or one-off `paid` or `skipped`, for one paid with no transaction to
   categorize; the forecast then counts it as nothing and lists it in `settled`.
@@ -1224,14 +1230,18 @@ budget, then with `retry_after`, the seconds to wait. `list_connections` shows n
 A balance for a day after today is refused. `remove_account_balance` takes back one entered by
 hand, never an imported one, and answers `{}`; an imported one it had replaced doesn't come back.
 
-A change to a planned item's amount, category, direction, spending or tier takes effect from
-`effective_from`, this month or, for a recurring item only, next. `schedule` has no
-`effective_from` and applies at once.
-Changing `schedule` removes the item's paid and skipped marks from the household's current month
-on; changing `amount`, its currency included, removes those from next month on, so a bill paid
-this month stays paid. So does changing `direction` or `spending`, and a one-off given another
-date loses its earlier marks too. A bill marked for this month can't become a budget or income
-this month until its mark is taken back. Settling marks one month of an item paid or skipped and moves no money;
+A change to a planned item's amount, category, direction, spending, tier or schedule takes effect
+from `effective_from`, this month or, for a recurring item only, next. Earlier months keep their
+plan and dates, but an `end_on` in the past takes away the dates since. A budget's new schedule
+starts with its first date, and so does what is sent with it. When this month's bill is already
+paid, move its day from `next_month`: moved from this month, it loses its mark or is matched again
+to the new date, and can read as unpaid.
+
+Changing `schedule` removes the item's paid and skipped marks of the months whose dates it changes,
+from this month on; changing `amount`, its currency included, `direction` or `spending` removes
+those from next month on, so a bill paid this month stays paid. A one-off given another date loses
+its earlier marks too. A bill marked for this month can't become a budget or income this month until
+its mark is taken back. Settling marks one month of an item paid or skipped and moves no money;
 `unsettle_plan_item` takes the mark back and answers `{}`.
 
 Categories and groups are shared by every account and member. Archiving one keeps the splits
@@ -1294,6 +1304,9 @@ The plan (the `plan` area). A planned amount is positive, and `direction` says w
   {"name": "update_plan_item", "arguments": {
     "item_id": "<planned item id>", "amount": {"minor_units": 125000, "currency": "USD"},
     "effective_from": "next_month"}},
+  {"name": "update_plan_item", "arguments": {
+    "item_id": "<planned item id>", "effective_from": "next_month",
+    "schedule": {"type": "recurring", "every": 1, "unit": "months", "anchor_on": "2026-01-28"}}},
   {"name": "settle_plan_item", "arguments": {
     "item_id": "<planned item id>", "month": "2026-10", "kind": "paid"}},
   {"name": "unsettle_plan_item", "arguments": {

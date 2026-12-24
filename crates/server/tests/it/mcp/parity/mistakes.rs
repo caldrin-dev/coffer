@@ -197,6 +197,13 @@ fn mistakes_planning(household: &Household) -> Vec<Mistake> {
             ["a field of `schedule`", UNKNOWN, "takes `on`, `type`"],
         ),
         (
+            "update_plan_item",
+            json!({"item_id": item, "effective_from": SENT,
+                   "schedule": {"type": "recurring", "every": 1, "unit": "months",
+                                "anchor_on": "2026-01-28"}}),
+            ["`effective_from` argument", INVALID, "`next_month`"],
+        ),
+        (
             "create_category_group",
             json!({"name": "Fun", SENT: 1}),
             [

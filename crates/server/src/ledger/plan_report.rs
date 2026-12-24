@@ -233,7 +233,7 @@ fn input(
                 id: item.id,
                 name: item.name.as_str().to_owned(),
                 versions: item.versions,
-                schedule: item.schedule,
+                schedules: item.schedules,
                 active: item.active,
             })
             .collect(),

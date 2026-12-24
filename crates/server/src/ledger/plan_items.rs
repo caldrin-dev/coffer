@@ -14,7 +14,7 @@ use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
     CalendarMonth, EffectiveFrom, InvalidMonth, MAX_PLAN_ITEMS, MonthSpan, PlanDirection,
-    PlanError, PlanSchedule, PlanSpending, PlanTier, PlannedItemName, resolved_tier,
+    PlanError, PlanSchedule, PlanSpending, PlanTier, PlannedItemName, ScheduleSpan, resolved_tier,
     spending_applies, validate_amount,
 };
 use coffer_domain::policy::{
@@ -75,6 +75,8 @@ pub struct PlannedItemView {
     /// An inactive item stays stored, but is left out of forecasts and of
     /// lists that don't ask for it.
     pub active: bool,
+    /// When it falls due this month. `schedules` below has it for every month, one waiting to
+    /// start included.
     pub schedule: PlanSchedule,
     /// A recurring outflow's kind; `null` on anything else. A `budget` counts
     /// all of this month's occurrences, those already past too, less what was
@@ -92,12 +94,39 @@ pub struct PlannedItemView {
     /// that is ever in force, oldest first, with the months it is. The values above are the
     /// one in force this month. A version replaced before it began is not listed.
     pub versions: Vec<PlanVersionView>,
+    /// Each schedule that is ever in force, oldest first, with the months whose dates it says:
+    /// `schedule` above is this month's, and any after it waits for its month. A one-off and a goal
+    /// have one.
+    pub schedules: Vec<PlanScheduleView>,
     /// A goal's progress today. `null` on anything else, and on every goal for a token without
     /// `all` at `transactions`: the spending it counts may be on any account.
     #[schema(required)]
     pub goal: Option<GoalProgress>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// One schedule of a planned item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct PlanScheduleView {
+    /// The first month whose dates it says; `null` on the first, which also reads for every month
+    /// before it.
+    #[schema(required)]
+    pub from: Option<CalendarMonth>,
+    /// The first month whose dates it no longer says; `null` while it is the latest.
+    #[schema(required)]
+    pub until: Option<CalendarMonth>,
+    pub schedule: PlanSchedule,
+}
+
+impl From<&ScheduleSpan> for PlanScheduleView {
+    fn from(one: &ScheduleSpan) -> Self {
+        Self {
+            from: one.span.from,
+            until: one.span.until,
+            schedule: one.schedule,
+        }
+    }
 }
 
 /// One version of a planned item's values.
@@ -142,6 +171,7 @@ impl PlannedItemView {
             spending: record.spending,
             tier: record.tier,
             settlements,
+            schedules: record.schedules.timeline().iter().map(Into::into).collect(),
             versions: record
                 .versions
                 .timeline()
@@ -239,11 +269,20 @@ pub struct PlannedItemPatch {
     /// tier, even from bill to budget; an item that becomes income loses it, and one that
     /// becomes an outflow takes its kind's default.
     pub tier: Option<PlanTier>,
-    /// From when `category`, `amount`, `direction`, `spending` and `tier` change: `this_month`
-    /// (the default), `next_month` (only on a recurring item), or a month written `YYYY-MM`
-    /// that is this month or next. A past month's plan never changes, so any other month is
-    /// refused, and so is a change to a one-off dated in a past month. A bill already paid
-    /// stays paid when its amount changes. Ignored when none of those five changes.
+    /// From when `category`, `amount`, `direction`, `spending`, `tier` and `schedule` change:
+    /// `this_month` (the default), `next_month` (only on a recurring item), or a month written
+    /// `YYYY-MM` that is this month or next. A past month's plan and dates never change, so any
+    /// other month is refused, and so is a change to a one-off dated in a past month, but for its
+    /// date. Only `end_on` reaches back, as an item has one end, the last one said: a past one takes
+    /// away the dates since, and one put right gives them back. A field
+    /// sent counts from its month on, even when it says what is already in force, so it replaces
+    /// what waits for a later month; a field left out keeps what waits. A budget goes on as it was until its new
+    /// `schedule`'s first date, and values sent with it start then too. Sending another `schedule`
+    /// before that moves those values to its first date, and sending the one the budget has now
+    /// drops them. A bill already paid stays
+    /// paid when its amount changes; when its `schedule` changes from this month, this month's is
+    /// matched again to the new dates, so use `next_month` for one already paid. Ignored when none
+    /// of those six changes.
     pub effective_from: Option<EffectiveFrom>,
 }
 
@@ -475,13 +514,15 @@ impl Ledger {
     }
 
     /// Changes a planned item. A patch that changes nothing writes nothing. One that changes
-    /// its schedule removes its settlements from the household's current month on, and one
+    /// its schedule removes its settlements of the months whose dates it changes, from the
+    /// household's current month on, and one
     /// that changes what a later month owes (its amount, currency or kind) that month's (a bill
     /// settled for this month stays paid), in the same transaction and audit entry, and earlier
     /// ones stay. A change to the category, amount,
     /// direction, spending kind or tier is a new version of the item's values, effective from
-    /// this month or next as `effective_from` says; one from this month also applies its fields to
-    /// a change already pending for next month, as a second version.
+    /// this month or next as `effective_from` says; its fields also go to each change already
+    /// waiting for a later month, as another version. A recurring item's schedule changes from
+    /// that month too, or on a budget from its first date since, and drops every one waiting.
     ///
     /// # Errors
     ///
@@ -507,6 +548,7 @@ impl Ledger {
         let Planned {
             changes,
             versions,
+            schedule,
             mut audited,
         } = patch.changes(&mut tx, &current, today).await?;
         let settlements = tx.settlements_of_item(id).await?;
@@ -517,9 +559,19 @@ impl Ledger {
             return Ok(PlannedItemView::new(&current, views_of(&settlements), goal));
         }
         tx.update_planned_item(id, changes, now).await?;
-        for (month, values) in versions {
-            tx.add_plan_version(id, today, EffectiveFrom::Month(month), values)
+        if let Some(new) = schedule {
+            let from = EffectiveFrom::Month(new.asked);
+            tx.add_plan_schedule(id, today, from, new.schedule, new.of_budget)
                 .await?;
+        }
+        for (month, values) in versions {
+            if month > this_month.next() {
+                tx.add_waiting_plan_version(id, today, month, values)
+                    .await?;
+            } else {
+                tx.add_plan_version(id, today, EffectiveFrom::Month(month), values)
+                    .await?;
+            }
         }
         let record = tx.get_planned_item(id, this_month).await?;
         // A settlement was made on what its month then owed and when, so a change to either ends

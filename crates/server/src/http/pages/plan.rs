@@ -4,9 +4,11 @@
 //! hold and the audit stay in one place; the page only leaves out the forms a viewer could not
 //! use.
 
+mod change;
 mod delete;
 mod edit;
 mod form;
+mod waiting;
 mod words;
 
 use std::collections::HashMap;
@@ -19,7 +21,7 @@ use coffer_domain::forecast::LineSource;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId};
 use coffer_domain::money::{Currency, Money};
-use coffer_domain::plan::PlanTier;
+use coffer_domain::plan::{CalendarMonth, PlanTier};
 use maud::{Markup, html};
 
 use super::account::viewer;
@@ -27,6 +29,7 @@ use super::amounts::{magnitude, money};
 use super::layout::{Frame, Nav, Viewer, csrf_field, empty_state, page};
 use super::{PageError, PageSession, refused};
 use crate::http::AppState;
+use crate::ledger::LedgerError;
 use crate::ledger::accounts::AccountView;
 use crate::ledger::categories::CategoryGroupView;
 use crate::ledger::forecast::ForecastOptions;
@@ -40,8 +43,9 @@ const PAGE: &str = "/plan";
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(PAGE, get(plan_page).post(edit::create))
-        .route("/plan/{id}", get(edit::edit_page).post(edit::update))
+        .route("/plan/{id}", get(edit::edit_page).post(change::update))
         .route("/plan/{id}/active", post(edit::set_active))
+        .route("/plan/{id}/planned-later/drop", post(waiting::drop_waiting))
         .route(
             "/plan/{id}/delete",
             get(delete::confirm_page).post(delete::delete),
@@ -51,6 +55,13 @@ pub fn routes() -> Router<AppState> {
 /// Where a change sends the browser back to.
 fn back_to(id: PlannedItemId) -> String {
     format!("{PAGE}#item-{id}")
+}
+
+/// The household's month.
+async fn this_month(state: &AppState) -> Result<CalendarMonth, PageError> {
+    let today = state.ledger.today().await.map_err(refused)?;
+    CalendarMonth::of(today)
+        .map_err(|_| refused(LedgerError::Internal("today has no calendar month")))
 }
 
 /// What the forms choose from, read through the ledger as the viewer.
@@ -191,19 +202,24 @@ async fn plan_page(
     let viewer = viewer(&state, &session).await;
     let frame = frame(&state, &session, &viewer).await;
     let csrf = csrf_if_writer(&state, &actor, &viewer).await;
-    let names = Names::new(&loaded);
+    let names = Names::new(&loaded, this_month(&state).await?);
     let content = content(frame.look, &items, &names, &goals, &loaded.choices(), csrf);
     Ok(page(&frame, "Plan", &content).into_response())
 }
 
-/// The names of what an item points at.
+/// What an item's words need besides the item: the names of what it points at, and the month.
 struct Names<'a> {
     categories: HashMap<CategoryId, &'a str>,
     accounts: HashMap<AccountId, &'a str>,
+    this_month: CalendarMonth,
 }
 
 impl<'a> Names<'a> {
-    fn new(loaded: &'a Loaded) -> Self {
+    fn category(&self, id: CategoryId) -> &'a str {
+        self.categories.get(&id).copied().unwrap_or("a category")
+    }
+
+    fn new(loaded: &'a Loaded, this_month: CalendarMonth) -> Self {
         let categories = loaded
             .groups
             .iter()
@@ -218,6 +234,7 @@ impl<'a> Names<'a> {
         Self {
             categories,
             accounts,
+            this_month,
         }
     }
 }
@@ -309,11 +326,7 @@ fn item_row(
     goal_spent: Option<&GoalSoFar>,
     csrf: Option<&str>,
 ) -> Markup {
-    let category = names
-        .categories
-        .get(&item.category)
-        .copied()
-        .unwrap_or("a category");
+    let category = names.category(item.category);
     let account = item
         .account_hint
         .and_then(|account| names.accounts.get(&account).copied());
@@ -328,6 +341,9 @@ fn item_row(
                     @if let Some(account) = account { " · on " (account) }
                 }
                 span.item-meta { (schedule_words(&item.schedule)) }
+                @for later in waiting::lines(item, names) {
+                    p.status { (later) }
+                }
                 @if let Some(goal) = goal_spent {
                     span.item-meta { "Spent from it so far " (magnitude(goal.spent)) }
                     @if !goal.apart.is_empty() {

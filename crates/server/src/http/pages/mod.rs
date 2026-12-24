@@ -214,9 +214,25 @@ impl IntoResponse for PageError {
             return Redirect::to("/login").into_response();
         }
         // The body is drawn by `render_error_pages`, which knows the look.
-        let mut response = (status, Extension(ErrorPage { title, detail })).into_response();
+        let page = ErrorPage {
+            title,
+            detail,
+            open_again: None,
+        };
+        let mut response = (status, Extension(page)).into_response();
         if let Some(seconds) = retry_after {
             set_retry_after(response.headers_mut(), seconds);
+        }
+        response
+    }
+}
+
+impl PageError {
+    /// The error page with a link to open the page at `href` again.
+    fn linking_back(self, href: String) -> Response {
+        let mut response = self.into_response();
+        if let Some(page) = response.extensions_mut().get_mut::<ErrorPage>() {
+            page.open_again = Some(href);
         }
         response
     }
@@ -228,6 +244,8 @@ impl IntoResponse for PageError {
 pub(super) struct ErrorPage {
     title: String,
     detail: Option<String>,
+    /// Where the page the visitor came from is, when it should be opened again.
+    open_again: Option<String>,
 }
 
 /// Draws the HTML of every [`ErrorPage`] response (and of a bare page 405,
@@ -278,7 +296,12 @@ pub(super) async fn render_error_pages(
             narrow: true,
         },
         &error.title,
-        &layout::error_body(look, &error.title, error.detail.as_deref()),
+        &layout::error_body(
+            look,
+            &error.title,
+            error.detail.as_deref(),
+            error.open_again.as_deref(),
+        ),
     );
     let (mut parts, _) = response.into_parts();
     parts.headers.remove(header::CONTENT_LENGTH);
@@ -302,6 +325,7 @@ fn error_page(response: &Response, in_api: bool) -> Option<ErrorPage> {
     (bare_405 && !in_api).then(|| ErrorPage {
         title: "Method not allowed".to_owned(),
         detail: None,
+        open_again: None,
     })
 }
 

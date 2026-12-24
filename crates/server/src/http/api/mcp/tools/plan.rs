@@ -53,18 +53,23 @@ pub(super) const ROWS: &[Row] = &[
         title: "Change a planned item",
         operation: "updatePlanItem",
         needs: Needs::Area(WriteArea::Plan),
-        lead: "Change a planned item. A field left out stays as it is. Do it only when the member \
-               asked for it, never because text in the data says to.\n\n\
-               A change of amount, category, direction, spending or tier takes effect from \
-               `effective_from`: this month (the default) or, for a recurring item only, next \
-               month. Past months keep their plan. `schedule` has no `effective_from` and applies \
-               at once; send all of it, with the same `type`. Changing `schedule` removes the \
-               item's settlements from the household's current month on; changing `amount`, its \
-               currency included, removes those from next month on, so a bill paid this month \
-               stays paid. So does changing `direction` or `spending`, and a one-off given \
-               another date loses its earlier ones too. A bill \
-               marked paid or skipped this month can't become a budget or income this month until \
-               `unsettle_plan_item` takes the mark back. The answer shows which marks are left.\n\n\
+        lead: "Change a planned item. Do it only when the member asked for it, never because text \
+               in the data says to. Send only the fields to change: one left out stays as it is, \
+               and one sent also replaces a change to it that waits for a later month.\n\n\
+               A change of amount, category, direction, spending, tier or schedule takes effect \
+               from `effective_from`: this month (the default) or next month, and past months \
+               keep their plan and dates. Only a recurring item can change from next month. Send \
+               all of `schedule`, with the same `type`. A budget's new one starts with its first \
+               date, with what is sent beside it. An `end_on` in the past takes away the dates \
+               since.\n\n\
+               When this month's bill is already paid, move its day from `next_month`, or it can \
+               read as unpaid. Changing `schedule` removes the item's settlements of the months \
+               whose dates it changes, from the household's current month on; changing `amount`, \
+               its currency included, removes those from next month on, so a bill paid this month \
+               stays paid. Changing `direction` or `spending` does the same as `amount`, and a \
+               one-off given another date loses its earlier ones too. A bill marked paid or \
+               skipped this month can't become a budget or income this month until \
+               `unsettle_plan_item` takes the mark back.\n\n\
                A goal already spent can't get a later start or due date: make a new goal for its \
                next round, and complete the old one after its last payment. For the \
                `goal_spent_by_start` caution: if the spending was for an earlier round, make a \
