@@ -76,7 +76,7 @@ async fn settling_and_unsettling_a_month_answers_for_each_of_its_dates() {
     let gone = uri(&id, "2026-12");
     let (status, _) = world.call(Method::DELETE, &gone, &world.admin, None).await;
     assert!(status.is_success());
-    assert!(world.answers().await.is_empty());
+    assert!(world.answers().await.is_empty(), "taken back");
     assert_eq!(world.audit().await.len(), before + 3, "one entry each");
 }
 

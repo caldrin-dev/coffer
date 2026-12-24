@@ -435,7 +435,8 @@ async fn a_settled_month_is_an_answer_on_each_of_its_dates() {
 
     let left = tx.bill_records_of_item(item).await.unwrap().answers;
     assert!(left == [owed, april], "what settling never says");
-    assert!(tx.settlements_of_item(item).await.unwrap().is_empty());
+    let settlements = tx.settlements_of_item(item).await.unwrap();
+    assert!(settlements.is_empty(), "the old row goes too");
 }
 
 /// Bills before the month an item is made in are judged only when something could show them paid.
