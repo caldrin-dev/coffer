@@ -1,7 +1,8 @@
-"""Tests for release_tag.py, in temporary directories."""
+"""Tests for release_tag.py, in temporary git repositories."""
 
 import contextlib
 import io
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,10 +14,38 @@ class Release(unittest.TestCase):
     """A checkout that is about to be released."""
 
     def setUp(self) -> None:
-        """Start with an empty checkout."""
+        """Start with an empty repository."""
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
+        self.git("init", "--quiet")
+
+    def git(self, *args: str) -> None:
+        """Run git in the checkout, unsigned and under a made-up name."""
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        unsigned = ("-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false")
+        subprocess.run(
+            ["git", *identity, *unsigned, *args],
+            cwd=self.root,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+
+    def migrate(self, name: str, text: str | None) -> None:
+        """Write a migration, or delete it if `text` is None."""
+        path = self.root / release_tag.MIGRATIONS / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if text is None:
+            path.unlink()
+        else:
+            path.write_text(text)
+
+    def release(self, *tags: str) -> None:
+        """Commit everything and put `tags` on it."""
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "--allow-empty", "--message", "release")
+        for tag in tags:
+            self.git("tag", tag)
 
     def set_version(self, version: str) -> None:
         """Write a Cargo.toml with that workspace version."""
@@ -60,6 +89,74 @@ class Version(Release):
             with self.subTest(text):
                 (self.root / "Cargo.toml").write_text(text)
                 self.assertEqual(self.check("v0.5.0")[0], 1)
+
+
+class Migrations(Release):
+    """A patch against the release before it."""
+
+    def setUp(self) -> None:
+        """Release a minor with one migration."""
+        super().setUp()
+        self.migrate("0001_a.sql", "one")
+        self.release("v0.5.0")
+
+    def check_release(self, version: str) -> tuple[int, str]:
+        """Release the checkout as `version`, then check that tag."""
+        self.set_version(version)
+        self.release(f"v{version}")
+        return self.check(f"v{version}")
+
+    def test_a_patch_with_the_same_migrations_passes(self) -> None:
+        """Changes anywhere else are what a patch is for."""
+        (self.root / "fix.rs").write_text("fixed")
+        self.assertEqual(self.check_release("0.5.1")[0], 0)
+
+    def test_a_patch_that_adds_changes_removes_or_renames_one_is_refused(self) -> None:
+        """The refusal names the release compared with and the file."""
+        changes = {
+            "adds": [("0002_b.sql", "two")],
+            "changes": [("0001_a.sql", "other")],
+            "removes": [("0001_a.sql", None)],
+            "renames": [("0001_a.sql", None), ("0001_b.sql", "one")],
+        }
+        for what, files in changes.items():
+            with self.subTest(what):
+                self.git("checkout", "--quiet", "--detach", "v0.5.0")
+                for name, text in files:
+                    self.migrate(name, text)
+                code, out = self.check_release("0.5.1")
+                self.git("tag", "--delete", "v0.5.1")
+                self.assertEqual(code, 1)
+                self.assertIn("since v0.5.0", out)
+                self.assertIn(files[0][0], out)
+
+    def test_a_patch_is_compared_with_the_newest_release_before_it(self) -> None:
+        """By number, not by text, and never with a later one, a pre-release or another minor."""
+        self.release("v0.5.2", "v0.5.9")
+        self.migrate("0002_b.sql", "two")
+        self.release("v0.5.10", "v0.5.12", "v0.5.11-rc.1", "v0.4.11", "v0.50.10", "v0.5.10x")
+        self.assertEqual(self.check_release("0.5.11")[0], 0)
+        self.git("tag", "--delete", "v0.5.10")
+        self.assertIn("since v0.5.9", self.check("v0.5.11")[1])
+
+    def test_a_patch_with_nothing_before_it_is_refused(self) -> None:
+        """Tags that were never fetched must not let a migration through."""
+        self.git("tag", "--delete", "v0.5.0")
+        code, out = self.check_release("0.5.1")
+        self.assertEqual(code, 1)
+        self.assertIn("no earlier release", out)
+
+    def test_a_minor_or_major_may_migrate(self) -> None:
+        """A .0 is compared with nothing."""
+        self.migrate("0002_b.sql", "two")
+        for version in ("0.6.0", "1.0.0"):
+            with self.subTest(version):
+                self.assertEqual(self.check_release(version)[0], 0)
+
+    def test_a_patch_pre_release_is_held_to_the_rule(self) -> None:
+        """It publishes an image too."""
+        self.migrate("0002_b.sql", "two")
+        self.assertEqual(self.check_release("0.5.1-rc.1")[0], 1)
 
 
 if __name__ == "__main__":
