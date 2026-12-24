@@ -565,7 +565,6 @@ impl Ledger {
             .await?;
         let told = tx.kept_apart(current.account, &[]).await?;
         tx.attach_source(source, created.id).await?;
-        tx.note_statement_unmerge(source, created.id).await?;
         forget_renamed(&mut tx, moving, &remaining).await?;
         tx.keep_apart(current.id, &[created.id]).await?;
         let changes = AuditChanges::new()

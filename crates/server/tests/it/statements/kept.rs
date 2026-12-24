@@ -1,5 +1,6 @@
-//! What an import leaves as it was (§5 and §7): what people did to the purchases it changes, what
-//! rules may not touch, net worth, and the logs, which never say what a file holds.
+//! What an import leaves as it was (§5 and §7): the purchases already there with all that people
+//! did to them, what rules may not touch, net worth, and the logs, which never say what a file
+//! holds. And what stays when a person merges a purchase with its correction.
 
 use coffer_domain::accounts::AccountKind;
 use coffer_domain::ids::{AccountId, CategoryId, StatementOperationId, TransactionId};
@@ -12,7 +13,7 @@ use coffer_server::ledger::accounts::{NewAccountInput, OpeningBalance};
 use coffer_server::ledger::categories::{CategoryGroupInput, CategoryInput};
 use coffer_server::ledger::rules::RuleInput;
 use coffer_server::ledger::transactions::{Patch, TransactionPatch};
-use coffer_server::sync::statements::{ChangedLines, ImportError, ImportRequest, Target};
+use coffer_server::sync::statements::{ImportError, ImportRequest, Target};
 use coffer_server::testkit::{captured_log_text, log_marker};
 use coffer_store::TransactionRecord;
 use jiff::civil::date;
@@ -22,7 +23,7 @@ use super::{COFFEE, LAYOUT, STORE, World, counts, file, new_card, world};
 
 const TAXI: &str = "2026-11-20,2026-11-21,TAXI,,Bought,8.00,Ada";
 
-async fn category(world: &World, name: &str) -> CategoryId {
+pub(super) async fn category(world: &World, name: &str) -> CategoryId {
     let ledger = &world.server.ledger;
     let group = CategoryGroupInput {
         name: format!("{name} group"),
@@ -39,7 +40,7 @@ async fn category(world: &World, name: &str) -> CategoryId {
     created.unwrap().id
 }
 
-fn part(category: CategoryId, minor_units: i64) -> SplitInput {
+pub(super) fn part(category: CategoryId, minor_units: i64) -> SplitInput {
     SplitInput {
         category,
         minor_units,
@@ -54,18 +55,26 @@ impl World {
         patched.await.unwrap();
     }
 
-    /// Imports `rows`, whose changed lines replace what is there.
-    async fn replace(&self, rows: &[&str], account: AccountId) -> [u32; 4] {
-        let operation = StatementOperationId::new();
-        let choice = Some(ChangedLines::Replace);
+    /// Imports `rows`, all new and each resembling one purchase, and says which they became, in
+    /// the order of [`World::purchases`]. Those already there are as they were.
+    async fn land_beside(&self, rows: &[&str], account: AccountId) -> Vec<TransactionRecord> {
+        let before = self.purchases(account).await;
         let into = Target::Account(account);
-        let done = self.try_import(operation, &file(rows), choice, &into).await;
-        counts(&done.unwrap())
+        let done = self.import(&file(rows), &into).await.receipt;
+        let lines = u32::try_from(rows.len()).unwrap();
+        assert_eq!((done.new, done.to_check), (lines, lines));
+        let (old, new): (Vec<_>, Vec<_>) = self
+            .purchases(account)
+            .await
+            .into_iter()
+            .partition(|one| before.iter().any(|old| old.id == one.id));
+        assert!(old == before, "an import changed a purchase");
+        new
     }
 }
 
 #[tokio::test]
-async fn replacing_keeps_splits_categories_reviews_and_links() {
+async fn a_correction_merged_keeps_splits_categories_reviews_and_links() {
     let world = world().await;
     let (food, home) = (
         category(&world, "Food").await,
@@ -73,7 +82,7 @@ async fn replacing_keeps_splits_categories_reviews_and_links() {
     );
     let card = world.card(&[TAXI, COFFEE, STORE]).await;
     let before = world.purchases(card).await;
-    let [taxi, coffee, store] = [before[0].id, before[1].id, before[2].id];
+    let ids @ [taxi, coffee, store] = [before[0].id, before[1].id, before[2].id];
     let other = account(&world, "USD").await;
     let repaid = world.enter(other, date(2026, 11, 21), 800).await;
     let ledger = &world.server.ledger;
@@ -100,10 +109,12 @@ async fn replacing_keeps_splits_categories_reviews_and_links() {
         &COFFEE.replace("4.50", "5.40"),
         &STORE.replace("12.00", "14.40"),
     ];
-    assert_eq!(world.replace(&rows, card).await, [0, 3, 0, 0]);
+    let new = world.land_beside(&rows, card).await;
+    for (old, new) in ids.into_iter().zip(&new) {
+        world.merge(old, new.id).await;
+    }
     let after = world.purchases(card).await;
-    let ids: Vec<_> = after.iter().map(|one| one.id).collect();
-    assert_eq!(ids, [taxi, coffee, store]);
+    assert_eq!(after.iter().map(|one| one.id).collect::<Vec<_>>(), ids);
     assert_eq!(after[0].posted_on, date(2026, 11, 22));
     let side = after[0].transfer_link.as_ref().unwrap();
     assert_eq!(side.id, link.id);
@@ -123,19 +134,18 @@ async fn replacing_keeps_splits_categories_reviews_and_links() {
 }
 
 #[tokio::test]
-async fn replacing_a_purchase_entered_by_hand_keeps_it_the_persons() {
+async fn a_correction_merged_into_a_purchase_entered_by_hand_keeps_it_the_persons() {
     let world = world().await;
     let card = world.card(&[COFFEE]).await;
     let entered = world.enter(card, date(2026, 11, 30), -1200).await;
     world.note(entered, "by hand").await;
     world.import(&file(&[STORE]), &Target::Account(card)).await;
     let line = world.purchases(card).await[1].id;
-    let ledger = &world.server.ledger;
-    let kept = ledger.merge(&world.alice, entered, line, false).await;
-    assert_eq!(kept.unwrap().id, entered);
+    world.merge(entered, line).await;
 
     let tipped = STORE.replace("12.00", "14.40");
-    assert_eq!(world.replace(&[&tipped], card).await, [0, 1, 0, 0]);
+    let new = world.land_beside(&[&tipped], card).await;
+    world.merge(entered, new[0].id).await;
     let after = &world.purchases(card).await[1];
     assert_eq!((after.id, after.amount_minor), (entered, -1440));
     assert!(after.entered_by_hand);
@@ -148,11 +158,13 @@ fn buyer(one: &TransactionRecord) -> Option<&str> {
 }
 
 #[tokio::test]
-async fn a_replaced_line_names_the_new_buyer() {
+async fn a_correction_merged_names_the_new_buyer() {
     let world = world().await;
     let card = world.card(&[STORE]).await;
+    let store = world.purchases(card).await[0].id;
     let other = STORE.replace("Ada", "Bea  B");
-    assert_eq!(world.replace(&[&other], card).await, [0, 1, 0, 0]);
+    let new = world.land_beside(&[&other], card).await;
+    world.merge(store, new[0].id).await;
     let after = &world.purchases(card).await[0];
     assert_eq!((buyer(after), &after.memo), (Some("Bea  B"), &None));
     let mut named: Vec<_> = after.sources.iter().map(|one| &one.fields.buyer).collect();
@@ -173,25 +185,23 @@ async fn a_purchase_a_person_entered_has_a_buyer_only_while_it_holds_a_line() {
     let entered = world.enter(card, date(2026, 11, 30), -1200).await;
     world.import(&file(&[STORE]), &Target::Account(card)).await;
     let line = world.purchases(card).await[1].id;
-    let ledger = &world.server.ledger;
-    let merged = ledger.merge(&world.alice, entered, line, false).await;
-    merged.unwrap();
-    let store = &world.server.store;
-    let held = store.get_transaction(entered).await.unwrap();
+    world.merge(entered, line).await;
+    let held = world.one(entered).await;
     assert_eq!(buyer(&held), Some("Ada"));
 
     let record = held.sources[0].id;
+    let ledger = &world.server.ledger;
     let parted = ledger.unmerge(&world.alice, entered, record, None).await;
-    let parted = store.get_transaction(parted.unwrap().id).await.unwrap();
+    let parted = world.one(parted.unwrap().id).await;
     assert_eq!(buyer(&parted), Some("Ada"));
-    let entered = store.get_transaction(entered).await.unwrap();
-    assert_eq!(buyer(&entered), None);
+    assert_eq!(buyer(&world.one(entered).await), None);
 }
 
 #[tokio::test]
-async fn rules_fill_new_lines_and_no_replaced_one() {
+async fn rules_fill_new_lines_only() {
     let world = world().await;
     let food = category(&world, "Food").await;
+    let card = world.card(&[COFFEE, STORE]).await;
     let rule = RuleInput {
         match_kind: RuleMatchKind::Contains,
         pattern: "ACME".into(),
@@ -205,18 +215,17 @@ async fn rules_fill_new_lines_and_no_replaced_one() {
     let ledger = &world.server.ledger;
     let rule = ledger.create_rule(&world.alice, rule, None).await;
     rule.unwrap();
-    let card = world.card(&[COFFEE, STORE]).await;
-    let filed = world.purchases(card).await;
-    assert_eq!(filed[0].splits, []);
-    let categories: Vec<_> = filed[1].splits.iter().map(|one| one.category).collect();
-    assert_eq!(categories, [food]);
-    assert_eq!(filed[1].review, ReviewStatus::Unreviewed);
 
-    let renamed = COFFEE.replace("COFFEE", "ACME COFFEE");
-    assert_eq!(world.replace(&[&renamed], card).await, [0, 1, 0, 0]);
-    let after = &world.purchases(card).await[0];
-    assert_eq!(after.raw_description.as_str(), "ACME COFFEE");
-    assert_eq!(after.splits, []);
+    // The store's own purchase, which was there, stays without a category.
+    let rows = [
+        &*COFFEE.replace("4.50", "5.40"),
+        &STORE.replace("12.00", "14.40"),
+    ];
+    let new = world.land_beside(&rows, card).await;
+    assert_eq!(new[0].splits, []);
+    let categories: Vec<_> = new[1].splits.iter().map(|one| one.category).collect();
+    assert_eq!(categories, [food]);
+    assert_eq!(new[1].review, ReviewStatus::Unreviewed);
 }
 
 #[tokio::test]
@@ -250,7 +259,7 @@ async fn an_import_changes_no_balance() {
     assert!(!before.is_empty(), "the opening balance");
     let into = Target::Account(card);
     let done = world.import(&file(&[COFFEE, STORE]), &into).await;
-    assert_eq!(counts(&done), [2, 0, 0, 0]);
+    assert_eq!(counts(&done), [2, 0, 0]);
     let unchanged = balances().await == before;
     assert!(unchanged, "an import changed a balance");
 }
@@ -276,7 +285,6 @@ async fn no_log_or_error_says_what_a_file_holds() {
         operation: StatementOperationId::new(),
         plan: "",
         content: changed.as_bytes(),
-        changed: None,
         into: card.clone(),
     };
     let import = async |request: ImportRequest<'_>| -> ImportError {
@@ -287,11 +295,6 @@ async fn no_log_or_error_says_what_a_file_holds() {
     let errors = [
         import(request.clone()).await,
         import(ImportRequest {
-            plan: &preview.plan,
-            ..request.clone()
-        })
-        .await,
-        import(ImportRequest {
             content: unread.as_bytes(),
             ..request
         })
@@ -299,11 +302,7 @@ async fn no_log_or_error_says_what_a_file_holds() {
     ];
     assert!(matches!(
         errors,
-        [
-            ImportError::PlanChanged,
-            ImportError::ChoiceNeeded,
-            ImportError::Refused(_)
-        ]
+        [ImportError::PlanChanged, ImportError::Refused(_)]
     ));
     said.extend(errors.iter().map(|one| format!("{one} {one:?}")));
     // Only this one names the account, for the person who may write in every one.
@@ -312,7 +311,6 @@ async fn no_log_or_error_says_what_a_file_holds() {
         operation: StatementOperationId::new(),
         plan: &elsewhere.plan,
         content: text.as_bytes(),
-        changed: None,
         into: new_card(),
     };
     assert!(matches!(

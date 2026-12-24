@@ -30,9 +30,6 @@ pub enum ImportError {
     /// The import would no longer do what the preview said.
     #[error("the account has changed since the preview: look at the new one")]
     PlanChanged,
-    /// Lines look like changed versions of purchases, and nobody said what to do with them.
-    #[error("say whether the changed entries replace the old ones")]
-    ChoiceNeeded,
     /// Anything else, as for the other changes to what feeds an account.
     #[error(transparent)]
     Sync(SyncError),
@@ -54,15 +51,6 @@ pub enum Target {
     },
 }
 
-/// What to do with lines that look like changed versions of purchases already there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChangedLines {
-    /// Each purchase shows its new line, and keeps everything a person did to it.
-    Replace,
-    /// Each new line is a purchase of its own.
-    KeepBoth,
-}
-
 /// An import the person asked for after its preview. It has no `Debug`: it holds the file.
 #[derive(Clone)]
 pub struct ImportRequest<'a> {
@@ -71,19 +59,7 @@ pub struct ImportRequest<'a> {
     /// The preview's.
     pub plan: &'a str,
     pub content: &'a [u8],
-    /// Needed when the preview counted any.
-    pub changed: Option<ChangedLines>,
     pub into: Target,
-}
-
-/// What an entry says: a line of the file, or a purchase.
-#[derive(Clone, PartialEq, Eq, Serialize)]
-pub struct Shown {
-    pub made_on: Option<Date>,
-    pub cleared_on: Date,
-    pub amount_minor: i64,
-    pub description: String,
-    pub buyer: Option<String>,
 }
 
 /// Another card that holds lines of the file.
@@ -93,26 +69,6 @@ pub struct Elsewhere {
     pub name: String,
     /// How many of the file's.
     pub lines: u32,
-}
-
-/// A line that looks like a changed version of `purchase`, and of no other.
-#[derive(Clone, PartialEq, Eq, Serialize)]
-pub struct ChangedEntry {
-    pub purchase: TransactionId,
-    pub old: Shown,
-    pub new: Shown,
-}
-
-/// The lines that can replace a purchase already there, each one its own.
-#[derive(Clone, PartialEq, Eq, Serialize)]
-pub struct ChangedSummary {
-    pub count: u32,
-    /// What replacing them adds to spending, in minor units.
-    pub replacing_adds_minor: i64,
-    /// What keeping both adds to spending, in minor units.
-    pub keeping_adds_minor: i64,
-    /// The first ones, in file order.
-    pub first: Vec<ChangedEntry>,
 }
 
 /// What importing a file would do.
@@ -133,19 +89,18 @@ pub struct Preview {
     pub listed: u32,
     pub already_there: u32,
     pub to_add: u32,
-    /// Those of `to_add` that may be corrections of purchases already there, with nothing to say
-    /// of which. They are added, and listed as possible duplicates for a person to check.
+    /// Those of `to_add` that resemble a purchase the file doesn't list. They are added, and
+    /// listed as possible duplicates for a person to check.
     pub to_check: u32,
     pub not_final: u32,
     /// The account has statement entries on the file's days, and the file lists none of them.
     pub looks_like_another: bool,
     /// Purchases that are several in this file.
     pub merged_but_two: Vec<TransactionId>,
-    /// Purchases that this file lists only as they were before another file changed them. It is
-    /// an older file, or the line is another purchase, equal to what they were: only the person
+    /// Purchases that this file lists only as they were before a person merged them. It is an
+    /// older file, or the line is another purchase, equal to what they were: only the person
     /// knows, and un-merging parts them.
     pub listed_as_before: Vec<TransactionId>,
-    pub changed: Option<ChangedSummary>,
     /// The other cards that hold lines of this file: it may be theirs.
     pub elsewhere: Vec<Elsewhere>,
 }
@@ -171,14 +126,13 @@ pub struct Receipt {
     /// Every line of the file.
     pub listed: u32,
     pub new: u32,
-    pub replaced: u32,
     pub already_there: u32,
     pub not_final: u32,
     /// How many of its purchases are flagged now.
     pub to_check: u32,
     /// Its purchases that are several in the file.
     pub merged_but_two: Vec<TransactionId>,
-    /// Its purchases that the file lists only as they were before another file changed them.
+    /// Its purchases that the file lists only as they were before a person merged them.
     pub listed_as_before: Vec<TransactionId>,
     pub imported_at: Timestamp,
     pub undone_at: Option<Timestamp>,

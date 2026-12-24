@@ -3,12 +3,11 @@
 
 use coffer_domain::ids::{AccountId, ProviderAccountId, SourceRecordId, TransactionId};
 use coffer_domain::money::Currency;
-use coffer_domain::transactions::{Buyer, Description};
+use coffer_domain::transactions::Description;
 use jiff::civil::Date;
 use sqlx::Row;
 
-use super::StatementLine;
-use crate::convert::{parsed, parsed_opt, text, text_opt};
+use crate::convert::{parsed, parsed_opt, text};
 use crate::{StoreError, StoreTx};
 
 /// What a purchase that holds a statement record shows.
@@ -16,14 +15,11 @@ use crate::{StoreError, StoreTx};
 pub struct StatementPurchase {
     /// The record it shows, else the last one it holds.
     pub shown: SourceRecordId,
-    /// Of that record.
-    pub line: StatementLine,
     pub transaction: TransactionId,
     pub posted_on: Date,
     pub transacted_on: Option<Date>,
     pub amount_minor: i64,
     pub description: Description,
-    pub buyer: Option<Buyer>,
 }
 
 /// Which purchase, and nothing it says: a `Debug` can reach a log line.
@@ -88,16 +84,15 @@ impl StoreTx {
         // The plus keeps SQLite from looking through every record of the feed for each purchase,
         // which took 10 s for 5,000 purchases beside 20,000 others.
         let rows = sqlx::query(concat!(
-            "SELECT q.*, coalesce(v.line, q.shown) AS line FROM (SELECT t.id, t.posted_on, \
-                 t.transacted_on, t.amount_minor, t.raw_description, t.buyer, \
+            "SELECT * FROM (SELECT t.id, t.posted_on, t.transacted_on, t.amount_minor, \
+                 t.raw_description, \
                  (SELECT s.id FROM transaction_sources s \
                      WHERE s.transaction_id = t.id AND +s.provider_account_ref = ?4 \
                      ORDER BY (",
             shows!("t", "s"),
             ") DESC, s.id DESC LIMIT 1) AS shown \
-                 FROM transactions t WHERE t.account_id = ?1 AND t.posted_on BETWEEN ?2 AND ?3) q \
-             LEFT JOIN statement_versions v ON v.source_id = q.shown \
-             WHERE q.shown IS NOT NULL ORDER BY q.id",
+                 FROM transactions t WHERE t.account_id = ?1 AND t.posted_on BETWEEN ?2 AND ?3) \
+             WHERE shown IS NOT NULL ORDER BY id",
         ))
         .bind(account.to_string())
         .bind(days.0.to_string())
@@ -108,19 +103,14 @@ impl StoreTx {
         .map_err(StoreError::from_sqlx)?;
         rows.iter()
             .map(|row| {
-                let buyer = text_opt(row, "buyer")?;
                 Ok(StatementPurchase {
                     shown: parsed(row, "shown")?,
-                    line: StatementLine(text(row, "line")?),
                     transaction: parsed(row, "id")?,
                     posted_on: parsed(row, "posted_on")?,
                     transacted_on: parsed_opt(row, "transacted_on")?,
                     amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,
                     description: Description::parse(&text(row, "raw_description")?)
                         .map_err(StoreError::backend)?,
-                    buyer: buyer
-                        .map(|buyer| Buyer::parse(&buyer).map_err(StoreError::backend))
-                        .transpose()?,
                 })
             })
             .collect()

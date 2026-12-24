@@ -11,7 +11,7 @@ use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::{Description, TransactionOrigin};
 use coffer_server::ledger::accounts::{AccountPatch, AccountSource, NewAccountInput};
 use coffer_server::sync::SyncError;
-use coffer_server::sync::statements::{ChangedLines, ImportError, ImportRequest, Target};
+use coffer_server::sync::statements::{ImportError, ImportRequest, Target};
 use coffer_server::testkit::unlimited_areas;
 use coffer_store::{
     ConnectionStatus, ConnectionStatusChange, ImportedFields, NewConnection, NewSource,
@@ -157,7 +157,6 @@ async fn an_account_a_bank_feeds_takes_no_statement() {
         operation: StatementOperationId::new(),
         plan: "",
         content: text.as_bytes(),
-        changed: None,
         into: into.clone(),
     };
     let import = world.imports.import(&world.alice, &LAYOUT, &request).await;
@@ -271,7 +270,6 @@ async fn an_agent_never_imports() {
         operation: StatementOperationId::new(),
         plan: "",
         content: b"not even a file",
-        changed: None,
         into: new_card(),
     };
     let import = world.imports.import(&agent, &LAYOUT, &request).await;
@@ -321,7 +319,6 @@ async fn a_preview_that_no_longer_holds_is_refused() {
         operation: StatementOperationId::new(),
         plan: &plan,
         content: text.as_bytes(),
-        changed: None,
         into: card,
     };
     let stale = world.imports.import(&world.alice, &LAYOUT, &request).await;
@@ -337,7 +334,7 @@ async fn imports_list_so_many_records_and_no_more() {
     let card = Target::Account(account);
     let operation = StatementOperationId::new();
     let both = file(&[COFFEE, REFUND]);
-    let refused = world.try_import(operation, &both, None, &card).await;
+    let refused = world.try_import(operation, &both, &card).await;
     assert_eq!(
         conflict(refused),
         "Undo older imports first: coffer keeps no more of them."
@@ -364,7 +361,6 @@ async fn only_a_credit_card_takes_its_first_statement() {
             operation: StatementOperationId::new(),
             plan: "",
             content: text.as_bytes(),
-            changed: None,
             into,
         };
         let import = world.imports.import(&world.alice, &LAYOUT, &request).await;
@@ -381,7 +377,7 @@ async fn only_a_credit_card_takes_its_first_statement() {
     let patched = ledger.update_account(&world.alice, card, patch).await;
     patched.unwrap();
     let done = world.import(&text, &Target::Account(card)).await;
-    assert_eq!(counts(&done), [1, 0, 0, 0]);
+    assert_eq!(counts(&done), [1, 0, 0]);
 }
 
 #[tokio::test]
@@ -423,17 +419,16 @@ async fn a_failure_at_any_write_leaves_nothing() {
     let tipped = COFFEE.replace("4.50", "5.40");
     let second = file(&[&tipped, STORE]);
     let mut into = new_card();
-    // Into a new account, then into it again: a line that replaces, and one that a purchase
-    // entered by hand may be.
-    for (text, expected) in [(file(&[COFFEE]), [1, 0, 0, 0]), (second, [1, 1, 0, 0])] {
+    // Into a new account, then into it again: a line that resembles one there, and one that a
+    // purchase entered by hand may be.
+    for (text, expected) in [(file(&[COFFEE]), [1, 0, 0]), (second, [2, 0, 0])] {
         store.fail_a_write_for_tests(None).await.unwrap();
         let before = contents(&world).await;
         let mut writes = 0;
         let done = loop {
             store.fail_a_write_for_tests(Some(writes)).await.unwrap();
             let operation = StatementOperationId::new();
-            let choice = Some(ChangedLines::Replace);
-            match world.try_import(operation, &text, choice, &into).await {
+            match world.try_import(operation, &text, &into).await {
                 Ok(done) => break done,
                 Err(_) => assert!(contents(&world).await == before, "write {writes}"),
             }

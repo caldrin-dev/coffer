@@ -12,20 +12,15 @@ use coffer_store::{AccountRecord, HeldElsewhere, StatementPurchase, StatementRec
 use jiff::civil::Date;
 use serde::Serialize;
 
-use super::changed::{MOST_DAYS_APART, Resembles, Texts, compare, later};
+use super::resembling::{MOST_DAYS_APART, later, resembling};
 use super::standing::{Held, Standing, by_print, key_of};
-use super::types::{
-    ChangedEntry, ChangedLines, ChangedSummary, Elsewhere, ImportError, Preview, Shown,
-};
+use super::types::{Elsewhere, ImportError, Preview};
 use super::{count, internal};
 use crate::ledger::digest_of;
 use crate::statement::{Line, Print, Statement};
 use crate::sync::SyncError;
 use crate::sync::apply::NormalizedTransaction;
 use crate::sync::apply::statements::Entry;
-
-/// How many changed lines a preview shows.
-const CHANGED_SHOWN: usize = 50;
 
 const CROWDED: &str = "This account already holds too many entries around the days of this file. \
      Export a file of fewer days.";
@@ -82,74 +77,50 @@ impl<'a> Listing<'a> {
     }
 
     /// Its lines that `held` doesn't have, in file order, each with the id of its record.
-    fn missing(&self, held: &Held<'_>) -> Result<Vec<(usize, String)>, ImportError> {
+    fn missing(&self, held: &Held<'_>) -> Result<Vec<(&'a Line, String)>, ImportError> {
         let mut missing = Vec::new();
         for (print, lines) in &self.prints {
             let numbers = held.get(&key_of(*print));
             let mut last = numbers
                 .and_then(BTreeMap::last_key_value)
                 .map_or(0, |(number, _)| *number);
-            for line in lines.iter().skip(numbers.map_or(0, BTreeMap::len)) {
+            for position in lines.iter().skip(numbers.map_or(0, BTreeMap::len)) {
                 let number = NonZeroU32::MIN.checked_add(last);
                 let number = number.ok_or_else(|| internal("too many records of one print"))?;
                 last = number.get();
-                missing.push((*line, print.record_id(number)));
+                let line = self.statement.lines.get(*position);
+                let line = line.ok_or_else(|| internal("a print of no line"))?;
+                missing.push((*position, line, print.record_id(number)));
             }
         }
-        missing.sort_unstable_by_key(|(line, _)| *line);
-        Ok(missing)
+        missing.sort_unstable_by_key(|(position, ..)| *position);
+        let missing = missing.into_iter().map(|(_, line, id)| (line, id));
+        Ok(missing.collect())
     }
-
-    /// What each of `missing` may be among `purchases`, given the records `held` around its days
-    /// and those that lines of the file stand for already. No line replaces one of these: they
-    /// would be two lines of one file in one purchase.
-    fn compared(
-        &self,
-        missing: &[(usize, String)],
-        purchases: &[StatementPurchase],
-        held: &Held<'_>,
-        standing: &Standing,
-    ) -> Vec<Resembles> {
-        let mut texts = Texts::default();
-        let lines = missing.iter().filter_map(|(at, _)| {
-            let line = self.statement.lines.get(*at)?;
-            let twins = self.prints.get(&line.print()).map_or(0, Vec::len);
-            Some(texts.line(line, twins == 1))
-        });
-        let lines: Vec<_> = lines.collect();
-        let alone = held.values().filter(|records| records.len() == 1);
-        let alone = alone.flat_map(BTreeMap::values).map(|record| record.id);
-        let alone: std::collections::HashSet<SourceRecordId> = alone.collect();
-        let purchases = purchases.iter().map(|one| {
-            let alone = alone.contains(&one.shown) && !standing.has(one.transaction);
-            texts.purchase(one, self.days, alone)
-        });
-        let purchases: Vec<_> = purchases.collect();
-        compare(&lines, &purchases)
-    }
-}
-
-/// A line to add: its position, its record's id and what it may be, by the positions in
-/// [`Worked::purchases`].
-pub(super) struct ToAdd {
-    line: usize,
-    pub(super) record: String,
-    resembles: Resembles,
 }
 
 /// What a file would do to an account.
-pub(super) struct Worked {
+pub(super) struct Worked<'a> {
     /// All that a person is shown, but for the plan.
     pub(super) preview: Preview,
     /// In file order.
-    pub(super) to_add: Vec<ToAdd>,
-    /// The purchases around the file's days that show no line of it.
-    purchases: Vec<StatementPurchase>,
+    to_add: Vec<ToAdd<'a>>,
     /// The card that is proposed when nobody chose one.
     preselected: Option<AccountId>,
     /// For a new card, those that take statements in the file's currency already: if there is
     /// another by the time of the import, it may hold these very lines.
     cards: Vec<AccountId>,
+}
+
+/// A line to add.
+#[derive(Serialize)]
+struct ToAdd<'a> {
+    #[serde(skip)]
+    line: &'a Line,
+    /// The id of its record.
+    record: String,
+    /// The purchases that a person is to check it with.
+    may_be: Vec<TransactionId>,
 }
 
 /// Who said where the file goes.
@@ -160,22 +131,15 @@ enum Destination {
     Proposed(Option<AccountId>),
 }
 
-/// What a plan is a digest of. The preview is in it whole, so what it shows can't be left out.
+/// What a plan is a digest of. The preview is in it whole, so what it shows can't be left out,
+/// and so are the lines, by their digest.
 #[derive(Serialize)]
 struct Plan<'a> {
     preview: &'a Preview,
     lines: &'a [u8; 32],
     destination: Destination,
     cards: &'a [AccountId],
-    to_add: Vec<PlannedLine<'a>>,
-}
-
-/// A record says all that a purchase shows of it, so the ones shown stand for that.
-#[derive(Serialize)]
-struct PlannedLine<'a> {
-    record: &'a str,
-    replaces: Option<(TransactionId, SourceRecordId)>,
-    checked_with: Vec<TransactionId>,
+    to_add: &'a [ToAdd<'a>],
 }
 
 /// How many of the file's lines each other card holds.
@@ -196,14 +160,14 @@ fn elsewhere(held: Vec<HeldElsewhere>, lines: &HashMap<String, usize>) -> Vec<El
     cards
 }
 
-impl Worked {
+impl<'a> Worked<'a> {
     /// Reads `account`, or takes a new one's nothing, which is called `name`, and changes
     /// nothing. It is refused if there are more than `most` entries to compare the file with.
     pub(super) async fn out(
         tx: &mut StoreTx,
         account: Option<&AccountRecord>,
         name: &AccountName,
-        listing: &Listing<'_>,
+        listing: &Listing<'a>,
         most: u32,
     ) -> Result<Self, ImportError> {
         let currency = listing.statement.currency;
@@ -234,19 +198,18 @@ impl Worked {
         let standing = Standing::of(&lines, &held, &purchases);
         purchases.retain(|one| !standing.shows(one.transaction));
         let missing = listing.missing(&held)?;
-        let resembles = listing.compared(&missing, &purchases, &held, &standing);
-        let to_add: Vec<ToAdd> = missing
+        let new: Vec<&Line> = missing.iter().map(|(line, _)| *line).collect();
+        let may_be = resembling(&new, &purchases, listing.days);
+        let to_add: Vec<ToAdd<'a>> = missing
             .into_iter()
-            .zip(resembles)
-            .map(|((line, record), resembles)| ToAdd {
+            .zip(may_be)
+            .map(|((line, record), may_be)| ToAdd {
                 line,
                 record,
-                resembles,
+                may_be,
             })
             .collect();
-        let to_check = to_add
-            .iter()
-            .filter(|one| matches!(one.resembles, Resembles::AnyOf(_)));
+        let to_check = to_add.iter().filter(|one| !one.may_be.is_empty());
         let on_its_days = |one: &StatementPurchase| (from..=until).contains(&one.posted_on);
         let statement = listing.statement;
         Ok(Self {
@@ -265,11 +228,9 @@ impl Worked {
                 looks_like_another: standing.is_empty() && purchases.iter().any(on_its_days),
                 merged_but_two: standing.merged_but_two(),
                 listed_as_before: standing.listed_as_before(),
-                changed: summary(listing, &to_add, &purchases),
                 elsewhere: elsewhere(others, &lines),
             },
             to_add,
-            purchases,
             preselected: tx.latest_statement_account(currency).await?,
             cards: match id {
                 Some(_) => Vec::new(),
@@ -281,18 +242,6 @@ impl Worked {
     /// The same as long as an import would do what the preview said, for the same reasons.
     /// `chosen` says whether the person chose where the file goes.
     pub(super) fn plan(&self, listing: &Listing<'_>, chosen: bool) -> Result<String, ImportError> {
-        let id = |at: &usize| self.purchases.get(*at).map(|one| one.transaction);
-        let to_add = self.to_add.iter().map(|one| {
-            let replaces = self.replaces(one, Some(ChangedLines::Replace));
-            PlannedLine {
-                record: &one.record,
-                replaces: replaces.map(|old| (old.transaction, old.shown)),
-                checked_with: match &one.resembles {
-                    Resembles::AnyOf(any) => any.iter().filter_map(id).collect(),
-                    _ => Vec::new(),
-                },
-            }
-        });
         Ok(digest_of(&Plan {
             preview: &self.preview,
             lines: &listing.digest,
@@ -302,102 +251,17 @@ impl Worked {
                 Destination::Proposed(self.preselected)
             },
             cards: &self.cards,
-            to_add: to_add.collect(),
+            to_add: &self.to_add,
         })?)
     }
 
-    /// The purchase that `one` replaces, if `choice` says so.
-    pub(super) fn replaces(
-        &self,
-        one: &ToAdd,
-        choice: Option<ChangedLines>,
-    ) -> Option<&StatementPurchase> {
-        match one.resembles {
-            Resembles::Only(at) if choice == Some(ChangedLines::Replace) => self.purchases.get(at),
-            _ => None,
-        }
-    }
-
-    /// The lines to add as records, each into the purchase it replaces if `choice` says so, or
-    /// to be checked with those it may be.
-    pub(super) fn entries(
-        &self,
-        listing: &Listing<'_>,
-        choice: Option<ChangedLines>,
-    ) -> Vec<Entry> {
-        let id = |at: &usize| self.purchases.get(*at).map(|one| one.transaction);
-        let entries = self.to_add.iter().filter_map(|one| {
-            let line = listing.statement.lines.get(one.line)?;
-            Some(Entry {
-                record: record_of(line, one.record.clone()),
-                replaces: self.replaces(one, choice).map(|old| old.transaction),
-                may_be: match &one.resembles {
-                    Resembles::AnyOf(any) => any.iter().filter_map(id).collect(),
-                    _ => Vec::new(),
-                },
-            })
+    /// The lines to add as records, each to be checked with those it may be.
+    pub(super) fn entries(&self) -> Vec<Entry> {
+        let entries = self.to_add.iter().map(|one| Entry {
+            record: record_of(one.line, one.record.clone()),
+            may_be: one.may_be.clone(),
         });
         entries.collect()
-    }
-}
-
-/// What a preview says of the lines that can replace a purchase, if there are any.
-fn summary(
-    listing: &Listing<'_>,
-    to_add: &[ToAdd],
-    purchases: &[StatementPurchase],
-) -> Option<ChangedSummary> {
-    let mut summary = ChangedSummary {
-        count: 0,
-        replacing_adds_minor: 0,
-        keeping_adds_minor: 0,
-        first: Vec::new(),
-    };
-    for one in to_add {
-        let Resembles::Only(at) = one.resembles else {
-            continue;
-        };
-        let line = listing.statement.lines.get(one.line);
-        let (Some(line), Some(purchase)) = (line, purchases.get(at)) else {
-            continue;
-        };
-        // At most 5,000 amounts of 12 digits: no sum leaves an i64. Out is negative.
-        let new = line.amount.minor_units;
-        summary.count += 1;
-        summary.replacing_adds_minor += purchase.amount_minor - new;
-        summary.keeping_adds_minor -= new;
-        if summary.first.len() < CHANGED_SHOWN {
-            summary.first.push(ChangedEntry {
-                purchase: purchase.transaction,
-                old: purchase.into(),
-                new: line.into(),
-            });
-        }
-    }
-    (summary.count > 0).then_some(summary)
-}
-
-impl From<&Line> for Shown {
-    fn from(line: &Line) -> Self {
-        Self {
-            made_on: Some(line.made_on),
-            cleared_on: line.cleared_on,
-            amount_minor: line.amount.minor_units,
-            description: line.description.clone(),
-            buyer: line.buyer.clone(),
-        }
-    }
-}
-
-impl From<&StatementPurchase> for Shown {
-    fn from(purchase: &StatementPurchase) -> Self {
-        Self {
-            made_on: purchase.transacted_on,
-            cleared_on: purchase.posted_on,
-            amount_minor: purchase.amount_minor,
-            description: purchase.description.as_str().to_owned(),
-            buyer: purchase.buyer.as_ref().map(|one| one.as_str().to_owned()),
-        }
     }
 }
 

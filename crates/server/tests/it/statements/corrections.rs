@@ -1,17 +1,16 @@
-//! Which lines are offered as corrections of a purchase already there, and what becomes of the
-//! others (§5): they are added, and a person merges or dismisses them on the list of possible
-//! duplicates. Coffer never says itself which of two purchases a line corrects.
+//! A line that isn't there yet always lands as a purchase, whatever it resembles (§5). If it may
+//! be a correction of one that the file doesn't list, the two go on the list of possible
+//! duplicates, where a person merges or dismisses them.
 
-use coffer_domain::ids::{AccountId, StatementOperationId, TransactionId};
+use coffer_domain::ids::{AccountId, SourceRecordId, TransactionId};
 use coffer_domain::transactions::{Notes, TransactionFlag};
-use coffer_server::sync::statements::{ChangedLines, Imported, Target};
+use coffer_server::sync::statements::{Imported, Target};
 use coffer_store::TransactionRecord;
+use jiff::SignedDuration;
 
-use super::{COFFEE, STORE, World, counts, file, world};
+use super::{COFFEE, STORE, World, file, world};
 
 mod as_before;
-
-const CAFE: &str = "2026-11-29,2026-11-30,CAFE,,Bought,14.00,Ada";
 
 fn costing(amount: &str) -> String {
     STORE.replace("12.00", amount)
@@ -22,22 +21,11 @@ fn note(one: &TransactionRecord) -> Option<&str> {
 }
 
 impl World {
-    /// How many lines of `rows` are offered as replacements, then what importing them did.
-    async fn land(
-        &self,
-        rows: &[&str],
-        account: AccountId,
-        choice: Option<ChangedLines>,
-    ) -> (u32, Imported) {
-        let (text, into) = (file(rows), Target::Account(account));
-        let preview = self.preview(&text, Some(&into)).await.unwrap();
-        let offered = preview.changed.map_or(0, |changed| changed.count);
-        let operation = StatementOperationId::new();
-        let done = self.try_import(operation, &text, choice, &into).await;
-        (offered, done.unwrap())
+    async fn land(&self, rows: &[&str], account: AccountId) -> Imported {
+        self.import(&file(rows), &Target::Account(account)).await
     }
 
-    async fn one(&self, id: TransactionId) -> TransactionRecord {
+    pub(super) async fn one(&self, id: TransactionId) -> TransactionRecord {
         self.server.store.get_transaction(id).await.unwrap()
     }
 
@@ -48,116 +36,168 @@ impl World {
         found.sort_by_key(|one| one.id);
         found
     }
+
+    pub(super) async fn merge(&self, kept: TransactionId, gone: TransactionId) {
+        let ledger = &self.server.ledger;
+        let merged = ledger.merge(&self.alice, kept, gone, false).await;
+        assert_eq!(merged.unwrap().id, kept);
+    }
+
+    /// Takes `record` out of `purchase`.
+    async fn part(&self, purchase: TransactionId, record: SourceRecordId) {
+        let ledger = &self.server.ledger;
+        let parted = ledger.unmerge(&self.alice, purchase, record, None).await;
+        parted.unwrap();
+    }
 }
 
 struct Case {
     name: &'static str,
-    there: Vec<String>,
-    file: Vec<String>,
-    /// How many lines can replace a purchase, and how many are to be checked.
+    there: &'static [&'static str],
+    file: &'static [&'static str],
+    /// How many of its lines are added, and how many are to be checked.
     expected: (u32, u32),
+    spent: i64,
 }
 
-fn cases() -> Vec<Case> {
-    let bea = |line: &str| line.replace("Ada", "Bea");
-    let nobodys = |line: &str| line.replace("Ada", "");
-    let case = |name, there: &[String], file: &[String], expected| Case {
-        name,
-        there: there.to_vec(),
-        file: file.to_vec(),
-        expected,
-    };
-    let (old, new, other) = (costing("12.00"), costing("14.40"), costing("13.20"));
-    let one = std::slice::from_ref(&old);
-    vec![
-        case("one for one", one, std::slice::from_ref(&new), (1, 0)),
-        case(
-            "two lines for one",
-            one,
-            &[new.clone(), other.clone()],
-            (0, 2),
-        ),
-        case(
-            "two equal lines for one",
-            one,
-            &[new.clone(), new.clone()],
-            (0, 2),
-        ),
-        case(
-            "a line whose twin was there",
-            &[old.clone(), new.clone()],
-            &[new.clone(), new.clone()],
-            (0, 1),
-        ),
-        case(
-            "an unchanged twin",
-            &[old.clone(), old.clone()],
-            &[old.clone(), new.clone()],
-            (0, 1),
-        ),
-        case(
-            "two equal purchases",
-            &[old.clone(), old.clone()],
-            std::slice::from_ref(&new),
-            (0, 1),
-        ),
-        case("the buyer alone", one, &[bea(&old)], (1, 0)),
-        case(
-            "a buyer named since",
-            &[nobodys(&old)],
-            std::slice::from_ref(&new),
-            (1, 0),
-        ),
-        case("another buyer and amount", one, &[bea(&new)], (0, 1)),
-        case(
-            "another buyer's beside its own",
-            one,
-            &[new, bea(&other)],
-            (1, 0),
-        ),
-    ]
-}
+const OLD: &str = "2026-11-29,2026-11-30,CAFE,,Bought,45.00,Ada";
+const TIPPED: &str = "2026-11-29,2026-11-30,CAFE,,Bought,54.00,Ada";
+const FARE: &str = "2026-11-29,2026-11-30,FARE,,Bought,1.00,";
+const ADAS_FARE: &str = "2026-11-29,2026-11-30,FARE,,Bought,1.00,Ada";
+
+const CASES: [Case; 15] = [
+    Case {
+        name: "with the tip",
+        there: &[OLD],
+        file: &[TIPPED],
+        expected: (1, 1),
+        spent: 9_900,
+    },
+    Case {
+        name: "beside the one it resembles",
+        there: &[OLD],
+        file: &[OLD, TIPPED],
+        expected: (1, 0),
+        spent: 9_900,
+    },
+    Case {
+        name: "another wording, a day later, in the next file",
+        there: &["2026-11-29,2026-11-30,ACME ONLINE,,Bought,1250.00,Ada"],
+        file: &["2026-11-29,2026-12-01,ACME STORE,,Bought,1250.00,Ada"],
+        expected: (1, 1),
+        spent: 250_000,
+    },
+    Case {
+        name: "a coffee a day, each in its month's file",
+        there: &["2026-11-30,2026-11-30,COFFEE,,Bought,4.50,Ada"],
+        file: &["2026-12-01,2026-12-01,COFFEE,,Bought,4.50,Ada"],
+        expected: (1, 0),
+        spent: 900,
+    },
+    Case {
+        name: "another wording and amount",
+        there: &[OLD],
+        file: &["2026-11-29,2026-11-30,CAFE BAR,,Bought,54.00,Ada"],
+        expected: (1, 0),
+        spent: 9_900,
+    },
+    Case {
+        name: "a purchase and its refund",
+        there: &[OLD],
+        file: &["2026-11-29,2026-11-30,CAFE,,Returned,-45.00,Ada"],
+        expected: (1, 0),
+        spent: 0,
+    },
+    Case {
+        name: "4 days apart",
+        there: &["2026-11-25,2026-11-26,CAFE,,Bought,45.00,Ada"],
+        file: &["2026-11-25,2026-11-30,CAFE,,Bought,45.00,Ada"],
+        expected: (1, 1),
+        spent: 9_000,
+    },
+    Case {
+        name: "5 days apart",
+        there: &["2026-11-24,2026-11-25,CAFE,,Bought,45.00,Ada"],
+        file: &["2026-11-24,2026-11-30,CAFE,,Bought,45.00,Ada"],
+        expected: (1, 0),
+        spent: 9_000,
+    },
+    Case {
+        name: "the buyer alone",
+        there: &[OLD],
+        file: &["2026-11-29,2026-11-30,CAFE,,Bought,45.00,Bea"],
+        expected: (1, 1),
+        spent: 9_000,
+    },
+    Case {
+        name: "another buyer and amount",
+        there: &[OLD],
+        file: &["2026-11-29,2026-11-30,CAFE,,Bought,54.00,Bea"],
+        expected: (1, 1),
+        spent: 9_900,
+    },
+    Case {
+        name: "two equal lines for one",
+        there: &[OLD],
+        file: &[TIPPED, TIPPED],
+        expected: (2, 2),
+        spent: 15_300,
+    },
+    Case {
+        name: "a line whose twin was there",
+        there: &[OLD, TIPPED],
+        file: &[TIPPED, TIPPED],
+        expected: (1, 1),
+        spent: 15_300,
+    },
+    Case {
+        name: "an unchanged twin",
+        there: &[OLD, OLD],
+        file: &[OLD, TIPPED],
+        expected: (1, 1),
+        spent: 14_400,
+    },
+    Case {
+        name: "a line that resembles two",
+        there: &[OLD, "2026-11-29,2026-11-30,BAR,,Bought,54.00,Ada"],
+        file: &[TIPPED],
+        expected: (1, 1),
+        spent: 15_300,
+    },
+    Case {
+        name: "a buyer on each of three, and one more",
+        there: &[FARE, FARE, FARE],
+        file: &[ADAS_FARE, ADAS_FARE, ADAS_FARE, ADAS_FARE],
+        expected: (4, 4),
+        spent: 700,
+    },
+];
 
 #[tokio::test]
-async fn only_a_line_that_can_be_no_other_purchases_is_offered() {
-    for case in cases() {
+async fn a_line_lands_beside_what_it_resembles() {
+    for case in &CASES {
         let world = world().await;
-        let there: Vec<_> = case.there.iter().map(String::as_str).collect();
-        let card = world.card(&there).await;
+        let card = world.card(case.there).await;
         let before = world.purchases(card).await;
-        let lines: Vec<_> = case.file.iter().map(String::as_str).collect();
-        let keep = Some(ChangedLines::KeepBoth);
-        let (offered, done) = world.land(&lines, card, keep).await;
-        let found = (offered, done.receipt.to_check);
-        assert_eq!(found, case.expected, "{}", case.name);
-        assert_eq!(done.receipt.replaced, 0, "{}", case.name);
+        let preview = world.preview(&file(case.file), None).await.unwrap();
+        let told = (preview.to_add, preview.to_check);
+        assert_eq!(told, case.expected, "{}", case.name);
+        let done = world.land(case.file, card).await.receipt;
+        assert_eq!((done.new, done.to_check), case.expected, "{}", case.name);
+        assert_eq!(world.spent(card).await, case.spent, "{}", case.name);
         for old in before {
             assert!(world.one(old.id).await == old, "{}", case.name);
         }
-    }
-}
 
-/// STORE at 14.00 could be the store's 12.00 or the café's 14.00, and STORE at 13.00 only the
-/// store's: neither takes one.
-#[tokio::test]
-async fn a_line_that_fits_two_purchases_takes_neither() {
-    let world = world().await;
-    let card = world.card(&[STORE, CAFE]).await;
-    let [store] = &world.costing(card, 1200).await[..] else {
-        panic!("one purchase");
-    };
-    world.note(store.id, "for the kitchen").await;
-    let rows = [&*costing("14.00"), &costing("13.00")];
-    let replace = Some(ChangedLines::Replace);
-    let (offered, done) = world.land(&rows, card, replace).await;
-    assert_eq!((offered, counts(&done)), (0, [2, 0, 0, 0]));
-    assert_eq!(done.receipt.to_check, 2);
-    assert_eq!(world.spent(card).await, 1200 + 1400 + 1400 + 1300);
-    let store = world.one(store.id).await;
-    assert_eq!(
-        (store.amount_minor, note(&store)),
-        (-1200, Some("for the kitchen"))
-    );
+        // Neither file adds anything again.
+        for rows in [case.there, case.file] {
+            let more: Vec<_> = rows.iter().copied().chain([COFFEE]).collect();
+            let again = world.preview(&file(&more), None).await.unwrap();
+            assert_eq!(again.to_add, 1, "{}", case.name);
+            assert!(world.land(rows, card).await.known, "{}", case.name);
+        }
+        assert_eq!(world.spent(card).await, case.spent, "{}", case.name);
+    }
 }
 
 /// Of two equal purchases one is still listed, and nothing says which.
@@ -171,19 +211,15 @@ async fn nothing_says_which_of_two_equal_purchases_changed() {
             let ids: Vec<_> = world.costing(card, 1200).await;
             let ids: Vec<_> = ids.iter().map(|one| one.id).collect();
             world.note(ids[noted], "for the kitchen").await;
-            // There is nothing to choose.
-            let (offered, done) = world.land(&rows, card, None).await;
-            assert_eq!((offered, done.receipt.new), (0, 1), "{noted}");
-            assert_eq!(done.receipt.to_check, 1, "{noted}");
+            let done = world.land(&rows, card).await.receipt;
+            assert_eq!((done.new, done.to_check), (1, 1), "{noted}");
 
             // Merged with one it may be, it is one purchase of the new amount.
             let new = &world.costing(card, 1440).await[0];
             assert_eq!(new.flags, [TransactionFlag::PossibleDuplicate]);
             let may_be = new.duplicate_candidates[0];
             assert!(ids.contains(&may_be), "{noted}");
-            let ledger = &world.server.ledger;
-            let merged = ledger.merge(&world.alice, may_be, new.id, false).await;
-            merged.unwrap();
+            world.merge(may_be, new.id).await;
             assert_eq!(world.one(may_be).await.amount_minor, -1440);
             assert_eq!(world.spent(card).await, 1200 + 1440, "{noted}");
             let kept = world.one(ids[noted]).await;
@@ -201,8 +237,7 @@ async fn the_list_of_possible_duplicates_settles_a_correction() {
     let old = world.purchases(card).await[0].id;
     world.note(old, "for the kitchen").await;
     let (tipped, more) = (costing("14.40"), costing("13.20"));
-    let rows = [&*tipped, &more];
-    let (_, done) = world.land(&rows, card, None).await;
+    let done = world.land(&[&tipped, &more], card).await;
     assert_eq!(done.receipt.to_check, 2);
     let [new, other] = [1440, 1320].map(|cost| world.costing(card, cost));
     let (new, other) = (new.await[0].id, other.await[0].id);
@@ -213,8 +248,7 @@ async fn the_list_of_possible_duplicates_settles_a_correction() {
     // The note is never lost by the way.
     let lost = ledger.merge(&world.alice, new, old, false).await;
     assert!(lost.is_err());
-    let merged = ledger.merge(&world.alice, old, new, false).await;
-    merged.unwrap();
+    world.merge(old, new).await;
     let kept = world.one(old).await;
     assert_eq!(
         (kept.amount_minor, note(&kept)),
@@ -226,17 +260,14 @@ async fn the_list_of_possible_duplicates_settles_a_correction() {
     assert_eq!(world.spent(card).await, 1440 + 1320);
 
     // Neither file adds or asks anything again.
-    let (offered, again) = world.land(&[STORE], card, None).await;
-    assert!(offered == 0 && again.known);
-    let (offered, again) = world.land(&[&tipped, &more, COFFEE], card, None).await;
-    assert_eq!((offered, counts(&again)), (0, [1, 0, 2, 0]));
-    assert_eq!(again.receipt.to_check, 0);
+    assert!(world.land(&[STORE], card).await.known);
+    let again = world.land(&[&tipped, &more, COFFEE], card).await.receipt;
+    assert_eq!((again.new, again.already_there, again.to_check), (1, 2, 0));
 
     // Parted again, each shows its own line.
     let records = world.one(old).await.sources;
     let record = records.iter().find(|one| one.fields.amount_minor == -1440);
-    let parted = ledger.unmerge(&world.alice, old, record.unwrap().id, None);
-    parted.await.unwrap();
+    world.part(old, record.unwrap().id).await;
     let kept = world.one(old).await;
     assert_eq!(
         (kept.amount_minor, note(&kept)),
@@ -250,34 +281,35 @@ async fn a_correction_dismissed_stays_a_purchase() {
     let ledger = &world.server.ledger;
     let card = world.card(&[STORE, STORE]).await;
     let tipped = costing("14.40");
-    world.land(&[&tipped], card, None).await;
+    world.land(&[&tipped], card).await;
     let new = world.costing(card, 1440).await.remove(0);
     let asked = &new.duplicate_candidates;
     assert_eq!(asked.len(), 2);
     let dismissed = ledger.dismiss_duplicate(&world.alice, new.id, asked).await;
     dismissed.unwrap();
     assert_eq!(world.one(new.id).await.flags, []);
-    let (offered, again) = world.land(&[&tipped, COFFEE], card, None).await;
-    assert_eq!((offered, again.receipt.to_check), (0, 0));
+    let again = world.land(&[&tipped, COFFEE], card).await;
+    assert_eq!(again.receipt.to_check, 0);
     assert_eq!(world.spent(card).await, 2400 + 1440 + 450);
 }
 
-/// Whichever of two statement purchases is kept, it shows the line that came last.
+/// Whichever of two statement purchases is kept, it shows the line that came last, though that
+/// one cleared first.
 #[tokio::test]
 async fn merging_shows_the_line_that_came_last() {
+    let corrected = "2026-11-29,2026-11-29,ACME STORE,Acme,Bought,12.00,Bea";
     for keep_new in [false, true] {
         let world = world().await;
         let card = world.card(&[STORE]).await;
         let old = world.purchases(card).await[0].id;
-        let tipped = costing("14.40");
-        let keep = Some(ChangedLines::KeepBoth);
-        let (offered, done) = world.land(&[&tipped], card, keep).await;
-        assert_eq!((offered, done.receipt.to_check), (1, 0));
-        let new = world.costing(card, 1440).await[0].id;
+        world.server.clock.advance(SignedDuration::from_mins(1));
+        let done = world.land(&[corrected], card).await;
+        assert_eq!(done.receipt.to_check, 1);
+        let both = world.purchases(card).await;
+        let new = both.iter().find(|one| one.id != old).unwrap().id;
         let (kept, gone) = if keep_new { (new, old) } else { (old, new) };
-        let ledger = &world.server.ledger;
-        let merged = ledger.merge(&world.alice, kept, gone, false).await;
-        merged.unwrap();
-        assert_eq!(world.one(kept).await.amount_minor, -1440);
+        world.merge(kept, gone).await;
+        let buyer = world.one(kept).await.buyer.unwrap();
+        assert_eq!(buyer.as_str(), "Bea");
     }
 }

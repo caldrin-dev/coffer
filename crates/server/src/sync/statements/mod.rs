@@ -2,12 +2,12 @@
 //! statement import design, §3, §5 and §7): what a file would do, and doing it once.
 //!
 //! A line has no id, so its print stands for it. For a print the file lists n times, the import
-//! lists the n lowest-numbered records of it, after adding those that are missing. A file never
-//! removes a purchase, and changes one only when the person said its lines replace the old ones.
+//! lists the n lowest-numbered records of it, after adding those that are missing. An import only
+//! ever adds: it never removes a purchase and never changes one. A line that may be a correction
+//! of a purchase already there lands beside it, on the list of possible duplicates.
 //!
 //! An account fed by statements is fed by nothing else, except purchases entered by hand.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,28 +19,24 @@ use coffer_domain::money::Currency;
 use coffer_domain::policy::{AccountLevel, Action, authorize, authorize_every_account};
 use coffer_domain::time::Clock;
 use coffer_store::{
-    AccountRecord, NewStatementImport, StatementCounts, StatementImportRecord, StatementLine,
-    Store, StoreTx,
+    AccountRecord, NewStatementImport, StatementCounts, StatementImportRecord, Store, StoreTx,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tokio::sync::Mutex;
 
 use self::standing::{Standing, by_print, lines_of};
-pub use self::types::{
-    ChangedEntry, ChangedLines, ChangedSummary, Elsewhere, ImportError, ImportRequest, Imported,
-    Preview, Receipt, Shown, Target,
-};
+pub use self::types::{Elsewhere, ImportError, ImportRequest, Imported, Preview, Receipt, Target};
 use self::worked::{Listing, Worked};
 use super::SyncError;
-use super::apply::statements::{Added, add};
+use super::apply::statements::add;
 use crate::auth::AccessResolver;
 use crate::household_time::HouseholdTime;
 use crate::ledger::accounts::{NewAccountInput, ValidNewAccount};
 use crate::ledger::{Ledger, LedgerError};
 use crate::statement::{Layout, Statement, read};
 
-mod changed;
+mod resembling;
 mod standing;
 mod types;
 mod worked;
@@ -135,7 +131,6 @@ async fn answer_known(
 async fn receipt(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Receipt, ImportError> {
     let StatementCounts {
         added,
-        replaced,
         already_there,
         not_final,
     } = import.counts;
@@ -154,9 +149,8 @@ async fn receipt(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Rec
         member: import.member,
         from: import.first_cleared_on,
         until: import.last_cleared_on,
-        listed: added + replaced + already_there + not_final,
+        listed: added + already_there + not_final,
         new: added,
-        replaced,
         already_there,
         not_final,
         to_check: tx.flagged_in_statement(import.id).await?,
@@ -282,10 +276,9 @@ impl StatementImports {
     /// # Errors
     ///
     /// Those of [`StatementImports::preview`]; [`ImportError::Busy`] while another import runs;
-    /// [`ImportError::OperationReused`], [`ImportError::AlreadyIn`],
-    /// [`ImportError::PlanChanged`] and [`ImportError::ChoiceNeeded`] as they say;
-    /// [`SyncError::Invalid`] for a new account's name that can't be one; [`SyncError::Conflict`]
-    /// when older imports have to be undone first.
+    /// [`ImportError::OperationReused`], [`ImportError::AlreadyIn`] and
+    /// [`ImportError::PlanChanged`] as they say; [`SyncError::Invalid`] for a new account's name
+    /// that can't be one; [`SyncError::Conflict`] when older imports have to be undone first.
     pub async fn import(
         &self,
         actor: &Actor,
@@ -321,9 +314,6 @@ impl StatementImports {
         if !plans.iter().any(|plan| plan == request.plan) {
             return Err(ImportError::PlanChanged);
         }
-        if worked.preview.changed.is_some() && request.changed.is_none() {
-            return Err(ImportError::ChoiceNeeded);
-        }
         let listings = tx.count_statement_listings().await?;
         if listings + u64::from(count(statement.lines.len())) > self.most_listed {
             return Err(SyncError::Conflict(TOO_MANY).into());
@@ -335,14 +325,13 @@ impl StatementImports {
                     .await?
             }
         };
-        let import = carry_out(&mut tx, now, actor, &account, &listing, &worked, request).await?;
+        let import = carry_out(&mut tx, now, actor, &account, &listing, &worked, operation).await?;
         let receipt = receipt(&mut tx, &import).await?;
         tx.commit().await?;
         tracing::info!(
             import = %import.id,
             account = %account.id,
             new = receipt.new,
-            replaced = receipt.replaced,
             already_there = receipt.already_there,
             "statement imported"
         );
@@ -449,8 +438,8 @@ async fn carry_out(
     actor: &Actor,
     account: &AccountRecord,
     listing: &Listing<'_>,
-    worked: &Worked,
-    request: &ImportRequest<'_>,
+    worked: &Worked<'_>,
+    operation: StatementOperationId,
 ) -> Result<StatementImportRecord, ImportError> {
     let feed = match tx.statement_feed(account.id).await? {
         Some(feed) => feed,
@@ -460,29 +449,17 @@ async fn carry_out(
         }
     };
     let already_there = worked.preview.already_there;
-    let replaced = worked.to_add.iter().filter_map(|one| {
-        let old = worked.replaces(one, request.changed)?;
-        Some((one.record.clone(), old.line.clone()))
-    });
-    let mut replaced: HashMap<String, StatementLine> = replaced.collect();
-    let entries = worked.entries(listing, request.changed);
-    let Added { created, attached } = add(tx, now, &feed, account, entries).await?;
+    let added = add(tx, now, &feed, account, worked.entries()).await?;
 
     // Read again rather than kept: what is listed is what is there.
     let records = tx.statement_records(feed.id, listing.days).await?;
-    let versions = records
-        .iter()
-        .filter_map(|one| Some((one.id, replaced.remove(&one.provider_txn_id)?)));
-    let versions: Vec<_> = versions.collect();
-    tx.note_statement_versions(&versions).await?;
     let lists = listing.listed_in(&records)?;
     let lines = count(listing.statement.lines.len());
-    if created + attached + already_there != lines || count(lists.len()) != lines {
+    if added + already_there != lines || count(lists.len()) != lines {
         return Err(internal("an import that doesn't add up"));
     }
     let counts = StatementCounts {
-        added: created,
-        replaced: attached,
+        added,
         already_there,
         not_final: listing.statement.not_final,
     };
@@ -497,15 +474,14 @@ async fn carry_out(
         imported_at: now,
     };
     let id = tx.insert_statement_import(&new, &lists).await?;
-    tx.note_statement_operation(actor.member, request.operation, id)
+    tx.note_statement_operation(actor.member, operation, id)
         .await?;
     let changes = AuditChanges::new()
         .set("account", account.id)
         .set("provider_account", feed.id)
         .set("first_cleared_on", first_cleared_on)
         .set("last_cleared_on", last_cleared_on)
-        .set("new", i64::from(created))
-        .set("replaced", i64::from(attached))
+        .set("new", i64::from(added))
         .set("already_there", i64::from(already_there))
         .set("not_final", i64::from(counts.not_final));
     let entry = audited(actor, "statement.import", id, changes);

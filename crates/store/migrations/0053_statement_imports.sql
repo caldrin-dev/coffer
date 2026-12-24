@@ -17,7 +17,6 @@ CREATE TABLE statement_imports (
             AND first_cleared_on <= last_cleared_on),
     -- How many of the file's lines each thing happened to.
     added                INTEGER NOT NULL CHECK (added >= 0),
-    replaced             INTEGER NOT NULL CHECK (replaced >= 0),
     already_there        INTEGER NOT NULL CHECK (already_there >= 0),
     not_final            INTEGER NOT NULL CHECK (not_final >= 0),
     imported_at          INTEGER NOT NULL,
@@ -45,16 +44,6 @@ CREATE TABLE statement_operations (
     operation_id TEXT NOT NULL,
     import_id    TEXT NOT NULL REFERENCES statement_imports (id),
     PRIMARY KEY (member_id, operation_id)
-) STRICT, WITHOUT ROWID;
-
--- Which line of a statement a record is a version of, when that isn't itself: a changed line has
--- the one of the record it replaced, and a record a person parted from its purchase has a new
--- one. So records of several lines in one purchase say that a person merged it, and records of
--- one line that a file changed it, whichever of them an undo has taken since. `line` is the id
--- of the first record, which may be gone, or of the purchase the parted record became.
-CREATE TABLE statement_versions (
-    source_id TEXT PRIMARY KEY NOT NULL REFERENCES transaction_sources (id) ON DELETE CASCADE,
-    line      TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
 -- The bank's name for who bought (docs/superpowers/specs/2026-12-24-coffer-buyers-design.md §3):

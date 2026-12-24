@@ -1,8 +1,8 @@
 //! Which purchases the lines of a file stand for, among those that hold their records (the
 //! statement import design, §5). Pure.
 //!
-//! A purchase keeps the records of what it showed before a file or a person changed it. So a line
-//! stands first for a purchase that shows it, and only without one for a purchase that did.
+//! A purchase that a person merged keeps the records of what it showed before. So a line stands
+//! first for a purchase that shows it, and only without one for a purchase that did.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU32;
@@ -52,11 +52,11 @@ pub(super) fn lines_of(record_ids: &[String]) -> Result<HashMap<String, usize>, 
     Ok(lines)
 }
 
-/// What a file's lines say of one purchase.
+/// What lines of a file stand for a purchase.
 #[derive(Default)]
 struct Stands {
     lines: usize,
-    /// One of them is what it shows.
+    /// One of them is what the purchase shows.
     shown: bool,
 }
 
@@ -94,10 +94,6 @@ impl Standing {
 
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
-    }
-
-    pub(super) fn has(&self, purchase: TransactionId) -> bool {
-        self.0.contains_key(&purchase)
     }
 
     /// Whether the file lists what `purchase` shows.

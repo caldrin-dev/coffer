@@ -7,12 +7,12 @@
 )]
 
 mod any_order;
-mod changed;
 mod corrections;
 mod guards;
 mod kept;
 mod large;
 mod limits;
+mod merged;
 mod races;
 mod stale;
 
@@ -27,7 +27,7 @@ use coffer_domain::transactions::{Buyer, Notes, Payee};
 use coffer_server::ledger::transactions::NewManualTransactionInput;
 use coffer_server::statement::{DateForm, DateOrder, Flow, Layout, Sign, TypeRow};
 use coffer_server::sync::statements::{
-    ChangedLines, ImportError, ImportRequest, Imported, Preview, StatementImports, Target,
+    ImportError, ImportRequest, Imported, Preview, StatementImports, Target,
 };
 use coffer_server::testkit::{TestServer, session_of};
 use coffer_store::{
@@ -125,7 +125,6 @@ impl World {
         &self,
         operation: StatementOperationId,
         text: &str,
-        changed: Option<ChangedLines>,
         into: &Target,
     ) -> Result<Imported, ImportError> {
         let plan = self.preview(text, Some(into)).await?.plan;
@@ -133,14 +132,13 @@ impl World {
             operation,
             plan: &plan,
             content: text.as_bytes(),
-            changed,
             into: into.clone(),
         };
         self.imports.import(&self.alice, &LAYOUT, &request).await
     }
 
     async fn import(&self, text: &str, into: &Target) -> Imported {
-        self.try_import(StatementOperationId::new(), text, None, into)
+        self.try_import(StatementOperationId::new(), text, into)
             .await
             .unwrap()
     }
@@ -232,15 +230,10 @@ impl World {
     }
 }
 
-/// New, replaced, already there, not final.
-fn counts(import: &Imported) -> [u32; 4] {
+/// New, already there, not final.
+fn counts(import: &Imported) -> [u32; 3] {
     let receipt = &import.receipt;
-    let counts = [
-        receipt.new,
-        receipt.replaced,
-        receipt.already_there,
-        receipt.not_final,
-    ];
+    let counts = [receipt.new, receipt.already_there, receipt.not_final];
     assert_eq!(receipt.listed, counts.iter().sum::<u32>());
     counts
 }
@@ -257,10 +250,10 @@ async fn a_file_lands_once_however_often_it_is_shared() {
     assert_eq!((preview.from, preview.until), (from, until));
     assert_eq!((preview.listed, preview.already_there), (3, 0));
     assert_eq!((preview.to_add, preview.not_final), (2, 1));
-    assert!(preview.changed.is_none() && !preview.looks_like_another);
+    assert!(preview.to_check == 0 && !preview.looks_like_another);
 
     let first = world.import(&november, &new_card()).await;
-    assert_eq!(counts(&first), [2, 0, 0, 1]);
+    assert_eq!(counts(&first), [2, 0, 1]);
     assert!(!first.known);
     let account = first.receipt.account;
     let card = Target::Account(account);
@@ -276,13 +269,13 @@ async fn a_file_lands_once_however_often_it_is_shared() {
 
     // The lines in another order, one fewer, then one more: only that one is added.
     let fewer = world.import(&file(&[COFFEE]), &card).await;
-    assert_eq!(counts(&fewer), [0, 0, 1, 0]);
+    assert_eq!(counts(&fewer), [0, 1, 0]);
     let more = file(&[REFUND, COFFEE, STORE]);
     let preview = world.preview(&more, None).await.unwrap();
     assert_eq!(preview.account, Some(account));
     assert_eq!((preview.already_there, preview.to_add), (2, 1));
     let more = world.import(&more, &card).await;
-    assert_eq!(counts(&more), [1, 0, 2, 0]);
+    assert_eq!(counts(&more), [1, 2, 0]);
     let refund = "2026-12-01 2026-12-02 325 ACME REFUND 1";
     assert_eq!(world.shown(account).await, [landed[0], landed[1], refund]);
     assert_eq!(world.accounts().await, 1);
@@ -383,15 +376,15 @@ async fn asking_again_answers_the_same_receipt() {
     let world = world().await;
     let text = file(&["2026-11-29,2026-11-30,SOFA,Sofas,Bought,600.00,Ada"]);
     let operation = StatementOperationId::new();
-    let first = world.try_import(operation, &text, None, &new_card()).await;
+    let first = world.try_import(operation, &text, &new_card()).await;
     let first = first.unwrap();
     let account = first.receipt.account;
 
     // The answer was lost, and someone undid it before the phone tried again.
-    let retry = world.try_import(operation, &text, None, &new_card()).await;
+    let retry = world.try_import(operation, &text, &new_card()).await;
     assert_eq!(retry.unwrap().receipt, first.receipt);
     world.plant_undo(&first).await;
-    let retry = world.try_import(operation, &text, None, &new_card()).await;
+    let retry = world.try_import(operation, &text, &new_card()).await;
     let retry = retry.unwrap();
     assert!(retry.known && retry.receipt.undone_at.is_some());
     assert_eq!(world.accounts().await, 1);
@@ -403,10 +396,10 @@ async fn asking_again_answers_the_same_receipt() {
     assert_eq!(world.spent(account).await, 60_000);
 
     let other = file(&[STORE]);
-    let reused = world.try_import(operation, &other, None, &card).await;
+    let reused = world.try_import(operation, &other, &card).await;
     assert!(matches!(reused, Err(ImportError::OperationReused)));
     let operation = StatementOperationId::new();
-    let second = world.try_import(operation, &text, None, &new_card()).await;
+    let second = world.try_import(operation, &text, &new_card()).await;
     let Err(ImportError::AlreadyIn {
         account: held,
         name,
@@ -432,7 +425,6 @@ async fn one_import_runs_at_a_time() {
         operation: StatementOperationId::new(),
         plan,
         content: text.as_bytes(),
-        changed: None,
         into: new_card(),
     });
     // Whichever comes first waits for this write, and the other one for it.
@@ -445,5 +437,5 @@ async fn one_import_runs_at_a_time() {
     };
     assert!(matches!(refused, Err(ImportError::Busy)));
     drop(held);
-    assert_eq!(counts(&running.await.unwrap()), [1, 0, 0, 0]);
+    assert_eq!(counts(&running.await.unwrap()), [1, 0, 0]);
 }

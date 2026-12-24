@@ -1,8 +1,8 @@
 //! The design's largest files, into an account that already has 20,000 purchases: each stays in
 //! the time limit of a test.
 
-use coffer_domain::ids::{AccountId, StatementOperationId};
-use coffer_server::sync::statements::{ChangedLines, Target};
+use coffer_domain::ids::AccountId;
+use coffer_server::sync::statements::Target;
 
 use super::{COFFEE, World, counts, file, world};
 
@@ -100,46 +100,22 @@ pub(super) fn rides(many: i64) -> Vec<String> {
     (1..=many).map(row).collect()
 }
 
+/// 5,000 lines, none of which resembles anything or all of which may be any of 5,000 equal
+/// purchases.
 #[tokio::test]
 async fn five_thousand_lines_of_one_print() {
-    let world = world().await;
-    let account = world.card(&[COFFEE]).await;
-    plant(&world, account, OLDER).await;
-    let before = world.spent(account).await;
-    let text = file(&vec![FARE; 5_000]);
-    let done = world.import(&text, &Target::Account(account)).await;
-    assert_eq!(counts(&done), [5_000, 0, 0, 0]);
-    assert_eq!(world.spent(account).await, before + 500_000);
-}
-
-#[tokio::test]
-async fn five_thousand_changed_lines() {
-    let world = world().await;
-    let account = world.card(&[COFFEE]).await;
-    plant(&world, account, OLDER).await;
-    plant(&world, account, RIDES).await;
-    let before = world.spent(account).await;
-    let rides = rides(5_000);
-    let text = file(&rides.iter().map(String::as_str).collect::<Vec<_>>());
-    let operation = StatementOperationId::new();
-    let choice = Some(ChangedLines::Replace);
-    let into = Target::Account(account);
-    let done = world.try_import(operation, &text, choice, &into).await;
-    assert_eq!(counts(&done.unwrap()), [0, 5_000, 0, 0]);
-    assert_eq!(world.spent(account).await, before);
-}
-
-/// Any of 5,000 equal lines may be any of 5,000 equal purchases.
-#[tokio::test]
-async fn five_thousand_lines_to_check() {
-    let world = world().await;
-    let account = world.card(&[COFFEE]).await;
-    plant(&world, account, OLDER).await;
-    plant(&world, account, FARES).await;
-    let before = world.spent(account).await;
-    let text = file(&vec![FARE; 5_000]);
-    let done = world.import(&text, &Target::Account(account)).await;
-    assert_eq!(counts(&done), [5_000, 0, 0, 0]);
-    assert_eq!(done.receipt.to_check, 5_000);
-    assert_eq!(world.spent(account).await, before + 500_000);
+    for to_check in [0, 5_000] {
+        let world = world().await;
+        let account = world.card(&[COFFEE]).await;
+        plant(&world, account, OLDER).await;
+        if to_check > 0 {
+            plant(&world, account, FARES).await;
+        }
+        let before = world.spent(account).await;
+        let text = file(&vec![FARE; 5_000]);
+        let done = world.import(&text, &Target::Account(account)).await;
+        assert_eq!(counts(&done), [5_000, 0, 0]);
+        assert_eq!(done.receipt.to_check, to_check);
+        assert_eq!(world.spent(account).await, before + 500_000);
+    }
 }

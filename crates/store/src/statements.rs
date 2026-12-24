@@ -93,7 +93,6 @@ pub struct NewStatementImport {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatementCounts {
     pub added: u32,
-    pub replaced: u32,
     pub already_there: u32,
     /// Lines with no clearing date yet, which aren't stored.
     pub not_final: u32,
@@ -122,10 +121,6 @@ pub struct StatementRecord {
     pub transaction: TransactionId,
 }
 
-/// The line of a statement a record is a version of. Changed lines share the first one's.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StatementLine(String);
-
 fn import_from_row(row: &SqliteRow) -> Result<StatementImportRecord, StoreError> {
     let count = |column: &str| -> Result<u32, StoreError> {
         let count: i64 = row.try_get(column).map_err(StoreError::from_sqlx)?;
@@ -148,7 +143,6 @@ fn import_from_row(row: &SqliteRow) -> Result<StatementImportRecord, StoreError>
         last_cleared_on: parsed(row, "last_cleared_on")?,
         counts: StatementCounts {
             added: count("added")?,
-            replaced: count("replaced")?,
             already_there: count("already_there")?,
             not_final: count("not_final")?,
         },
@@ -443,8 +437,8 @@ impl StoreTx {
         let id = StatementImportId::new();
         sqlx::query(
             "INSERT INTO statement_imports (id, provider_account_ref, member_id, lines_digest, \
-             first_cleared_on, last_cleared_on, added, replaced, already_there, not_final, \
-             imported_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             first_cleared_on, last_cleared_on, added, already_there, not_final, imported_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.to_string())
         .bind(new.provider_account.to_string())
@@ -453,7 +447,6 @@ impl StoreTx {
         .bind(new.first_cleared_on.to_string())
         .bind(new.last_cleared_on.to_string())
         .bind(i64::from(new.counts.added))
-        .bind(i64::from(new.counts.replaced))
         .bind(i64::from(new.counts.already_there))
         .bind(i64::from(new.counts.not_final))
         .bind(new.imported_at.as_millisecond())
@@ -643,76 +636,5 @@ impl StoreTx {
         ids.iter()
             .map(|id| id.parse().map_err(StoreError::backend))
             .collect()
-    }
-
-    /// Remembers of which line each record is a version: the one the purchase it changed showed.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Conflict`] for a record that already is one; backend failures.
-    pub async fn note_statement_versions(
-        &mut self,
-        versions: &[(SourceRecordId, StatementLine)],
-    ) -> Result<(), StoreError> {
-        for some in versions.chunks(LISTED_AT_ONCE) {
-            let mut query =
-                QueryBuilder::<Sqlite>::new("INSERT INTO statement_versions (source_id, line) ");
-            query.push_values(some, |mut row, (source, line)| {
-                row.push_bind(source.to_string()).push_bind(line.0.clone());
-            });
-            query
-                .build()
-                .execute(&mut *self.tx)
-                .await
-                .map_err(StoreError::from_sqlx)?;
-        }
-        Ok(())
-    }
-
-    /// Makes `source`, which a person parted from its purchase to be `parted`, a line of its
-    /// own if it is a statement's: merging the two again is a merge.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures.
-    pub async fn note_statement_unmerge(
-        &mut self,
-        source: SourceRecordId,
-        parted: TransactionId,
-    ) -> Result<(), StoreError> {
-        sqlx::query(
-            "INSERT INTO statement_versions (source_id, line) \
-             SELECT s.id, ?2 FROM transaction_sources s \
-             JOIN connections c ON c.id = s.connection_id \
-             WHERE s.id = ?1 AND c.provider = 'statement' \
-             ON CONFLICT (source_id) DO UPDATE SET line = excluded.line",
-        )
-        .bind(source.to_string())
-        .bind(parted.to_string())
-        .execute(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        Ok(())
-    }
-
-    /// Whether a person made `transaction` of several statement purchases: it holds records of
-    /// more than one line, where a changed line and those it replaced are one (the statement
-    /// import design, §6).
-    ///
-    /// # Errors
-    ///
-    /// Backend failures.
-    pub async fn merged_from_statements(
-        &mut self,
-        transaction: TransactionId,
-    ) -> Result<bool, StoreError> {
-        self.exists(
-            "SELECT COUNT(DISTINCT coalesce(v.line, s.id)) > 1 FROM transaction_sources s \
-             JOIN connections c ON c.id = s.connection_id \
-             LEFT JOIN statement_versions v ON v.source_id = s.id \
-             WHERE s.transaction_id = ? AND c.provider = 'statement'",
-            transaction.to_string(),
-        )
-        .await
     }
 }

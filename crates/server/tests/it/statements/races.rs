@@ -24,7 +24,6 @@ fn request<'a>(plan: &'a str, text: &'a str, into: Target) -> ImportRequest<'a> 
         operation: StatementOperationId::new(),
         plan,
         content: text.as_bytes(),
-        changed: None,
         into,
     }
 }
@@ -121,7 +120,7 @@ async fn two_previews_never_make_two_cards() {
         let next = world.preview(&second, None).await.unwrap();
         assert_eq!((next.account, next.to_add), (Some(card), 1), "{case}");
         let done = world.import(&second, &Target::Account(card)).await;
-        assert_eq!(counts(&done), [1, 0, 2, 0], "{case}");
+        assert_eq!(counts(&done), [1, 2, 0], "{case}");
         assert_eq!(world.accounts().await, others + 1, "{case}");
         assert_eq!(world.spent(card).await, 1325, "{case}");
     }
@@ -234,7 +233,7 @@ async fn an_operation_id_is_the_members_own() {
     let into = Target::Account(card);
     let text = file(&[STORE]);
     let operation = StatementOperationId::new();
-    let first = world.try_import(operation, &text, None, &into).await;
+    let first = world.try_import(operation, &text, &into).await;
     first.unwrap();
 
     // A member who is no admin imports too. The same id is another operation for them.
@@ -308,7 +307,7 @@ async fn a_bank_and_a_statement_at_once_leave_one_of_them() {
             bound.unwrap();
             assert_eq!(conflict(imported), BANK_FEEDS);
         } else {
-            assert_eq!(counts(&imported.unwrap()), [1, 0, 0, 0]);
+            assert_eq!(counts(&imported.unwrap()), [1, 0, 0]);
             assert!(matches!(bound, Err(SyncError::Conflict(_))));
             assert_eq!(world.spent(card).await, 1200);
         }
@@ -366,6 +365,6 @@ async fn an_import_given_up_leaves_nothing() {
         assert!(given_up < 2_000, "an import that never ends");
     };
     assert!(given_up > 10, "{given_up} steps");
-    assert_eq!(counts(&done), [2, 0, 0, 0]);
+    assert_eq!(counts(&done), [2, 0, 0]);
     assert_eq!(world.accounts().await, 1);
 }

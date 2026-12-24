@@ -5,7 +5,7 @@ use coffer_domain::identity::{Actor, Role, Scope, Via};
 use coffer_domain::ids::{AgentTokenId, StatementOperationId};
 use coffer_domain::policy::{Action, Denied, DenyReason};
 use coffer_server::sync::SyncError;
-use coffer_server::sync::statements::{ChangedLines, ImportError, ImportRequest, Target};
+use coffer_server::sync::statements::{ImportError, ImportRequest, Target};
 use coffer_server::testkit::unlimited_areas;
 use coffer_store::{AuditFilter, PageRequest};
 use jiff::civil::date;
@@ -37,7 +37,6 @@ async fn a_file_is_compared_with_so_many_entries_and_no_more() {
         operation: StatementOperationId::new(),
         plan: &plan,
         content: all.as_bytes(),
-        changed: None,
         into: into.clone(),
     };
     let import = world.imports.import(&world.alice, &LAYOUT, &request).await;
@@ -46,7 +45,7 @@ async fn a_file_is_compared_with_so_many_entries_and_no_more() {
 
     // Entries far from its days don't count.
     let next = file(&["2026-12-20,2026-12-21,TAXI,,Bought,8.00,Ada"]);
-    assert_eq!(counts(&world.import(&next, &into).await), [1, 0, 0, 0]);
+    assert_eq!(counts(&world.import(&next, &into).await), [1, 0, 0]);
 }
 
 /// Each thing that is counted, with the others under the limit.
@@ -61,9 +60,13 @@ async fn what_counts_is_the_accounts_whatever_brought_it() {
     }
     // One purchase of three records.
     let card = world.card(&[STORE]).await;
+    let store = world.purchases(card).await[0].id;
     for amount in ["14.40", "15.00"] {
-        let tipped = STORE.replace("12.00", amount);
-        world.choose(&[&tipped], card, ChangedLines::Replace).await;
+        let tipped = file(&[&STORE.replace("12.00", amount)]);
+        world.import(&tipped, &Target::Account(card)).await;
+        let mut two = world.purchases(card).await;
+        two.retain(|one| one.id != store);
+        world.merge(store, two[0].id).await;
     }
     assert_eq!(world.purchases(card).await.len(), 1);
     // The same two lines on each of two other cards.
@@ -85,8 +88,8 @@ async fn what_counts_is_the_accounts_whatever_brought_it() {
     }
 }
 
-/// As many entries as the limit allows around the days of the longest file, all changed that
-/// can be.
+/// As many entries as the limit allows around the days of the longest file, and all its lines
+/// that can resemble one of its own do.
 #[tokio::test]
 async fn the_most_entries_stay_in_the_time_of_a_test() {
     let world = world().await;
@@ -107,10 +110,9 @@ async fn the_most_entries_stay_in_the_time_of_a_test() {
     let deleted = ledger.delete_transaction(&world.alice, more).await;
     deleted.unwrap();
 
-    let operation = StatementOperationId::new();
-    let choice = Some(ChangedLines::Replace);
-    let done = world.try_import(operation, &text, choice, &card).await;
-    assert_eq!(counts(&done.unwrap()), [1, 4_998, 1, 0]);
+    let done = world.import(&text, &card).await;
+    assert_eq!(counts(&done), [4_999, 1, 0]);
+    assert_eq!(done.receipt.to_check, 4_998);
 }
 
 #[tokio::test]
@@ -120,11 +122,11 @@ async fn a_known_file_sent_again_is_audited() {
     let done = world.card(&[STORE]).await;
     let card = Target::Account(done);
     let operation = StatementOperationId::new();
-    let again = world.try_import(operation, &text, None, &card).await;
+    let again = world.try_import(operation, &text, &card).await;
     let again = again.unwrap();
     assert!(again.known);
     // The same operation writes nothing, so it says nothing.
-    let retry = world.try_import(operation, &text, None, &card).await;
+    let retry = world.try_import(operation, &text, &card).await;
     assert!(retry.unwrap().known);
     let filter = AuditFilter {
         entity_type: Some("statement_import".into()),
