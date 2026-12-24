@@ -93,6 +93,7 @@ async fn user_state_survives_reimport() {
                 review: Some(ReviewStatus::Reviewed),
                 assignee: Patch::Set(bob),
                 splits: Some(splits(&[(food, -1_250)])),
+                ..TransactionPatch::default()
             },
         )
         .await

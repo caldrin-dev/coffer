@@ -85,12 +85,16 @@ impl LinkedToHidden {
 #[tokio::test]
 async fn a_read_of_a_split_says_nothing_of_a_goal_it_cannot_see() {
     let linked = linked_to_hidden().await;
-    let session = linked.as_session().await;
+    let mut session = linked.as_session().await;
     assert_eq!(session["splits"][0]["goal"], s(linked.goal));
 
-    let (status, read) = linked.world.get(&linked.uri(), &linked.token).await;
+    let (status, mut read) = linked.world.get(&linked.uri(), &linked.token).await;
 
     assert_eq!(status, StatusCode::OK);
+    // Each reader's is of what it reads, link or not: `revisions.rs` holds that to nothing hidden.
+    for body in [&mut session, &mut read] {
+        assert!(body.as_object_mut().unwrap().remove("revision").is_some());
+    }
     assert_eq!(read, without_links(session));
 }
 

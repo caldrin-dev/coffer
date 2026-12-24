@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
 mod review_count;
+mod revisions;
 
 struct World {
     server: TestServer,

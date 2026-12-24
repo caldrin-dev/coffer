@@ -11,6 +11,7 @@ mod candidates;
 mod legs;
 mod links;
 mod rates;
+mod revisions;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};

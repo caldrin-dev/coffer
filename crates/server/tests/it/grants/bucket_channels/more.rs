@@ -225,8 +225,12 @@ async fn a_hidden_bucket_s_transactions_move_no_page() {
         let mut uri = "/api/v1/transactions?limit=1".to_owned();
         let mut walked = Vec::new();
         loop {
-            let (status, body) = world.get(&uri, &token).await;
+            let (status, mut body) = world.get(&uri, &token).await;
             assert_eq!(status, StatusCode::OK);
+            // A digest of the ids too, which differ between the two households.
+            for item in body["items"].as_array_mut().unwrap() {
+                assert!(item.as_object_mut().unwrap().remove("revision").is_some());
+            }
             walked.push(ids_by_first_use(&body["items"].to_string()));
             let Some(next) = body["next"].as_str() else {
                 break;
