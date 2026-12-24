@@ -11,6 +11,7 @@ use coffer_domain::identity::Actor;
 use super::AppState;
 use super::problem::Problem;
 use crate::auth::COOKIE_NAME;
+use crate::secrets::is_app_token;
 
 /// The member behind an `Authorization: Bearer coffer_…` header.
 #[derive(Debug, Clone, Copy)]
@@ -28,11 +29,12 @@ impl FromRequestParts<AppState> for ApiActor {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let token = bearer_token(parts).ok_or_else(Problem::unauthenticated)?;
-        let actor = state
-            .agent_tokens
-            .resolve(token)
-            .await
-            .map_err(Problem::from)?;
+        let resolved = if is_app_token(token) {
+            state.identity.apps().resolve(token).await
+        } else {
+            state.agent_tokens.resolve(token).await
+        };
+        let actor = resolved.map_err(Problem::from)?;
         Ok(Self(actor))
     }
 }

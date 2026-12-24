@@ -2,11 +2,11 @@
 //! the lines, or the first error, out. Every pass over the text is linear.
 
 use coffer_domain::money::{Currency, DecimalAmount, Money};
+use coffer_domain::text::is_format_char;
 use csv::StringRecord;
 use jiff::civil::Date;
 
 use super::{DateOrder, Flow, Layout, Line, Sign, Statement};
-use crate::sync::provider::is_format_char;
 
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_LINES: u32 = 5_000;

@@ -358,6 +358,15 @@ coffer uses:
   read again inside the write transaction, so a request let in before it ended,
   or before its member was disabled or stopped being an admin, writes nothing
   after. It is answered as signed out, or as not allowed for a lost role.
+- **App sessions** are the phone app's own: one row for each sign-in, waiting and unusable from
+  the passkey until its one-use code is exchanged for a token, then ending after 90 days without
+  use or one year in all. One acts as its member in the household's data, and never manages
+  passkeys, tokens, links, members or invites. Whatever ends every session of a member ends these
+  too, waiting ones included, each audited as `app_session.end`; no browser session is kept back
+  for them. The app opens `/app/sign-in`, where the passkey approves it, and exchanges the code it
+  gets at `POST /api/v1/app-sessions` (`2026-12-24-coffer-app-api-design.md`, §3.2). The page's
+  one-use value is sealed, not stored. A member sees and ends their apps on the account page; an app reads
+  and ends its own at `/api/v1/app-sessions/current`. `getMe` refuses an app and says where to ask.
 - **Sessions:** cookie-based, `HttpOnly`, `Secure`, `SameSite=Strict`, CSRF
   protection on forms, idle and absolute expiry. Sessions are only for the
   web pages; the JSON API and MCP accept agent tokens. (A future UI will call
@@ -416,7 +425,7 @@ component plus the queries it scopes, not a sweep through every handler.
 
 Every mutation writes an AuditEvent in the same database transaction:
 timestamp, actor member (or `system` with a reason such as
-`system:sync`/`system:rules`), agent token (nullable), action, entity type
+`system:sync`/`system:rules`), agent token or app session (nullable), action, entity type
 and id, and a before/after JSON diff of changed fields. Credentials never
 appear in it. Readable via API (filter by entity, actor, agent, time).
 Transaction responses include who last changed the categorization and who
@@ -741,8 +750,8 @@ means reconnecting every provider. A connection's credentials can be replaced
 The database remembers which server key it goes with (`server_key_check`, migration 0045), as a
 value derived one way from the key under a context of its own. A command that uses the key refuses
 a missing or another one and makes a key only for a database that never used one. `coffer
-replace-server-key --old-key-is-lost` goes on without a lost key: it ends sessions, agent tokens
-and links, erases what the new key can't open and marks those connections `reauth_required`. A
+replace-server-key --old-key-is-lost` goes on without a lost key: it ends sessions, app sessions,
+agent tokens and links, erases what the new key can't open and marks those connections `reauth_required`. A
 credential whose provider bills until removed stays sealed, so its connection can only be
 forgotten (threat model, Plaid).
 
@@ -1775,7 +1784,11 @@ lower than what its budgets would use with nothing settled, less what settling s
 nothing: an occurrence dated before the first transaction owed nothing, so it takes nothing, and a
 payment sent on to a bill dated `as_of` pays one that counts in full anyway. So settling a bill that
 lent its money may raise the need by up to what covers took from it, which its bucket shows as `over`:
-free money never reads too high in silence, even where that means settling holds more. A budget a cover
+free money never reads too high in silence, even where that means settling holds more. So may marking
+a bill paid, for this month or last, when its payment then goes to another bill of its category that
+lent its money and isn't settled. That bill needed nothing already, so being paid saves nothing, while
+the bill marked paid may have been paid with what a budget there counted as its own. The need may rise
+by up to what covers took from that other bill, whose bucket shows it as `over`. A budget a cover
 gave money, in a settled bill's category, may need more too, by up to what it was given: this errs
 towards holding more. Known limit: both can read
 low with no caution, and the forecast says so in `settled_budgets`, a note per budget with the

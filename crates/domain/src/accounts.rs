@@ -6,9 +6,10 @@ mod suggest;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory as _};
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 
 use crate::identity::{label_type, parse_label};
+use crate::text::is_visible;
 use crate::transactions::string_enum;
 
 pub use suggest::suggest_kind;
@@ -328,21 +329,6 @@ fn is_hidden_or_separator(c: char) -> bool {
         | GeneralCategory::SpaceSeparator => c != ' ',
         _ => false,
     }
-}
-
-/// Whether `c` draws something by itself: a mark needs a base, an unassigned or private
-/// character says nothing, and these letters and this symbol are blank.
-fn is_visible(c: char) -> bool {
-    matches!(
-        c.general_category_group(),
-        GeneralCategoryGroup::Letter
-            | GeneralCategoryGroup::Number
-            | GeneralCategoryGroup::Punctuation
-            | GeneralCategoryGroup::Symbol
-    ) && !matches!(
-        c,
-        '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}' | '\u{2800}'
-    )
 }
 
 fn parse_beneficiary(input: &str, max: usize) -> Option<String> {

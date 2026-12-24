@@ -1,5 +1,6 @@
 //! The signed-in member's own passkeys, agent tokens and appearance.
 
+mod apps;
 pub(super) mod passkey_check;
 
 use std::collections::BTreeMap;
@@ -45,6 +46,7 @@ const MAX_EXPIRY_DAYS: u32 = 3650;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(apps::routes())
         .route("/account", get(account))
         .route("/account/appearance", post(set_appearance))
         .route("/account/passkeys/{id}/remove", post(remove_passkey))
@@ -144,6 +146,7 @@ async fn render(
         p #result role="status" {}
 
         (passkeys_card(&passkeys, actor.role == Role::Admin, csrf))
+        (apps::card(&state.identity.apps().list_own(&actor).await?, csrf))
         (appearance_card(session, household, csrf))
 
         section.card {

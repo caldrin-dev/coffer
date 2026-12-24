@@ -63,6 +63,20 @@ impl StoreTx {
         })
     }
 
+    /// When a session was last seen, expired or not.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the session does not exist.
+    pub async fn session_last_seen(&mut self, id: SessionId) -> Result<Timestamp, StoreError> {
+        let row = sqlx::query("SELECT last_seen_at FROM sessions WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        time(&row, "last_seen_at")
+    }
+
     /// Record activity and slide the idle expiry.
     ///
     /// # Errors

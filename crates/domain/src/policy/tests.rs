@@ -6,6 +6,7 @@ use crate::policy::{
 };
 
 mod account_access;
+mod app;
 mod areas;
 mod connections;
 mod grants;

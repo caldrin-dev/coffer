@@ -105,6 +105,8 @@ fn every_transaction_the_store_opens_itself_is_known() {
         calls_of(STORE, ".begin()"),
         known(&[
             // Its unit tests.
+            ("app_sessions.rs", 13),
+            // Its unit tests.
             ("audit.rs", 2),
             // Reads of one moment.
             ("bills.rs", 1),
@@ -179,8 +181,11 @@ fn every_ceremony_is_known() {
     assert_eq!(
         calls_of(SERVER, ".begin_ceremony("),
         known(&[
-            // Finishing an enrollment, then a sign-in.
+            // The phone app's code, which a passkey gave, exchanged for its token.
+            ("auth/app_sessions.rs", 1),
+            // Finishing an enrollment, then a passkey approving the phone app, then a sign-in.
             ("auth/identity.rs", 1),
+            ("auth/identity/app_sign_in.rs", 1),
             ("auth/identity/passkey_use.rs", 1),
             // Signing out.
             ("auth/sessions.rs", 1),

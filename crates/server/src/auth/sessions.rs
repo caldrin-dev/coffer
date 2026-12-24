@@ -7,7 +7,9 @@ use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::ids::{MemberId, SessionId};
 use coffer_domain::time::Clock;
-use coffer_store::{Member, NewSession, SessionRecord, Store, StoreError, StoreTx};
+use coffer_store::{
+    EndedAppSession, Member, NewSession, SessionRecord, Store, StoreError, StoreTx,
+};
 use http::HeaderValue;
 use jiff::{SignedDuration, Timestamp};
 use secrecy::ExposeSecret as _;
@@ -20,8 +22,14 @@ use crate::secrets::{SecretToken, ServerKey, TokenKind, mint};
 /// Name of the session cookie.
 pub const COOKIE_NAME: &str = "coffer_session";
 
-/// Activity is recorded, and the idle expiry slid, at most this often.
+/// The use of a credential is recorded, and a session's idle expiry slid, at most this often.
 const TOUCH_INTERVAL: SignedDuration = SignedDuration::from_mins(1);
+
+/// Whether a use at `now` is to be recorded over the `last` one. Asked before waiting to write,
+/// and again in the write transaction: another request may have recorded its own meanwhile.
+pub(super) fn use_is_due(last: Option<Timestamp>, now: Timestamp) -> bool {
+    last.is_none_or(|last| now.duration_since(last) >= TOUCH_INTERVAL)
+}
 
 /// Cookie attributes shared by setting and clearing the cookie.
 const COOKIE_ATTRIBUTES: &str = "HttpOnly; Secure; SameSite=Strict; Path=/";
@@ -89,7 +97,7 @@ impl Sessions {
         let now = self.clock.now();
         let hash = self.key.hash(TokenKind::Session, cookie_value);
         let (mut session, mut member) = self.live(&hash, now).await?;
-        if now.duration_since(session.last_seen_at) >= TOUCH_INTERVAL {
+        if use_is_due(Some(session.last_seen_at), now) {
             let idle_expires_at =
                 add(now, self.config.session_idle)?.min(session.absolute_expires_at);
             tracing::debug!(session = %session.id, "recording session activity");
@@ -126,11 +134,8 @@ impl Sessions {
             Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
             Err(err) => return Err(err.into()),
         };
-        match self.store.get_member(session.member).await {
-            Ok(member) if member.disabled_at.is_none() => Ok((session, member)),
-            Ok(_) | Err(StoreError::NotFound) => Err(AuthError::Unauthenticated),
-            Err(err) => Err(err.into()),
-        }
+        let member = active_member(&self.store, session.member).await?;
+        Ok((session, member))
     }
 
     async fn touch(
@@ -139,11 +144,13 @@ impl Sessions {
         now: Timestamp,
         idle_expires_at: Timestamp,
     ) -> Result<(), StoreError> {
-        let Some(turn) = self.store.write_turn_within(TOUCH_WAIT).await else {
+        let Some(mut tx) = begin_touch(&self.store).await? else {
             tracing::debug!(session = %id, "a write kept session activity from being recorded");
             return Ok(());
         };
-        let mut tx = turn.begin().await?;
+        if !use_is_due(Some(tx.session_last_seen(id).await?), now) {
+            return Ok(());
+        }
         tx.touch_session(id, now, idle_expires_at).await?;
         tx.commit().await
     }
@@ -214,6 +221,32 @@ impl Sessions {
     }
 }
 
+/// The transaction that records the use of a session, a browser's or an app's, or `None` when
+/// its turn doesn't come within [`TOUCH_WAIT`]: the next request records it then.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(super) async fn begin_touch(store: &Store) -> Result<Option<StoreTx>, StoreError> {
+    match store.write_turn_within(TOUCH_WAIT).await {
+        Some(turn) => turn.begin().await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The member a session is for, a browser's or an app's, if they may still sign in.
+///
+/// # Errors
+///
+/// [`AuthError::Unauthenticated`] for a disabled or missing member; storage failures.
+pub(super) async fn active_member(store: &Store, id: MemberId) -> Result<Member, AuthError> {
+    match store.get_member(id).await {
+        Ok(member) if member.disabled_at.is_none() => Ok(member),
+        Ok(_) | Err(StoreError::NotFound) => Err(AuthError::Unauthenticated),
+        Err(err) => Err(err.into()),
+    }
+}
+
 /// Starts a session for `member` in `tx`, the transaction of the ceremony that earned it:
 /// one committed after it could outlive a removal that came between. Returns the cookie
 /// value, which is shown only here. The ceremony's own audit entry records it.
@@ -243,7 +276,8 @@ pub(super) async fn start(
 }
 
 /// Ends every session of `member` but `keep` in `tx`, and audits `session.end` with how many
-/// were live, never which. Ending none is not audited.
+/// were live, never which. Ending none is not audited. Every app session of the member ends
+/// too, as [`end_apps`] says: `keep` is a browser's.
 ///
 /// # Errors
 ///
@@ -256,19 +290,64 @@ pub(super) async fn end_all_but(
     keep: Option<SessionId>,
 ) -> Result<(), AuthError> {
     let ended = tx.delete_sessions_for_member(member, keep, now).await?;
-    if ended == 0 {
-        return Ok(());
+    if ended > 0 {
+        audit(
+            tx,
+            now,
+            actor,
+            "session.end",
+            "member",
+            member,
+            AuditChanges::new().set("sessions", i64::from(ended)),
+        )
+        .await?;
     }
-    audit(
-        tx,
-        now,
-        actor,
-        "session.end",
-        "member",
-        member,
-        AuditChanges::new().set("sessions", i64::from(ended)),
-    )
-    .await
+    end_apps(tx, now, actor, member).await
+}
+
+/// Ends every app session of `member` in `tx`, those still waiting for their code included,
+/// and audits each that worked or waited.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(super) async fn end_apps(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    actor: &AuditActor,
+    member: MemberId,
+) -> Result<(), AuthError> {
+    let ended = tx.end_app_sessions(Some(member), now).await?;
+    audit_ended_apps(tx, now, actor, &ended).await
+}
+
+/// Audits `app_session.end` for each of `ended`, with whose it was and its label: a session
+/// that was never used leaves no row to read them from.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(crate) async fn audit_ended_apps(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    actor: &AuditActor,
+    ended: &[EndedAppSession],
+) -> Result<(), AuthError> {
+    for session in ended {
+        audit(
+            tx,
+            now,
+            actor,
+            "app_session.end",
+            "app_session",
+            session.id,
+            AuditChanges::new()
+                .set("member", session.member)
+                .set("label", session.label.as_str()),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 fn add(time: Timestamp, by: SignedDuration) -> Result<Timestamp, AuthError> {

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0574609ca75534e699bc9e0fa4a5b440da752cfe0602c192f600d201ce06da79 # shrinks to a = Some((Person, [])), b = Some((Person, [])), merger = Person

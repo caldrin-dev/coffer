@@ -5,8 +5,9 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentTokenId, MemberId, SessionId};
+use crate::ids::{AgentTokenId, AppSessionId, MemberId, SessionId};
 use crate::policy::TokenAreas;
+use crate::text::{is_blank_looking, is_format_char, is_visible};
 
 /// Why an identity value was rejected. Messages never echo the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -17,6 +18,11 @@ pub enum IdentityError {
     InvalidDisplayName,
     #[error("token name must be 1 to 64 characters without control characters")]
     InvalidTokenName,
+    #[error(
+        "app label must be 1 to 64 characters, one of them visible, without control, format or \
+         blank characters or line breaks"
+    )]
+    InvalidAppLabel,
     #[error("unknown role")]
     UnknownRole,
     #[error("unknown scope")]
@@ -307,12 +313,52 @@ label_type!(
     max = 64
 );
 
+/// [`parse_label`], refusing too what shows nothing, reorders text or breaks a line: control,
+/// format and blank-looking characters and the line and paragraph separators, anywhere in
+/// `input`, so none is trimmed away first. Something in it has to be visible: marks alone, such
+/// as variation selectors, show nothing. It has to stay on its line too ([`spreads`]).
+fn parse_app_label(input: &str, max: usize) -> Option<String> {
+    let hides = input.chars().any(|c| {
+        c.is_control()
+            || is_format_char(c)
+            || is_blank_looking(c)
+            || matches!(c, '\u{2028}' | '\u{2029}')
+    });
+    parse_label(input, max)
+        .filter(|label| !hides && label.chars().any(is_visible) && !spreads(label))
+}
+
+/// Whether `label` could take more room than its words. A page draws every space but the
+/// ordinary one as it is, so between two words there may be one of those and no other space.
+/// Marks pile up on their letter: four are more than any writing system in use needs.
+fn spreads(label: &str) -> bool {
+    label.split(is_visible).any(|between| {
+        let (spaces, marks): (Vec<char>, Vec<char>) =
+            between.chars().partition(|c| c.is_whitespace());
+        marks.len() > 4 || (spaces.len() > 1 && spaces.iter().any(|c| *c != ' '))
+    })
+}
+
+label_type!(
+    /// What an app calls the device it runs on. The app says it before anyone signed in, and
+    /// the member reads it to decide, so nothing in it may make it read as something else.
+    #[derive(Debug)]
+    AppLabel,
+    IdentityError::InvalidAppLabel,
+    max = 64,
+    rule = ", one of them visible, without control, format or blank characters or line breaks",
+    check = parse_app_label
+);
+
 /// How an actor authenticated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Via {
     /// A browser session, always named, so what ends a member's other sessions can keep
     /// the one that asked.
     Session(SessionId),
+    /// The phone app, signed in as the member with a passkey. It is the member in the
+    /// household's data, and never in what gives or takes access to it.
+    App(AppSessionId),
     Agent {
         token: AgentTokenId,
         scope: Scope,
@@ -336,28 +382,54 @@ impl Actor {
     pub fn effective_scope(&self) -> Scope {
         let ceiling = role_ceiling(self.role);
         match self.via {
-            Via::Session(_) => ceiling,
+            Via::Session(_) | Via::App(_) => ceiling,
             Via::Agent { scope, .. } => ceiling.min(scope),
         }
     }
 
     /// What this actor may change, as far as its scope and access allow: everything for a
-    /// session, the token's areas for an agent.
+    /// person, the token's areas for an agent.
     #[must_use]
     pub fn areas(&self) -> TokenAreas {
         match self.via {
-            Via::Session(_) => TokenAreas::Everything,
+            Via::Session(_) | Via::App(_) => TokenAreas::Everything,
             Via::Agent { areas, .. } => areas,
         }
     }
 
-    /// The session this actor acts through; none for an agent.
+    /// The browser session this actor acts through; none for the app or an agent.
     #[must_use]
     pub fn session(&self) -> Option<SessionId> {
         match self.via {
             Via::Session(session) => Some(session),
-            Via::Agent { .. } => None,
+            Via::App(_) | Via::Agent { .. } => None,
         }
+    }
+
+    /// The app session this actor acts through; none in a browser or for an agent.
+    #[must_use]
+    pub fn app(&self) -> Option<AppSessionId> {
+        match self.via {
+            Via::App(app) => Some(app),
+            Via::Session(_) | Via::Agent { .. } => None,
+        }
+    }
+
+    /// The agent token this actor acts through; none for a person.
+    #[must_use]
+    pub fn agent(&self) -> Option<AgentTokenId> {
+        match self.via {
+            Via::Agent { token, .. } => Some(token),
+            Via::Session(_) | Via::App(_) => None,
+        }
+    }
+
+    /// Whether the member acts, signed in with a passkey in a browser or in the app, and not
+    /// an agent for them. It isn't enough for what gives or takes access: that asks for a
+    /// browser session.
+    #[must_use]
+    pub fn is_person(&self) -> bool {
+        self.agent().is_none()
     }
 }
 
@@ -390,6 +462,103 @@ mod tests {
                 DisplayName::parse(bad),
                 Err(IdentityError::InvalidDisplayName)
             );
+        }
+    }
+
+    #[test]
+    fn an_app_label_cannot_hide_or_reorder_what_it_says() {
+        assert_eq!(
+            AppLabel::parse(" Zoë's phone ").unwrap().as_str(),
+            "Zoë's phone"
+        );
+        assert!(AppLabel::parse(&"é".repeat(64)).is_ok());
+        for (case, bad) in [
+            ("empty", "  "),
+            ("too long", &*"x".repeat(65)),
+            ("a new line", "a\nb"),
+            ("text reversed", "a\u{202e}b"),
+            ("a zero-width space", "a\u{200b}b"),
+            ("a byte order mark at the end", "a\u{feff}"),
+            ("a new line at the start", "\nphone"),
+            ("a new line at the end", "phone\r\n"),
+            ("a tab at the edge", " phone\t "),
+            ("a next-line control at the edge", "phone\u{85}"),
+            ("a Hangul filler alone", "\u{3164}"),
+            ("a Hangul choseong filler", "a\u{115f}b"),
+            ("a Hangul jungseong filler", "a\u{1160}b"),
+            ("a halfwidth Hangul filler", "a\u{ffa0}b"),
+            ("a blank Braille pattern", "\u{2800}"),
+            ("a line separator", "a\u{2028}b"),
+            ("a paragraph separator", "a\u{2029}b"),
+            ("a line separator at the edge", "phone\u{2028}"),
+        ] {
+            assert_eq!(
+                AppLabel::parse(bad),
+                Err(IdentityError::InvalidAppLabel),
+                "{case}"
+            );
+        }
+        // Labels stored already keep their rule.
+        assert!(TokenName::parse("a\u{200b}b").is_ok());
+    }
+
+    #[test]
+    fn an_app_label_shows_something() {
+        for (case, empty) in [
+            ("a variation selector", "\u{fe0f}"),
+            ("a variation selector of the supplement", "\u{e0100}"),
+            ("a combining grapheme joiner", "\u{34f}"),
+            ("a Khmer inherent vowel", "\u{17b4}"),
+            ("invisible characters around a space", "\u{fe0f} \u{34f}"),
+            ("a no-break space between them", "\u{fe0f}\u{a0}\u{fe0f}"),
+            ("a character for private use", "\u{e000}"),
+            ("an unassigned character", "\u{fff0}"),
+            ("a null notehead", "\u{1d159}"),
+            ("a blank hieroglyph", "\u{13441}"),
+        ] {
+            assert_eq!(
+                AppLabel::parse(empty),
+                Err(IdentityError::InvalidAppLabel),
+                "{case}"
+            );
+        }
+        for shown in ["❤\u{fe0f}", "नीला", "电话", "7", "…", "e\u{301}"] {
+            assert!(AppLabel::parse(shown).is_ok(), "{shown}");
+        }
+    }
+
+    /// A page draws wide spaces side by side as they are, so they can push the rest of a label
+    /// onto a line of its own, and marks on one letter pile up over the lines around it.
+    #[test]
+    fn an_app_label_stays_on_its_line() {
+        let wide = "\u{3000}".repeat(15);
+        let marks = "\u{301}".repeat(5);
+        for (case, bad) in [
+            ("ideographic spaces", format!("phone{wide}checked")),
+            ("two em spaces", "phone\u{2003}\u{2003}checked".to_owned()),
+            (
+                "a no-break space among others",
+                "phone \u{a0} checked".to_owned(),
+            ),
+            (
+                "wide spaces held apart by marks",
+                "phone\u{3000}\u{301}\u{3000}\u{301}\u{3000}checked".to_owned(),
+            ),
+            ("marks piled up", format!("phone{marks}")),
+        ] {
+            assert_eq!(
+                AppLabel::parse(&bad),
+                Err(IdentityError::InvalidAppLabel),
+                "{case}"
+            );
+        }
+        for shown in [
+            "iPhone de\u{a0}Zoé",
+            "愛\u{3000}電話",
+            "1\u{fe0f}\u{20e3} phone",
+            "e\u{302}\u{301}",
+        ] {
+            assert!(AppLabel::parse(shown).is_ok(), "{shown}");
         }
     }
 
