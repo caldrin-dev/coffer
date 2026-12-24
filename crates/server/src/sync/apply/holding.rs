@@ -109,7 +109,7 @@ impl Apply<'_> {
             let source = self.insert_source(&record, None).await?;
             let relisted = self.relisted.get(&record.provider_id);
             if let Some(bills) = relisted.map(|one| one.bills.clone()) {
-                // Of several, matching says which one's place it takes once it is bound.
+                // Of several, or of none, matching says where it goes once it is bound.
                 if let [bill] = bills[..] {
                     self.succeeded.insert(bill);
                     self.leave_as(bill, source).await?;
@@ -222,6 +222,9 @@ impl Apply<'_> {
             .collect();
         let named = |record: &Record| {
             let named = record.replaces.as_deref()?;
+            if self.only_its_name_is_refused(record) {
+                return None;
+            }
             let hold = holds.iter().find(|hold| hold.provider_txn_id == named)?;
             Some(Replaced::Transaction(stands_for(hold)))
         };

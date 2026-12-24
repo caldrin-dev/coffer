@@ -730,11 +730,20 @@ it replaces, and a record joins at most one transaction.
   another record of the fetch took it, the record goes on to M3. When the one named is
   new in the same fetch, it joins the transaction the naming record goes to. A name says
   nothing where a person said the two are two purchases, nor when the bill they said it of
-  is gone from the same fetch and this one, a new id for it, names the same record. What was said of
-  the bill is then said of the new id, whether the account is bound or not, and while unbound the new
-  id takes the bill's place, not the hold's. Where several bills are gone or several new ids name the
-  hold, nobody knows which is which: each new id keeps only that it isn't the hold. Two that a person
-  merged since are one purchase, and the name counts.
+  is gone from the same fetch and this one names the same record.
+  - It is that bill under a new id when it fits it: the same amount, at most 4 days apart, and
+    words that don't differ; and better than it fits the hold, which a tip may fit too, as in M4. The same
+    amount and key come first, then the days. What was said of the bill is then said of the new id,
+    whether the account is bound or not, and while unbound the new id takes the bill's place, not the
+    hold's. Where one fits several bills that are gone, or several new ids fit one, nobody knows which is
+    which: each keeps only that it isn't the hold.
+  - Otherwise nobody said anything of it, and nothing of the bill passes to it. With the hold gone too and
+    the record fitting it, one purchase is left and the name says which. With the hold still listed the name
+    is refused, and the record goes on to M3 as one that names nothing; one that fits the bill as well joins
+    nothing by its looks and is flagged (M6). Held while unbound, it takes no place, and once bound again
+    its name counts.
+
+  Two that a person merged since are one purchase, and the name counts.
 - **M3 Same amount, same non-empty key.** Records and candidates of one amount and
   key pair one for one: as many pairs as the 4 days allow, then the fewest days
   apart in total, then the earliest. A posted record goes to a hold of its connection

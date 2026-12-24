@@ -233,6 +233,9 @@ impl Apply<'_> {
         for one in &mut new {
             if let Some(relisted) = self.relisted.get(&one.record.provider_id) {
                 one.apart.extend(&relisted.apart);
+                if relisted.in_doubt {
+                    one.by_looks = ByLooks::Asks;
+                }
             }
         }
         let named = self.named_replacements(&new).await?;
@@ -457,7 +460,8 @@ impl Apply<'_> {
     /// For each of `new`, where the record it says it replaces is: in the same
     /// fetch, or stored in a transaction that no other record of this
     /// connection is still in. One parted from a record of the account goes to that one's in
-    /// the same way. A name says nothing where someone said the two are two purchases.
+    /// the same way. A name says nothing where someone said the two are two purchases, nor
+    /// where they said it of a bill this fetch takes back (see [`super::kept_apart::Relisted`]).
     async fn named_replacements(
         &mut self,
         new: &[Unplaced],
@@ -479,7 +483,8 @@ impl Apply<'_> {
                 found.push(Some(Replaced::Transaction(place)));
                 continue;
             }
-            let Some(named) = one.record.replaces.as_deref() else {
+            let named = one.record.replaces.as_deref();
+            let Some(named) = named.filter(|_| !self.only_its_name_is_refused(&one.record)) else {
                 found.push(None);
                 continue;
             };

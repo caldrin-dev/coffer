@@ -233,8 +233,8 @@ struct Apply<'a> {
     /// The transactions told apart from any other, while a provider account is being bound:
     /// what looks like one of them is asked about, never joined. A sync has none.
     ask_about: HashSet<TransactionId>,
-    /// The new records of this fetch that are a bill it takes back under a new id, though each
-    /// names a hold that someone said is another purchase, by their provider's id.
+    /// The new records of this fetch that name a hold someone said is another purchase than a
+    /// bill it takes back, by their provider's id.
     relisted: HashMap<String, kept_apart::Relisted>,
 }
 
@@ -584,15 +584,20 @@ impl Apply<'_> {
             })
             .await?;
         // What was said of the record it names is said of it: that is the same purchase, unless
-        // it was placed in another transaction, or is what someone told apart from that one.
-        if let Some(relisted) = self.relisted.get(&record.provider_id).cloned() {
+        // it was placed in another transaction, or is what someone told apart from that one. A
+        // name that is refused says so only of one placed in that transaction all the same.
+        let refused = self.only_its_name_is_refused(record);
+        let relisted = self.relisted.get(&record.provider_id);
+        if let Some(relisted) = relisted.filter(|_| !refused).cloned() {
             self.tell_of_relisted(source.id, &relisted).await?;
         } else if let Some(named) = record.replaces.as_deref()
             && let Some(earlier) = self.tx.find_source(self.connection, named).await?
             && earlier.provider_account == self.provider_account
-            && (transaction.is_none()
-                || earlier.transaction.is_none()
-                || transaction == earlier.transaction)
+            && if transaction.is_none() || earlier.transaction.is_none() {
+                !refused
+            } else {
+                transaction == earlier.transaction
+            }
         {
             self.tx.follow_replacement(earlier.id, source.id).await?;
         }

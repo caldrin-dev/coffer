@@ -28,6 +28,7 @@ mod lasting;
 mod merged;
 mod named;
 mod new_account_id;
+mod relisted;
 mod speed;
 mod told_apart;
 mod waiting;

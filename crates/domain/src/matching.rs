@@ -10,8 +10,9 @@
 //! `placing` holds the rules, `pairing` pairs purchases nothing but their day
 //! tells apart, `nearby` finds what lies near a record, `elsewhere` finds another
 //! provider's purchases of an amount just taken, `regrouping` finds what purchases
-//! of one amount could have been paired with instead, and `by_hand` finds which purchase
-//! entered by hand a reported one may be.
+//! of one amount could have been paired with instead, `by_hand` finds which purchase
+//! entered by hand a reported one may be, and `relisted` says whether a new record is one
+//! that is gone, under a new id.
 
 use jiff::civil::Date;
 
@@ -23,6 +24,7 @@ mod nearby;
 mod pairing;
 mod placing;
 mod regrouping;
+mod relisted;
 #[cfg(test)]
 mod tests;
 
@@ -30,6 +32,7 @@ pub use by_hand::{Shown, pair_by_hand, words_of};
 pub use elsewhere::Elsewhere;
 pub use placing::place;
 pub use regrouping::{REGROUPED_DAYS, Regrouping, Shared};
+pub use relisted::Relisting;
 
 /// The most transactions one is flagged with as a possible duplicate of: the
 /// nearest. A provider can report thousands of one amount and day, and a list of

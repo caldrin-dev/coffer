@@ -7,11 +7,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use coffer_domain::ids::{ConnectionId, SourceRecordId, TransactionId};
-use coffer_domain::matching::{DATE_TOLERANCE_DAYS, REGROUPED_DAYS};
+use coffer_domain::matching::{DATE_TOLERANCE_DAYS, REGROUPED_DAYS, Relisting};
 use coffer_store::{AccountRecord, KeptApart, ProviderAccountRecord, SourceRecord, StoreTx};
 use jiff::civil::Date;
 use jiff::{Span, Timestamp};
 
+use super::matching::incoming;
 use super::regrouping::{Changed, Reporter};
 use super::{Apply, Record};
 use crate::sync::SyncError;
@@ -193,18 +194,22 @@ pub(super) async fn flag_beside(
     apply.flag_regroupable(&account).await
 }
 
-/// What a new record of a fetch is under a new id: a bill the fetch takes back, which named the
-/// same hold and which someone said is another purchase than that hold.
+/// A new record of a fetch that names a hold, when the fetch takes back a bill which named it
+/// too and which someone said is another purchase than that hold. Its name joins it to nothing.
 #[derive(Debug, Clone)]
 pub(super) struct Relisted {
-    /// The bills taken back. With several, nobody knows which one it is.
+    /// The bills taken back that it is under a new id, going by what it says. With several,
+    /// nobody knows which one it is. Without any, nobody said anything of it.
     pub(super) bills: Vec<SourceRecordId>,
-    /// The transaction of the hold it names, which it isn't.
+    /// The transaction of the hold it names, which those bills aren't.
     hold: TransactionId,
     /// It is the only new record for the only bill, so all that was said of that is said of it.
     alone: bool,
     /// The transactions it was told apart from.
     pub(super) apart: Vec<TransactionId>,
+    /// It may as well be a bill taken back as the hold's own, which is still listed: joining
+    /// the bill's transaction would leave it beside the hold in silence, so a person is asked.
+    pub(super) in_doubt: bool,
 }
 
 impl Apply<'_> {
@@ -213,48 +218,89 @@ impl Apply<'_> {
         if self.vanished.is_empty() && self.vanishing.is_empty() {
             return Ok(());
         }
-        let mut naming: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut naming: BTreeMap<&str, Vec<&Record>> = BTreeMap::new();
         for record in records {
             if let Some(named) = record.replaces.as_deref() {
-                naming.entry(named).or_default().push(&record.provider_id);
+                naming.entry(named).or_default().push(record);
             }
         }
         for (named, by) in naming {
-            let Some(hold) = self.tx.find_source(self.connection, named).await? else {
+            let Some(named) = self.tx.find_source(self.connection, named).await? else {
                 continue;
             };
-            if hold.provider_account != self.provider_account {
+            if named.provider_account != self.provider_account {
                 continue;
             }
-            let mut told = self.tx.told_apart_naming(hold.id).await?;
+            let mut told = self.tx.told_apart_naming(named.id).await?;
             told.retain(|(bill, _)| self.is_vanished(bill));
             let Some(&(_, hold)) = told.first() else {
                 continue;
             };
-            let bills: Vec<SourceRecordId> = told.into_iter().map(|(bill, _)| bill).collect();
+            let listed = !self.is_vanished(&named.id);
+            let says = |source: SourceRecord| incoming(&Record::from_held(source), None);
+            let named = says(named);
+            let mut gone = Vec::with_capacity(told.len());
+            for (bill, _) in told {
+                gone.push((bill, says(self.tx.get_source(bill).await?)));
+            }
             let mut new = Vec::new();
-            for id in by {
+            for record in by {
+                let id = &record.provider_id;
                 if self.tx.find_source(self.connection, id).await?.is_none() {
-                    new.push(id);
+                    let one = incoming(record, None);
+                    let mut bills = Vec::new();
+                    let (mut either, mut fits_named) = (false, false);
+                    for (bill, says) in &gone {
+                        match Relisting::of(&one, says, &named) {
+                            Relisting::Gone => bills.push(*bill),
+                            Relisting::Either => either = true,
+                            Relisting::Named => fits_named = true,
+                            Relisting::Neither => {}
+                        }
+                    }
+                    // Both are gone and it fits the hold: one purchase is left, and its name
+                    // says which.
+                    if bills.is_empty() && !listed && (either || fits_named) {
+                        continue;
+                    }
+                    let in_doubt = bills.is_empty() && either;
+                    new.push((id, bills, in_doubt));
                 }
             }
-            let mut apart = vec![hold];
-            let mut alone = false;
-            if let ([bill], [_]) = (bills.as_slice(), new.as_slice()) {
-                alone = true;
-                apart.extend(self.tx.told_apart_from_record(*bill).await?);
+            let mut times: HashMap<SourceRecordId, usize> = HashMap::new();
+            for bill in new.iter().flat_map(|(_, bills, _)| bills) {
+                *times.entry(*bill).or_default() += 1;
             }
-            let relisted = Relisted {
-                bills,
-                hold,
-                alone,
-                apart,
-            };
-            let new = new.into_iter();
-            self.relisted
-                .extend(new.map(|id| (id.to_owned(), relisted.clone())));
+            for (id, bills, in_doubt) in new {
+                let mut apart = Vec::new();
+                let mut alone = false;
+                if !bills.is_empty() {
+                    apart.push(hold);
+                }
+                if let [bill] = bills[..]
+                    && times.get(&bill) == Some(&1)
+                {
+                    alone = true;
+                    apart.extend(self.tx.told_apart_from_record(bill).await?);
+                }
+                let relisted = Relisted {
+                    bills,
+                    hold,
+                    alone,
+                    apart,
+                    in_doubt,
+                };
+                self.relisted.insert(id.clone(), relisted);
+            }
         }
         Ok(())
+    }
+
+    /// Whether what `record` names isn't what it is a later form of, as far as anyone knows,
+    /// and nobody said anything of it: it is placed as one that names nothing.
+    pub(super) fn only_its_name_is_refused(&self, record: &Record) -> bool {
+        let relisted = self.relisted.get(&record.provider_id);
+        relisted.is_some_and(|one| one.bills.is_empty())
     }
 
     /// What someone said of the bills that `source`, just stored, is under a new id is said of
