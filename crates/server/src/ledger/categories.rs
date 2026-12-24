@@ -37,6 +37,9 @@ pub struct CategoryView {
     /// An archived category (or one in an archived group) takes no new
     /// splits; splits it already has stay.
     pub archived: bool,
+    /// `true` for what is big and not monthly, such as taxes or school: `getSpendingComparison`
+    /// keeps its spending apart from the everyday.
+    pub set_apart: bool,
 }
 
 impl CategoryView {
@@ -48,6 +51,7 @@ impl CategoryView {
             kind: record.kind,
             position: record.position,
             archived: record.archived_at.is_some(),
+            set_apart: record.set_apart,
         }
     }
 }
@@ -135,6 +139,9 @@ pub struct CategoryPatch {
     pub position: Option<u32>,
     /// `true` archives the category, `false` restores it.
     pub archived: Option<bool>,
+    /// `true` keeps its spending apart from the everyday when periods are compared, past ones
+    /// included. For what is big and not monthly, such as taxes or school.
+    pub set_apart: Option<bool>,
 }
 
 fn check_position(position: Option<u32>) -> Result<Option<u32>, LedgerError> {
@@ -385,6 +392,10 @@ impl Ledger {
         if let Some(archived) = patch.archived.filter(|archived| *archived != was_archived) {
             audited = audited.change("archived", was_archived, archived);
             changes.archived_at = Some(archived.then_some(now));
+        }
+        if let Some(set_apart) = patch.set_apart.filter(|apart| *apart != current.set_apart) {
+            audited = audited.change("set_apart", current.set_apart, set_apart);
+            changes.set_apart = Some(set_apart);
         }
         if audited.is_empty() {
             return Ok(CategoryView::new(&current));
