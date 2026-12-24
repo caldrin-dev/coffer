@@ -20,10 +20,43 @@ export function lastText(content) {
   return content.filter(({ type }) => type === 'text').at(-1)?.text ?? '';
 }
 
-export const noTokens = () => ({ fresh: 0, cached: 0, output: 0 });
+// What an adapter knows of a run before reading anything. Its `usage` has one entry for each
+// request, or for several to one model: { model, requests, fresh, cached, writes, output }, where
+// input is counted once, as fresh, as read from the cache or as written to it, and `writes` is by
+// how long the cache keeps it, since that sets its price. A count nobody gave is undefined.
+export const nothingRead = () => ({
+  model: undefined,
+  version: undefined,
+  calls: [],
+  // Requests the model answered.
+  turns: undefined,
+  // Looking for a tool, which isn't a call to coffer.
+  searches: undefined,
+  reply: '',
+  usage: undefined,
+  outside: [],
+  loaded: [],
+  limited: false,
+  finished: false,
+});
+
+const sum = (values) => values.reduce((total, value) => total + value, 0);
+
+// A sum with an unknown part is unknown, which JSON would keep as null if it were NaN.
+const known = (values) => (values.every(Number.isFinite) ? sum(values) : undefined);
+
+export function tokensOf(usage) {
+  if (!usage || usage.length === 0) return undefined;
+  return {
+    fresh: known(usage.map(({ fresh }) => fresh)),
+    cached: known(usage.map(({ cached }) => cached)),
+    written: known(usage.flatMap(({ writes }) => (writes ? Object.values(writes) : [undefined]))),
+    output: known(usage.map(({ output }) => output)),
+  };
+}
 
 export const totalTokens = (tokens) =>
-  tokens ? tokens.fresh + tokens.cached + tokens.output : undefined;
+  tokens ? known([tokens.fresh, tokens.cached, tokens.written, tokens.output]) : undefined;
 
 // Only these of our own environment: a variable set in a terminal can change what a client does.
 // And a client's day is the made-up household's, which is in UTC.

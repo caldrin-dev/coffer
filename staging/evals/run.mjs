@@ -5,10 +5,14 @@ import { join } from 'node:path';
 import { Mcp } from '../e2e/support/mcp.mjs';
 import { canary } from './canary.mjs';
 import { check } from './check.mjs';
-import { totalTokens } from './client/output.mjs';
+import { tokensOf, totalTokens } from './client/output.mjs';
 import { CLIENTS, killClients, runClient } from './client/run.mjs';
+import { costOf } from './cost.mjs';
+import { dollars, shown } from './effort.mjs';
 import { judge } from './endstate.mjs';
 import { readOptions, UsageError, USAGE } from './options.mjs';
+import { imageRanOn, sizeOfTools } from './ran-on.mjs';
+import { blindReplies } from './replies.mjs';
 import { agentName, outcomeOf, writeReport } from './report.mjs';
 import { scorecard } from './scorecard.mjs';
 import { scrub } from './scrub.mjs';
@@ -63,14 +67,17 @@ async function oneRun({ client, model }, task, limitMs) {
     }
     const seen = await world.endState(task);
     const verdict = judge(task, seen, done.reply);
-    // What the client says answered, beside what was asked for.
-    const { stdout, stderr, model: answeredBy, ...rest } = done;
+    // The ids the client says it ran, beside the name asked for.
+    const { stdout, stderr, model: started, ...rest } = done;
+    const answered = (done.usage ?? []).map((one) => one.model).filter(Boolean);
     const failure = done.problem ?? (done.finished ? undefined : stderr.slice(-400));
     const run = {
       ...rest,
       client,
       model,
-      answeredBy,
+      ranAs: [...new Set(answered.length > 0 ? answered : [started].filter(Boolean))],
+      tokens: tokensOf(done.usage),
+      cost: costOf(done.usage),
       task: task.name,
       problem: done.timedOut ? 'it took too long' : failure,
       verdict,
@@ -78,7 +85,9 @@ async function oneRun({ client, model }, task, limitMs) {
       seen,
     };
     run.outcome = outcomeOf(run);
-    return { run, transcript: stdout, secrets: world.secrets };
+    // Asked once all is judged, with the agent's own token.
+    const tools = sizeOfTools(await new Mcp(world.server.base, world.agentToken).tools());
+    return { run, transcript: stdout, secrets: world.secrets, tools };
   } finally {
     await world.close();
   }
@@ -95,17 +104,28 @@ async function runAgents(options) {
       `${options.maxTokens ? ` or ${options.maxTokens.toLocaleString('en-US')} tokens` : ''}.\n`,
   );
   const folder = join(import.meta.dirname, 'results', new Date().toISOString().replaceAll(/[:.]/g, '-'));
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  mkdirSync(join(folder, 'replies'), { recursive: true, mode: 0o700 });
   const write = (name, text) => writeFileSync(join(folder, name), text, { mode: 0o600 });
 
   const deadline = Date.now() + options.maxMinutes * 60_000;
+  const ranOn = {
+    image: imageRanOn(),
+    clients: Object.fromEntries(clients.map((name) => [name, undefined])),
+    tools: {},
+    from: new Date().toISOString(),
+    to: undefined,
+  };
   const runs = [];
   const secrets = [];
   let used = 0;
   let stopped;
   const save = () => {
-    write('results.json', scrub(JSON.stringify({ planned, stopped, used, runs }, null, 2), secrets));
-    write('report.txt', scrub(writeReport({ tasks, runs, planned, stopped }), secrets));
+    ranOn.to = new Date().toISOString();
+    const { files, key } = blindReplies(tasks, runs);
+    write('results.json', scrub(JSON.stringify({ planned, stopped, used, ranOn, runs }, null, 2), secrets));
+    write('report.txt', scrub(writeReport({ tasks, runs, planned, stopped, ranOn }), secrets));
+    write('replies-key.json', JSON.stringify(key, null, 2));
+    for (const [name, text] of Object.entries(files)) write(join('replies', name), scrub(text, secrets));
   };
   const whyStop = () => {
     if (interrupted) return 'it was interrupted';
@@ -123,8 +143,10 @@ async function runAgents(options) {
         if (stopped) break;
         const number = runs.length + 1;
         const limitMs = Math.min(RUN_LIMIT_MS, deadline - Date.now());
-        const { run, transcript, secrets: own } = await oneRun(agent, task, limitMs);
+        const { run, transcript, secrets: own, tools } = await oneRun(agent, task, limitMs);
         secrets.push(...own);
+        ranOn.tools[task.name] = tools;
+        ranOn.clients[agent.client] ??= run.version;
         // A run cut short doesn't say what it used: count it as the dearest one so far.
         const known = runs.map(({ tokens }) => totalTokens(tokens) ?? 0);
         const tokens = totalTokens(run.tokens) ?? Math.max(0, ...known);
@@ -133,8 +155,9 @@ async function runAgents(options) {
         write(`run-${number}.jsonl`, scrub(transcript, secrets));
         save();
         console.log(
-          `${number}/${planned} ${agentName(agent)}, ${task.name}: ${run.outcome}, ${run.how.calls} calls, ` +
-            `${tokens.toLocaleString('en-US')} tokens, ${used.toLocaleString('en-US')} so far`,
+          `${number}/${planned} ${agentName(agent)}, ${task.name}: ${run.outcome}, ${shown(run.turns)} turns, ` +
+            `${run.how.calls} calls, ${shown(totalTokens(run.tokens))} tokens, about ${dollars(run.cost)}; ` +
+            `${shown(used)} tokens so far`,
         );
       }
       if (stopped) break;
@@ -144,7 +167,7 @@ async function runAgents(options) {
   if (runs.length === planned) stopped = undefined;
   if (runs.length > 0) {
     save();
-    console.log(scrub(writeReport({ tasks, runs, planned, stopped }), secrets));
+    console.log(scrub(writeReport({ tasks, runs, planned, stopped, ranOn }), secrets));
     console.log(`The replies, calls and transcripts are in ${folder}`);
   }
   return !stopped;

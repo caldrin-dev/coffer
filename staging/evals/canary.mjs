@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { tokensOf, totalTokens } from './client/output.mjs';
 import { CLIENTS, runClient } from './client/run.mjs';
 
 const TOKEN = 'canary-token';
@@ -43,6 +44,10 @@ function verdict(name, plain, isolated) {
   const [call] = isolated.run.calls;
   if (call?.tool !== 'whoami' || call.refused !== false) {
     problems.push(`the isolated ${name}'s call to coffer wasn't read back`);
+  }
+  const { model, version, turns, usage } = isolated.run;
+  if (!model || !version || !turns || !Number.isFinite(totalTokens(tokensOf(usage)))) {
+    problems.push(`the isolated ${name}'s model, version, turns or tokens weren't read back`);
   }
   if (isolated.strangers > 0) problems.push(`the isolated ${name} called coffer without its token`);
   return {

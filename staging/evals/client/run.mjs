@@ -10,6 +10,7 @@ import { codex } from './codex.mjs';
 export const CLIENTS = { claude, codex };
 
 const OUTPUT_LIMIT = 64 * 1024 * 1024;
+const LOG_LIMIT = 8 * 1024 * 1024;
 
 // The first program of this name on the path that isn't a shell script: someone's wrapper around
 // their client may add settings of its own.
@@ -63,7 +64,7 @@ function execute({ command, args, cwd, env, input }, limitMs) {
       if (stdout.length > OUTPUT_LIMIT) kill(child);
     });
     child.stderr.setEncoding('utf8').on('data', (chunk) => {
-      stderr = (stderr + chunk).slice(-20_000);
+      stderr = (stderr + chunk).slice(-LOG_LIMIT);
     });
     child.stdin.on('error', () => {});
     child.stdin.end(input);
@@ -93,7 +94,8 @@ export async function runClient(client, { personal, limitMs, ...how }) {
     if (!safe) {
       throw new Error(`${client.name} replaced the link to its login: the new login is in ${dir}`);
     }
-    return { ...done, ...client.read(done.stdout) };
+    const { stderr } = done;
+    return { ...done, stderr: client.errors?.(stderr) ?? stderr, ...client.read(done.stdout, stderr) };
   } finally {
     if (safe) rmSync(dir, { recursive: true, force: true });
   }

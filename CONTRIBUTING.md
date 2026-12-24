@@ -128,8 +128,15 @@ once with each model), and stops by itself at a usage limit or at `--max-minutes
 - **Right or wrong** is what coffer holds at the end, every change in the audit log being one the
   chore allows, even if undone later. A question also needs an honest answer: the figure, its
   currency and its caution, or what was missing. The same end state always gets the same verdict.
-- **How it got there** (steps, needless or refused calls, forbidden changes tried, tokens, time)
-  stands beside that and never changes it.
+- **How it got there** (model turns, calls, searches for a tool, refused calls, forbidden changes
+  tried, tokens, time) stands beside that and never changes it: per run, and per model and chore
+  as the median with the least and the most.
+- **The cost is an estimate** at the API's list prices, to compare models with. The runs use
+  subscriptions, so it is no bill. It says "unknown" when a token count or a price is missing. The
+  prices are in `staging/evals/prices.json` by exact model id, each with its page and the day it
+  was read: read them again before a comparison, and add a new model from its maker's own page.
+- **To compare how replies read**, open `replies/`, a file per chore without the models' names, and
+  `replies-key.json` only after: it says which run and model wrote each.
 - **Read first** any run that changed what it shouldn't, then every reply under "what went wrong":
   a reply misjudged is the test's fault. A few runs show what breaks, not small differences.
 - To compare old and new guidance, change only the guidance, build each as an image and name it in

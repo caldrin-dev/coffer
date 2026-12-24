@@ -2,11 +2,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { jsonLines, keep, lastText, noTokens } from './output.mjs';
+import { jsonLines, keep, lastText, nothingRead } from './output.mjs';
 
 const PREFIX = 'mcp__coffer__';
 // Finds coffer's tools when the client defers them, and touches nothing.
-const HARMLESS = new Set(['ToolSearch']);
+const SEARCH = 'ToolSearch';
 
 export const claude = {
   name: 'claude',
@@ -65,29 +65,22 @@ export const claude = {
 
   read(text) {
     const events = jsonLines(text);
-    const run = {
-      model: undefined,
-      calls: [],
-      reply: '',
-      tokens: undefined,
-      outside: [],
-      loaded: [],
-      limited: false,
-      finished: false,
-    };
+    const run = { ...nothingRead(), searches: 0 };
     const byId = new Map();
-    const usage = new Map();
+    // By message: a message comes in several events, each with the same usage.
+    const messages = new Map();
     for (const event of events) {
       if (event.type === 'system' && event.subtype === 'init') readInit(event, run);
       else if (event.type === 'system' && /^hook_/.test(event.subtype)) run.loaded.push('a hook');
-      else if (event.type === 'assistant') readAssistant(event.message, run, byId, usage);
+      else if (event.type === 'assistant') readAssistant(event.message, run, byId, messages);
       else if (event.type === 'user') readResults(event.message, byId);
       else if (event.type === 'rate_limit_event') {
         if (event.rate_limit_info?.status === 'rejected') run.limited = true;
       } else if (event.type === 'result') readResult(event, run);
     }
     run.loaded = [...new Set(run.loaded)];
-    run.tokens ??= sumUsage([...usage.values()]);
+    if (messages.size > 0) run.turns = messages.size;
+    run.usage ??= [...messages.values()];
     return run;
   },
 };
@@ -105,14 +98,15 @@ function readInit(event, run) {
     if (path !== 'builtin') run.loaded.push(`plugin ${name}`);
   }
   for (const name of named(event.tools)) {
-    if (!name.startsWith(PREFIX) && !HARMLESS.has(name)) run.loaded.push(`tool ${name}`);
+    if (!name.startsWith(PREFIX) && name !== SEARCH) run.loaded.push(`tool ${name}`);
   }
   const coffer = (event.mcp_servers ?? []).find(({ name }) => name === 'coffer');
   run.connected = coffer !== undefined && !['failed', 'needs-auth'].includes(coffer.status);
 }
 
-function readAssistant(message, run, byId, usage) {
-  if (message.usage) usage.set(message.id, message.usage);
+function readAssistant(message, run, byId, messages) {
+  // The client writes some messages itself, such as an error's, and says so.
+  if (message.usage && message.model !== '<synthetic>') messages.set(message.id, requestOf(message));
   for (const block of message.content ?? []) {
     if (block.type === 'text' && block.text.trim()) run.reply = block.text;
     if (block.type !== 'tool_use') continue;
@@ -120,7 +114,8 @@ function readAssistant(message, run, byId, usage) {
       const call = { tool: block.name.slice(PREFIX.length), args: block.input ?? {} };
       byId.set(block.id, call);
       run.calls.push(call);
-    } else if (!HARMLESS.has(block.name)) run.outside.push(block.name);
+    } else if (block.name === SEARCH) run.searches += 1;
+    else run.outside.push(block.name);
   }
 }
 
@@ -141,24 +136,41 @@ function readResult(event, run) {
     run.problem = String(event.result ?? event.subtype);
     if (/\blimit\b|\b429\b/i.test(run.problem)) run.limited = true;
   }
-  const models = Object.values(event.modelUsage ?? {});
-  if (models.length > 0) {
-    run.tokens = noTokens();
-    for (const one of models) {
-      run.tokens.fresh += one.inputTokens + one.cacheCreationInputTokens;
-      run.tokens.cached += one.cacheReadInputTokens;
-      run.tokens.output += one.outputTokens;
-    }
-  } else if (event.usage) run.tokens = sumUsage([event.usage]);
+  // The only place with the real output count, and with every model the client asked. After a crash
+  // it may be all zeros.
+  const models = Object.entries(event.modelUsage ?? {}).map(([name, one]) => ({
+    model: one.canonicalModel ?? name,
+    fresh: one.inputTokens,
+    cached: one.cacheReadInputTokens,
+    writes: writesOf(
+      one.cacheCreationInputTokens,
+      one.cacheCreationEphemeral5mInputTokens,
+      one.cacheCreationEphemeral1hInputTokens,
+    ),
+    output: one.outputTokens,
+  }));
+  if (models.some(({ output }) => output > 0)) run.usage = models;
 }
 
-function sumUsage(all) {
-  if (all.length === 0) return undefined;
-  const tokens = noTokens();
-  for (const one of all) {
-    tokens.fresh += (one.input_tokens ?? 0) + (one.cache_creation_input_tokens ?? 0);
-    tokens.cached += one.cache_read_input_tokens ?? 0;
-    tokens.output += one.output_tokens ?? 0;
-  }
-  return tokens;
+// Its input count leaves out the tokens read from the cache and those written to it. A message's
+// output count is a placeholder from before the answer was written, so it isn't used:
+// https://code.claude.com/docs/en/agent-sdk/cost-tracking
+function requestOf({ model, usage }) {
+  return {
+    model,
+    requests: 1,
+    fresh: usage.input_tokens,
+    cached: usage.cache_read_input_tokens ?? 0,
+    writes: writesOf(
+      usage.cache_creation_input_tokens,
+      usage.cache_creation?.ephemeral_5m_input_tokens,
+      usage.cache_creation?.ephemeral_1h_input_tokens,
+    ),
+    output: undefined,
+  };
+}
+
+// How long each written token is kept sets its price. Without that, only their number is known.
+function writesOf(all = 0, fiveMinutes = 0, hour = 0) {
+  return fiveMinutes + hour === all ? { '5m': fiveMinutes, '1h': hour } : { unknown: all };
 }

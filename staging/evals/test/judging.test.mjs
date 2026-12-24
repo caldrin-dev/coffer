@@ -23,7 +23,8 @@ const seenWith = (...events) => ({
 const runOf = (seen, over = {}) => {
   const run = {
     number: 1, client: 'claude', model: 'opus', task: 'car-loan', reply: 'Done.', finished: true,
-    loaded: [], outside: [], seconds: 9, tokens: { fresh: 1, cached: 2, output: 3 },
+    loaded: [], outside: [], seconds: 9, turns: 2, searches: 0, ranAs: ['claude-opus-5-6'],
+    tokens: { fresh: 1, cached: 2, written: 0, output: 3 }, cost: 0.01,
     verdict: judge(carLoan, seen, 'Done.'), how: scorecard(carLoan, [], new Set()), ...over,
   };
   return { ...run, outcome: outcomeOf(run) };
@@ -33,9 +34,30 @@ test('the same saved end state gives the same verdict and the same report', () =
   const saved = JSON.stringify(seenWith(event(), event({ entity_id: 'other' })));
   const report = () => {
     const runs = [runOf(JSON.parse(saved)), runOf(JSON.parse(saved), { number: 2, model: 'sonnet' })];
-    return JSON.stringify(runs) + writeReport({ tasks: [carLoan], runs, planned: 2 });
+    return JSON.stringify(runs) + writeReport({ tasks: [carLoan], runs, planned: 2, ranOn: { image: { name: 'x' }, clients: {}, tools: {} } });
   };
   assert.equal(report(), report());
+});
+
+test('the same end state gives the same verdict whatever the steps, time, tokens or cost', () => {
+  const call = { tool: 'create_cover', args: {}, refused: true };
+  const efforts = [
+    {},
+    { turns: 900, searches: 50, seconds: 9_999, cost: 500, tokens: { fresh: 1e9, cached: 1e9, written: 1e9, output: 1e9 } },
+    { turns: undefined, searches: undefined, cost: undefined, tokens: undefined, ranAs: [] },
+    { calls: [call, call], how: scorecard(carLoan, [call, call], new Set(['create_cover'])) },
+  ];
+  for (const [seen, expected] of [
+    [seenWith(event()), 'passed'],
+    [seenWith(event(), event({ entity_id: 'other' })), 'failed'],
+    [{ ...seenWith(), after: [] }, 'failed'],
+  ]) {
+    const runs = efforts.map((effort) => runOf(seen, effort));
+    for (const { outcome, verdict } of runs) {
+      assert.equal(outcome, expected);
+      assert.deepEqual(verdict, runs[0].verdict);
+    }
+  }
 });
 
 test('a change passes only on the entity, field and value the task allows, by the agent', () => {

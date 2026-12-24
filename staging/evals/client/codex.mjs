@@ -2,9 +2,18 @@
 import { existsSync, lstatSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { isProblem, jsonLines, keep, lastText, noTokens } from './output.mjs';
+import { isProblem, jsonLines, keep, lastText, nothingRead, tokensOf } from './output.mjs';
 
 const LOGIN = 'auth.json';
+
+// Its events name neither the model nor each request, so they are read from its log: one line a
+// request, from the part of the log that holds no prompt, answer or account.
+const LOG = 'codex_otel.trace_safe';
+const REQUEST = new RegExp(
+  `^\\S+ +INFO ${LOG}: event\\.name="codex\\.sse_event" event\\.kind=response\\.completed input_token_count=`,
+);
+// What the API uses unless asked for another, and Codex doesn't say that it asks.
+const CACHE_KEPT = '30m';
 
 export const codex = {
   name: 'codex',
@@ -55,7 +64,7 @@ export const codex = {
         '-',
       ],
       input: prompt,
-      env: { ...env, HOME: home, CODEX_HOME: codexHome, COFFER_EVAL_TOKEN: token, ...extra.env },
+      env: { ...env, HOME: home, CODEX_HOME: codexHome, COFFER_EVAL_TOKEN: token, RUST_LOG: `error,${LOG}=info`, ...extra.env },
     };
   },
 
@@ -65,30 +74,36 @@ export const codex = {
     return !existsSync(login) || lstatSync(login).isSymbolicLink();
   },
 
-  read(text) {
-    const run = {
-      model: undefined,
-      calls: [],
-      reply: '',
-      tokens: undefined,
-      outside: [],
-      loaded: [],
-      limited: false,
-      finished: false,
-    };
+  read(text, log = '') {
+    const run = nothingRead();
+    let scripts = 0;
+    let used;
     for (const event of jsonLines(text)) {
-      if (event.type === 'item.completed') readItem(event.item, run);
+      if (event.type === 'item.completed') {
+        if (isScript(event.item)) scripts += 1;
+        else readItem(event.item, run);
+      }
       else if (event.type === 'turn.completed') {
         run.finished = true;
-        readUsage(event.usage, run);
+        used = usageOf(event.usage);
       } else if (event.type === 'turn.failed' || event.type === 'error') {
         run.problem = String(event.error?.message ?? event.message ?? event.type);
         if (/\blimit\b|\b429\b/i.test(run.problem)) run.limited = true;
       }
     }
+    // A script can look through the tools it was given, and nothing says whether it did.
+    if (scripts === 0) run.searches ??= 0;
+    else run.searches = undefined;
+    readLog(log, used, run);
     return run;
   },
+
+  // What it wrote to its error output, without the log asked for above.
+  errors: (log) => log.split('\n').filter((line) => !line.includes(` ${LOG}: `)).join('\n'),
 };
+
+// `exec` runs a script that can only call the tools it was given, each its own item too.
+const isScript = ({ type, tool }) => type === 'tool_call' && ['exec', 'wait'].includes(tool);
 
 function readItem(item, run) {
   if (item.type === 'agent_message') run.reply = item.text;
@@ -104,16 +119,42 @@ function readItem(item, run) {
       answer,
     });
   } else if (item.type === 'mcp_tool_call') run.outside.push(`${item.server}/${item.tool}`);
-  // `exec` runs a script that can only call the tools it was given, each its own item here.
-  else if (item.type === 'tool_call' && ['exec', 'wait'].includes(item.tool)) return;
+  else if (item.type === 'tool_call' && item.tool === 'tool_search') run.searches = (run.searches ?? 0) + 1;
   else if (!['reasoning', 'todo_list', 'error'].includes(item.type)) run.outside.push(item.type);
 }
 
-// Its input count holds the cached ones.
-function readUsage(usage, run) {
-  if (!usage) return;
-  run.tokens ??= noTokens();
-  run.tokens.fresh += usage.input_tokens - (usage.cached_input_tokens ?? 0);
-  run.tokens.cached += usage.cached_input_tokens ?? 0;
-  run.tokens.output += usage.output_tokens;
+// Its input count holds the tokens read from the cache and those written to it:
+// https://developers.openai.com/api/docs/guides/prompt-caching
+function usageOf(usage) {
+  if (!usage) return undefined;
+  const { input_tokens: input, cached_input_tokens: cached, cache_write_input_tokens: written = 0 } = usage;
+  return { fresh: input - cached - written, cached, writes: { [CACHE_KEPT]: written }, output: usage.output_tokens };
+}
+
+// The requests, if they add up to what the run says it used. If not, the run's own figure stands,
+// for a number of requests nobody knows.
+function readLog(log, used, run) {
+  const requests = [];
+  for (const line of log.split('\n')) {
+    if (!REQUEST.test(line)) continue;
+    const value = (name) => new RegExp(` ${name}="?([^" ]+)`).exec(line)?.[1];
+    run.version = value('app\\.version');
+    run.model = value('model');
+    requests.push({
+      model: run.model,
+      requests: 1,
+      ...usageOf({
+        input_tokens: Number(value('input_token_count')),
+        cached_input_tokens: Number(value('cached_token_count')),
+        cache_write_input_tokens: Number(value('cache_write_token_count')),
+        output_tokens: Number(value('output_token_count')),
+      }),
+    });
+  }
+  if (requests.length > 0) run.turns = requests.length;
+  // A run cut short was in the middle of a request that no line counts.
+  if (!used) return;
+  const agree = JSON.stringify(tokensOf(requests)) === JSON.stringify(tokensOf([used]));
+  const models = new Set(requests.map(({ model }) => model));
+  run.usage = agree ? requests : [{ model: models.size === 1 ? run.model : undefined, ...used }];
 }
