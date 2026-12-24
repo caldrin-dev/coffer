@@ -1,5 +1,6 @@
 //! The signed-in member's own passkeys, agent tokens and appearance.
 
+mod apps;
 pub(super) mod passkey_check;
 
 use std::collections::BTreeMap;
@@ -42,8 +43,6 @@ use crate::themes::{self, THEMES, Theme};
 
 /// Longest token lifetime the form accepts.
 const MAX_EXPIRY_DAYS: u32 = 3650;
-
-mod apps;
 
 pub fn routes() -> Router<AppState> {
     Router::new()

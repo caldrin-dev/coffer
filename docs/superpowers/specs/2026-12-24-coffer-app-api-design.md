@@ -63,9 +63,10 @@ here stands in its way.
 2. The app makes a verifier and a `state`, each 32 random bytes written in base64url, and opens, in an ephemeral
    session, `/app/sign-in?challenge=…&state=…&device=…` with the **begin header** `X-Coffer-App: 1`. `challenge` is the
    base64url SHA-256 of the verifier's ASCII text, not of its 32 raw bytes [4]. `device` is a label, never trusted.
-3. The page says what is about to happen: *"An app that calls itself 'Ada's phone' will see and change what you can in
-   this household. Only continue if you just started this in the coffer app."* It asks for the username and the
-   passkey. One prompt does it: the assertion is made for this app sign-in and nothing else.
+3. The page says what is about to happen: *"An app asks to be signed in as you. It will see and change what you can in
+   this household until you sign it out."*, then on a line of its own *"Name it gives itself: Ada's phone"*, so the
+   app's words are never part of a sentence of coffer's, then *"Only continue if you just started this in the coffer
+   app."* It asks for the username and the passkey. One prompt does it: the assertion is made for this app sign-in and nothing else.
 4. When it verifies, **one transaction** records the passkey's use, reads the member again, inserts the app session
    **not yet usable**, and audits it. The server then makes a code: 32 random bytes, kept in memory as a hash with
    that session's id and the challenge, for 60 seconds, usable once. The page goes to the callback with `code`,

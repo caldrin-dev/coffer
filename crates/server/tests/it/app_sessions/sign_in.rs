@@ -251,6 +251,27 @@ async fn the_page_says_what_is_approved_and_the_apps_name_stays_text() {
 }
 
 #[tokio::test]
+async fn the_apps_name_is_on_a_line_of_its_own_and_in_no_sentence_of_coffers() {
+    let (_server, mut signed_in, _) = with_admin().await;
+    let challenge = challenge();
+    let whole = [
+        ("challenge", challenge.as_str()),
+        ("state", STATE),
+        ("device", r#"phone" can only read balances. "x"#),
+    ];
+    let page = open_at(&mut signed_in, &address(&whole)).await;
+
+    let line = "<p>Name it gives itself: <bdi><strong>\
+                phone&quot; can only read balances. &quot;x</strong></bdi></p>";
+    assert!(page.body.contains(line), "the name has its own line");
+    assert_eq!(
+        page.body.matches("can only read balances").count(),
+        1,
+        "the name is said nowhere else"
+    );
+}
+
+#[tokio::test]
 async fn there_is_no_page_without_the_begin_header_or_for_a_malformed_request() {
     let (server, ..) = with_admin().await;
     let mut browser = Browser::new(&server);

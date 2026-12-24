@@ -22,8 +22,8 @@ use crate::http::pages::layout::{Frame, auth_card, key_icon, page};
 use crate::http::pages::{ApiJson, PageError};
 use crate::http::problem::{Problem, ProblemCode};
 
-/// The header only the app can add when it opens the page: a link sent to a member can't carry
-/// it.
+/// The header whoever opens the page must add: a link sent to a member can't carry it. It says
+/// nothing about which app opened it, since any app's sign-in sheet can add it.
 const BEGIN_HEADER: &str = "X-Coffer-App";
 
 pub(super) fn routes() -> Router<AppState> {
@@ -59,8 +59,8 @@ async fn sign_in_page(
                 "Start in the coffer app",
             )
             .with_detail(
-                "This page signs the coffer app in, and only the app can open it. If someone \
-                 sent you this link, close it."
+                "This page signs the coffer app in, and it is meant to be opened by the app. If \
+                 someone sent you this link, close it."
                     .to_owned(),
             ),
         ));
@@ -73,11 +73,12 @@ async fn sign_in_page(
     let look = state.appearance.look(None).await;
     let form = html! {
         p {
-            "An app that calls itself “"
-            // Kept apart, so a name written right to left can't reorder the sentence.
-            bdi { strong { (request.label().as_str()) } }
-            "” will see and change what you can in this household, as you, until you sign it out."
+            "An app asks to be signed in as you. It will see and change what you can in this \
+             household until you sign it out."
         }
+        // The app's words on a line of their own, so none can finish a sentence of coffer's,
+        // and kept apart, so a name written right to left can't reorder the line.
+        p { "Name it gives itself: " bdi { strong { (request.label().as_str()) } } }
         p { "Only continue if you just started this in the coffer app." }
         label.field {
             "Username"

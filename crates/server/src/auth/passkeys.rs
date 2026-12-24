@@ -38,6 +38,7 @@ use webauthn_rs::prelude::{
 
 use super::AuthError;
 use super::checks::Guarded;
+use super::identity::OpenPage;
 use sign_ins::SignIns;
 
 /// How long a begun ceremony may be finished.
@@ -214,8 +215,6 @@ impl Ceremony {
         }
     }
 }
-
-use super::identity::OpenPage;
 
 struct Pending {
     ceremony: Ceremony,

@@ -88,7 +88,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
 - `coffer-server` (`crates/server`): `config` and `secrets`; `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per
-  username), identity (`identity/passkey_use.rs`: a member's passkeys and signing in; `identity/app_sign_in.rs`:
+  username), identity (`identity/links.rs` issues enrollment links; `identity/passkey_use.rs`: a member's passkeys and signing in; `identity/app_sign_in.rs`:
   a passkey approving the phone app, with the one address its code goes to),
   `app_sessions.rs` (that code exchanged for the app's token, and the token's life),
   sessions, agent tokens, and in `checks.rs` the passkey asked for again before what outlives

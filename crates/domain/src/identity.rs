@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentTokenId, AppSessionId, MemberId, SessionId};
 use crate::policy::TokenAreas;
-use crate::text::is_format_char;
+use crate::text::{is_blank_looking, is_format_char};
 
 /// Why an identity value was rejected. Messages never echo the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -18,7 +18,10 @@ pub enum IdentityError {
     InvalidDisplayName,
     #[error("token name must be 1 to 64 characters without control characters")]
     InvalidTokenName,
-    #[error("app label must be 1 to 64 characters without control or format characters")]
+    #[error(
+        "app label must be 1 to 64 characters without control, format or blank characters or \
+         line breaks"
+    )]
     InvalidAppLabel,
     #[error("unknown role")]
     UnknownRole,
@@ -310,10 +313,16 @@ label_type!(
     max = 64
 );
 
-/// [`parse_label`], refusing format characters too, and both kinds anywhere in `input`:
-/// none is trimmed away first.
+/// [`parse_label`], refusing too what shows nothing, reorders text or breaks a line: control,
+/// format and blank-looking characters and the line and paragraph separators, anywhere in
+/// `input`, so none is trimmed away first.
 fn parse_app_label(input: &str, max: usize) -> Option<String> {
-    let hides = input.chars().any(|c| c.is_control() || is_format_char(c));
+    let hides = input.chars().any(|c| {
+        c.is_control()
+            || is_format_char(c)
+            || is_blank_looking(c)
+            || matches!(c, '\u{2028}' | '\u{2029}')
+    });
     parse_label(input, max).filter(|_| !hides)
 }
 
@@ -324,7 +333,7 @@ label_type!(
     AppLabel,
     IdentityError::InvalidAppLabel,
     max = 64,
-    rule = " without control or format characters",
+    rule = " without control, format or blank characters or line breaks",
     check = parse_app_label
 );
 
@@ -461,6 +470,14 @@ mod tests {
             ("a new line at the end", "phone\r\n"),
             ("a tab at the edge", " phone\t "),
             ("a next-line control at the edge", "phone\u{85}"),
+            ("a Hangul filler alone", "\u{3164}"),
+            ("a Hangul choseong filler", "a\u{115f}b"),
+            ("a Hangul jungseong filler", "a\u{1160}b"),
+            ("a halfwidth Hangul filler", "a\u{ffa0}b"),
+            ("a blank Braille pattern", "\u{2800}"),
+            ("a line separator", "a\u{2028}b"),
+            ("a paragraph separator", "a\u{2029}b"),
+            ("a line separator at the edge", "phone\u{2028}"),
         ] {
             assert_eq!(
                 AppLabel::parse(bad),

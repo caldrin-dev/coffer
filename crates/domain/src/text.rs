@@ -1,5 +1,15 @@
 //! What text from outside may hold.
 
+/// Whether `c` is a letter or symbol that shows nothing: the Hangul fillers and the blank
+/// Braille pattern. They are neither spaces, controls nor format characters.
+#[must_use]
+pub fn is_blank_looking(c: char) -> bool {
+    matches!(
+        c,
+        '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
+    )
+}
+
 /// Whether `c` is a Unicode format character (general category Cf, as of
 /// Unicode 15.1): invisible, it can hide text or make it read in another order.
 #[must_use]

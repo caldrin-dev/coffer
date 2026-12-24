@@ -1,9 +1,9 @@
 //! Idempotent creates. A client may send `Idempotency-Key` with a create:
 //! the first request with a key is performed, a retry with the same key and
 //! request gets the first response back, and a different request with the
-//! same key is refused. A key belongs to the credential that sent it (the
-//! session or one agent token): tokens of one member may see different
-//! accounts, so one never replays another's response.
+//! same key is refused. A key belongs to one agent token, or to the member
+//! themselves, whose browser sessions and phone apps share it: tokens of one
+//! member may see different accounts, so one never replays another's response.
 //!
 //! [`reserve`] records the key as pending in its own transaction; the
 //! service that creates the resource completes it (with the response) in

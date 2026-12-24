@@ -210,15 +210,21 @@
   exactly what that request said. The passkey approves that page and nothing else, once: it starts no
   browser session, and a browser's sign-in approves no app. The page has the default content
   security policy. The app's name for itself is anyone's text: it is escaped, set apart from the
-  sentence, refused if it holds control or format characters, and proves nothing, as the page says.
+  sentence on a line of its own, refused if it holds control, format or blank characters or line
+  breaks, and proves nothing, as the page says.
   Pending approvals are kept with the browser sign-ins, so a stranger can't push out a member's by
   naming them; a flood large enough to push out one kind pushes out both.
   The code goes only to one address compiled into coffer, which no request can change. It lives 60 seconds in memory
   as a hash, any try spends it, and it is worth nothing without the verifier the app kept, compared by
-  its SHA-256 in constant time. Every failed exchange answers the same. **What remains:** another app
-  on the phone can register the same private scheme, which the system's sign-in sheet and the
-  verifier cover; and the begin header follows redirects, so a false server can lead to the real
-  page. Only the app's own check that `iss` is the server it opened stops that.
+  its SHA-256 in constant time. Every failed exchange answers the same. **What remains:** a
+  hostile app on the phone can open this page itself, in its own sign-in sheet, with the begin
+  header and its own verifier, state and name. That is the whole flow run by another client, so
+  neither the verifier, the header, `iss` nor the sheet stops it, and the server can't tell it
+  from coffer's app (RFC 8252 §8.6): only the page's words and the member's passkey stand in the
+  way, and the account page shows the app and ends it. Another app can also register the same
+  private scheme, which the system's sign-in sheet and the verifier cover; and the begin header
+  follows redirects, so a false server can lead to the real page. Only the app's own check that
+  `iss` is the server it opened stops that.
 - **What outlives a session needs the passkey again** (spec §6.3), so a stolen signed-in
   browser can't take its member over: adding or removing a passkey, creating an agent token or
   widening its grants or areas, creating an invite or a re-enroll link, and raising a member to
@@ -424,9 +430,10 @@
     it names with their notes and splits, so a token granted only that account can then read
     them, whatever account they were written on. The member who binds decides that, and the
     bind's API description says it.
-  - Idempotency keys belong to the credential that sent them, so a token
-    never receives a stored response another token (or the member's
-    session) earned, and a create is authorized before its key is
+  - Idempotency keys belong to one agent token, or to the member themselves,
+    whose browser sessions and phone apps share them, so a token never receives
+    a stored response another token (or the member) earned, and a create is
+    authorized before its key is
     reserved, so a refused request leaves nothing behind.
 - **Agent tokens can never create, list or revoke tokens, nor issue
   enrollment links.** Those actions require a passkey session, so a leaked
@@ -683,7 +690,9 @@
   - The memory figures are estimates, from the growth of a debug test server's
     memory on macOS with software passkeys: about 1.6 KB a pending sign-in plus
     0.4 KB for each passkey. So a flood holds about 32 MB when members have one
-    passkey and 50 MB at both limits. About 120 MB, if every passkey had the
+    passkey and 50 MB at both limits. A phone app's pending approval holds about 0.5 KB
+    more, by arithmetic and not measured, for the page it approves: about 8 MB more if
+    every place held one. About 120 MB, if every passkey had the
     longest id allowed, is arithmetic. Linux and real authenticators weren't
     measured.
   - A sign-in expires 120 seconds after it began and is refused from then on.

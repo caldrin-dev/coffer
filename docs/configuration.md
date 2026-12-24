@@ -341,7 +341,9 @@ backup taken before the upgrade. To put a backup back, stop
 coffer, delete the database's `-wal` and `-shm` files, which belong to the file it replaces and
 would damage it, then copy it over the database. Restoring an older backup brings back agent tokens,
 their grants, areas and revocations as they were then, so check them on `/admin/members`
-afterwards.
+afterwards. It also brings back phone apps signed out since the backup, a lost or stolen
+phone's included, which stay signed in until they expire. No admin page lists them: every member
+should check "Phone apps" on `/account` afterwards, or use "Sign out every app" there.
 
 ### A missing or wrong server key
 
