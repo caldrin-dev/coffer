@@ -38,7 +38,7 @@ fn paid_and_held(home: &Home, item: PlannedItemId, on: Date) -> (i64, i64) {
 
 #[test]
 fn one_payment_under_the_name_pays_it_whole_up_to_twice_the_plan() {
-    for paid in [5, 85, 100, 112, 200] {
+    for paid in [25, 30, 85, 100, 112, 200] {
         let (mut home, power) = power(DAY, &[NOV, DEC]);
         home.pay("PRLV EDF", paid, NOV);
         assert_eq!(home.matches(), 1, "{paid} paid");
@@ -59,6 +59,79 @@ fn more_than_twice_the_plan_is_asked_about() {
     assert_eq!(home.whys(power, NOV), [NotLinked::AmountDiffers]);
     home.link(paid, power, NOV, 201);
     assert_eq!(paid_and_held(&home, power, NOV), (201, 0));
+}
+
+/// 5 of 100 may be a fee or a trial. A person can still say that it was all of the bill.
+#[test]
+fn less_than_a_quarter_of_the_plan_is_asked_about() {
+    for amount in [5, 24] {
+        let (mut home, power) = power(DAY, &[NOV]);
+        let paid = home.pay("PRLV EDF", amount, NOV);
+        assert_eq!(home.matches(), 0, "{amount} paid");
+        assert_eq!(home.get(power, NOV).held_minor, 100);
+        assert_eq!(home.whys(power, NOV), [NotLinked::AmountDiffers]);
+        assert_eq!(spent(&home), amount);
+        home.link(paid, power, NOV, amount);
+        assert_eq!(paid_and_held(&home, power, NOV), (amount, 0));
+        assert_eq!(spent(&home), 0);
+    }
+}
+
+/// 5 come on 10 January and the 85 of the electricity on the 26th. Due on the 10th, the bill is
+/// held and said, with the 5 as a question, until the 85 pay it. The 5 are then spending.
+#[test]
+fn a_small_charge_leaves_the_bill_to_the_payment_that_follows() {
+    let (jan, feb) = (date(2026, 1, 10), date(2026, 2, 10));
+    let (mut home, power) = power(date(2026, 1, 20), &[jan, feb]);
+    let small = home.pay("PRLV EDF", 5, jan);
+    let real = home.pay("PRLV EDF", 85, date(2026, 1, 26));
+    assert_eq!(home.matches(), 0);
+    assert_eq!(home.get(power, jan).held_minor, 100);
+    let caution = home.unpaid(power).unwrap();
+    assert_eq!((caution.dates, caution.first), (1, jan));
+    let asked = caution.may_be_paid_by.shown;
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].transaction, small);
+
+    home.input.day = date(2026, 1, 26);
+    assert_eq!(home.matches(), 1);
+    assert_eq!(home.pays(real), [jan]);
+    assert_eq!(paid_and_held(&home, power, jan), (85, 0));
+    assert_eq!(home.unpaid(power), None);
+    assert_eq!(home.get(power, feb).held_minor, 100);
+    assert_eq!(spent(&home), 5);
+}
+
+/// The same with the bill due on the 1st: the 26th is nearer to 1 February, which the 85 pay.
+/// January's stays held and said, with the 5 as its question, instead of closing in silence.
+#[test]
+fn a_small_charge_doesnt_hide_that_a_month_is_open() {
+    let (jan, feb) = (date(2026, 1, 1), date(2026, 2, 1));
+    let (mut home, power) = power(date(2026, 1, 26), &[jan, feb]);
+    let small = home.pay("PRLV EDF", 5, date(2026, 1, 10));
+    home.pay("PRLV EDF", 85, date(2026, 1, 26));
+    assert_eq!(home.matches(), 1);
+    assert_eq!(paid_and_held(&home, power, feb), (85, 0));
+    assert_eq!(home.get(power, jan).held_minor, 100);
+    let caution = home.unpaid(power).unwrap();
+    assert_eq!((caution.dates, caution.first), (1, jan));
+    assert_eq!(home.whys(power, jan), [NotLinked::AmountDiffers]);
+    home.link(small, power, jan, 5);
+    assert_eq!(paid_and_held(&home, power, jan), (5, 0));
+    assert_eq!(home.unpaid(power), None);
+}
+
+/// 85 of 100 are paid and the plan is cut to 40. Alone they would now be asked about, but they
+/// did pay it.
+#[test]
+fn a_lower_plan_leaves_what_was_paid() {
+    let (mut home, power) = power(DAY, &[NOV]);
+    home.pay("PRLV EDF", 85, NOV);
+    assert_eq!(home.matches(), 1);
+    home.item(power).dates[0].amount.minor_units = 40;
+    assert_eq!(paid_and_held(&home, power, NOV), (85, 0));
+    home.input.links.clear();
+    assert_eq!(home.matches(), 0);
 }
 
 /// Not even one of the planned amount to the cent: that it is the same is a coincidence.

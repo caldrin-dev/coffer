@@ -1,7 +1,7 @@
 //! What holds for any household: every bill is accounted for (I1), one payment has one owner
 //! (I3), and matching again, in any order or beside an item that fails, changes nothing (I7).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::ToSpan;
 use jiff::civil::{Date, date};
@@ -9,6 +9,8 @@ use proptest::prelude::{Just, Strategy, any, prop_oneof};
 use proptest::{collection, option, prop_assert, prop_assert_eq, proptest};
 
 use super::Home;
+use crate::bills::book::Book;
+use crate::bills::may_be::may_be;
 use crate::bills::{
     BillId, BillLink, BillSaid, BillState, BillsInput, LinkBasis, PaymentPart, SAID_FROM_DAYS,
     match_payments,
@@ -243,8 +245,18 @@ fn sums(of: impl Iterator<Item = (TransactionId, i64)>) -> BTreeMap<TransactionI
     sums
 }
 
+/// Every payment that may be a held bill's, those that aren't among the five shown too.
+fn in_question(input: &BillsInput) -> BTreeSet<TransactionId> {
+    let bills = crate::bills::Bills::new(input);
+    let book = Book::new(input);
+    let held = bills.iter().filter(|bill| bill.is_held);
+    let places = held.flat_map(|bill| may_be(&book, &book.bills[&bill.id]));
+    let payments = places.map(|at| book.payments[at].payment.transaction);
+    payments.collect()
+}
+
 proptest! {
-    /// I1. From the 5th day on a bill is closed or in its item's caution, and until the 60th day
+    /// I1.From the 5th day on a bill is closed or in its item's caution, and until the 60th day
     /// an open one is held.
     #[test]
     fn every_bill_is_closed_held_or_said(input in home()) {
@@ -304,12 +316,12 @@ proptest! {
             bill.payments.iter().map(|link| (link.transaction, link.amount_minor))
         }));
         let spent = sums(bills.spending().iter().map(|one| (one.transaction, one.amount.minor_units)));
+        let in_question = in_question(&input);
         for payment in &input.payments {
             let of = |sums: &BTreeMap<_, i64>| sums.get(&payment.transaction).copied().unwrap_or(0);
             let (linked, spent, amount) = (of(&linked), of(&spent), payment.amount.minor_units);
             prop_assert!(linked + spent <= amount);
-            let mut shown = bills.iter().flat_map(|bill| &bill.may_be_paid_by.shown);
-            if linked > 0 && !shown.any(|one| one.transaction == payment.transaction) {
+            if linked > 0 && !in_question.contains(&payment.transaction) {
                 prop_assert_eq!(linked + spent, amount, "the rest of it is spending");
             }
         }

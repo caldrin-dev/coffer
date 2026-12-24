@@ -77,6 +77,8 @@ impl DueDate {
     /// `is_approximate` when `amount` is only about what will be paid, as for electricity: one
     /// payment then pays the bill whole, and nothing is held for what it leaves of the amount.
     ///
+    /// A date that was paid keeps the `amount` it was paid at when the plan changes later.
+    ///
     /// # Errors
     /// [`BillsInputError::NotPositive`] when `amount` isn't above 0.
     pub fn new(

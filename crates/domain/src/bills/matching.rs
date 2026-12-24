@@ -14,6 +14,9 @@ use super::types::{BillId, BillLink, BillsInput, DueDate, LinkBasis};
 const ABOUT_PERCENT: i128 = 90;
 /// Up to this percentage of a bill nobody paid any of yet, a confirmed name pays it.
 const MOST_PERCENT: i128 = 200;
+/// From this percentage of an approximate bill a confirmed name pays it. Less is more likely a fee
+/// or a trial, and would close the whole bill.
+const LEAST_APPROXIMATE_PERCENT: i128 = 25;
 /// Up to this percentage of what is left, a confirmed name pays the rest of a bill paid in part,
 /// and one whose biller sells other things pays a bill.
 const MOST_OF_REST_PERCENT: i128 = 110;
@@ -122,8 +125,8 @@ enum Fit {
     PaysAPart,
 }
 
-/// `None` when it is too much, or a part that a biller who also sells other things isn't linked
-/// for.
+/// `None` when it is too much, too little for an approximate bill, or a part that a biller who
+/// also sells other things isn't linked for.
 fn fit(paid: &Paid<'_>, bill: &Standing<'_>, sells_more: bool) -> Option<Fit> {
     let most = if sells_more || bill.paid_minor > 0 {
         MOST_OF_REST_PERCENT
@@ -133,7 +136,9 @@ fn fit(paid: &Paid<'_>, bill: &Standing<'_>, sells_more: bool) -> Option<Fit> {
     let (percent, left) = (paid.amount() * 100, bill.left());
     if paid.amount() == left {
         Some(Fit::ToTheCent)
-    } else if percent > left * most {
+    } else if percent > left * most
+        || bill.due.is_approximate && percent < left * LEAST_APPROXIMATE_PERCENT
+    {
         None
     } else if percent >= left * ABOUT_PERCENT {
         Some(Fit::About)

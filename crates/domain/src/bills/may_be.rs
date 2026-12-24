@@ -14,7 +14,8 @@ pub const MOST_CANDIDATES: usize = 5;
 /// Why coffer didn't link a payment to a bill by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotLinked {
-    /// It isn't the bill's amount, or is more than a name may pay.
+    /// It isn't the bill's amount, or is more than a name may pay, or less than it may of an
+    /// approximate bill.
     AmountDiffers,
     /// It could be another item's too.
     SeveralBills,

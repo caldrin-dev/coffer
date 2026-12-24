@@ -97,6 +97,24 @@ fn two_bills_lower_the_two_largest_payments_of_a_month() {
     assert_eq!(taken(&home), 30 + 10 + 10);
 }
 
+/// 5 of 105 paid a bill of 10 in part. The other 100 may be the bill of 50, and so may five
+/// payments of 25, which are nearer to it and so the five shown. The 100 are in question all the
+/// same, and take 50 off the budget.
+#[test]
+fn a_payment_too_many_to_be_shown_is_in_question_too() {
+    let mut home = Home::on(NOV);
+    let (small, large) = (home.bill(10, &[NOV]), home.bill(50, &[NOV]));
+    let paid = home.pay("TRANSFER", 105, NOV);
+    let nearer = [(); 5].map(|()| home.pay("TRANSFER", 25, NOV));
+    home.link(paid, small, NOV, 5);
+    home.input.links[0].basis = LinkBasis::Agent;
+    assert_eq!(home.matches(), 0);
+    let asked = home.get(large, NOV).may_be_paid_by;
+    let shown: Vec<_> = asked.shown.iter().map(|one| one.transaction).collect();
+    assert_eq!((shown, asked.others), (nearer.to_vec(), 1));
+    assert_eq!(taken(&home), 50 + 5 * 25);
+}
+
 #[test]
 fn a_bill_lowers_one_payment_in_each_month() {
     let mut home = films();

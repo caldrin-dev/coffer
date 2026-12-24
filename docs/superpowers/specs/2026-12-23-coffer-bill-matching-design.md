@@ -40,9 +40,10 @@ so can a person. coffer has the first and doesn't read it, and has no place to k
    - *Confirmed name.* The bank's text has a name that a member confirmed for the item (§4). All of the bill or
      more closes it. Less pays a part, and the rest stays open until it is paid or somebody says "that was all".
      More than twice the bill, or over a tenth more than the rest of one paid in part, is asked about. With no
-     open date in those days, it pays the oldest open one. An approximate bill is paid whole by up to twice its amount, so
-     it is never paid in part. A second payment in the month pays an older date that is open, or one due within 7 days.
-     Otherwise it is spending.
+     open date in those days, it pays the oldest open one. An approximate bill is paid whole by a quarter of its amount up
+     to twice it, so it is never paid in part. Less than a quarter is asked about: of 100 planned, 30 in summer pay it, and
+     5 may be a fee. A second payment in the month pays an older date that is open, or one due within 7 days. Otherwise it
+     is spending.
    - *Exact amount.* The item has no confirmed name, the bill isn't approximate, the payment is in its category or not filed yet, it is the
      bill's amount to the cent with nothing paid of it yet, and no other item has a bill of that amount in its category
      from 60 days before the payment to 60 days after.
@@ -138,6 +139,7 @@ CREATE TABLE bill_payments (
 | `bill_refusals (transaction_id, item_id)` | "This payment isn't that bill's", by whom and when |
 | `bill_names (item_id, words)` | A name, `sells_more`, `proposed` or `confirmed`, by whom and when. A proposed one also holds whether the agent proposes that the bill is approximate |
 | `planned_item_versions.is_approximate` | The mark. It is the item's, and counts from a month on, like its amount |
+| `bill_amounts (item_id, due_on)` | The amount and currency a paid bill was paid at, kept when the plan changes for its month |
 | `cover_dates (cover_id, due_on, minor_units)` | What a cover takes from each date of a bill (§8) |
 | `planned_items.paid_outside_from` | From this date on, coffer can't see this item's payments (§6) |
 | `planned_items.owed_from` | Bills before it are history and owe nothing. Replaces `before_history` and `bill_history_missing` |
@@ -151,7 +153,16 @@ transaction before it.
 **From which month the mark counts.** Marking counts from the month of the item's first open bill, so what was paid of it in
 part is then all of it. Taking the mark off counts from the month asked for, but never from one up to the last bill that is
 paid only because it is approximate: what was paid stays paid. October's 100 were paid with 85, and November's are open:
-the mark can come off from November on. A bill still open in an earlier month stays approximate.
+the mark can come off from November on. A bill still open in an earlier month stays approximate. One limit: if the bank had
+withdrawn the 85 on the day the mark came off, October's bill was open and lost the mark too. Once the 85 are back, 15 are
+open, held and said.
+
+**A new amount judges only bills that aren't paid yet.** A paid bill never opens because the plan changed. January's 100 were
+paid with 100 on the 3rd, and the plan is then raised to 112 from January: January stays paid at 100, and February is planned at 112. Or
+85 paid it under its name and the plan is cut to 40: it stays paid. So the write that changes the amount keeps, in `bill_amounts`, the amount
+of each paid bill from that month on, and leaves its links alone. The rules can't do this by themselves: they read links and today's
+plan, and 100 paid of 112 looks the same whether the plan was raised before the payment or after. If the payment goes later,
+the bill is open again at the amount kept.
 
 A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
 can be linked: one debit for two policies is two links. The links of a transaction never add up to more than it. A link
@@ -230,10 +241,10 @@ Each write is audited with member and agent, and coffer's own links as `system:b
 | Its splits or category change | A link by name or by hand stays. One by exact amount is judged again |
 | The bank changes the amount | A link by hand stays, for at most the new amount. coffer's is judged again |
 | It becomes a transfer between counted accounts | The link counts for nothing while that stands (T6) |
-| The bill's amount, currency or category changes | It counts from a month on. coffer's links from that month on are judged again |
+| The bill's amount, currency or category changes | It counts from a month on, for the bills not paid yet: coffer's links to them are judged again. A paid bill never opens for it: it keeps its links and the amount and currency it was paid at (§5) |
 | The schedule changes | Earlier months keep their dates. In the first month of the new one, links, answers and covers move by order, the first to the first. What has no date left ends, its payment is matched again, and the answer to the `PATCH` lists it |
-| An item is marked approximate | Open bills with a link are paid, from the month of §5 on. Links stay. The others are matched again |
-| The mark is taken off | It counts from the month of §5 on, so no paid bill opens and no link goes |
+| An item is marked approximate | Open bills with a link are paid, from the month of §5 on. Links stay. The others are matched again. The answer lists each bill this closes and what it frees: with 100 paid of a rent of 1,000 in each of three months, three bills and 2,700 |
+| The mark is taken off | It counts from the month of §5 on, so no paid bill opens and no link goes. A bill whose payment is withdrawn on that day isn't paid (§5) |
 | A name is confirmed | What is linked stays. Open bills are matched again |
 | A name, or its "also sells", is changed or removed | coffer's links by name of that item are judged again. The answer lists the bills this opens |
 | The item is paused | It owes nothing. Its links and names stay, so its payments aren't taken for another's. Resuming moves `owed_from` to that month |
@@ -276,6 +287,9 @@ much of it is held, how much no longer is, and `may_be_paid_by`. For example "Cl
 much as it is above what the bill holds. In a category and month there are no more of those than held bills that may be
 meant. Until it is answered only this caution says so.
 
+**An approximate bill that was paid says how much:** "paid 30 of about 100", with "Not this bill" beside it, on the forecast page and
+in the API. A wrong charge of a quarter of the plan or more closes the bill by itself, and this line is where a person sees it.
+
 **What always holds,** as property tests:
 
 - **I1. Nothing goes in silence.** On every day each bill from `owed_from` on is closed by a link or by somebody's
@@ -294,7 +308,7 @@ meant. Until it is answered only this caution says so.
 
 I5 was tried on its arithmetic, with covers, part payments and dates that end: 400,000 random categories, up to six
 answers in a row each. None failed. The tests of the code have two budgets and payments split between them, and passed
-with 100,000 households each. Six things can raise the need, because they bring something new:
+with 100,000 households each, and I3 with 1,000,000. Six things can raise the need, because they bring something new:
 
 - "still owed" after the 60 days;
 - any other answer about a bill no longer held;
@@ -368,7 +382,8 @@ and more. Without confirmed names neither changes anything, since both work thro
 | A member answers, no names: answers, needless days | 33, 24 % | 33, 24 % | 33, 24 % |
 
 This is the best case for approximate bills: every bill that varies is marked on the day its name is confirmed, and none is
-ever above 140 % of its plan or paid in two parts.
+ever above 140 % or under 60 % of its plan, or paid in two parts. Asking under a quarter of the plan was added later. The table
+was run again with it, and no figure changed. No household has such a small charge, so the quarter is a choice, not a measurement.
 
 The new design's rows can be run again on the same households:
 `cargo test -p coffer-domain --lib the_whole_table -- --ignored --nocapture`.
@@ -385,7 +400,11 @@ carry over.
   little, against main's 208.
 - A bill paid a little short, or planned a little too high, stays open for the rest until somebody answers, unless it is
   approximate.
-- An approximate bill of which only a part was paid is closed without a word: with 5 paid of 100, nothing is held.
+- An approximate bill is closed by a wrong charge under its biller's name of a quarter of the plan or more: with 30 paid of 100,
+  nothing is held. The real payment then closes a date due within 7 days, or is spending. Nothing asks, but the bill says "paid 30 of about 100".
+  Less than a quarter is asked about.
+- When an approximate bill is due on the 1st and always paid on the 26th, the payment is nearer to the next date and pays that
+  one. The first date then stays open, held and said until somebody answers.
 - A wrong "paid another way" hides a bill, and nothing can catch that: with one wrong answer in ten, 14 % of the bills
   never paid.
 - Paying the oldest open date closes a missed bill a little more often: 1.3 % silent instead of 1.0 (measured when 90 % closed a bill).
@@ -460,13 +479,13 @@ Each step is one pull request. Main may release after every step but 8, which wa
 | 0. **Look at real data,** read-only, on a copy, as decided in §15. Counts only: for each bill the share of past payments with a word of its own and the share filed by the day they posted, how far amounts swing, and each budget's rollover by the old and the new rule. If fewer than half of the bills get a name, return to §4 | Nothing |
 | 1. **The rules, pure:** `coffer-domain::bills` with names, `match_payments`, `Bills` and rule 7; I3, I5 and I7; the households of §9 with a ceiling on silent bills | Nothing |
 | 2. **The schedule by month** | A new day no longer rewrites past dates |
-| 3. **Tables and migration.** Settlements are copied, and a settlement now writes the old row and the answer | Nothing, but going back needs the backup |
-| 4. **Matching on every write,** item by item, through `bills_to_match` | Nothing: nobody reads a link |
+| 3. **Tables and migration.** Settlements are copied, and a settlement now writes the old row and the answer. `bill_amounts` is made here | Nothing, but going back needs the backup |
+| 4. **Matching on every write,** item by item, through `bills_to_match`. A change of the plan's amount keeps that of each paid bill (§5) | Nothing: nobody reads a link |
 | 5. **The first matching,** as a job, and the openings of budgets | Nothing |
-| 6. **Names:** API, the agent's proposals and the form. Security review. The new bills can now be compared with today's answers on a real household, which is a gate | The form, which says that names count from a later version |
+| 6. **Names:** API, the agent's proposals and the form. Marking a bill approximate answers with what it closes and frees (§7). Security review. The new bills can now be compared with today's answers on a real household, which is a gate | The form, which says that names count from a later version |
 | 7. **Every reader reads `Bills`,** still built by today's rules: forecast, free money, projection, buckets, needs a look, closed months, rollovers, plan report | Nothing: every existing test passes unchanged |
 | 8. **Answers:** the bills API, whose writer refuses an agent's change of a member's link, answer or refusal. Security review. **No release** | Answers that the forecast doesn't read yet |
-| 9. **The builder is swapped:** `Bills` comes from links and answers, with covers by date. The cautions and the forecast page change (a breaking API change), and the new MCP tools replace the settlement tools. I1, I2, I4 and I6 run over the whole | The new rules |
+| 9. **The builder is swapped:** `Bills` comes from links and answers, with covers by date. The cautions and the forecast page change, and an approximate bill says "paid 30 of about 100" (§8) (a breaking API change), and the new MCP tools replace the settlement tools. I1, I2, I4 and I6 run over the whole | The new rules |
 | 10. **Clean up.** The old matching, the settlement endpoints and their table go, R9a to R9c are rewritten, the agent guide says how to answer | The old endpoints are gone |
 
 ## 15. The owner's decisions
@@ -477,8 +496,8 @@ Each step is one pull request. Main may release after every step but 8, which wa
    bill every month.
 2. **A bill is paid when its full amount is.** Example: of a rent of 1,000, 920 are paid: 80 stay held and said until they
    are paid or somebody says "that was all". By itself it costs about 5 more answers a year than closing at 90 %.
-   **A bill marked approximate is paid by one payment,** at any amount up to twice the plan under its confirmed name, or by
-   any link by hand. Example: electricity is planned at 100 and 85 are paid. It is paid, the 15 are free, and next month is
+   **A bill marked approximate is paid by one payment,** from a quarter of the plan up to twice it under its confirmed name, or
+   by any link by hand. Example: electricity is planned at 100 and 85 are paid. It is paid, the 15 are free, and next month is
    planned at 100 again. A member marks it, in the form for names, and an agent may propose it. With it a year takes about
    13 answers instead of 20 (§9). The cost: if the biller takes the money in two parts, the first closes the bill.
 3. **An unanswered bill is held for 60 days,** then only said, unless someone answers "still owed" or a later date was paid
