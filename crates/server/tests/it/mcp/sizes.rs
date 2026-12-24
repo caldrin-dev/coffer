@@ -11,7 +11,7 @@ use super::parity::{api, household, listed_tools};
 use super::rpc;
 
 /// The whole list, which a client may put in a model's context before anything is asked.
-const LIST_LIMIT: usize = 150_000;
+const LIST_LIMIT: usize = 95_000;
 /// The same without the descriptions: names, annotations and the schemas of the arguments.
 const LIST_WITHOUT_DESCRIPTIONS_LIMIT: usize = 65_000;
 /// The longest page there is, 200 categorized transactions.
@@ -85,6 +85,12 @@ async fn a_page_and_a_batch_stay_small_and_say_what_they_leave_out() {
     let (listed, filed) = (characters(&page), characters(&batch));
     assert!(listed <= PAGE_LIMIT, "a page: {listed}");
     assert!(filed <= BATCH_LIMIT, "a batch of 40: {filed}");
+    // The most rows an agent is told to ask for, and what it gets when it doesn't say.
+    for (arguments, most) in [(json!({"limit": 100}), 45_000), (json!({}), 30_000)] {
+        let case = arguments.to_string();
+        let page = characters(&text_of(server, write, "list_transactions", arguments).await);
+        assert!(page < most, "a page of {case}: {page}");
+    }
 
     let parsed = |text: &str| serde_json::from_str::<Value>(text).unwrap();
     let (page, full, batch) = (parsed(&page), parsed(&full), parsed(&batch));

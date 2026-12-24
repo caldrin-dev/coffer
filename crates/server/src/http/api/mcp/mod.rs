@@ -79,6 +79,12 @@ const INSTRUCTIONS: &str = "coffer holds one household's accounts, balances, tra
     A description may name an operation of coffer's REST API in camelCase, such as \
     `settlePlanItem`: it is a tool here only if it is listed.";
 
+/// Each tool's name with the `operationId` of its row.
+#[cfg(feature = "testkit")]
+pub(in crate::http) fn operations_for_tests() -> Vec<(&'static str, &'static str)> {
+    tools::operations_for_tests()
+}
+
 /// The router of the endpoint.
 pub(in crate::http) fn router(state: &AppState) -> Router<AppState> {
     let handler = Handler {
@@ -186,7 +192,10 @@ fn tools_for(context: &RequestContext<RoleServer>) -> Result<ListToolsResult, Er
         tracing::error!(%error, "the tool list could not be built");
         ErrorData::internal_error("the tool list could not be built", None)
     })?;
-    Ok(ListToolsResult::with_all_items(listed))
+    let mut result = ListToolsResult::with_all_items(listed);
+    // A client takes a list that doesn't say for one any caller may be shown.
+    result.cache_scope = Some(rmcp::model::CacheScope::Private);
+    Ok(result)
 }
 
 impl rmcp::ServerHandler for Handler {

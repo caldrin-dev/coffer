@@ -73,6 +73,14 @@ pub fn router_with_test_routes(state: AppState, extra: Router<AppState>) -> Rout
     layered(routes(&state).merge(extra), state)
 }
 
+/// Each MCP tool's name with the `operationId` of the operation it calls, read from the
+/// tools themselves: how a test ties a tool to its operation without a table of its own.
+#[cfg(feature = "testkit")]
+#[must_use]
+pub fn mcp_tool_operations() -> Vec<(&'static str, &'static str)> {
+    api::mcp::operations_for_tests()
+}
+
 fn routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .merge(api::router())

@@ -48,7 +48,7 @@ pub struct ThresholdList {
     operation_id = "getHouseholdSettings",
     tag = tags::HOUSEHOLD,
     description = "The settings: each currency's emergency fund (`setEmergencyFund`; a \
-                   forecast has no number while a currency in use has none), whether planned \
+                   forecast holds nothing back in a currency without one), whether planned \
                    income counts, the default horizon, \
                    when a balance counts as stale, the display currency net worth is shown \
                    in (`null` until an admin sets it: it is never guessed), and the time zone \
@@ -125,7 +125,8 @@ pub(super) async fn update(
                    (`months_of_outflows`, 1 to 60) of that currency's planned recurring outflows \
                    whose `tier` is `must_pay` or `essentials`, \
                    counted from a forecast's `as_of`. A forecast applies it to that currency's \
-                   totals only, and has no number while a currency in use has none. A currency \
+                   totals only, and holds nothing back in a currency without one, with the \
+                   caution `emergency_fund_not_set`. A currency \
                    the household doesn't use yet may have one; it changes no answer until it is \
                    in use. Audited with the old and new target; the same target again writes \
                    nothing. A target out of range is 422; an unknown code, or a code not written \

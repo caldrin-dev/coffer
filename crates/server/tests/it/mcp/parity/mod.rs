@@ -1,7 +1,10 @@
 //! That each tool answers what its API operation answers; what the tools look like is in
-//! `schemas.rs`, and what reviewing through them does in `review.rs`.
+//! `schemas.rs`, what reviewing through them does in `review.rs`, what a wrong call is told
+//! in `mistakes.rs`, and the words a model works from in `guide.rs`.
 
 mod covers;
+mod guide;
+mod mistakes;
 mod review;
 mod schemas;
 
@@ -406,7 +409,9 @@ fn plan_cases(household: &Household) -> Vec<Case> {
                      "amount": {"minor_units": 3_000, "currency": "USD"},
                      "direction": "outflow",
                      "schedule": {"type": "one_off", "on": "2026-11-05"}});
-    let change = json!({"name": "The rent"});
+    let change = json!({"name": "The rent", "effective_from": "next_month",
+                        "schedule": {"type": "recurring", "every": 1, "unit": "months",
+                                     "anchor_on": "2026-01-28"}});
     let mut changed = change.clone();
     changed["item_id"] = json!(item);
     let month = json!({"item_id": item, "month": "2026-10"});

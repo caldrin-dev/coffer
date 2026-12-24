@@ -69,8 +69,8 @@ pub struct ForecastSettingsPatch {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct HouseholdSettings {
     /// Each currency's emergency fund target, sorted by currency; a currency missing has
-    /// none. A forecast has no number while a currency in use lacks one: a silent target of
-    /// 0 would overstate what can be invested. A token without the access a forecast needs
+    /// none, and a forecast then holds nothing back in it and says so with the caution
+    /// `emergency_fund_not_set`. A token without the access a forecast needs
     /// reads `null` whether or not any is set.
     #[schema(required)]
     pub emergency_funds: Option<Vec<EmergencyFund>>,

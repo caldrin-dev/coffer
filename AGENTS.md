@@ -91,7 +91,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `view` of a page of transactions and of a batch, the default of the tools) and, in `api/mcp/`, its tools over
   MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
   then by what they change `write.rs`, `categories.rs` and `plan.rs`, with what creates share in
-  `create.rs`; `schema.rs`, the schema of a tool's arguments read from the OpenAPI document), `health`,
+  `create.rs`, each row with its own short description; `schema.rs`, the schema of a tool's
+  arguments read from the OpenAPI document), `api/explain.rs` (why a request was refused, from the
+  schema's names alone), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,
   Activity, More: inline links on a wide screen, a bar fixed to the bottom of a phone's),
   whose `home.rs` is Home at `/`, read-only (net worth with its change this month and
@@ -354,10 +356,12 @@ a throwaway server and seed. What holds it together:
   `/api`. Request, query, path and response types derive `ToSchema` or
   `IntoParams`; no `serde_json::Value` in any of them. Extract with
   `TypedJson`, `TypedQuery` and `TypedPath` (`http/api/extract.rs`), whose
-  rejections never echo input. Errors are `Problem`s with a `ProblemCode`.
+  rejections say which documented field is at fault (`api/explain.rs`) and never echo input. Errors are `Problem`s with a `ProblemCode`.
 - An MCP tool holds no rule of its own: it reads its arguments into the types its API handler
   takes, calls that handler and answers what it answers, and `tests/it/mcp/parity/` fails until a
-  new one has a row comparing the two. No tool manages tokens, members or secrets. The MCP library
+  new one has a row comparing the two. Its description says what it does, when to use it and what
+  surprises, under 2,048 characters, and a writing tool has an example in `docs/agent-usage.md`
+  (`tests/it/mcp/parity/guide.rs` runs them). No tool manages tokens, members or secrets. The MCP library
   (`rmcp`) stays silent in every log (`without_mcp_library` in `cli.rs`): it logs answers.
 - After any API change, regenerate the snapshot with
   `cargo run -p coffer-server -- openapi > docs/api/openapi.json`; a test
