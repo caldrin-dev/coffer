@@ -164,6 +164,61 @@ async fn a_review_is_all_or_nothing_and_says_which_failed() {
     assert_eq!(seen["review"], "unreviewed");
 }
 
+/// The revision an agent read through a tool is the API's, and refuses the same way once a
+/// person has changed the transaction.
+#[tokio::test]
+async fn a_review_of_a_version_someone_changed_since_is_refused_as_the_api_refuses_it() {
+    let household = household().await;
+    let Household {
+        server,
+        write,
+        admin,
+        transaction,
+        ..
+    } = &household;
+    let uri = format!("/api/v1/transactions/{transaction}");
+    let reading = json!({"transaction_id": transaction});
+    let Answer::Value(read) = tool(server, write, "get_transaction", reading).await else {
+        panic!("the transaction must be read");
+    };
+    let noted = Some(json!({"notes": "a present"}));
+    let (status, changed) = api(server, admin, Method::PATCH, &uri, noted.as_ref()).await;
+    assert_eq!(status, StatusCode::OK);
+    let reviewing = |revision: &serde_json::Value| {
+        json!({"operations": [
+            {"id": transaction, "review": "reviewed", "expected_revision": revision},
+        ]})
+    };
+
+    let answer = tool(
+        server,
+        write,
+        "review_transactions",
+        reviewing(&read["revision"]),
+    )
+    .await;
+
+    let body = json!({"operations": [{"id": transaction, "patch": {
+        "review": "reviewed", "expected_revision": read["revision"],
+    }}]});
+    let batch = "/api/v1/transactions/batch";
+    let (status, refused) = api(server, write, Method::POST, batch, Some(&body)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "conflict");
+    assert_eq!(answer, Answer::Problem(refused));
+    let (_, now) = api(server, write, Method::GET, &uri, None).await;
+    assert_eq!(now, changed);
+
+    let again = tool(
+        server,
+        write,
+        "review_transactions",
+        reviewing(&now["revision"]),
+    )
+    .await;
+    assert!(matches!(again, Answer::Value(ref done) if done["items"][0]["review"] == "reviewed"));
+}
+
 /// A prompt injected through a bank's text could ask for these. The token could change them
 /// over the API; the tool has no way to.
 #[tokio::test]
