@@ -81,15 +81,32 @@ A wrapper around the listener that `axum::serve` already accepts (`axum::serve::
 stays as it is, with its 160 s.
 - **At most 256.** The wrapper takes a permit, then accepts. Past 256, new connections wait in the system's queue, and
   one `WARN` every 5 minutes says so. The number is a judgement: a browser opens 6. Step 2 measures the memory.
-- **Silence ends a connection after 5 minutes** without a byte read or written. This covers idle connections, half-sent
-  headers and an answer nobody reads. The longest silence that is right is about 200 s: 25 s for a place, 15 s to
-  reserve an idempotency key and up to 160 s to link a bank. A held question takes 25 s.
-- **A body has 20 seconds,** in a layer that reads it whole before any place is waited for. After that a 408. The size
-  limits stay, and so does the 413.
+- **Silence ends a connection after 5 minutes** without a byte read or written. This covers idle connections and an
+  answer nobody reads. **A request being worked on is not silence,** however long it takes: ending its connection would
+  drop its work, and a long rule run on a small machine may pass 5 minutes.
+- **A head has 30 seconds** to arrive whole: from when the connection opened for its first request, and from the first
+  byte for a later one. So a connection that was answered and waits keeps its 5 minutes, which a proxy needs. The time
+  counts only while coffer waits for the client to send: a slow reader of an answer isn't cut, and its next head's 30
+  seconds start after the answer. hyper's own limit would end idle connections too, and `axum::serve` doesn't offer it.
+  The start of a head sent along with the request before it, or just after a refused body, isn't timed until its next
+  byte, and waits out the 5 minutes of silence if none comes.
+- **At most 64 KiB are read before a request is complete,** then the connection ends. hyper alone would keep about
+  400 KiB of a head. A connection can hold more of a half-sent head, 192 KiB at worst before the allocator's overhead:
+  one read holding a refused request and nearly 64 KiB of the next head, one more read taken for the rest of that body,
+  then the 64 KiB counted. That is 48 MiB for all 256.
+- **A body has 20 seconds,** counted from when coffer first waits for it, in a layer that puts the deadline on the body.
+  After that a 408. The size limits stay, and so does the 413. The body is still read where it was, after the credential
+  is checked and before the handler runs, so a stranger can't have bodies kept in memory. Step 6 takes its places after
+  that read. A body past its deadline is refused even if its last part is there at that moment, and every answer to a late
+  one closes the connection.
+- **Stopping ends at once every connection that asks nothing,** one with half a head included, which hyper would leave
+  open for the whole 160 s. Every request that reached a handler finishes and is answered. So a client that doesn't read
+  a large answer, one that needs no credential included, can make a stop take the whole 160 s.
 
-**What it doesn't stop:** a client that sends a header, or reads its answer, one byte every few minutes (`axum::serve`
-gives hyper no timer for its own limit), which holds 1 of the 256. Somebody who opens all 256: members can't get in and
-`/healthz` fails until they end. A flood.
+**What it doesn't stop:** one stranger who holds all 256 places, cheaply: a whole small request, such as `/healthz`, every
+few minutes on each connection keeps it, and so does opening it again when it ends, reading an answer one byte every few
+minutes, or a slow body every 20 seconds where no credential is needed. Members can't get in and `/healthz` fails while
+that lasts. Only a limit per client or a firewall stops it, and section 1 leaves the first out. A flood.
 
 A proxy should end its own idle connections before 5 minutes, or it may send on one coffer is closing.
 `docs/configuration.md` gets that sentence and this one: "Keep coffer on a private network or behind a VPN. It ends

@@ -89,6 +89,9 @@ subtle = "2.6.1"
 # RFC fixes to SHA-256. No new crate in Cargo.lock.
 sha2 = { version = "0.11.3", default-features = false }
 http = "1.4"
+# The trait of a request's body, for the one that has a deadline (crates/server/src/http/late_body.rs).
+# No new crate in Cargo.lock: http bodies already come through it.
+http-body = "1.1"
 # Safe access to umask(2); already in the tree through tempfile.
 rustix = { version = "1.1.5", default-features = false, features = ["std", "fs", "process"] }
 url = "2.5.8"

@@ -32,6 +32,7 @@ use crate::household_time::HouseholdTime;
 use crate::http::idempotency::RequestHasher;
 use crate::http::{self, AppState};
 use crate::ledger::Ledger;
+use crate::listener::{self, BoundedListener, Limits};
 use crate::secrets::SecretError;
 use crate::sync::engine::SyncService;
 use crate::sync::provider::ProviderRegistry;
@@ -611,6 +612,20 @@ pub async fn serve_with(
     listener: TcpListener,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), CliError> {
+    serve_within(state, listener, shutdown, Limits::default()).await
+}
+
+/// [`serve_with`] under other limits than production's, for a test that can't wait minutes.
+///
+/// # Errors
+///
+/// As [`serve_with`].
+pub async fn serve_within(
+    state: AppState,
+    listener: TcpListener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    limits: Limits,
+) -> Result<(), CliError> {
     let listen = listener.local_addr()?;
     staging_seed::refuse_outside_localhost(&state.store, &state.config, listen).await?;
     // Before the scheduler, whose syncs read it.
@@ -628,13 +643,17 @@ pub async fn serve_with(
     let scheduler = scheduler::spawn(state.clone(), stop_with_the_server(stopped.clone()));
     let rates = fx::spawn(Arc::clone(&state.fx), stop_with_the_server(stopped.clone()));
     let sync = Arc::clone(&state.sync);
+    let connections_stop = stopped.clone();
     let serving = async {
         let stopping = Arc::clone(&sync);
-        let served = axum::serve(listener, http::router(state))
+        let service = listener::service(http::router_within(state, limits.body));
+        let listener = BoundedListener::new(listener, limits, connections_stop);
+        let served = axum::serve(listener, service)
             .with_graceful_shutdown(async move {
                 shutdown.await;
                 // Before anything is waited for: a token not yet spent stays unspent.
                 stopping.close_connection_places();
+                // Ends the connections that ask nothing, one with half a head included.
                 // The background tasks stop once `stop` is dropped in any case.
                 let _ = stop.send(true);
             })

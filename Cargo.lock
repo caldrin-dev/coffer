@@ -484,6 +484,7 @@ dependencies = [
  "csv",
  "getrandom 0.4.4",
  "http",
+ "http-body",
  "http-body-util",
  "jiff",
  "maud",

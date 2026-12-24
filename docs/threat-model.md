@@ -557,8 +557,7 @@
     nothing to hijack or fix, and the token is read on every request: revoking it or disabling
     its member applies at the next one. There is no stream to leave open.
   - *Limits.* A body may be 256 KiB, as on the API, and is counted as it arrives. A tool has
-    30 seconds and a whole request 45, which bounds a client sending its body slowly, unlike the
-    routes under "No time limit on reading a request's body" below. At most 16 tools run at once,
+    30 seconds and a whole request 45, of which its body may take 20, as on every route. At most 16 tools run at once,
     across all tokens, and a call past that is refused at once and does nothing, so a holder of
     any token can make others' tool calls busy, though not the API or the pages. A panic in a tool
     gets the fixed answer and logs no message.
@@ -1170,10 +1169,26 @@
   `[token]`, so that anyone on the network cannot set off the operator's alert on
   secrets in logs with a few bytes. Other shapes pass. An alert on secrets in logs
   should ignore events with `trust` = `untrusted`.
-- **No time limit on reading a request's body.** A client that sends a report's body
-  slowly holds a connection and a task for as long as it likes, as on every other
-  POST route. It holds at most 8 KiB and writes nothing to the log. The network
-  boundary and the proxy's own timeouts are the mitigation.
+- **Connections can still be used up, by one stranger and cheaply.** At most 256 connections are
+  open, each until its stream is closed. A request's head has 30 seconds to arrive and its body 20,
+  and a connection silent for 5 minutes ends. A request being worked on keeps its connection however
+  long it takes, since ending it would drop its work. What stays possible for anyone on the network,
+  each keeping members and `/healthz` out for as long as it goes on:
+  - a whole small request, such as `/healthz`, every few minutes on each of the 256, or an answer
+    read one byte every few minutes;
+  - opening them again as they end, about 9 a second for connections that say nothing. Those
+    already waiting in the system's queue are served first, so members wait longer than the 256 last;
+  - bodies sent slowly where no credential is needed (signing in, browser reports), about 13
+    requests a second. This works through a proxy too, which absorbs slow heads.
+
+  A stranger can also make a stop take its whole 160 seconds, by not reading a large answer that
+  needs no credential, such as `/api/v1/openapi.json`: an answer under way is finished.
+
+  Memory is bounded: coffer reads at most 64 KiB of a request before its head is whole. With what
+  was read along with the request before it, a half-sent head can hold 192 KiB at worst, so 256
+  hold 16 MiB, 48 at worst, before the allocator's overhead. The start of such a head is timed only
+  from its next byte, so it can stay 5 minutes. The larger bodies are read only after a credential
+  is checked. The network boundary is the mitigation, and a firewall for a flood.
 - **The expected Plaid violation hides its twin.** A `style-src-elem` violation for
   inline content on a Link page is taken as Plaid's start-up check and dropped,
   uncounted. A second such violation on the page, the sign of a real change in

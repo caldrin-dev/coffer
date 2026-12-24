@@ -1098,6 +1098,9 @@ scheduled syncs an hour apart, and 48 syncs in 24 hours. A sync request while a 
 `sync_rate_limited` with a `Retry-After` header in seconds; do not retry
 before it has passed.
 
+A 408 `request_timeout` means the request's body took over 20 seconds to arrive and nothing was
+done: send the same request again.
+
 When a connection's status is `reauth_required`, the provider no longer
 accepts its access. For Plaid, the member logs in again from the connection's
 Reconnect button in the browser; its accounts stay bound. A sync already

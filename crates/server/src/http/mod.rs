@@ -14,12 +14,14 @@ mod browser_reports;
 pub mod extract;
 mod health;
 pub mod idempotency;
+mod late_body;
 mod pages;
 mod panic_answer;
 pub mod problem;
 mod static_files;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 
@@ -27,6 +29,7 @@ use coffer_domain::time::Clock;
 use coffer_store::Store;
 
 use self::idempotency::RequestHasher;
+pub(crate) use self::late_body::BODY_TIME;
 use crate::appearance::Appearance;
 use crate::auth::{AccessResolver, AgentTokens, Identity, Sessions};
 use crate::config::Config;
@@ -63,14 +66,19 @@ impl std::fmt::Debug for AppState {
 
 /// The application router.
 pub fn router(state: AppState) -> Router {
-    layered(routes(&state), state)
+    router_within(state, BODY_TIME)
+}
+
+/// The application router, giving a request's body `body_time` to arrive.
+pub(crate) fn router_within(state: AppState, body_time: Duration) -> Router {
+    layered(routes(&state), state, body_time)
 }
 
 /// The application router with `extra` routes among its own, under the same
 /// layers: how a test reaches a route production must never have.
 #[cfg(feature = "testkit")]
 pub fn router_with_test_routes(state: AppState, extra: Router<AppState>) -> Router {
-    layered(routes(&state).merge(extra), state)
+    layered(routes(&state).merge(extra), state, BODY_TIME)
 }
 
 /// Each MCP tool's name with the `operationId` of the operation it calls, read from the
@@ -92,8 +100,14 @@ fn routes(state: &AppState) -> Router<AppState> {
         .fallback(pages::fallback)
 }
 
-fn layered(routes: Router<AppState>, state: AppState) -> Router {
+fn layered(routes: Router<AppState>, state: AppState, body_time: Duration) -> Router {
     routes
+        // Innermost, so a request refused by its origin isn't waited for, and a late body gets
+        // the error page or problem of its path.
+        .layer(axum::middleware::from_fn_with_state(
+            body_time,
+            late_body::limit,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             pages::require_same_origin,

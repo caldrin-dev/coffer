@@ -58,11 +58,38 @@ are `Secure`. Requirements for the proxy:
   limit [browser reports](#browser-reports) per client, and never logged.
 - Keep `COFFER_LISTEN` on a loopback or private interface that only the proxy
   can reach.
+- End idle connections to coffer before 5 minutes, or the proxy may send a request on one
+  coffer is closing. See [Connections that go silent](#connections-that-go-silent).
 
 A Tailscale Service is one way to do this: run coffer on the host, expose it
 with a Tailscale Service whose name gives `https://coffer.<tailnet>.ts.net`,
 and set `COFFER_PUBLIC_URL` to that address. Any other proxy (Caddy, nginx,
 Traefik) that meets the list above works the same way.
+
+### Connections that go silent
+
+Keep coffer on a private network or behind a VPN. It ends connections that go silent, but it
+can't stop a flood: that is for a firewall. None of this has a setting:
+
+- **A connection ends after 5 minutes without a byte either way.** A request coffer is still
+  working on doesn't count as silence. Before closing, coffer reads what has already arrived, so
+  a request it has received is answered. One sent in the instant coffer closes never reaches it
+  and changes nothing. A proxy then opens a new connection and sends it again, or, if it doesn't
+  repeat a `POST` by itself, answers 502. That can't happen with a proxy that ends its own idle
+  connections sooner: check its setting for idle connections to the server behind it.
+- **A request's head has 30 seconds to arrive, and 64 KiB at most.** After that the connection ends
+  without an answer. So does one opened and not used for 30 seconds; one that was answered keeps
+  its 5 minutes. The start of a head sent along with the request before it, or just after a
+  refused body, is timed only from its next byte, and may wait 5 minutes for it.
+- **A request's body has 20 seconds to arrive.** After that the answer is a 408
+  (`request_timeout` in the API) and nothing was done. A proxy that passes a body on as it comes
+  shows this for a client on a very slow link.
+- **At most 256 connections are open at once.** More wait, unanswered, until one ends, and
+  `/healthz` waits with them. The log then says, at most every 5 minutes, `every connection coffer
+  accepts is in use; new ones wait until one ends`. A household uses a few dozen at most, so look
+  for a client that opens connections and leaves them.
+
+coffer speaks HTTP/1.1 only. A proxy may offer HTTP/2 to browsers, but not to coffer.
 
 ## Outbound network
 
