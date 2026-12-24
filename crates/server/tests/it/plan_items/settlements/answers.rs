@@ -6,7 +6,7 @@ use coffer_domain::bills::BillSaid;
 use jiff::civil::{Date, date};
 use serde_json::{Value, json};
 
-use super::{at, long_running, paid, settling_world, uri};
+use super::{at, long_running, settling_world, uri};
 use crate::plan_items::{World, recurring, with};
 
 /// Every Monday from 7 December 2026, up to `end_on`.
@@ -80,64 +80,122 @@ async fn settling_and_unsettling_a_month_answers_for_each_of_its_dates() {
     assert_eq!(world.audit().await.len(), before + 3, "one entry each");
 }
 
-/// An end takes dates off a month settled before, and taking it away gives them back: the month
-/// is settled all along, and so is each date it has.
+/// Only the months an item was paused through aren't owed. What was owed before the pause still is,
+/// and a pause taken back at once changes nothing. The entry of the change says which months.
 #[tokio::test]
-async fn the_answers_of_a_settled_month_follow_its_dates() {
+async fn an_item_taken_up_again_still_owes_what_it_did_before_its_pause() {
+    let world = settling_world().await;
+    let id = world.create(&long_running(world.expense)).await;
+    let owed_from = world.owed_from(&id).await;
+    let steps = [
+        // In the same month, and into the next: no whole month between.
+        ("2027-01-20", false, None),
+        ("2027-01-20", true, None),
+        ("2027-01-31", false, None),
+        ("2027-02-01", true, None),
+        ("2027-02-10", false, None),
+        ("2027-05-10", true, Some(("2027-03", "2027-04"))),
+        // Said again, it changes nothing.
+        ("2027-08-10", true, Some(("2027-03", "2027-04"))),
+    ];
+    for (day, active, months) in steps {
+        world.server.clock.set(at(&format!("{day}T12:00:00Z")));
+        world.patch(&id, &json!({"active": active})).await;
+
+        let case = format!("{day}, active: {active}");
+        let entry = world.audit().await.remove(0);
+        let said = |field: &str| {
+            let change = entry.changes.iter().find(|(name, _)| *name == field);
+            change.map(|(_, change)| change.after.clone())
+        };
+        let expected = months.map(|(from, through)| (from.into(), through.into()));
+        assert_eq!(
+            said("not_owed_from").zip(said("not_owed_through")),
+            expected,
+            "{case}"
+        );
+        let pauses = world.server.store.bill_records().await.unwrap().pauses;
+        let last = pauses.last().unwrap().months();
+        let last = last.map(|(from, through)| (from.to_string(), through.to_string()));
+        assert_eq!(
+            last,
+            months.map(|(from, through)| (from.to_owned(), through.to_owned())),
+            "{case}"
+        );
+        assert_eq!(world.owed_from(&id).await, owed_from, "{case}");
+    }
+}
+
+/// An item created paused never owed anything before it is first taken up.
+#[tokio::test]
+async fn an_item_created_paused_owes_nothing_from_before_it_is_taken_up() {
+    let world = settling_world().await;
+    let paused = with(long_running(world.expense), "active", json!(false));
+    let id = world.create(&paused).await;
+    world.server.clock.set(at("2027-03-10T12:00:00Z"));
+
+    world.patch(&id, &json!({"active": true})).await;
+
+    let pauses = world.server.store.bill_records().await.unwrap().pauses;
+    let (first, last) = pauses[0].months().unwrap();
+    assert_eq!(first.first_day(), world.owed_from(&id).await);
+    assert_eq!(last.to_string(), "2027-02");
+}
+
+/// A later change of plan never changes what was said to be paid. An end takes dates off a month
+/// settled before and gives them back, and each keeps its answer.
+#[tokio::test]
+async fn an_end_moved_back_and_taken_away_leaves_the_answers_given() {
     let world = settling_world().await;
     let item = with(recurring(world.expense), "schedule", weekly(None));
     let id = world.create(&item).await;
     world.settled(&id, "2026-12").await;
+    let given = world.server.store.bill_records().await.unwrap().answers;
+    assert_eq!(given.len(), 4);
 
-    for (end_on, days) in [
-        (Some("2026-12-15"), [7, 14].as_slice()),
-        (None, &[7, 14, 21, 28]),
-    ] {
+    for end_on in [Some("2026-12-15"), None] {
         world.patch(&id, &json!({"schedule": weekly(end_on)})).await;
 
         assert_eq!(world.months_of(&id).await, ["2026-12"]);
-        assert_eq!(
-            world.answers().await,
-            mondays_of_december(BillSaid::PaidAnotherWay, days)
-        );
+        let left = world.server.store.bill_records().await.unwrap().answers;
+        assert!(left == given, "each with its who and when");
     }
 }
 
-/// A change that ends a settlement ends what it said of the month's bills, and only that.
+/// Nobody said a word of the dates an end taken away brings into a month settled before.
 #[tokio::test]
-async fn a_settlement_a_new_amount_ends_takes_its_answers() {
+async fn a_date_brought_into_a_settled_month_is_unanswered() {
     let world = settling_world().await;
-    let id = world.create(&long_running(world.expense)).await;
-    for month in ["2027-01", "2027-02"] {
-        world
-            .put_settlement(&world.admin, &id, month, &paid())
-            .await;
-    }
+    let ended = weekly(Some("2026-12-15"));
+    let item = with(recurring(world.expense), "schedule", ended);
+    let id = world.create(&item).await;
+    world.settled(&id, "2026-12").await;
 
-    let more = json!({"amount": {"minor_units": 5000, "currency": "USD"}});
-    world.patch(&id, &more).await;
+    world.patch(&id, &json!({"schedule": weekly(None)})).await;
 
     assert_eq!(
         world.answers().await,
-        [(date(2027, 1, 1), BillSaid::PaidAnotherWay)]
+        mondays_of_december(BillSaid::PaidAnotherWay, &[7, 14])
     );
 }
 
-/// What fell due while an item was paused is owed by nobody. No other change moves the day.
+/// A change that ends a settlement, which speaks of a whole month, leaves what was said of each
+/// bill: of this month's when its dates move, and of a later month's when its amount changes.
 #[tokio::test]
-async fn an_item_taken_up_again_owes_from_that_month() {
-    let world = settling_world().await;
-    let id = world.create(&long_running(world.expense)).await;
-    assert_eq!(world.owed_from(&id).await, date(2027, 1, 1));
+async fn a_change_that_ends_a_settlement_leaves_the_answers_given() {
+    let more = json!({"amount": {"minor_units": 5000, "currency": "USD"}});
+    let sooner = json!({"schedule": weekly(Some("2027-01-20"))});
+    for (case, month, change) in [("amount", "2027-02", more), ("end", "2027-01", sooner)] {
+        let world = settling_world().await;
+        let item = with(recurring(world.expense), "schedule", weekly(None));
+        let id = world.create(&item).await;
+        world.settled(&id, month).await;
+        let given = world.answers().await;
+        assert_eq!(given.len(), 4, "{case}");
 
-    world.server.clock.set(at("2027-03-10T12:00:00Z"));
-    for (change, from) in [
-        (json!({"name": "Rent"}), date(2027, 1, 1)),
-        (json!({"active": true}), date(2027, 1, 1)),
-        (json!({"active": false}), date(2027, 1, 1)),
-        (json!({"active": true}), date(2027, 3, 1)),
-    ] {
         world.patch(&id, &change).await;
-        assert_eq!(world.owed_from(&id).await, from);
+
+        assert!(world.months_of(&id).await.is_empty(), "{case}: it ended");
+        assert_eq!(world.answers().await, given, "{case}");
     }
 }

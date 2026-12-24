@@ -90,6 +90,8 @@ pub(super) fn terms(item: &PlannedItemRecord) -> PlanTerms<'_> {
 
 /// Removes those of `settlements` that no longer say what their month owes now that the item went
 /// from `before` to `after`, as [`settlement_after`] decides. Returns what is left and what went.
+/// The answers given about each bill stay either way, on the dates they were given for: a change of
+/// plan never changes what was said to be paid (bill matching design §7).
 ///
 /// # Errors
 ///
@@ -105,17 +107,9 @@ pub(super) async fn end_outdated(
     let (mut kept, mut ended) = (Vec::new(), Vec::new());
     for one in settlements {
         match settlement_after(one.month, this_month, terms(before), terms(after)) {
-            SettlementAfter::Stands => {
-                let dates = |item: &PlannedItemRecord| item.schedules.occurrences_in(one.month);
-                if dates(before) != dates(after) {
-                    // An end can take dates off an earlier month or give them back. Its
-                    // settlement is of all of them, and so are the answers it writes.
-                    tx.put_settlement(&one).await?;
-                }
-                kept.push(one);
-            }
+            SettlementAfter::Stands => kept.push(one),
             SettlementAfter::Ends => {
-                tx.delete_settlement(one.item, one.month).await?;
+                tx.end_settlement(one.item, one.month).await?;
                 ended.push(one);
             }
             SettlementAfter::Refuses => {

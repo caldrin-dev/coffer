@@ -16,7 +16,10 @@ use crate::convert::{corrupt, int, parsed, parsed_opt, text, time};
 use crate::members::expect_one;
 use crate::{Store, StoreError, StoreTx};
 
+pub(crate) mod pauses;
 pub(crate) mod settled;
+
+pub use pauses::BillPauseRecord;
 
 const PROPOSED: &str = "proposed";
 const CONFIRMED: &str = "confirmed";
@@ -147,6 +150,7 @@ pub struct BillRecords {
     pub refusals: Vec<BillRefusalRecord>,
     pub names: Vec<BillNameRecord>,
     pub amounts: Vec<BillAmountRecord>,
+    pub pauses: Vec<BillPauseRecord>,
 }
 
 /// The words of `name`, as the key of its row.
@@ -275,6 +279,14 @@ async fn records(
         refusals: read(conn, "bill_refusals", item, refusals, refusal_from_row).await?,
         names: read(conn, "bill_names", item, "item_id, words", name_from_row).await?,
         amounts: read(conn, "bill_amounts", item, by_date, amount_from_row).await?,
+        pauses: read(
+            conn,
+            "planned_item_pauses",
+            item,
+            "item_id, paused_in",
+            pauses::from_row,
+        )
+        .await?,
     })
 }
 

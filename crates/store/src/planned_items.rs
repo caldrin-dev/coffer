@@ -16,9 +16,10 @@ use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
+use crate::bills::pauses;
 use crate::convert::{corrupt, parsed, parsed_opt, text, text_opt, time};
 use crate::members::expect_one;
-use crate::{Store, StoreError, StoreTx};
+use crate::{Store, StoreError, StoreTx, forecast};
 
 mod schedules;
 mod versions;
@@ -100,9 +101,9 @@ pub struct PlannedItemChanges {
     pub account_hint: Option<Option<AccountId>>,
     /// `Some(None)` clears the notes.
     pub notes: Option<Option<Notes>>,
+    /// Whoever changes it writes the pause that begins or ends
+    /// ([`StoreTx::begin_bill_pause`], [`StoreTx::end_bill_pause`]).
     pub active: Option<bool>,
-    /// The first of a month: see [`PlannedItemRecord::owed_from`].
-    pub owed_from: Option<Date>,
     /// Another date or progress of a one-off or a goal, of the item's own type. The table refuses
     /// any other, and a recurring item's, which changes by month
     /// ([`StoreTx::add_plan_schedule`]).
@@ -251,22 +252,23 @@ pub(crate) async fn read_all(
         .collect()
 }
 
+/// The first of the month before the one `day` is in.
+fn first_of_last_month(day: Date) -> Result<Date, StoreError> {
+    let last_month = day.first_of_month().yesterday();
+    Ok(last_month.map_err(StoreError::backend)?.first_of_month())
+}
+
 /// From when an item created on `today` owes: the first of the month before, or of this month
-/// when no transaction is from before it, as nothing could then show that an older bill was paid.
+/// when no transaction the forecast reads is from before it, as nothing could then show that an
+/// older bill was paid.
 async fn owed_from_when_created(
     conn: &mut SqliteConnection,
     today: Date,
 ) -> Result<Date, StoreError> {
     let this_month = today.first_of_month();
-    let seen_before: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM transactions WHERE posted_on < ?)")
-            .bind(this_month.to_string())
-            .fetch_one(conn)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-    if seen_before {
-        let last_month = this_month.yesterday().map_err(StoreError::backend)?;
-        Ok(last_month.first_of_month())
+    let earliest = forecast::earliest_transaction(conn, &today.to_string()).await?;
+    if earliest.is_some_and(|earliest| earliest < this_month) {
+        first_of_last_month(this_month)
     } else {
         Ok(this_month)
     }
@@ -372,6 +374,11 @@ impl StoreTx {
         .await
         .map_err(StoreError::from_sqlx)?;
         versions::insert(&mut self.tx, id, &first).await?;
+        if !new.active {
+            // It never owed anything yet, so the pause is of every month it could owe.
+            let before = CalendarMonth::of(first_of_last_month(owed_from)?);
+            pauses::begin(&mut self.tx, id, before.map_err(StoreError::backend)?).await?;
+        }
         Ok(PlannedItemRecord {
             id,
             name: new.name,
@@ -424,11 +431,6 @@ impl StoreTx {
         }
         if let Some(active) = changes.active {
             query.push(", active = ").push_bind(active);
-        }
-        if let Some(owed_from) = changes.owed_from {
-            query
-                .push(", owed_from = ")
-                .push_bind(owed_from.to_string());
         }
         if let Some(schedule) = &changes.schedule {
             // `item_type` stays as it was, so the table's check refuses

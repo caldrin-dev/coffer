@@ -105,6 +105,9 @@ fn every_transaction_the_store_opens_itself_is_known() {
             ("audit.rs", 2),
             // Reads of one moment.
             ("bills.rs", 1),
+            // The copy of old settlements into answers, while the database is being opened after
+            // an upgrade and before a request can reach it, and each one's savepoint in it.
+            ("bills/settled.rs", 2),
             ("categories.rs", 1),
             ("forecast.rs", 1),
             ("forecast/months.rs", 2),
@@ -140,9 +143,6 @@ fn every_transaction_the_store_opens_itself_is_known() {
     assert_eq!(
         calls_of(STORE, ".begin_with("),
         known(&[
-            // The copy of old settlements into answers, while the database is being opened after
-            // an upgrade and before there is a `Store` for a request to reach.
-            ("bills/settled.rs", 1),
             // Its unit tests.
             ("error.rs", 2),
             ("lib.rs", 1),

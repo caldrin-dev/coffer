@@ -150,10 +150,11 @@ CREATE TABLE bill_payments (
 | `planned_item_schedules` | The schedule by month, append-only like `planned_item_versions`, so that a new day or rhythm doesn't rewrite past dates |
 | `budget_openings (item_id, month)` | What a budget carried into the first month of the new rules (§12) |
 | `bills_to_match` | Items and transactions a write touched, and since when an item's matching fails |
-| `settlements_to_answer` | The settlements the upgrade has yet to copy into answers (§12). Empty once the database was opened |
+| `planned_item_pauses` | When an item was paused and taken up again, by month. The months between the two aren't owed (§7) |
+| `settlements_to_answer` | The settlements the upgrade didn't make answers of (§12): one that can't be read, which each opening tries again, and one that gives no answer, with why (`no_date`, `not_a_bill`). Empty for most households once the database was opened |
 
 `owed_from` is the first of the month before the item is created, or of that month when the household had no
-transaction before it. Always the first of a month, and moved only when a paused item is taken up again (§7).
+transaction the forecast reads before it: posted, on an account that is the household's. Always the first of a month, and never moved.
 
 **From which month the mark counts.** Marking counts from the month of the item's first open bill, so what was paid of it in
 part is then all of it. Taking the mark off counts from the month asked for, but never from one up to the last bill that is
@@ -248,12 +249,12 @@ Each write is audited with member and agent, and coffer's own links as `system:b
 | The bank changes the amount | A link by hand stays, for at most the new amount. coffer's is judged again |
 | It becomes a transfer between counted accounts | The link counts for nothing while that stands (T6) |
 | The bill's amount, currency or category changes | It counts from a month on, for the bills not paid yet: coffer's links to them are judged again. A paid bill never opens for it: it keeps its links and the amount and currency it was paid at (§5) |
-| The schedule changes | Earlier months keep their dates. In the first month of the new one, links, answers and covers move by order, the first to the first. What has no date left ends, its payment is matched again, and the answer to the `PATCH` lists it |
+| The schedule changes | Earlier months keep their dates. Answers stay on the dates they were given for, whatever the change, a new end included: a later change of plan never changes what was said to be paid. One whose date is gone counts for nothing, and counts again if the date comes back. A date newly brought in is unanswered. In the first month of the new schedule, links and covers move by order, the first to the first. What of those has no date left ends, its payment is matched again, and the answer to the `PATCH` lists it |
 | An item is marked approximate | Open bills with a link are paid, from the month of §5 on. Links stay. The others are matched again. The answer lists each bill this closes and what it frees: with 100 paid of a rent of 1,000 in each of three months, three bills and 2,700 |
 | The mark is taken off | It counts from the month of §5 on, so no paid bill opens and no link goes. A bill whose payment is withdrawn on that day isn't paid (§5) |
 | A name is confirmed | What is linked stays. Open bills are matched again |
 | A name, or its "also sells", is changed or removed | coffer's links by name of that item are judged again. The answer lists the bills this opens |
-| The item is paused | It owes nothing. Its links and names stay, so its payments aren't taken for another's. Resuming moves `owed_from` to that month |
+| The item is paused | It owes nothing. Its links and names stay, so its payments aren't taken for another's. A bill already owed before the pause is owed again once it is taken up, and only the months it was paused through never are: those after the month it was paused in and before the one it is taken up in. Rent of November is unpaid, and the item is paused on 10 December and taken up on 5 March: November's, December's and March's are owed, January's and February's aren't. The audit entry of taking it up names the first and last month not owed. An item created paused, or paused since before the upgrade, owes nothing from before the month it is taken up in, as coffer doesn't know since when it was paused |
 | The item is deleted | Allowed. Its links, answers and names go with it, and its payments are spending again. The page and the API first say how many, and that ending it keeps them. An agent is refused when a member answered for it |
 | A refund | Raises `refund_beside_paid_bill`, as now. The bill stays closed until somebody says it is still owed. That takes the payment off it (§6): the bill is held in full, and payment and refund cancel out in spending |
 
@@ -458,8 +459,11 @@ part of `months.rs`, about 1,000 lines. An estimate of what is added, without te
 ## 12. Upgrade
 
 - Every settlement becomes an answer on each date its item has in that month, under the schedule that month reads, with its who
-  and when. One of a month without a date of its item becomes none, and stays as it is. The domain's rule of schedules says
-  which dates those are, so the copy is made when the upgraded database is first opened, not by the migration's SQL.
+  and when. One of a month without a date of its item becomes none, and stays as it is. So does one of a month in which its item is a budget
+  or income, which every calculation ignores (R9a). The domain's rule of schedules says
+  which dates those are, so the copy is made when the upgraded database is first opened, not by the migration's SQL. One audit entry by
+  `system:bills`, in the same transaction, gives the counts and nothing else. A settlement that can't be read never stops coffer from
+  opening: it waits in `settlements_to_answer`, one warning in the log gives how many do, and the next opening tries again.
 - **Bills before the upgrade.** `owed_from` is the first of the month before it, for every item. The upgrade that counts is the
   one that makes the column (step 3), and its month is the last place on Earth's: the migration doesn't know the household's zone. Older bills are history:
   not held, not said, not asked about, even if one was never paid.
@@ -491,11 +495,11 @@ Each step is one pull request. Main may release after every step but 8, which wa
 | 3. **Tables and migration.** Settlements are copied, and a settlement now writes the old row and the answers. `bill_amounts` is made here, and so are the tables that steps 4 to 6 write | Nothing, but going back needs the backup |
 | 4. **Matching on every write,** item by item, through `bills_to_match`. A change of the plan's amount keeps that of each paid bill (§5) | Nothing: nobody reads a link |
 | 5. **The first matching,** as a job, and the openings of budgets | Nothing |
-| 6. **Names:** API, confirmed by a member or an agent, the list of what agents confirmed, and the form. Marking a bill approximate answers with what it closes and frees (§7). Security review. The new bills can now be compared with today's answers on a real household, which is a gate | The form, which says that names count from a later version |
+| 6. **Names:** API, confirmed by a member or an agent, the list of what agents confirmed, and the form. Marking a bill approximate answers with what it closes and frees (§7). A later change of its values already keeps the mark (step 3). Security review. The new bills can now be compared with today's answers on a real household, which is a gate | The form, which says that names count from a later version |
 | 7. **Every reader reads `Bills`,** still built by today's rules: forecast, free money, projection, buckets, needs a look, closed months, rollovers, plan report | Nothing: every existing test passes unchanged |
-| 8. **Answers:** the bills API, `paid_outside_from`, whose writer refuses an agent's change of a member's link, answer or refusal. Security review. **No release** | Answers that the forecast doesn't read yet |
-| 9. **The builder is swapped:** `Bills` comes from links and answers, with covers by date (`cover_dates`). The cautions and the forecast page change, and an approximate bill says "paid 30 of about 100" (§8) (a breaking API change), and the new MCP tools replace the settlement tools. I1, I2, I4 and I6 run over the whole | The new rules |
-| 10. **Clean up.** The old matching, the settlement endpoints and their table go, with `settlements_to_answer`, R9a to R9c are rewritten, the agent guide says how to answer | The old endpoints are gone |
+| 8. **Answers:** the bills API, `paid_outside_from`, whose writer refuses an agent's change of a member's link, answer or refusal, by settling a month too. Security review. **No release** | Answers that the forecast doesn't read yet |
+| 9. **The builder is swapped:** `Bills` comes from links, answers and pauses, with covers by date (`cover_dates`). The cautions and the forecast page change, and an approximate bill says "paid 30 of about 100" (§8) (a breaking API change), and the new MCP tools replace the settlement tools. I1, I2, I4 and I6 run over the whole | The new rules |
+| 10. **Clean up.** Before the settlements' table is dropped, this step lists every row left in `settlements_to_answer`, those without an answer and those that can't be read, and says what becomes of each: nothing else remembers them. The old matching, the settlement endpoints and their table go, with `settlements_to_answer`, R9a to R9c are rewritten, the agent guide says how to answer | The old endpoints are gone |
 
 ## 15. The owner's decisions
 

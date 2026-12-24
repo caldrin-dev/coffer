@@ -1,6 +1,7 @@
 //! Settlements of planned items (spec §8.9 R9a): one item's occurrences in one calendar
-//! month, marked paid or skipped. A row goes with its item. Whatever writes or deletes one does the
-//! same to the answers it gives about that month's bills ([`crate::bills::settled`]).
+//! month, marked paid or skipped. A row goes with its item. Whoever writes or takes back one does the
+//! same to the answers it gives about that month's bills ([`crate::bills::settled`]). A change of
+//! plan that ends one leaves them.
 
 use coffer_domain::ids::{AgentTokenId, MemberId, PlannedItemId};
 use coffer_domain::plan::{CalendarMonth, SettlementKind};
@@ -65,22 +66,37 @@ pub(crate) async fn all(conn: &mut SqliteConnection) -> Result<Vec<SettlementRec
         .collect()
 }
 
-/// The settlements an upgrade left to copy into answers, ordered by item and month.
+/// The settlements an upgrade left to copy into answers, ordered by item and month, each read by
+/// itself so that one that can't be doesn't hide the others.
 pub(crate) async fn waiting_for_answers(
     conn: &mut SqliteConnection,
-) -> Result<Vec<SettlementRecord>, StoreError> {
-    sqlx::query(
+) -> Result<Vec<Result<SettlementRecord, StoreError>>, StoreError> {
+    let rows = sqlx::query(
         "SELECT settled.* FROM planned_item_settlements AS settled \
          JOIN settlements_to_answer AS waiting \
          ON waiting.item_id = settled.item_id AND waiting.month = settled.month \
+         WHERE waiting.gives_none IS NULL \
          ORDER BY settled.item_id, settled.month",
     )
     .fetch_all(conn)
     .await
-    .map_err(StoreError::from_sqlx)?
-    .iter()
-    .map(from_row)
-    .collect()
+    .map_err(StoreError::from_sqlx)?;
+    Ok(rows.iter().map(from_row).collect())
+}
+
+async fn delete(
+    conn: &mut SqliteConnection,
+    item: PlannedItemId,
+    month: CalendarMonth,
+) -> Result<(), StoreError> {
+    let result =
+        sqlx::query("DELETE FROM planned_item_settlements WHERE item_id = ? AND month = ?")
+            .bind(item.to_string())
+            .bind(month.to_string())
+            .execute(conn)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+    expect_one(result.rows_affected())
 }
 
 impl StoreTx {
@@ -104,7 +120,8 @@ impl StoreTx {
     /// `NotFound` for an item that does not exist; backend failures.
     pub async fn put_settlement(&mut self, record: &SettlementRecord) -> Result<(), StoreError> {
         let item = planned_items::fetch(&mut self.tx, record.item, record.month).await?;
-        settled::write(&mut self.tx, record, &item.schedules).await?;
+        settled::write(&mut self.tx, record, &item).await?;
+        settled::no_longer_waits(&mut self.tx, record.item, record.month).await?;
         sqlx::query(
             "INSERT INTO planned_item_settlements \
              (item_id, month, kind, settled_by_member, settled_by_agent, settled_at) \
@@ -136,15 +153,22 @@ impl StoreTx {
         item: PlannedItemId,
         month: CalendarMonth,
     ) -> Result<(), StoreError> {
-        let result =
-            sqlx::query("DELETE FROM planned_item_settlements WHERE item_id = ? AND month = ?")
-                .bind(item.to_string())
-                .bind(month.to_string())
-                .execute(&mut *self.tx)
-                .await
-                .map_err(StoreError::from_sqlx)?;
-        expect_one(result.rows_affected())?;
+        delete(&mut self.tx, item, month).await?;
         settled::take_back(&mut self.tx, item, month).await
+    }
+
+    /// Deletes `item`'s settlement for `month` because the plan changed, and leaves the answers it
+    /// gave: a change of plan never changes what was said to be paid.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if there is none.
+    pub async fn end_settlement(
+        &mut self,
+        item: PlannedItemId,
+        month: CalendarMonth,
+    ) -> Result<(), StoreError> {
+        delete(&mut self.tx, item, month).await
     }
 }
 

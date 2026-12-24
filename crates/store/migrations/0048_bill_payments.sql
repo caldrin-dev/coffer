@@ -24,26 +24,35 @@ CREATE TABLE bill_payments (
 CREATE INDEX bill_payments_item_id ON bill_payments (item_id, due_on);
 
 -- The links of a transaction never add up to more than left the account with it. A bank may lower
--- the amount later, which changes no row here: what counts is then less than what is stored. The
--- row an upsert replaces isn't added to itself.
+-- the amount later, which changes no row here: what counts is then less than what is stored, and a
+-- link may still be lowered or keep its amount. The row an upsert replaces isn't added to itself.
+--
+-- The amount is negative, so adding the links to it first never leaves SQLite's integers while
+-- they fit. Past them it would go on with rounded floats.
 CREATE TRIGGER bill_payments_within_transaction BEFORE INSERT ON bill_payments
-WHEN NEW.minor_units + (
+WHEN (SELECT amount_minor FROM transactions WHERE id = NEW.transaction_id) + (
     SELECT coalesce(sum(other.minor_units), 0) FROM bill_payments AS other
     WHERE other.transaction_id = NEW.transaction_id
         AND NOT (other.item_id = NEW.item_id AND other.due_on = NEW.due_on)
-) > (SELECT -amount_minor FROM transactions WHERE id = NEW.transaction_id)
+) + NEW.minor_units > 0
+AND NOT EXISTS (
+    SELECT 1 FROM bill_payments AS same
+    WHERE same.transaction_id = NEW.transaction_id AND same.item_id = NEW.item_id
+        AND same.due_on = NEW.due_on AND same.minor_units >= NEW.minor_units
+)
 BEGIN
     SELECT RAISE(ABORT, 'the links of a transaction add up to more than it');
 END;
 
 CREATE TRIGGER bill_payments_stay_within_transaction
 BEFORE UPDATE OF transaction_id, item_id, due_on, minor_units ON bill_payments
-WHEN NEW.minor_units + (
+WHEN (NEW.transaction_id <> OLD.transaction_id OR NEW.minor_units > OLD.minor_units)
+AND (SELECT amount_minor FROM transactions WHERE id = NEW.transaction_id) + (
     SELECT coalesce(sum(other.minor_units), 0) FROM bill_payments AS other
     WHERE other.transaction_id = NEW.transaction_id
         AND NOT (other.item_id = OLD.item_id AND other.due_on = OLD.due_on
             AND other.transaction_id = OLD.transaction_id)
-) > (SELECT -amount_minor FROM transactions WHERE id = NEW.transaction_id)
+) + NEW.minor_units > 0
 BEGIN
     SELECT RAISE(ABORT, 'the links of a transaction add up to more than it');
 END;
@@ -158,12 +167,32 @@ BEGIN
     SELECT RAISE(ABORT, 'a planned item says from when it owes');
 END;
 
+-- When an item was paused and taken up again. The months between the two aren't owed; bills of the
+-- month it was paused in and before still are.
+CREATE TABLE planned_item_pauses (
+    item_id TEXT NOT NULL REFERENCES planned_items (id) ON DELETE CASCADE,
+    paused_in TEXT NOT NULL CHECK (paused_in GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+    resumed_in TEXT CHECK (resumed_in GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+    PRIMARY KEY (item_id, paused_in)
+) STRICT, WITHOUT ROWID;
+
+CREATE UNIQUE INDEX planned_item_pauses_one_open ON planned_item_pauses (item_id)
+    WHERE resumed_in IS NULL;
+
+-- Since when the items there are were paused isn't known here, so it is since before the first
+-- month they could owe.
+INSERT INTO planned_item_pauses (item_id, paused_in)
+SELECT id, strftime('%Y-%m', owed_from, '-1 month') FROM planned_items WHERE active = 0;
+
 -- The settlements that aren't answers yet. Which dates a month holds is worked out by the
 -- domain's rule of schedules, never a second one written here, so opening the database copies
--- them, in one transaction that also takes them out of this list.
+-- them, in one transaction that also takes them out of this list. What stays on it is one that
+-- can't be read, which each opening tries again, and one that gives no answer, with why: its item
+-- has no date in that month, or is a budget or income in it, where a settlement says nothing.
 CREATE TABLE settlements_to_answer (
     item_id TEXT NOT NULL,
     month TEXT NOT NULL,
+    gives_none TEXT CHECK (gives_none IN ('no_date', 'not_a_bill')),
     PRIMARY KEY (item_id, month),
     FOREIGN KEY (item_id, month)
         REFERENCES planned_item_settlements (item_id, month) ON DELETE CASCADE

@@ -3,7 +3,8 @@
 
 use std::path::Path;
 
-use coffer_store::Store;
+use coffer_domain::audit::{AuditActor, AuditValue};
+use coffer_store::{AuditFilter, PageRequest, Store};
 use sqlx::SqlitePool;
 use sqlx::sqlite::SqliteConnectOptions;
 
@@ -61,6 +62,17 @@ INSERT INTO planned_item_versions (item_id, seq, effective_from, written_on, amo
         '019a0000-0000-7000-8000-0000000000d1',
         CASE item_type WHEN 'recurring' THEN 'bill' END, 'must_pay'
     FROM planned_items;
+INSERT INTO planned_items (id, name, active, item_type, every, unit, anchor_on, created_at,
+        updated_at)
+    VALUES ('019a0000-0000-7000-8000-000000000017', 'A budget', 1, 'recurring', 1, 'months',
+        '2026-01-05', 1, 1);
+INSERT INTO planned_item_versions (item_id, seq, effective_from, written_on, amount_minor,
+        currency, direction, category_id, spending, tier)
+    VALUES ('019a0000-0000-7000-8000-000000000017', 1, '2026-01', '2026-01-01', 10000, 'USD',
+        'outflow', '019a0000-0000-7000-8000-0000000000d1', 'budget', 'flexible');
+INSERT INTO planned_item_settlements (item_id, month, kind, settled_by_member, settled_at)
+    VALUES ('019a0000-0000-7000-8000-000000000017', '2026-10', 'paid',
+        '019a0000-0000-7000-8000-0000000000a1', 170);
 INSERT INTO planned_item_schedules (item_id, seq, effective_from, starts_in, written_on, every,
         unit, anchor_on, end_on)
     VALUES ('019a0000-0000-7000-8000-000000000013', 1, '2026-11', '2026-11', '2026-11-03', 1,
@@ -159,6 +171,106 @@ async fn assert_every_answer(store: &Store) {
     assert!(found == expected, "one answer for each date settled");
 }
 
+/// The first of the month before the one it is where a month comes last, at UTC-12.
+async fn month_before_where_it_is_latest(pool: &SqlitePool) -> String {
+    sqlx::query_scalar("SELECT date('now', '-12 hours', 'start of month', '-1 month')")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// The settlements still listed as no answer, and why, `waits` for one to try again.
+async fn left(pool: &SqlitePool) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT substr(item_id, -2) || ' ' || month || ' ' || coalesce(gives_none, 'waits') \
+         FROM settlements_to_answer ORDER BY item_id, month",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// One entry of the server's own says how many settlements were copied, into how many answers, and
+/// how many had no date, were no bill's or couldn't be read. It names nothing else.
+async fn assert_copied(store: &Store, counts: [i64; 5]) {
+    let events = store
+        .list_audit(&AuditFilter::default(), &PageRequest::default())
+        .await
+        .unwrap()
+        .items;
+    let last = &events[0];
+    let system = AuditActor::System {
+        reason: "system:bills".to_owned(),
+    };
+    assert_eq!(last.actor, system);
+    let said: Vec<_> = last
+        .changes
+        .iter()
+        .map(|(name, change)| (name.to_owned(), change.after.clone()))
+        .collect();
+    let names = [
+        "settlements",
+        "answers",
+        "without_a_date",
+        "not_a_bill",
+        "unreadable",
+    ];
+    let mut expected: Vec<_> = names
+        .iter()
+        .zip(counts)
+        .map(|(name, count)| ((*name).to_owned(), AuditValue::Int(count)))
+        .collect();
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(said, expected);
+}
+
+/// A row that can't be read neither stops the opening nor is lost: the others are copied, and once
+/// it can be read the next opening copies it. An opening with nothing new to copy says nothing.
+#[tokio::test]
+async fn a_settlement_that_cannot_be_read_waits_for_the_next_opening() {
+    for (what, breaks, mends, waiting) in [
+        (
+            "the settlement",
+            "UPDATE planned_item_settlements SET settled_by_agent = NULL, settled_at = 1 << 62 \
+             WHERE item_id LIKE '%12'",
+            "UPDATE planned_item_settlements SET settled_at = 120 WHERE item_id LIKE '%12'",
+            "12 2026-02 waits",
+        ),
+        (
+            "its item",
+            "UPDATE planned_items SET name = '' WHERE id LIKE '%12'",
+            "UPDATE planned_items SET name = 'Last of the month' WHERE id LIKE '%12'",
+            "12 2026-02 waits",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("coffer.db");
+        let old = pool(&path).await;
+        migrations_up_to(47).run(&old).await.unwrap();
+        sqlx::raw_sql(SEED).execute(&old).await.unwrap();
+        sqlx::raw_sql("PRAGMA ignore_check_constraints = ON")
+            .execute(&old)
+            .await
+            .unwrap();
+        sqlx::query(breaks).execute(&old).await.unwrap();
+        old.close().await;
+
+        for _ in 0..2 {
+            let store = Store::open(&path).await.unwrap();
+            assert_copied(&store, [5, 9, 3, 1, 1]).await;
+            let answers = store.bill_records().await.unwrap().answers.len();
+            assert_eq!(answers, ANSWERS.len() - 1, "{what}: the others");
+        }
+        let new = pool(&path).await;
+        assert!(left(&new).await.iter().any(|one| one == waiting), "{what}");
+        sqlx::query(mends).execute(&new).await.unwrap();
+
+        let store = Store::open(&path).await.unwrap();
+        assert_every_answer(&store).await;
+        assert_copied(&store, [1, 1, 0, 0, 0]).await;
+    }
+}
+
 #[tokio::test]
 async fn every_settlement_becomes_answers_and_no_row_is_lost() {
     let dir = tempfile::tempdir().unwrap();
@@ -167,12 +279,24 @@ async fn every_settlement_becomes_answers_and_no_row_is_lost() {
     migrations_up_to(47).run(&old).await.unwrap();
     sqlx::raw_sql(SEED).execute(&old).await.unwrap();
     let before = dump_all(&old).await;
+    let month_before = month_before_where_it_is_latest(&old).await;
     old.close().await;
 
     let store = Store::open(&path).await.unwrap();
 
     assert_every_answer(&store).await;
+    assert_copied(&store, [6, 10, 3, 1, 0]).await;
     let new = pool(&path).await;
+    // Those that gave no answer stay on the list, for whoever removes the old table.
+    assert_eq!(
+        left(&new).await,
+        [
+            "11 2026-12 no_date",
+            "15 2026-10 no_date",
+            "16 2026-10 no_date",
+            "17 2026-10 not_a_bill"
+        ]
+    );
     for (table, (columns, rows)) in &before {
         assert!(
             &dump(&new, table, columns).await == rows,
@@ -184,15 +308,29 @@ async fn every_settlement_becomes_answers_and_no_row_is_lost() {
         .await
         .unwrap();
     assert_eq!(orphans, 0, "no row is orphaned");
-    // The month before, or in the first hours of a month still the one before that.
-    let owed_from_elsewhere: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM planned_items WHERE owed_from NOT IN \
-         (date('now', 'start of month', '-1 month'), date('now', 'start of month', '-2 months'))",
+    let owed_from: Vec<String> = sqlx::query_scalar("SELECT DISTINCT owed_from FROM planned_items")
+        .fetch_all(&new)
+        .await
+        .unwrap();
+    // The two differ only when a month turned at UTC-12 while this ran.
+    let expected = [month_before, month_before_where_it_is_latest(&new).await];
+    assert_eq!(owed_from.len(), 1, "one day for all");
+    assert!(
+        expected.contains(&owed_from[0]),
+        "owed from the month before on"
+    );
+    let paused: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT substr(item_id, -2), date(paused_in || '-01', '+1 month'), resumed_in \
+         FROM planned_item_pauses",
     )
-    .fetch_one(&new)
+    .fetch_all(&new)
     .await
     .unwrap();
-    assert_eq!(owed_from_elsewhere, 0, "owed from the month before on");
+    assert_eq!(
+        paused,
+        [("14".to_owned(), owed_from[0].clone(), None)],
+        "the paused one, for every month it could owe"
+    );
     let marked: i64 =
         sqlx::query_scalar("SELECT count(*) FROM planned_item_versions WHERE is_approximate <> 0")
             .fetch_one(&new)

@@ -558,6 +558,17 @@ impl Ledger {
             let goal = GoalProgress::of(&current, &used, today);
             return Ok(PlannedItemView::new(&current, views_of(&settlements), goal));
         }
+        match changes.active {
+            Some(false) => tx.begin_bill_pause(id, this_month).await?,
+            Some(true) => {
+                if let Some((first, last)) = tx.end_bill_pause(id, this_month).await?.months() {
+                    audited = audited
+                        .set("not_owed_from", first.to_string())
+                        .set("not_owed_through", last.to_string());
+                }
+            }
+            None => {}
+        }
         tx.update_planned_item(id, changes, now).await?;
         if let Some(new) = schedule {
             let from = EffectiveFrom::Month(new.asked);

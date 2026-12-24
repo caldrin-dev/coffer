@@ -193,7 +193,7 @@ impl CheckedPatch {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, GOAL_SPENT));
         }
 
-        let (mut changes, mut audited) = self.own_changes(tx, current, today).await?;
+        let (mut changes, mut audited) = self.own_changes(tx, current).await?;
 
         let values = PlanValues {
             amount,
@@ -315,14 +315,8 @@ impl CheckedPatch {
         &self,
         tx: &mut StoreTx,
         current: &PlannedItemRecord,
-        today: Date,
     ) -> Result<(PlannedItemChanges, AuditChanges), LedgerError> {
-        let taken_up_again = self.active == Some(true) && !current.active;
-        let mut changes = PlannedItemChanges {
-            // What fell due while it was paused is owed by nobody.
-            owed_from: taken_up_again.then(|| today.first_of_month()),
-            ..PlannedItemChanges::default()
-        };
+        let mut changes = PlannedItemChanges::default();
         let mut audited = AuditChanges::new();
         if let Some(name) = self.name.clone().filter(|name| *name != current.name) {
             audited = audited.change("name", current.name.as_str(), name.as_str());

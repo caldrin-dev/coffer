@@ -56,6 +56,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use coffer_domain::time::{Clock as _, SystemClock};
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
@@ -64,8 +65,8 @@ pub use agent_tokens::{AgentTokenRecord, NewAgentToken};
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
 pub use bills::{
-    BillAmountRecord, BillAnswerRecord, BillNameRecord, BillNameState, BillPaymentRecord,
-    BillRecords, BillRefusalRecord, LinkMadeBy, SaidBy,
+    BillAmountRecord, BillAnswerRecord, BillNameRecord, BillNameState, BillPauseRecord,
+    BillPaymentRecord, BillRecords, BillRefusalRecord, LinkMadeBy, SaidBy,
 };
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
@@ -183,13 +184,14 @@ impl Store {
             .run(&pool)
             .await
             .map_err(StoreError::backend)?;
-        bills::settled::copy_waiting(&pool).await?;
         let mut rebuild_claim = path.as_os_str().to_owned();
         rebuild_claim.push(".rebuild-lock");
-        Ok(Self {
+        let store = Self {
             pool,
             rebuild_claim: Path::new(&rebuild_claim).into(),
-        })
+        };
+        bills::settled::copy_waiting(&store, SystemClock.now()).await?;
+        Ok(store)
     }
 
     /// Whether the database answers a trivial query.
