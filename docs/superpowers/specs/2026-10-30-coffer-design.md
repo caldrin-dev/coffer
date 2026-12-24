@@ -681,7 +681,8 @@ account it serves) and creating or changing a category or category group
 is governed by write access to that transaction's account. Without it the action answers 403 `forbidden` with "this action
 needs <level> access to every account". Idempotency keys belong to the
 credential that sent them (the session or one agent token), so no token
-replays a response another credential earned. Lists of account-scoped
+replays a response another credential earned. A key whose create failed, or
+whose client went away, is freed as soon as no work goes on under it. Lists of account-scoped
 data (accounts, transactions, bound provider accounts) are filtered to the
 accounts granted at the level they show, and no list, aggregate, audit entry
 or error reveals a hidden account. A connection's label is a member's free text,

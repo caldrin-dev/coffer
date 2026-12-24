@@ -14,7 +14,8 @@ use coffer_server::http::problem::Problem;
 use coffer_server::http::router;
 use coffer_server::secrets::SecretToken;
 use coffer_server::testkit::CallGate;
-use coffer_store::{IdempotencyOwner, Reservation};
+use coffer_store::{IDEMPOTENCY_PENDING_LIFETIME, IdempotencyOwner, Reservation};
+use jiff::SignedDuration;
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -231,6 +232,43 @@ async fn setup_tokens_being_claimed_do_not_hold_up_a_removal() {
         .unwrap();
 
     full.finish().await;
+}
+
+/// For any create: a key held so long that a retry took it over is the retry's.
+#[tokio::test]
+async fn a_create_that_fails_after_its_key_was_taken_over_leaves_it_reserved() {
+    let world = world().await;
+    let state = world.server.app_state();
+    let uri = Uri::from_static("/api/v1/categories");
+    let fails_late = async |_| {
+        world
+            .server
+            .clock
+            .advance(IDEMPOTENCY_PENDING_LIFETIME + SignedDuration::from_secs(1));
+        let owner = IdempotencyOwner {
+            member: world.alice.member,
+            agent: None,
+        };
+        let hash = state.idempotency.hash(&Method::POST, uri.path(), b"{}");
+        let mut tx = state.store.begin().await.unwrap();
+        let now = world.server.clock.now();
+        let taken = tx.reserve_idempotency(owner, "slow", hash.unwrap(), now);
+        assert_eq!(taken.await.unwrap(), Reservation::Fresh);
+        tx.commit().await.unwrap();
+        Err::<(), _>(Problem::not_found())
+    };
+    let request = CreateRequest {
+        key: IdempotencyKey::parse(b"slow"),
+        method: &Method::POST,
+        uri: &uri,
+        body: b"{}",
+    };
+
+    let failed =
+        idempotency::create(&state, &world.alice, request, async || Ok(()), fails_late).await;
+
+    assert!(failed.is_err());
+    assert!(world.reserved(None, "slow").await, "the retry still runs");
 }
 
 /// For any create: the key is freed by work that goes on without the request.

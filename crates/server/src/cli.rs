@@ -623,9 +623,10 @@ pub async fn serve_with(
         }
         served
     };
-    match within_limit_of_stop(stopped, STOP_WITHIN, serving).await {
-        Some(served) => served?,
-        None => tracing::error!("work was still going on at the time limit for stopping"),
+    if let Some(served) = within_limit_of_stop(stopped, STOP_WITHIN, serving).await {
+        served?;
+    } else {
+        tracing::error!("work was still going on at the time limit for stopping");
     }
     tracing::info!("coffer stopped");
     Ok(())

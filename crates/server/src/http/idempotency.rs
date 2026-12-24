@@ -21,7 +21,9 @@ use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse as _, Response};
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::policy::{Action, authorize};
-use coffer_store::{IdempotencyOwner, Reservation, Store};
+use coffer_domain::time::Clock;
+use coffer_store::{IDEMPOTENCY_PENDING_LIFETIME, IdempotencyOwner, Reservation, Store};
+use jiff::Timestamp;
 use serde::Serialize;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
@@ -90,13 +92,21 @@ fn header_key(parts: &Parts) -> Result<Option<IdempotencyKey>, Problem> {
 #[derive(Debug, Clone)]
 pub struct IdempotencySlot(Arc<HeldKey>);
 
-#[derive(Debug)]
 struct HeldKey {
     store: Store,
+    clock: Arc<dyn Clock>,
     owner: IdempotencyOwner,
     key: String,
-    /// Completed or released: nothing is left to do.
+    reserved_at: Timestamp,
+    /// Completed, or its release started: nothing is left to do. It only spares a write:
+    /// the store itself never releases a key completed by a commit.
     settled: AtomicBool,
+}
+
+impl std::fmt::Debug for HeldKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeldKey").finish_non_exhaustive()
+    }
 }
 
 impl IdempotencySlot {
@@ -131,12 +141,18 @@ impl HeldKey {
         if self.settled.swap(true, Ordering::AcqRel) {
             return None;
         }
-        let (store, owner, key) = (self.store.clone(), self.owner, self.key.clone());
-        // Without a runtime the server has stopped.
+        let (store, clock) = (self.store.clone(), Arc::clone(&self.clock));
+        let (owner, key, reserved_at) = (self.owner, self.key.clone(), self.reserved_at);
+        // Without a runtime the server has stopped. One that is stopping drops the task.
         let runtime = Handle::try_current().ok()?;
         Some(runtime.spawn(async move {
             let released = async {
                 let mut tx = store.begin().await?;
+                // Read under the write lock, which taking a key over needs: an abandoned key
+                // is free already, and may be another request's by now.
+                if clock.now().duration_since(reserved_at) > IDEMPOTENCY_PENDING_LIFETIME {
+                    return Ok(());
+                }
                 tx.release_idempotency(owner, &key).await?;
                 tx.commit().await
             }
@@ -233,8 +249,9 @@ pub async fn reserve(
         .idempotency
         .hash(method, path, body)
         .ok_or_else(|| Problem::invalid_request("the request is too large"))?;
-    let (store, now, actor) = (state.store.clone(), state.clock.now(), *actor);
+    let (store, clock, actor) = (state.store.clone(), Arc::clone(&state.clock), *actor);
     let reserving = async move {
+        let now = clock.now();
         let owner = owner(&actor);
         let reservation = async {
             let mut tx = store.begin_for(&actor, now).await?;
@@ -244,15 +261,16 @@ pub async fn reserve(
         }
         .await
         .map_err(|err| Problem::from(AuthError::from(err)))?;
-        match reservation {
-            Reservation::Fresh => Ok(Reserved::Fresh(IdempotencySlot(Arc::new(HeldKey {
-                store,
-                owner,
-                key,
-                settled: AtomicBool::new(false),
-            })))),
-            other => not_reserved(other),
-        }
+        // Made only for a key that is this request's: dropping it releases the key.
+        let held = || HeldKey {
+            store,
+            clock,
+            owner,
+            key,
+            reserved_at: now,
+            settled: AtomicBool::new(false),
+        };
+        decided(reservation, held)
     };
     run_apart("reserving an idempotency key", reserving)
         .await
@@ -261,9 +279,11 @@ pub async fn reserve(
         })
 }
 
-/// What a key that `reservation` found in use answers.
-fn not_reserved(reservation: Reservation) -> Result<Reserved, Problem> {
+/// What `reservation` means for the request: `held` makes the key it now holds, or it is
+/// answered at once.
+fn decided(reservation: Reservation, held: impl FnOnce() -> HeldKey) -> Result<Reserved, Problem> {
     match reservation {
+        Reservation::Fresh => Ok(Reserved::Fresh(IdempotencySlot(Arc::new(held())))),
         Reservation::Replay {
             status,
             response_json,
@@ -283,7 +303,7 @@ fn not_reserved(reservation: Reservation) -> Result<Reserved, Problem> {
             "Idempotency key reused",
         )
         .with_detail("this Idempotency-Key was used for a different request".to_owned())),
-        Reservation::Fresh | Reservation::InProgress => Err(Problem::new(
+        Reservation::InProgress => Err(Problem::new(
             StatusCode::CONFLICT,
             ProblemCode::IdempotencyInProgress,
             "Request in progress",

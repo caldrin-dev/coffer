@@ -151,7 +151,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `SimpleFin` provider and `sync::plaid` (`client.rs`, Plaid's API over
   `egress`; `provider.rs`, the `Provider` implementation; `kinds.rs`, what
   Plaid says an account is); connections (`connections/keeping.rs`: credentials a provider just gave
-  are stored or given up, whoever still waits), sync requests and their rate limits,
+  are stored or given up, whoever still waits, and the few places that work goes on in, those that
+  claim setup tokens apart from the rest), sync requests and their rate limits,
   and provider account binding (`connections/binding.rs`) and its undoing (`connections/unbinding.rs`,
   whose `Plan` alone decides what leaves the account, for the preview and the unbind both, or that the
   history stays when the bank only gave the account a new id; an API call, no MCP tool); the engine that performs sync runs

@@ -10,7 +10,7 @@ use coffer_domain::sync::SyncTrigger;
 use coffer_store::{NewConnection, NewSyncRun};
 use secrecy::SecretString;
 
-use super::keeping::{admitted, store_or_give_up};
+use super::keeping::store_or_give_up;
 use super::{ConnectionView, audit, complete_created, requester};
 use crate::http::idempotency::IdempotencySlot;
 use crate::sync::SyncError;
@@ -46,12 +46,10 @@ impl SyncService {
         input: ConnectInput,
         slot: Option<IdempotencySlot>,
     ) -> Result<ConnectionView, SyncError> {
-        let allowed = async || {
-            let actor = self.asking_now(actor).await?;
-            self.authorize_connect(&actor).await?;
-            Ok(actor)
-        };
-        let (place, actor) = admitted(self.places.for_input(Some(&input)), allowed).await?;
+        self.connecting_now(actor).await?;
+        let places = self.places.for_input(Some(&input));
+        let place = places.place().await.ok_or(SyncError::Busy)?;
+        let actor = self.connecting_now(actor).await?;
         let provider = self
             .registry
             .get(kind)
@@ -91,6 +89,14 @@ impl SyncService {
         place
             .run("adding a connection", connecting, unheard)
             .await?
+    }
+
+    /// `actor` as they stand now, once they may add a connection. Asked before waiting for a
+    /// place and again after, as [`Self::changeable`] is.
+    async fn connecting_now(&self, actor: &Actor) -> Result<Actor, SyncError> {
+        let actor = self.asking_now(actor).await?;
+        self.authorize_connect(&actor).await?;
+        Ok(actor)
     }
 
     /// Checks that `actor` may add a connection, whose first sync queues

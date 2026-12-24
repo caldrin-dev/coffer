@@ -290,6 +290,14 @@ mod tests {
     }
 
     #[test]
+    fn no_place_to_change_a_connection_is_busy_with_retry_after() {
+        let problem = Problem::from(SyncError::Busy);
+        assert_eq!(problem.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(problem.code, ProblemCode::Busy);
+        assert_eq!(problem.retry_after, Some(10));
+    }
+
+    #[test]
     fn plaid_budget_problem_is_busy_with_retry_after() {
         let problem = Problem::from(SyncError::PlaidBudgetSpent {
             retry_after: SignedDuration::from_mins(10),

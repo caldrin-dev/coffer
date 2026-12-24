@@ -10,7 +10,7 @@ use secrecy::SecretString;
 use crate::sync::SyncError;
 use crate::sync::engine::SyncService;
 use crate::sync::provider::{ConnectInput, Provider};
-use crate::tasks::{Outliving, Place, run_apart};
+use crate::tasks::{Outliving, run_apart};
 
 /// Performs `storing`, which stores `credentials` and commits last. When it fails or panics,
 /// nothing stored them: they are given up rather than left live at the provider.
@@ -52,18 +52,6 @@ impl ConnectionPlaces {
             Some(ConnectInput::PlaidPublicToken(_)) | None => &self.others,
         }
     }
-}
-
-/// Waits for one of `places` for a change that `check` allows, and answers what it read. It
-/// is asked before, so that nobody waits, or holds others up, for what is refused, and again
-/// after, since access may have ended meanwhile.
-pub(super) async fn admitted<T>(
-    places: &Outliving,
-    check: impl AsyncFn() -> Result<T, SyncError>,
-) -> Result<(Place, T), SyncError> {
-    check().await?;
-    let place = places.place().await.ok_or(SyncError::Busy)?;
-    Ok((place, check().await?))
 }
 
 impl SyncService {

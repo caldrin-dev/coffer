@@ -13,7 +13,7 @@ use coffer_store::{
 use jiff::Timestamp;
 use secrecy::SecretString;
 
-use super::keeping::{admitted, store_or_give_up};
+use super::keeping::store_or_give_up;
 use super::requests::check_limits;
 use super::{CONNECTION_CHANGED, ConnectionView, ProviderAccountView, audit, requester, visible};
 use crate::sync::SyncError;
@@ -109,16 +109,10 @@ impl SyncService {
         id: ConnectionId,
         input: ConnectInput,
     ) -> Result<ConnectionView, SyncError> {
-        let allowed = async || {
-            let actor = self.asking_now(actor).await?;
-            let current = self.reconnectable(&actor, id).await?;
-            if current.status == ConnectionStatus::Removed {
-                return Err(SyncError::Conflict(CONNECTION_REMOVED));
-            }
-            Ok((actor, current))
-        };
+        self.changeable(actor, id).await?;
         let places = self.places.for_input(Some(&input));
-        let (place, (actor, current)) = admitted(places, allowed).await?;
+        let place = places.place().await.ok_or(SyncError::Busy)?;
+        let (actor, current) = self.changeable(actor, id).await?;
         // Before the provider is asked: claiming a setup token spends it, so
         // nothing after that may turn the reconnect into a failure.
         let access = self.access.resolve(&actor).await?;
@@ -195,6 +189,23 @@ impl SyncService {
         Ok(current)
     }
 
+    /// `actor` as they stand now and the connection `id`, once they may reconnect or remove
+    /// it, which take the same rights, and it isn't removed yet. Asked before waiting for a
+    /// place, so that nobody waits for what is refused, and again after, since access may
+    /// have ended meanwhile.
+    pub(super) async fn changeable(
+        &self,
+        actor: &Actor,
+        id: ConnectionId,
+    ) -> Result<(Actor, ConnectionRecord), SyncError> {
+        let actor = self.asking_now(actor).await?;
+        let current = self.reconnectable(&actor, id).await?;
+        if current.status == ConnectionStatus::Removed {
+            return Err(SyncError::Conflict(CONNECTION_REMOVED));
+        }
+        Ok((actor, current))
+    }
+
     /// The Plaid connection `id`, once `actor` is authorized to reconnect it.
     /// Any other provider's connection is not found here.
     async fn plaid_reconnectable(
@@ -267,8 +278,10 @@ impl SyncService {
         actor: &Actor,
         id: ConnectionId,
     ) -> Result<(), SyncError> {
-        let allowed = async || self.plaid_reconnectable(actor, id).await;
-        let (place, current) = admitted(self.places.for_input(None), allowed).await?;
+        self.plaid_reconnectable(actor, id).await?;
+        let places = self.places.for_input(None);
+        let place = places.place().await.ok_or(SyncError::Busy)?;
+        let current = self.plaid_reconnectable(actor, id).await?;
         let provider = self
             .provider_of(&current)
             .ok_or(SyncError::Invalid(PROVIDER_NOT_OFFERED))?;

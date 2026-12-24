@@ -5,15 +5,13 @@ use std::sync::Arc;
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::ConnectionId;
-use coffer_domain::policy::{AccountLevel, Action, authorize};
 use coffer_store::{ConnectionRecord, ConnectionStatus, ConnectionStatusChange};
 use secrecy::SecretString;
 
-use super::keeping::admitted;
 use super::{CONNECTION_CHANGED, audit};
 use crate::sync::SyncError;
 use crate::sync::apply::retire;
-use crate::sync::engine::{CONNECTION_REMOVED, SyncService, ensure_not_removed};
+use crate::sync::engine::{SyncService, ensure_not_removed};
 use crate::sync::provider::{Provider, ProviderError, ProviderKind};
 use crate::vault::{SealedCredentials, VaultError};
 
@@ -50,16 +48,10 @@ impl SyncService {
         actor: &Actor,
         id: ConnectionId,
     ) -> Result<(), SyncError> {
-        let allowed = async || {
-            let actor = self.asking_now(actor).await?;
-            // Reconnecting asks for the same rights.
-            let current = self.reconnectable(&actor, id).await?;
-            if current.status == ConnectionStatus::Removed {
-                return Err(SyncError::Conflict(CONNECTION_REMOVED));
-            }
-            Ok((actor, current))
-        };
-        let (place, (actor, current)) = admitted(self.places.for_input(None), allowed).await?;
+        self.changeable(actor, id).await?;
+        let places = self.places.for_input(None);
+        let place = places.place().await.ok_or(SyncError::Busy)?;
+        let (actor, current) = self.changeable(actor, id).await?;
         let service = Arc::clone(self);
         let removing = async move {
             let given_up = service.disconnect(&current).await?;
