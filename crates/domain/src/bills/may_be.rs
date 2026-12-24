@@ -43,10 +43,10 @@ pub struct Candidates {
     pub others: usize,
 }
 
-/// Whether `paid` has what a payment of this bill has, linked or not: the item's name at any
-/// amount, or the category, or none yet, at half to double the amount.
-pub(super) fn looks_like(paid: &Paid<'_>, bill: &Standing<'_>) -> bool {
-    let (amount, of) = (paid.amount(), bill.amount());
+/// Whether `paid` has what a payment of `of` for this bill has, linked or not: the item's name at
+/// any amount, or the category, or none yet, at half to double `of`.
+pub(super) fn looks_like(paid: &Paid<'_>, bill: &Standing<'_>, of: i128) -> bool {
+    let amount = paid.amount();
     is_since(paid, bill)
         && (paid.has_name_of(bill.item.item)
             || is_partly_in_category(paid, bill.due) && amount * 2 >= of && amount <= of * 2)
@@ -66,9 +66,9 @@ fn is_free(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> bool {
         && !book.is_refused(transaction, bill.item.item)
 }
 
-/// Whether `paid` may be this bill's.
+/// Whether `paid` may be this bill's, or its rest once a part of it is paid.
 pub(super) fn may_be(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> bool {
-    looks_like(paid, bill) && is_free(book, paid, bill)
+    looks_like(paid, bill, bill.left()) && is_free(book, paid, bill)
 }
 
 /// The payments to show for `bills`, one bill or the open ones of an item.
@@ -122,6 +122,8 @@ fn why(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> NotLinked {
         }
     }
     match judge(book, paid) {
+        // By its amount alone it is judged for the dates near it, which this one may not be.
+        Err(NotLinked::NoName) if bill.item.names.is_empty() => NotLinked::OutOfDays,
         Err(why) => why,
         Ok(_) => NotLinked::NotMatchedYet,
     }

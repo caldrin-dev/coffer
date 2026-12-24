@@ -84,6 +84,24 @@ fn one_amount_on_two_items_is_never_linked_by_amount() {
     assert_eq!(home.whys(rent, october), [NotLinked::SeveralBills; 3]);
 }
 
+/// How far ahead the dates given reach changes nothing, and neither does a yearly bill of that
+/// amount in another season.
+#[test]
+fn another_items_date_blocks_an_amount_from_60_days_before_the_payment_to_60_after() {
+    for (roof_on, is_linked) in [
+        (date(2026, 9, 1), true),
+        (date(2026, 9, 2), false),
+        (date(2026, 12, 31), false),
+        (date(2027, 1, 1), true),
+    ] {
+        let mut home = Home::on(date(2026, 11, 10));
+        home.bill(1_000, &[NOV]);
+        home.bill(1_000, &[roof_on]);
+        home.pay("TRANSFER", 1_000, NOV);
+        assert_eq!(home.matches() == 1, is_linked, "a roof on {roof_on}");
+    }
+}
+
 #[test]
 fn a_refusal_leaves_the_amount_to_the_other_item() {
     let mut home = Home::on(date(2026, 10, 20));
@@ -232,6 +250,41 @@ fn the_rest_of_a_bill_is_paid_by_at_most_a_tenth_more() {
         home.pay("LANDLORD", 800, NOV);
         home.pay("LANDLORD", paid, date(2026, 11, 15));
         assert_eq!(home.matches() == 2, is_linked, "{paid} paid");
+    }
+}
+
+/// A rent of 1,000 of which 800 were paid on 1 September. 200 on 26 September are its rest, though
+/// 1 October is nearer.
+#[test]
+fn a_payment_pays_the_date_whose_rest_it_fits_before_the_nearest() {
+    for (paid, pays) in [(200, SEP), (190, SEP), (220, SEP), (221, OCT), (1_000, OCT)] {
+        let mut home = Home::on(date(2026, 9, 30));
+        home.named("landlord", 1_000, &[SEP, OCT]);
+        home.pay("LANDLORD", 800, SEP);
+        let rest = home.pay("LANDLORD", paid, date(2026, 9, 26));
+        home.matches();
+        assert_eq!(home.pays(rest), [pays], "{paid} paid");
+    }
+}
+
+/// Of the dates it fits, the one it is the rest of to the cent. Of those it only pays a part of,
+/// never one it is too much for.
+#[test]
+fn a_payment_fits_to_the_cent_first_and_pays_a_part_last() {
+    let weeks = [date(2026, 10, 1), date(2026, 10, 8)];
+    for (amounts, pays) in [
+        ([110, 100], weeks[1]),
+        ([110, 105], weeks[0]),
+        ([40, 200], weeks[1]),
+    ] {
+        let mut home = Home::on(date(2026, 10, 10));
+        let item = home.named("cleaner", 100, &weeks);
+        for (due, amount) in home.item(item).dates.iter_mut().zip(amounts) {
+            due.amount.minor_units = amount;
+        }
+        let paid = home.pay("CLEANER", 100, date(2026, 10, 2));
+        home.matches();
+        assert_eq!(home.pays(paid), [pays], "{amounts:?}");
     }
 }
 

@@ -193,6 +193,42 @@ fn a_link_counts_only_while_its_payment_does() {
     assert_eq!(home.get(rent, NOV).held_minor, 1_000);
 }
 
+/// An agent's link of 92 closes a bill of 100 and says that 8 were never paid, so that they can be
+/// reported. Below 90 % it counts for what was paid.
+#[test]
+fn an_agents_link_closes_from_ninety_percent_and_says_what_it_left_out() {
+    use LinkBasis::{Agent, Member};
+    for (links, said, is_closed, left_out) in [
+        (&[(89, Agent)][..], None, false, 0),
+        (&[(90, Agent)], None, true, 10),
+        (&[(92, Agent)], None, true, 8),
+        (&[(100, Agent)], None, true, 0),
+        (&[(50, Member), (42, Agent)], None, true, 8),
+        // It would have closed without the agent.
+        (&[(92, Member)], None, true, 0),
+        (&[(92, Member), (3, Agent)], None, true, 0),
+        (&[(92, Agent)], Some(BillSaid::PaidInFull), true, 0),
+        (&[(92, Agent)], Some(BillSaid::StillOwed), true, 8),
+    ] {
+        let mut home = Home::on(date(2026, 11, 10));
+        let power = home.bill(100, &[NOV]);
+        for &(amount, basis) in links {
+            let paid = home.pay("EDF", amount, NOV);
+            home.link(paid, power, NOV, amount);
+            home.input.links.last_mut().unwrap().basis = basis;
+        }
+        if let Some(said) = said {
+            home.say(power, NOV, said);
+        }
+        let bill = home.get(power, NOV);
+        assert_eq!(bill.state == BillState::Paid, is_closed, "{links:?}");
+        assert_eq!(
+            bill.left_out_by_agent_minor, left_out,
+            "{links:?}, {said:?}"
+        );
+    }
+}
+
 /// One debit for two policies is two links.
 #[test]
 fn one_payment_can_be_linked_in_parts_by_hand() {

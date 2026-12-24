@@ -4,26 +4,30 @@
 
 use check::Tally;
 use life::{Names, life};
-use people::{Who, live};
+use people::{Pace, Who, live};
 
 mod check;
 mod life;
 mod people;
 
-/// How many households each test lives. The design's table has 800, matched every day.
+/// How many households each test lives, on 4 threads. The design's table has 800.
 const HOUSEHOLDS: u64 = 24;
-const THREADS: u64 = 4;
 
 fn measure(names: Names, who: Who) -> Tally {
+    measure_on(4, HOUSEHOLDS, names, who, Pace::Looks)
+}
+
+/// A household follows from its thread and its place there, so other `threads` live others.
+fn measure_on(threads: u64, households: u64, names: Names, who: Who, pace: Pace) -> Tally {
     let mut all = Tally::default();
     std::thread::scope(|scope| {
-        let running: Vec<_> = (0..THREADS)
+        let running: Vec<_> = (0..threads)
             .map(|thread| {
                 scope.spawn(move || {
                     let mut tally = Tally::default();
-                    for at in 0..HOUSEHOLDS / THREADS {
+                    for at in 0..households / threads {
                         let seed = thread * 1_000_000 + at + 1;
-                        live(&life(seed, names), who, &mut tally);
+                        live(seed, &life(seed, names), who, pace, &mut tally);
                     }
                     tally
                 })
@@ -67,4 +71,34 @@ fn with_a_member_who_answers_few_bills_go_silent() {
 #[test]
 fn with_mixed_names_few_bills_go_silent() {
     assert_said(&measure(Names::Mixed, Who::Weekly));
+}
+
+/// The rows of the design's table (§9) for these rules, over the 800 households it was measured
+/// on, matched every day. Run it when a rule changes, and compare:
+///
+/// ```sh
+/// cargo test -p coffer-domain --lib the_whole_table -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "lives 800 households nine times, which takes minutes"]
+#[expect(clippy::print_stdout, reason = "the table is what it is run for")]
+fn the_whole_table() {
+    for (names, who) in [
+        (Names::None, Who::Nobody),
+        (Names::Clear, Who::NamesOnly),
+        (Names::Mixed, Who::NamesOnly),
+        (Names::Clear, Who::Weekly),
+        (Names::Mixed, Who::Weekly),
+        (Names::None, Who::Weekly),
+        (Names::None, Who::Agent),
+        (Names::Mixed, Who::Late),
+        (Names::Mixed, Who::Wrong),
+    ] {
+        let tally = measure_on(8, 800, names, who, Pace::Days);
+        println!("{names:?} names, {who:?}: {}", tally.report());
+        // Nothing can catch a wrong "paid another way".
+        if who != Who::Wrong {
+            assert_said(&tally);
+        }
+    }
 }

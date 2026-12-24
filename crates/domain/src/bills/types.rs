@@ -33,9 +33,9 @@ pub struct BillsInput {
 #[derive(Debug, Clone)]
 pub struct BillItem {
     pub item: PlannedItemId,
-    /// Its dates, past and to come, reaching as far ahead for every item: a payment is linked by
-    /// its amount alone only when no other item given here has a date of that amount. None for a
-    /// paused item, whose names still say that a payment isn't another's.
+    /// Its dates, past and to come, at least to
+    /// [`SAME_AMOUNT_DAYS`](super::SAME_AMOUNT_DAYS) after the day. Later ones change no link.
+    /// None for a paused item, whose names still say that a payment isn't another's.
     pub dates: Vec<DueDate>,
     /// Dates before this one are history: they owe nothing and are never linked.
     pub owed_from: Date,

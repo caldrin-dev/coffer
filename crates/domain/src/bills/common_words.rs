@@ -61,5 +61,6 @@ fn is_own(book: &Book<'_>, paid: &Paid<'_>, item: PlannedItemId) -> bool {
         let mut links = book.of_item(item).flat_map(|bill| &bill.links);
         return links.any(|link| link.transaction == transaction);
     }
-    !book.is_refused(transaction, item) && book.of_item(item).any(|bill| looks_like(paid, bill))
+    let mut bills = book.of_item(item);
+    !book.is_refused(transaction, item) && bills.any(|bill| looks_like(paid, bill, bill.amount()))
 }

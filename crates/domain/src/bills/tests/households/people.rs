@@ -7,7 +7,7 @@ use jiff::civil::Date;
 
 use super::super::usd;
 use super::check::{Check, Said, Tally, judged_from};
-use super::life::{BILLERS, CATEGORIES, END, FIRST, FROM, Kind, LAST, Life, months_on, plus};
+use super::life::{BILLERS, CATEGORIES, Dice, END, FIRST, FROM, Kind, LAST, Life, months_on, plus};
 use crate::bills::{
     BillAnswer, BillId, BillItem, BillLink, BillName, BillPayment, BillRefusal, BillSaid,
     BillState, Bills, BillsInput, DueDate, LinkBasis, PaymentPart, PaymentWords, SAID_FROM_DAYS,
@@ -23,10 +23,37 @@ pub(super) enum Who {
     NamesOnly,
     /// A member confirms the names at once and answers within a week.
     Weekly,
+    /// A member answers after 45 days, and only then confirms the name of what was paid.
+    Late,
+    /// An agent answers within a week. No member confirms a name.
+    Agent,
+    /// As `Weekly`, but one answer in ten is "paid another way", whatever is true.
+    Wrong,
 }
 
-/// How long a caution waits for an answer: the next look, a week later.
-const WAITS_DAYS: i64 = 6;
+impl Who {
+    fn confirms_at_once(self) -> bool {
+        matches!(self, Self::NamesOnly | Self::Weekly | Self::Wrong)
+    }
+
+    /// How many days a caution waits for an answer. After 6 it is the next look, a week later.
+    fn waits(self) -> Option<i64> {
+        match self {
+            Self::Nobody | Self::NamesOnly => None,
+            Self::Weekly | Self::Agent | Self::Wrong => Some(6),
+            Self::Late => Some(45),
+        }
+    }
+}
+
+/// On which days coffer matches.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Pace {
+    /// On those looked at, which is faster.
+    Looks,
+    /// Every day, as payments post: how the design's table was measured.
+    Days,
+}
 
 /// A name as text: only letters, since a word with a digit is left out.
 fn text(name: u32) -> String {
@@ -43,21 +70,32 @@ fn text(name: u32) -> String {
 
 struct Home<'a> {
     life: &'a Life,
+    who: Who,
+    /// Which answers are wrong.
+    errs: Dice,
+    /// The items answered for, with their latest open date then.
+    asked: BTreeSet<(usize, Date)>,
     categories: Vec<CategoryId>,
     items: Vec<PlannedItemId>,
     rows: Vec<TransactionId>,
     input: BillsInput,
 }
 
-pub(super) fn live(life: &Life, who: Who, tally: &mut Tally) {
-    let mut home = Home::new(life);
-    if who != Who::Nobody {
-        home.confirm_names();
+pub(super) fn live(seed: u64, life: &Life, who: Who, pace: Pace, tally: &mut Tally) {
+    let mut home = Home::new(seed, life, who);
+    if who.confirms_at_once() {
+        for item in 0..home.items.len() {
+            home.confirm_name(item);
+        }
     }
     let mut check = Check::default();
     let mut since: BTreeMap<usize, Date> = BTreeMap::new();
-    let mut asked = BTreeSet::new();
+    let mut next = FROM;
     for day in look_days() {
+        while pace == Pace::Days && next < day {
+            home.reach(next);
+            next = plus(next, 1);
+        }
         home.reach(day);
         if day >= plus(FIRST, -40) {
             for item in &mut home.input.items {
@@ -70,9 +108,9 @@ pub(super) fn live(life: &Life, who: Who, tally: &mut Tally) {
                 since.entry(item).or_insert(day);
             }
             check.look(life, said, day, tally);
-            if who == Who::Weekly {
+            if let Some(wait) = who.waits() {
                 for (&item, &from) in &since {
-                    if plus(from, WAITS_DAYS) <= day && home.answer(item, &bills, &mut asked) {
+                    if plus(from, wait) <= day && home.answer(item, &bills) {
                         tally.answers += u64::from(day >= FIRST && day < LAST);
                     }
                 }
@@ -98,7 +136,7 @@ fn look_days() -> BTreeSet<Date> {
 }
 
 impl<'a> Home<'a> {
-    fn new(life: &'a Life) -> Self {
+    fn new(seed: u64, life: &'a Life, who: Who) -> Self {
         let categories: Vec<_> = (0..CATEGORIES).map(|_| CategoryId::new()).collect();
         let items: Vec<_> = life.items.iter().map(|_| PlannedItemId::new()).collect();
         let bills = life.items.iter().zip(&items).enumerate();
@@ -121,6 +159,9 @@ impl<'a> Home<'a> {
         });
         Self {
             life,
+            who,
+            errs: Dice(seed ^ 0x7777),
+            asked: BTreeSet::new(),
             input: BillsInput {
                 day: FROM,
                 items: bills.collect(),
@@ -136,15 +177,14 @@ impl<'a> Home<'a> {
         }
     }
 
-    /// The names a member can tell: those of a biller's own.
-    fn confirm_names(&mut self) {
-        for (one, item) in self.life.items.iter().zip(&mut self.input.items) {
-            let own = one.name.filter(|&name| name >= BILLERS);
-            if let Some(name) = own.filter(|_| one.kind != Kind::Cash) {
-                let sells_more = one.kind == Kind::Subscription;
-                item.names
-                    .push(BillName::new(&text(name), sells_more).unwrap());
-            }
+    /// Confirms the item's name if a member can tell it: one of a biller's own.
+    fn confirm_name(&mut self, item: usize) {
+        let one = &self.life.items[item];
+        let names = &mut self.input.items[item].names;
+        let own = one.name.filter(|&name| name >= BILLERS);
+        if let Some(name) = own.filter(|_| one.kind != Kind::Cash && names.is_empty()) {
+            let sells_more = one.kind == Kind::Subscription;
+            names.push(BillName::new(&text(name), sells_more).unwrap());
         }
     }
 
@@ -207,7 +247,7 @@ impl<'a> Home<'a> {
     }
 
     /// One answer for everything open of an item, unless there is nothing new to say of it.
-    fn answer(&mut self, item: usize, bills: &Bills, asked: &mut BTreeSet<(usize, Date)>) -> bool {
+    fn answer(&mut self, item: usize, bills: &Bills) -> bool {
         let (life, day) = (self.life, self.input.day);
         let id = self.items[item];
         let open: Vec<_> = bills
@@ -223,7 +263,8 @@ impl<'a> Home<'a> {
         let is_unsaid = |bill: &&&crate::bills::Bill| {
             !bill.is_said_owed && plus(bill.id.on, SAID_FROM_DAYS) <= day
         };
-        let is_new = open.iter().any(|bill| is_unsaid(&bill)) && !asked.contains(&(item, latest));
+        let is_new =
+            open.iter().any(|bill| is_unsaid(&bill)) && !self.asked.contains(&(item, latest));
         let is_settled = open.iter().any(|bill| {
             let (_, one) = real(bill.id.on);
             one.left(day) == 0 || one.parts.len() > 1
@@ -231,8 +272,17 @@ impl<'a> Home<'a> {
         if !is_new && !is_settled {
             return false;
         }
-        asked.insert((item, latest));
-        if life.items[item].kind == Kind::Cash {
+        self.asked.insert((item, latest));
+        let is_cash = life.items[item].kind == Kind::Cash;
+        let errs = self.who == Who::Wrong && is_new && self.errs.percent(10);
+        // That it is always paid elsewhere waits for a member, so an agent says it of each date.
+        if errs || is_cash && self.who == Who::Agent {
+            for bill in open.iter().filter(|bill| !bill.is_said_owed) {
+                self.say(bill.id, BillSaid::PaidAnotherWay);
+            }
+            return true;
+        }
+        if is_cash {
             self.input.items[item].paid_outside_from = Some(FROM);
             return true;
         }
@@ -241,7 +291,9 @@ impl<'a> Home<'a> {
         }
         for bill in open {
             let (at, one) = real(bill.id.on);
-            self.link_what_paid(at, bill.id);
+            if self.link_what_paid(at, bill.id) && self.who == Who::Late {
+                self.confirm_name(item);
+            }
             if one.left(day) > 0 {
                 self.say(bill.id, BillSaid::StillOwed);
             } else {
@@ -252,21 +304,31 @@ impl<'a> Home<'a> {
         true
     }
 
-    /// The payments that really paid a bill, wherever coffer had put them.
-    fn link_what_paid(&mut self, at: usize, bill: BillId) {
+    /// Links the payments that really paid a bill, wherever coffer had put them. Whether one of
+    /// them wasn't linked to it before.
+    fn link_what_paid(&mut self, at: usize, bill: BillId) -> bool {
+        let basis = if self.who == Who::Agent {
+            LinkBasis::Agent
+        } else {
+            LinkBasis::Member
+        };
+        let mut is_new = false;
         for (row, &transaction) in self.life.rows.iter().zip(&self.rows) {
             if row.posted > self.input.day || row.pays != Some(at) {
                 continue;
             }
             let links = &mut self.input.links;
-            links.retain(|link| link.transaction != transaction);
+            let is_it = |link: &BillLink| link.transaction == transaction;
+            is_new |= !links.iter().any(|link| is_it(link) && link.bill == bill);
+            links.retain(|link| !is_it(link));
             links.push(BillLink {
                 transaction,
                 bill,
                 amount_minor: row.amount,
-                basis: LinkBasis::Member,
+                basis,
             });
         }
+        is_new
     }
 
     /// Says of each payment near the amount that isn't the item's that it isn't.

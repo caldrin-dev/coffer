@@ -34,6 +34,41 @@ fn without_the_name_it_may_be_from_half_to_double_the_amount() {
     }
 }
 
+/// Of 100, 60 are paid: 40 are left, and a payment is compared with those.
+#[test]
+fn a_payment_is_compared_with_what_is_left_of_the_bill() {
+    for (amount, may_be) in [
+        (19, false),
+        (20, true),
+        (40, true),
+        (80, true),
+        (81, false),
+        (100, false),
+    ] {
+        let mut home = Home::on(date(2026, 11, 20));
+        let power = home.bill(100, &[NOV]);
+        let part = home.pay("EDF", 60, NOV);
+        home.link(part, power, NOV, 60);
+        let rest = home.pay("EDF", amount, date(2026, 11, 10));
+        assert_eq!(home.matches(), 0, "{amount}: a rest is asked about");
+        let shown = home.get(power, NOV).may_be_paid_by.shown;
+        let shown: Vec<_> = shown.iter().map(|one| one.transaction).collect();
+        assert_eq!(shown == [rest], may_be, "{amount}");
+    }
+}
+
+/// Another item's date in those days doesn't say why this one, long past, wasn't linked.
+#[test]
+fn a_bill_long_past_says_that_the_payment_is_out_of_its_days() {
+    let mut home = Home::on(date(2026, 11, 20));
+    let old = date(2026, 8, 1);
+    let power = home.bill(100, &[old]);
+    home.named("water", 100, &[NOV]);
+    home.pay("SHOP", 100, NOV);
+    assert_eq!(home.matches(), 0);
+    assert_eq!(home.whys(power, old), [NotLinked::OutOfDays]);
+}
+
 #[test]
 fn it_may_be_from_7_days_before_however_late() {
     for (paid_on, may_be) in [

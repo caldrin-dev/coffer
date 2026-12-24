@@ -28,15 +28,18 @@ so can a person. coffer has the first and doesn't read it, and has no place to k
    said it is still owed, or if a later date of the item was paid under a confirmed name: then coffer does see
    this biller's payments, and this one is missing.
 3. **An open bill is said from the 5th day after its date until it is closed,** held or not, in one caution for
-   each item. One answer can close all its dates.
-4. **coffer links a posted payment by itself in two cases,** to the nearest open date of the item, from 7 days
-   before that date to 60 days after. A day early counts as two days late.
+   each item. Once one date is that old, the caution counts every open one. One answer can close all its dates.
+4. **coffer links a posted payment by itself in two cases,** to an open date of the item, from 7 days before that
+   date to 60 days after. It takes first the date whose rest the payment fits, to the cent before within the limits
+   below, then one it pays a part of, and among those the nearest. A day early counts as two days late. Example: of a
+   rent of 1,000, 800 are paid on 1 September. 200 on 26 September pay the rest of it, not a part of October's.
    - *Confirmed name.* The bank's text has a name that a member confirmed for the item (§4). 90 % of the bill or
      more closes it. Less pays a part, and the rest stays open until it is paid or somebody says "that was all".
      More than twice the bill, or over a tenth more than the rest of one paid in part, is asked about. With no
      open date in those days, it pays the oldest open one.
    - *Exact amount.* The item has no confirmed name, the payment is in its category or not filed yet, it is the
-     bill's amount to the cent, and no other bill it could be has that amount.
+     bill's amount to the cent with nothing paid of it yet, and no other item has a bill of that amount in its category
+     from 60 days before the payment to 60 days after.
    - *Two kinds of name do less.* If the biller also sells other things, only a payment within 10 % and in those days
      is linked. If several items have the name, only the exact amount of one of them.
 5. **Otherwise coffer asks.** The bill stays open, shown with the payments that may be its own.
@@ -46,9 +49,10 @@ so can a person. coffer has the first and doesn't read it, and has no place to k
 
 A payment **may be** a bill's when it is linked to nothing, was not refused for the item, was posted from 7 days
 before the bill's date on, however late, and either has the item's name, at any amount, or is in the bill's category
-or not filed, at half to double its amount. The five closest in amount are shown, each with why it wasn't linked:
-`amount_differs`, `several_bills`, `also_sells`, `out_of_days` or `no_name`. How many others of the category were left
-out is said too, and any payment can be linked by hand.
+or not filed, at half to double what is left of it. Of a bill of 100, 60 are paid: 40 more are offered. The five closest
+in amount are shown, each with why it wasn't linked: `amount_differs`, `several_bills`, `also_sells`, `out_of_days`,
+`no_name`, `may_be_duplicate` or `not_matched_yet`. How many others of the category were left out is said too, and any
+payment can be linked by hand.
 
 Rule 7 makes a question safe. Take a budget of 500, a bill of 450 and a payment of 480 that may be either. If it
 was the bill's, 500 are needed. If it was spending, 450 + 20 = 470. coffer holds the bill's 450 and lets the
@@ -78,8 +82,8 @@ needs a word of three letters or more.
 **Set up once, for all bills:**
 
 - `GET /api/v1/bill-names` lists every bill with its names and, to help fill the form, the most common words among
-  the payments of the last 12 months that may be its own: in how many of them each word is, and in how many of the
-  household's other payments.
+  the payments of the last 12 months that are linked to it or may be its own: in how many of them each word is, and in
+  how many of the household's other payments.
 - `PUT /api/v1/bill-names` takes them all in one request. From a member they are confirmed. From an agent they are
   kept as proposed, do nothing, and wait for a member.
 - The plan page gets one form, "Who your bills pay": a line for each bill with an agent's proposal if there is one,
@@ -126,7 +130,7 @@ transaction before it.
 
 A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
 can be linked: one debit for two policies is two links. The links of a transaction never add up to more than it. Links
-made by hand close a bill at 90 % too.
+made by hand, a member's or an agent's, close a bill at 90 % too.
 
 **Who writes.** One function in the server, `bills::match_touched`, the only caller of the domain's
 `match_payments`. `StoreTx` notes in `bills_to_match` every transaction, link, item, name and answer its methods
@@ -146,7 +150,7 @@ the cause is mended.
 | Not this payment | It is never offered for this item again | Yes |
 | Paid another way | Closes it | Yes, reported for 30 days |
 | Skipped | Closes it | Yes, reported for 30 days |
-| Still owed | Holds it until paid, and coffer doesn't ask about it again | Yes |
+| Still owed | Holds it until paid, and coffer doesn't ask about it again. Said of a bill that a payment closed, it also takes that payment off it, as "not this payment" does, so the bill is held in full | Yes |
 | **Of the item, once:** it ended on this day | No bill from that day on. The gym cancelled in June is one answer in October | Yes, reported for 30 days: an agent can already end an item |
 | Always paid where coffer can't see | From that date on its bills count until their day, and are never held after it or asked about | Waits for a member |
 | This name pays it | §4 | Waits for a member |
@@ -157,9 +161,9 @@ that this bill now costs 41.
 
 **An agent has less weight, on purpose.** Agents read texts that a bank or a shop wrote. So:
 
-- An agent's link counts for what the payment paid and no more, and teaches no name.
-- Whatever an agent closes beyond that is reported for 30 days in one caution, `bill_closed_by_agent`, with the
-  way to undo it.
+- An agent's link closes a bill from 90 %. Below that it counts for what the payment paid. It teaches no name.
+- Whatever an agent closes beyond what was paid is reported for 30 days in one caution, `bill_closed_by_agent`, with
+  the way to undo it. Example: it links 92 to a bill of 100. The bill is closed, and the caution names the missing 8.
 - What works by itself on payments or bills to come waits for a member.
 - An agent can't change or take back a member's answer: 409 `answered_by_member`.
 - Bank text that coffer reads by itself closes at most one bill for each payment, by at least 90 % of what is left of
@@ -203,7 +207,7 @@ Each write is audited with member and agent, and coffer's own links as `system:b
 | A name, or its "also sells", is changed or removed | coffer's links by name of that item are judged again. The answer lists the bills this opens |
 | The item is paused | It owes nothing. Its links and names stay, so its payments aren't taken for another's. Resuming moves `owed_from` to that month |
 | The item is deleted | Allowed. Its links, answers and names go with it, and its payments are spending again. The page and the API first say how many, and that ending it keeps them. An agent is refused when a member answered for it |
-| A refund | Raises `refund_beside_paid_bill`, as now. The bill stays closed until somebody says it is owed |
+| A refund | Raises `refund_beside_paid_bill`, as now. The bill stays closed until somebody says it is still owed. That takes the payment off it (§6): the bill is held in full, and payment and refund cancel out in spending |
 
 coffer's own link changes for one of these and nothing else. A better payment that arrives later doesn't move it.
 
@@ -254,12 +258,20 @@ as it is above what the bill holds. Until it is answered only this caution says 
   covers included. Before an answer the need is at least that of every reading in which one payment pays one bill.
 - **I6. A member's word lasts.** After any sync, matching or write of an agent, their links, answers, refusals and
   names are as they were, or what ended one is in the table of §7 and in the audit log.
-- **I7. Matching again changes nothing,** and a failure for one item changes no other item's bills.
+- **I7. Matching again changes nothing,** and a failure for one item changes no other item's bills, except
+  that a payment which may be the failing item's waits.
 
 I5 was tried on its arithmetic, with covers, part payments and dates that end: 400,000 random categories, up to six
-answers in a row each. None failed. Four things can raise the need, because they bring something new: "still owed"
-after the 60 days, any other answer about a bill no longer held, a part payment while another payment is in question
-for the same bill, and a payment or name that shows an older date of the item was missed (rule 2).
+answers in a row each. None failed. Six things can raise the need, because they bring something new:
+
+- "still owed" after the 60 days;
+- any other answer about a bill no longer held;
+- a part payment while another payment is in question for the same bill;
+- a payment or name that shows an older date of the item was missed (rule 2);
+- "not this payment", when coffer then links it to an older bill. A rent and a roof are both 1,000, the roof is no
+  longer held, and 1,000 were paid. If that wasn't the rent, it was the roof. The rent is really still owed, and the
+  need goes from 1,000 to 2,000;
+- a date that ends, when its payment is then in question for another bill.
 
 ## 9. Measured
 

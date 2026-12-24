@@ -39,6 +39,9 @@ pub use types::{
 pub const EARLY_DAYS: i64 = 7;
 /// How many days after a bill's date coffer still links a payment to the nearest one.
 pub const LATE_DAYS: i64 = 60;
+/// How many days before and after a payment another item's date of the same amount keeps coffer
+/// from linking it by that amount: as many as coffer links a payment late.
+pub const SAME_AMOUNT_DAYS: i64 = LATE_DAYS;
 /// How many days an open bill is held from its date without anything more to say it is owed.
 pub const HELD_DAYS: i64 = 60;
 /// From this many days after its date an open bill is said.

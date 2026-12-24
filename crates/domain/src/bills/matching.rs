@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use super::CLOSING_PERCENT;
+use jiff::civil::Date;
+
 use super::book::{Book, Paid, Standing, days_from};
 use super::may_be::NotLinked;
 use super::types::{BillId, BillLink, BillsInput, DueDate, LinkBasis};
+use super::{CLOSING_PERCENT, SAME_AMOUNT_DAYS};
 
 /// Up to this percentage of a bill nobody paid any of yet, a confirmed name pays it.
 const MOST_PERCENT: i128 = 200;
@@ -86,35 +88,62 @@ fn by_name(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
     let words = &paid.payment.words;
     let mut names = item.names.iter();
     let sells_more = names.any(|name| name.sells_more() && name.fits(words));
-    let oldest = || {
+    let mut among: Vec<_> = near().collect();
+    if among.is_empty() && !sells_more {
         let due = |bill: &&Standing<'_>| bill.due.on <= paid.payment.posted_on;
-        open.iter().copied().find(due).filter(|_| !sells_more)
-    };
-    let bill = nearest(paid, near())
-        .or_else(oldest)
-        .ok_or(NotLinked::OutOfDays)?;
-    let percent = paid.amount() * 100;
+        among.extend(open.iter().copied().find(due));
+    }
+    if among.is_empty() {
+        return Err(NotLinked::OutOfDays);
+    }
+    let fits = among.iter().filter_map(|bill| {
+        let fit = fit(paid, bill, sells_more)?;
+        Some(((fit, nearness(paid, bill)), bill.id()))
+    });
+    let best = fits.min_by_key(|(order, _)| *order).map(|(_, bill)| bill);
+    best.ok_or(if sells_more {
+        NotLinked::AlsoSells
+    } else {
+        NotLinked::AmountDiffers
+    })
+}
+
+/// How well a payment fits what is left of a date, the best first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Fit {
+    ToTheCent,
+    Closes,
+    PaysAPart,
+}
+
+/// `None` when it is too much, or a part that a biller who also sells other things isn't linked
+/// for.
+fn fit(paid: &Paid<'_>, bill: &Standing<'_>, sells_more: bool) -> Option<Fit> {
     let most = if sells_more || bill.paid_minor > 0 {
         MOST_OF_REST_PERCENT
     } else {
         MOST_PERCENT
     };
-    let is_too_much = percent > bill.left() * most;
-    if sells_more && (is_too_much || percent < bill.left() * CLOSING_PERCENT) {
-        return Err(NotLinked::AlsoSells);
+    let (percent, left) = (paid.amount() * 100, bill.left());
+    if paid.amount() == left {
+        Some(Fit::ToTheCent)
+    } else if percent > left * most {
+        None
+    } else if percent >= left * CLOSING_PERCENT {
+        Some(Fit::Closes)
+    } else {
+        (!sells_more).then_some(Fit::PaysAPart)
     }
-    if is_too_much {
-        return Err(NotLinked::AmountDiffers);
-    }
-    Ok(bill.id())
 }
 
 fn by_amount(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
     let transaction = paid.payment.transaction;
+    let posted_on = paid.payment.posted_on;
     let alike = || {
         book.bills
             .values()
             .filter(|bill| bill.due.amount == paid.payment.amount && !bill.is_outside())
+            .filter(|bill| days_from(bill.due.on, posted_on).abs() <= SAME_AMOUNT_DAYS)
             .filter(|bill| is_partly_in_category(paid, bill.due))
             .filter(|bill| !book.is_refused(transaction, bill.item.item))
     };
@@ -124,7 +153,9 @@ fn by_amount(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
     }
     let open = alike()
         .filter(|bill| is_in_category(paid, bill.due))
-        .filter(|bill| bill.takes_payments() && bill.is_near(paid.payment.posted_on));
+        // One paid in part is owed only its rest, which is asked about.
+        .filter(|bill| bill.takes_payments() && bill.left() == paid.amount())
+        .filter(|bill| bill.is_near(posted_on));
     let bill = nearest(paid, open).ok_or(NotLinked::OutOfDays)?;
     if !bill.item.names.is_empty() {
         return Err(NotLinked::NoName);
@@ -140,10 +171,12 @@ fn nearest<'b, 'a: 'b>(
     paid: &Paid<'_>,
     bills: impl Iterator<Item = &'b Standing<'a>>,
 ) -> Option<&'b Standing<'a>> {
-    bills.min_by_key(|bill| {
-        let late = days_from(bill.due.on, paid.payment.posted_on);
-        (if late < 0 { -2 * late } else { late }, bill.due.on)
-    })
+    bills.min_by_key(|bill| nearness(paid, bill))
+}
+
+fn nearness(paid: &Paid<'_>, bill: &Standing<'_>) -> (i64, Date) {
+    let late = days_from(bill.due.on, paid.payment.posted_on);
+    (if late < 0 { -2 * late } else { late }, bill.due.on)
 }
 
 /// Whether all of it is filed in the bill's category or not filed yet.
