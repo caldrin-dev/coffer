@@ -1248,7 +1248,7 @@ report, or its day where there is no instant, and that report was already judged
 account it feeds now: a sync wrote it or left it out, or the day a bind brought it in for
 holds it as this provider account's own. So a feed just bound over another's balance, or
 over one entered by hand, is believed at its first sync, even if it says what it said
-before. After a bind that gave the day its balance, that first sync is a repeat, and a
+before, unless its instant is older than the one the day holds (rules 2 and 3). After a bind that gave the day its balance, that first sync is a repeat, and a
 balance entered by hand in between stays. An instant that has yet to come counts as none.
 A day that holds no balance is always filled, so a bank reporting an unchanged balance for
 weeks has one on each day. Past today (§8.7) a report replaces a provider-written balance
@@ -1260,7 +1260,10 @@ What this accepts:
   older one stays until the first says something new.
 - A provider that stopped, bound late, can replace another's balance once where an instant
   isn't known. A balance brought in by a bind from those kept has none until the next sync.
-- A provider that gives a new amount with an old instant loses to a later one of another's.
+- A provider that gives a new amount with an old instant loses to another's of the same instant or later.
+- Plaid gives no instant and coffer dates its balance today, so a Plaid feed that stopped is new
+  once each day: that sync can replace another provider's balance, or one entered by hand earlier
+  that day, until something new is said or entered.
 - At the upgrade no balance has an instant and no report is known to be judged, so each
   provider account's first sync after it counts as new. A day already wrong stays so until
   a new report.
