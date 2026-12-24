@@ -58,6 +58,10 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name);
   `orders`, the orders a purchase paid for, read by nothing yet: `address.rs` what an order's text
   may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps. No I/O.
+  Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
+  store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
+  read, `bills/kept.rs` what a change of plan leaves of paid bills, `bills/said.rs` what people said of a payment merged
+  or deleted). A migration that rebuilds a table with such a trigger makes it again.
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds

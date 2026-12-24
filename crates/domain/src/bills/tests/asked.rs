@@ -87,6 +87,25 @@ fn it_may_be_from_7_days_before_however_late() {
     assert_eq!(home.whys(power, NOV), [NotLinked::OutOfDays]);
 }
 
+/// Anyone may type "EDF" for a payment, so that name offers it for the bill and links nothing. The
+/// bank's own text does.
+#[test]
+fn a_typed_name_offers_a_payment_and_never_links_it() {
+    for amount in [100, 90, 30] {
+        let mut home = Home::on(date(2026, 11, 20));
+        let power = home.named("edf", 100, &[NOV]);
+        let paid = home.pay("EDF", amount, NOV);
+        home.file(paid, None);
+        let sent = home.payment(paid).words.clone();
+        home.payment(paid).words = sent.clone().typed();
+        assert_eq!(home.matches(), 0, "{amount} typed");
+        assert_eq!(home.whys(power, NOV), [NotLinked::NoName], "{amount}");
+
+        home.payment(paid).words = sent;
+        assert_eq!(home.matches(), 1, "{amount} from the bank");
+    }
+}
+
 /// A shop's payment isn't the electricity's, however near, once the electricity has a name. It is
 /// still shown, since a bank may change its texts.
 #[test]

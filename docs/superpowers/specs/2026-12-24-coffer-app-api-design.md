@@ -179,6 +179,8 @@ exactly where a wrong "nothing changed" would come from.
 1. **Moving is the default.** `StoreTx::commit` compares SQLite's `total_changes()` with its value when the
    transaction opened, and adds one to the number in the same transaction. A new feature needs to remember nothing.
    The number and the change commit together or not at all.
+   Payments are matched with bills before the number is counted, so the links a commit makes move the state with it,
+   once. A matching that fails leaves the write to commit and count.
 2. **Staying quiet is what has to be asked for,** with a reason from a short enum: when a credential was last used,
    and reserving or releasing an idempotency key. Without the first, the app's own requests would move the state once
    a minute and it would never settle. A test lists every quiet transaction with its count per file, as
@@ -202,7 +204,12 @@ As built in step 3, beyond the points above:
 - `If-None-Match: *` gets a whole answer: it doesn't say which one is held.
 - The handler runs before a `304`, which so spares the sending and not the work. `/changes` is the cheap question.
 
-What it does wrongly say is "changed": a sync that found nothing costs one reload.
+- A quiet commit matches no bills, since the links it made would go uncounted. What waits is matched by the next write that
+  counts, or by the job.
+
+What it does wrongly say is "changed": a sync that found nothing costs one reload. So does each look of the bill
+matching's job, every 5 minutes, while something waits for it: a payment dated after today, or an item that can't be
+matched.
 
 ### 4.4 Who gets it, and caches
 

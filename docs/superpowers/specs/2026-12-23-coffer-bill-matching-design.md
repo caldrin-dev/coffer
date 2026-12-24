@@ -94,7 +94,8 @@ Beside the name the bill can be marked **approximate** (§2), by a member or an 
 
 **It fits a payment** when each of its words is a whole word of the payee or the description *as the bank sent
 them* (`imported_payee`, `raw_description`). A payee that somebody edited is never read, since editing one needs no
-access to the plan. Case is folded for every script. Accents are folded in Latin, Greek and Cyrillic, and kept elsewhere,
+access to the plan. For the same reason a payment that was typed by hand, and that no bank reports, is never linked by its
+typed name: it is offered for the bill instead. Case is folded for every script. Accents are folded in Latin, Greek and Cyrillic, and kept elsewhere,
 where a mark makes another letter: バス is no ハス. Words with a digit are left out. A name needs a word of three letters
 or more.
 
@@ -176,14 +177,30 @@ table refuses one that would. A bank that lowers the amount later changes no lin
 that counts for nothing is listed with the reason: its payment doesn't count, may be a duplicate or was refused, other
 links take all of it, the date is gone, or the bill is in another currency.
 
-**Who writes.** One function in the server, `bills::match_touched`, the only caller of the domain's
-`match_payments`. `StoreTx` notes in `bills_to_match` every transaction, link, item, name and answer its methods
-change, and the matching works that off, item by item, in the same transaction.
+**Who writes.** `bills::Matcher` in the server, the only caller of the domain's `match_payments`. Database triggers
+note in `bills_to_match` every transaction, split, transfer, account, link, item, name and answer that a write changes, and
+`StoreTx::commit` has the matching work that off first, in the same transaction. It judges only the payments that the
+write can matter to: those it touched, those from 60 days before the first bill of an item it touched, and, once a name closes
+a bill, those from that bill's first days on. For the others the answer is what it was. A name that goes, or an item that can be
+read again, frees payments of any day, so then all are judged. The money that arrived of a transfer notes the payment that left.
 
-**When matching an item fails,** the write still commits and every other item is matched. The failing item's links
+**Until the first matching** (step 5) coffer links nothing to an item that was there at the upgrade: `bills_first_matching`
+lists them, and an edit never links months of payments. An item made since is matched at once. The job takes an item off the
+list, which has it matched. A link by hand works from the start. One limit: an amount changed before the job ran isn't
+kept for bills that only a payment closed, as no link says yet that they were paid. Step 5 must judge each bill at the amount its
+versions gave when it was paid.
+
+**A database that can't do the work** is no item's failure: the write commits without new links, all stays noted, and
+the next write or a job tries again. A commit that isn't counted as a change (app API design §4.3) or that only read matches
+nothing. If half a matching can't be taken back, the write isn't committed either.
+
+**When matching an item fails,** because one of its rows can't be read, the write still commits and every other item is matched. The failing item's links
 stay, its open bills are held however old, and a payment with its name waits. The caution `bill_matching_failed` names
-the item and since when, and a job tries again. The forecast is always given, and holds too much for that item until
+the item and since when, and a job tries again. It is logged once, not at each try. The forecast is always given, and holds too much for that item until
 the cause is mended.
+
+**A payment that can't be read** is no item's failure either: it is left out, logged once and tried again by the job. A link it
+has stays, its bill takes no other payment, and a change of plan reads that bill as paid.
 
 ## 6. Answers
 
@@ -212,7 +229,8 @@ listed with a way to undo it, and a member's word stands above theirs:
 - Whatever an agent closes beyond what was paid is reported for 30 days in one caution, `bill_closed_by_agent`, with
   the way to undo it. Example: 92 of 100 are paid and it says "that was all". The bill is closed, and the caution names
   the missing 8.
-- An agent can't change or take back a member's own answer, link or refusal: 409 `answered_by_member`.
+- An agent can't change or take back a member's own answer, link or refusal: 409 `answered_by_member`. Until step 8, settling a month over
+  a member's answer, or taking back the month a member settled, is a 409 `conflict` for an agent.
 - Bank text that coffer reads by itself pays at most one bill with each payment, closes it only once its full amount
   is paid, and by a name only under one that was confirmed.
 
@@ -236,6 +254,26 @@ Each write is audited with member and agent, and coffer's own links as `system:b
 
 ## 7. When things change
 
+**A bill that is paid stays paid.** Once payments or somebody's word closed a bill, no change of plan has its links judged
+again: not a new amount, category, schedule, pause, mark or end, nor a confirmed name or another payment. coffer's link to it goes only when
+
+- its payment says otherwise: it is withdrawn, deleted, merged, or of another amount;
+- somebody files its payment in a category outside the bill's or counts any of it towards a goal, and the link is by the exact
+  amount: they say that the payment is something else;
+- the very name it rests on is corrected or removed;
+- somebody says so, or the item is deleted;
+- the new schedule has fewer bills in that month, so that this one is gone, and another bill has its day or its payment pays another.
+
+**What is only said for a time ends nothing.** That a payment may be a duplicate, is a transfer, or is on an account left out
+keeps its link from counting while it stands. Whether a bill was paid, and at what amount, is read as if that weren't said, and a
+link that is to be judged again waits until its payment counts again. Only somebody's refusal takes it off at once.
+
+An edit that changes no bill (a name, a note, a hint, a tier) reads none, so a row of the item that can't be read doesn't stop it. One
+that changes what the item owes, or when, is refused while such a row is there: nobody could say what was paid.
+
+One function decides that, `is_judged_again`, and a link that nothing was noted of is never judged. An open bill's links are judged again when
+the plan says something else of it.
+
 | What happens | What becomes of the link |
 |---|---|
 | A pending charge posts | Nothing pays while pending, as the balance doesn't show it. It is matched once posted |
@@ -243,20 +281,20 @@ Each write is audited with member and agent, and coffer's own links as `system:b
 | The bank withdraws the transaction | coffer's link goes and the bill is open again. One made by hand counts for nothing until a record is back |
 | A linked transaction is deleted by hand | Its link goes, the bill is open again, and the page that asks and the API's answer say so. An agent is refused when the link is a member's |
 | Its account is unbound, or the bank's record goes | A transaction with a member's or an agent's link or refusal is someone's, so it stays, as a reviewed one does. Step 4 makes it so, before anything writes a link |
-| A merge | The one kept keeps its link, or takes the other's. If both have one by hand, `merge_conflict` |
+| A merge | The one kept keeps its link, or takes the other's, coffer's own included however the one kept is filed: only another amount has that judged again. If both have one by hand, one is refused for the other's item, or the one kept pays less than the links say, it is a `merge_conflict`: an agent never drops a member's word, a token without `everything` drops nobody's, and anyone else has to say that it is discarded. What fits is kept, and the entry of the one kept says what it received |
 | An un-merge | The link stays with the transaction that keeps its id. The new one is matched |
-| It may be a duplicate | coffer doesn't link it, and coffer's own link counts for nothing while flagged |
-| Its splits or category change | A link by name or by hand stays. One by exact amount is judged again |
+| It may be a duplicate | coffer doesn't link it, and coffer's own link counts for nothing while flagged. The link stays, and so does the amount its bill was paid at, whatever the plan becomes meanwhile |
+| Its splits or category change | A link by name or by hand stays. One by exact amount is judged again once the payment is filed to other categories or goals, not for another edit of its splits |
 | The bank changes the amount | A link by hand stays, for at most the new amount. coffer's is judged again |
-| It becomes a transfer between counted accounts | The link counts for nothing while that stands (T6) |
+| It becomes a transfer between counted accounts | The link counts for nothing while that stands (T6), and stays as for a duplicate |
 | The bill's amount, currency or category changes | It counts from a month on, for the bills not paid yet: coffer's links to them are judged again. A paid bill never opens for it: it keeps its links and the amount and currency it was paid at (§5) |
-| The schedule changes | Earlier months keep their dates. Answers stay on the dates they were given for, whatever the change, a new end included: a later change of plan never changes what was said to be paid. One whose date is gone counts for nothing, and counts again if the date comes back. A date newly brought in is unanswered. In the first month of the new schedule, links and covers move by order, the first to the first. What of those has no date left ends, its payment is matched again, and the answer to the `PATCH` lists it |
+| The schedule changes | Earlier months keep their dates. In the others all that was paid and said of a bill moves together, by order, the first of the month to the first: links, covers, every answer, and the amount it was paid at. Rent marked "paid another way" on the 1st and moved to the 28th stays paid. A one-off's only bill moves to its new date, however far that is, and is read there by the plan's one rule for one-offs (§8.9 R9a of the main design): in a month before this one, at what the plan says now. A date newly brought in is unanswered. **A bill that has no date left** is owed no more. What was paid and said stays on its old date, counts for nothing, and counts again if the date comes back. Until then its payment is spending, or pays another bill by the rules of §2, as any payment that has no bill, and then coffer's link goes. If another bill moves to that date, coffer's link goes too and its payment is matched again. **No change closes more bills than were answered, or drops a word.** Where two answers meet on a date and only one is a member's own, that one stays, by whom and when they gave it, whatever the two say: no agent takes a member's word over. Any other change that would is refused for everyone with a 409 that names the bill's date and the payment, and says what to do: an answer whose date another bill would take, unless that bill brings the same answer; and a payment that a member or an agent linked whose bill would have no date, be a budget or income, or lose its date to another bill. Unlink that payment first, choose another day, or make the change from a later month. Example: rent every two weeks, and a member linked a payment to the 15th. Monthly on the 15th from this month would make it the first bill's payment, so it is refused; from next month it isn't |
 | An item is marked approximate | Open bills with a link are paid, from the month of §5 on. Links stay. The others are matched again. The answer lists each bill this closes and what it frees: with 100 paid of a rent of 1,000 in each of three months, three bills and 2,700 |
 | The mark is taken off | It counts from the month of §5 on, so no paid bill opens and no link goes. A bill whose payment is withdrawn on that day isn't paid (§5) |
 | A name is confirmed | What is linked stays. Open bills are matched again |
-| A name, or its "also sells", is changed or removed | coffer's links by name of that item are judged again. The answer lists the bills this opens |
+| A name, or its "also sells", is changed or removed | coffer's links that rest on this name are judged again: each keeps the name coffer read when it made it, whatever the bank writes of the payment since. The answer lists the bills this opens |
 | The item is paused | It owes nothing. Its links and names stay, so its payments aren't taken for another's. A bill already owed before the pause is owed again once it is taken up, and only the months it was paused through never are: those after the month it was paused in and before the one it is taken up in. Rent of November is unpaid, and the item is paused on 10 December and taken up on 5 March: November's, December's and March's are owed, January's and February's aren't. The audit entry of taking it up names the first and last month not owed. If a coffer older than the pauses changed the item and wrote none, only months known to be paused are forgiven: taken up with no pause written, none is, and the entry says `pause_start_unknown`; paused again with one still open, that one covers no month, and the entry names the months owed (`owed_again_from`, `owed_again_through`). An item created paused, or paused since before the upgrade, owes nothing from before the month it is taken up in, as coffer doesn't know since when it was paused |
-| The item is deleted | Allowed. Its links, answers and names go with it, and its payments are spending again. The page and the API first say how many, and that ending it keeps them. An agent is refused when a member answered for it |
+| The item is deleted | Allowed. Its links, answers and names go with it, and its payments are spending again. The page and the API first say how many, and that ending it keeps them. An agent is refused when a member linked, answered, refused or named anything of it, or when that can't be read, and the audit entry says what went |
 | A refund | Raises `refund_beside_paid_bill`, as now. The bill stays closed until somebody says it is still owed. That takes the payment off it (§6): the bill is held in full, and payment and refund cancel out in spending |
 
 coffer's own link changes for one of these and nothing else. A better payment that arrives later doesn't move it.
@@ -498,7 +536,7 @@ Each step is one pull request. Main may release after every step but 8, which wa
 | 5. **The first matching,** as a job, and the openings of budgets | Nothing |
 | 6. **Names:** API, confirmed by a member or an agent, the list of what agents confirmed, and the form. Marking a bill approximate answers with what it closes and frees (§7). A later change of its values already keeps the mark (step 3). Security review. The new bills can now be compared with today's answers on a real household, which is a gate | The form, which says that names count from a later version |
 | 7. **Every reader reads `Bills`,** still built by today's rules: forecast, free money, projection, buckets, needs a look, closed months, rollovers, plan report | Nothing: every existing test passes unchanged |
-| 8. **Answers:** the bills API, `paid_outside_from`, whose writer refuses an agent's change of a member's link, answer or refusal, by settling a month too. Security review. **No release** | Answers that the forecast doesn't read yet |
+| 8. **Answers:** the bills API, `paid_outside_from`, whose writer refuses an agent's change of a member's link, answer or refusal, by settling a month too. Security review. **No release.** **Condition:** this is the first step that shows links, so whoever gives them to `Bills` leaves out coffer's own to dates that are gone, as the matching does. `Bills` would otherwise take their payments out of spending, where they belong until the date comes back or they pay another bill (§7). A test says so | Answers that the forecast doesn't read yet |
 | 9. **The builder is swapped:** `Bills` comes from links, answers and pauses, with covers by date (`cover_dates`). The cautions and the forecast page change, and an approximate bill says "paid 30 of about 100" (§8) (a breaking API change), and the new MCP tools replace the settlement tools. I1, I2, I4 and I6 run over the whole | The new rules |
 | 10. **Clean up.** Before the settlements' table is dropped, this step lists every row left in `settlements_to_answer`, those without an answer, those that ended before they gave one and those that can't be read, and says what becomes of each: nothing else remembers them. The old matching, the settlement endpoints and their table go, with `settlements_to_answer`, R9a to R9c are rewritten, the agent guide says how to answer | The old endpoints are gone |
 

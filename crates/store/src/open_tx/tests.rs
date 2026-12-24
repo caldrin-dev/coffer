@@ -323,6 +323,29 @@ async fn a_part_of_a_transaction_is_kept_or_undone_as_one() {
     assert_eq!(written, ["kept"]);
 }
 
+/// The part's own end doesn't hide what was written in it, nor does one left open.
+#[tokio::test]
+async fn what_a_part_wrote_is_counted() {
+    for ended in [true, false] {
+        let world = World::new().await;
+        let before = counting::standing(&world).await;
+        let mut tx = world.transaction().await;
+        let mut part = Part::of(&mut tx.tx).begin().await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO currency_thresholds (currency, auto_cover_minor) VALUES ('USD', 1)",
+        )
+        .execute(part.connection())
+        .await
+        .unwrap();
+        if ended {
+            part.end(true).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        let after = counting::standing(&world).await;
+        assert_eq!(after, (before.0 + 1, 1), "{ended}");
+    }
+}
+
 /// What a connection's thread leaves when it dies after it took a statement.
 #[tokio::test]
 async fn a_statement_with_no_result_is_a_crashed_worker() {

@@ -202,8 +202,14 @@ pub(super) async fn get(
         (status = 200, description = "The planned item as it now is.", body = PlannedItemView),
         (status = 409, description = "A new currency on a goal with linked splits, a later start or \
                                       due date on a goal already spent (completed with anything \
-                                      counted on it, or spent up to its amount), or an item \
-                                      settled for this month becoming a budget or income in it.",
+                                      counted on it, or spent up to its amount), an item \
+                                      settled for this month becoming a budget or income in it, or \
+                                      a payment that a member or an agent linked to a bill that \
+                                      would lose that bill or pay another, also because the item \
+                                      becomes a budget or income in that month: unlink it first, \
+                                      or make the change from next month. Or somebody answered for \
+                                      a bill, paid or not, whose day another bill would take: \
+                                      choose another day, or make the change from next month.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -238,7 +244,8 @@ pub(super) async fn update(
     responses(
         (status = 204, description = "The planned item is deleted."),
         (status = 409, description = "The goal has linked splits, or a finished month's cover \
-                                      names the item.",
+                                      names the item. Or a member linked a payment to a bill of \
+                                      it, or answered for one, and an agent asks.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -277,7 +284,8 @@ pub(super) async fn delete(
     request_body = SettlementInput,
     responses(
         (status = 200, description = "The month's settlement as it now is.", body = SettlementView),
-        (status = 409, description = "The item already holds 60 settlements.",
+        (status = 409, description = "The item already holds 60 settlements. Or a member settled \
+                                      the month, or answered for a bill of it, and an agent asks.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -311,6 +319,8 @@ pub(super) async fn settle(
     params(SettlementPath),
     responses(
         (status = 204, description = "The month has no settlement."),
+        (status = 409, description = "A member settled the month, and an agent asks.",
+         body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
 )]

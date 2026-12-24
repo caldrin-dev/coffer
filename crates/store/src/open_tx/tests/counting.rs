@@ -6,7 +6,7 @@ use coffer_domain::plan::CurrencyThresholds;
 use super::*;
 
 /// The number of changes, and how many rows [`write`] left.
-async fn standing(world: &World) -> (i64, usize) {
+pub(super) async fn standing(world: &World) -> (i64, usize) {
     let number = world.store.household_changes().await.unwrap().number;
     (number, world.store.thresholds().await.unwrap().len())
 }
@@ -86,28 +86,6 @@ async fn a_commit_given_up_while_it_takes_effect_keeps_both() {
 
     world.assert_next_writer_can_begin().await;
     assert_eq!(standing(&world).await, (before.0 + 1, 1));
-}
-
-/// The part's own end doesn't hide what was written in it, nor does one left open.
-#[tokio::test]
-async fn what_a_part_wrote_is_counted() {
-    for ended in [true, false] {
-        let world = World::new().await;
-        let before = standing(&world).await;
-        let mut tx = world.transaction().await;
-        let mut part = Part::of(&mut tx.tx).begin().await.unwrap();
-        sqlx::raw_sql(
-            "INSERT INTO currency_thresholds (currency, auto_cover_minor) VALUES ('USD', 1)",
-        )
-        .execute(part.connection())
-        .await
-        .unwrap();
-        if ended {
-            part.end(true).await.unwrap();
-        }
-        tx.commit().await.unwrap();
-        assert_eq!(standing(&world).await, (before.0 + 1, 1), "{ended}");
-    }
 }
 
 /// A read has no turn to write, so its end must not ask for the lock: another's write would

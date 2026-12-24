@@ -10,7 +10,7 @@ use sqlx::{Row as _, SqliteConnection};
 
 use crate::open_tx::OpenTx;
 use crate::writer::Writer;
-use crate::{Store, StoreError, StoreTx};
+use crate::{Matcher, Store, StoreError, StoreTx};
 
 /// Why a transaction doesn't move the number: what it writes shows in no answer that is ever
 /// said to be unchanged.
@@ -59,27 +59,36 @@ impl Store {
 
 impl StoreTx {
     /// The transaction `tx` has just begun, before anything is written in it.
-    pub(crate) async fn begun(mut tx: OpenTx, writer: Writer) -> Result<Self, StoreError> {
+    pub(crate) async fn begun(
+        mut tx: OpenTx,
+        writer: Writer,
+        matcher: Matcher,
+    ) -> Result<Self, StoreError> {
         let changed_before = rows_changed(&mut tx).await?;
         Ok(Self {
             tx,
             writer,
+            matcher,
             changed_before,
         })
     }
 
-    /// Commit the transaction. If it changed a row, the household's number of changes moves
-    /// with it, both or neither.
+    /// Commit the transaction, once the bills and payments it touched are matched
+    /// ([`Store::match_bills_with`]). If it or the matching changed a row, the household's
+    /// number of changes moves with it, both or neither.
     ///
     /// # Errors
     ///
-    /// Fails if the database rejects the commit.
+    /// Fails if the database rejects the commit, or half a matching can't be taken back.
     pub async fn commit(mut self) -> Result<(), StoreError> {
-        // The count takes SQLite's lock to write even when it finds nothing to count, which a
-        // read has no turn for: it would wait for a writer, or be refused after one.
+        // The count takes SQLite's lock to write even when it finds nothing to count, and so may
+        // the matching. A read has no turn for that: it would wait for a writer, or be refused
+        // after one.
         if self.tx.only_reads() && rows_changed(&mut self.tx).await? == self.changed_before {
             return self.tx.commit().await;
         }
+        // Before the count, which so holds the links it makes. Nothing may be written after it.
+        self.match_bills().await?;
         // Without its row nothing would ever say that something changed: the number is then
         // NULL, which the table refuses, and the commit fails.
         let count = format!(
@@ -93,7 +102,9 @@ impl StoreTx {
     }
 
     /// Commit the transaction without counting it as a change, for the reason `_why`. Every
-    /// call is listed in a test of the server's.
+    /// call is listed in a test of the server's. It matches no bills, since a link made here
+    /// would go uncounted: what an earlier write left noted waits for the next one that counts,
+    /// or for the job.
     ///
     /// # Errors
     ///

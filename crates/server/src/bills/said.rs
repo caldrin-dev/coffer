@@ -1,0 +1,302 @@
+//! What people said of one payment: which bills it paid, and whose it isn't. A merge carries it to
+//! the transaction that stays, and nothing but a person takes it back (bill matching design §7). And
+//! what they said of an item's bills, which goes with the item.
+
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
+
+use coffer_domain::audit::AuditChanges;
+use coffer_domain::bills::Weight;
+use coffer_domain::ids::{PlannedItemId, TransactionId};
+use coffer_store::{
+    BillNameState, BillPaymentRecord, BillRecords, BillRefusalRecord, StoreError, StoreTx,
+    TransactionRecord, WhyJudged,
+};
+
+/// The links and refusals of one transaction that a member or an agent made.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SaidOfBills {
+    links: Vec<BillPaymentRecord>,
+    refusals: Vec<BillRefusalRecord>,
+}
+
+/// What a transaction can hold of what was said of the one merged into it.
+pub(crate) struct Carried {
+    /// What it takes, a link at what fits.
+    held: SaidOfBills,
+    /// The heaviest word of what it can't hold, or not whole.
+    pub(crate) lost: Option<Weight>,
+}
+
+fn links_text<'a>(links: impl Iterator<Item = &'a BillPaymentRecord>) -> String {
+    let links = links.map(|one| {
+        let basis = one.link().basis;
+        let (bill, paid) = (one.bill, one.amount_minor);
+        format!("{} {} {paid} {}", bill.item, bill.on, basis.as_str())
+    });
+    links.collect::<Vec<_>>().join(",")
+}
+
+impl SaidOfBills {
+    /// # Errors
+    ///
+    /// Storage failures.
+    pub(crate) async fn read(
+        tx: &mut StoreTx,
+        transaction: TransactionId,
+    ) -> Result<Self, StoreError> {
+        let mut links = tx.bill_payments_of(&[transaction]).await?;
+        links.retain(|one| one.link().basis.weight() > Weight::Coffer);
+        let refusals = tx.bill_refusals_of(transaction).await?;
+        Ok(Self { links, refusals })
+    }
+
+    /// Whether a member said any of it themselves, which no agent takes back.
+    pub(crate) fn is_a_members(&self) -> bool {
+        let links = self.links.iter().map(|one| one.link().basis.weight());
+        let refusals = self.refusals.iter().map(|one| one.by.weight());
+        links.chain(refusals).any(|by| by == Weight::Member)
+    }
+
+    /// The links, and the items refused, as an audit entry says them.
+    fn texts(&self) -> [(&'static str, Option<String>); 2] {
+        let items = self.refusals.iter().map(|one| one.item.to_string());
+        let items = items.collect::<Vec<_>>().join(",");
+        [
+            ("bill_links", links_text(self.links.iter())),
+            ("bill_refusals", items),
+        ]
+        .map(|(field, text)| (field, (!text.is_empty()).then_some(text)))
+    }
+
+    /// Records in `changes` what goes with its transaction.
+    pub(crate) fn unset(&self, mut changes: AuditChanges) -> AuditChanges {
+        for (field, text) in self.texts() {
+            if let Some(text) = text {
+                changes = changes.unset(field, text);
+            }
+        }
+        changes
+    }
+
+    /// What of it a transaction can hold whose own word is `own` and which pays `room`, above 0 for
+    /// money that left. It can't be linked by both, nor linked to an item it was refused for, and
+    /// its links add up to no more than it: the heaviest word comes first.
+    pub(crate) fn beside(&self, own: &Self, mut room: i64) -> Carried {
+        let refused: BTreeSet<PlannedItemId> = own.refusals.iter().map(|one| one.item).collect();
+        let linked: BTreeSet<PlannedItemId> = own.links.iter().map(|one| one.bill.item).collect();
+        let mut held = Self::default();
+        let mut lost = None;
+        let mut links = self.links.clone();
+        links.sort_by_key(|one| Reverse(one.link().basis.weight()));
+        for one in links {
+            let fits = own.links.is_empty() && !refused.contains(&one.bill.item);
+            let amount_minor = if fits { one.amount_minor.min(room) } else { 0 };
+            if amount_minor < one.amount_minor {
+                lost = lost.max(Some(one.link().basis.weight()));
+            }
+            if amount_minor > 0 {
+                room -= amount_minor;
+                held.links.push(BillPaymentRecord {
+                    amount_minor,
+                    ..one
+                });
+            }
+        }
+        for one in &self.refusals {
+            if linked.contains(&one.item) {
+                lost = lost.max(Some(one.by.weight()));
+                continue;
+            }
+            let mut same = own.refusals.iter().filter(|other| other.item == one.item);
+            // The same said twice loses nothing.
+            if !same.any(|other| other.by.weight() >= one.by.weight()) {
+                held.refusals.push(*one);
+            }
+        }
+        Carried { held, lost }
+    }
+}
+
+impl Carried {
+    /// Gives it to `target`, and records that in `changes`.
+    ///
+    /// # Errors
+    ///
+    /// Storage failures.
+    pub(crate) async fn give(
+        self,
+        tx: &mut StoreTx,
+        target: TransactionId,
+        mut changes: AuditChanges,
+    ) -> Result<AuditChanges, StoreError> {
+        for (field, text) in self.held.texts() {
+            if let Some(text) = text {
+                changes = changes.set(field, text);
+            }
+        }
+        if !self.held.links.is_empty() {
+            // A person's word stands above coffer's, which is matched again with what is left.
+            for one in tx.bill_payments_of(&[target]).await? {
+                tx.delete_bill_payment(target, one.bill).await?;
+            }
+        }
+        for one in self.held.links {
+            tx.put_bill_payment(&BillPaymentRecord {
+                transaction: target,
+                ..one
+            })
+            .await?;
+        }
+        for one in self.held.refusals {
+            tx.put_bill_refusal(&BillRefusalRecord {
+                transaction: target,
+                ..one
+            })
+            .await?;
+        }
+        Ok(changes)
+    }
+}
+
+/// coffer's own links of a transaction that is merged away, each with why it was to be judged
+/// again, if it was, and the words of the name it rests on.
+pub(crate) struct Matched(Vec<(BillPaymentRecord, Option<WhyJudged>, Option<String>)>);
+
+impl Matched {
+    /// # Errors
+    ///
+    /// Storage failures.
+    pub(crate) async fn read(
+        tx: &mut StoreTx,
+        transaction: TransactionId,
+    ) -> Result<Self, StoreError> {
+        let mut links = tx.bill_payments_of(&[transaction]).await?;
+        links.retain(|one| one.link().basis.weight() == Weight::Coffer);
+        if links.is_empty() {
+            return Ok(Self(Vec::new()));
+        }
+        let changed = tx.links_to_judge_again().await?;
+        let mut matched = Vec::new();
+        for one in links {
+            let again = changed.get(&(transaction, one.bill)).copied();
+            let name = tx.name_behind_link(&one.link()).await?;
+            matched.push((one, again, name));
+        }
+        Ok(Self(matched))
+    }
+
+    /// Gives them to `kept`, as it is after the merge, if nothing links it yet and nobody said it
+    /// isn't their item's, and records that in `changes`. The bills were paid and stay so, however
+    /// `kept` is filed. Only another amount than that of `gone` has them judged again.
+    ///
+    /// # Errors
+    ///
+    /// Storage failures.
+    pub(crate) async fn give(
+        self,
+        tx: &mut StoreTx,
+        kept: &TransactionRecord,
+        gone: &TransactionRecord,
+        changes: AuditChanges,
+    ) -> Result<AuditChanges, StoreError> {
+        if self.0.is_empty() || !tx.bill_payments_of(&[kept.id]).await?.is_empty() {
+            return Ok(changes);
+        }
+        let refused = tx.bill_refusals_of(kept.id).await?;
+        let pays = |one: &TransactionRecord| (one.amount_minor, one.currency);
+        let mut room = kept.amount_minor.saturating_neg();
+        let mut given = Vec::new();
+        for (one, again, name) in self.0 {
+            let amount_minor = one.amount_minor.min(room);
+            if amount_minor <= 0 || refused.iter().any(|other| other.item == one.bill.item) {
+                continue;
+            }
+            room -= amount_minor;
+            let one = BillPaymentRecord {
+                transaction: kept.id,
+                amount_minor,
+                ..one
+            };
+            tx.put_bill_payment(&one).await?;
+            let is_other = pays(kept) != pays(gone);
+            let why = again.max(is_other.then_some(WhyJudged::Itself));
+            tx.judge_link_again(&one.link(), why).await?;
+            tx.set_name_behind_link(&one.link(), name.as_deref())
+                .await?;
+            given.push(one);
+        }
+        if given.is_empty() {
+            return Ok(changes);
+        }
+        Ok(changes.set("bill_links", links_text(given.iter())))
+    }
+}
+
+/// All that is said of an item's bills. `None` when a row of it can't be read.
+pub(crate) struct ItemSaid(Option<BillRecords>);
+
+impl ItemSaid {
+    /// # Errors
+    ///
+    /// A database that can't do the work.
+    pub(crate) async fn read(tx: &mut StoreTx, item: PlannedItemId) -> Result<Self, StoreError> {
+        match tx.bill_records_of_item(item).await {
+            Ok(records) => Ok(Self(Some(records))),
+            Err(error) if error.is_database_fault() => Err(error),
+            Err(error) => {
+                tracing::error!(%item, ?error, "what was said of an item's bills can't be read");
+                Ok(Self(None))
+            }
+        }
+    }
+
+    /// Whether a member said any of it themselves, which no agent takes back. So it is when nobody
+    /// can tell.
+    pub(crate) fn is_a_members(&self) -> bool {
+        let Some(said) = &self.0 else {
+            return true;
+        };
+        let links = said.payments.iter().map(|one| one.link().basis.weight());
+        let answers = said.answers.iter().map(|one| one.by.weight());
+        let refusals = said.refusals.iter().map(|one| one.by.weight());
+        let names = said.names.iter();
+        let names = names.filter(|one| one.state == BillNameState::Confirmed);
+        let mut all = links
+            .chain(answers)
+            .chain(refusals)
+            .chain(names.map(|one| one.by.weight()));
+        all.any(|by| by == Weight::Member)
+    }
+
+    /// Records in `changes` what goes with the item, coffer's own links included.
+    pub(crate) fn unset(&self, mut changes: AuditChanges) -> AuditChanges {
+        let Some(said) = &self.0 else {
+            return changes.set("bills_unreadable", true);
+        };
+        let links = said.payments.iter().map(|one| {
+            let basis = one.link().basis.as_str();
+            format!(
+                "{} {} {} {basis}",
+                one.transaction, one.bill.on, one.amount_minor
+            )
+        });
+        let answers = said.answers.iter();
+        let answers =
+            answers.map(|one| format!("{} {}", one.answer.bill.on, one.answer.said.as_str()));
+        let refusals = said.refusals.iter().map(|one| one.transaction.to_string());
+        let names = said.names.iter();
+        let names = names.map(|one| one.name.words().collect::<Vec<_>>().join(" "));
+        for (field, all) in [
+            ("bill_links", links.collect::<Vec<_>>()),
+            ("bill_answers", answers.collect()),
+            ("bill_refusals", refusals.collect()),
+            ("bill_names", names.collect()),
+        ] {
+            if !all.is_empty() {
+                changes = changes.unset(field, all.join(","));
+            }
+        }
+        changes
+    }
+}

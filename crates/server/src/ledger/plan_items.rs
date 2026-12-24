@@ -9,13 +9,13 @@
 use std::collections::BTreeMap;
 
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::identity::Actor;
+use coffer_domain::identity::{Actor, Via};
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
     CalendarMonth, EffectiveFrom, InvalidMonth, MAX_PLAN_ITEMS, MonthSpan, PlanDirection,
-    PlanError, PlanSchedule, PlanSpending, PlanTier, PlannedItemName, ScheduleSpan, resolved_tier,
-    spending_applies, validate_amount,
+    PlanError, PlanSchedule, PlanSpending, PlanTier, PlanValues, PlannedItemName, ScheduleSpan,
+    resolved_tier, spending_applies, validate_amount,
 };
 use coffer_domain::policy::{
     AccountAccess, AccountLevel, Action, WriteArea, authorize, authorize_every_account,
@@ -35,6 +35,7 @@ use self::patch::{CheckedPatch, Planned};
 use super::settlements::{SettlementView, end_outdated, settlements_value};
 use super::transactions::{Patch, notes};
 use super::{Ledger, LedgerError, audit, complete_created};
+use crate::bills::{ItemSaid, PlanBefore};
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 
@@ -54,6 +55,8 @@ const TYPE_CHANGED: &str = "a planned item's type never changes";
 const SPENDING_REFUSED: &str = "only a recurring outflow has a spending kind";
 const TOO_MANY: &str = "a household holds at most 500 planned items";
 const GOAL_LINKED: &str = "the goal has linked splits; mark it complete instead";
+const MEMBER_SAID: &str = "a member said something of this item's bills, and an agent can't take \
+     that back: end the item instead, which keeps it";
 const GOAL_LINKED_CURRENCY: &str = "the goal has linked splits in another currency: with links it \
      can only change to the one currency they are all in";
 const SCHEDULE_TEXT_FAILED: &str = "schedule serialization failed";
@@ -524,7 +527,8 @@ impl Ledger {
     /// it, whether or not the item exists; [`LedgerError::NotFound`] for an
     /// unknown item; [`LedgerError::Invalid`] for a value the item may not
     /// hold; [`LedgerError::Conflict`] for a new currency on a goal with
-    /// linked splits, or for making a bill settled for this month a budget or income; storage
+    /// linked splits, for making a bill settled for this month a budget or income, or when a
+    /// payment that a member or an agent linked would lose its bill or pay another; storage
     /// failures.
     pub async fn update_planned_item(
         &self,
@@ -552,6 +556,23 @@ impl Ledger {
             let goal = GoalProgress::of(&current, &used, today);
             return Ok(PlannedItemView::new(&current, views_of(&settlements), goal));
         }
+        // A new name, note, hint or tier changes no bill, and needs none of them read.
+        let changes_a_bill = |(month, new): &(CalendarMonth, PlanValues)| {
+            let says = |values: &PlanValues| {
+                let kind = (values.direction, values.spending);
+                (values.amount, values.category, kind)
+            };
+            says(new) != says(&current.values_in(*month))
+        };
+        let changes_bills = schedule.is_some()
+            || changes.schedule.is_some()
+            || changes.active.is_some()
+            || versions.iter().any(changes_a_bill);
+        let before = if changes_bills {
+            Some(PlanBefore::read(&mut tx, id, today, this_month).await?)
+        } else {
+            None
+        };
         if let Some(active) = changes.active {
             audited = pauses::record(&mut tx, id, this_month, active, audited).await?;
         }
@@ -569,6 +590,9 @@ impl Ledger {
                 tx.add_plan_version(id, today, EffectiveFrom::Month(month), values)
                     .await?;
             }
+        }
+        if let Some(before) = before {
+            audited = before.keep(&mut tx, now, audited).await?;
         }
         let record = tx.get_planned_item(id, this_month).await?;
         // A settlement was made on what its month then owed and when, so a change to either ends
@@ -634,10 +658,15 @@ impl Ledger {
         if tx.goal_has_links(id).await? {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, GOAL_LINKED));
         }
+        let said = ItemSaid::read(&mut tx, id).await?;
+        if matches!(actor.via, Via::Agent { .. }) && said.is_a_members() {
+            return Err(LedgerError::Conflict(ProblemCode::Conflict, MEMBER_SAID));
+        }
         let settlements = tx.settlements_of_item(id).await?;
         let covers = super::covers::release_item(&mut tx, id, this_month).await?;
         tx.delete_planned_item(id).await?;
-        let mut changes = AuditChanges::new()
+        let mut changes = said
+            .unset(AuditChanges::new())
             .unset("name", current.name.as_str())
             .unset("category", current.category)
             .unset("amount_minor", current.amount.minor_units)

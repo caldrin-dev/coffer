@@ -649,6 +649,7 @@ pub async fn serve_within(
     };
     let scheduler = scheduler::spawn(state.clone(), stop_with_the_server(stopped.clone()));
     let rates = fx::spawn(Arc::clone(&state.fx), stop_with_the_server(stopped.clone()));
+    let bills = crate::bills::spawn(state.store.clone(), stop_with_the_server(stopped.clone()));
     let sync = Arc::clone(&state.sync);
     let connections_stop = stopped.clone();
     let serving = async {
@@ -678,6 +679,12 @@ pub async fn serve_within(
             tracing::error!(
                 panicked = err.is_panic(),
                 "the exchange rate jobs ended abnormally"
+            );
+        }
+        if let Err(err) = bills.await {
+            tracing::error!(
+                panicked = err.is_panic(),
+                "the bill matching job ended abnormally"
             );
         }
         served

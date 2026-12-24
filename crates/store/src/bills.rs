@@ -9,6 +9,7 @@ use coffer_domain::bills::{BillAnswer, BillId, BillLink, BillName, LinkBasis, We
 use coffer_domain::ids::{AgentTokenId, MemberId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use jiff::Timestamp;
+use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
@@ -16,9 +17,16 @@ use crate::convert::{corrupt, int, parsed, parsed_opt, text, time};
 use crate::members::expect_one;
 use crate::{Store, StoreError, StoreTx};
 
+mod matching;
+mod noted;
 pub(crate) mod pauses;
 pub(crate) mod settled;
 
+pub use matching::{
+    BillMatcher, BillPaymentScope, BriefPayment, ItemBills, PaymentRow, Readable, ReadableBills,
+    WhyJudged,
+};
+pub use noted::BillsTouched;
 pub use pauses::BillPauseRecord;
 
 const PROPOSED: &str = "proposed";
@@ -353,7 +361,7 @@ impl StoreTx {
              ON CONFLICT (transaction_id, item_id, due_on) DO UPDATE SET \
              minor_units = excluded.minor_units, basis = excluded.basis, \
              made_by_member = excluded.made_by_member, made_by_agent = excluded.made_by_agent, \
-             created_at = excluded.created_at",
+             created_at = excluded.created_at, judge_again = 0, by_name = NULL",
         )
         .bind(record.transaction.to_string())
         .bind(record.bill.item.to_string())
@@ -371,6 +379,32 @@ impl StoreTx {
         .await
         .map_err(StoreError::from_sqlx)?;
         Ok(())
+    }
+
+    /// Moves the link of `transaction` with `bill` to that item's bill of the day `to`, as it is:
+    /// at its amount, even if the bank lowered the payment since, and still to be judged if it was.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if there is none; backend failures, including a link that is there already.
+    pub async fn move_bill_payment(
+        &mut self,
+        transaction: TransactionId,
+        bill: BillId,
+        to: Date,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query(
+            "UPDATE bill_payments SET due_on = ? \
+             WHERE transaction_id = ? AND item_id = ? AND due_on = ?",
+        )
+        .bind(to.to_string())
+        .bind(transaction.to_string())
+        .bind(bill.item.to_string())
+        .bind(bill.on.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
     }
 
     /// Takes back the link of `transaction` with `bill`.
@@ -474,6 +508,25 @@ impl StoreTx {
             BillNameState::Proposed { approximate } => (PROPOSED, approximate),
             BillNameState::Confirmed => (CONFIRMED, false),
         };
+        let words = words_of(&record.name);
+        let had = read(
+            &mut self.tx,
+            "bill_names",
+            Some(record.item),
+            "words",
+            name_from_row,
+        );
+        let had = had
+            .await?
+            .into_iter()
+            .find(|one| words_of(&one.name) == words);
+        let says = |one: &BillNameRecord| (one.state, one.name.sells_more());
+        if let Some(had) = had
+            && had.state == BillNameState::Confirmed
+            && says(&had) != says(record)
+        {
+            self.judge_links_of_name(record.item, &had.name).await?;
+        }
         sqlx::query(
             "INSERT INTO bill_names (item_id, words, sells_more, state, proposes_approximate, \
              said_by_member, said_by_agent, said_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
@@ -506,6 +559,8 @@ impl StoreTx {
         item: PlannedItemId,
         name: &BillName,
     ) -> Result<(), StoreError> {
+        // One that was only proposed never linked anything it alone fits.
+        self.judge_links_of_name(item, name).await?;
         let result = sqlx::query("DELETE FROM bill_names WHERE item_id = ? AND words = ?")
             .bind(item.to_string())
             .bind(words_of(name))

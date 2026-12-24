@@ -6235,7 +6235,7 @@
             }
           },
           "409": {
-            "description": "The goal has linked splits, or a finished month's cover names the item.",
+            "description": "The goal has linked splits, or a finished month's cover names the item. Or a member linked a payment to a bill of it, or answered for one, and an agent asks.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6371,7 +6371,7 @@
             }
           },
           "409": {
-            "description": "A new currency on a goal with linked splits, a later start or due date on a goal already spent (completed with anything counted on it, or spent up to its amount), or an item settled for this month becoming a budget or income in it.",
+            "description": "A new currency on a goal with linked splits, a later start or due date on a goal already spent (completed with anything counted on it, or spent up to its amount), an item settled for this month becoming a budget or income in it, or a payment that a member or an agent linked to a bill that would lose that bill or pay another, also because the item becomes a budget or income in that month: unlink it first, or make the change from next month. Or somebody answered for a bill, paid or not, whose day another bill would take: choose another day, or make the change from next month.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6518,7 +6518,7 @@
             }
           },
           "409": {
-            "description": "The item already holds 60 settlements.",
+            "description": "The item already holds 60 settlements. Or a member settled the month, or answered for a bill of it, and an agent asks.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6627,6 +6627,16 @@
           },
           "405": {
             "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A member settled the month, and an agent asks.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10470,7 +10480,7 @@
             }
           },
           "409": {
-            "description": "`merge_conflict`: the duplicate has user state, or was entered by hand as this one was, and `discard_duplicate_state` is not `true`. Or only the duplicate was entered by hand and this one has user state, which only a merge into the one entered by hand can discard, with `discard_duplicate_state`. `conflict`: one of the two isn't the revision expected of it any more; `detail` names it. Read both again and decide again.",
+            "description": "`merge_conflict`: the duplicate has user state, or was entered by hand as this one was, and `discard_duplicate_state` is not `true`. Or only the duplicate was entered by hand and this one has user state, which only a merge into the one entered by hand can discard, with `discard_duplicate_state`. Or somebody said which bill the duplicate paid, or that it isn't an item's, and the one kept says otherwise or pays less: an agent can't discard a member's word, nor a token without `everything` anyone's. `conflict`: one of the two isn't the revision expected of it any more; `detail` names it. Read both again and decide again.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17008,7 +17018,7 @@
         "properties": {
           "discard_duplicate_state": {
             "type": "boolean",
-            "description": "Merge even though the duplicate has notes, splits, a review, an\nassignee, an edited payee or a transfer link, discarding them (default\n`false`)."
+            "description": "Merge even though the duplicate has notes, splits, a review, an\nassignee, an edited payee, a transfer link or a bill link, discarding them\n(default `false`)."
           },
           "duplicate": {
             "$ref": "#/components/schemas/TransactionId",
