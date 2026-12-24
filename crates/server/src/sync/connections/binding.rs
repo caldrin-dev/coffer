@@ -254,6 +254,12 @@ async fn bind_in(
     {
         return Err(SyncError::Conflict(ACCOUNT_ALREADY_FED));
     }
+    if tx.has_history_elsewhere(provider_account, account).await? {
+        return Err(SyncError::Conflict(
+            "its history was kept in another account: bind it to that one again, then unbind it \
+             with its history removed, and it can be bound here",
+        ));
+    }
     let currency =
         Currency::parse(&current.currency_raw).map_err(|_| SyncError::CurrencyMismatch)?;
     if currency != target.currency {

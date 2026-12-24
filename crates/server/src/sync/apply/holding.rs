@@ -4,11 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use coffer_domain::audit::AuditChanges;
 use coffer_domain::ids::{AccountId, ProviderAccountId, SourceRecordId, TransactionId};
 use coffer_domain::matching::{
     ByLooks, Candidate, Placement, Replaced, Reported, description_key, place,
 };
-use coffer_store::{ProviderAccountRecord, SourceRecord, StoreTx};
+use coffer_store::{AccountRecord, ProviderAccountRecord, SourceRecord, StoreTx};
 use jiff::Timestamp;
 
 use super::kept_apart::look_again_without;
@@ -111,7 +112,7 @@ impl Apply<'_> {
             .tx
             .find_source(self.connection, &record.provider_id)
             .await?;
-        let Some(existing) = existing else {
+        let Some(mut existing) = existing else {
             let source = self.insert_source(&record, None).await?;
             let relisted = self.relisted.get(&record.provider_id);
             // Under a name that is refused it still leaves what the hold left: its name counts
@@ -129,8 +130,20 @@ impl Apply<'_> {
             self.report.held += 1;
             return Ok(Some(New { source, record }));
         };
-        if existing.provider_account != self.provider_account {
+        let elsewhere = existing.provider_account != self.provider_account;
+        if elsewhere && !self.is_replaced(existing.provider_account).await? {
             return Err(SyncError::Invalid(RECORD_MOVED));
+        }
+        if existing.transaction.is_some() {
+            // History that stayed when the binding ended: it goes on from what the bank says
+            // then once this one is bound to that account.
+            self.tx.sight_source(existing.id, self.now).await?;
+            return Ok(None);
+        }
+        if elsewhere {
+            let own = self.provider_account;
+            self.tx.rehome_source(existing.id, own).await?;
+            existing.provider_account = own;
         }
         record.keep_known_date(&existing);
         self.tx
@@ -141,6 +154,52 @@ impl Apply<'_> {
         }
         known.push(existing);
         Ok(None)
+    }
+
+    /// Whether `other`, of the same connection, is an old id of this provider account's bank
+    /// account, as far as anyone can tell: it feeds nothing, and the bank had stopped listing it
+    /// when it last listed this one. Two that it lists together are two bank accounts.
+    async fn is_replaced(&mut self, other: ProviderAccountId) -> Result<bool, SyncError> {
+        let other = self.tx.get_provider_account(other).await?;
+        let own = self.tx.get_provider_account(self.provider_account).await?;
+        Ok(other.account.is_none() && other.last_seen_at < own.last_seen_at)
+    }
+
+    /// `known`, stored under another provider account, is listed under this one, which feeds
+    /// `account`: it is this one's from now on, and stays in the transaction it is in.
+    ///
+    /// # Errors
+    ///
+    /// [`SyncError::Invalid`] when the other isn't an old id of this one, or its transaction is
+    /// in another account; storage failures.
+    pub(super) async fn rehome(
+        &mut self,
+        account: &AccountRecord,
+        mut known: SourceRecord,
+    ) -> Result<SourceRecord, SyncError> {
+        if !self.is_replaced(known.provider_account).await? {
+            return Err(SyncError::Invalid(RECORD_MOVED));
+        }
+        if let Some(transaction) = known.transaction {
+            if self.tx.get_transaction(transaction).await?.account != account.id {
+                return Err(SyncError::Invalid(RECORD_MOVED));
+            }
+            let changes = AuditChanges::new().set("source", known.id).change(
+                "provider_account",
+                known.provider_account,
+                self.provider_account,
+            );
+            self.audit("transaction.move_source", transaction, changes)
+                .await?;
+            self.touched.insert(transaction);
+        } else {
+            self.tx.leave_behind(known.id).await?;
+        }
+        self.tx
+            .rehome_source(known.id, self.provider_account)
+            .await?;
+        known.provider_account = self.provider_account;
+        Ok(known)
     }
 
     /// `source`, a new held record, says it replaces the one its provider calls `named`: if

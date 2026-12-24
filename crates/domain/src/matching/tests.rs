@@ -8,7 +8,7 @@ use super::{
     ByLooks, Candidate, DATE_TOLERANCE_DAYS, Elsewhere, Incoming, MOST_CANDIDATES, Other,
     Placement, Replaced, Reported, description_key, fingerprint, place,
 };
-use crate::ids::{ConnectionId, TransactionId};
+use crate::ids::{ProviderAccountId, TransactionId};
 
 mod alike_holds;
 mod asking;
@@ -571,7 +571,7 @@ fn an_amount_just_taken_is_looked_for_elsewhere() {
 #[test]
 fn thousands_of_one_amount_are_looked_for_elsewhere() {
     const RECORDS: usize = 20_000;
-    let [mine, theirs] = [ConnectionId::new(), ConnectionId::new()];
+    let [mine, theirs] = [ProviderAccountId::new(), ProviderAccountId::new()];
     let candidates: Vec<Candidate> = (0..RECORDS).map(|_| known(5, -600, "12")).collect();
     let near = known(9, -600, "CITY PARKING");
     let both = BTreeSet::from([mine, theirs]);

@@ -74,6 +74,10 @@ impl SyncService {
             AuditChanges::new().set("connection", current.connection.to_string()),
         )
         .await?;
+        if dismiss {
+            // The bank may never list it again, and what waits for its holds would for ever.
+            crate::sync::apply::end_holds(&mut tx, now, vec![current]).await?;
+        }
         tx.commit().await?;
         tracing::info!(provider_account = %provider_account, dismissed = dismiss, "provider account dismissal changed");
         Ok(ProviderAccountView::from(updated))

@@ -121,6 +121,7 @@ async fn a_wrong_binding_is_previewed_undone_and_bound_right() {
         "provider_account": set.feed,
         "account": set.wrong,
         "history_stays": false,
+        "holds_ended": 0,
         "records_held": 3,
         "transactions_deleted": 2,
         "oldest_deleted_on": "2027-01-10",
@@ -150,6 +151,41 @@ async fn a_wrong_binding_is_previewed_undone_and_bound_right() {
     let note = noted.notes.as_ref().map(Notes::as_str);
     assert!(note == Some("mine"), "the note is lost");
     assert_eq!(world.history(set.right).await.len(), 1);
+}
+
+/// Asked to keep the history, the preview and the unbind leave the transactions and balances
+/// where they are. A choice there isn't is refused, and changes nothing.
+#[tokio::test]
+async fn a_replaced_account_is_unbound_with_its_history_kept() {
+    let set = bound_wrong().await;
+    let world = &set.world;
+    let balances = world.history(set.wrong).await;
+    let unknown = format!("{}?history=forget", preview_of(set.feed));
+    assert!(set.get(&unknown).await.0.is_client_error());
+    let body = json!({"account": set.wrong, "history": "forget"});
+    let refused = set.post(&unbind_of(set.feed), body).await;
+    assert!(refused.0.is_client_error());
+    set.still_bound("an unknown choice").await;
+
+    let asked = format!("{}?history=keep", preview_of(set.feed));
+    let (status, mut preview) = set.get(&asked).await;
+    assert_eq!(status, StatusCode::OK);
+    set.still_bound("a preview").await;
+    let text = preview.as_object_mut().unwrap().remove("text").unwrap();
+    for said in ["stays in the account", "new id", "possible duplicate"] {
+        assert!(text.as_str().unwrap().contains(said), "not said: {said}");
+    }
+    let body = json!({"account": set.wrong, "history": "keep"});
+    let (status, done) = set.post(&unbind_of(set.feed), body).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(preview == done, "the preview said something else");
+    assert_eq!(done["history_stays"], true);
+    assert_eq!(done["transactions_deleted"], 0);
+    let feed = world.provider_account(FEED).await;
+    assert!(feed.account.is_none(), "still bound");
+    assert_eq!(world.transactions(set.wrong).await.len(), 3);
+    assert!(world.history(set.wrong).await == balances, "a balance left");
 }
 
 #[tokio::test]

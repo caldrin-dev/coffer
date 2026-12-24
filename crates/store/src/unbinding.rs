@@ -240,6 +240,112 @@ impl StoreTx {
         .map_err(StoreError::from_sqlx)
     }
 
+    /// Whether one of the held records of [`StoreTx::awaits_held_record`] is in the currency of
+    /// `transaction`: only such a one goes back to it with a binding.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn awaits_held_record_in_its_currency(
+        &mut self,
+        transaction: TransactionId,
+    ) -> Result<bool, StoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM transaction_sources s \
+             JOIN connections c ON c.id = s.connection_id \
+             JOIN transactions t ON t.id = s.left_transaction_id \
+             WHERE s.left_transaction_id = ? AND c.status <> 'removed' \
+             AND s.currency = t.currency)",
+        )
+        .bind(transaction.to_string())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)
+    }
+
+    /// Whether a record of `provider_account` is in a transaction of another account than
+    /// `account`: it was unbound from that one with its history kept there.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn has_history_elsewhere(
+        &mut self,
+        provider_account: ProviderAccountId,
+        account: AccountId,
+    ) -> Result<bool, StoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM transaction_sources s \
+             JOIN transactions t ON t.id = s.transaction_id \
+             WHERE s.provider_account_ref = ? AND t.account_id <> ?)",
+        )
+        .bind(provider_account.to_string())
+        .bind(account.to_string())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)
+    }
+
+    /// The transaction the held record `source` left when it was unbound, if it is still there.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or an id that no longer parses.
+    pub async fn left_transaction_of(
+        &mut self,
+        source: SourceRecordId,
+    ) -> Result<Option<TransactionId>, StoreError> {
+        let left: Option<Option<String>> =
+            sqlx::query_scalar("SELECT left_transaction_id FROM transaction_sources WHERE id = ?")
+                .bind(source.to_string())
+                .fetch_optional(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        left.flatten()
+            .map(|id| id.parse().map_err(StoreError::backend))
+            .transpose()
+    }
+
+    /// The record `source` is one of `provider_account` from now on, another of its connection:
+    /// the bank gave the account a new id. What it is in or left stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the record does not exist; backend failures.
+    pub async fn rehome_source(
+        &mut self,
+        source: SourceRecordId,
+        provider_account: ProviderAccountId,
+    ) -> Result<(), StoreError> {
+        let result =
+            sqlx::query("UPDATE transaction_sources SET provider_account_ref = ? WHERE id = ?")
+                .bind(provider_account.to_string())
+                .bind(source.to_string())
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
+    }
+
+    /// The bank listed the record `source` at `at`, and nothing it said of it is kept.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` if the record does not exist; backend failures.
+    pub async fn sight_source(
+        &mut self,
+        source: SourceRecordId,
+        at: jiff::Timestamp,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query("UPDATE transaction_sources SET last_seen_at = ? WHERE id = ?")
+            .bind(at.as_millisecond())
+            .bind(source.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        expect_one(result.rows_affected())
+    }
+
     /// The held records that left an imported transaction of `account` posted from `from` to
     /// `to` (both included).
     ///

@@ -40,8 +40,24 @@ pub(in crate::sync) async fn retire(
     now: Timestamp,
     connection: ConnectionId,
 ) -> Result<(), SyncError> {
+    let accounts = tx.provider_accounts_of(connection).await?;
+    end_holds(tx, now, accounts).await
+}
+
+/// Ends the open holds of `accounts`, as [`retire`] does those of a connection: provider
+/// accounts, as they were before, whose binding just ended with its history kept, or that a
+/// person just dismissed.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(in crate::sync) async fn end_holds(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    accounts: Vec<ProviderAccountRecord>,
+) -> Result<(), SyncError> {
     let mut all = Vec::new();
-    for provider_account in tx.provider_accounts_of(connection).await? {
+    for provider_account in accounts {
         all.push(Fed {
             holds: tx
                 .pending_sources_since(provider_account.id, Date::MIN)

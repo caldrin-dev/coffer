@@ -1038,10 +1038,17 @@ Until the bind, the account lacks what left it, and reports and forecasts change
 remove the connection in between: its records could then never be bound.
 
 **A bank that gives an account a new id is not a wrong binding.** The new id shows as another provider
-account, and the connection's old one still feeds the account. Unbinding the old one to make room takes
-out all the history nobody worked on, and the new one brings back only what its provider still
-reports, often about three months. Older history comes back only when the old one is bound again.
-`oldest_deleted_on` says how far back it goes: tell the member before they decide.
+account, and the connection's old one still feeds the account. Unbind the old one **with its history
+kept**: ask the preview with `?history=keep`, then send `{"account": "<id>", "history": "keep"}`. Every
+posted transaction and balance stays (`history_stays: true`); only its open holds end (`holds_ended`),
+and the transactions those alone explained are in `transactions_deleted` and `transactions_kept`. Then
+bind the new one to the same account. Where it reports the same history again, each purchase counts
+once. What isn't certain is flagged as a possible duplicate and counts twice until the member answers:
+go through `possible_duplicates` with them. Left out, `history` is `remove`, which takes out all the
+history nobody worked on, while the new id brings back often only about three months.
+
+Kept by mistake for a wrong binding: the bind to the right account is a 409. Bind it to the account it
+was in, unbind it with `remove`, then bind it to the right one.
 
 When the connection was removed, unbinding only ends the binding (`history_stays: true`): every
 transaction and balance stays. The account takes transactions entered by hand without it, since the

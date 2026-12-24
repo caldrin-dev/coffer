@@ -20,6 +20,7 @@ mod rebinding;
 mod regrouping;
 mod reimport;
 mod removed_connection;
+mod replaced;
 mod sequences;
 mod split_amounts;
 mod two_forms;

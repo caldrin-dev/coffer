@@ -38,11 +38,12 @@ use self::record::{Record, last_reported};
 use self::regrouping::Changed;
 pub use self::rejoining::apply_held;
 use self::relisted::Listed;
-pub(super) use self::retiring::retire;
+pub(super) use self::retiring::{end_holds, retire};
 use super::SyncError;
 use super::dating::{RecordDating, Zones};
 use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
 
+mod around;
 mod holding;
 mod kept_apart;
 mod matching;
@@ -387,6 +388,10 @@ pub(super) async fn apply_account_batch_beside(
             }
         }
     }
+    if batch.account.is_none() {
+        // What an unbound provider account left in transactions is history: no fetch takes it.
+        vanished.retain(|_, source| source.transaction.is_none());
+    }
     apply.vanished = vanished.keys().copied().collect();
 
     // 2. Match the incoming records, together.
@@ -411,14 +416,14 @@ pub(super) async fn apply_account_batch_beside(
     Ok(report)
 }
 
-/// The connection owning the imported fields of a transaction with these
+/// The provider account owning the imported fields of a transaction with these
 /// live sources (spec §8.4): that of the earliest posted record, or without
 /// one, of the earliest record. Earliest is by first sighting, the record id
 /// settling a tie, so the answer depends only on what is stored.
-fn owner_of(live: &[&SourceRecord]) -> Option<ConnectionId> {
+fn owner_of(live: &[&SourceRecord]) -> Option<ProviderAccountId> {
     live.iter()
         .min_by_key(|source| (source.fields.pending, source.first_seen_at, source.id))
-        .map(|source| source.connection)
+        .map(|source| source.provider_account)
 }
 
 /// The record whose fields a transaction shows from now on, if losing `gone` changed who
@@ -436,11 +441,13 @@ pub(super) fn handed_over<'s>(
     latest_of_owner(live)
 }
 
-/// Of these `live` sources, the latest of the connection that owns the imported fields, a
+/// Of these `live` sources, the latest of the provider account that owns the imported fields, a
 /// posted one first.
 fn latest_of_owner<'s>(live: &[&'s SourceRecord]) -> Option<&'s SourceRecord> {
     let owner = owner_of(live)?;
-    let its = live.iter().filter(|source| source.connection == owner);
+    let its = live
+        .iter()
+        .filter(|source| source.provider_account == owner);
     its.min_by_key(|source| {
         (
             source.fields.pending,
@@ -509,32 +516,35 @@ impl Apply<'_> {
     }
 
     /// Those of `sources` that can own imported fields: not about to vanish,
-    /// and of a connection that is not removed and so can still report.
+    /// and of a provider account that still reports: bound, and of a connection
+    /// that is not removed.
     async fn live_sources<'s>(
         &mut self,
         sources: &'s [SourceRecord],
     ) -> Result<Vec<&'s SourceRecord>, SyncError> {
-        let mut checked = HashSet::from([self.connection]);
-        let mut removed = HashSet::new();
+        let mut checked = HashSet::from([self.provider_account]);
+        let mut silent = HashSet::new();
         for source in sources {
-            if checked.insert(source.connection)
-                && self.tx.get_connection(source.connection).await?.status
-                    == ConnectionStatus::Removed
+            let one = source.provider_account;
+            if checked.insert(one)
+                && (self.tx.get_provider_account(one).await?.account.is_none()
+                    || self.tx.get_connection(source.connection).await?.status
+                        == ConnectionStatus::Removed)
             {
-                removed.insert(source.connection);
+                silent.insert(one);
             }
         }
-        Ok(sources
-            .iter()
-            .filter(|source| !self.is_vanished(&source.id) && !removed.contains(&source.connection))
-            .collect())
+        let live = sources.iter().filter(|source| {
+            !self.is_vanished(&source.id) && !silent.contains(&source.provider_account)
+        });
+        Ok(live.collect())
     }
 
-    /// Whether this apply's connection owns the imported fields of a
+    /// Whether this apply's provider account owns the imported fields of a
     /// transaction with `sources`.
     async fn owns_imported_fields(&mut self, sources: &[SourceRecord]) -> Result<bool, SyncError> {
         let live = self.live_sources(sources).await?;
-        Ok(owner_of(&live) == Some(self.connection))
+        Ok(owner_of(&live) == Some(self.provider_account))
     }
 
     /// Forgets the stale candidate pairs of `transaction`, which just

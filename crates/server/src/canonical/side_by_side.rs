@@ -124,9 +124,9 @@ pub(crate) async fn reported_as_two(
         Question::Asked => in_one_answer(a, b),
     };
     let posted = posted_connections(one, ignored);
-    for connection in posted.intersection(&posted_connections(other, ignored)) {
+    for by in posted.intersection(&posted_connections(other, ignored)) {
         let its = |sources: &'_ [SourceRecord]| -> Vec<SourceRecord> {
-            let its = sources.iter().filter(|one| one.connection == *connection);
+            let its = sources.iter().filter(|one| one.provider_account == *by);
             its.cloned().collect()
         };
         let (one, other) = (its(one), its(other));

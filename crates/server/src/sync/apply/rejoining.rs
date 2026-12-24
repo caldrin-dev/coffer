@@ -183,7 +183,7 @@ impl Apply<'_> {
             let transaction = transactions.remove(&id).ok_or(StoreError::NotFound)?;
             if transaction.account == account.id {
                 let posted = posted_connections(&transaction.sources, &[]);
-                if !posted.contains(&self.connection) {
+                if !posted.contains(&own) {
                     let asked_about = asked_about.contains_key(&id);
                     let back = self.rejoin(&transaction, &records, &shown, asked_about);
                     repriced.extend(back.await?);
