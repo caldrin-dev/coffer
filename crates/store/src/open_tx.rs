@@ -1,0 +1,136 @@
+//! An open transaction, its connection and its turn to write, which stay together until the
+//! transaction has really ended.
+//!
+//! `sqlx` runs each connection on a thread of its own. When a request goes away, that thread
+//! goes on with the statement it was given, `BEGIN IMMEDIATE` included, which waits as long as
+//! another process holds the lock, and only then rolls back. A turn given back earlier would
+//! let the next writer take one more connection to wait on, until none is left for reading. So
+//! whatever ends a transaction but a commit, a task of its own rolls it back, and lets the
+//! turn go after.
+//!
+//! It isn't `sqlx::Transaction`, which rolls back without saying when that is done or whether
+//! it worked, and keeps its connection to itself.
+
+use std::ops::{Deref, DerefMut};
+
+use sqlx::pool::PoolConnection;
+use sqlx::{Sqlite, SqliteConnection};
+use tokio::runtime::Handle;
+
+use crate::StoreError;
+use crate::write_line::Turn;
+
+/// Dereferences to its connection. Dropped without [`OpenTx::commit`], it is rolled back.
+#[derive(Debug)]
+pub(crate) struct OpenTx {
+    /// Only taken when this is dropped.
+    connection: Option<PoolConnection<Sqlite>>,
+    /// `None` for one that only reads.
+    turn: Option<Turn>,
+    /// Whether there may be something to roll back.
+    open: bool,
+    /// Where the rollback runs, wherever this is dropped.
+    runtime: Handle,
+}
+
+impl OpenTx {
+    /// `connection`, with no transaction on it yet.
+    pub(crate) fn new(connection: PoolConnection<Sqlite>, turn: Option<Turn>) -> Self {
+        Self {
+            connection: Some(connection),
+            turn,
+            open: false,
+            runtime: Handle::current(),
+        }
+    }
+
+    /// Start a transaction that takes no lock until it needs one.
+    pub(crate) async fn begin(self) -> Result<Self, StoreError> {
+        self.start("BEGIN").await
+    }
+
+    /// Start a transaction with `statement`.
+    pub(crate) async fn begin_with(self, statement: &'static str) -> Result<Self, StoreError> {
+        self.start(statement).await
+    }
+
+    async fn start(mut self, statement: &'static str) -> Result<Self, StoreError> {
+        // Before it is sent: from then on it may take effect, whoever still waits.
+        self.open = true;
+        run(&mut self, statement)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        Ok(self)
+    }
+
+    pub(crate) async fn commit(mut self) -> Result<(), StoreError> {
+        run(&mut self, "COMMIT")
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        self.open = false;
+        Ok(())
+    }
+}
+
+impl Deref for OpenTx {
+    type Target = SqliteConnection;
+
+    fn deref(&self) -> &SqliteConnection {
+        match &self.connection {
+            Some(connection) => connection,
+            None => unreachable!("a transaction keeps its connection until it is dropped"),
+        }
+    }
+}
+
+impl DerefMut for OpenTx {
+    fn deref_mut(&mut self) -> &mut SqliteConnection {
+        match &mut self.connection {
+            Some(connection) => connection,
+            None => unreachable!("a transaction keeps its connection until it is dropped"),
+        }
+    }
+}
+
+impl Drop for OpenTx {
+    fn drop(&mut self) {
+        // `sqlx` gives a connection back in a task too, and panics where there is no runtime.
+        // One that has stopped drops the tasks it is given, which closes the connection.
+        let _inside = self.runtime.enter();
+        let Some(connection) = self.connection.take() else {
+            return;
+        };
+        let turn = self.turn.take();
+        if self.open {
+            self.runtime.spawn(clean_up(connection, turn));
+        }
+    }
+}
+
+/// Rolls back what `connection` was left with, and only then lets `turn` go. A connection that
+/// can't be rolled back is closed, which ends its transaction, instead of going back.
+async fn clean_up(mut connection: PoolConnection<Sqlite>, turn: Option<Turn>) {
+    if roll_back(&mut connection).await.is_err() {
+        // Closed or not, nothing is left to do for it.
+        let _ = connection.close().await;
+    } else {
+        drop(connection);
+    }
+    drop(turn);
+}
+
+/// Leaves `connection` without a transaction, whether or not it has one, or fails.
+async fn roll_back(connection: &mut SqliteConnection) -> sqlx::Result<()> {
+    // It fails if none is open: `BEGIN` failed, the commit nobody waited for took effect, or
+    // `SQLite` rolled back by itself. That none is open now shows in that one can start.
+    let _ = run(connection, "ROLLBACK").await;
+    run(connection, "BEGIN").await?;
+    run(connection, "ROLLBACK").await
+}
+
+async fn run(connection: &mut SqliteConnection, statement: &'static str) -> sqlx::Result<()> {
+    sqlx::query(statement).execute(connection).await.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests;

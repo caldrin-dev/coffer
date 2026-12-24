@@ -12,6 +12,7 @@ use sqlx::{QueryBuilder, Sqlite};
 
 use crate::convert::parsed;
 use crate::members::expect_one;
+use crate::open_tx::OpenTx;
 use crate::transactions::{attach_children, columns, transaction_from_row};
 use crate::writer::Writer;
 use crate::{ProviderAccountRecord, Store, StoreError, StoreTx, TransactionRecord};
@@ -47,12 +48,10 @@ impl Store {
     ///
     /// Fails if no connection is available.
     pub async fn begin_read(&self) -> Result<StoreTx, StoreError> {
-        let tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        Ok(StoreTx {
-            tx,
-            writer: Writer::System,
-            _turn: None,
-        })
+        let connection = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
+        let tx = OpenTx::new(connection, None).begin().await?;
+        let writer = Writer::System;
+        Ok(StoreTx { tx, writer })
     }
 }
 

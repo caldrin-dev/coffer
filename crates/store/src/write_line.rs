@@ -7,6 +7,9 @@
 //! Another process isn't in this line. `SQLite`'s lock and [`BUSY_TIMEOUT`] stay behind it
 //! for those, and only the one writer whose turn it is waits there.
 
+#[cfg(any(test, feature = "testkit"))]
+mod seen;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,9 +18,16 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::writer::Writer;
 use crate::{BUSY_TIMEOUT, Store, StoreError, StoreTx};
 
+#[cfg(any(test, feature = "testkit"))]
+pub use seen::WaitingWriters;
+
 /// The line. Clones are the same line.
 #[derive(Debug, Clone)]
-pub(crate) struct WriteLine(Arc<Semaphore>);
+pub(crate) struct WriteLine {
+    turns: Arc<Semaphore>,
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) seen: seen::Seen,
+}
 
 /// The turn to write. Dropping it lets the next in line go.
 #[derive(Debug)]
@@ -32,7 +42,11 @@ struct NoTurn(Duration);
 
 impl WriteLine {
     pub(crate) fn new() -> Self {
-        Self(Arc::new(Semaphore::new(1)))
+        Self {
+            turns: Arc::new(Semaphore::new(1)),
+            #[cfg(any(test, feature = "testkit"))]
+            seen: seen::Seen::default(),
+        }
     }
 
     /// Waits for a turn as long as for `SQLite`'s own lock, and fails as that wait does.
@@ -43,7 +57,9 @@ impl WriteLine {
     }
 
     async fn turn_within(&self, wait: Duration) -> Option<Turn> {
-        let turn = Arc::clone(&self.0).acquire_owned();
+        #[cfg(any(test, feature = "testkit"))]
+        let _in_line = self.seen.in_line.enter();
+        let turn = Arc::clone(&self.turns).acquire_owned();
         // The line is never closed, so the only way not to get a turn is to run out of time.
         let permit = tokio::time::timeout(wait, turn).await.ok()?.ok()?;
         Some(Turn { _permit: permit })

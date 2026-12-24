@@ -1,22 +1,28 @@
 //! The line writers wait in: it holds no connection, it is fair, and a turn comes back
-//! however its writer ends.
+//! however its writer ends. What it waits for before that is in `src/open_tx/tests.rs`.
 
 #![expect(
     clippy::unwrap_used,
+    clippy::expect_used,
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
-use std::sync::{Arc, Mutex};
+use std::future::{Future, poll_fn};
+use std::pin::Pin;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_store::{AuditFilter, PageRequest, Store};
 use jiff::Timestamp;
 use tempfile::TempDir;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
-/// Far less than the 15 s a writer waits, far more than a free line needs.
-const SOON: Duration = Duration::from_secs(5);
+/// Far less than the 15 s a writer waits, far more than anything here needs that doesn't
+/// wait for a writer.
+const SOON: Duration = Duration::from_secs(8);
 
 async fn open() -> (TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
@@ -46,35 +52,53 @@ async fn can_write(store: &Store) -> bool {
     timeout(SOON, write(store, "after")).await.is_ok()
 }
 
-/// Lets the tasks just started get as far as they can.
-async fn settle() {
-    sleep(Duration::from_millis(100)).await;
+/// Whether a read answers without waiting for a writer.
+async fn can_read(store: &Store) -> bool {
+    let read = async {
+        store.ping().await.unwrap();
+        store
+            .list_audit(&AuditFilter::default(), &PageRequest::default())
+            .await
+            .unwrap();
+    };
+    timeout(SOON, read).await.is_ok()
+}
+
+/// Until `count` writers of `store` wait, in the line or for their transaction to begin.
+async fn writers_waiting(store: &Store, count: usize) {
+    let waiting = async {
+        loop {
+            let writers = store.waiting_writers_for_tests();
+            if writers.in_line + writers.beginning == count {
+                break;
+            }
+            sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let reached = timeout(SOON, waiting).await;
+    reached.expect("another number of writers waits");
+}
+
+/// Polls `writer` once, which puts it in the line behind whoever has the turn.
+async fn join_the_line<F: Future>(writer: &mut Pin<Box<F>>) {
+    let done = poll_fn(|cx| Poll::Ready(writer.as_mut().poll(cx).is_ready())).await;
+    assert!(!done, "a writer didn't wait for its turn");
 }
 
 async fn twelve_writers_leave_reads_alone(store: &Store, holder: &Store) {
     let held = holder.begin().await.unwrap();
-    let release = tokio::spawn(async move {
-        sleep(Duration::from_secs(3)).await;
-        drop(held);
-    });
     let writers: Vec<_> = (0..12)
         .map(|_| {
             let store = store.clone();
             tokio::spawn(async move { write(&store, "waited").await })
         })
         .collect();
-    settle().await;
+    writers_waiting(store, 12).await;
 
-    store.ping().await.unwrap();
-    store
-        .list_audit(&AuditFilter::default(), &PageRequest::default())
-        .await
-        .unwrap();
+    assert!(can_read(store).await, "a read waited for the writers");
 
-    assert!(
-        !release.is_finished(),
-        "a read waited for the lock to be released"
-    );
+    writers_waiting(store, 12).await;
+    drop(held);
     for writer in writers {
         writer.await.unwrap();
     }
@@ -94,63 +118,85 @@ async fn writers_waiting_for_another_process_leave_connections_for_reads() {
     twelve_writers_leave_reads_alone(&store, &other).await;
 }
 
+/// `SQLite` goes on waiting for the lock when the request is gone, on its connection.
+#[tokio::test]
+async fn cancelled_writers_behind_another_process_leave_connections_for_reads() {
+    let (dir, store) = open().await;
+    let other = Store::open(&dir.path().join("coffer.db")).await.unwrap();
+    let held = other.begin().await.unwrap();
+
+    for _ in 0..15 {
+        let cancelled = {
+            let store = store.clone();
+            tokio::spawn(async move { store.begin().await })
+        };
+        writers_waiting(&store, 1).await;
+        cancelled.abort();
+        assert!(cancelled.await.unwrap_err().is_cancelled());
+        assert!(can_read(&store).await, "cancelled writers kept connections");
+    }
+
+    drop(held);
+    assert!(can_write(&store).await);
+}
+
 #[tokio::test]
 async fn writers_get_their_turn_in_the_order_they_asked() {
     let (_dir, store) = open().await;
     let held = store.begin().await.unwrap();
-    let finished = Arc::new(Mutex::new(Vec::new()));
     let mut writers = Vec::new();
-    for number in 0..20 {
-        let (mine, finished) = (store.clone(), Arc::clone(&finished));
-        writers.push(tokio::spawn(async move {
-            let tx = mine.begin().await.unwrap();
-            finished.lock().unwrap().push(number);
-            tx.commit().await.unwrap();
-        }));
-        // This test's runtime has one thread: the writer is in line before the next starts.
-        tokio::task::yield_now().await;
+    for _ in 0..20 {
+        let mut writer = Box::pin(store.begin());
+        join_the_line(&mut writer).await;
+        writers.push(writer);
     }
     held.commit().await.unwrap();
-    for writer in writers {
-        writer.await.unwrap();
-    }
 
-    assert_eq!(*finished.lock().unwrap(), (0..20).collect::<Vec<_>>());
+    // Only the one waited for runs, so a turn given to any other would stay with it.
+    for writer in writers {
+        let tx = timeout(SOON, writer).await.expect("another went first");
+        tx.unwrap().commit().await.unwrap();
+    }
 }
 
 #[tokio::test]
 async fn a_writer_that_leaves_the_line_holds_up_nobody() {
     let (_dir, store) = open().await;
     let held = store.begin().await.unwrap();
-    let left = {
-        let store = store.clone();
-        tokio::spawn(async move { store.begin().await })
-    };
-    settle().await;
-    let next = {
-        let store = store.clone();
-        tokio::spawn(async move { can_write(&store).await })
-    };
-    settle().await;
+    let mut left = Box::pin(store.begin());
+    join_the_line(&mut left).await;
+    let mut next = Box::pin(can_write(&store));
+    join_the_line(&mut next).await;
 
-    left.abort();
-    assert!(left.await.unwrap_err().is_cancelled());
+    drop(left);
     held.commit().await.unwrap();
 
-    assert!(next.await.unwrap());
+    assert!(next.await);
+}
+
+/// Starts a writer that does `then` in its transaction, and waits until it is open.
+async fn writer_in_its_transaction<F>(
+    store: &Store,
+    then: impl FnOnce() -> F + Send + 'static,
+) -> JoinHandle<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let store = store.clone();
+    let (opened, open) = oneshot::channel();
+    let writer = tokio::spawn(async move {
+        let _tx = store.begin().await.unwrap();
+        opened.send(()).unwrap();
+        then().await;
+    });
+    timeout(SOON, open).await.unwrap().unwrap();
+    writer
 }
 
 #[tokio::test]
 async fn a_writer_stopped_in_its_transaction_gives_its_turn_back() {
     let (_dir, store) = open().await;
-    let stopped = {
-        let store = store.clone();
-        tokio::spawn(async move {
-            let _tx = store.begin().await.unwrap();
-            std::future::pending::<()>().await;
-        })
-    };
-    settle().await;
+    let stopped = writer_in_its_transaction(&store, std::future::pending).await;
 
     stopped.abort();
     assert!(stopped.await.unwrap_err().is_cancelled());
@@ -161,13 +207,7 @@ async fn a_writer_stopped_in_its_transaction_gives_its_turn_back() {
 #[tokio::test]
 async fn a_writer_that_panics_gives_its_turn_back() {
     let (_dir, store) = open().await;
-    let panicked = {
-        let store = store.clone();
-        tokio::spawn(async move {
-            let _tx = store.begin().await.unwrap();
-            panic!("a writer's panic");
-        })
-    };
+    let panicked = writer_in_its_transaction(&store, async || panic!("a writer's panic")).await;
     assert!(panicked.await.unwrap_err().is_panic());
 
     assert!(can_write(&store).await);

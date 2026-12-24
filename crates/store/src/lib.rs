@@ -26,6 +26,7 @@ mod left_by_version;
 mod members;
 mod needs_a_look;
 mod net_worth;
+mod open_tx;
 mod parted;
 mod passkeys;
 mod plan_report;
@@ -112,8 +113,11 @@ pub use transactions::{
 };
 pub use transfer_links::{NewTransferLink, TransferLinkRecord, TransferLinkSide};
 pub use unbinding::LeftRecord;
+#[cfg(any(test, feature = "testkit"))]
+pub use write_line::WaitingWriters;
 pub use write_line::WriteTurn;
 
+use open_tx::OpenTx;
 use write_line::{Turn, WriteLine};
 use writer::Writer;
 
@@ -146,14 +150,11 @@ pub struct Store {
 }
 
 /// An open database transaction. Dropping it without [`StoreTx::commit`]
-/// rolls everything back.
+/// rolls everything back, and the next writer goes once that is done.
 #[derive(Debug)]
 pub struct StoreTx {
-    pub(crate) tx: sqlx::Transaction<'static, sqlx::Sqlite>,
+    pub(crate) tx: OpenTx,
     writer: Writer,
-    /// `None` for one that only reads. After `tx`, so that it is dropped after it: the next
-    /// writer goes once this one's rollback is on its way.
-    _turn: Option<Turn>,
 }
 
 impl Store {
@@ -241,7 +242,8 @@ impl Store {
     /// (`BEGIN IMMEDIATE`), so a read followed by a write cannot fail with
     /// `SQLITE_BUSY` on a lock upgrade. Concurrent writers wait in one line, first come first
     /// served, before they take a connection, so any number of them leaves the rest for
-    /// reading. The turn goes to the next when the transaction commits or is dropped.
+    /// reading. The turn goes to the next when the transaction has committed or, dropped, has
+    /// been rolled back, which happens even if whoever asked is gone.
     ///
     /// Never call this in work that already holds a write transaction: it would wait for
     /// itself until it fails.
@@ -263,16 +265,13 @@ impl Store {
     }
 
     async fn open_tx(&self, turn: Turn, writer: Writer) -> Result<StoreTx, StoreError> {
-        let tx = self
-            .pool
+        let connection = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
+        #[cfg(any(test, feature = "testkit"))]
+        let _beginning = self.write_line.seen.beginning.enter();
+        let tx = OpenTx::new(connection, Some(turn))
             .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        Ok(StoreTx {
-            tx,
-            writer,
-            _turn: Some(turn),
-        })
+            .await?;
+        Ok(StoreTx { tx, writer })
     }
 
     /// Run the fixed statement `sql` with one bound text value while CHECK constraints are
@@ -621,7 +620,7 @@ impl StoreTx {
     ///
     /// Fails if the database rejects the commit.
     pub async fn commit(self) -> Result<(), StoreError> {
-        self.tx.commit().await.map_err(StoreError::from_sqlx)
+        self.tx.commit().await
     }
 }
 

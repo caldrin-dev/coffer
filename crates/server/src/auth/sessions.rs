@@ -7,7 +7,7 @@ use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::ids::{MemberId, SessionId};
 use coffer_domain::time::Clock;
-use coffer_store::{NewSession, Store, StoreError, StoreTx};
+use coffer_store::{Member, NewSession, SessionRecord, Store, StoreError, StoreTx};
 use http::HeaderValue;
 use jiff::{SignedDuration, Timestamp};
 use secrecy::ExposeSecret as _;
@@ -77,8 +77,9 @@ impl Sessions {
     /// every call, so a role change or a disabled member takes effect at the
     /// next request. Activity is recorded at most once a minute, sliding the
     /// idle expiry but never past the absolute one; failing to record it is
-    /// logged and does not fail the request, nor does a write that keeps it
-    /// waiting for longer than a second: the next request records it.
+    /// logged and does not fail the request, nor does waiting in the write
+    /// line for longer than a second: the next request records it. The
+    /// session and the member are read again after it.
     ///
     /// # Errors
     ///
@@ -87,16 +88,7 @@ impl Sessions {
     pub async fn resolve(&self, cookie_value: &str) -> Result<Actor, AuthError> {
         let now = self.clock.now();
         let hash = self.key.hash(TokenKind::Session, cookie_value);
-        let session = match self.store.find_live_session(&hash, now).await {
-            Ok(session) => session,
-            Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
-            Err(err) => return Err(err.into()),
-        };
-        let member = match self.store.get_member(session.member).await {
-            Ok(member) if member.disabled_at.is_none() => member,
-            Ok(_) | Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
-            Err(err) => return Err(err.into()),
-        };
+        let (mut session, mut member) = self.live(&hash, now).await?;
         if now.duration_since(session.last_seen_at) >= TOUCH_INTERVAL {
             let idle_expires_at =
                 add(now, self.config.session_idle)?.min(session.absolute_expires_at);
@@ -112,12 +104,33 @@ impl Sessions {
                 }
                 Ok(()) => {}
             }
+            // That may have waited behind the write that ended the session or changed its
+            // member, whether or not the activity was recorded after it.
+            (session, member) = self.live(&hash, self.clock.now()).await?;
         }
         Ok(Actor {
             member: member.id,
             role: member.role,
             via: Via::Session(session.id),
         })
+    }
+
+    /// The session behind `hash` and its member, if both hold at `now`.
+    async fn live(
+        &self,
+        hash: &[u8; 32],
+        now: Timestamp,
+    ) -> Result<(SessionRecord, Member), AuthError> {
+        let session = match self.store.find_live_session(hash, now).await {
+            Ok(session) => session,
+            Err(StoreError::NotFound) => return Err(AuthError::Unauthenticated),
+            Err(err) => return Err(err.into()),
+        };
+        match self.store.get_member(session.member).await {
+            Ok(member) if member.disabled_at.is_none() => Ok((session, member)),
+            Ok(_) | Err(StoreError::NotFound) => Err(AuthError::Unauthenticated),
+            Err(err) => Err(err.into()),
+        }
     }
 
     async fn touch(

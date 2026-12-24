@@ -180,16 +180,6 @@
   didn't check, and a test counts, file by file, the places the server and the store open a
   transaction without it. Neither catches a write that records no audit entry and is added inside
   a transaction already listed, or a statement run outside any transaction.
-- **Waiting writes leave the server reading.** Write transactions wait in one line inside the
-  process, first come first served, for up to 15 s and without a database connection, so any
-  number of them leaves reading, signing in and `/healthz` alone. Only the one whose turn it is
-  waits, on its connection, for a lock another process holds.
-- **Recording that a session or token was used waits a second at most** in that line, once a
-  minute, then the request goes on and the next one records it. A request that meets its own
-  credential being ended waits for that and is refused. Behind a write longer than a second it
-  can be let in on a credential whose end isn't committed yet, to read what it could read a
-  moment before: its writes are still refused by `Store::begin_for`. The idle limit then counts
-  from the last use recorded, so a session can only end earlier for it, never later.
   What asks a provider first (adding, reconnecting or removing a connection, a Plaid link token)
   reads the credential again before that call too; one ended during the call writes nothing, but
   what the provider did stands, and a removal not saved after the provider disconnected is logged
@@ -200,6 +190,25 @@
   earlier passkeys: the pages say so and where to revoke them, since a lost device that still
   holds a passkey can sign in again until that passkey is removed, and one that had a session
   could have made any of them.
+- **Waiting writes leave the server reading.** Write transactions wait in one line inside the
+  process, first come first served, for up to 15 s and without a database connection, so any
+  number of them leaves reads and `/healthz` their connections. Only the one whose turn it is
+  waits, on its connection, for a lock another process holds: up to 15 s more. A request that
+  goes away then doesn't take its turn with it: the turn and the connection stay together until
+  `SQLite` has answered and rolled back, so cancelled requests can't use up the connections
+  either, and a connection that can't be rolled back is closed.
+- **Every write waits in that line, short ones too.** Finishing a sign-in is one: its page and
+  its challenge don't wait, but starting the session once the passkey is verified waits behind
+  every write ahead of it. Several long ones, such as a sync's, can make it fail after 15 s
+  though none of them lasted that long. No deadline covers a request's waits together.
+- **Recording that a session or token was used waits a second at most in the line,** once a
+  minute, then the request goes on and the next one records it. The second doesn't cover what
+  follows its turn: behind another process it can wait `SQLite`'s 15 s too. After it, recorded
+  or not, the credential and its member are read again, so one whose end was committed meanwhile
+  is refused. Behind a write longer than a second, a request can still be let in on a credential
+  whose end isn't committed yet, to read what it could read a moment before: its writes are
+  refused by `Store::begin_for`. The idle limit counts from the last use recorded, so a skipped
+  one can only end a session earlier, never later.
 - **What outlives a session needs the passkey again** (spec §6.3), so a stolen signed-in
   browser can't take its member over: adding or removing a passkey, creating an agent token or
   widening its grants or areas, creating an invite or a re-enroll link, and raising a member to

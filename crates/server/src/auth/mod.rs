@@ -26,9 +26,10 @@ pub use identity::{Identity, InvitePreview};
 pub use passkeys::{CeremonyId, MAX_LOGINS_PER_MEMBER, MAX_PER_SESSION, Passkeys};
 pub use sessions::{COOKIE_NAME, Sessions, SignedIn, clear_session_cookie, session_cookie};
 
-/// How long a request waits to record that its session or token was used. Long enough to
-/// meet a write that is ending that very credential, which then refuses the request; short,
-/// since every request passes here and a sync can hold writes up for seconds.
+/// How long a request waits in the write line to record that its session or token was used.
+/// Long enough to meet a write that is ending that very credential, which then refuses the
+/// request; short, since every request passes here and a sync can hold writes up for seconds.
+/// Once it has its turn, `SQLite`'s own wait for a lock another process holds comes on top.
 const TOUCH_WAIT: Duration = Duration::from_secs(1);
 
 /// Why an identity operation failed. Every message is safe to show the
