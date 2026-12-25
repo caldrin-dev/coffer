@@ -238,7 +238,8 @@ async fn a_change_sent_twice_is_made_once() {
     let place = home.listed(Some(home.card)).await["id"].clone();
     let link = json!({"candidate": place, "is": member(home.ada), "was": null});
     let held = json!({"members": [home.ada], "was": []});
-    for (uri, body) in [(BUYERS.to_owned(), link), (holders_of(home.card), held)] {
+    let holders = holders_of(home.card);
+    for (what, uri, body) in [("a name", BUYERS, link), ("holders", &*holders, held)] {
         let key = [("Idempotency-Key", "sent-twice")];
         let mut answers = Vec::new();
         let written = home.world.audit_count().await;
@@ -246,14 +247,14 @@ async fn a_change_sent_twice_is_made_once() {
             let sent = ask(
                 &home.world,
                 Method::PUT,
-                &uri,
+                uri,
                 &home.agent,
                 &key,
                 Some(&body),
             );
             answers.push(refusal(&sent.await));
         }
-        assert_eq!(answers, ["200", STALE], "{uri}");
-        assert_eq!(home.world.audit_count().await, written + 1, "{uri}");
+        assert_eq!(answers, ["200", STALE], "{what}");
+        assert_eq!(home.world.audit_count().await, written + 1, "{what}");
     }
 }

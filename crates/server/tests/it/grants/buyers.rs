@@ -86,7 +86,7 @@ impl World {
 
     async fn read_by(&self, by: &str, uri: &str) -> Value {
         let answer = ask(self, Method::GET, uri, by, &[], None).await;
-        assert_eq!(answer.status, StatusCode::OK, "{uri}: {}", answer.body);
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
         answer.json()
     }
 
