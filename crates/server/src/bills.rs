@@ -16,6 +16,7 @@ mod kept;
 pub(crate) mod naming;
 mod said;
 mod standing;
+pub(crate) mod stored;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
