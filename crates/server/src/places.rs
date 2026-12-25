@@ -7,7 +7,7 @@
 //! deadline. The [`Held`] it gets gives everything back when it is dropped.
 //!
 //! What a request holds goes along with its work: [`holding`] keeps it in the task the work runs
-//! in, and [`carried`] takes it over to a task started there. So a place comes back when the work
+//! in, and `carried` takes it over to a task started there. So a place comes back when the work
 //! has really stopped, not when its client leaves.
 
 use std::collections::HashMap;

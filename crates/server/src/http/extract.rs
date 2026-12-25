@@ -2,8 +2,8 @@
 //! for page routes. The two never mix: an API route accepts only a bearer
 //! token and a page route only the cookie.
 //!
-//! A credential is checked once a request. Where a route takes places, [`super::places`] checks
-//! it and hands on what it found, [`CheckedToken`] or [`CheckedSession`]; the extractors here
+//! A credential is checked once a request. Where a route takes places, `super::places` checks
+//! it and hands on what it found, `CheckedToken` or `CheckedSession`; the extractors here
 //! check it themselves only where it didn't.
 
 use axum::extract::FromRequestParts;

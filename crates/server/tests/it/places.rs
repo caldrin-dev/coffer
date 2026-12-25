@@ -492,11 +492,11 @@ async fn writes_of_twelve_tokens_in_line_leave_reads_and_the_health_check_alone(
         writers.push(world.asker().await);
     }
     let lock = world.server.store.begin().await.unwrap();
-    let write = |(number, asker): (usize, &Asker)| {
+    let create = |(number, asker): (usize, &Asker)| {
         let group = json!({"name": format!("Group {number}")});
         world.sent(asker, Method::POST, "/api/v1/category-groups", &group)
     };
-    let writes: Vec<_> = writers.iter().enumerate().map(write).collect();
+    let sent: Vec<_> = writers.iter().enumerate().map(create).collect();
     writers_in_line(&world.server.store, 12).await;
     for uri in ["/api/v1/me", "/healthz"] {
         let answer = answer(world.app(), reader.request(Method::GET, uri, &NO_BODY));
@@ -505,7 +505,7 @@ async fn writes_of_twelve_tokens_in_line_leave_reads_and_the_health_check_alone(
     }
     writers_in_line(&world.server.store, 12).await;
     drop(lock);
-    for write in writes {
+    for write in sent {
         assert_eq!(write.await.unwrap().0, StatusCode::CREATED);
     }
     world.all_given_back().await;
