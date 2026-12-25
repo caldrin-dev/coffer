@@ -1,0 +1,340 @@
+//! What is said once of an item and counts for all of its bills from a day on: it ended, it is paid
+//! where coffer can't see, and what a payment paid is what it costs now (bill matching design §6).
+//! The rent is due every week from 5 November here, and today is 15 November.
+
+use super::*;
+use coffer_domain::plan::SettlementKind;
+
+const FIRST: &str = "2026-11-05";
+const SECOND: &str = "2026-11-12";
+const THIRD: &str = "2026-11-19";
+
+fn weekly() -> Value {
+    json!({"type": "recurring", "every": 1, "unit": "weeks", "anchor_on": FIRST})
+}
+
+fn ended(on: impl Into<Value>) -> Value {
+    json!({"ended_on": on.into()})
+}
+
+fn outside(from: impl Into<Value>) -> Value {
+    json!({"paid_outside_from": from.into()})
+}
+
+/// It was refused with `code`, in words that name what is in the way.
+fn refused((status, problem): &(StatusCode, Value), code: &str, names: &str, case: &str) {
+    assert_eq!(*status, 409, "{case}");
+    assert_eq!(problem["code"], code, "{case}");
+    let detail = problem["detail"].as_str().unwrap();
+    assert!(detail.contains(names), "{case}: it says what is in the way");
+}
+
+impl Rent {
+    async fn weekly() -> Self {
+        let rent = rent().await;
+        rent.change(&json!({"schedule": weekly()})).await;
+        rent
+    }
+
+    /// What the agent says of the bills, decided on what they are now.
+    async fn agent_tells(&self, mut body: Value) -> (StatusCode, Value) {
+        body["revision"] = self.revision().await;
+        self.put(&body).await
+    }
+
+    async fn alice_tells(&self, body: Value) {
+        self.says(&self.world.alice, body).await.unwrap();
+    }
+
+    async fn agent_asks(&self, method: Method, body: Option<&Value>) -> (StatusCode, Value) {
+        let uri = format!("/api/v1/plan-items/{}", self.item.as_str().unwrap());
+        let (world, admin) = (&self.world, &self.world.admin);
+        let (status, text) = world.send(method, &uri, admin, body).await;
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    async fn plan(&self) -> Value {
+        self.agent_asks(Method::GET, None).await.1
+    }
+
+    async fn due_days(&self) -> Vec<String> {
+        let shown = self.shown().await;
+        let bills = shown["bills"].as_array().unwrap().iter();
+        bills
+            .map(|one| one["due_on"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// All that an answer could change.
+    async fn everything(&self) -> Value {
+        let page = read(self, "/api/v1/bills").await;
+        let audit = read(self, "/api/v1/audit").await;
+        json!([page, self.plan().await, audit["items"][0]])
+    }
+
+    async fn items_by_agents(&self) -> Value {
+        read(self, "/api/v1/bills").await["items_by_agents"].clone()
+    }
+
+    async fn forecast_needs(&self) -> Value {
+        read(self, "/api/v1/forecast").await["needed"].clone()
+    }
+
+    fn days_go_by(&self, days: i64) {
+        let passed = jiff::SignedDuration::from_hours(24 * days);
+        self.world.server.clock.advance(passed);
+    }
+}
+
+/// One answer takes off every bill since, and taking it back gives them back. It is listed for 30
+/// days, with who said it.
+#[tokio::test]
+async fn an_agent_says_once_that_an_item_ended_and_can_take_it_back() {
+    let rent = Rent::weekly().await;
+    let before = rent.shown().await["bills"].clone();
+    let needed = rent.forecast_needs().await;
+
+    let (status, said) = rent.agent_tells(ended(SECOND)).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(rent.due_days().await, [FIRST]);
+    let item = &rent.shown().await["plan_item"];
+    assert_eq!(said["plan_item"], *item);
+    assert_eq!(item["ended"]["on"], SECOND);
+    assert!(item["ended"]["said_by"]["agent"].is_string());
+    let plan = rent.plan().await;
+    assert_eq!(plan["schedule"]["end_on"], "2026-11-11", "as the plan says");
+    assert_ne!(rent.forecast_needs().await, needed, "the forecast reads it");
+    let listed = rent.items_by_agents().await;
+    assert_eq!(listed["shown"][0]["said"], "ended");
+    assert_eq!(listed["shown"][0]["from"], SECOND);
+
+    let as_said = rent.everything().await;
+    assert_eq!(rent.agent_tells(ended(SECOND)).await.0, 200);
+    assert!(rent.everything().await == as_said, "said again, it writes");
+
+    rent.days_go_by(31);
+    let none = json!({"shown": [], "others": 0});
+    assert_eq!(rent.items_by_agents().await, none);
+    rent.days_go_by(-31);
+    let (status, back) = rent.agent_tells(ended(Value::Null)).await;
+    assert_eq!(status, 200);
+    assert_eq!(rent.shown().await["bills"], before);
+    assert_eq!(back["plan_item"]["ended"], Value::Null);
+    assert_eq!(back["bills"][0]["due_on"], SECOND, "it says which came back");
+    assert_eq!(rent.forecast_needs().await, needed);
+}
+
+/// The end the schedule had before comes back, unless somebody changed the schedule since: then
+/// nobody knows what they meant.
+#[tokio::test]
+async fn taking_back_the_end_gives_back_the_one_there_was() {
+    let rent = Rent::weekly().await;
+    let mut until_june = weekly();
+    until_june["end_on"] = json!("2027-06-30");
+    rent.change(&json!({"schedule": until_june})).await;
+
+    rent.alice_tells(ended(SECOND)).await;
+    // Put right, and it is still the end from before that comes back.
+    rent.alice_tells(ended(THIRD)).await;
+    assert_eq!(rent.due_days().await, [FIRST, SECOND]);
+    rent.alice_tells(ended(Value::Null)).await;
+    assert_eq!(rent.plan().await["schedule"], until_june);
+
+    assert_eq!(rent.agent_tells(ended(SECOND)).await.0, 200);
+    rent.change(&json!({"schedule": weekly()})).await;
+    let before = rent.everything().await;
+    let back = rent.agent_tells(ended(Value::Null)).await;
+    refused(&back, "conflict", "schedule", "changed since");
+    assert!(rent.everything().await == before);
+    let listed = rent.items_by_agents().await;
+    assert_eq!(listed["shown"][0]["schedule_changed_since"], true);
+}
+
+/// A bill that was paid shows that the item hadn't ended, and no later word changes what was paid:
+/// whoever says so hears which bill it is. The day after it, or without the payment, it can end.
+#[tokio::test]
+async fn an_item_doesnt_end_before_a_bill_that_was_paid_or_settled() {
+    let rent = Rent::weekly().await;
+    let alice = rent.world.alice;
+    let paid = rent.pay("2026-11-13", 1_000).await;
+    rent.alice_tells(paid_by(SECOND, paid)).await;
+    let before = rent.everything().await;
+    let said = rent.says(&alice, ended(SECOND)).await;
+    assert!(said.unwrap_err().to_string().contains(SECOND));
+    assert!(rent.everything().await == before);
+
+    rent.alice_tells(ended("2026-11-13")).await;
+    assert_eq!(rent.due_days().await, [FIRST, SECOND]);
+    assert_eq!(rent.status(SECOND).await, "paid");
+    rent.alice_tells(ended(Value::Null)).await;
+    let mut without = ended(SECOND);
+    without["not_paid_by"] = json!([paid]);
+    rent.alice_tells(without).await;
+    assert_eq!(rent.due_days().await, [FIRST]);
+
+    let rent = Rent::weekly().await;
+    rent.alice_tells(answer(SECOND, "paid_another_way")).await;
+    let said = rent.says(&rent.world.alice, ended(SECOND)).await;
+    assert_eq!(refusal(said), "conflict");
+
+    let rent = Rent::weekly().await;
+    let ledger = rent.world.server.app_state().ledger;
+    let (item, month) = (id(&rent.item), "2026-11".parse().unwrap());
+    let skipped = SettlementKind::Skipped;
+    let settled = ledger.settle_planned_item(&rent.world.alice, item, month, skipped);
+    settled.await.unwrap();
+    let said = rent.says(&rent.world.alice, ended(SECOND)).await;
+    assert!(said.unwrap_err().to_string().contains("2026-11"));
+}
+
+#[tokio::test]
+async fn no_agent_changes_what_a_member_said_of_the_item() {
+    let rent = Rent::weekly().await;
+    let mut both = ended(THIRD);
+    both["paid_outside_from"] = json!(SECOND);
+    assert_eq!(rent.agent_tells(both.clone()).await.0, 200);
+    rent.alice_tells(both.clone()).await;
+    let item = rent.shown().await["plan_item"].clone();
+    assert_eq!(item["ended"]["said_by"]["agent"], Value::Null, "hers now");
+    assert_eq!(item["paid_outside"]["said_by"]["agent"], Value::Null);
+    let before = rent.everything().await;
+
+    for (case, body) in [
+        ("back", ended(Value::Null)),
+        ("another end", ended(SECOND)),
+        ("seen again", outside(Value::Null)),
+        ("another day", outside(FIRST)),
+    ] {
+        let said = rent.agent_tells(body).await;
+        refused(&said, "answered_by_member", "", case);
+    }
+    let patch = json!({"schedule": weekly()});
+    let changed = rent.agent_asks(Method::PATCH, Some(&patch)).await;
+    refused(&changed, "answered_by_member", THIRD, "by the plan");
+    let deleted = rent.agent_asks(Method::DELETE, None).await;
+    refused(&deleted, "answered_by_member", "", "deleted");
+    assert_eq!(rent.agent_tells(both).await.0, 200, "the same is no change");
+    assert!(rent.everything().await == before, "something changed");
+}
+
+/// Neither takes away, closes or frees a bill that a member answered for or said is still owed.
+#[tokio::test]
+async fn no_agent_ends_or_frees_a_bill_that_a_member_spoke_for() {
+    for said in ["still_owed", "skipped", "paid_in_full"] {
+        let rent = Rent::weekly().await;
+        let paid = rent.pay("2026-11-13", 500).await;
+        let mut body = answer(SECOND, said);
+        if said == "paid_in_full" {
+            body["paid_by"] = paid_by(SECOND, paid)["paid_by"].clone();
+        }
+        rent.alice_tells(body).await;
+        let before = rent.everything().await;
+        let ends = rent.agent_tells(ended(SECOND)).await;
+        refused(&ends, "answered_by_member", "", said);
+        if said == "still_owed" {
+            let frees = rent.agent_tells(outside(FIRST)).await;
+            refused(&frees, "answered_by_member", SECOND, said);
+        }
+        assert!(rent.everything().await == before, "{said}: it changed");
+        let after = rent.agent_tells(ended(THIRD)).await;
+        assert_eq!(after.0, 200, "{said}: her bill stays");
+    }
+
+    let rent = Rent::weekly().await;
+    let part = rent.pay("2026-11-13", 500).await;
+    rent.alice_tells(paid_by(SECOND, part)).await;
+    let frees = rent.agent_tells(outside(FIRST)).await;
+    refused(&frees, "answered_by_member", SECOND, "a part she linked");
+}
+
+/// From that day on nothing is held or asked once a bill's day is over, but for what somebody says
+/// is still owed. Today's forecast doesn't read it yet, and says what it said before.
+#[tokio::test]
+async fn bills_paid_where_coffer_cant_see_count_until_their_day() {
+    let rent = Rent::weekly().await;
+    let needed = rent.forecast_needs().await;
+
+    let (status, said) = rent.agent_tells(outside(SECOND)).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(said["bills"][0]["due_on"], SECOND, "it says what it freed");
+    assert_eq!(said["plan_item"]["paid_outside"]["from"], SECOND);
+    assert_eq!(rent.status(FIRST).await, "open");
+    assert_eq!(rent.status(SECOND).await, "paid");
+    assert_eq!(rent.status(THIRD).await, "to_come");
+    assert_eq!(rent.forecast_needs().await, needed);
+    let listed = rent.items_by_agents().await;
+    assert_eq!(listed["shown"][0]["said"], "paid_outside");
+    rent.days_go_by(5);
+    assert_eq!(rent.status(THIRD).await, "paid");
+
+    rent.alice_tells(answer(SECOND, "still_owed")).await;
+    assert_eq!(rent.status(SECOND).await, "open");
+    assert_eq!(rent.agent_tells(outside(Value::Null)).await.0, 200);
+    assert_eq!(rent.status(THIRD).await, "open");
+    let item = rent.shown().await["plan_item"].clone();
+    assert_eq!(item["paid_outside"], Value::Null);
+}
+
+/// 1,120 paid the rent of 1,000, and that is what it costs now. A month that is over keeps what was
+/// planned, so said in December of November's bill it counts from December.
+#[tokio::test]
+async fn what_a_payment_paid_becomes_the_planned_amount() {
+    for (days, from) in [(0, "2026-11"), (20, "2026-12")] {
+        let rent = rent().await;
+        let paid = rent.pay("2026-11-06", 1_120).await;
+        rent.days_go_by(days);
+        let mut body = paid_by(NOVEMBER, paid);
+        body["paid_by"][0]["becomes_planned"] = json!(true);
+
+        let (status, said) = rent.agent_tells(body.clone()).await;
+
+        assert_eq!(status, 200, "{from}");
+        let bill = &said["bills"][0];
+        assert_eq!(bill["state"], "paid", "{from}");
+        assert_eq!(bill["amount"]["minor_units"], 1_000, "{from}: paid at");
+        let december = &said["bills"][1];
+        assert_eq!(december["due_on"], DECEMBER, "{from}: it says what changed");
+        assert_eq!(december["amount"]["minor_units"], 1_120, "{from}");
+        let versions = rent.plan().await["versions"].clone();
+        let last = versions.as_array().unwrap().last().unwrap().clone();
+        assert_eq!(last["amount"]["minor_units"], 1_120, "{from}");
+        assert_eq!(last["from"], from);
+        let before = rent.everything().await;
+        assert_eq!(rent.agent_tells(body).await.0, 200, "{from}");
+        assert!(rent.everything().await == before, "{from}: again it writes");
+    }
+}
+
+#[tokio::test]
+async fn what_doesnt_fit_the_item_is_refused_with_why() {
+    let rent = rent().await;
+    let paid = rent.pay("2026-11-06", 1_120).await;
+    let early = rent.agent_tells(ended(NOVEMBER)).await;
+    refused(&early, "conflict", NOVEMBER, "before it began");
+    let mut twice = paid_by(NOVEMBER, paid);
+    twice["paid_by"][0]["becomes_planned"] = json!(true);
+    let mut other = twice["paid_by"][0].clone();
+    other["due_on"] = json!(DECEMBER);
+    twice["paid_by"].as_array_mut().unwrap().push(other);
+    assert_eq!(rent.agent_tells(twice).await.0, 422, "two amounts");
+    let far = rent.agent_tells(outside("2900-01-01")).await;
+    assert_eq!(far.0, 422, "a year out of range");
+    let mut gone = ended("2026-12-01");
+    gone["answers"] = answer(DECEMBER, "skipped")["answers"].clone();
+    let gone = rent.agent_tells(gone).await;
+    assert_eq!(gone.0, 422, "a bill that is no more");
+
+    let later = json!({"schedule": monthly("2026-12-20"), "effective_from": "next_month"});
+    rent.change(&later).await;
+    let waits = rent.agent_tells(ended("2026-12-10")).await;
+    refused(&waits, "conflict", "2026-12-20", "one waits to begin");
+
+    rent.change(&json!({"schedule": monthly(NOVEMBER), "spending": "budget"}))
+        .await;
+    for body in [ended("2026-12-01"), outside("2026-12-01")] {
+        let said = rent.agent_tells(body).await;
+        assert_eq!(said.0, 422, "a budget has no bills");
+    }
+}

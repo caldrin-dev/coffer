@@ -1,6 +1,7 @@
 //! Saying what became of a planned item's bills, and taking it back (bill matching design §6): this
 //! payment paid it, this one isn't its own, that was all of it, it was paid another way, it was
-//! skipped, it is still owed.
+//! skipped, it is still owed. And once of all its bills from a day on: the item ended, it is paid
+//! where coffer can't see, or it costs now what a payment paid (`of_item.rs`).
 //!
 //! An agent may say all that a member may, but never changes a member's own link, answer or
 //! refusal: `writer.rs` sees to that. Every write is decided on the bills as the request finds them
@@ -10,6 +11,7 @@
 
 mod answers;
 mod links;
+mod of_item;
 mod outcome;
 mod payments;
 mod refused;
@@ -29,10 +31,12 @@ use utoipa::ToSchema;
 
 use super::bill_names::month_of;
 use super::bills::{ItemBillsView, item_as_shown};
+use super::transactions::Patch;
 use super::{Ledger, LedgerError, audit};
 use crate::bills::stored::StoredBills;
 use crate::bills::whose::Speaker;
 use crate::http::problem::ProblemCode;
+use of_item::OfItem;
 use outcome::ClosedByMembers;
 use writer::Writer;
 
@@ -46,6 +50,7 @@ const TWICE: &str = "a date is answered twice, or a payment is named twice";
 const CONTRADICTS: &str = "a payment is said both to be the item's and not to be";
 const OWED_AND_PAID: &str = "a bill is said to be still owed and given a payment: send one of them";
 const NOT_ABOVE_0: &str = "`minor_units` must be above 0: it is what the payment paid of the bill";
+const TWO_AMOUNTS: &str = "`becomes_planned` is said of several payments: the plan has one amount";
 const NO_BILL: &str = "the item has no bill on that date: list its bills to see those there are";
 const CHANGED: &str = "the bills of this item changed since the revision you sent: read them \
      again, decide again, and send the revision they have then";
@@ -65,6 +70,12 @@ pub struct BillPaidByInput {
     /// person or an agent linked of it to this bill before, or else all of it that they linked to
     /// no other bill.
     pub minor_units: Option<i64>,
+    /// Whether what it paid of this bill is what the item costs from now on. The planned amount
+    /// then changes from the month of this bill on, but from this month at the earliest: what was
+    /// planned in a past month stays, and so does the amount of every bill already paid. At most
+    /// one payment of a request says so.
+    #[serde(default)]
+    pub becomes_planned: bool,
 }
 
 /// What became of a bill.
@@ -101,6 +112,18 @@ pub struct BillAnswersInput {
     /// At most one for each date.
     #[serde(default)]
     pub answers: Vec<BillAnswerInput>,
+    /// The item ended on this day: it has no bill from that day on, so its schedule ends the day
+    /// before. Refused while a bill since was paid. `null` takes it back and gives the schedule the
+    /// end it had before, unless somebody changed the schedule since. Left out, nothing is said.
+    #[serde(default)]
+    #[schema(value_type = Option<String>, format = Date)]
+    pub ended_on: Patch<Date>,
+    /// From this day on the item is paid where coffer can't see: each of its bills counts until its
+    /// day, and is never held after it or asked about, unless it is said to be `still_owed`. `null`
+    /// takes it back. Left out, nothing is said.
+    #[serde(default)]
+    #[schema(value_type = Option<String>, format = Date)]
+    pub paid_outside_from: Patch<Date>,
 }
 
 /// Checks what nothing stored decides.
@@ -108,7 +131,9 @@ fn check(asked: &BillAnswersInput, is_agent: bool) -> Result<(), LedgerError> {
     let invalid = |why| Err(LedgerError::Invalid(why));
     let said = asked.paid_by.len() + asked.not_paid_by.len();
     let said = said + asked.may_pay_again.len() + asked.answers.len();
-    if !(1..=MOST).contains(&said) {
+    let of_item = [&asked.ended_on, &asked.paid_outside_from];
+    let of_item = of_item.iter().filter(|one| ***one != Patch::Absent);
+    if !(1..=MOST).contains(&(said + of_item.count())) {
         return invalid(HOW_MANY);
     }
     if is_agent && asked.revision.is_none() {
@@ -120,6 +145,10 @@ fn check(asked: &BillAnswersInput, is_agent: bool) -> Result<(), LedgerError> {
         .any(|one| one.minor_units.is_some_and(|paid| paid <= 0))
     {
         return invalid(NOT_ABOVE_0);
+    }
+    let planned = asked.paid_by.iter().filter(|one| one.becomes_planned);
+    if planned.count() > 1 {
+        return invalid(TWO_AMOUNTS);
     }
     let links = asked
         .paid_by
@@ -241,15 +270,35 @@ impl Ledger {
                 break;
             }
         }
-        let (written, outcome) = writer.done(&asked.answers);
+        let (mut written, outcome) = writer.done(&asked.answers);
         closed.check(&stored.bills)?;
         outcome.check(&stored.bills)?;
+        let of_item = OfItem {
+            tx: &mut tx,
+            actor,
+            item,
+            now,
+            today,
+            month,
+            stored: &stored,
+            written: &mut written,
+        };
+        if of_item.write(asked).await? {
+            tx.match_bills().await?;
+            let (last, now) = stored.again(&mut tx, month).await?;
+            before.get_or_insert(last);
+            stored = now;
+            closed.check(&stored.bills)?;
+            outcome.check(&stored.bills)?;
+        }
         let Some(before) = before else {
             return Ok(shown);
         };
-        let action = "bills.answer";
-        let changes = written.changes();
-        audit(&mut tx, now, actor, action, "planned_item", item, changes).await?;
+        // An amount alone is in the entry of the item's own change.
+        if !written.is_empty() {
+            let (action, changes) = ("bills.answer", written.changes());
+            audit(&mut tx, now, actor, action, "planned_item", item, changes).await?;
+        }
         let shown = item_as_shown(&stored, item, &named, Some(&before))?;
         tx.commit().await?;
         Ok(shown)

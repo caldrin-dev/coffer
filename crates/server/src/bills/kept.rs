@@ -212,6 +212,23 @@ impl PlanBefore {
         })
     }
 
+    /// The bills from `day` on that payments paid, whole or in part, or that somebody said were
+    /// paid, whether or not the item is paused. One that nobody can see the payment of isn't among
+    /// them for that alone.
+    pub(crate) fn paid_since(&self, day: Date) -> Vec<Date> {
+        let records = &self.bills.records;
+        let linked = records.payments.iter().map(|one| one.bill.on);
+        let answered = records.answers.iter().map(|one| one.answer.bill.on);
+        let said: BTreeSet<Date> = linked.chain(answered).collect();
+        let bills = self.standing.bills.iter();
+        let part_paid = bills.filter(|(_, bill)| bill.paid_minor > 0);
+        let paid = self.standing.paid.keys();
+        let paid = paid.chain(part_paid.map(|(on, _)| on)).copied();
+        let paid = paid.filter(|on| *on >= day && said.contains(on));
+        let paid: BTreeSet<Date> = paid.collect();
+        paid.into_iter().collect()
+    }
+
     /// Once the plan has changed: moves the links, the answers and the amounts paid of the bills
     /// whose dates moved, by their order in the month, and has coffer's links to those still open
     /// judged again. Records in `changes` the links and answers that moved.

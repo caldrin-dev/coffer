@@ -2,6 +2,7 @@
 //! taking it back (bill matching design §6). The amounts are the design's own examples, in minor
 //! units: today is 15 November, and the rent is due on the 5th.
 
+mod of_item;
 mod paid_once;
 mod told;
 mod ways;

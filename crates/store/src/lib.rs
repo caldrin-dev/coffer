@@ -75,6 +75,8 @@ pub use app_sessions::{
 };
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
+mod bill_items;
+pub use bill_items::{BillItemAnswer, BillItemSaid};
 pub use bills::{
     AwaitsFirstMatching, BillAmountRecord, BillAnswerRecord, BillMarkRecord, BillMarkState,
     BillMatcher, BillNameRecord, BillNameState, BillPauseRecord, BillPaymentRecord,

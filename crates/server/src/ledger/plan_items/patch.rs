@@ -46,7 +46,7 @@ fn amount_audited(mut audited: AuditChanges, from: Money, to: Money, prefix: &st
 }
 
 /// A patch's text and amount, validated before the write lock is taken.
-pub(super) struct CheckedPatch {
+pub(in crate::ledger)struct CheckedPatch {
     name: Option<PlannedItemName>,
     amount: Option<Money>,
     notes: Patch<Notes>,
@@ -62,28 +62,28 @@ pub(super) struct CheckedPatch {
 
 /// What a patch comes to: the item's own changes, the new version of its values and its new
 /// schedule if they change, and what the audit trail says.
-pub(super) struct Planned {
-    pub(super) changes: PlannedItemChanges,
+pub(in crate::ledger)struct Planned {
+    pub(in crate::ledger)changes: PlannedItemChanges,
     /// The versions to write, in order: each with the month it takes effect from and its
     /// values. A change is followed by one for each later month a change is already pending
     /// for, as the later write is the one that reads.
-    pub(super) versions: Vec<(CalendarMonth, PlanValues)>,
+    pub(in crate::ledger)versions: Vec<(CalendarMonth, PlanValues)>,
     /// A recurring item's new schedule. It is one value, so it also replaces another pending.
-    pub(super) schedule: Option<NewSchedule>,
-    pub(super) audited: AuditChanges,
+    pub(in crate::ledger)schedule: Option<NewSchedule>,
+    pub(in crate::ledger)audited: AuditChanges,
 }
 
 /// A schedule to give a recurring item.
-pub(super) struct NewSchedule {
+pub(in crate::ledger)struct NewSchedule {
     /// The month it is asked for from.
-    pub(super) asked: CalendarMonth,
-    pub(super) schedule: PlanSchedule,
+    pub(in crate::ledger)asked: CalendarMonth,
+    pub(in crate::ledger)schedule: PlanSchedule,
     /// Whether the item is a budget then, which goes on as it was until the schedule's first date.
-    pub(super) of_budget: bool,
+    pub(in crate::ledger)of_budget: bool,
 }
 
 impl CheckedPatch {
-    pub(super) fn new(patch: PlannedItemPatch) -> Result<Self, LedgerError> {
+    pub(in crate::ledger)fn new(patch: PlannedItemPatch) -> Result<Self, LedgerError> {
         let name = patch
             .name
             .as_deref()
@@ -118,7 +118,7 @@ impl CheckedPatch {
     /// household's day, and returns what differs from `current` (read in `today`'s month) with
     /// its audit record. What it leaves alone isn't checked again: an item whose category
     /// has since been archived can still be renamed.
-    pub(super) async fn changes(
+    pub(in crate::ledger)async fn changes(
         self,
         tx: &mut StoreTx,
         current: &PlannedItemRecord,
