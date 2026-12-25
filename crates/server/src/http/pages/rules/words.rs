@@ -280,6 +280,7 @@ mod tests {
             categorized: 3,
             assigned: 1,
             reviewed: 0,
+            kept_for_bills: 0,
         });
         for sentence in &some {
             assert_worded(sentence, &BTreeSet::new());

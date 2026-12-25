@@ -110,6 +110,8 @@ impl From<TakenBack> for RuleUndone {
             categorized: back.categorized,
             assigned: back.assigned,
             reviewed: back.reviewed,
+            // A person leaves none.
+            kept_for_bills: 0,
         }
     }
 }

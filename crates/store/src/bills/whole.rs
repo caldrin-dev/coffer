@@ -14,11 +14,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use coffer_domain::bills::{BillId, BillSaid};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{PlannedItemId, TransactionId};
+use coffer_domain::time::IanaZone;
 use jiff::civil::Date;
 
 use crate::changes::{read_changes, rows_changed};
 use crate::convert::parsed_opt;
-use crate::{StoreError, StoreTx};
+use crate::{Store, StoreError, StoreTx};
 
 /// A bill of which a member said that what was paid was all of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +79,8 @@ impl LastKnown {
 #[derive(Debug)]
 pub(crate) struct BeforeAgent {
     actor: Actor,
+    /// The household's zone then, which the transaction may change.
+    zone: Option<IanaZone>,
     known: Known,
     last: LastKnown,
     /// The items and the payments that the transaction touched so far, the matching included.
@@ -96,7 +99,48 @@ impl Unmoved {
     }
 }
 
+impl Store {
+    /// Those of `payments` that are linked to a bill of which a member said themselves that what
+    /// was paid was all of it, whether or not they pay it now.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or an id that no longer parses.
+    pub async fn linked_to_whole_bills(
+        &self,
+        payments: &BTreeSet<TransactionId>,
+    ) -> Result<BTreeSet<TransactionId>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT link.transaction_id AS id FROM json_each(?) AS one \
+             CROSS JOIN bill_payments AS link ON link.transaction_id = one.value \
+             JOIN bill_answers AS answer ON answer.item_id = link.item_id \
+             AND answer.due_on = link.due_on \
+             WHERE answer.said = ? AND answer.said_by_agent IS NULL",
+        )
+        .bind(list(payments))
+        .bind(BillSaid::PaidInFull.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let ids = rows.iter().map(|row| parsed_opt(row, "id"));
+        let ids: Vec<Option<TransactionId>> = ids.collect::<Result<_, _>>()?;
+        Ok(ids.into_iter().flatten().collect())
+    }
+}
+
 impl StoreTx {
+    /// Whether [`Self::commit`] would take what this transaction wrote, and then writes none of it.
+    ///
+    /// # Errors
+    ///
+    /// What [`Self::commit`] would refuse it with; backend failures.
+    pub async fn try_out(mut self) -> Result<(), StoreError> {
+        self.match_bills().await?;
+        Box::pin(self.check_whole_bills()).await?;
+        // Dropped, it is rolled back.
+        Ok(())
+    }
+
     /// The bills of which a member said themselves that what was paid was all of it, by item and
     /// then date. One that can't be read is left out: its item can't be matched either.
     ///
@@ -169,6 +213,7 @@ impl StoreTx {
         };
         self.before_agent = Some(BeforeAgent {
             actor,
+            zone: changes.timezone,
             known,
             last,
             items: BTreeSet::new(),
@@ -210,22 +255,35 @@ impl StoreTx {
         let Some(matcher) = self.matcher.get().cloned() else {
             return Ok(None);
         };
-        if !before.known.bills.is_empty() {
-            let gone = self.items_gone(&before.known).await?;
-            before.items.extend(gone);
-            let items = self.items_beside(&before.items, &before.payments).await?;
-            if !items.is_empty() {
-                let bills = before.known.bills.iter();
-                let bills = bills.filter(|one| items.contains(&one.bill.item));
-                let bills: Vec<WholeBill> = bills.cloned().collect();
-                if bills.iter().any(|one| !one.paid_by.is_empty()) {
-                    let day = before.known.day;
-                    let kept = matcher.keep_whole(self, &before.actor, day, &bills);
-                    kept.await?;
-                }
-                // They may stand otherwise now, so the next one reads them.
-                return Ok(None);
+        if before.known.bills.is_empty() {
+            // What it wrote wasn't noted, and reading that there is none costs the next one little.
+            return Ok(None);
+        }
+        // Another zone may put today before a payment, which pays nothing until its day comes.
+        let zone = read_changes(&mut *self.tx).await?.timezone;
+        let is_same_zone = zone == before.zone;
+        let day = if is_same_zone {
+            before.known.day
+        } else {
+            matcher.day(zone.as_ref())
+        };
+        if day != before.known.day {
+            let every = before.known.bills.iter().map(|one| one.bill.item);
+            before.items.extend(every);
+        }
+        let gone = self.items_gone(&before.known).await?;
+        before.items.extend(gone);
+        let items = self.items_beside(&before.items, &before.payments).await?;
+        if !items.is_empty() {
+            let bills = before.known.bills.iter();
+            let bills = bills.filter(|one| items.contains(&one.bill.item));
+            let bills: Vec<WholeBill> = bills.cloned().collect();
+            if bills.iter().any(|one| !one.paid_by.is_empty()) {
+                let kept = matcher.keep_whole(self, &before.actor, day, &bills);
+                kept.await?;
             }
+            // They may stand otherwise now, so the next one reads them.
+            return Ok(None);
         }
         let is_changed = rows_changed(&mut self.tx).await? != self.changed_before;
         before.known.number += i64::from(is_changed);

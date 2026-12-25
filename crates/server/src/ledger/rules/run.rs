@@ -1,6 +1,7 @@
 //! Trying a rule on the transactions already held, and running one by hand in short
 //! batches.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,7 +10,8 @@ use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, CategoryId, MemberId, RuleId, TransactionId};
 use coffer_domain::money::Money;
 use coffer_domain::policy::{
-    AccountLevel, AccountScope, Action, authorize, authorize_rule_change, rule_visible,
+    AccountAccess, AccountLevel, AccountScope, Action, authorize, authorize_rule_change,
+    rule_visible,
 };
 use coffer_domain::rules::{LeftAlone, Rule, RuleFills, decide, left_alone};
 use coffer_store::{RuleRecord, StoreError, TransactionRecord};
@@ -17,6 +19,7 @@ use jiff::civil::Date;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use super::kept::Batch;
 use super::to_the_end::to_the_end;
 use crate::canonical::fill_from_rules;
 use crate::ledger::transactions::attribution;
@@ -100,6 +103,9 @@ pub struct RuleDryRun {
     /// How many of them it would assign.
     pub would_assign: u32,
     pub left_alone: RuleLeftAlone,
+    /// Transactions a run of yours would leave as they are, as its own `kept_for_bills` says, and
+    /// that are in no other count here. 0 for a token that can't run the rule.
+    pub kept_for_bills: u32,
     /// Whether it read every open transaction. `false` past 20,000 of them: the counts then
     /// cover the oldest 20,000, and running the rule reaches them all.
     pub complete: bool,
@@ -117,7 +123,7 @@ pub struct RuleApplied {
     pub left_alone: RuleLeftAlone,
     /// Transactions it would have changed and left as they are, since each pays a bill of which a
     /// member said that what was paid was all of it, and filing it would open that bill again.
-    /// Only an agent's run leaves any: tell the member. A dry run counts them in `would_change`.
+    /// Only an agent's run leaves any: tell the member.
     pub kept_for_bills: u32,
 }
 
@@ -190,6 +196,7 @@ impl Ledger {
             would_categorize: 0,
             would_assign: 0,
             left_alone: RuleLeftAlone::default(),
+            kept_for_bills: 0,
             complete: true,
         };
         let mut after = None;
@@ -199,18 +206,24 @@ impl Ledger {
                 .store
                 .transactions_with_open_fields(&scope, target.rule.account, after, READ_PAGE)
                 .await?;
-            for record in &page {
-                if read == most {
-                    result.complete = false;
-                    return Ok(result);
-                }
-                read += 1;
+            let within = &page[..page.len().min(most - read)];
+            read += within.len();
+            let mut filling = Vec::new();
+            for record in within {
                 let subject = record.rule_subject();
                 let fills = decide(&rules, &subject).by(id);
-                if fills.is_empty() {
-                    if let Some(reason) = left_alone(&rules, &target.rule, &subject) {
-                        result.left_alone.count(reason);
-                    }
+                if !fills.is_empty() {
+                    filling.push((record, fills));
+                } else if let Some(reason) = left_alone(&rules, &target.rule, &subject) {
+                    result.left_alone.count(reason);
+                }
+            }
+            let ids = filling.iter().map(|(record, _)| record.id).collect();
+            let kept = self.kept_by_a_run(actor, &access, &target.rule, &ids);
+            let kept = kept.await?;
+            for (record, fills) in filling {
+                if kept.contains(&record.id) {
+                    result.kept_for_bills += 1;
                     continue;
                 }
                 result.would_change += 1;
@@ -219,6 +232,10 @@ impl Ledger {
                 if result.changes.len() < limit {
                     result.changes.push(change_view(record, fills));
                 }
+            }
+            if within.len() < page.len() {
+                result.complete = false;
+                return Ok(result);
             }
             after = page.last().map(|record| record.id);
             if page.len() < READ_PAGE as usize {
@@ -339,26 +356,43 @@ impl Ledger {
         id: RuleId,
         batch: &[TransactionId],
     ) -> Result<RuleApplied, LedgerError> {
-        let mut batch = batch.to_vec();
-        let mut kept_for_bills = 0;
+        let mut batch = Batch::of(batch.iter().copied());
         loop {
-            // Refused whole for the payment of a bill that a member closed, so it goes on without.
-            let opened = match self.fill_rule_once(actor, id, &batch).await {
-                Err(LedgerError::OpensBill(opened)) => opened,
-                done => {
-                    return done.map(|done| RuleApplied {
-                        kept_for_bills,
+            match self.fill_rule_once(actor, id, &batch.ids, Ends::Kept).await {
+                Ok(done) => {
+                    return Ok(RuleApplied {
+                        kept_for_bills: batch.count_kept(),
                         ..done
                     });
                 }
-            };
-            let had = batch.len();
-            batch.retain(|one| !opened.are_paid_by(*one));
-            if batch.len() == had {
-                return Err(LedgerError::OpensBill(opened));
+                Err(refused) => batch.leave_out(refused)?,
             }
-            kept_for_bills += u32::try_from(had - batch.len()).unwrap_or(u32::MAX);
         }
+    }
+
+    /// Those of `filling` that [`Self::fill_rule_batch`] would leave as they are if `actor` ran the
+    /// rule now. None for a person, and none for an agent that can't run it, which isn't told that
+    /// a bill is in the way. Few payments pay a bill that a member closed, and only those are tried.
+    async fn kept_by_a_run(
+        &self,
+        actor: &Actor,
+        access: &AccountAccess,
+        rule: &Rule,
+        filling: &BTreeSet<TransactionId>,
+    ) -> Result<BTreeSet<TransactionId>, LedgerError> {
+        let may_run = authorize_rule_change(actor, access, rule.account).is_ok();
+        if actor.agent().is_none() || !may_run || filling.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let mut batch = Batch::of(self.store.linked_to_whole_bills(filling).await?);
+        while !batch.ids.is_empty() {
+            let tried = self.fill_rule_once(actor, rule.id, &batch.ids, Ends::TakenBack);
+            match tried.await {
+                Ok(_) => break,
+                Err(refused) => batch.leave_out(refused)?,
+            }
+        }
+        Ok(batch.into_kept())
     }
 
     /// [`Self::fill_rule_batch`], all of `batch` or, if that opens a bill, nothing.
@@ -367,6 +401,7 @@ impl Ledger {
         actor: &Actor,
         id: RuleId,
         batch: &[TransactionId],
+        ends: Ends,
     ) -> Result<RuleApplied, LedgerError> {
         let now = self.clock.now();
         let actor = self.access.current(actor, now).await?;
@@ -401,9 +436,20 @@ impl Ledger {
                 .set("assigned", i64::from(done.assigned));
             audit(&mut tx, now, &actor, "rule.apply", "rule", id, changes).await?;
         }
-        tx.commit().await?;
+        match ends {
+            Ends::Kept => tx.commit().await?,
+            Ends::TakenBack => tx.try_out().await?,
+        }
         Ok(done)
     }
+}
+
+/// What becomes of a batch that its commit takes.
+#[derive(Debug, Clone, Copy)]
+enum Ends {
+    Kept,
+    /// It was only to see whether the commit takes it.
+    TakenBack,
 }
 
 fn change_view(record: &TransactionRecord, fills: RuleFills) -> RuleChangeView {

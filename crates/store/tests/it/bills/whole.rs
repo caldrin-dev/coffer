@@ -1,0 +1,343 @@
+//! What an agent's transaction knows of the bills that members closed: when that is read again
+//! instead of remembered, and which bills the commit compares. The matcher here says that a bill is
+//! paid by whatever is linked to it, and counts what it is asked.
+
+use std::collections::BTreeSet;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use coffer_domain::identity::{Actor, Via};
+use coffer_domain::time::IanaZone;
+use coffer_domain::transactions::CategoryGroupName;
+use coffer_store::{
+    BillMatcher, NewCategoryGroup, OpenedBills, Store, StoreError, StoreTx, WholeBill,
+};
+
+use super::*;
+
+/// Today, and yesterday for a household that chose any zone.
+const TODAY: Date = date(2027, 3, 20);
+
+#[derive(Debug)]
+struct Counting {
+    day: Mutex<Date>,
+    read: AtomicUsize,
+    compared: Mutex<Option<BTreeSet<PlannedItemId>>>,
+}
+
+async fn stand(tx: &mut StoreTx) -> Result<Vec<WholeBill>, StoreError> {
+    let said = tx.bills_said_whole().await?;
+    let links = tx.bill_records().await?.payments;
+    let whole = said.into_iter().map(|bill| {
+        let paying = links.iter().filter(|link| link.bill == bill);
+        let paid_by = paying.map(|link| link.transaction).collect();
+        WholeBill { bill, paid_by }
+    });
+    Ok(whole.collect())
+}
+
+impl BillMatcher for Counting {
+    fn match_touched<'t>(
+        &'t self,
+        tx: &'t mut StoreTx,
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        Box::pin(async { tx.bills_matched(TODAY, at(9), &BTreeSet::new()).await })
+    }
+
+    fn day(&self, zone: Option<&IanaZone>) -> Date {
+        let day = *self.day.lock().unwrap();
+        zone.map_or(day, |_| day.yesterday().unwrap())
+    }
+
+    fn whole_bills<'t>(
+        &'t self,
+        tx: &'t mut StoreTx,
+        _day: Date,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<WholeBill>, StoreError>> + Send + 't>> {
+        self.read.fetch_add(1, Ordering::SeqCst);
+        Box::pin(stand(tx))
+    }
+
+    fn keep_whole<'t>(
+        &'t self,
+        tx: &'t mut StoreTx,
+        _agent: &'t Actor,
+        _day: Date,
+        before: &'t [WholeBill],
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        let items = before.iter().map(|one| one.bill.item).collect();
+        *self.compared.lock().unwrap() = Some(items);
+        Box::pin(async {
+            let after = stand(tx).await?;
+            let is_paid = |one: &&WholeBill| !one.paid_by.is_empty();
+            let still = |one: &WholeBill| after.iter().filter(is_paid).any(|a| a.bill == one.bill);
+            let bills = before.iter().filter(is_paid).filter(|one| !still(one));
+            let bills: Vec<WholeBill> = bills.cloned().collect();
+            if bills.is_empty() {
+                return Ok(());
+            }
+            Err(StoreError::OpensBill(OpenedBills {
+                bills,
+                may_be_named: true,
+            }))
+        })
+    }
+}
+
+/// Two bills that Alice closed, each with a payment, and one that nobody spoke of.
+struct Closed {
+    world: World,
+    people: People,
+    agent: Actor,
+    matcher: Arc<Counting>,
+    items: [PlannedItemId; 2],
+    paid: [TransactionId; 2],
+    other: PlannedItemId,
+}
+
+impl Closed {
+    async fn new() -> Self {
+        let world = world().await;
+        let people = people(&world).await;
+        let mut items = Vec::new();
+        for _ in 0..3 {
+            items.push(world.insert(world.new_item(one_off())).await);
+        }
+        let paid = [
+            transaction(&world, DUE, -4_000).await,
+            transaction(&world, DUE, -4_000).await,
+        ];
+        let mut tx = world.store.begin().await.unwrap();
+        for (&item, &paid) in items.iter().zip(&paid) {
+            let by = LinkMadeBy::Person(people.member);
+            tx.put_bill_payment(&link(paid, item, DUE, 3_000, by))
+                .await
+                .unwrap();
+            tx.put_bill_answer(&BillAnswerRecord {
+                answer: BillAnswer {
+                    bill: BillId { item, on: DUE },
+                    said: BillSaid::PaidInFull,
+                },
+                by: people.member,
+                at: at(6),
+            })
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        let matcher = Arc::new(Counting {
+            day: Mutex::new(TODAY),
+            read: AtomicUsize::new(0),
+            compared: Mutex::new(None),
+        });
+        world.store.match_bills_with(matcher.clone());
+        // Works off what the writes above noted, before there was a matcher.
+        let mut tx = world.store.begin().await.unwrap();
+        tx.match_bills().await.unwrap();
+        tx.commit().await.unwrap();
+        let agent = Actor {
+            member: people.member.member,
+            role: Role::Admin,
+            via: Via::Agent {
+                token: people.agent.agent.unwrap(),
+                scope: Scope::Write,
+                areas: TokenAreas::Everything,
+            },
+        };
+        Self {
+            world,
+            people,
+            agent,
+            matcher,
+            items: [items[0], items[1]],
+            paid,
+            other: items[2],
+        }
+    }
+
+    async fn agents(&self) -> StoreTx {
+        let begun = self.world.store.begin_for(&self.agent, at(20));
+        begun.await.unwrap()
+    }
+
+    /// An agent writes something that has nothing to do with a bill. How often the bills were read
+    /// for it.
+    async fn reads_for_a_write(&self) -> usize {
+        let before = self.matcher.read.load(Ordering::SeqCst);
+        let mut tx = self.agents().await;
+        add_group(&mut tx).await;
+        tx.commit().await.unwrap();
+        self.matcher.read.load(Ordering::SeqCst) - before
+    }
+
+    /// The bill of `item` loses its payment.
+    async fn unlink(&self, tx: &mut StoreTx, at: usize) {
+        let bill = BillId {
+            item: self.items[at],
+            on: DUE,
+        };
+        tx.delete_bill_payment(self.paid[at], bill).await.unwrap();
+    }
+
+    /// The closed bills that the last commit compared, by their place.
+    fn compared(&self) -> Vec<usize> {
+        let compared = self.matcher.compared.lock().unwrap().take();
+        let compared = compared.unwrap_or_default();
+        let places = 0..self.items.len();
+        places
+            .filter(|&at| compared.contains(&self.items[at]))
+            .collect()
+    }
+}
+
+async fn add_group(tx: &mut StoreTx) {
+    let new = NewCategoryGroup {
+        name: CategoryGroupName::parse(&format!("Group {}", TransactionId::new())).unwrap(),
+        position: None,
+        created_at: at(7),
+    };
+    tx.insert_category_group(new).await.unwrap();
+}
+
+/// What the agent's last transaction learnt serves its next one, and no other write goes unseen.
+#[tokio::test]
+async fn how_the_bills_stand_is_read_again_after_anybody_elses_write() {
+    let closed = Closed::new().await;
+    let store = &closed.world.store;
+    assert_eq!(closed.reads_for_a_write().await, 1, "the first");
+    assert_eq!(closed.reads_for_a_write().await, 0, "its own next one");
+
+    // Whoever isn't an agent: a member, a sync, a job.
+    let mut tx = store.begin().await.unwrap();
+    add_group(&mut tx).await;
+    tx.commit().await.unwrap();
+    assert_eq!(closed.reads_for_a_write().await, 1, "the server's");
+
+    // A command beside the running server has a store of its own.
+    let pool = closed.world.pool().await;
+    let path = pool.connect_options().get_filename().to_owned();
+    let beside = Store::open(&path).await.unwrap();
+    let mut tx = beside.begin().await.unwrap();
+    add_group(&mut tx).await;
+    tx.commit().await.unwrap();
+    assert_eq!(closed.reads_for_a_write().await, 1, "another process's");
+
+    // One that reaches a bill, even if it leaves it paid.
+    let by = LinkMadeBy::Person(closed.people.agent);
+    let more = transaction(&closed.world, DUE, -500).await;
+    let mut tx = closed.agents().await;
+    tx.put_bill_payment(&link(more, closed.items[0], DUE, 500, by))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(closed.reads_for_a_write().await, 1, "one that reached it");
+
+    // The day comes with no write.
+    *closed.matcher.day.lock().unwrap() = TODAY.tomorrow().unwrap();
+    assert_eq!(closed.reads_for_a_write().await, 1, "another day");
+    assert_eq!(closed.reads_for_a_write().await, 0, "the same day");
+}
+
+/// What a transaction read as it began was committed, so it serves the next one whatever became of
+/// the transaction. What it found at its end serves nobody unless it was committed.
+#[tokio::test]
+async fn a_transaction_that_is_not_committed_leaves_nothing_wrong_behind() {
+    let closed = Closed::new().await;
+    let mut tx = closed.agents().await;
+    closed.unlink(&mut tx, 0).await;
+    drop(tx);
+    assert_eq!(closed.reads_for_a_write().await, 0, "it changed nothing");
+
+    // The check lets it through, and then the commit fails.
+    let pool = closed.world.pool().await;
+    let fails = "CREATE TRIGGER fails BEFORE UPDATE ON household_changes \
+                 BEGIN SELECT RAISE(ABORT, 'no'); END";
+    sqlx::query(fails).execute(&pool).await.unwrap();
+    let mut tx = closed.agents().await;
+    add_group(&mut tx).await;
+    assert!(tx.commit().await.is_err());
+    sqlx::query("DROP TRIGGER fails")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The next write has the number that one would have had.
+    let mut tx = closed.world.store.begin().await.unwrap();
+    closed.unlink(&mut tx, 0).await;
+    tx.commit().await.unwrap();
+    assert_eq!(closed.reads_for_a_write().await, 1);
+
+    // Trying a write out is no commit either.
+    let mut tx = closed.agents().await;
+    add_group(&mut tx).await;
+    tx.try_out().await.unwrap();
+    assert_eq!(closed.reads_for_a_write().await, 0);
+}
+
+/// The same write is refused as often as it is sent, and nothing of it is there.
+#[tokio::test]
+async fn a_refused_write_is_refused_again() {
+    let closed = Closed::new().await;
+    let store = &closed.world.store;
+    let before = store.bill_records().await.unwrap();
+    for tries_out in [false, false, true] {
+        let mut tx = closed.agents().await;
+        closed.unlink(&mut tx, 1).await;
+        let ended = if tries_out {
+            tx.try_out().await
+        } else {
+            tx.commit().await
+        };
+        let Err(StoreError::OpensBill(opened)) = ended else {
+            panic!("it opens a bill");
+        };
+        assert!(opened.are_paid_by(closed.paid[1]) && !opened.are_paid_by(closed.paid[0]));
+        assert!(store.bill_records().await.unwrap() == before);
+    }
+}
+
+/// A write is compared with the closed bills it reached, and with those that share a payment with
+/// one it reached.
+#[tokio::test]
+async fn every_bill_that_a_write_reaches_is_compared() {
+    let closed = Closed::new().await;
+    let by = LinkMadeBy::Person(closed.people.agent);
+
+    let mut tx = closed.agents().await;
+    add_group(&mut tx).await;
+    tx.commit().await.unwrap();
+    assert!(closed.compared().is_empty(), "a category");
+
+    // Another item's link takes some of the payment.
+    let mut tx = closed.agents().await;
+    tx.put_bill_payment(&link(closed.paid[0], closed.other, DUE, 1_000, by))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(closed.compared(), [0], "a payment they share");
+
+    let mut tx = closed.agents().await;
+    tx.set_flag(
+        closed.paid[1],
+        coffer_domain::transactions::TransactionFlag::PossibleDuplicate,
+        true,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(closed.compared(), [1], "the payment itself");
+
+    let mut tx = closed.agents().await;
+    let zone = IanaZone::parse("Pacific/Pago_Pago").unwrap();
+    let yesterday = TODAY.yesterday().unwrap();
+    tx.set_household_zone(Some(&zone), yesterday).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(closed.compared(), [0, 1], "another day");
+
+    // Its links and answers go with an item, and nothing is noted of it.
+    let mut tx = closed.agents().await;
+    tx.delete_planned_item(closed.items[1]).await.unwrap();
+    let deleted = tx.commit().await;
+    assert!(matches!(deleted, Err(StoreError::OpensBill(_))));
+    assert!(closed.compared().contains(&1), "a deleted item");
+}

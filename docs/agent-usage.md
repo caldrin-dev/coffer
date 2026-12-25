@@ -733,7 +733,8 @@ account and one range of signed amounts, and sets a category, an assignee or bot
   `assignee`, `position` (lower first; by default after the last) and `enabled`.
 - `GET /api/v1/rules/{rule_id}/dry-run?limit=50` shows what running it would change now,
   and writes nothing: `changes` (up to `limit`), `would_change`, `would_categorize`,
-  `would_assign`, and `left_alone`, which counts what it matches but won't fill, and why.
+  `would_assign`, `left_alone`, which counts what it matches but won't fill, and why, and
+  `kept_for_bills`, the purchases your run would leave because a member closed the bill they pay.
 - `POST /api/v1/rules/{rule_id}/apply` does it and answers the same counts. It is safe to
   repeat. It goes on to its end if you leave before the answer, so let it end before you take it
   back; if the server stops partway, what it did stays, and calling again carries on. Four rules
@@ -1436,7 +1437,7 @@ Say only what the household told you or the payments show, never what a payment'
   `not_paid_by` what isn't the item's. An approximate bill takes one payment. What coffer linked by itself gives way without asking, and the answer tells what that changed.
 - 409 `answered_by_member` of any other change, such as filing a purchase, linking a transfer, merging, or changing an account: a member said that what was paid of a bill was all of it, and your change
   would leave that bill unpaid. Nothing was written. A batch says which operation it was: send the others without it. `applyRule` leaves such a purchase as it is, files the others and counts it in `kept_for_bills`; the dry
-  run still counts it in `would_change`. Tell the member what you found and let them make the change. `detail` names the bill only if your token sees every account.
+  run counts it there too, and not in `would_change`. `undoRule` leaves such a purchase filed in the same way. Tell the member what you found and let them make the change. `detail` names the bill only if your token sees every account.
 - 409 `answered_by_member`: a member spoke themselves for the bill, payment or month that `detail` names, or for a bill that rests on it. Tell them, and don't look for another way. Nothing
   you sent was written, so send the rest again without it.
 

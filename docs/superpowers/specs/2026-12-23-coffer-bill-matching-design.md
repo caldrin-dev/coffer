@@ -288,7 +288,9 @@ listed with a way to undo it, and a member's word stands above theirs:
   category, a merge, a deletion, a transfer, an account, a name, the plan. `StoreTx::commit` compares those bills before the agent wrote anything and once its payments are matched, reading a paused item as if it weren't.
   Example: Alice said that 920 were all of November's rent, that payment turned out to be a transfer, and coffer linked the 1,000 of the 8th. An agent that calls those 1,000 a transfer too would leave the rent unpaid, and
   only she knows whether it is. So a statement of fact is refused as well: closing the bill with nothing paid would hide a rent that is owed. A batch names the operation. A rule that an agent runs leaves such a payment
-  alone, counts it in `kept_for_bills` and files the others. What a bank or the server does opens the bill as §7 says. "Still owed" makes
+  alone, counts it in `kept_for_bills` and files the others; the dry run says how many it would leave, and taking a rule back does the same.
+  Only what the write reached is compared: the items and payments that the triggers noted, before and after the matching, the items that share a payment with those, and deleted items; all of them if the write chose a
+  zone where today is another day, as a payment pays nothing before its day. How the bills stood is kept in memory between two writes of agents, for as long as the household's number of changes and its day are the same. What a bank or the server does opens the bill as §7 says. "Still owed" makes
   theirs what agents refused of the payments that could pay the bill, those from 7 days before it on. Taking the answer back
   takes these back with it, and coffer matches again.
 - **A member who settles a month says their newest word about it.** It becomes theirs, the settlement and its answers, even if an agent had said
