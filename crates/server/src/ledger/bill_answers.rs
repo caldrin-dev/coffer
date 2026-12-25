@@ -15,7 +15,7 @@ use coffer_domain::bills::{BillSaid, Bills};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
-use coffer_store::{BillRecords, SaidBy, StoreTx};
+use coffer_store::{BillRecords, StoreTx};
 use jiff::civil::Date;
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -24,6 +24,7 @@ use super::bill_names::month_of;
 use super::bills::{ItemBillsView, item_as_shown};
 use super::{Ledger, LedgerError, audit};
 use crate::bills::stored::StoredBills;
+use crate::bills::whose::Speaker;
 use crate::http::problem::ProblemCode;
 use writer::Writer;
 
@@ -159,13 +160,6 @@ async fn read(
     Ok((stored, records))
 }
 
-fn said_by(actor: &Actor) -> SaidBy {
-    SaidBy {
-        member: actor.member,
-        agent: actor.agent(),
-    }
-}
-
 impl Ledger {
     /// Says what became of `item`'s bills, all of `asked` or nothing, and has its payments matched
     /// again. What is said already writes nothing and stays whose it was, unless a member says
@@ -203,7 +197,7 @@ impl Ledger {
             return Err(conflict(CHANGED));
         }
 
-        let mut writer = Writer::new(&mut tx, item, said_by(actor), now, records).await?;
+        let mut writer = Writer::new(&mut tx, item, Speaker::of(actor), now, records).await?;
         writer.write_payments(asked, &stored, today).await?;
         let new = writer.clear_answers(&asked.answers).await?;
         let mut before = None;
@@ -253,7 +247,7 @@ impl Ledger {
         let month = month_of(today)?;
         let (stored, records) = read(&mut tx, item, today, month).await?;
         let named = BTreeSet::from([on]);
-        let mut writer = Writer::new(&mut tx, item, said_by(actor), now, records).await?;
+        let mut writer = Writer::new(&mut tx, item, Speaker::of(actor), now, records).await?;
         writer.take_back(on).await?;
         let written = writer.written;
         if written.is_empty() {

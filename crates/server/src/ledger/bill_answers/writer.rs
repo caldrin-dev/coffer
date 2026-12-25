@@ -1,21 +1,23 @@
-//! What one request writes of one item's bills, a word at a time, and whose word stands: an agent
-//! never changes a member's link, answer or refusal, and a member changes any.
+//! What one request writes of one item's bills, a word at a time. Whose word stands is asked of
+//! [`Speaker`]: an agent never changes a member's link, answer or refusal, and a member changes any.
+//! What a member says of a bill makes theirs what it rests on: the links of "that was all of it"
+//! and the refusals behind "still owed".
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::bills::{Bill, BillAnswer, BillId, BillSaid, BillState};
+use coffer_domain::bills::{Bill, BillAnswer, BillId, BillSaid, BillState, EARLY_DAYS};
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_store::{
     BillAnswerRecord, BillPaymentRecord, BillPaymentScope, BillRecords, BillRefusalRecord,
     LinkMadeBy, PaymentRow, SaidBy, StoreError, StoreTx,
 };
-use jiff::Timestamp;
 use jiff::civil::Date;
+use jiff::{Span, Timestamp};
 
 use super::{BillAnswerInput, BillAnswersInput, BillPaidByInput, NO_BILL};
 use crate::bills::stored::StoredBills;
+use crate::bills::whose::{About, Speaker};
 use crate::http::problem::ProblemCode;
 use crate::ledger::LedgerError;
 
@@ -25,22 +27,6 @@ const NOT_A_PAYMENT: &str = "one of the transactions can't pay a bill: it isn't 
      out of the household's money, or its day is still to come";
 const OTHER_CURRENCY: &str = "the payment is in another currency than the bill";
 const MORE_THAN_PAID: &str = "`minor_units` is more than the whole payment";
-
-/// What somebody said something of.
-#[derive(Clone, Copy)]
-enum About {
-    Bill(Date),
-    Payment(TransactionId),
-}
-
-impl fmt::Display for About {
-    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Bill(on) => write!(to, "the bill of {on}"),
-            Self::Payment(payment) => write!(to, "payment {payment}"),
-        }
-    }
-}
 
 fn conflict(why: String) -> LedgerError {
     LedgerError::BillConflict(ProblemCode::Conflict, why)
@@ -149,6 +135,7 @@ impl Written {
 pub(super) struct Writer<'a> {
     pub(super) tx: &'a mut StoreTx,
     item: PlannedItemId,
+    speaker: Speaker,
     by: SaidBy,
     now: Timestamp,
     /// The links that a person or an agent made to the item's bills, as they stand.
@@ -164,7 +151,7 @@ impl<'a> Writer<'a> {
     pub(super) async fn new(
         tx: &'a mut StoreTx,
         item: PlannedItemId,
-        by: SaidBy,
+        speaker: Speaker,
         now: Timestamp,
         records: BillRecords,
     ) -> Result<Self, LedgerError> {
@@ -175,7 +162,8 @@ impl<'a> Writer<'a> {
         Ok(Self {
             tx,
             item,
-            by,
+            speaker,
+            by: speaker.said_by(),
             now,
             links: links.filter(|one| person(one).is_some()).collect(),
             answers: answers.map(|one| (one.answer.bill.on, one)).collect(),
@@ -186,20 +174,62 @@ impl<'a> Writer<'a> {
     }
 
     fn may_change(&self, word: SaidBy) -> bool {
-        self.by.weight() >= word.weight()
+        self.speaker.may_change(word)
     }
 
-    /// Refuses an agent what would change a member's `word`, which is `about` this.
     fn stand_above(&self, word: SaidBy, about: About) -> Result<(), LedgerError> {
-        if self.may_change(word) {
+        self.speaker.stand_above(word, about)
+    }
+
+    /// Makes theirs the links that count on `bill`, whose payments a member says were all of it. So
+    /// no agent takes one off, moves it or makes it less, for whichever item, and coffer doesn't
+    /// judge it again. Taking the answer back takes them back, and coffer matches the payments anew.
+    async fn vouch_for_links(&mut self, bill: &Bill) -> Result<(), LedgerError> {
+        if !self.speaker.is_member() {
             return Ok(());
         }
-        let why = format!(
-            "a member said something else of {about} themselves, and an agent can't change or take \
-             back that: leave it as it is and tell the member"
-        );
-        let code = ProblemCode::AnsweredByMember;
-        Err(LedgerError::BillConflict(code, why))
+        let payments: Vec<TransactionId> =
+            bill.payments.iter().map(|link| link.transaction).collect();
+        for link in self.tx.bill_payments_of(&payments).await? {
+            let is_new = person(&link).is_none_or(|by| self.speaker.takes_over(by));
+            if link.bill != bill.id || !is_new {
+                continue;
+            }
+            let record = BillPaymentRecord {
+                made_by: LinkMadeBy::Person(self.by),
+                created_at: self.now,
+                ..link
+            };
+            self.tx.put_bill_payment(&record).await?;
+            let is_it = |one: &BillPaymentRecord| {
+                (one.transaction, one.bill) == (record.transaction, record.bill)
+            };
+            self.links.retain(|one| !is_it(one));
+            self.links.push(record);
+            let (on, paid) = (record.bill.on, record.amount_minor);
+            let text = format!("{} {on} {paid}", record.transaction);
+            self.written.linked.push(text);
+        }
+        Ok(())
+    }
+
+    /// Makes theirs what agents refused of the payments that could pay the bill of `on`, which a
+    /// member says is still owed: else an agent that took its refusal back would close it. They go
+    /// with the answer. A payment from before the bill could be paid says nothing of it.
+    async fn vouch_for_refusals(&mut self, on: Date) -> Result<(), LedgerError> {
+        let refusals = self.refusals.values();
+        let agents = refusals.filter(|one| self.speaker.takes_over(one.by));
+        let agents: Vec<TransactionId> = agents.map(|one| one.transaction).collect();
+        if agents.is_empty() {
+            return Ok(());
+        }
+        let first = on.saturating_sub(Span::new().days(EARLY_DAYS));
+        let paid = self.tx.payments_that_count_or_not(&agents).await?;
+        let paid = paid.rows.iter().filter(|row| row.posted_on >= first);
+        for row in paid {
+            self.put_refusal(row.transaction, Some(on)).await?;
+        }
+        Ok(())
     }
 
     pub(super) fn bill(&self, on: Date) -> BillId {
@@ -283,8 +313,8 @@ impl<'a> Writer<'a> {
         }
         let had = self.refusals.get(&payment).copied();
         if let Some(had) = had {
-            let is_said = !self.may_change(had.by) || had.by.weight() == self.by.weight();
-            if is_said {
+            let already_said = !self.may_change(had.by) || had.by.weight() == self.by.weight();
+            if already_said {
                 // Said by itself now, so it no longer goes with the word on one bill.
                 let was_owed = owed_on.is_none() && self.owed.contains_key(&payment);
                 if was_owed && self.may_change(had.by) {
@@ -429,16 +459,18 @@ impl<'a> Writer<'a> {
             let had = self.answers.get(&on);
             let same = had.filter(|had| had.answer.said == one.said);
             if let Some(same) = same {
-                if self.by.weight() > same.by.weight() {
+                if self.speaker.takes_over(same.by) {
                     self.put_answer(one).await?;
                 }
                 if one.said == BillSaid::StillOwed {
                     for refusal in self.refused_as_owed(on) {
-                        if self.by.weight() > refusal.by.weight() {
+                        if self.speaker.takes_over(refusal.by) {
                             self.put_refusal(refusal.transaction, Some(on)).await?;
                         }
                     }
-                    // A payment may have closed it since.
+                }
+                // A payment may have closed it since, or another may be a part of all of it.
+                if matches!(one.said, BillSaid::StillOwed | BillSaid::PaidInFull) {
                     new.push(one);
                 }
                 continue;
@@ -518,14 +550,19 @@ impl<'a> Writer<'a> {
     ) -> Result<(), LedgerError> {
         let on = one.due_on;
         let is_paid = bill.state == BillState::Paid && !bill.payments.is_empty();
+        let already_said = self.answers.contains_key(&on);
         match one.said {
-            BillSaid::StillOwed if is_paid => {
-                self.pays_no_other(bill).await?;
-                for link in &bill.payments {
-                    self.refuse(link.transaction, Some(on)).await?;
+            BillSaid::StillOwed => {
+                if is_paid {
+                    self.pays_no_other(bill).await?;
+                    for link in &bill.payments {
+                        self.refuse(link.transaction, Some(on)).await?;
+                    }
                 }
+                self.vouch_for_refusals(on).await?;
             }
-            BillSaid::StillOwed => {}
+            // Said again: only the links can be new.
+            BillSaid::PaidInFull if already_said => return self.vouch_for_links(bill).await,
             _ if is_paid => return Err(paid_already(on)),
             BillSaid::PaidInFull if bill.paid_minor <= 0 => return Err(nothing_paid(on)),
             BillSaid::PaidAnotherWay if !bill.may_be_paid_by.shown.is_empty() => {
@@ -537,8 +574,11 @@ impl<'a> Writer<'a> {
             }
             BillSaid::PaidInFull | BillSaid::PaidAnotherWay | BillSaid::Skipped => {}
         }
-        if self.answers.contains_key(&on) {
+        if already_said {
             return Ok(());
+        }
+        if one.said == BillSaid::PaidInFull {
+            self.vouch_for_links(bill).await?;
         }
         self.put_answer(one).await
     }

@@ -390,11 +390,13 @@ objects in its `settlements`, ordered by month.
   malformed month is a 400). Future months count: a bill you know won't come in
   March can be skipped now.
 - **Writing it again:** a `PUT` saying what the month already says writes nothing
-  and answers with what is there, its original who and when included. Another `kind`
+  and answers with what is there, its original who and when included, unless a member says what an agent said: it is then theirs. Another `kind`
   replaces it. `DELETE` answers 204 whether or not the month was settled, and may
   clear any month of those years, however far from today.
 - **A member's own word stays:** an agent can't replace or remove what a member settled signed in, nor settle over an
-  answer they gave: 409 `answered_by_member`. Ask the member to.
+  answer they gave, "still owed" and "that was all of it" included: 409 `answered_by_member`. Nor can its `PATCH` end a month a
+  member settled, take the day of a bill they answered for away, or pause an item while they say a bill is still owed, nor can it delete
+  the item. `detail` names the month or the bill. Ask the member to. A member who settles a month an agent settled or answered for makes it theirs.
 - **Limit:** an item holds at most 60 settlements; another month is a 409 `conflict`
   until one is deleted.
 - **Tokens:** as for any other plan write, `write` and `all` at `write`, decided

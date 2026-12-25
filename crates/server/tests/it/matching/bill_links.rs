@@ -81,9 +81,12 @@ impl Rent {
         paid
     }
 
+    /// Alice changes the plan, whatever was said of its bills: no agent ends what she said.
     async fn change(&self, patch: &Value) {
-        let uri = format!("/api/v1/plan-items/{}", self.item.as_str().unwrap());
-        self.world.admin_send(Method::PATCH, &uri, patch).await;
+        let ledger = self.world.server.app_state().ledger;
+        let patch = serde_json::from_value(patch.clone()).unwrap();
+        let changed = ledger.update_planned_item(&self.world.alice, id(&self.item), patch);
+        changed.await.unwrap();
     }
 
     async fn stored(&self) -> BillRecords {

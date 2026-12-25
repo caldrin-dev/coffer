@@ -635,8 +635,12 @@
   - *What answering for bills lets an injected instruction do.* This is accepted risk (bill matching design §15). A payment's text that misleads an
     agent with the `plan` area can have it link a payment to a bill, refuse one, or say that a bill was paid another way, was skipped or is still
     owed (`answerBills`). What bounds it:
-    - an agent never changes or takes back a link, an answer or a refusal that a member gave themselves, by settling a month neither: 409
-      `answered_by_member`, decided under the write lock. A member's word replaces an agent's;
+    - an agent never changes or takes back a link, an answer or a refusal that a member gave themselves, nor a month they settled: 409
+      `answered_by_member`, decided under the write lock in one place (`bills/whose.rs`), whichever way the agent comes: settling the month, another item's
+      bills, a change of the plan (amount, schedule, pause, end), the mark "approximate" or deleting the item. What a member's "that was all of it" and "still owed"
+      rest on, the links and the agents' refusals, is theirs with it. A member's word replaces an agent's, by settling a month too;
+    - what it can still do beside a member's word: link a payment to a bill a member says is still owed, which is owed until paid; refuse or link payments
+      a member said nothing of; and change what a bill costs, which leaves the member's answer and whether the bill is open;
     - it moves no money, and the links people made of a payment never add up to more than it;
     - an agent sends the `revision` of what it decided on, so an answer to bills that changed since is refused;
     - what an agent closes beyond what was paid is listed for 30 days, each write is audited (`bills.answer`, `bills.take_back`) with member and

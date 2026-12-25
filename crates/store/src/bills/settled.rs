@@ -5,9 +5,8 @@
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::bills::{BillAnswer, BillId, BillSaid};
 use coffer_domain::ids::PlannedItemId;
-use coffer_domain::plan::{CalendarMonth, PlanTerms, SettlementKind};
+use coffer_domain::plan::{CalendarMonth, PlanTerms};
 use jiff::Timestamp;
-use jiff::civil::Date;
 use sqlx::SqliteConnection;
 
 use super::{BillAnswerRecord, SaidBy};
@@ -104,66 +103,56 @@ pub(crate) async fn write(
 }
 
 impl StoreTx {
-    /// Whether settling a month whose bills of `item` are due on `dates` would write over what a
-    /// member said of one themselves. What settling never says stays, whoever said it.
+    /// What was said of the bills of `item` in `month`, by date, whether or not they still have one.
     ///
     /// # Errors
     ///
-    /// Backend failures.
-    pub async fn settling_replaces_a_members_answer(
+    /// Backend failures, or a row that no longer parses.
+    pub async fn bill_answers_in(
         &mut self,
         item: PlannedItemId,
-        dates: &[Date],
-    ) -> Result<bool, StoreError> {
-        for on in dates {
-            let is_said: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM bill_answers WHERE item_id = ? AND due_on = ? \
-                 AND said_by_agent IS NULL AND said NOT IN (?, ?))",
-            )
-            .bind(item.to_string())
-            .bind(on.to_string())
-            .bind(BillSaid::StillOwed.as_str())
-            .bind(BillSaid::PaidInFull.as_str())
-            .fetch_one(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-            if is_said {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        month: CalendarMonth,
+    ) -> Result<Vec<BillAnswerRecord>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT * FROM bill_answers WHERE item_id = ? AND substr(due_on, 1, 7) = ? \
+             ORDER BY due_on",
+        )
+        .bind(item.to_string())
+        .bind(month.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(super::answer_from_row).collect()
     }
 
-    /// Whether settling a month as `kind`, whose bills of `item` are due on `dates`, would change
-    /// no answer: each has the one it gives, or one that settling leaves.
+    /// Takes back what agents answered of `item`'s bills in `month`, with the refusals that their
+    /// "still owed" made: a member says something of the whole month. A refusal an agent gave by
+    /// itself, or beside a member's answer, stays.
     ///
     /// # Errors
     ///
     /// Backend failures.
-    pub async fn bills_say_settled(
+    pub async fn take_back_agents_answers(
         &mut self,
         item: PlannedItemId,
-        dates: &[Date],
-        kind: SettlementKind,
-    ) -> Result<bool, StoreError> {
-        for on in dates {
-            let says_so: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM bill_answers WHERE item_id = ? AND due_on = ? \
-                 AND said IN (?, ?, ?))",
-            )
-            .bind(item.to_string())
-            .bind(on.to_string())
-            .bind(BillSaid::StillOwed.as_str())
-            .bind(BillSaid::PaidInFull.as_str())
-            .bind(BillSaid::from(kind).as_str())
-            .fetch_one(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-            if !says_so {
-                return Ok(false);
-            }
+        month: CalendarMonth,
+    ) -> Result<(), StoreError> {
+        const BY_AGENTS: [&str; 2] = [
+            "DELETE FROM bill_refusals WHERE item_id = ?1 AND said_by_agent NOTNULL \
+             AND owed_on IN (SELECT due_on FROM bill_answers WHERE item_id = ?1 \
+             AND substr(due_on, 1, 7) = ?2 AND said_by_agent NOTNULL)",
+            "DELETE FROM bill_answers WHERE item_id = ?1 AND substr(due_on, 1, 7) = ?2 \
+             AND said_by_agent NOTNULL",
+        ];
+        for statement in BY_AGENTS {
+            sqlx::query(statement)
+                .bind(item.to_string())
+                .bind(month.to_string())
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
         }
-        Ok(true)
+        Ok(())
     }
 }
 

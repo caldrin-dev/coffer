@@ -279,8 +279,18 @@ listed with a way to undo it, and a member's word stands above theirs:
 - Whatever an agent closes beyond what was paid is reported for 30 days in one caution, `bill_closed_by_agent`, with
   the way to undo it. Example: 92 of 100 are paid and it says "that was all". The bill is closed, and the caution names
   the missing 8.
-- An agent can't change or take back a member's own answer, link or refusal: 409 `answered_by_member`. So is settling a month over
-  a member's answer, or taking back the month a member settled.
+- An agent can't change or take back a member's own answer, link or refusal: 409 `answered_by_member`, which names what is in the way. So is
+  settling a month against any answer of a member's in it, "still owed" and "that was all of it" included, and taking back the month a member settled.
+- **What a member's answer rests on is theirs too.** "That was all of it" makes theirs the links that count on the bill, coffer's and an
+  agent's: no agent refuses one, moves it or makes it less, for whichever item, and nothing has coffer judge it again. "Still owed" makes
+  theirs what agents refused of the payments that could pay the bill, those from 7 days before it on. Taking the answer back
+  takes these back with it, and coffer matches again.
+- **A member who settles a month says their newest word about it.** It becomes theirs, the settlement and its answers, even if an agent had said
+  the same. What agents answered of the month goes, with the refusals their "still owed" made. What the member said is still owed, or was all
+  of it, stays. Taking the settlement back also takes back what agents answered of that month since.
+- An agent's change of the plan that would end a month a member settled, or leave a bill a member answered for without a day or standing
+  otherwise, is a 409 `answered_by_member`, and so is a pause while a member says a bill is still owed, as it would free what is held. So is an
+  agent's mark "approximate" that would close such a bill. A member can do each. One that keeps the member's word is made, and the word goes with its bill.
 - Bank text that coffer reads by itself pays at most one bill with each payment, closes it only once its full amount
   is paid, and by a name only under one that was confirmed.
 
@@ -369,7 +379,7 @@ the plan says something else of it.
 | A name is confirmed | What is linked stays. Open bills are matched again |
 | A name, or its "also sells", is changed or removed | coffer's links that rest on this name are judged again: each keeps the name coffer read when it made it, whatever the bank writes of the payment since. Those that another confirmed name of the bill fits stand (§5). The answer lists the bills this opens |
 | The item is paused | It owes nothing. Its links and names stay, so its payments aren't taken for another's. A bill already owed before the pause is owed again once it is taken up, and only the months it was paused through never are: those after the month it was paused in and before the one it is taken up in. Rent of November is unpaid, and the item is paused on 10 December and taken up on 5 March: November's, December's and March's are owed, January's and February's aren't. The audit entry of taking it up names the first and last month not owed. If a coffer older than the pauses changed the item and wrote none, only months known to be paused are forgiven: taken up with no pause written, none is, and the entry says `pause_start_unknown`; paused again with one still open, that one covers no month, and the entry names the months owed (`owed_again_from`, `owed_again_through`). An item created paused, or paused since before the upgrade, owes nothing from before the month it is taken up in, as coffer doesn't know since when it was paused |
-| The item is deleted | Allowed. Its links, answers and names go with it, and its payments are spending again. The page and the API first say how many, and that ending it keeps them. An agent is refused when a member linked, answered, refused or named anything of it, or when that can't be read, and the audit entry says what went |
+| The item is deleted | Allowed. Its links, answers and names go with it, and its payments are spending again. The page and the API first say how many, and that ending it keeps them. An agent is refused (409 `answered_by_member`) when a member linked, answered, refused, settled or named anything of it, or when that can't be read, and the audit entry says what went |
 | A refund | Raises `refund_beside_paid_bill`, as now. The bill stays closed until somebody says it is still owed. That takes the payment off it (§6): the bill is held in full, and payment and refund cancel out in spending |
 
 coffer's own link changes for one of these and nothing else. A better payment that arrives later doesn't move it.

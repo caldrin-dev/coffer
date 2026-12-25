@@ -1403,7 +1403,7 @@ Say only what the household told you or the payments show, never what a payment'
 - 409 `conflict` naming payments: they may have paid a bill you call `paid_another_way`. Say of each what it is.
 - 409 `conflict` naming bills that have the payment already: somebody linked it to them. Send at most what is left, if any is, or take back what was
   said of those bills first.
-- 409 `answered_by_member`: a member said otherwise themselves of the bill or payment that `detail` names. Tell them, and don't look for another way. Nothing
+- 409 `answered_by_member`: a member spoke themselves for the bill, payment or month that `detail` names, or for a bill that rests on it. Tell them, and don't look for another way. Nothing
   you sent was written, so send the rest again without it.
 
 Categories and groups are shared by every account and member. Archiving one keeps the splits

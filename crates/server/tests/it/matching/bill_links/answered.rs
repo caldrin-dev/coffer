@@ -3,6 +3,7 @@
 //! units: today is 15 November, and the rent is due on the 5th.
 
 mod told;
+mod ways;
 mod whose;
 
 use axum::http::StatusCode;

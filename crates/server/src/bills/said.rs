@@ -13,6 +13,8 @@ use coffer_store::{
     BillRefusalRecord, RefusedBillName, StoreError, StoreTx, TransactionRecord, WhyJudged,
 };
 
+use super::whose::About;
+
 /// The links and refusals of one transaction that a member or an agent made.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SaidOfBills {
@@ -289,28 +291,34 @@ impl ItemSaid {
         }
     }
 
-    /// Whether a member said any of it themselves, which no agent takes back. So it is when nobody
-    /// can tell.
-    pub(crate) fn is_a_members(&self) -> bool {
+    /// What a member said of it themselves, which no agent takes back, if anything: the first there
+    /// is. So it is of what can't be read, as nobody can tell.
+    pub(crate) fn a_members(&self) -> Option<About> {
         let Some(all) = &self.0 else {
-            return true;
+            return Some(About::Unreadable);
         };
-        // Only a member's own word refuses a name.
-        let is_a_members = |mark: &BillMarkRecord| mark.by.weight() == Weight::Member;
-        if !all.refused.is_empty() || all.marks.iter().any(is_a_members) {
-            return true;
-        }
         let said = &all.records;
-        let links = said.payments.iter().map(|one| one.link().basis.weight());
-        let answers = said.answers.iter().map(|one| one.by.weight());
-        let refusals = said.refusals.iter().map(|one| one.by.weight());
+        let answers = said.answers.iter();
+        let answers = answers.map(|one| (one.by.weight(), About::Bill(one.answer.bill.on)));
+        let links = said.payments.iter();
+        let links = links.map(|one| (one.link().basis.weight(), About::Payment(one.transaction)));
+        let refusals = said.refusals.iter();
+        let refusals = refusals.map(|one| (one.by.weight(), About::Payment(one.transaction)));
         let names = said.names.iter();
         let names = names.filter(|one| one.state == BillNameState::Confirmed);
-        let mut all = links
-            .chain(answers)
+        let names = names.map(|one| (one.by.weight(), About::Names));
+        let marks = all.marks.iter();
+        let marks = marks.map(|one| (one.by.weight(), About::Names));
+        // Only a member's own word refuses a name.
+        let refused = all.refused.iter().map(|_| (Weight::Member, About::Names));
+        let mut words = answers
+            .chain(links)
             .chain(refusals)
-            .chain(names.map(|one| one.by.weight()));
-        all.any(|by| by == Weight::Member)
+            .chain(names)
+            .chain(marks)
+            .chain(refused);
+        let (_, about) = words.find(|(by, _)| *by == Weight::Member)?;
+        Some(about)
     }
 
     /// Records in `changes` what goes with the item, coffer's own links included.
