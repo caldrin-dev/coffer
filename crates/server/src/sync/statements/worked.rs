@@ -14,7 +14,7 @@ use jiff::civil::Date;
 use serde::Serialize;
 
 use super::resembling::{MOST_DAYS_APART, around, later, resembling};
-use super::standing::{Held, Lines, Standing, by_print};
+use super::standing::{Held, Lines, Standing, by_print, records_for};
 use super::types::{Elsewhere, ImportError, NotListed, Preview};
 use super::{count, internal};
 use crate::ledger::digest_of;
@@ -182,6 +182,14 @@ impl<'a> Listing<'a> {
         listed
     }
 
+    /// How many lines it has of each print.
+    pub(super) fn lines(&self) -> Lines {
+        let prints = self.prints.iter();
+        prints
+            .map(|(print, its)| (key_of(*print), its.len()))
+            .collect()
+    }
+
     /// Its lines that `held` doesn't have, in file order, each with the id of its record.
     fn missing(&self, held: &Held<'_>) -> Result<Vec<(&'a Line, String)>, ImportError> {
         let mut missing = Vec::new();
@@ -288,6 +296,7 @@ impl<'a> Worked<'a> {
         let id = account.map(|account| account.id);
         let mut records = Vec::new();
         let mut purchases = Vec::new();
+        let mut stood_for = Vec::new();
         if let Some(id) = id {
             let around = around(listing.days);
             if tx.statement_period_exceeds(id, around, most).await? {
@@ -297,18 +306,24 @@ impl<'a> Worked<'a> {
                 records = tx.statement_records(feed.id, around).await?;
                 purchases = tx.statement_purchases(id, feed.id, around).await?;
             }
+            // Its receipt goes by what its lines stood for, and so does the preview.
+            let known = tx.active_statement_import(&listing.digest).await?;
+            if let Some(import) = known.filter(|import| import.account == id) {
+                stood_for = tx.statement_import_lines(import.id).await?;
+            }
         }
-        let lines = listing.prints.iter();
-        let lines: Lines = lines
-            .map(|(print, its)| (key_of(*print), its.len()))
-            .collect();
+        let lines = listing.lines();
         let prints: Vec<String> = lines.keys().cloned().collect();
         let others = tx.statement_lines_elsewhere(currency, id, &prints, most);
         let others = others.await?;
         let others = others.ok_or(SyncError::Conflict(CROWDED_ELSEWHERE))?;
 
         let held = by_print(&records);
-        let standing = Standing::of(&lines, &held);
+        let standing = if stood_for.is_empty() {
+            Standing::by(records_for(&lines, &held))
+        } else {
+            Standing::by(stood_for.iter().map(|line| &line.record))
+        };
         let missing = listing.missing(&held)?;
         let new: Vec<&Line> = missing.iter().map(|(line, _)| *line).collect();
         let statement = listing.statement;

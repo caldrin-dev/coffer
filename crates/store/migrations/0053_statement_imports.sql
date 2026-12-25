@@ -41,6 +41,18 @@ CREATE TABLE statement_import_records (
 
 CREATE INDEX statement_import_records_source ON statement_import_records (source_id);
 
+-- The record that each line of an import stood for when it was made, chosen once. Merges and
+-- un-merges move records, so what the file proves of two purchases moves with them. It says
+-- nothing of which import owns a record: the table above does. Nothing cascades here, so no record
+-- goes without a word on what becomes of the line.
+CREATE TABLE statement_import_lines (
+    import_id TEXT NOT NULL REFERENCES statement_imports (id),
+    source_id TEXT NOT NULL REFERENCES transaction_sources (id),
+    PRIMARY KEY (import_id, source_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX statement_import_lines_source ON statement_import_lines (source_id);
+
 -- What the phone called each import it asked for, so that asking again answers the same.
 CREATE TABLE statement_operations (
     member_id    TEXT NOT NULL REFERENCES members (id),

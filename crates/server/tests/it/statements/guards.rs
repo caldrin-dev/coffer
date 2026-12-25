@@ -212,11 +212,16 @@ async fn an_account_statements_feed_takes_no_bank() {
     // Without a record of a statement, as once each import is undone, a bank may feed it. Then
     // the schema refuses a statement's record.
     let feed = world.feed(card).await;
-    let forget = "DELETE FROM transaction_sources WHERE provider_account_ref = ?";
     let store = &world.server.store;
     let id = feed.id.to_string();
-    let forgotten = store.execute_unchecked_for_tests(forget, &id).await;
-    forgotten.unwrap();
+    for forget in [
+        "DELETE FROM statement_import_lines WHERE import_id IN \
+             (SELECT id FROM statement_imports WHERE provider_account_ref = ?)",
+        "DELETE FROM transaction_sources WHERE provider_account_ref = ?",
+    ] {
+        let forgotten = store.execute_unchecked_for_tests(forget, &id).await;
+        forgotten.unwrap();
+    }
     let bound = world.server.sync.bind(&world.alice, bank, card).await;
     bound.unwrap();
     assert!(!plant_record(&world, feed.id, card).await);

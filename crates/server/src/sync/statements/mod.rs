@@ -28,8 +28,7 @@ use jiff::tz::TimeZone;
 use tokio::sync::Mutex;
 
 use self::resembling::around;
-use self::standing::{Lines, Standing, by_print};
-pub(crate) use self::standing::{Proof, proven_apart};
+use self::standing::{Standing, by_print, records_for};
 pub use self::types::{
     Elsewhere, ImportError, ImportRequest, Imported, NotListed, Preview, Receipt, Target,
 };
@@ -123,21 +122,7 @@ async fn destination(
     }
 }
 
-/// The receipt of an import that was made before.
-async fn answer_known(
-    mut tx: StoreTx,
-    import: &StatementImportRecord,
-) -> Result<Imported, ImportError> {
-    let found = found(&mut tx, import).await?;
-    let receipt = receipt(&mut tx, import, &found).await?;
-    tx.commit().await?;
-    Ok(Imported {
-        receipt,
-        known: true,
-    })
-}
-
-/// What an import's lines are about, as things are now.
+/// What an import's lines are about: the purchases that hold now what they stood for.
 struct Found {
     standing: Standing,
     not_listed: NotListed,
@@ -148,13 +133,7 @@ async fn found(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Found
     let feed = tx.statement_feed(import.account).await?;
     let feed = feed.ok_or_else(|| internal("an import into an account without statements"))?;
     let listed = tx.statement_import_lines(import.id).await?;
-    let mut lines = Lines::new();
-    for one in &listed {
-        *lines.entry(one.print.clone()).or_default() += 1;
-    }
-    // What shows a line of the file shows one of its days.
-    let records = tx.statement_records(feed.id, days).await?;
-    let standing = Standing::of(&lines, &by_print(&records));
+    let standing = Standing::by(listed.iter().map(|one| &one.record));
     let around = around(days);
     let mut purchases = tx
         .statement_purchases(import.account, feed.id, around)
@@ -352,7 +331,7 @@ impl StatementImports {
         let (statement, read_on) = self.read(layout, request.content).await?;
         let listing = Listing::of(&statement)?;
         let currency = statement.currency;
-        let _turn = tokio::time::timeout(self.wait, self.running.lock())
+        let turn = tokio::time::timeout(self.wait, self.running.lock())
             .await
             .map_err(|_| ImportError::Busy)?;
         let now = self.clock.now();
@@ -360,13 +339,17 @@ impl StatementImports {
         let operation = request.operation;
         // Before anything about the account, which may have been closed since the answer was lost.
         if let Some(import) = known_operation(&mut tx, actor, operation, &listing).await? {
-            return answer_known(tx, &import).await;
+            tx.commit().await?;
+            drop(turn);
+            return self.answer_known(import.id).await;
         }
         let (target, name) = destination(&mut tx, &request.into, currency).await?;
         let asked_for = target.as_ref().map(|account| account.id);
         let known = known_lines(&mut tx, now, actor, operation, &listing, asked_for).await?;
         if let Some(import) = known {
-            return answer_known(tx, &import).await;
+            tx.commit().await?;
+            drop(turn);
+            return self.answer_known(import.id).await;
         }
         // The household's day, and so the last day a file may have, may be another by now.
         let today = self.time.today_seen_by(&mut tx).await?;
@@ -408,6 +391,18 @@ impl StatementImports {
         Ok(Imported {
             receipt,
             known: false,
+        })
+    }
+
+    /// The receipt of an import that was made before. Later files may have added any number of
+    /// purchases on its days, so it is worked out without the write lock and in nobody's way.
+    async fn answer_known(&self, import: StatementImportId) -> Result<Imported, ImportError> {
+        let mut tx = self.store.begin_read().await?;
+        let import = tx.get_statement_import(import).await?;
+        let found = found(&mut tx, &import).await?;
+        Ok(Imported {
+            receipt: receipt(&mut tx, &import, &found).await?,
+            known: true,
         })
     }
 
@@ -521,11 +516,15 @@ async fn carry_out(
     let already_there = worked.preview.already_there;
     let added = add(tx, now, &feed, account, worked.entries()).await?;
 
-    // Read again rather than kept: what is listed is what is there.
+    // Read again rather than kept: what is listed is what is there. What was there shows what it
+    // did in the preview, and each new line shows itself, so each stands for what was shown.
     let records = tx.statement_records(feed.id, listing.days).await?;
     let lists = listing.listed_in(&records);
+    let stands_for = records_for(&listing.lines(), &by_print(&records));
+    let stands_for: Vec<_> = stands_for.iter().map(|record| record.id).collect();
     let lines = count(listing.statement.lines.len());
-    if added + already_there != lines || count(lists.len()) != lines {
+    let each_has_one = [lists.len(), stands_for.len()].map(count) == [lines, lines];
+    if added + already_there != lines || !each_has_one {
         return Err(internal("an import that doesn't add up"));
     }
     let counts = StatementCounts {
@@ -543,7 +542,9 @@ async fn carry_out(
         counts,
         imported_at: now,
     };
-    let id = tx.insert_statement_import(&new, &lists).await?;
+    let id = tx
+        .insert_statement_import(&new, &lists, &stands_for)
+        .await?;
     tx.note_statement_operation(actor.member, operation, id)
         .await?;
     let changes = AuditChanges::new()

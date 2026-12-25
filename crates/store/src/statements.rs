@@ -16,7 +16,7 @@ use crate::provider_accounts::ProviderAccountUpsert;
 use crate::{ProviderAccountRecord, StoreError, StoreTx};
 
 pub use around::{HeldElsewhere, StatementPurchase};
-pub use records::{StatementLine, StatementListings, StatementRecord};
+pub use records::{StatementLine, StatementProof, StatementRecord};
 
 mod around;
 mod records;
@@ -299,8 +299,8 @@ impl StoreTx {
         u64::try_from(count).map_err(StoreError::backend)
     }
 
-    /// Records an import and what it lists. It gets the next number, as do those of its records
-    /// that no import listed before: it added them.
+    /// Records an import, what it lists and what its lines stand for, a record each. It gets the
+    /// next number, as do those of its records that no import listed before: it added them.
     ///
     /// # Errors
     ///
@@ -310,6 +310,7 @@ impl StoreTx {
         &mut self,
         new: &NewStatementImport,
         lists: &[SourceRecordId],
+        stands_for: &[SourceRecordId],
     ) -> Result<StatementImportId, StoreError> {
         let id = StatementImportId::new();
         sqlx::query(
@@ -332,18 +333,27 @@ impl StoreTx {
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        for some in lists.chunks(LISTED_AT_ONCE) {
-            let mut query = QueryBuilder::<Sqlite>::new(
+        for (into, records) in [
+            (
                 "INSERT INTO statement_import_records (import_id, source_id) ",
-            );
-            query.push_values(some, |mut row, source| {
-                row.push_bind(id.to_string()).push_bind(source.to_string());
-            });
-            query
-                .build()
-                .execute(&mut *self.tx)
-                .await
-                .map_err(StoreError::from_sqlx)?;
+                lists,
+            ),
+            (
+                "INSERT INTO statement_import_lines (import_id, source_id) ",
+                stands_for,
+            ),
+        ] {
+            for some in records.chunks(LISTED_AT_ONCE) {
+                let mut query = QueryBuilder::<Sqlite>::new(into);
+                query.push_values(some, |mut row, source| {
+                    row.push_bind(id.to_string()).push_bind(source.to_string());
+                });
+                query
+                    .build()
+                    .execute(&mut *self.tx)
+                    .await
+                    .map_err(StoreError::from_sqlx)?;
+            }
         }
         sqlx::query(
             "UPDATE transaction_sources \

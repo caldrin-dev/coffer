@@ -17,7 +17,7 @@ use coffer_domain::ids::{ProviderAccountId, RuleId, SourceRecordId, TransactionI
 use coffer_domain::rules::RuleFills;
 use coffer_domain::transactions::{Memo, Payee, SplitInput, TransactionFlag};
 use coffer_store::{
-    AssigneeChange, Attribution, ImportedFields, SourceRecord, StoreError, StoreTx,
+    AssigneeChange, Attribution, ImportedFields, SourceRecord, StatementProof, StoreError, StoreTx,
     TransactionRecord, UserFieldChanges,
 };
 use jiff::Timestamp;
@@ -26,8 +26,6 @@ pub(crate) mod by_hand;
 pub(crate) mod side_by_side;
 
 use side_by_side::{Question, reported_as_two};
-
-use crate::sync::statements::{Proof, proven_apart};
 
 /// Who posted `sources`: the provider accounts of their posted records, leaving out
 /// `ignored` ones. Two of one connection are two ids the bank gave the account in turn, and
@@ -154,9 +152,9 @@ pub(crate) async fn drop_stale_candidates(
     let mut has_a_bank = false;
     for by in posted {
         if tx.takes_statements(by).await? {
-            // What blocks a merge isn't always an answer: a line of before may be another's.
-            let ends = Proof::EndsQuestion;
-            proven.extend(proven_apart(tx, by, transaction, &others, ends).await?);
+            // What refuses a merge isn't always an answer: a line of before may be another's.
+            let ends = StatementProof::EndsQuestion;
+            proven.extend(tx.proven_apart(transaction, &others, ends).await?);
         } else {
             has_a_bank = true;
         }

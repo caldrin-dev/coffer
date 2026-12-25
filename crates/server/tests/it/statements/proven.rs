@@ -3,9 +3,11 @@
 
 use coffer_domain::transactions::TransactionFlag;
 use coffer_server::ledger::LedgerError;
+use coffer_server::sync::statements::Target;
+use coffer_store::TransactionRecord;
 use jiff::civil::date;
 
-use super::{COFFEE, STORE, world};
+use super::{COFFEE, STORE, file, world};
 
 const TIPPED: &str = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,14.40,Ada";
 const MORE: &str = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,13.20,Ada";
@@ -117,6 +119,72 @@ async fn a_file_lists_the_twins_that_showed_its_lines_when_it_came() {
         world.merge(kept, gone).await;
         assert_eq!(world.spent(card).await, 1200 + 1200 + 1440);
     }
+}
+
+/// Of two of 12.00 the first became 14.40, so a file with 12.00 and 13.20 is about the second. Then
+/// the first becomes 15.00, and 14.40 is taken out of it again. That file is still about the
+/// second: merged with 13.20, a purchase of 12.00 would be lost.
+#[tokio::test]
+async fn an_unmerge_moves_no_proof_to_a_twin() {
+    let mut failed = Vec::new();
+    for turned in [false, true] {
+        let world = world().await;
+        let card = world.card(&[STORE, STORE]).await;
+        let twins = world.costing(card, 1200).await;
+        let (first, second) = (twins[0].id, twins[1].id);
+        world.land(&[TIPPED], card).await;
+        let tipped = world.costing(card, 1440).await.remove(0);
+        world.merge(first, tipped.id).await;
+        world.land(&[STORE, MORE], card).await;
+        let more = world.costing(card, 1320).await[0].id;
+        world.land(&[LAST], card).await;
+        let last = world.costing(card, 1500).await[0].id;
+        world.merge(first, last).await;
+        let ledger = &world.server.ledger;
+        let line = tipped.sources[0].id;
+        let parted = ledger.unmerge(&world.alice, first, line, None).await;
+        parted.unwrap();
+        assert_eq!(world.one(first).await.amount_minor, -1500);
+
+        let (kept, gone) = if turned {
+            (more, second)
+        } else {
+            (second, more)
+        };
+        let refused = ledger.merge(&world.alice, kept, gone, false).await;
+        let all_there = world.spent(card).await == 1500 + 1440 + 1200 + 1320;
+        if !matches!(refused, Err(LedgerError::Invalid(_))) || !all_there {
+            failed.push(if turned { "turned" } else { "as asked" });
+        }
+    }
+    assert!(failed.is_empty(), "one is lost: {failed:?}");
+}
+
+/// A file listed one of two of 12.00, which became 14.40 since. The same file again is still about
+/// that one: before the tap and after it, coffer says the same of it.
+#[tokio::test]
+async fn the_preview_of_a_file_shared_again_says_what_its_receipt_does() {
+    let world = world().await;
+    let card = world.card(&[STORE, STORE]).await;
+    let listed = [STORE, COFFEE];
+    world.land(&listed, card).await;
+    let twins = world.costing(card, 1200).await;
+    let its_line = |one: &&TransactionRecord| {
+        let id = &one.sources[0].provider_txn_id;
+        id.as_str().ends_with(":1")
+    };
+    let first = twins.iter().find(its_line).unwrap().id;
+    world.land(&[TIPPED], card).await;
+    let tipped = world.costing(card, 1440).await[0].id;
+    world.merge(first, tipped).await;
+
+    let into = Target::Account(card);
+    let preview = world.preview(&file(&listed), Some(&into)).await.unwrap();
+    let again = world.land(&listed, card).await;
+    assert!(again.known);
+    assert_eq!(again.receipt.listed_as_before, [first]);
+    assert_eq!(preview.listed_as_before, [first]);
+    assert_eq!((preview.to_add, preview.already_there), (0, 2));
 }
 
 /// Two of 12.00, then a file with one of them and 14.40: coffer asks whether that is the second.
