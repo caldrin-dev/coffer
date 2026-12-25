@@ -189,7 +189,8 @@
   what the provider did stands, and a removal not saved after the provider disconnected is logged
   with the connection's id. A rule being run or taken back goes on when its client leaves, as a
   connection being added does, at most 4 at once (others wait their turn for 25 seconds, holding no
-  connection to the database, and the credential is read again after the wait), and asks before each batch of 100 whether the
+  connection to the database, and the credential is read again after the wait; the places have no share per member or token,
+  so one write token sending many side by side can make others' runs wait and be refused), and asks before each batch of 100 whether the
   actor still may: ending the credential stops it at its next batch, and what is done stays. A
   sync already queued is the server's own work and goes on. What a request only reads isn't
   checked again. A token's narrowed grants or areas apply from its next request. Agent tokens aren't revoked, nor
@@ -251,6 +252,8 @@
   one can only end a session earlier, never later.
 - **A secret shown once is made only when its page can be drawn.** All that the page needs is read
   before an agent token, an invite or a re-enroll link is stored, so a failed read creates none.
+  After an invite, the list of invites is read once more: if that fails, the link is shown with
+  the list read before, but a database with no free connection can delay it by up to 10 s.
   *What remains:* an answer lost on its way leaves a live secret nobody saw. A token and an invite
   are listed and can be revoked; a link works once and expires.
 - **What outlives a session needs the passkey again** (spec §6.3), so a stolen signed-in

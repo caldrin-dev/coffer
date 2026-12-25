@@ -246,7 +246,13 @@ impl Ledger {
         let (place, actor) = self.rule_place(actor, id).await?;
         let account = self.account_to_run_on(&actor, id).await?;
         let ledger = Arc::clone(self);
-        let running = async move { ledger.run_rule(&actor, id, account).await };
+        let running = async move {
+            let mut result = RuleApplied::default();
+            match ledger.run_rule(&actor, id, account, &mut result).await {
+                Ok(()) => Ok(result),
+                Err(error) => Err(error.after(result.changed)),
+            }
+        };
         to_the_end(place, "running a rule", running).await
     }
 
@@ -267,15 +273,15 @@ impl Ledger {
         Ok(account)
     }
 
-    /// What [`Self::apply_rule`] does in its place.
+    /// What [`Self::apply_rule`] does in its place, counted in `result` as each batch commits.
     async fn run_rule(
         &self,
         actor: &Actor,
         id: RuleId,
         account: Option<AccountId>,
-    ) -> Result<RuleApplied, LedgerError> {
+        result: &mut RuleApplied,
+    ) -> Result<(), LedgerError> {
         let scope = AccountScope::All;
-        let mut result = RuleApplied::default();
         let mut after = None;
         loop {
             self.unless_stopping()?;
@@ -285,7 +291,7 @@ impl Ledger {
                 .await?;
             let records = self.store.list_rules().await?;
             let Some(target) = records.iter().find(|record| record.rule.id == id) else {
-                return Ok(result);
+                return Ok(());
             };
             let rules = run_order(&records, id);
             let mut filling = Vec::new();
@@ -309,7 +315,7 @@ impl Ledger {
             }
             after = page.last().map(|record| record.id);
             if page.len() < READ_PAGE as usize {
-                return Ok(result);
+                return Ok(());
             }
         }
     }

@@ -126,7 +126,9 @@ connections that go silent, but it can't stop a flood: that is for a firewall."
   an idempotency key and given it back. A read may always be sent again.
 - **It is set by name, never guessed:** no entry, no place in time, a late body, no provider place, and
   `sync_rate_limited`. "Too many passkey prompts" doesn't get it: adding a passkey may have stored its prompt by then.
-- **`unknown` is set on every 5xx of a write** that isn't `not_started`, and on a tool that ran out of time.
+- **`unknown` is set on every 5xx of a write** that isn't `not_started`, and on a tool that ran out of time. A rule's
+  run or its taking back (below) says it on any refusal or failure after it had changed something, a 401, 403 or 404
+  included, with the status and code unchanged.
 
 The new refusals: a 17th request at once is a 429 `rate_limited` (new code) with `retry_after` 1; no place within 25 s
 is a 503 `busy` with 5; a late body is a 408 `request_timeout` (new code). All three are `not_started`. The `detail` and

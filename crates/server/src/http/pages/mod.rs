@@ -212,7 +212,8 @@ impl IntoResponse for PageError {
             outcome,
             ..
         } = self.0;
-        if status == StatusCode::UNAUTHORIZED {
+        // One that changed something is told so first: the sign-in page wouldn't say it.
+        if status == StatusCode::UNAUTHORIZED && outcome.is_none() {
             return Redirect::to("/login").into_response();
         }
         // The body is drawn by `render_error_pages`, which knows the look.

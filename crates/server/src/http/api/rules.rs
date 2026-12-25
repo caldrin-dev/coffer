@@ -228,7 +228,8 @@ pub(super) async fn dry_run(
                    has set, in short batches, each audited with its count. It never marks \
                    anything reviewed. It goes on to its end if you leave before the answer. Safe \
                    to repeat: what is filled isn't filled again, and if the server stops partway \
-                   what it did stays, so calling again carries on. Needs \
+                   what it did stays, so calling again carries on. Refused or failed after it \
+                   had changed something, it keeps the status and says `outcome` `unknown`. Needs \
                    `write`, and write on the accounts the rule is for.",
     security(("bearer" = [])),
     params(RulePath),
@@ -264,7 +265,8 @@ pub(super) async fn apply(
                    what it would touch with `GET /api/v1/transactions?rule=`. It doesn't change \
                    the rule: turn it off or correct it first, or it files new arrivals again. It \
                    goes on to its end if you leave before the answer, and calling again carries \
-                   on where the server stopped it. Needs `write`, and write on the rule's account, or on every account for a rule \
+                   on where the server stopped it. Refused or failed after it had changed \
+                   something, it keeps the status and says `outcome` `unknown`. Needs `write`,and write on the rule's account, or on every account for a rule \
                    without one. A rule since deleted needs write on every account.",
     security(("bearer" = [])),
     params(RulePath),

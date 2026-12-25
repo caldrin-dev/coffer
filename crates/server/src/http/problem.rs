@@ -221,7 +221,16 @@ impl Problem {
         self
     }
 
-    /// This problem as the answer to a change: a failure of the server's that doesn't say its
+    /// This problem as the answer to a change of which part was made before it arose, whatever
+    /// its status.
+    #[must_use]
+    pub(crate) fn partly_done(mut self) -> Self {
+        self.outcome = Some(Outcome::Unknown);
+        self.detail = Some(look_first_after(self.detail.as_deref()));
+        self
+    }
+
+    /// This problem as the answer to a change:a failure of the server's that doesn't say its
     /// outcome may have come after the change was made.
     #[must_use]
     pub(super) fn of_a_change(mut self) -> Self {

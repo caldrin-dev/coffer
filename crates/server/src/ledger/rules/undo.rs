@@ -105,7 +105,13 @@ impl Ledger {
         let (place, actor) = self.rule_place(actor, id).await?;
         let scope = self.scope_to_take_back_on(&actor, id).await?;
         let ledger = Arc::clone(self);
-        let undoing = async move { ledger.take_back(&actor, id, &scope).await };
+        let undoing = async move {
+            let mut result = RuleUndone::default();
+            match ledger.take_back(&actor, id, &scope, &mut result).await {
+                Ok(()) => Ok(result),
+                Err(error) => Err(error.after(result.changed)),
+            }
+        };
         to_the_end(place, "taking back a rule's work", undoing).await
     }
 
@@ -121,14 +127,14 @@ impl Ledger {
         self.undo_scope(actor, &access, id).await
     }
 
-    /// What [`Self::undo_rule`] does in its place.
+    /// What [`Self::undo_rule`] does in its place, counted in `result` as each batch commits.
     async fn take_back(
         &self,
         actor: &Actor,
         id: RuleId,
         scope: &AccountScope,
-    ) -> Result<RuleUndone, LedgerError> {
-        let mut result = RuleUndone::default();
+        result: &mut RuleUndone,
+    ) -> Result<(), LedgerError> {
         let mut after = None;
         loop {
             self.unless_stopping()?;
@@ -148,7 +154,7 @@ impl Ledger {
             }
             after = page.last().map(|record| record.id);
             if page.len() < READ_PAGE as usize {
-                return Ok(result);
+                return Ok(());
             }
         }
     }

@@ -297,7 +297,17 @@ impl World {
 
     /// `method uri` from a client of its own, with the write token.
     fn sent(&self, method: Method, uri: &str) -> JoinHandle<(StatusCode, Value)> {
-        let bearer = format!("Bearer {}", self.write.expose_secret());
+        self.sent_with(&self.write, method, uri)
+    }
+
+    /// The same, with `token`.
+    fn sent_with(
+        &self,
+        token: &SecretToken,
+        method: Method,
+        uri: &str,
+    ) -> JoinHandle<(StatusCode, Value)> {
+        let bearer = format!("Bearer {}", token.expose_secret());
         let request = Request::builder()
             .method(method)
             .uri(uri)

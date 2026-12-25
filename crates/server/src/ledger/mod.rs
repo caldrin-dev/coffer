@@ -279,6 +279,10 @@ pub enum LedgerError {
          again to carry on."
     )]
     RuleCutShort,
+    /// A rule's run or its taking back was refused or failed after it had changed
+    /// something, which stays: it answers as `source`, saying the outcome is unknown.
+    #[error("{0}")]
+    PartlyDone(#[source] Box<LedgerError>),
     /// Resolving the actor's access failed.
     #[error(transparent)]
     Auth(AuthError),
@@ -299,6 +303,14 @@ pub enum LedgerError {
 }
 
 impl LedgerError {
+    /// `self`, raised by work that commits in steps and had made `changed` changes by then.
+    fn after(self, changed: u32) -> Self {
+        if changed == 0 {
+            return self;
+        }
+        Self::PartlyDone(Box::new(self))
+    }
+
     /// `error`, raised by operation `index` of a batch. A storage or
     /// internal failure stays as it is: it is not the operation's fault.
     #[must_use]
@@ -401,6 +413,7 @@ impl From<LedgerError> for Problem {
             )
             .with_detail(message)
             .with_outcome(Outcome::Unknown),
+            LedgerError::PartlyDone(source) => Self::from(*source).partly_done(),
             LedgerError::Auth(auth) => Self::from(auth),
             // The status and code of the failure, its detail prefixed with the operation's
             // index. The transaction's id is only in a `ChangedSince`, whose caller may write
