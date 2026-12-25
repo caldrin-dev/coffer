@@ -200,7 +200,12 @@ async fn are_two(lunch: &Lunch, case: &str) {
 }
 
 /// The ways the bank's two are taken out of the lunch that holds them.
-const OUT: [&[&str]; 4] = [&["hold"], &["final"], &["hold", "final"], &["final", "hold"]];
+const OUT: [&[&str]; 4] = [
+    &["hold"],
+    &["final"],
+    &["hold", "final"],
+    &["final", "hold"],
+];
 
 /// The answer is about the two the person entered, so no record that leaves and comes back, one
 /// or both, in any order, asks it again.
