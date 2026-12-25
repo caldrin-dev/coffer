@@ -221,8 +221,10 @@ and blank-looking characters, marks that are ignored where they are shown, space
 and unassigned characters. An agent always asks about a name with one. A letter that looks like another stays.
 Names never reach a log, an error or a URL. Each change is audited, before and after: `buyer.set`, `account.holders`.
 
-**Tools:** two new ones, `set_buyer` and `set_account_holders`. Their 1,500 characters (estimated) are taken out of
-existing descriptions, so the limit of 95,000 stays.
+**Tools:** three new ones, built: `list_buyers`, `set_buyer` and `set_account_holders`. The limits of the tool list stay.
+`list_buyers` is `GET /api/v1/buyers`, for a token of some accounts too: without it no later session could correct an
+answer, since `get_needs_a_look` has only names nobody answered. An account's `holders` come from `get_account`, which
+has no earlier history: an agent that no longer has what it replaced asks the member.
 
 **App and pages:** a purchase says "Bought by Ada" and why; its choice offers "Automatic (Ada)", "Nobody" and each
 member. An unknown name asks "Who is ADA B?", with the members, "Someone else" and "Not now". An account asks "Whose is

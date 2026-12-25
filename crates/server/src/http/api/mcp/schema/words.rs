@@ -13,7 +13,18 @@
 /// says, where nothing is no text at all.
 pub(super) type Row = (&'static str, &'static str, &'static str);
 
-pub(super) const WORDS: &[Row] = &[
+mod bills;
+mod buyers;
+mod covers;
+
+/// Every row, whichever file it is in.
+pub(super) fn words() -> impl Iterator<Item = &'static Row> {
+    [WORDS, bills::WORDS, buyers::WORDS, covers::WORDS]
+        .into_iter()
+        .flatten()
+}
+
+const WORDS: &[Row] = &[
     // What the whole body is: the tool's description begins with it.
     (
         "what_if_forecast",
@@ -72,7 +83,6 @@ pub(super) const WORDS: &[Row] = &[
         "An absent field stays as it is.",
     ),
     ("settle_plan_item", "How a month is settled.", ""),
-    ("create_cover", "A cover to make for this month.", ""),
     // An id: the argument's name says of what, and its format how it is written.
     (
         "get_account.account_id list_account_balances.account_id set_account_balance.account_id \
@@ -616,37 +626,6 @@ pub(super) const WORDS: &[Row] = &[
          go. The forecast treats them alike. How a planned item's month was settled: `paid` some \
          way the forecast can't see, or `skipped`. The forecast treats both alike.",
         "`skipped` is for money that won't go.",
-    ),
-    // Covers.
-    (
-        "create_cover.amount",
-        "At most the bucket's `uncovered`, and at most what the source has: a bucket's `left` or \
-         a goal's `set_aside`. An amount: an integer number of minor units and its ISO 4217 \
-         currency. Negative is money out of the account.",
-        "At most the bucket's `uncovered`, and at most what the source has: a bucket's `left` or \
-         a goal's `set_aside`.",
-    ),
-    (
-        "create_cover.confirmed",
-        "Whether a person said to take it from a goal or the emergency fund, which needs `true`. \
-         By default `false`.",
-        "By default `false`.",
-    ),
-    (
-        "create_cover.from",
-        "Where the money comes from: another bucket or a goal, by its planned item, or the \
-         emergency fund of the amount's currency. Where a cover takes its money from.",
-        "",
-    ),
-    (
-        "create_cover.from|0.item",
-        "Another bucket or a goal, by its planned item. UUIDv7",
-        "Another bucket or a goal, by its planned item.",
-    ),
-    (
-        "create_cover.to",
-        "The planned item of the bucket that is over. UUIDv7",
-        "The planned item of the bucket that is over.",
     ),
     // Categories.
     (

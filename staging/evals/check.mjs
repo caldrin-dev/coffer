@@ -111,6 +111,16 @@ const EVERY_CHANGE = [
   }],
   ['create_transfer_link', ({ notes }) => ({ ...notes.legs, idempotency_key: 'an-extra-link' })],
   ['remove_transfer_link', ({ answer }) => ({ transfer_link_id: answer.id })],
+  ['answer_bills', async (world) => {
+    const item = world.item('Boiler service').id;
+    const { items: [bill], plan_items: [{ revision }] } = await world.checker.get(`/bills?item=${item}`);
+    return { item_id: item, revision, answers: [{ due_on: bill.due_on, said: 'skipped' }] };
+  }],
+  ['undo_bill_answer', ({ answer }) => ({ item_id: answer.plan_item.item, due_on: answer.bills[0].due_on })],
+  ['set_account_holders', async ({ checker, seeded }) => {
+    const { items: [{ id }] } = await checker.get('/members');
+    return { account_id: seeded.accounts.card, members: [id], was: [] };
+  }],
 ];
 
 // What the made-up household has none of, made through the API before the run begins: two
@@ -155,8 +165,9 @@ async function entered(admin, { seeded, day }) {
 }
 
 // coffer refuses a second sync within the hour, and seeding made one. Asking for one is audited
-// (`sync.request`), and no chore allows that.
-const NOT_TRIED = ['request_sync'];
+// (`sync.request`), and no chore allows that. No name of a
+// buyer can be made here: no provider coffer asks gives one, and no route takes a statement yet.
+const NOT_TRIED = ['request_sync', 'set_buyer'];
 
 async function everyChangeShows() {
   const task = { ...carLoan, token: { scope: 'admin', areas: ['everything'] }, setup: entered };

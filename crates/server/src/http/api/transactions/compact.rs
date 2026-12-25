@@ -37,7 +37,7 @@ const LEFT_OUT_OF_A_BATCH: &str = "Every operation was applied. Only each transa
     new `revision` are here: read one by its id for the rest.";
 
 /// The `view` a compact answer says it is, which tells it from a full one.
-fn always_compact() -> Object {
+pub(in crate::http::api) fn always_compact() -> Object {
     ObjectBuilder::new()
         .schema_type(Type::String)
         .enum_values(Some(["compact"]))
@@ -45,20 +45,20 @@ fn always_compact() -> Object {
         .build()
 }
 
-/// How much of each transaction an answer holds.
+/// How much an answer holds of each thing it lists.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AnswerView {
     /// All of it.
     #[default]
     Full,
-    /// What filing it needs. The answer's `left_out` says what is missing and how to get it.
+    /// What working on it needs. The answer's `left_out` says what is missing and how to get it.
     Compact,
 }
 
 /// The schema of a `view` that is `default` when left out: one derived for an enum can't say its
 /// default without contradicting itself, and one written by hand has to describe itself.
-fn view_schema(default: &str, description: &str) -> Object {
+pub(in crate::http::api) fn view_schema(default: &str, description: &str) -> Object {
     ObjectBuilder::new()
         .schema_type(Type::String)
         .enum_values(Some(["full", "compact"]))
