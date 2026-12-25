@@ -1,5 +1,6 @@
 //! Which record's fields a transaction shows once it holds those of two, or fewer than before.
 
+use coffer_domain::ids::SourceRecordId;
 use coffer_store::{ImportedFields, SourceRecord, StoreError, StoreTx, TransactionRecord};
 
 use crate::canonical::posted_by;
@@ -23,18 +24,28 @@ fn imported_fields(record: &TransactionRecord) -> ImportedFields {
 /// transaction), then the one seen last. A statement's record is seen once, so
 /// the one of the latest import counts, by its number and not by any clock.
 pub(super) fn representative(sources: &[&SourceRecord]) -> Option<ImportedFields> {
-    sources
-        .iter()
-        .max_by_key(|source| {
-            (
-                !source.fields.pending,
-                source.import_number,
-                source.last_seen_at,
-                source.fields.posted_on,
-                source.id,
-            )
-        })
-        .map(|source| source.fields.clone())
+    first_to_show(sources.iter().copied()).map(|source| source.fields.clone())
+}
+
+fn first_to_show<'s>(sources: impl Iterator<Item = &'s SourceRecord>) -> Option<&'s SourceRecord> {
+    sources.max_by_key(|source| {
+        (
+            !source.fields.pending,
+            source.import_number,
+            source.last_seen_at,
+            source.fields.posted_on,
+            source.id,
+        )
+    })
+}
+
+/// The record `one` shows, of several the one that says what it shows: a merge notes it on the
+/// orders of `one`.
+pub(super) fn shown_record(one: &TransactionRecord) -> Option<SourceRecordId> {
+    let fields = imported_fields(one);
+    let its = one.sources.iter().filter(|source| source.fields == fields);
+    let shown = first_to_show(its).or_else(|| first_to_show(one.sources.iter()));
+    shown.map(|source| source.id)
 }
 
 /// What `target` shows once `duplicate` is merged into it, whatever it showed before:

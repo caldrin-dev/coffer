@@ -5,6 +5,7 @@
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::ids::TransactionId;
+use coffer_domain::orders::SetBy;
 use coffer_domain::policy::{AccountLevel, authorize_account};
 use coffer_domain::transactions::TransactionFlag;
 use coffer_store::{StoreError, StoreTx, TransactionRecord};
@@ -13,12 +14,15 @@ use super::{Revision, check_revision};
 use crate::bills::SaidOfBills;
 use crate::canonical::by_hand::ask_about_entered;
 use crate::canonical::drop_candidate;
+use crate::canonical::orders::unset_orders;
 use crate::http::problem::ProblemCode;
 use crate::ledger::transfer_links::refuse_deleting_leg;
 use crate::ledger::{Ledger, LedgerError, audit};
 
 const MEMBER_SAID: &str = "a member said which bill this transaction paid, or that it isn't an \
      item's, and an agent can't take that back";
+const MEMBERS_ORDERS: &str = "a member decided which orders this transaction paid for, and an agent \
+     can't delete it with them";
 
 const NOT_MANUAL: &str = "only manual transactions can be deleted, and others once no \
                           bank's record explains them any more";
@@ -129,10 +133,13 @@ impl Ledger {
         if matches!(actor.via, Via::Agent { .. }) && said.is_a_members() {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, MEMBER_SAID));
         }
+        if matches!(actor.via, Via::Agent { .. }) && current.orders == Some(SetBy::Person) {
+            return Err(LedgerError::Conflict(ProblemCode::Conflict, MEMBERS_ORDERS));
+        }
         let mut asking = tx.listed_as_candidate(id).await?;
+        let changes = unset_orders(&mut tx, &current, said.unset(AuditChanges::new())).await?;
         tx.delete_transaction(id).await?;
-        let changes = said
-            .unset(AuditChanges::new())
+        let changes = changes
             .unset("account", current.account)
             .unset("origin", current.origin.as_str())
             .unset("posted_on", current.posted_on)
