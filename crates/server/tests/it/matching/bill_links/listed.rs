@@ -207,7 +207,10 @@ async fn what_an_agent_closed_is_listed_for_30_days_with_what_is_missing() {
     let page = rent.bills("").await;
 
     let closed = states(&rent.bills("?to=2027-01-01").await);
-    assert_eq!(closed, json!([[NOVEMBER, "paid"], ["2026-12-05", "skipped"]]));
+    assert_eq!(
+        closed,
+        json!([[NOVEMBER, "paid"], ["2026-12-05", "skipped"]])
+    );
     let closed = page["closed_by_agents"].as_array().unwrap();
     assert_eq!(closed.len(), 1);
     assert_eq!(closed[0]["due_on"], NOVEMBER);
@@ -265,7 +268,10 @@ async fn bills_are_paged_and_filtered() {
 
     let admin = &rent.world.admin;
     let (status, problem) = rent.ask_bills(admin, "?after=made-up").await;
-    assert_eq!((status.as_u16(), &problem["code"]), (400, &json!("invalid_cursor")));
+    assert_eq!(
+        (status.as_u16(), &problem["code"]),
+        (400, &json!("invalid_cursor"))
+    );
     let unknown = "?item=019a0000-0000-7000-8000-000000000000";
     assert_eq!(rent.ask_bills(admin, unknown).await.0, 404);
 }

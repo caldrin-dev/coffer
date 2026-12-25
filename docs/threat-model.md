@@ -596,7 +596,7 @@
     hand, closes a bill by typing a payment of its amount, though it can't read the plan. The real payment then finds no
     open bill. What bounds it: each payment closes one bill at most, and only by its full amount; a typed payee never
     counts as a confirmed name, and a bill that has a name is never paid by an amount alone; a member's link, answer or
-    refusal stands above it; and coffer's links are audited as `system:bills`. Nothing reads these links yet. Whether a
+    refusal stands above it; and coffer's links are audited as `system:bills`. `listBills` shows them, and the forecast doesn't read them yet. Whether a
     typed payment should only be offered is decided again before the forecast does.
   - *What naming a biller lets an injected instruction do.* This is accepted risk (bill matching design §15). The words
     `listBillNames` gives come from banks and shops. A shop's text that misleads an agent with the `plan` area can have it confirm
@@ -615,6 +615,12 @@
     25 seconds is a 503 `busy`, and the plan page opens without the words.
     The words and counts are of every account's payments, so reading them needs the forecast's access and writing also `plan`, both decided before
     anything is read: a token that doesn't see every account is refused in the same words whatever exists.
+  - *What the list of bills shows.* `listBills` names the payments of every account that paid a bill or may have, with
+    the bank's own texts, so it needs the forecast's access, decided before anything is read: a token that doesn't see every account is
+    refused in the same words whatever exists, an unknown item included. It writes nothing. The API says that the texts are data. What
+    an agent's word closed beyond what was paid is listed there for 30 days, so that a member sees it. An item or a payment that can't be read hides no other, and the item is named as such.
+    Comparing open bills with payments takes the longer the more are open: it runs in one of the few places for reports, on a thread that holds up no other request, and keeps
+    its place to its end though its request went away.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and
