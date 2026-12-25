@@ -304,7 +304,7 @@ can't read the forecast.
   It takes `paid_by`, `not_paid_by`, `may_pay_again` and `answers`, 1 to 500 things in all, and answers with the item and its new `revision`,
   its bills of the dates named, and every other bill, of any item, whose state or payments the write changed, each as the list shows it. So whoever takes a payment from another item's bill is told.
   A link by hand takes the place of coffer's links of that payment and of a refusal, `skipped` or `paid_another_way` of no heavier word. It never takes that of another
-  link by hand: that is a 409. No answer but "still owed" is given to a bill that payments closed. What is said already writes nothing, unless a member says themselves what an agent said.
+  link by hand: that is a 409 that names the bills it pays. No answer but "still owed" is given to a bill that payments closed. What is said already writes nothing, unless a member says themselves what an agent said: it is then theirs, with the refusals that "still owed" made, so no agent takes those back.
 - "Paid another way" while payments may be its own is a 409 that names them, until each is refused.
 - "Still owed" of a bill whose payment pays other dates of the item too is a 409 that names those dates, as they would open in silence: refuse the
   payment by itself, or first take back what was said of this bill. Another answer in the place of "still owed" takes back the refusals it made.

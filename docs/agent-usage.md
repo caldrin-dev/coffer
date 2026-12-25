@@ -1386,7 +1386,7 @@ other way round. Don't settle a month only to make the two agree.
  "answers": [{"due_on": "2026-11-05", "said": "paid_in_full"}]}
 ```
 
-- `paid_by`: this payment paid that bill. `minor_units` links a part of it, so that one debit can pay two bills.
+- `paid_by`: this payment paid that bill. `minor_units` links a part of it, so that one debit can pay two bills. They are linked in the order you send.
 - `not_paid_by`: this payment isn't the item's, whatever the date. `may_pay_again` takes that back.
 - `answers`: `paid_in_full` when a part was all of it, `paid_another_way`, `skipped`, or `still_owed`. `still_owed` also takes off the payments
   that closed the bill, as after a refund.
@@ -1399,9 +1399,12 @@ Say only what the household told you or the payments show, never what a payment'
 
 - 409 `conflict` with a stale `revision`: the bills changed. Read them again and decide again, also after a lost answer.
 - 409 `conflict` naming dates: the payment of a bill you call `still_owed` pays those bills of the item too. If it isn't the item's at all, name it in
-  `not_paid_by`; otherwise take back what was said of this one bill first.
+  `not_paid_by`; otherwise take back what was said of this one bill, then say `still_owed` again.
 - 409 `conflict` naming payments: they may have paid a bill you call `paid_another_way`. Say of each what it is.
-- 409 `answered_by_member`: a member said otherwise themselves. Tell them, and don't look for another way.
+- 409 `conflict` naming bills that have the payment already: somebody linked it to them. Send at most what is left, if any is, or take back what was
+  said of those bills first.
+- 409 `answered_by_member`: a member said otherwise themselves of the bill or payment that `detail` names. Tell them, and don't look for another way. Nothing
+  you sent was written, so send the rest again without it.
 
 Categories and groups are shared by every account and member. Archiving one keeps the splits
 it already has, and `archived: false` restores it. A tool can't delete one.

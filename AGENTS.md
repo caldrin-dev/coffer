@@ -158,7 +158,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   meanwhile; `runs.rs` runs and takes back, answering 303 to a page of what it did); `browser_reports/`, the
   unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `balances` (every balance entered by hand, an opening one included, goes
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
-  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bill_answers` (what a person or an agent says of a bill, and taking it back: the one place that says whose link, answer or refusal stands), `bills` (what became of each bill, a page at a time, with the revision of its item), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
+  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bill_answers` (what a person or an agent says of a bill, and taking it back; its `writer.rs` is the one place that says whose link, answer or refusal stands), `bills` (what became of each bill, a page at a time, with the revision of its item), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items` (its
   `pauses.rs` writes the pause a change of `active` begins or ends),
   `settlements` (one month of a planned item marked paid or skipped), `covers` (an overspend of

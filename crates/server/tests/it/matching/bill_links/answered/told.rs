@@ -87,7 +87,13 @@ async fn still_owed_opens_no_other_bill_in_silence() {
     // It isn't the item's at all, said in so many words.
     let mut both = answer(NOVEMBER, "still_owed");
     both["not_paid_by"] = json!([paid]);
-    rent.says(alice, both).await.unwrap();
+    let said = rent.says(alice, both).await.unwrap();
+    // December was still to come and is, but without its payment.
+    let both = [
+        (NOVEMBER.to_owned(), BillStatus::Open),
+        (DECEMBER.to_owned(), BillStatus::ToCome),
+    ];
+    assert_eq!(told(&said), both);
     assert_eq!(rent.links().await, []);
 }
 
@@ -100,8 +106,20 @@ async fn a_bill_of_another_item_that_a_link_opens_is_told() {
     let category = rent.world.expense("Storage").await;
     let storage = outflow("Storage", 700, category, &monthly("2026-11-10"));
     let storage = rent.world.item(&storage).await;
-    let paid = rent.pay("2026-11-10", 700).await;
     let opened = "2026-11-10";
+    // Filed as storage: filed as rent, it would never have been taken for the storage's.
+    let paid = rent
+        .world
+        .spend_linked(rent.checking, opened, 700, category, &Value::Null)
+        .await;
+    let paid: TransactionId = id(&paid);
+    rent.hand_to_bank(paid).await;
+    let list = read(&rent, "/api/v1/bills?limit=200").await;
+    let mut list = list["items"].as_array().unwrap().iter();
+    let was = list.find(|one| one["item"] == storage && one["due_on"] == opened);
+    let was = was.unwrap();
+    assert_eq!(was["state"], "paid", "it was the storage's first");
+    assert_eq!(was["payments"][0]["transaction"], json!(paid));
 
     let said = rent.says(alice, paid_by(NOVEMBER, paid)).await.unwrap();
 
@@ -275,7 +293,9 @@ async fn what_does_not_fit_is_refused_with_why() {
         ("send one of them", owed_and_paid),
         ("no bill on that date", paid_by("2026-11-06", paid)),
         ("can't pay a bill", paid_by(DECEMBER, ahead)),
-        ("more of a bill", of(DECEMBER, paid, 301)),
+        ("can't pay a bill", paid_by(DECEMBER, many[0])),
+        ("no transaction", json!({"not_paid_by": [many[0]]})),
+        ("more than the whole", of(DECEMBER, paid, 301)),
         ("already paid", answer(NOVEMBER, "skipped")),
         ("already paid", answer(NOVEMBER, "paid_in_full")),
         ("already paid", answer(NOVEMBER, "paid_another_way")),
@@ -346,7 +366,12 @@ async fn no_link_by_hand_displaces_another() {
     let by_agent = rent.says(&agent, paid_by(DECEMBER, paid)).await;
     assert_eq!(refusal(by_agent), "answered_by_member");
     let by_alice = rent.says(&alice, paid_by(DECEMBER, paid)).await;
-    assert_eq!(refusal(by_alice), "conflict");
+    let error = by_alice.unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains(NOVEMBER), "it names the bill that has it");
+    let item = rent.item.as_str().unwrap();
+    assert!(message.contains(item), "and whose bill that is");
+    assert_eq!(refusal(Err(error)), "conflict");
     assert_eq!(rent.stored().await, before);
 
     rent.takes_back(&alice, NOVEMBER).await.unwrap();

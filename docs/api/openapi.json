@@ -16570,11 +16570,12 @@
         "properties": {
           "due_on": {
             "type": "string",
-            "format": "date"
+            "format": "date",
+            "description": "The date of the bill."
           },
           "said": {
             "$ref": "#/components/schemas/BillSaid",
-            "description": "`paid_in_full`: what was paid of it was all of it. `paid_another_way`: it was paid where\ncoffer can't see. `skipped`: it won't be paid. `still_owed`: it is owed whatever coffer\nthinks, so the payments that closed it aren't its own."
+            "description": "`paid_in_full`: what was paid of it was all of it. `paid_another_way`: it was paid where\ncoffer can't see. `skipped`: it won't be paid. `still_owed`: it is owed whatever coffer\nthinks, so the payments that closed it aren't this item's."
           }
         },
         "additionalProperties": false
@@ -16618,14 +16619,14 @@
             "items": {
               "$ref": "#/components/schemas/TransactionId"
             },
-            "description": "The payments that aren't this item's, whatever the date. coffer never links or offers them\nfor it again."
+            "description": "The payments that aren't this item's, whatever the date. coffer never links or offers them\nfor it again, until `may_pay_again` or `paid_by` names them."
           },
           "paid_by": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/BillPaidByInput"
             },
-            "description": "The payments that paid bills. One payment may pay several, each a part of it."
+            "description": "The payments that paid bills, linked in this order. One payment may pay several, each a part\nof it."
           },
           "revision": {
             "type": [
@@ -17053,10 +17054,11 @@
               "null"
             ],
             "format": "int64",
-            "description": "How much of the bill it paid, in minor units of the payment's currency. Left out, all of the\npayment that nobody linked to another bill."
+            "description": "How much of the bill it paid, in minor units of the payment's currency. Left out, what a\nperson or an agent linked of it to this bill before, or else all of it that they linked to\nno other bill."
           },
           "transaction": {
-            "$ref": "#/components/schemas/TransactionId"
+            "$ref": "#/components/schemas/TransactionId",
+            "description": "The payment."
           }
         },
         "additionalProperties": false

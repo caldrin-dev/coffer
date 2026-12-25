@@ -3,6 +3,7 @@
 //! units: today is 15 November, and the rent is due on the 5th.
 
 mod told;
+mod whose;
 
 use axum::http::StatusCode;
 use coffer_server::ledger::bill_answers::BillAnswersInput;
@@ -51,6 +52,15 @@ impl Rent {
         let ledger = self.world.server.app_state().ledger;
         let page = ledger.list_bills(&self.world.alice, &filter).await.unwrap();
         json!({"plan_item": page.plan_items[0], "bills": page.items})
+    }
+
+    /// The item and its bill of November alone, as the list of bills shows them.
+    async fn shown_of_november(&self) -> Value {
+        let mut shown = self.shown().await;
+        let bills = shown["bills"].as_array_mut().unwrap();
+        bills.retain(|one| one["due_on"] == NOVEMBER);
+        assert_eq!(bills.len(), 1);
+        shown
     }
 
     async fn revision(&self) -> Value {
@@ -110,7 +120,8 @@ async fn an_agent_links_a_payment_and_says_that_it_was_all_of_it() {
     let (status, said) = rent.put(&body).await;
 
     assert_eq!(status, 200);
-    assert_eq!(said, rent.shown().await);
+    assert_eq!(said, rent.shown_of_november().await);
+    assert_ne!(said["plan_item"]["revision"], body["revision"]);
     let bill = &said["bills"][0];
     assert_eq!(bill["state"], "paid");
     assert_eq!(bill["left"]["minor_units"], 0);
@@ -191,16 +202,19 @@ async fn still_owed_takes_off_the_payment_and_taking_it_back_gives_it_back() {
     let rent = rent().await;
     let other = rent.pay("2026-11-07", 700).await;
     rent.pay("2026-11-06", 1_000).await;
-    let before = rent.shown().await;
+    let before = rent.shown_of_november().await;
     let alice = &rent.world.alice;
 
     let said = rent.says(alice, answer(NOVEMBER, "still_owed")).await;
 
-    let bill = &said.unwrap().bills[0];
+    let said = said.unwrap();
+    assert_eq!(json!(said), rent.shown_of_november().await);
+    let bill = &said.bills[0];
     assert_eq!(bill.state, BillStatus::Open);
     assert_eq!(bill.left.minor_units, 1_000);
     assert!(bill.held);
     let back = rent.takes_back(alice, NOVEMBER).await.unwrap();
+    assert_eq!(json!(back), rent.shown_of_november().await);
     assert_eq!(json!(back.bills), before["bills"]);
 
     rent.says(alice, json!({"not_paid_by": [other]}))
