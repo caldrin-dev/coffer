@@ -142,8 +142,33 @@ async fn area_writes(
             None,
         ),
     ];
+    rows.extend(buyer_writes(world, full, account, connection).await);
     rows.extend(plan_writes(world, full, category).await);
     rows
+}
+
+async fn buyer_writes(
+    world: &World,
+    full: &SecretToken,
+    account: AccountId,
+    connection: ConnectionId,
+) -> Vec<Write> {
+    let buyers = Needs::Area(WriteArea::Buyers);
+    let name = Some("CLEO");
+    world.imported_by(connection, account, "Cards", name).await;
+    let (_, listed) = world.get("/api/v1/buyers", full).await;
+    let candidate = &listed["items"][0]["id"];
+    let is_none = json!({"candidate": candidate, "is": "not_a_member", "was": null});
+    let holders = json!({"members": [world.alice.member], "was": []});
+    vec![
+        row("setBuyer", buyers, "PUT buyers", is_none),
+        row(
+            "setAccountHolders",
+            buyers,
+            &format!("PUT accounts/{account}/holders"),
+            holders,
+        ),
+    ]
 }
 
 /// A budget of 1.00 a month with 3.00 spent on it `today`, beside an emergency fund; its id.

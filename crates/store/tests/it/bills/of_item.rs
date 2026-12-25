@@ -77,7 +77,8 @@ async fn what_is_said_of_an_item_is_one_of_each_kind_until_it_goes() {
 }
 
 /// Branches land in another order than their numbers, so a database can have a later migration
-/// before an earlier one. The next opening gives it the one it lacks.
+/// before an earlier one: here 0064 before 0063, and none that came after both. The next opening
+/// gives it the ones it lacks.
 #[tokio::test]
 async fn a_migration_that_comes_after_a_later_one_is_still_applied() {
     let dir = tempfile::tempdir().unwrap();
@@ -86,7 +87,10 @@ async fn a_migration_that_comes_after_a_later_one_is_still_applied() {
     let pool = SqlitePool::connect_with(options.create_if_missing(true));
     let pool = pool.await.unwrap();
     let mut without = sqlx::migrate!("./migrations");
-    let others = without.iter().filter(|one| one.version != 63).cloned();
+    let others = without.iter();
+    let others = others
+        .filter(|one| one.version <= 64 && one.version != 63)
+        .cloned();
     without.migrations = Cow::Owned(others.collect());
     without.run(&pool).await.unwrap();
     pool.close().await;

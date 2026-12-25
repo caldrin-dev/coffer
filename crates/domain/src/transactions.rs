@@ -337,12 +337,17 @@ impl Buyer {
     /// run of spaces made one.
     #[must_use]
     pub fn key(&self) -> String {
-        let composed: String = self.0.nfc().collect();
-        let words = composed.split(' ').filter(|word| !word.is_empty());
-        let spaced = words.collect::<Vec<_>>().join(" ");
-        // Lowercasing can leave a letter that composes with the mark after it.
-        spaced.to_lowercase().nfc().collect()
+        name_key(&self.0)
     }
+}
+
+/// [`Buyer::key`] of any name, such as a member's, to compare it with a bank's.
+pub(crate) fn name_key(name: &str) -> String {
+    let composed: String = name.nfc().collect();
+    let words = composed.split(' ').filter(|word| !word.is_empty());
+    let spaced = words.collect::<Vec<_>>().join(" ");
+    // Lowercasing can leave a letter that composes with the mark after it.
+    spaced.to_lowercase().nfc().collect()
 }
 
 /// A member's notes on a transaction: at most [`MAX_NOTES_CHARS`]

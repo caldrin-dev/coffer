@@ -42,7 +42,13 @@ async fn what_a_link_says_and_who_may_say_it() {
 
     let digits = world
         .ledger
-        .set_buyer(&world.alice, BuyerScope::Household, &name("1234"), is_ada)
+        .set_buyer(
+            &world.alice,
+            BuyerScope::Household,
+            &name("1234"),
+            is_ada,
+            None,
+        )
         .await;
     assert!(matches!(digits, Err(LedgerError::Invalid(_))));
     world.link(account, "1234", is_ada).await;
@@ -52,33 +58,90 @@ async fn what_a_link_says_and_who_may_say_it() {
     assert!(world.who(id, &everyone).await == Some(bea), "a link stays");
     let to_disabled = world
         .ledger
-        .set_buyer(&world.alice, account, &name("CLEO"), is_bea)
+        .set_buyer(&world.alice, account, &name("CLEO"), is_bea, None)
         .await;
     assert!(matches!(to_disabled, Err(LedgerError::Invalid(_))));
-
-    // Even a token that may do everything.
-    let bearer = world.write.expose_secret();
-    let agent = world.server.agent_tokens.resolve(bearer).await.unwrap();
-    let linked = world
-        .ledger
-        .set_buyer(&agent, account, &name("CLEO"), is_ada)
-        .await;
-    let held = world
-        .ledger
-        .set_holders(&agent, card.id, BTreeSet::from([ada]), HeldFrom::TheStart)
-        .await;
-    for refused in [linked.err(), held.err()] {
-        assert!(matches!(
-            refused,
-            Some(LedgerError::Denied(denied)) if denied.reason == DenyReason::SessionRequired
-        ));
-    }
     let nowhere = BuyerScope::Account(AccountId::new());
     let missing = world
         .ledger
-        .set_buyer(&world.alice, nowhere, &name("CLEO"), is_ada)
+        .set_buyer(&world.alice, nowhere, &name("CLEO"), is_ada, None)
         .await;
     assert!(matches!(missing, Err(LedgerError::NotFound)));
+}
+
+fn conflict<T>(answer: Result<T, LedgerError>) -> Option<ProblemCode> {
+    match answer.err()? {
+        LedgerError::Conflict(code, _) => Some(code),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn an_agent_needs_the_area_and_never_overrules_a_member() {
+    let world = world().await;
+    let ada = world.alice.member;
+    let card = world.account("Card").await;
+    let account = BuyerScope::Account(card.id);
+    let (is_ada, not_one) = (Some(BuyerIs::Member(ada)), Some(BuyerIs::NotAMember));
+    let bearer = world.write.expose_secret();
+    let agent = world.server.agent_tokens.resolve(bearer).await.unwrap();
+    let ledger = &world.ledger;
+    let set = async |actor: &Actor, text: &str, is, was| {
+        let name = name(text);
+        ledger.set_buyer(actor, account, &name, is, was).await
+    };
+    let only_ada = || BTreeSet::from([ada]);
+
+    let review_only = Actor {
+        via: Via::Agent {
+            token: agent.agent().unwrap(),
+            scope: Scope::Write,
+            areas: TokenAreas::only([WriteArea::Review]),
+        },
+        ..agent
+    };
+    let linked = set(&review_only, "DAN", is_ada, None).await;
+    let start = HeldFrom::TheStart;
+    let held = world.try_hold(&review_only, card.id, only_ada(), start);
+    let needed = Some(WriteArea::Buyers);
+    for refused in [linked.err(), held.await.err()] {
+        assert!(matches!(
+            refused,
+            Some(LedgerError::Denied(denied)) if denied.reason == DenyReason::Area { needed }
+        ));
+    }
+
+    // An agent corrects an agent's answer, on what it is now.
+    set(&agent, "DAN", is_ada, None).await.unwrap();
+    let stale = set(&agent, "DAN", not_one, None).await;
+    assert_eq!(conflict(stale), Some(ProblemCode::Conflict));
+    set(&agent, "DAN", not_one, is_ada).await.unwrap();
+    // The member says the same, and it is theirs.
+    let theirs = set(&world.alice, "DAN", not_one, not_one).await.unwrap();
+    assert!(theirs.unwrap().set_by_agent.is_none(), "still the agent's");
+    let events = world.events("buyer.set").await.len();
+    set(&agent, "DAN", not_one, not_one).await.unwrap();
+    assert_eq!(world.events("buyer.set").await.len(), events, "said again");
+    let by_member = Some(ProblemCode::AnsweredByMember);
+    for (case, is) in [("replaced", is_ada), ("taken back", None)] {
+        let answer = set(&agent, "DAN", is, not_one).await;
+        assert_eq!(conflict(answer), by_member, "{case}");
+    }
+    // Taken back by a member, no agent gives it again, but it may give another.
+    set(&world.alice, "DAN", None, not_one).await.unwrap();
+    let again = set(&agent, "DAN", not_one, None).await;
+    assert_eq!(conflict(again), by_member, "given again");
+    set(&agent, "DAN", is_ada, None).await.unwrap();
+
+    // Whose an account is, alike.
+    let held = world.try_hold(&agent, card.id, only_ada(), start).await;
+    assert!(held.unwrap().holders_said_by.unwrap().agent.is_some());
+    let change = HoldersChange::History(Vec::new());
+    let stale = ledger.set_holders(&agent, card.id, change, &[]).await;
+    assert_eq!(conflict(stale), Some(ProblemCode::Conflict), "holders");
+    world.hold(card.id, &[ada], start).await;
+    let refused = world.try_hold(&agent, card.id, BTreeSet::new(), start);
+    assert_eq!(conflict(refused.await), by_member, "holders");
 }
 
 #[tokio::test]
@@ -166,8 +229,7 @@ async fn a_correction_replaces_the_history_and_a_handover_what_follows() {
     world.hold(card.id, &[ada, bea], march).await;
     let other = world.account("Other").await;
     let refused = world
-        .ledger
-        .set_holders(&world.alice, other.id, BTreeSet::from([bea]), march)
+        .try_hold(&world.alice, other.id, BTreeSet::from([bea]), march)
         .await;
     assert!(matches!(refused, Err(LedgerError::Invalid(_))));
 }
@@ -217,10 +279,7 @@ async fn a_disabled_member_gets_no_day_they_did_not_hold() {
 
     for ((case, _, members, from, allowed), account) in cases.into_iter().zip(accounts) {
         let members: BTreeSet<MemberId> = members.into_iter().collect();
-        let answer = world
-            .ledger
-            .set_holders(&world.alice, account, members, from)
-            .await;
+        let answer = world.try_hold(&world.alice, account, members, from).await;
         if allowed {
             assert!(answer.is_ok(), "{case}: refused");
             written += 1;

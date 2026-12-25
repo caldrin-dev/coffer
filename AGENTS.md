@@ -63,7 +63,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `orders`, the orders a purchase paid for: `address.rs` what an order's text
   may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps;
   `buyers`, who bought a purchase: what a bank's name was said to be, the person shown (`person_shown`, which the
-  store's SQL is tested against) and, in `buyers/holders.rs`, whose an account is over time. No I/O.
+  store's SQL is tested against), in `buyers/holders.rs`, whose an account is over time and, in `buyers/unknown.rs`, whose an unanswered
+  name may be, when an agent need not ask, and `Buyer::shown`, **the only way a bank's name is served**. No I/O.
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
   read, `bills/kept.rs` what a change of plan leaves of paid bills, and that an open one costs what is planned, `bills/naming.rs` the words that help to name a biller, the mark "approximate" and what it closes, `bills/whose.rs` whose word stands, the one place every write that a member's word can be in the way of asks, `bills/standing.rs` which links stand once a name or a payment changed, `bills/again.rs` which of coffer's links go because their payment counts again and others paid the bill meanwhile (the store's `bills/left_out.rs` keeps which were left out), `bills/said.rs` what people said of a payment merged
@@ -89,7 +90,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   hands a hold's to the record its caller says replaced it),
   who bought (`buyers.rs`: what people said the banks' names are, account holders, and `person_shown!`, **the only SQL that
   says who a purchase is shown to be by**: the listing, its filter, counts and spending by person all take it, and nothing
-  that writes a transaction reads it but rules, which leave a linked buyer alone),
+  that writes a transaction reads it but rules, which leave a linked buyer alone; `buyers/said.rs`, the names a reader sees, narrowed to its
+  accounts before anything is counted, the answers members took back and who said last whose an account is),
   what undoing a binding takes out and puts back (`unbinding.rs`, `rebinding.rs`, and `parted.rs`,
   the records of two provider accounts a bind took apart),
   exchange rates and their coverage, the daily net worth
@@ -165,8 +167,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   meanwhile; `runs.rs` runs and takes back, answering 303 to a page of what it did); `browser_reports/`, the
   unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `balances` (every balance entered by hand, an opening one included, goes
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
-  `buyers` (says which member a bank's name for a buyer is and whose an account is, by a person only: nothing in the API or
-  the pages calls it yet),
+  `buyers` (says which member a bank's name for a buyer is and whose an account is, and alone whose word stands there: a member's
+  over an agent's, and one for the household in every account; its `listed.rs` lists the names, with their opaque ids; the API
+  calls it, no page or tool yet),
   `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bill_answers` (what a person or an agent says of a bill, and taking it back; its `of_item.rs` what is said once of the whole item, that it ended, is paid where coffer can't see or costs now what a payment paid, `writer.rs` holds what a request found and writes, `payments.rs` and `answers.rs` what it says of each, `links.rs` what each payment pays, and `outcome.rs` holds the bills against the request before the commit), `bills` (what became of each bill, a page at a time, with the revision of its item), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items` (its `changing.rs` the one way a plan changes, by a patch or by what is said of bills, its
   `pauses.rs` writes the pause a change of `active` begins or ends),

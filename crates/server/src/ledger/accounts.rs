@@ -8,17 +8,21 @@ use coffer_domain::accounts::{
     default_liquidity,
 };
 use coffer_domain::audit::AuditChanges;
+use coffer_domain::buyers::HolderPeriod;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::AccountId;
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::policy::{AccountLevel, Action, authorize, authorize_account};
-use coffer_store::{AccountChanges, AccountRecord, BalanceSnapshot, NewAccount, StoreTx};
+use coffer_store::{
+    AccountChanges, AccountHolding, AccountRecord, BalanceSnapshot, NewAccount, StoreTx,
+};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::balances::record_by_hand;
+use super::buyers::{AccountHolders, BuyerSaidBy};
 use super::{Ledger, LedgerError, audit, complete_created};
 use crate::http::idempotency::IdempotencySlot;
 
@@ -93,6 +97,14 @@ pub struct AccountView {
     /// Who or what an account that isn't `household` is held for; `null` when it says nobody.
     #[schema(required)]
     pub beneficiary: Option<String>,
+    /// Which members hold it, by period, the oldest first; empty when nobody said. Where the bank
+    /// names no buyer, a purchase is shown to be by its only holder on the day it was made. It is
+    /// no permission, and says nothing of whose money counts. `setAccountHolders` changes it.
+    pub holders: Vec<HolderPeriod>,
+    /// Who said so last. With `agent` null a member did themselves, and no agent changes it;
+    /// `null` while nobody said anything.
+    #[schema(required)]
+    pub holders_said_by: Option<BuyerSaidBy>,
 }
 
 /// Leaves out `beneficiary`, which may be a child's name: a view's `Debug` can reach a log line.
@@ -111,12 +123,29 @@ impl std::fmt::Debug for AccountView {
 }
 
 impl AccountView {
+    /// An account that isn't new, held as `holding` says.
+    fn held(self, holding: AccountHolding) -> Self {
+        let AccountHolders {
+            account: _,
+            holders,
+            holders_said_by,
+        } = AccountHolders::of(self.id, holding);
+        Self {
+            holders,
+            holders_said_by,
+            ..self
+        }
+    }
+
+    /// An account just created, whose holders nobody has said.
     pub(crate) fn new(
         record: &AccountRecord,
         latest: Option<&BalanceSnapshot>,
         linked: bool,
     ) -> Self {
         Self {
+            holders: Vec::new(),
+            holders_said_by: None,
             id: record.id,
             name: record.name.as_str().to_owned(),
             kind: record.kind,
@@ -538,9 +567,15 @@ impl Ledger {
             tx.commit().await?;
             record
         };
-        let latest = self.store.latest_balance(id).await?;
-        let linked = self.store.account_is_linked(id).await?;
-        Ok(AccountView::new(&record, latest.as_ref(), linked))
+        self.view_account(&record).await
+    }
+
+    /// `record` with what is read beside it.
+    async fn view_account(&self, record: &AccountRecord) -> Result<AccountView, LedgerError> {
+        let latest = self.store.latest_balance(record.id).await?;
+        let linked = self.store.account_is_linked(record.id).await?;
+        let holding = self.store.account_holding(record.id).await?;
+        Ok(AccountView::new(record, latest.as_ref(), linked).held(holding))
     }
 
     /// One account with its latest balance.
@@ -557,9 +592,7 @@ impl Ledger {
         let access = self.access.resolve(actor).await?;
         authorize_account(actor, &access, id, AccountLevel::Balances)?;
         let record = self.store.get_account(id).await?;
-        let latest = self.store.latest_balance(id).await?;
-        let linked = self.store.account_is_linked(id).await?;
-        Ok(AccountView::new(&record, latest.as_ref(), linked))
+        self.view_account(&record).await
     }
 
     /// The accounts the actor may see, oldest first; closed ones only when
@@ -578,9 +611,7 @@ impl Ledger {
         let records = self.store.list_accounts(&scope, include_closed).await?;
         let mut views = Vec::with_capacity(records.len());
         for record in &records {
-            let latest = self.store.latest_balance(record.id).await?;
-            let linked = self.store.account_is_linked(record.id).await?;
-            views.push(AccountView::new(record, latest.as_ref(), linked));
+            views.push(self.view_account(record).await?);
         }
         Ok(views)
     }

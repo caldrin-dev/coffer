@@ -9,6 +9,7 @@ mod bill_answers;
 mod bill_names;
 mod bills;
 mod buckets;
+mod buyers;
 mod categories;
 mod changes;
 pub(crate) mod connections;
@@ -101,6 +102,9 @@ fn routes() -> ApiRouter {
         .op(Read, routes!(accounts::list_balances))
         .op(Write, routes!(accounts::set_balance))
         .op(Write, routes!(accounts::remove_balance))
+        .op(Report, routes!(buyers::list))
+        .op(ReportingWrite, routes!(buyers::set))
+        .op(Write, routes!(buyers::set_holders))
         .op(Read, routes!(categories::list))
         .op(Write, routes!(categories::create))
         .op(Write, routes!(categories::update))

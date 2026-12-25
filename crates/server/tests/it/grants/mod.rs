@@ -12,6 +12,8 @@
 mod access;
 mod areas;
 mod bucket_channels;
+mod buyers;
+mod buyers_measured;
 mod compact_answers;
 mod endpoints;
 mod fx_channels;
@@ -37,7 +39,7 @@ use coffer_domain::money::Currency;
 use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::{
-    CategoryKind, Description, SplitInput, TransactionFlag, TransactionOrigin,
+    Buyer, CategoryKind, Description, SplitInput, TransactionFlag, TransactionOrigin,
 };
 use coffer_server::ledger::accounts::NewAccountInput;
 use coffer_server::ledger::categories::{CategoryGroupInput, CategoryInput};
@@ -320,6 +322,19 @@ impl World {
         account: AccountId,
         description: &str,
     ) -> (TransactionId, String) {
+        self.imported_by(connection, account, description, None)
+            .await
+    }
+
+    /// The same, with the bank's name for who bought.
+    async fn imported_by(
+        &self,
+        connection: ConnectionId,
+        account: AccountId,
+        description: &str,
+        buyer: Option<&str>,
+    ) -> (TransactionId, String) {
+        let buyer = buyer.map(|name| Buyer::parse(name).unwrap());
         let now = self.server.clock.now();
         let accounts = self
             .server
@@ -347,7 +362,7 @@ impl World {
                 raw_description: description.clone(),
                 imported_payee: None,
                 memo: None,
-                buyer: None,
+                buyer: buyer.clone(),
                 notes: None,
                 created_at: now,
             })
@@ -371,7 +386,7 @@ impl World {
                     description,
                     payee: None,
                     memo: None,
-                    buyer: None,
+                    buyer,
                 },
                 amount_raw: "-25.00".to_owned(),
                 seen_at: now,
