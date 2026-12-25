@@ -205,9 +205,9 @@ async fn plan_writes(world: &World, full: &SecretToken, category: CategoryId) ->
         .await;
     let revision = listed["items"][0]["revision"].clone();
     let names = [json!({"words": "Water works", "sells_more": false, "state": "confirmed"})];
-    let named = json!({"operations": [{"item": item, "revision": revision, "names": names}]});
+    let to_name = json!({"operations": [{"item": item, "revision": revision, "names": names}]});
     vec![
-        row("setBillNames", Area(Plan), "PUT bill-names", named),
+        row("setBillNames", Area(Plan), "PUT bill-names", to_name),
         row("createCover", Area(Plan), "POST covers", cover),
         row(
             "deleteCover",
