@@ -22944,7 +22944,8 @@
           "said",
           "from",
           "said_by",
-          "schedule_changed_since"
+          "schedule_changed_since",
+          "taken_up_on"
         ],
         "properties": {
           "from": {
@@ -22963,6 +22964,14 @@
           "schedule_changed_since": {
             "type": "boolean",
             "description": "Whether the schedule of an item that `ended` was changed since: only another change of its\n`schedule` undoes that."
+          },
+          "taken_up_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day an agent took an item that was `paused` up again, when that skipped bills: `said_by`\nis then who did. `null` while it is paused."
           }
         }
       },
@@ -23136,7 +23145,8 @@
         "description": "What can be said once of all bills of an item.",
         "enum": [
           "ended",
-          "paid_outside"
+          "paid_outside",
+          "paused"
         ]
       },
       "ItemsByAgents": {

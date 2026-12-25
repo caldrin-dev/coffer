@@ -8,6 +8,8 @@ use coffer_store::BillItemSaid;
 
 use super::*;
 
+mod listed;
+
 fn weekly(anchor_on: &str) -> Value {
     json!({"type": "recurring", "every": 1, "unit": "weeks", "anchor_on": anchor_on})
 }
@@ -562,6 +564,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
     }
     let (alice, agent) = (home.rent.world.alice, home.rent.agent().await);
     let mut given: BTreeMap<Date, Given> = BTreeMap::new();
+    let mut listed = listed::Listed::new(&home, is_over).await;
     for one in &turns {
         let second = jiff::SignedDuration::from_secs(1);
         home.rent.world.server.clock.advance(second);
@@ -584,6 +587,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         if one.kind == DELETES && done.is_ok() {
             let is_nobodys = before.on_days(Some).is_empty();
             assert!(!one.by_agent || is_nobodys, "a member's word is gone");
+            listed.after(&home, one, Some).await;
             return;
         }
         // What was said of a bill goes along to its new day, whoever changes the schedule.
@@ -608,6 +612,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
             assert!(is_kept, "an end changed the bills of a settled month");
         }
         let went = |on| went(on, &had, &home.days);
+        listed.after(&home, one, went).await;
         // Only her own change leaves a bill she answered for without a day. Then none is as it was.
         let moved = given.into_iter();
         let moved = moved.filter_map(|(on, bill)| Some((went(on)?, bill)));
