@@ -1,6 +1,8 @@
 //! Card statements a person shares: the connection an account takes them through, what each
 //! import lists, and the operations asked for (the statement import design, §7 and §8).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use coffer_domain::ids::{
     AccountId, ConnectionId, MemberId, ProviderAccountId, SourceRecordId, StatementImportId,
     StatementOperationId, TransactionId,
@@ -385,6 +387,34 @@ impl StoreTx {
             .await
             .map_err(StoreError::from_sqlx)?;
         import_from_row(&row)
+    }
+
+    /// The first and last clearing date of each of `imports`.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn statement_import_days(
+        &mut self,
+        imports: &BTreeSet<StatementImportId>,
+    ) -> Result<BTreeMap<StatementImportId, (Date, Date)>, StoreError> {
+        let imports: Vec<String> = imports.iter().map(ToString::to_string).collect();
+        let rows = sqlx::query(
+            "SELECT i.id, i.first_cleared_on, i.last_cleared_on FROM json_each(?) one \
+             CROSS JOIN statement_imports i ON i.id = one.value",
+        )
+        .bind(serde_json::to_string(&imports).map_err(StoreError::backend)?)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let days = rows.iter().map(|row| {
+            let days = (
+                parsed(row, "first_cleared_on")?,
+                parsed(row, "last_cleared_on")?,
+            );
+            Ok((parsed(row, "id")?, days))
+        });
+        days.collect()
     }
 
     /// The import of these lines that isn't undone, in whatever account.

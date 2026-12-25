@@ -14,7 +14,7 @@ use coffer_store::{Attribution, MovedLine, StatementImportRecord, StoreTx, Trans
 use jiff::Timestamp;
 use serde::Serialize;
 
-use super::asking_again::Pair;
+use super::may_be_one::Pair;
 use super::types::{ImportError, Receipt, UndoPreview};
 use super::{StatementImports, asking_again, audited, count};
 use crate::canonical::by_hand::{ask, ask_about_entered, return_to_person};

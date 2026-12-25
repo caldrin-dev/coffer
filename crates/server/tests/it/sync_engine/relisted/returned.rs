@@ -41,6 +41,31 @@ async fn going_back_to_the_old_id_leaves_the_question_open() {
     }
 }
 
+/// Another bank's purchase, like neither, is merged into one of the two and taken out again. The
+/// times the two were listed overlap, which alone answers nothing.
+#[tokio::test]
+async fn what_passes_through_one_of_the_two_leaves_the_question_open() {
+    for id in ["p-1", "p-2"] {
+        let (mut bank, day) = gone_back(false).await;
+        bank.also_fed_by(ProviderKind::SimpleFin, "acct-2").await;
+        let other = worded("o", day, "-7.00", "GROCER");
+        bank.lists_as("acct-2", 88, &[other]).await;
+        assert_eq!(bank.counts().await, (3, 1), "{id}: before");
+        let (kept, gone) = (bank.holding(id).await.id, bank.holding("o").await.id);
+        bank.merge(kept, gone).await.unwrap();
+        assert_eq!(bank.counts().await, (2, 1), "{id}: merged");
+        bank.unmerge("o").await;
+        assert_eq!(bank.counts().await, (3, 1), "{id}: taken out");
+        let flagged = |one: &coffer_store::TransactionRecord| {
+            !one.flags.is_empty() || !one.duplicate_candidates.is_empty()
+        };
+        assert!(
+            !flagged(&bank.holding("o").await),
+            "{id}: it is the other's"
+        );
+    }
+}
+
 #[tokio::test]
 async fn while_the_question_is_open_the_two_can_be_merged() {
     for (case, any) in [("beside another purchase", true), ("alone", false)] {

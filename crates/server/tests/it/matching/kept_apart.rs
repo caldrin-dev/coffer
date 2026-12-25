@@ -379,6 +379,8 @@ async fn what_waited_is_asked_about_when_the_answer_ends() {
             .await;
         shared.tell(1, vec![fare("b-void", 1, true)]).await;
         let apart = shared.unmerge("b-void").await;
+        // Taken out, it may be the other day's fare, which is asked at once. It isn't.
+        assert_eq!(shared.dismiss_all().await, 1);
         if noted {
             note(&shared.world, apart, "for work").await;
         }
@@ -393,6 +395,30 @@ async fn what_waited_is_asked_about_when_the_answer_ends() {
         shared
             .assert_together("a1", "b3", "after the hold went")
             .await;
+    }
+}
+
+/// What an un-merge asks at once, before both providers have gone past it, is asked once: neither
+/// again after an answer, nor a second time without one.
+#[tokio::test]
+async fn what_an_unmerge_asked_is_not_asked_again_once_both_go_on() {
+    for answered in [false, true] {
+        let shared = shared().await;
+        let fares = vec![fare("a1", 1, false), fare("a3", 3, false)];
+        shared.tell(0, fares).await;
+        shared.tell(1, vec![fare("b1", 1, false)]).await;
+        shared.unmerge("b1").await;
+        let case = format!("answered: {answered}");
+        shared.assert_together("a3", "b1", &case).await;
+        if answered {
+            assert_eq!(shared.dismiss_all().await, 1, "{case}");
+        }
+
+        shared.go_on().await;
+
+        let left = usize::from(!answered);
+        assert_eq!(shared.dismiss_all().await, left, "{case}: asked again");
+        assert_eq!(shared.answers_about("b1").await, 2, "{case}");
     }
 }
 

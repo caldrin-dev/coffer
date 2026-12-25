@@ -27,6 +27,70 @@ macro_rules! told_sides {
     };
 }
 
+type Query<'q> = sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments>;
+
+/// The answers that `$these` picks of the account `?1`, with the records `?2` taken as deleted:
+/// see [`StoreTx::kept_apart`].
+///
+/// A side that had no record is lost once it has one: nobody has said what that is. `ended` counts
+/// the records lost for good: not those held since they left a transaction. CROSS JOIN holds
+/// `SQLite` to this order: the answers are few, the account's transactions many.
+macro_rules! told {
+    ($these:literal) => {
+        concat!(
+            "WITH sides AS ( \
+                 SELECT k.answer_id, k.side, \
+                     COALESCE(MIN(COALESCE(s.transaction_id, s.left_transaction_id)), \
+                         MIN(k.transaction_id)) AS place, \
+                     SUM(CASE WHEN k.source_id IS NULL THEN EXISTS (SELECT 1 \
+                             FROM transaction_sources n WHERE n.transaction_id = k.transaction_id) \
+                         ELSE s.transaction_id IS NULL \
+                             OR s.id IN (SELECT value FROM json_each(?2)) END) AS lost, \
+                     SUM(CASE WHEN k.source_id IS NULL THEN EXISTS (SELECT 1 \
+                             FROM transaction_sources n WHERE n.transaction_id = k.transaction_id) \
+                         ELSE COALESCE(s.transaction_id, s.left_transaction_id) IS NULL \
+                             OR s.id IN (SELECT value FROM json_each(?2)) END) AS ended \
+                 FROM kept_apart_records k LEFT JOIN transaction_sources s ON s.id = k.source_id \
+                 WHERE ",
+            $these,
+            " GROUP BY k.answer_id, k.side \
+                 HAVING COUNT(DISTINCT COALESCE(s.transaction_id, s.left_transaction_id)) < 2), \
+             known AS (SELECT *, lost > 0 AND ended = 0 AND NOT EXISTS (SELECT 1 \
+                     FROM transaction_sources n WHERE n.transaction_id = place \
+                     AND n.id NOT IN (SELECT value FROM json_each(?2))) AS held \
+                 FROM sides) \
+             SELECT one.answer_id, one.place AS id, other.place AS other, \
+                 t.posted_on, t.amount_minor, \
+                 one.lost + other.lost > 0 AND (one.lost = 0 OR one.held) \
+                     AND (other.lost = 0 OR other.held) AS waits, \
+                 one.lost + other.lost = 0 AS whole, \
+                 EXISTS (SELECT 1 FROM duplicate_candidates c \
+                     WHERE (c.transaction_id = one.place AND c.candidate_id = other.place) \
+                     OR (c.transaction_id = other.place AND c.candidate_id = one.place)) AS open \
+             FROM known one JOIN known other ON other.answer_id = one.answer_id \
+                 AND other.side <> one.side AND other.place <> one.place \
+             CROSS JOIN transactions t ON t.id = one.place AND t.account_id = ?1 \
+             WHERE EXISTS (SELECT 1 FROM transactions o \
+                 WHERE o.id = other.place AND o.account_id = ?1)"
+        )
+    };
+}
+
+const OF_ACCOUNT: &str = told!("k.account_id = ?1");
+
+/// Those about a record of one of `?3`, or that left it, or about one that held none.
+const OF_TRANSACTIONS: &str = told!(
+    "k.answer_id IN (SELECT a.answer_id FROM json_each(?3) one \
+         CROSS JOIN transaction_sources r ON r.transaction_id = one.value \
+         CROSS JOIN kept_apart_records a ON a.source_id = r.id \
+     UNION SELECT a.answer_id FROM json_each(?3) one \
+         CROSS JOIN transaction_sources r ON r.left_transaction_id = one.value \
+         CROSS JOIN kept_apart_records a ON a.source_id = r.id \
+     UNION SELECT a.answer_id FROM json_each(?3) one \
+         CROSS JOIN kept_apart_records a ON a.transaction_id = one.value \
+         WHERE a.source_id IS NULL)"
+);
+
 /// One side of an answer: `transaction` isn't the purchase `from` is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptApart {
@@ -39,6 +103,9 @@ pub struct KeptApart {
     /// It doesn't stand only because the records of a side are all held, since their provider
     /// account was unbound: it stands again once they are back.
     pub waits: bool,
+    /// It doesn't stand only because the two are an open question, as one that a merge brought to
+    /// a purchase with a question of its own.
+    pub asked: bool,
     /// The day and amount `transaction` shows.
     pub posted_on: Date,
     pub amount_minor: i64,
@@ -102,7 +169,7 @@ impl StoreTx {
     }
 
     /// [`StoreTx::keep_apart`] of each of `these`, transactions of `account`, and the others
-    /// beside it. The account's answers are read once for them all.
+    /// beside it. The answers about these are read once for them all.
     ///
     /// # Errors
     ///
@@ -128,7 +195,8 @@ impl StoreTx {
         for (one, other) in &pairs {
             self.stay_parted(*one, *other).await?;
         }
-        let told = self.kept_apart(account, &[]).await?.into_iter();
+        let ones: Vec<TransactionId> = these.iter().map(|(one, _)| *one).collect();
+        let told = self.kept_apart_about(account, &ones).await?.into_iter();
         let told = told.filter(|side| side.stands);
         // Each is there from both sides.
         let mut known: HashSet<_> = told.map(|side| (side.transaction, side.from)).collect();
@@ -159,8 +227,8 @@ impl StoreTx {
         Ok(())
     }
 
-    /// The answers about `source` are about `replacement` from now on: their provider names
-    /// the one as the other's earlier form.
+    /// The answers about `source`, and the questions written down about it, are about
+    /// `replacement` from now on: their provider names the one as the other's earlier form.
     ///
     /// # Errors
     ///
@@ -170,12 +238,17 @@ impl StoreTx {
         source: SourceRecordId,
         replacement: SourceRecordId,
     ) -> Result<(), StoreError> {
-        sqlx::query("UPDATE kept_apart_records SET source_id = ? WHERE source_id = ?")
-            .bind(replacement.to_string())
-            .bind(source.to_string())
-            .execute(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
+        for statement in [
+            "UPDATE kept_apart_records SET source_id = ? WHERE source_id = ?",
+            "UPDATE noted_questions SET source_id = ? WHERE source_id = ?",
+        ] {
+            sqlx::query(statement)
+                .bind(replacement.to_string())
+                .bind(source.to_string())
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        }
         Ok(())
     }
 
@@ -315,8 +388,10 @@ impl StoreTx {
         counts: impl Fn(&KeptApart) -> bool,
     ) -> Result<Vec<TransactionId>, StoreError> {
         let account = self.get_transaction(transaction).await?.account;
-        let sides = self.kept_apart(account, &[]).await?.into_iter();
-        let own = sides.filter(|side| side.transaction == transaction && counts(side));
+        let sides = self.kept_apart_about(account, &[transaction]).await?;
+        let own = sides
+            .into_iter()
+            .filter(|side| side.transaction == transaction && counts(side));
         let mut others: Vec<TransactionId> = own.map(|side| side.from).collect();
         others.sort_unstable();
         others.dedup();
@@ -339,63 +414,83 @@ impl StoreTx {
         account: AccountId,
         gone: &[&HashSet<SourceRecordId>],
     ) -> Result<Vec<KeptApart>, StoreError> {
-        let gone = gone.iter().copied().flatten();
-        let gone: Vec<String> = gone.map(|source| format!("\"{source}\"")).collect();
-        // A side that had no record is lost once it has one: nobody has said what that is.
-        // `ended` counts the records lost for good: not those held since they left a
-        // transaction. CROSS JOIN holds SQLite to this order: the answers are few, the
-        // account's transactions many.
-        let rows = sqlx::query(
-            "WITH sides AS ( \
-                 SELECT k.answer_id, k.side, \
-                     COALESCE(MIN(COALESCE(s.transaction_id, s.left_transaction_id)), \
-                         MIN(k.transaction_id)) AS place, \
-                     SUM(CASE WHEN k.source_id IS NULL THEN EXISTS (SELECT 1 \
-                             FROM transaction_sources n WHERE n.transaction_id = k.transaction_id) \
-                         ELSE s.transaction_id IS NULL \
-                             OR s.id IN (SELECT value FROM json_each(?2)) END) AS lost, \
-                     SUM(CASE WHEN k.source_id IS NULL THEN EXISTS (SELECT 1 \
-                             FROM transaction_sources n WHERE n.transaction_id = k.transaction_id) \
-                         ELSE COALESCE(s.transaction_id, s.left_transaction_id) IS NULL \
-                             OR s.id IN (SELECT value FROM json_each(?2)) END) AS ended \
-                 FROM kept_apart_records k LEFT JOIN transaction_sources s ON s.id = k.source_id \
-                 WHERE k.account_id = ?1 GROUP BY k.answer_id, k.side \
-                 HAVING COUNT(DISTINCT COALESCE(s.transaction_id, s.left_transaction_id)) < 2), \
-             known AS (SELECT *, lost > 0 AND ended = 0 AND NOT EXISTS (SELECT 1 \
-                     FROM transaction_sources n WHERE n.transaction_id = place \
-                     AND n.id NOT IN (SELECT value FROM json_each(?2))) AS held \
-                 FROM sides) \
-             SELECT one.answer_id, one.place AS id, other.place AS other, \
-                 t.posted_on, t.amount_minor, \
-                 one.lost + other.lost > 0 AND (one.lost = 0 OR one.held) \
-                     AND (other.lost = 0 OR other.held) AS waits, \
-                 one.lost + other.lost = 0 AND NOT EXISTS (SELECT 1 FROM duplicate_candidates c \
-                     WHERE (c.transaction_id = one.place AND c.candidate_id = other.place) \
-                     OR (c.transaction_id = other.place AND c.candidate_id = one.place)) AS stands \
-             FROM known one JOIN known other ON other.answer_id = one.answer_id \
-                 AND other.side <> one.side AND other.place <> one.place \
-             CROSS JOIN transactions t ON t.id = one.place AND t.account_id = ?1 \
-             WHERE EXISTS (SELECT 1 FROM transactions o \
-                 WHERE o.id = other.place AND o.account_id = ?1)",
-        )
-        .bind(account.to_string())
-        .bind(format!("[{}]", gone.join(",")))
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
+        let gone: Vec<&SourceRecordId> = gone.iter().copied().flatten().collect();
+        let gone = serde_json::to_string(&gone).map_err(StoreError::backend)?;
+        let told = sqlx::query(OF_ACCOUNT).bind(account.to_string()).bind(gone);
+        self.fetch_told(told).await
+    }
+
+    /// Those of [`StoreTx::kept_apart`] that are about any of `transactions`, read without the
+    /// account's others.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn kept_apart_about(
+        &mut self,
+        account: AccountId,
+        transactions: &[TransactionId],
+    ) -> Result<Vec<KeptApart>, StoreError> {
+        let about = serde_json::to_string(transactions).map_err(StoreError::backend)?;
+        let told = sqlx::query(OF_TRANSACTIONS).bind(account.to_string());
+        let mut told = self.fetch_told(told.bind("[]").bind(about)).await?;
+        // An answer about a record that is elsewhere by now may be about two others.
+        let its = |one: &KeptApart| [one.transaction, one.from];
+        told.retain(|side| its(side).iter().any(|one| transactions.contains(one)));
+        Ok(told)
+    }
+
+    async fn fetch_told(&mut self, told: Query<'_>) -> Result<Vec<KeptApart>, StoreError> {
+        let rows = told.fetch_all(&mut *self.tx).await;
+        let rows = rows.map_err(StoreError::from_sqlx)?;
         rows.iter()
             .map(|row| {
+                let whole: bool = row.try_get("whole").map_err(StoreError::from_sqlx)?;
+                let open: bool = row.try_get("open").map_err(StoreError::from_sqlx)?;
                 Ok(KeptApart {
                     answer: parsed(row, "answer_id")?,
                     transaction: parsed(row, "id")?,
                     from: parsed(row, "other")?,
-                    stands: row.try_get("stands").map_err(StoreError::from_sqlx)?,
+                    stands: whole && !open,
+                    asked: whole && open,
                     waits: row.try_get("waits").map_err(StoreError::from_sqlx)?,
                     posted_on: parsed(row, "posted_on")?,
                     amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,
                 })
             })
             .collect()
+    }
+
+    /// The records that each of `answers`, about transactions of `account`, is about, of both its
+    /// sides. A side that held none when it was answered about adds none.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn records_answered_about(
+        &mut self,
+        account: AccountId,
+        answers: &HashSet<AnswerId>,
+    ) -> Result<HashMap<AnswerId, HashSet<SourceRecordId>>, StoreError> {
+        let mut about: HashMap<AnswerId, HashSet<SourceRecordId>> = HashMap::new();
+        if answers.is_empty() {
+            return Ok(about);
+        }
+        let answers: Vec<String> = answers.iter().map(ToString::to_string).collect();
+        let rows = sqlx::query(
+            "SELECT answer_id, source_id FROM kept_apart_records WHERE account_id = ? \
+             AND source_id IS NOT NULL AND answer_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(account.to_string())
+        .bind(serde_json::to_string(&answers).map_err(StoreError::backend)?)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        for row in &rows {
+            let its = about.entry(parsed(row, "answer_id")?).or_default();
+            its.insert(parsed(row, "source_id")?);
+        }
+        Ok(about)
     }
 
     /// Remembers that `transaction` began as a hold if `merged`, about to be merged into it,

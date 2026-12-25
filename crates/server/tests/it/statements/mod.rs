@@ -8,6 +8,7 @@
 
 mod any_order;
 mod asked_again;
+mod asked_once_parted;
 mod bills;
 mod corrections;
 mod guards;
