@@ -304,8 +304,9 @@ pub enum LedgerError {
 
 impl LedgerError {
     /// `self`, raised by work that commits in steps and had made `changed` changes by then.
+    /// Being cut short already says so, and that sending it again carries on.
     fn after(self, changed: u32) -> Self {
-        if changed == 0 {
+        if changed == 0 || matches!(self, Self::RuleCutShort) {
             return self;
         }
         Self::PartlyDone(Box::new(self))

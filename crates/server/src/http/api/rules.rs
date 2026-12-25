@@ -266,8 +266,8 @@ pub(super) async fn apply(
                    the rule: turn it off or correct it first, or it files new arrivals again. It \
                    goes on to its end if you leave before the answer, and calling again carries \
                    on where the server stopped it. Refused or failed after it had changed \
-                   something, it keeps the status and says `outcome` `unknown`. Needs `write`,and write on the rule's account, or on every account for a rule \
-                   without one. A rule since deleted needs write on every account.",
+                   something, it keeps the status and says `outcome` `unknown`. Needs `write`, \
+                   and write on the rule's account, or on every account for a rule without one. A rule since deleted needs write on every account.",
     security(("bearer" = [])),
     params(RulePath),
     responses(
