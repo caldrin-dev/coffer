@@ -483,6 +483,34 @@ async fn a_write_waits_for_the_one_before_it_that_waits_14_seconds_for_the_lock(
     world.all_given_back().await;
 }
 
+/// Of one credential only one write is in the line everyone shares, so it takes 12 to have 12.
+#[tokio::test]
+async fn writes_of_twelve_tokens_in_line_leave_reads_and_the_health_check_alone() {
+    let world = world().await;
+    let (reader, mut writers) = (world.asker().await, Vec::new());
+    for _ in 0..12 {
+        writers.push(world.asker().await);
+    }
+    let lock = world.server.store.begin().await.unwrap();
+    let write = |(number, asker): (usize, &Asker)| {
+        let group = json!({"name": format!("Group {number}")});
+        world.sent(asker, Method::POST, "/api/v1/category-groups", &group)
+    };
+    let writes: Vec<_> = writers.iter().enumerate().map(write).collect();
+    writers_in_line(&world.server.store, 12).await;
+    for uri in ["/api/v1/me", "/healthz"] {
+        let answer = answer(world.app(), reader.request(Method::GET, uri, &NO_BODY));
+        let (status, _) = tokio::time::timeout(WAIT, answer).await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{uri}");
+    }
+    writers_in_line(&world.server.store, 12).await;
+    drop(lock);
+    for write in writes {
+        assert_eq!(write.await.unwrap().0, StatusCode::CREATED);
+    }
+    world.all_given_back().await;
+}
+
 #[tokio::test]
 async fn places_come_back_when_the_client_leaves_and_on_a_panic() {
     let world = world().await;
