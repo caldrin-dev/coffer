@@ -271,6 +271,8 @@ async fn moving_a_record_out_says_that_the_orders_stayed() {
     assert_redirect(&world.post(&path, &form).await, &detail(posted));
     let without = format!("{}?orders_stayed_on={posted}", detail(posted));
     assert!(!world.page(&without).await.body.contains(STAYED), "none");
+    give(&world.server, posted, &[], person(world.alice.member)).await;
+    assert!(!world.page(&without).await.body.contains(STAYED), "emptied");
     give(&world.server, posted, &[X], person(world.alice.member)).await;
     let source = world.read(posted).await["sources"][0]["id"].clone();
     let form = [("source", source.as_str().unwrap())];

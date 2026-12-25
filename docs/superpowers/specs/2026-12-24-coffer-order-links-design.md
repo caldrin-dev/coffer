@@ -110,9 +110,10 @@ flags the two as possible duplicates instead.
 
 **Settled in step 4:**
 
-- `orders_stayed_on` is in the API's answer to an un-merge, `null` when orders went along or there are none. The new
-  purchase's page says it once, from its address, and believes that address only of a purchase of the same account that
-  has a list.
+- `orders_stayed_on` is in the API's answer to an un-merge, `null` when orders went along or the purchase it would name
+  holds no order now, a person's emptied list included. The new purchase's page says it once, from its address, and
+  believes that address only of a purchase of the same account that holds an order.
+- The other purchases with a purchase's numbers are the latest 20 of them, however many numbers each shares.
 - The warning page's address holds the purchase and the entry's random id, never the address it warns of. No request can
   make it show another, and coffer never redirects there. The page also leads out only by links without a referrer or
   an opener.

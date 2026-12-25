@@ -7,8 +7,9 @@ use std::fmt;
 
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::{Actor, Via};
+use coffer_domain::ids::TransactionId;
 use coffer_domain::orders::{EntryMark, Link, MAX_ORDERS, Order, SetBy};
-use coffer_domain::policy::AccountLevel;
+use coffer_domain::policy::{AccountLevel, authorize_account};
 use coffer_store::{Attribution, SaidBy, StoreTx, StoredOrders, TransactionRecord};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ use utoipa::ToSchema;
 use super::{AttributionView, TransactionView};
 use crate::canonical::orders::list_changed;
 use crate::http::problem::ProblemCode;
+use crate::ledger::unseen::views_in_tx;
 use crate::ledger::{Ledger, LedgerError};
 
 /// The most other purchases [`Ledger::others_with_orders`] names.
@@ -62,11 +64,11 @@ pub struct OrderView {
     pub mark: Option<EntryMark>,
 }
 
-/// Another purchase that holds an order of one, and which: two shipments, or a refund.
+/// Another purchase that holds orders of one, and which: two shipments, or a refund.
 #[derive(Debug)]
 pub struct OtherWithOrder {
-    /// The order's text, `site:number`.
-    pub order: String,
+    /// The texts of the orders both hold, `site:number`.
+    pub orders: Vec<String>,
     pub transaction: TransactionView,
 }
 
@@ -82,7 +84,8 @@ pub struct OthersWithOrders {
 impl Ledger {
     /// The other purchases the actor can read that hold an order of `transaction` by its number.
     /// An unchecked address finds none. It is for a page, and in no answer or revision: that
-    /// another account holds the order could be read there.
+    /// another account holds the order could be read there. All of it is read at one moment, with
+    /// one access.
     ///
     /// # Errors
     ///
@@ -102,19 +105,30 @@ impl Ledger {
         let access = self.access.resolve(actor).await?;
         let scope = access.scope(AccountLevel::Transactions);
         let limit = u32::try_from(MAX_OTHERS + 1).unwrap_or(u32::MAX);
-        let found = self
-            .store
-            .purchases_with_orders(&scope, transaction.id, &texts, limit)
-            .await?;
+        let mut read = self.store.begin_read().await?;
+        let found = read.purchases_with_orders(&scope, transaction.id, &texts, limit);
+        let mut found = found.await?;
         others.more = found.len() > MAX_OTHERS;
-        for (order, id) in found.into_iter().take(MAX_OTHERS) {
-            match self.get_transaction(actor, id).await {
-                Ok(transaction) => others.items.push(OtherWithOrder { order, transaction }),
-                // Merged or deleted since.
-                Err(LedgerError::NotFound) => {}
-                Err(err) => return Err(err),
-            }
+        found.truncate(MAX_OTHERS);
+        let ids: Vec<TransactionId> = found.iter().map(|(id, _)| *id).collect();
+        let mut records = read.transactions_by_id(&ids).await?;
+        let mut latest_first = Vec::with_capacity(found.len());
+        let mut orders = Vec::with_capacity(found.len());
+        for (id, held) in found {
+            // Each is there: the ids and the records are of one moment.
+            let record = records.remove(&id).ok_or(LedgerError::NotFound)?;
+            authorize_account(actor, &access, record.account, AccountLevel::Transactions)?;
+            latest_first.push(record);
+            orders.push(held);
         }
+        let views = views_in_tx(&mut read, &access, &latest_first).await?;
+        let items = orders.into_iter().zip(views);
+        others.items = items
+            .map(|(orders, transaction)| OtherWithOrder {
+                orders,
+                transaction,
+            })
+            .collect();
         Ok(others)
     }
 }

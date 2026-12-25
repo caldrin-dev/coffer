@@ -41,7 +41,7 @@ pub(super) struct OrdersState {
 
 impl OrdersState {
     /// With `stayed_on` as the page's address has it, which anyone can write: it is believed only
-    /// of a transaction of the same account that has a list.
+    /// of a transaction of the same account that holds an order.
     pub(super) async fn read(
         state: &AppState,
         session: &PageSession,
@@ -54,7 +54,7 @@ impl OrdersState {
         let stayed_on = match stayed_on {
             None => None,
             Some(id) => match state.ledger.get_transaction(&actor, id).await {
-                Ok(kept) => (kept.account == transaction.account && kept.orders_by.is_some())
+                Ok(kept) => (kept.account == transaction.account && !kept.orders.is_empty())
                     .then_some(kept.id),
                 Err(LedgerError::NotFound | LedgerError::Denied(_)) => None,
                 Err(err) => return Err(refused(err)),
@@ -159,7 +159,7 @@ fn order_item(
         li.item {
             div.item-main {
                 p.item-title { (site) " " span id=(id) { (number) } }
-                @for other in others.items.iter().filter(|other| other.order == order.order) {
+                @for other in others.items.iter().filter(|other| other.orders.contains(&order.order)) {
                     @let other = &other.transaction;
                     p.item-meta {
                         "Also paid by " a href=(detail_path(other.id)) { (title(other)) } ", "

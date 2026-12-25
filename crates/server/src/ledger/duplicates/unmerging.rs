@@ -29,8 +29,8 @@ pub struct Unmerged {
     #[serde(flatten)]
     pub created: TransactionView,
     /// The transaction the record left, when its orders all stayed there: a person changed them
-    /// since the merge, or they never came with one record. `null` when orders went along, or
-    /// there are none.
+    /// since the merge, or an agent gave them and they name no bank record. `null` when orders
+    /// went along, or that transaction holds none now.
     #[schema(required)]
     pub orders_stayed_on: Option<TransactionId>,
 }

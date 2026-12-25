@@ -609,8 +609,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
 - `POST /api/v1/transactions/{transaction_id}/unmerge` (`write`) moves one
   source record back into a transaction of its own. It restores what the bank reported, never what a person
   did: work a merge discarded, and a duplicate entered by hand, are only in the audit log, and a member
-  enters them again. The orders that came with the record go along, unless a person changed the list since: then
-  they stay, and `orders_stayed_on` in the answer names the transaction that has them (`null` otherwise). No sync asks about the two
+  enters them again. The orders that came with the record go along. They stay if a person changed the list since,
+  as do those an agent gave that name no bank record: `orders_stayed_on` in the answer then names the transaction
+  that has them (`null` otherwise, and when it holds none). No sync asks about the two
   again, unless a provider takes back a record of one or gives it a new id. What was answered about
   the record before a merge goes with it; an answer about the records together ends, and the
   transaction may come back with `possible_duplicate` set.

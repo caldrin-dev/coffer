@@ -24,7 +24,7 @@ use super::{
     transactions, world,
 };
 use crate::orders::{
-    PATH, WRITES, X, Y, Z, agent, fail_at, give, list, of, person, said, try_give,
+    PATH, WRITES, X, Y, Z, agent, fail_at, give, if_said, list, of, person, said, try_give,
 };
 
 /// A purchase of 20.00, one of 21.00, and the bank each came from.
@@ -456,11 +456,14 @@ async fn a_list_a_person_changed_since_the_merge_stays_whole_and_that_is_said() 
 
         let (apart, stayed) = two.unmerge(1).await;
 
-        assert!(stayed, "{case}: nobody is told");
+        // Nothing is said to have stayed where the purchase holds no order.
+        assert_eq!(stayed, !now.is_empty(), "{case}: said");
         assert_eq!(two.list(apart).await, None, "{case}");
         assert_eq!(two.list(two.kept).await, of("person", now), "{case}");
-        let on = two.said(two.kept, "transaction.unmerge", "orders_stayed_on");
-        assert_eq!(on.await.1, two.kept.to_string(), "{case}");
+        let server = &two.world.server;
+        let on = if_said(server, two.kept, "transaction.unmerge", "orders_stayed_on").await;
+        let expected = stayed.then(|| two.kept.to_string());
+        assert_eq!(on.map(|change| change.1), expected, "{case}: audited");
     }
 }
 
@@ -525,13 +528,20 @@ async fn an_un_merge_that_fails_leaves_the_orders_where_they_were() {
 /// and a retry with the same key says the same.
 #[tokio::test]
 async fn the_answer_to_an_un_merge_says_where_orders_stayed() {
-    for (given_since, orders) in [(true, &[X][..]), (false, &[X]), (false, &[])] {
+    // What came with the record, what a person gave since the merge, and whether it is said.
+    for (came, since, said_to_stay) in [
+        (&[X][..], Some(&[X][..]), true),
+        (&[X], None, false),
+        (&[], None, false),
+        (&[X], Some(&[]), false),
+    ] {
+        let given_since = since.is_some();
         let two = two().await;
-        if !orders.is_empty() {
-            two.give(two.gone, "agent", orders).await;
+        if !came.is_empty() {
+            two.give(two.gone, "agent", came).await;
         }
         assert!(is(&two.merge("agent", false).await, MERGED));
-        if given_since {
+        if let Some(orders) = since {
             two.give(two.kept, "person", orders).await;
         }
         let kept = get(&two.world, two.kept).await;
@@ -539,7 +549,7 @@ async fn the_answer_to_an_un_merge_says_where_orders_stayed() {
         let connection = two.links[1].connection;
         let source = sources.find(|one| one.connection == connection).unwrap().id;
 
-        let expected = if given_since {
+        let expected = if said_to_stay {
             json!(two.kept)
         } else {
             json!(null)

@@ -655,9 +655,9 @@ pub(super) async fn merge(
                    entered. Later syncs keep the two apart, unless a provider takes back a \
                    record of one or gives it a new id. Either may come back with \
                    `possible_duplicate` set about another transaction. The orders that came with \
-                   the record go with it, unless a person changed the list since: then they \
-                   stay, and `orders_stayed_on` names this transaction. Needs `write` on the \
-                   account. \
+                   the record go with it. They stay if a person changed the list since, as do \
+                   those an agent gave that name no bank record: `orders_stayed_on` then names \
+                   this transaction. Needs `write` on the account. \
                    With an `Idempotency-Key`, a retry of the same request within 24 hours \
                    returns the first response.",
     security(("bearer" = [])),

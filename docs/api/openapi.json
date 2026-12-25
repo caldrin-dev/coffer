@@ -14437,7 +14437,7 @@
           "transactions"
         ],
         "summary": "Moves a source record into a transaction of its own.",
-        "description": "Moves one of this transaction's source records into a new imported transaction of the same account, with the record's fields and no notes, splits, review or assignee: what a merge discarded doesn't come back, nor does a duplicate that was entered by hand. This transaction keeps its user state and shows the fields of its remaining records; a single split follows a new amount. One entered by hand can lose its only record: it is a manual transaction again, with the day, amount, description and memo that were entered. Later syncs keep the two apart, unless a provider takes back a record of one or gives it a new id. Either may come back with `possible_duplicate` set about another transaction. The orders that came with the record go with it, unless a person changed the list since: then they stay, and `orders_stayed_on` names this transaction. Needs `write` on the account. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response.",
+        "description": "Moves one of this transaction's source records into a new imported transaction of the same account, with the record's fields and no notes, splits, review or assignee: what a merge discarded doesn't come back, nor does a duplicate that was entered by hand. This transaction keeps its user state and shows the fields of its remaining records; a single split follows a new amount. One entered by hand can lose its only record: it is a manual transaction again, with the day, amount, description and memo that were entered. Later syncs keep the two apart, unless a provider takes back a record of one or gives it a new id. Either may come back with `possible_duplicate` set about another transaction. The orders that came with the record go with it. They stay if a person changed the list since, as do those an agent gave that name no bank record: `orders_stayed_on` then names this transaction. Needs `write` on the account. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response.",
         "operationId": "unmergeTransaction",
         "parameters": [
           {
@@ -26131,7 +26131,7 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/TransactionId",
-                    "description": "The transaction the record left, when its orders all stayed there: a person changed them\nsince the merge, or they never came with one record. `null` when orders went along, or\nthere are none."
+                    "description": "The transaction the record left, when its orders all stayed there: a person changed them\nsince the merge, or an agent gave them and they name no bank record. `null` when orders\nwent along, or that transaction holds none now."
                   },
                   {
                     "type": "null"

@@ -179,3 +179,40 @@ async fn a_search_finds_a_purchase_once_however_many_of_its_orders_match() {
     let counted = world.server.store.count_transactions(&filter).await;
     assert_eq!(counted.unwrap(), 2);
 }
+
+/// Twenty other purchases are named, the latest first, however many orders each shares, and more
+/// are said only when there are.
+#[tokio::test]
+async fn the_cap_on_the_others_counts_purchases_not_shared_orders() {
+    let shared: Vec<String> = (0..10).map(|n| format!("shop.example:N-{n:04}")).collect();
+    let shared: Vec<&str> = shared.iter().map(String::as_str).collect();
+    for (others, named, more) in [(3, 3, false), (MAX_OTHERS + 1, MAX_OTHERS, true)] {
+        let world = world().await;
+        let here = world.purchase().await;
+        let older = json!({"account": world.account, "posted_on": "2026-10-01",
+                           "minor_units": -500, "description": "EARLIER PURCHASE"});
+        let (status, older) = world.api("POST", "/api/v1/transactions", Some(older)).await;
+        assert_eq!(status, 201);
+        let older: TransactionId = older["id"].as_str().unwrap().parse().unwrap();
+        let mut all = vec![here, older];
+        for _ in 1..others {
+            all.push(world.purchase().await);
+        }
+        for id in &all {
+            assert_eq!(world.send(*id, &shared).await.0, 200);
+        }
+        let read = world.ledger.get_transaction(&world.alice, here).await;
+        let read = read.unwrap();
+        let found = world.ledger.others_with_orders(&world.alice, &read).await;
+        let found = found.unwrap();
+        let mut ids: Vec<_> = found.items.iter().map(|one| one.transaction.id).collect();
+        assert_eq!(ids.last() == Some(&older), !more, "{others}: the oldest");
+        ids.sort_by_key(ToString::to_string);
+        ids.dedup();
+        assert_eq!(
+            (found.items.len(), ids.len(), found.more),
+            (named, named, more),
+            "{others} others: listed, distinct, more"
+        );
+    }
+}
