@@ -20,6 +20,8 @@ mod entered_by_hand;
 mod error;
 mod forecast;
 mod found;
+#[cfg(any(test, feature = "testkit"))]
+mod fresh;
 mod future;
 mod fx;
 mod household;

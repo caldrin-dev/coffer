@@ -12,16 +12,11 @@ use coffer_store::{
     StoreError,
 };
 use jiff::Timestamp;
-use tempfile::TempDir;
+
+use crate::fresh::open;
 
 fn at(ms: i64) -> Timestamp {
     Timestamp::from_millisecond(ms).unwrap()
-}
-
-async fn open() -> (TempDir, Store) {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("coffer.db")).await.unwrap();
-    (dir, store)
 }
 
 fn new_member(username: &str, role: Role) -> NewMember {

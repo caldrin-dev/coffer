@@ -9,7 +9,8 @@ use coffer_domain::plan::ForecastSettings;
 use coffer_domain::policy::TokenAreas;
 use coffer_store::{AuditFilter, FoundDatabase, PageRequest, Store, StoreError};
 use jiff::Timestamp;
-use tempfile::TempDir;
+
+use crate::fresh::open;
 
 fn at(ms: i64) -> Timestamp {
     Timestamp::from_millisecond(ms).unwrap()
@@ -29,12 +30,6 @@ fn system() -> AuditActor {
     AuditActor::System {
         reason: "test".into(),
     }
-}
-
-async fn open() -> (TempDir, Store) {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("coffer.db")).await.unwrap();
-    (dir, store)
 }
 
 fn page(limit: u32, after: Option<String>) -> PageRequest {

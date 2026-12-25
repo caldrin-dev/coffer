@@ -14,7 +14,8 @@ use jiff::civil::date;
 use sqlx::SqlitePool;
 use sqlx::sqlite::SqliteConnectOptions;
 
-use crate::duplicates::{new_account, new_transaction, open};
+use crate::duplicates::{new_account, new_transaction};
+use crate::fresh::open;
 use crate::plan_tiers::migrations_up_to;
 
 /// Checks that `id` is known not to be `others`, and nothing else.
