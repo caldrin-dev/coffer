@@ -150,8 +150,8 @@ async fn a_question_between_two_without_records_hides_no_other() {
         tipped,
     };
     lunch.list(&[HOLD]).await;
-    let hold = json!({"duplicate": lunch.of("hold").await});
-    let (status, _) = merge(&lunch.world, between, hold).await;
+    let reported = json!({"duplicate": lunch.of("hold").await});
+    let (status, _) = merge(&lunch.world, between, reported).await;
     assert_eq!(status, StatusCode::OK);
     take_back(&lunch.world, &lunch.link, "hold").await;
     let one = json!({"duplicate": between, "discard_duplicate_state": true});
