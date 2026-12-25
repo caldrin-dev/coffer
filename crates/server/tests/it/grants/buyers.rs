@@ -712,7 +712,7 @@ async fn names_are_listed_a_page_at_a_time() {
     assert_eq!(theirs.status, StatusCode::OK, "{}", theirs.body);
     let by_agents = page("by=agents").await;
     let items = by_agents["items"].as_array().unwrap();
-    assert_ne!(items.as_slice(), []);
+    assert_ne!(items.len(), 0);
     assert!(items.iter().all(|one| one["said_by"]["agent"].is_string()));
     assert!(!named(&by_agents).contains(&"EVE card".to_owned()));
     let unlinked = page("unlinked=true").await;
