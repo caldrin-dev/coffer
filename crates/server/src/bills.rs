@@ -232,6 +232,31 @@ impl Household {
         unlinked_that_fit(tx, scope, (&amounts, &names), unreadable).await
     }
 
+    /// Every link there is, by what is to be done with it.
+    async fn parted(&self, tx: &mut StoreTx) -> Result<Parted, StoreError> {
+        let noted = tx.links_to_judge_again().await?;
+        let mut parted = Parted::default();
+        for one in &self.read {
+            match one {
+                ReadItem::Failing { links, paying, .. } => {
+                    parted.kept.extend(links);
+                    parted.taken.extend(paying);
+                }
+                ReadItem::Whole(bills) => {
+                    let judged = self.judged_again(tx, bills, &noted).await?;
+                    let again = keys(&judged);
+                    let links = bills.records.payments.iter().map(BillPaymentRecord::link);
+                    let stay = links.filter(|one| !again.contains(&(one.transaction, one.bill)));
+                    let (gone, stay): (Vec<_>, Vec<_>) = stay.partition(|link| self.is_gone(link));
+                    parted.judged.extend(judged);
+                    parted.gone.extend(gone);
+                    parted.kept.extend(stay);
+                }
+            }
+        }
+        Ok(parted)
+    }
+
     /// Brings coffer's own links to what the domain's rules say, and touches no other.
     ///
     /// A payment that none of the writes touched was judged before, so only what they changed can
@@ -246,29 +271,12 @@ impl Household {
         touched: &BillsTouched,
         unreadable: &mut BTreeSet<String>,
     ) -> Result<(), StoreError> {
-        let noted = tx.links_to_judge_again().await?;
-        let mut kept = Vec::new();
-        let mut gone = Vec::new();
-        let mut judged = Vec::new();
-        let mut taken = BTreeSet::new();
-        for one in &self.read {
-            match one {
-                ReadItem::Failing { links, paying, .. } => {
-                    kept.extend(links);
-                    taken.extend(paying);
-                }
-                ReadItem::Whole(bills) => {
-                    let again = self.judged_again(tx, bills, &noted).await?;
-                    let judges = keys(&again);
-                    let links = bills.records.payments.iter().map(BillPaymentRecord::link);
-                    let stay = links.filter(|one| !judges.contains(&(one.transaction, one.bill)));
-                    let (none, stay): (Vec<_>, Vec<_>) = stay.partition(|link| self.is_gone(link));
-                    judged.extend(again);
-                    gone.extend(none);
-                    kept.extend(stay);
-                }
-            }
-        }
+        let Parted {
+            mut kept,
+            mut gone,
+            judged,
+            taken,
+        } = self.parted(tx).await?;
         let since = self.since(tx, touched).await?;
         let mut may = self
             .may_pay(tx, BillPaymentScope::Touched, unreadable)
@@ -524,6 +532,19 @@ impl Household {
 }
 
 /// What tells each of `links` from every other.
+/// The links there are before anything is matched.
+#[derive(Default)]
+struct Parted {
+    /// Those nothing is asked of, which go on paying their bills.
+    kept: Vec<BillLink>,
+    /// coffer's own to a bill that is gone, whose payments may pay another.
+    gone: Vec<BillLink>,
+    /// Those to judge again.
+    judged: Vec<BillLink>,
+    /// The payments whose link can't be read.
+    taken: BTreeSet<TransactionId>,
+}
+
 fn keys(links: &[BillLink]) -> BTreeSet<(TransactionId, BillId)> {
     let links = links.iter();
     links.map(|one| (one.transaction, one.bill)).collect()

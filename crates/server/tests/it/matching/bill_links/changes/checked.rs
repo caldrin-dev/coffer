@@ -136,6 +136,22 @@ impl Bill {
         self.is_paid() || is_skipped
     }
 
+    /// Whether there is an order in which each link of `new` finds this open and is about what those
+    /// before it left.
+    fn takes_in_turn(&self, new: &[(&TransactionId, &Link)]) -> bool {
+        let paid: i64 = self.links.values().map(|link| link.amount_minor).sum();
+        let left = self.amount.unwrap_or(0) - paid;
+        let mut firsts = new.iter().enumerate();
+        new.is_empty()
+            || !self.is_closed()
+                && firsts.any(|(at, (payment, link))| {
+                    let mut with = self.clone();
+                    with.links.insert(**payment, (*link).clone());
+                    let others = [&new[..at], &new[at + 1..]].concat();
+                    is_about(link.amount_minor, left) && with.takes_in_turn(&others)
+                })
+    }
+
     /// The links that a person made.
     fn somebodys(&self) -> Links {
         let links = self.links.iter().filter(|(_, link)| is_somebodys(link));
@@ -581,20 +597,28 @@ impl Household<'_> {
             if was.links.get(payment) != Some(link) && !self.may_come(at, on, *payment, link) {
                 return Err("a bill has a payment that isn't its own");
             }
-            // The first that came found what was left before, and the last what all others leave.
-            let is_new = !was.links.contains_key(payment);
-            if is_new && link.basis == LinkBasis::Name && after.sells_more {
-                let left = [&was.links, &now.links].map(|links| {
-                    let others = links.iter().filter(|(other, _)| *other != payment);
-                    let paid: i64 = others.map(|(_, link)| link.amount_minor).sum();
-                    now.amount.unwrap_or(0) - paid
-                });
-                if !left.iter().any(|left| is_about(link.amount_minor, *left)) {
-                    return Err("a biller who also sells other things was paid by another amount");
-                }
-            }
+        }
+        if after.sells_more && !self.could_come_in_turn(&stays, &now) {
+            return Err("a biller who also sells other things was paid by another amount");
         }
         Ok(())
+    }
+
+    /// Whether the links that `now` has and `stays` hasn't could come one after the other, each to a
+    /// bill still open and about what was left of it at its turn. What is a transfer pays nothing of
+    /// a bill. What may be a duplicate goes on paying the one it is linked to.
+    fn could_come_in_turn(&self, stays: &Bill, now: &Bill) -> bool {
+        let new = now.links.iter();
+        let new = new.filter(|(payment, _)| !stays.links.contains_key(payment));
+        let mut so_far = Bill {
+            links: stays.links.clone(),
+            ..now.clone()
+        };
+        so_far.links.retain(|payment, _| {
+            let mark = self.payment(*payment).and_then(|one| one.mark);
+            !matches!(mark, Some(Mark::Transfer(_)))
+        });
+        so_far.takes_in_turn(&new.collect::<Vec<_>>())
     }
 
     fn payment(&self, id: TransactionId) -> Option<&Payment> {
