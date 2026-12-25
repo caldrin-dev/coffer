@@ -115,6 +115,10 @@ pub struct RuleApplied {
     /// How many of them it assigned.
     pub assigned: u32,
     pub left_alone: RuleLeftAlone,
+    /// Transactions it would have changed and left as they are, since each pays a bill of which a
+    /// member said that what was paid was all of it, and filing it would open that bill again.
+    /// Only an agent's run leaves any: tell the member. A dry run counts them in `would_change`.
+    pub kept_for_bills: u32,
 }
 
 impl RuleApplied {
@@ -311,6 +315,7 @@ impl Ledger {
                 result.changed += done.changed;
                 result.categorized += done.categorized;
                 result.assigned += done.assigned;
+                result.kept_for_bills += done.kept_for_bills;
                 tokio::time::sleep(PAUSE_BETWEEN_BATCHES).await;
             }
             after = page.last().map(|record| record.id);
@@ -329,6 +334,35 @@ impl Ledger {
     /// [`LedgerError::Auth`] when the actor stops holding; [`LedgerError::Denied`] on losing
     /// the right to change the rule; storage failures.
     pub async fn fill_rule_batch(
+        &self,
+        actor: &Actor,
+        id: RuleId,
+        batch: &[TransactionId],
+    ) -> Result<RuleApplied, LedgerError> {
+        let mut batch = batch.to_vec();
+        let mut kept_for_bills = 0;
+        loop {
+            // Refused whole for the payment of a bill that a member closed, so it goes on without.
+            let opened = match self.fill_rule_once(actor, id, &batch).await {
+                Err(LedgerError::OpensBill(opened)) => opened,
+                done => {
+                    return done.map(|done| RuleApplied {
+                        kept_for_bills,
+                        ..done
+                    });
+                }
+            };
+            let had = batch.len();
+            batch.retain(|one| !opened.are_paid_by(*one));
+            if batch.len() == had {
+                return Err(LedgerError::OpensBill(opened));
+            }
+            kept_for_bills += u32::try_from(had - batch.len()).unwrap_or(u32::MAX);
+        }
+    }
+
+    /// [`Self::fill_rule_batch`], all of `batch` or, if that opens a bill, nothing.
+    async fn fill_rule_once(
         &self,
         actor: &Actor,
         id: RuleId,

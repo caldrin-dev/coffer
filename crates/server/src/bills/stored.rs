@@ -1,6 +1,9 @@
 //! The bills as the stored links, answers and pauses say, by the rules of the bill matching design
 //! (§2, §8), for whoever reads them. Today's forecast has its own builder until step 9 of the
-//! design's plan, and nothing here writes.
+//! design's plan, and nothing here writes. `whole` reads those that members closed, before and after
+//! an agent's write.
+
+mod whole;
 
 use std::collections::{BTreeMap, BTreeSet};
 

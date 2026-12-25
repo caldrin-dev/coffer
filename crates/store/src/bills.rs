@@ -25,6 +25,7 @@ mod noted;
 mod owed;
 pub(crate) mod pauses;
 pub(crate) mod settled;
+pub(crate) mod whole;
 
 pub use first::AwaitsFirstMatching;
 pub use left_out::LinkLeftOut;

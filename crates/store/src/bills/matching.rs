@@ -8,6 +8,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use coffer_domain::bills::{BillId, BillLink, BillName, PaymentPart};
+use coffer_domain::identity::Actor;
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::CalendarMonth;
@@ -16,6 +17,7 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
 use super::naming::{BillMarkRecord, BillMarkState};
+use super::whole::WholeBill;
 use super::{BillPaymentRecord, BillRecords, bill, payment_from_row, records};
 use crate::convert::{int, parsed, parsed_opt, text, text_opt};
 use crate::open_tx;
@@ -43,6 +45,34 @@ pub trait BillMatcher: Debug + Send + Sync {
         &'t self,
         tx: &'t mut StoreTx,
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
+
+    /// The bills of [`StoreTx::bills_said_whole`], in that order, with what pays each now. Asked
+    /// before an agent writes anything.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    fn whole_bills<'t>(
+        &'t self,
+        _tx: &'t mut StoreTx,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<WholeBill>, StoreError>> + Send + 't>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Asked once what `agent` wrote is matched, with the bills as they were `before`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::OpensBill`] when one that was paid isn't any more: nothing may then be
+    /// committed. Backend failures.
+    fn keep_whole<'t>(
+        &'t self,
+        _tx: &'t mut StoreTx,
+        _agent: &'t Actor,
+        _before: &'t [WholeBill],
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// Which payments to read.

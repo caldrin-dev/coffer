@@ -97,4 +97,22 @@ impl AccessResolver {
             }
         }
     }
+
+    /// [`Self::resolve`] for work that holds the transaction `tx`, read in it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve`].
+    pub(crate) async fn resolve_in(
+        tx: &mut StoreTx,
+        actor: &Actor,
+    ) -> Result<AccountAccess, AuthError> {
+        match actor.via {
+            Via::Session(_) | Via::App(_) => Ok(account_access_for_scope(actor)),
+            Via::Agent { token, .. } => {
+                let grants = tx.token_grants(token).await?;
+                Ok(account_access_with_grants(actor, &grants))
+            }
+        }
+    }
 }

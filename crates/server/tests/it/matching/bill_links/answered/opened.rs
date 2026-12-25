@@ -1,0 +1,356 @@
+//! Alice said that 920 of 1,000 were all of the rent. Then her payment turned out to be a transfer, and
+//! coffer linked a later one by itself. Whatever an agent does to that later payment, or to what its
+//! link rests on, the bill she closed stays closed. The same writes open a bill that only an agent
+//! closed, so each of them is a way to open one.
+
+use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
+use coffer_server::secrets::SecretToken;
+
+use super::*;
+
+/// What coffer's link of the later payment rests on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rests {
+    /// Its amount, and it is filed under the rent.
+    Amount,
+    /// Its amount, and it isn't filed.
+    AmountUnfiled,
+    /// Its amount, and somebody typed it in.
+    AmountTyped,
+    /// The name that an agent confirmed.
+    Name,
+}
+
+/// A write that leaves the later payment paying the rent no more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Files,
+    FilesInPart,
+    FilesInABatch,
+    Merges,
+    Deletes,
+    LinksATransfer,
+    LeavesTheAccountOut,
+    GivesTheAccountAway,
+    TakesTheNameOff,
+    ChangesTheName,
+}
+
+const EVERY_WAY: [(Way, Rests); 11] = [
+    (Way::Files, Rests::Amount),
+    (Way::FilesInPart, Rests::Amount),
+    (Way::FilesInABatch, Rests::Amount),
+    (Way::Merges, Rests::AmountUnfiled),
+    (Way::Deletes, Rests::AmountTyped),
+    (Way::LinksATransfer, Rests::Amount),
+    (Way::LinksATransfer, Rests::Name),
+    (Way::LeavesTheAccountOut, Rests::Amount),
+    (Way::GivesTheAccountAway, Rests::Name),
+    (Way::TakesTheNameOff, Rests::Name),
+    (Way::ChangesTheName, Rests::Name),
+];
+
+/// The rent of November, closed by somebody's word and paid by a later payment.
+struct Closed {
+    rent: Rent,
+    savings: AccountId,
+    clothes: CategoryId,
+    later: TransactionId,
+}
+
+impl Closed {
+    async fn new(rests: Rests, by_member: bool) -> Self {
+        let rent = rent().await;
+        let savings = rent.world.funded("Savings", 1_000).await;
+        let clothes = rent.world.expense("Clothes").await;
+        if rests == Rests::Name {
+            let named = names_rent(&rent, &rent.world.admin, &["purchase"]).await;
+            assert_eq!(named.0, 200);
+        }
+        let first = rent.pay("2026-11-06", 920).await;
+        let mut whole = paid_by(NOVEMBER, first);
+        whole["answers"] = answer(NOVEMBER, "paid_in_full")["answers"].clone();
+        let by = if by_member {
+            rent.world.alice
+        } else {
+            rent.agent().await
+        };
+        rent.says(&by, whole).await.unwrap();
+        rent.mark_transfer(first, savings, 920).await;
+        assert_eq!(rent.status(NOVEMBER).await, "open");
+        let later = match rests {
+            Rests::Amount => rent.pay("2026-11-08", 1_000).await,
+            Rests::AmountUnfiled => {
+                let day = date(2026, 11, 8);
+                rent.insert(rent.checking, day, -1_000, "Purchase").await
+            }
+            Rests::AmountTyped => rent.type_in("2026-11-08", 1_000).await,
+            Rests::Name => rent.pay("2026-11-08", 900).await,
+        };
+        assert_eq!(rent.status(NOVEMBER).await, "paid");
+        Self {
+            rent,
+            savings,
+            clothes,
+            later,
+        }
+    }
+
+    async fn sends(
+        &self,
+        method: Method,
+        uri: &str,
+        token: &SecretToken,
+        body: &Value,
+    ) -> (StatusCode, Value) {
+        let body = (!body.is_null()).then_some(body);
+        let (status, text) = self.rent.world.send(method, uri, token, body).await;
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    async fn agent_sends(&self, method: Method, uri: &str, body: &Value) -> (StatusCode, Value) {
+        self.sends(method, uri, &self.rent.world.admin, body).await
+    }
+
+    /// The agent goes this way.
+    async fn go(&self, way: Way) -> (StatusCode, Value) {
+        let (rent, later) = (&self.rent, self.later);
+        let transaction = format!("/api/v1/transactions/{later}");
+        let account = format!("/api/v1/accounts/{}", rent.checking);
+        let filed = json!([{"category": self.clothes, "minor_units": -1_000}]);
+        match way {
+            Way::Files => {
+                let body = json!({"splits": filed});
+                self.agent_sends(Method::PATCH, &transaction, &body).await
+            }
+            Way::FilesInPart => {
+                let part = json!({"splits": [
+                    {"category": self.clothes, "minor_units": -400},
+                    {"category": rent.category, "minor_units": -600},
+                ]});
+                self.agent_sends(Method::PATCH, &transaction, &part).await
+            }
+            Way::FilesInABatch => {
+                let other = rent.type_in("2026-11-09", 100).await;
+                let body = json!({"operations": [
+                    {"id": other, "notes": "Socks"},
+                    {"id": later, "splits": filed},
+                ]});
+                let uri = "/api/v1/transactions/batch";
+                self.agent_sends(Method::POST, uri, &body).await
+            }
+            Way::Merges => {
+                let day = date(2026, 11, 8);
+                let kept = rent.insert(rent.checking, day, -900, "Other").await;
+                let uri = format!("/api/v1/transactions/{kept}/merge");
+                let body = json!({"duplicate": later});
+                self.agent_sends(Method::POST, &uri, &body).await
+            }
+            Way::Deletes => {
+                let none = Value::Null;
+                self.agent_sends(Method::DELETE, &transaction, &none).await
+            }
+            Way::LinksATransfer => {
+                let day = date(2026, 11, 8);
+                let shown = rent.world.server.store.get_transaction(later).await;
+                let moved = -shown.unwrap().amount_minor;
+                let inflow = rent.insert(self.savings, day, moved, "Received").await;
+                let body = json!({"outflow": later, "inflow": inflow});
+                let uri = "/api/v1/transfer-links";
+                self.agent_sends(Method::POST, uri, &body).await
+            }
+            Way::LeavesTheAccountOut => {
+                let body = json!({"include_in_forecast": false});
+                self.agent_sends(Method::PATCH, &account, &body).await
+            }
+            Way::GivesTheAccountAway => {
+                let body = json!({"belongs_to": "someone_else"});
+                self.agent_sends(Method::PATCH, &account, &body).await
+            }
+            Way::TakesTheNameOff => names_rent(rent, &rent.world.admin, &[]).await,
+            Way::ChangesTheName => names_rent(rent, &rent.world.admin, &["landlord"]).await,
+        }
+    }
+}
+
+/// Sends `words` as the names of the rent, all confirmed.
+async fn names_rent(rent: &Rent, token: &SecretToken, words: &[&str]) -> (StatusCode, Value) {
+    let listed = read(rent, "/api/v1/bill-names").await;
+    let mut items = listed["items"].as_array().unwrap().iter();
+    let revision = &items.find(|one| one["item"] == rent.item).unwrap()["revision"];
+    let names = words.iter();
+    let names =
+        names.map(|words| json!({"words": words, "sells_more": false, "state": "confirmed"}));
+    let names: Vec<Value> = names.collect();
+    let body = json!({"operations": [{"item": rent.item, "revision": revision, "names": names}]});
+    let sent = rent
+        .world
+        .send(Method::PUT, "/api/v1/bill-names", token, Some(&body));
+    let (status, text) = sent.await;
+    (status, serde_json::from_str(&text).unwrap())
+}
+
+/// What the refusal says, once it is sure that it is one.
+fn detail_of((status, problem): &(StatusCode, Value), case: &str) -> String {
+    assert_eq!(*status, 409, "{case}");
+    assert_eq!(problem["code"], "answered_by_member", "{case}");
+    problem["detail"].as_str().unwrap().to_owned()
+}
+
+/// Each way opens a bill that only an agent closed, and is refused, with nothing written, for one that
+/// Alice closed.
+#[tokio::test]
+async fn no_write_of_an_agents_opens_a_bill_that_a_member_closed() {
+    for (way, rests) in EVERY_WAY {
+        let case = format!("{way:?} {rests:?}");
+        let by_agent = Closed::new(rests, false).await;
+        let done = by_agent.go(way).await;
+        assert!(done.0.is_success(), "{case}: nobody's word is in the way");
+        assert_eq!(by_agent.rent.status(NOVEMBER).await, "open", "{case}");
+
+        let hers = Closed::new(rests, true).await;
+        let links = hers.rent.links().await;
+        let refused = hers.go(way).await;
+
+        let detail = detail_of(&refused, &case);
+        assert!(detail.contains(NOVEMBER), "{case}: which bill");
+        assert!(detail.contains("tell the member"), "{case}: what to do");
+        let is_named = detail.starts_with("operations[1]: ");
+        assert_eq!(is_named, way == Way::FilesInABatch, "{case}");
+        assert_eq!(hers.rent.status(NOVEMBER).await, "paid", "{case}");
+        assert_eq!(hers.rent.links().await, links, "{case}");
+    }
+}
+
+/// The payment is Alice's own link. That it only moved money between two accounts would open her bill as
+/// well, so it is hers to say.
+#[tokio::test]
+async fn no_agent_makes_the_payment_a_member_linked_a_transfer() {
+    let rent = rent().await;
+    let savings = rent.world.funded("Savings", 1_000).await;
+    let paid = rent.pay("2026-11-06", 920).await;
+    let mut whole = paid_by(NOVEMBER, paid);
+    whole["answers"] = answer(NOVEMBER, "paid_in_full")["answers"].clone();
+    rent.says(&rent.world.alice, whole).await.unwrap();
+    let day = date(2026, 11, 6);
+    let inflow = rent.insert(savings, day, 920, "Received").await;
+    let before = rent.stored().await;
+
+    let body = json!({"outflow": paid, "inflow": inflow});
+    let (world, uri) = (&rent.world, "/api/v1/transfer-links");
+    let (status, text) = world
+        .send(Method::POST, uri, &world.admin, Some(&body))
+        .await;
+
+    detail_of(&(status, serde_json::from_str(&text).unwrap()), "transfer");
+    assert!(rent.stored().await == before, "something changed");
+    let ledger = world.server.app_state().ledger;
+    let linked = ledger.create_transfer_link(&world.alice, paid, inflow, None);
+    linked.await.unwrap();
+    assert_eq!(rent.status(NOVEMBER).await, "open");
+}
+
+/// While the item is paused it has no bills, and coffer judges no link of it. An agent that files the
+/// payment meanwhile would open the bill once the item is taken up again.
+#[tokio::test]
+async fn a_pause_is_no_way_around() {
+    for way in [Way::Files, Way::LinksATransfer] {
+        let hers = Closed::new(Rests::Amount, true).await;
+        let rent = &hers.rent;
+        let item = format!("/api/v1/plan-items/{}", rent.item.as_str().unwrap());
+        let active = |is: bool| json!({"active": is});
+        let paused = hers
+            .agent_sends(Method::PATCH, &item, &active(false))
+            .await;
+        assert_eq!(paused.0, 200, "{way:?}");
+
+        let gone = hers.go(way).await;
+        let resumed = hers.agent_sends(Method::PATCH, &item, &active(true)).await;
+
+        let refused = if gone.0 == 409 { &gone } else { &resumed };
+        detail_of(refused, &format!("{way:?}"));
+        rent.change(&active(true)).await;
+        let is_whole = gone.0 == 409;
+        let state = if is_whole { "paid" } else { "open" };
+        assert_eq!(rent.status(NOVEMBER).await, state, "{way:?}");
+    }
+}
+
+/// A rule run by an agent leaves the payment as it is and says so, and files all the others. Alice's
+/// own run files it.
+#[tokio::test]
+async fn a_rule_run_by_an_agent_leaves_the_payment_of_a_members_bill() {
+    let hers = Closed::new(Rests::AmountUnfiled, true).await;
+    let rent = &hers.rent;
+    let day = date(2026, 11, 9);
+    let other = rent.insert(rent.checking, day, -300, "Purchase").await;
+    let rule = json!({"match_kind": "contains", "pattern": "purchase", "category": hers.clothes});
+    let made = hers.agent_sends(Method::POST, "/api/v1/rules", &rule).await;
+    assert_eq!(made.0, 201);
+    let uri = format!("/api/v1/rules/{}/apply", made.1["id"].as_str().unwrap());
+
+    let (status, run) = hers.agent_sends(Method::POST, &uri, &Value::Null).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(run["kept_for_bills"], 1);
+    assert_eq!(rent.status(NOVEMBER).await, "paid");
+    let store = &rent.world.server.store;
+    let filed = async |id| !store.get_transaction(id).await.unwrap().splits.is_empty();
+    assert!(filed(other).await, "the other purchase is filed");
+    assert!(!filed(hers.later).await, "hers isn't");
+
+    let ledger = rent.world.server.app_state().ledger;
+    let run = ledger.apply_rule(&rent.world.alice, id(&made.1["id"]));
+    assert_eq!(run.await.unwrap().kept_for_bills, 0);
+    assert!(filed(hers.later).await, "she may");
+    assert_eq!(rent.status(NOVEMBER).await, "open");
+}
+
+/// What a write says of the bill's own state isn't the only thing that changes: her payment counts
+/// again, takes its bill back, and the later one is free. The bill stays closed, so the agent may.
+#[tokio::test]
+async fn an_agent_may_change_what_pays_a_members_bill_while_it_stays_paid() {
+    let hers = Closed::new(Rests::Amount, true).await;
+    let rent = &hers.rent;
+    let listed = read(rent, "/api/v1/transfer-links").await;
+    let link = listed["items"][0]["id"].as_str().unwrap().to_owned();
+    let uri = format!("/api/v1/transfer-links/{link}");
+
+    let ended = hers.agent_sends(Method::DELETE, &uri, &Value::Null).await;
+
+    assert!(ended.0.is_success());
+    assert_eq!(rent.links().await, one(NOVEMBER, 920, "member"));
+    assert_eq!(rent.status(NOVEMBER).await, "paid");
+    assert_eq!(hers.go(Way::Files).await.0, 200);
+}
+
+/// A token for one account can't read the plan, so the refusal doesn't say which bill it is about.
+#[tokio::test]
+async fn a_token_for_one_account_is_not_told_which_bill() {
+    let hers = Closed::new(Rests::Amount, true).await;
+    let (world, scope) = (&hers.rent.world, Scope::Write);
+    let grant = TokenGrant {
+        target: GrantTarget::Account(hers.rent.checking),
+        level: AccountLevel::Write,
+    };
+    let token = world.server.agent_tokens.create(
+        &world.alice,
+        coffer_server::auth::Check::AssumedForTests,
+        coffer_server::auth::NewToken {
+            name: TokenName::parse("one account").unwrap(),
+            scope,
+            lifetime: None,
+            grants: vec![grant],
+            areas: coffer_server::testkit::unlimited_areas(scope),
+        },
+    );
+    let (_, token) = token.await.unwrap();
+    let uri = format!("/api/v1/transactions/{}", hers.later);
+    let filed = json!({"splits": [{"category": hers.clothes, "minor_units": -1_000}]});
+
+    let refused = hers.sends(Method::PATCH, &uri, &token, &filed).await;
+
+    let detail = detail_of(&refused, "one account");
+    assert!(!detail.contains("2026"), "it names no date");
+    assert!(!detail.contains(&hers.later.to_string()));
+}

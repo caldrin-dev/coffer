@@ -80,6 +80,22 @@ impl BillMatcher for Matcher {
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
         Box::pin(self.match_or_note(tx))
     }
+
+    fn whole_bills<'t>(
+        &'t self,
+        tx: &'t mut StoreTx,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<WholeBill>, StoreError>> + Send + 't>> {
+        Box::pin(self.read_whole(tx))
+    }
+
+    fn keep_whole<'t>(
+        &'t self,
+        tx: &'t mut StoreTx,
+        agent: &'t Actor,
+        before: &'t [WholeBill],
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        Box::pin(self.still_whole(tx, agent, before))
+    }
 }
 
 impl Matcher {

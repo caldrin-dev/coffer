@@ -94,6 +94,9 @@ impl Store {
         if actor.role == Role::Admin && parsed::<Role>(&row, "role")? != Role::Admin {
             return Err(StoreError::NoLongerAdmin);
         }
+        if actor.agent().is_some() {
+            tx.note_whole_bills(*actor).await?;
+        }
         Ok(tx)
     }
 

@@ -292,6 +292,9 @@ pub enum LedgerError {
     /// bill reads every account, so the text names the payment and the bills.
     #[error("{1}")]
     BillConflict(ProblemCode, String),
+    /// An agent's change, whatever it is of, would open bills that members closed.
+    #[error("{}", crate::bills::whose::opens(.0))]
+    OpensBill(OpenedBills),
     /// A bill said to be paid another way may have been paid by these payments, the closest in
     /// amount. Whoever answers for a bill reads every account.
     #[error(
@@ -382,12 +385,27 @@ impl LedgerError {
             },
         }
     }
+
+    /// `self`, raised as a whole batch was committed. If it opens a bill that a member closed, it is
+    /// the error of the operation that `which` says did.
+    fn of_batch(self, which: impl FnOnce(&OpenedBills) -> Option<usize>) -> Self {
+        let Self::OpensBill(opened) = &self else {
+            return self;
+        };
+        match which(opened) {
+            Some(index) => Self::operation(index, self),
+            None => self,
+        }
+    }
 }
 
 impl From<StoreError> for LedgerError {
     fn from(err: StoreError) -> Self {
-        // Through `AuthError`, which says what a write by an actor who is gone answers.
-        Self::from(AuthError::from(err))
+        match err {
+            StoreError::OpensBill(opened) => Self::OpensBill(opened),
+            // Through `AuthError`, which says what a write by an actor who is gone answers.
+            err => Self::from(AuthError::from(err)),
+        }
     }
 }
 
@@ -452,6 +470,12 @@ impl From<LedgerError> for Problem {
             LedgerError::Conflict(code, _) | LedgerError::BillConflict(code, _) => {
                 Self::new(StatusCode::CONFLICT, code, "Conflict").with_detail(message)
             }
+            LedgerError::OpensBill(_) => Self::new(
+                StatusCode::CONFLICT,
+                ProblemCode::AnsweredByMember,
+                "Conflict",
+            )
+            .with_detail(message),
             LedgerError::ChangedSince(_)
             | LedgerError::PartsBill(_)
             | LedgerError::MayHavePaid { .. }

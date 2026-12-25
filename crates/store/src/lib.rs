@@ -81,6 +81,7 @@ pub use bills::{
     BillPaymentScope, BillRecords, BillRefusalRecord, BillsTouched, BriefPayment, ItemBills,
     LATEST_REFUSED, LinkLeftOut, LinkMadeBy, PaymentRow, Readable, ReadableBills, RefusedBillName,
     SaidBy, WhyJudged,
+    whole::{OpenedBills, WholeBill},
 };
 pub use busy::{AtOnce, Busiest, BusyCredential, Credential, Going};
 pub use categories::{
@@ -190,6 +191,8 @@ pub struct StoreTx {
     pub(crate) tx: OpenTx,
     writer: Writer,
     matcher: Matcher,
+    /// Set for an agent's transaction, while there are bills that members closed.
+    before_agent: Option<bills::whole::BeforeAgent>,
     /// What [`changes::rows_changed`] said when it began.
     changed_before: i64,
 }

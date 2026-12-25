@@ -69,6 +69,7 @@ impl StoreTx {
             tx,
             writer,
             matcher,
+            before_agent: None,
             changed_before,
         })
     }
@@ -79,7 +80,9 @@ impl StoreTx {
     ///
     /// # Errors
     ///
-    /// Fails if the database rejects the commit, or half a matching can't be taken back.
+    /// Fails if the database rejects the commit, or half a matching can't be taken back;
+    /// [`StoreError::OpensBill`], with nothing written, when an agent's change would open a bill
+    /// that a member closed.
     pub async fn commit(mut self) -> Result<(), StoreError> {
         // The count takes SQLite's lock to write even when it finds nothing to count, and so may
         // the matching. A read has no turn for that: it would wait for a writer, or be refused

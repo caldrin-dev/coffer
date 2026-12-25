@@ -76,6 +76,8 @@ impl From<Ran> for RuleApplied {
                 zero_amount: ran.zero_amount,
                 earlier_rule: ran.earlier_rule,
             },
+            // A person's own run leaves none.
+            kept_for_bills: 0,
         }
     }
 }
