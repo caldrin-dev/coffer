@@ -2,12 +2,14 @@
 //! choose a name, the mark "approximate", and what either opens or closes of bills already linked.
 
 use std::collections::BTreeMap;
+use std::num::NonZero;
+use std::thread::available_parallelism;
 use std::time::Duration;
 
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::bills::{BillLink, words_since};
+use coffer_domain::bills::{Bill, BillLink, BillState, Bills, words_since};
 use coffer_domain::bills::{BillsInput, CommonWord, CommonWords, EARLY_DAYS};
-use coffer_domain::ids::PlannedItemId;
+use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{PlanDirection, PlanItemType, PlanSpending};
 use coffer_store::{
@@ -18,7 +20,7 @@ use jiff::Span;
 use jiff::civil::Date;
 
 use super::input;
-use super::kept::{Standing, every_date};
+use super::kept::every_date;
 use crate::ledger::LedgerError;
 use crate::tasks::{Outliving, Place};
 
@@ -27,9 +29,10 @@ use crate::tasks::{Outliving, Place};
 const COUNT_WAIT: Duration = Duration::from_secs(25);
 
 /// The places words are counted in: a few for the whole server, as each count keeps a processor
-/// busy and holds a year of payments.
+/// busy and holds a year of payments. One processor is left for all else, if there is another.
 pub(crate) fn count_places() -> Outliving {
-    Outliving::waiting(COUNT_WAIT)
+    let processors = available_parallelism().map_or(1, NonZero::get);
+    Outliving::at_most(processors.saturating_sub(1).max(1), COUNT_WAIT)
 }
 
 fn is_one_off(bills: &ItemBills) -> bool {
@@ -43,7 +46,7 @@ pub(crate) fn is_bill(bills: &ItemBills) -> bool {
     item.direction == PlanDirection::Outflow && (is_one_off(bills) || repeats)
 }
 
-/// Whether the item is marked approximate, from this month on or from one to come.
+/// Whether the item is marked approximate now. The mark counts for no month.
 pub(crate) fn is_approximate(bills: &ItemBills) -> bool {
     bills.said_mark().is_some_and(|mark| mark.approximate)
 }
@@ -122,8 +125,10 @@ async fn count_in<T: Send + 'static>(
     counted.map_err(|_| LedgerError::Internal("the words of payments can't be counted"))
 }
 
-/// How the bills of an item stand at one moment.
-pub(crate) struct BillsStanding(Standing);
+/// How the bills of an item stand at one moment, by the payments that count then, as whoever reads
+/// them is told. A payment that may be a duplicate or is a transfer closes none of them, and a
+/// paused item owes none.
+pub(crate) struct BillsStanding(BTreeMap<Date, Bill>);
 
 impl BillsStanding {
     /// # Errors
@@ -134,19 +139,50 @@ impl BillsStanding {
         bills: &ItemBills,
         day: Date,
     ) -> Result<Self, StoreError> {
-        let dates = every_date(bills, day);
-        Ok(Self(Standing::read(tx, bills, &dates, day).await?))
+        let linked = bills.records.payments.iter().map(|one| one.transaction);
+        let linked: Vec<TransactionId> = linked.collect();
+        // A payment may pay other items' bills too, and counts for no more than it is.
+        let links = tx.bill_payments_of(&linked).await?;
+        let links: Vec<BillLink> = links.iter().map(BillPaymentRecord::link).collect();
+        let scope = BillPaymentScope::These(&linked);
+        let rows = tx.payments_for_bills(scope).await?.rows;
+        let dates = input::at_kept_amounts(bills, every_date(bills, day));
+        let items = vec![input::bill_item(bills, dates)];
+        let read = Bills::new(&BillsInput {
+            payments: input::payments(rows, &links),
+            links,
+            ..input::without_payments(day, items, &[bills])
+        });
+        let bills = read.iter().map(|bill| (bill.id.on, bill.clone()));
+        Ok(Self(bills.collect()))
     }
 
     /// The days of the bills that were paid before and are open now.
     pub(crate) fn opened_since(&self, before: &Self) -> Vec<Date> {
-        self.0.opened_since(&before.0)
+        let was_paid = before.0.iter();
+        let was_paid = was_paid.filter(|(_, bill)| bill.state == BillState::Paid);
+        let opened = was_paid.filter(|(on, _)| self.0.get(on).is_some_and(is_open));
+        opened.map(|(on, _)| *on).collect()
     }
 
     /// The bills that were paid in part before and are closed now, each with what was left of it.
     pub(crate) fn closed_since(&self, before: &Self) -> Vec<(Date, Money)> {
-        self.0.closed_since(&before.0)
+        let was_open = before.0.iter();
+        let was_open = was_open.filter(|(_, bill)| is_open(bill) && bill.paid_minor > 0);
+        let closed = was_open.filter(|(on, _)| self.0.get(on).is_some_and(|bill| !is_open(bill)));
+        let left = closed.map(|(on, bill)| {
+            let left = Money {
+                minor_units: bill.left_minor,
+                currency: bill.amount.currency,
+            };
+            (*on, left)
+        });
+        left.collect()
     }
+}
+
+fn is_open(bill: &Bill) -> bool {
+    matches!(bill.state, BillState::Open | BillState::ToCome)
 }
 
 /// Writes `mark` of `bills`, and records it in `changes`.

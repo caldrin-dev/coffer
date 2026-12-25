@@ -2,6 +2,7 @@
 //! is kept with the link that closed it, so that stays paid while the link stands, and a payment
 //! that is linked after the mark is taken off pays what it is.
 
+use super::super::marked::Mark;
 use super::super::moved::{due, fortnightly, one_off};
 use super::*;
 
@@ -273,6 +274,90 @@ async fn a_mark_closes_a_bill_only_with_a_payment_that_counted_under_it() {
         rent.withdraw(paid, false).await;
         assert_eq!(rent.links().await, one(NOV_5, 300, "member"), "{what}");
         assert_eq!(rent.is_open().await, !is_given_back, "{what}");
+    }
+}
+
+/// 3.00 of the 10.00 count for nothing for now, so the mark closes nothing with them: the bill still
+/// holds all that 2.00 beside them, if there are any, leave of it. Once the 3.00 count again, they
+/// pay it whole as any payment under the mark does.
+async fn a_mark_says_what_it_closes_beside(what: WhyNot) {
+    for has_other in [false, true] {
+        let rent = rent().await;
+        let savings = rent.world.funded("Savings", 1_000).await;
+        let paid = rent.pay("2026-11-06", 300).await;
+        rent.agent_names(&[named("purchase", "confirmed")]).await;
+        if has_other {
+            rent.pay("2026-11-07", 200).await;
+        }
+        let said = match what {
+            WhyNot::Duplicate => {
+                rent.mark_duplicate(paid, true).await;
+                Some(Mark::Duplicate)
+            }
+            WhyNot::Transfer => Some(rent.mark_transfer(paid, savings, 300).await),
+            WhyNot::Withdrawn => {
+                rent.withdraw(paid, true).await;
+                None
+            }
+        };
+
+        let (status, saved) = rent.agent_marks(true).await;
+
+        assert_eq!(status, 200);
+        let frees = json!({"minor_units": 800, "currency": "USD"});
+        let closed = json!([{"item": rent.item, "due_on": NOV_5, "frees": frees}]);
+        let closed = if has_other { closed } else { json!([]) };
+        assert_eq!(saved["closes"], closed, "another: {has_other}");
+        match said {
+            Some(said) => rent.clear(paid, said).await,
+            None => rent.withdraw(paid, false).await,
+        }
+        rent.agent_marks(false).await;
+        assert!(!rent.is_open().await, "another: {has_other}");
+    }
+}
+
+/// Why a payment counts for nothing for now.
+#[derive(Clone, Copy)]
+enum WhyNot {
+    Duplicate,
+    Transfer,
+    Withdrawn,
+}
+
+#[tokio::test]
+async fn a_mark_closes_nothing_with_what_may_be_a_duplicate() {
+    a_mark_says_what_it_closes_beside(WhyNot::Duplicate).await;
+}
+
+#[tokio::test]
+async fn a_mark_closes_nothing_with_a_transfer() {
+    a_mark_says_what_it_closes_beside(WhyNot::Transfer).await;
+}
+
+#[tokio::test]
+async fn a_mark_closes_nothing_with_a_withdrawn_payment() {
+    a_mark_says_what_it_closes_beside(WhyNot::Withdrawn).await;
+}
+
+/// A member linked the payment under the mark, which is taken off since. The record that is kept
+/// instead is of another amount, so it pays only that.
+#[tokio::test]
+async fn a_merge_into_another_amount_hands_on_a_persons_link_without_the_closing() {
+    for (kept_amount, is_open) in [(300, false), (290, true)] {
+        let rent = rent().await;
+        let gone = rent.pay("2026-11-06", 300).await;
+        rent.member_names("purchase", true).await;
+        rent.link_by_hand(gone, date(2026, 11, 5), 300).await;
+        rent.member_names("purchase", false).await;
+        let kept = rent.pay("2026-11-07", kept_amount).await;
+
+        let ledger = rent.world.server.app_state().ledger;
+        let merged = ledger.merge(&rent.world.alice, kept, gone, true).await;
+        merged.unwrap();
+
+        assert_eq!(rent.links().await, one(NOV_5, kept_amount, "member"));
+        assert_eq!(rent.is_open().await, is_open, "{kept_amount}");
     }
 }
 

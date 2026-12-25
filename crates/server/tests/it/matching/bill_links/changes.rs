@@ -7,10 +7,10 @@ mod checked;
 use coffer_domain::bills::{BillAnswer, BillSaid};
 use coffer_domain::plan::{CalendarMonth, SettlementKind};
 use coffer_server::ledger::LedgerError;
-use coffer_server::ledger::bill_names::{BillNameInput, BillNamesInput};
+use coffer_server::ledger::bill_names::{BillNameInput, BillNamesInput, NameState};
 use coffer_store::BillAnswerRecord;
 
-use self::checked::{Approximate, Household, Item, LinksOf, Payment, Said, Step};
+use self::checked::{Approximate, Household, Item, LinksOf, NAMES, Payment, Said, Step};
 use super::marked::Mark;
 use super::*;
 
@@ -155,9 +155,13 @@ impl Life {
         let (world, checking) = (&self.rent.world, self.rent.checking);
         let typed = world.spend_linked(checking, &on, amount_minor, category, &Value::Null);
         let paid = id(&typed.await);
-        if !has_name {
-            self.rent.reads(paid, "Grocer").await;
-        }
+        // Any of the names an item can have fits the one.
+        let text = if has_name {
+            NAMES.join(" ")
+        } else {
+            "Grocer".to_owned()
+        };
+        self.rent.reads(paid, &text).await;
         self.rent.hand_to_bank(paid).await;
         self.payments.push(Payment {
             id: paid,
@@ -394,6 +398,36 @@ impl Life {
         is_done.then_some(Step::Approximate { at, said })
     }
 
+    /// A member or an agent gives the item that has a name another instead, which fits the same
+    /// payments.
+    async fn rename(&self, chance: &mut Chance, before: &[Item; 2]) -> Option<Step> {
+        let Some(at) = before.iter().position(|item| !item.names.is_empty()) else {
+            return Some(Step::Nothing);
+        };
+        let mut others = NAMES.to_vec();
+        others.retain(|name| !before[at].names.contains(*name));
+        let words = chance.of(&others);
+        let world = &self.rent.world;
+        let actor = chance.of(&[&self.agent, &world.alice, &world.alice]);
+        let ledger = world.server.app_state().ledger;
+        let listed = ledger.bill_names(actor).await.unwrap().items;
+        let mut listed = listed.into_iter();
+        let bill = listed.find(|one| one.item == self.items[at]).unwrap();
+        let asked = BillNamesInput {
+            item: bill.item,
+            revision: bill.revision,
+            names: vec![BillNameInput {
+                words: words.to_owned(),
+                sells_more: false,
+                state: NameState::Confirmed,
+            }],
+            approximate: None,
+            proposes_approximate: false,
+        };
+        let is_done = was_done(ledger.set_bill_names(actor, vec![asked]).await);
+        is_done.then_some(Step::Renamed { at, words })
+    }
+
     async fn change(&self, chance: &mut Chance, before: &[Item; 2]) -> Option<Step> {
         let at = chance.below(2);
         let patch = self.patch(chance, before[at].is_one_off);
@@ -425,6 +459,7 @@ impl Life {
             9 => ("settle", self.settle(chance).await),
             10 | 11 => ("mark", Some(self.mark(chance).await)),
             12 | 13 => ("approximate", self.say_approximate(chance).await),
+            14 => ("rename", self.rename(chance, &before).await),
             _ => ("change", self.change(chance, &before).await),
         };
         let after = self.read().await;

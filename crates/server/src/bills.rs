@@ -21,6 +21,7 @@ use std::time::Duration;
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::bills::{
     BillId, BillLink, BillName, DueDate, EARLY_DAYS, LinkBasis, SAME_AMOUNT_DAYS, match_payments,
+    still_stands,
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
@@ -286,7 +287,18 @@ impl Household {
         let is_unread = |link: &BillLink| {
             !unreadable.is_empty() && unreadable.contains(&link.transaction.to_string())
         };
-        let (stay, mut judged): (Vec<_>, Vec<_>) = judged.into_iter().partition(is_unread);
+        let (stay, judged): (Vec<_>, Vec<_>) = judged.into_iter().partition(is_unread);
+        kept.extend(stay);
+        // What still stands is as if nothing had touched it, before anything is matched.
+        let stand = self.those_that_stand(&judged, &payments);
+        for link in &stand {
+            tx.judge_link_again(link, None).await?;
+            self.rest_on_name(tx, link).await?;
+        }
+        let mut judged = judged;
+        judged.retain(|link| !stand.contains(link));
+        let (none, stay): (Vec<_>, Vec<_>) = stand.into_iter().partition(|link| self.is_gone(link));
+        gone.extend(none);
         kept.extend(stay);
         let held = kept.iter().filter(|link| is_unread(link));
         let held: BTreeSet<BillId> = held.map(|link| link.bill).collect();
@@ -305,20 +317,6 @@ impl Household {
         input.payments = input::payments(payments, &kept);
         input.links = kept;
         let mut made: Vec<BillLink> = Vec::new();
-        if judged.iter().any(|old| old.closes) {
-            // A link that would be made again as it was stands, and closes its bill as before. So
-            // the bill takes no other payment.
-            let again = match_payments(&input);
-            let stands = |old: &&BillLink| {
-                let mut again = again.iter().map(|new| BillLink {
-                    closes: true,
-                    ..*new
-                });
-                again.any(|new| new == **old)
-            };
-            made.extend(judged.iter().filter(stands));
-            input.links.extend(&made);
-        }
         let mut since = since.unwrap_or(Date::MAX);
         loop {
             let new = match_payments(&input);
@@ -350,6 +348,38 @@ impl Household {
         gone.retain(|link| made.iter().any(|new| new.transaction == link.transaction));
         judged.extend(gone);
         self.write(tx, now, judged, made).await
+    }
+
+    /// Those of `judged` that stand, by what their own payment among `rows`, bill and names are now.
+    /// No other link has a say in it but for how much of the bill it pays. One somebody refused
+    /// doesn't stand, nor one by amount whose payment counts towards a goal.
+    fn those_that_stand(&self, judged: &[BillLink], rows: &[PaymentRow]) -> Vec<BillLink> {
+        let by_name = judged.iter().filter(|link| link.basis == LinkBasis::Name);
+        let by_name: Vec<BillLink> = by_name.copied().collect();
+        let of: BTreeSet<_> = judged.iter().map(|link| link.transaction).collect();
+        let rows = rows.iter().filter(|row| of.contains(&row.transaction));
+        let payments = input::payments(rows.cloned().collect(), &by_name);
+        let stands = |link: &&BillLink| {
+            let item = link.bill.item;
+            let Some(bills) = whole(&self.read).find(|one| one.item.id == item) else {
+                return false;
+            };
+            let mut payments = payments.iter();
+            let payment = payments.find(|one| one.transaction() == link.transaction);
+            let mut refused = bills.records.refusals.iter();
+            if refused.any(|one| one.transaction == link.transaction) {
+                return false;
+            }
+            let others = bills.records.payments.iter();
+            let others = others
+                .filter(|one| one.bill == link.bill && one.transaction != link.transaction)
+                .map(|one| i128::from(one.amount_minor));
+            let mut dates = self.dates[&item].iter();
+            let due = dates.find(|due| due.on() == link.bill.on);
+            let names = input::confirmed(&bills.records.names);
+            payment.is_some_and(|payment| still_stands(link, payment, due, &names, others.sum()))
+        };
+        judged.iter().filter(stands).copied().collect()
     }
 
     /// Writes the links `made`, and takes back those `judged` again that aren't among them.

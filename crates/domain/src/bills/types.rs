@@ -165,6 +165,11 @@ impl BillPayment {
         })
     }
 
+    #[must_use]
+    pub fn transaction(&self) -> TransactionId {
+        self.transaction
+    }
+
     /// What was paid, above 0.
     #[must_use]
     pub fn amount(&self) -> Money {

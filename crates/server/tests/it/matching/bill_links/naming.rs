@@ -5,6 +5,7 @@
 mod load;
 mod mark;
 mod members;
+mod replaced;
 
 use axum::http::StatusCode;
 use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};

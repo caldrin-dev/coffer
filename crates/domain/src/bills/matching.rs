@@ -8,7 +8,7 @@ use super::SAME_AMOUNT_DAYS;
 use super::book::{Book, Paid, Standing, days_from};
 use super::may_be::NotLinked;
 use super::names::BillName;
-use super::types::{BillId, BillLink, BillsInput, DueDate, LinkBasis};
+use super::types::{BillId, BillLink, BillPayment, BillsInput, DueDate, LinkBasis};
 
 /// From this percentage of what is left of a date a payment is about that amount. That chooses
 /// between dates, and is asked of a biller who sells other things. It closes nothing.
@@ -55,6 +55,57 @@ pub fn match_payments(input: &BillsInput) -> Vec<BillLink> {
         // A link closes a bill, which can leave one bill for a payment that had two.
         if made.len() == before {
             return made;
+        }
+    }
+}
+
+/// Whether coffer's own `link` to `payment` stands although something it rests on changed. `due` is
+/// its bill, `None` once the plan has no such date, `names` are those its item has confirmed now, and
+/// `others_minor` is what other payments are linked to the bill for.
+///
+/// This looks at the one link alone. Its payment paid this bill, so whether that is the nearest
+/// date, whether another bill's name fits too and what else is open isn't asked again. So no other
+/// link, and no order in which links are read, can take one from a bill that is paid.
+///
+/// A link by name stands while one of the names fits, and the amount could be the bill's: up to what
+/// a name pays at most, or about the amount, or about what the others leave of it, where the biller
+/// also sells other things. A link by amount stands while the payment is filed as the bill is. Of
+/// another amount than its link, it is another payment.
+#[must_use]
+pub fn still_stands(
+    link: &BillLink,
+    payment: &BillPayment,
+    due: Option<&DueDate>,
+    names: &[BillName],
+    others_minor: i128,
+) -> bool {
+    let is_same = link.transaction == payment.transaction
+        && link.amount_minor == payment.amount.minor_units
+        && due.is_none_or(|due| due.amount.currency == payment.amount.currency);
+    if !is_same {
+        return false;
+    }
+    let paid = i128::from(link.amount_minor);
+    match link.basis {
+        LinkBasis::Member | LinkBasis::Agent => true,
+        LinkBasis::Exact => {
+            due.is_some_and(|due| due.amount == payment.amount && is_filed_as(payment, due))
+        }
+        LinkBasis::Name => {
+            let name = BillName::deciding(names, &payment.words);
+            let Some(name) = name.filter(|_| !payment.words.is_typed()) else {
+                return false;
+            };
+            due.is_none_or(|due| {
+                let whole = i128::from(due.amount.minor_units);
+                if name.sells_more() {
+                    [whole, whole - others_minor].into_iter().any(|left| {
+                        (left * ABOUT_PERCENT..=left * MOST_OF_REST_PERCENT).contains(&(paid * 100))
+                    })
+                } else {
+                    paid * 100 <= whole * MOST_PERCENT
+                }
+            })
         }
     }
 }
@@ -198,7 +249,11 @@ fn nearness(paid: &Paid<'_>, bill: &Standing<'_>) -> (i64, Date) {
 
 /// Whether all of it is filed in the bill's category or not filed yet.
 pub(super) fn is_in_category(paid: &Paid<'_>, due: &DueDate) -> bool {
-    let mut parts = paid.payment.parts.iter();
+    is_filed_as(paid.payment, due)
+}
+
+fn is_filed_as(payment: &BillPayment, due: &DueDate) -> bool {
+    let mut parts = payment.parts.iter();
     parts.all(|part| part.category.is_none() || part.category == due.category)
 }
 

@@ -124,27 +124,6 @@ impl Standing {
         })
     }
 
-    /// The days of the bills that were paid, as `before` says, and are open now.
-    pub(super) fn opened_since(&self, before: &Self) -> Vec<Date> {
-        let opened = self.open.iter().copied();
-        opened.filter(|on| before.paid.contains_key(on)).collect()
-    }
-
-    /// The bills that were paid in part, as `before` says, and are closed now, each with what was
-    /// left of it.
-    pub(super) fn closed_since(&self, before: &Self) -> Vec<(Date, Money)> {
-        let was_open = before.open.iter().filter(|on| !self.open.contains(on));
-        let closed = was_open.filter_map(|on| {
-            let bill = before.bills.get(on).filter(|bill| bill.paid_minor > 0)?;
-            let left = Money {
-                minor_units: bill.left_minor,
-                currency: bill.amount.currency,
-            };
-            Some((*on, left))
-        });
-        closed.collect()
-    }
-
     /// Whether coffer judges its own `link` again for `why`. Every path asks this, and one that has
     /// no reason judges nothing. The plan's change is a reason only while the bill is open: one that
     /// is closed stays so, and one that has no date any more keeps what was paid of it.

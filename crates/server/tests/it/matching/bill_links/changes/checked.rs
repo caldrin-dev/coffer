@@ -13,15 +13,14 @@ use jiff::civil::{Date, date};
 
 use super::super::marked::Mark;
 
-/// The one name an item can have, as coffer folds it.
-const NAME: &str = "purchase";
+/// The names an item can have, one at a time, as coffer folds them. Each fits every payment that has
+/// a name.
+pub(super) const NAMES: [&str; 3] = ["purchase", "company", "limited"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Link {
     amount_minor: i64,
     basis: LinkBasis,
-    /// The name it rests on.
-    name: Option<String>,
     /// Whether it pays its bill whole, whatever its amount.
     closes: bool,
 }
@@ -85,6 +84,12 @@ pub(super) enum Step {
         at: usize,
         said: Approximate,
     },
+    /// The name of an item was replaced by these words, which fit the same payments. That is no
+    /// reason for a link to go.
+    Renamed {
+        at: usize,
+        words: &'static str,
+    },
 }
 
 /// A payment as the steps so far left it.
@@ -146,7 +151,9 @@ fn is_somebodys(link: &Link) -> bool {
 pub(super) struct Item {
     pub is_one_off: bool,
     pub is_active: bool,
-    is_named: bool,
+    pub names: BTreeSet<String>,
+    /// The name that each link by one rests on.
+    rests_on: BTreeMap<TransactionId, Option<String>>,
     planned: BTreeMap<Date, i64>,
     /// The category of each month, by its first day.
     categories: BTreeMap<Date, CategoryId>,
@@ -184,14 +191,17 @@ impl Item {
             month = month.next();
         }
         let mut links: BTreeMap<Date, Links> = BTreeMap::new();
+        let mut rests_on = BTreeMap::new();
         for one in &stored.records.payments {
-            let name = tx.name_behind_link(&one.link()).await.unwrap();
             let link = Link {
                 amount_minor: one.amount_minor,
                 basis: one.made_by.basis(),
-                name,
                 closes: one.closes,
             };
+            if link.basis == LinkBasis::Name {
+                let name = tx.name_behind_link(&one.link()).await.unwrap();
+                rests_on.insert(one.transaction, name);
+            }
             let of_day = links.entry(one.bill.on).or_default();
             of_day.insert(one.transaction, link);
         }
@@ -204,10 +214,12 @@ impl Item {
             (one.answer.bill.on, said)
         });
         let kept = stored.records.amounts.iter();
+        let names = stored.records.names.iter();
         Self {
             is_one_off,
             is_active: stored.item.active,
-            is_named: !stored.records.names.is_empty(),
+            names: names.map(|one| one.name.to_string()).collect(),
+            rests_on,
             planned,
             categories,
             links,
@@ -381,6 +393,23 @@ impl Household<'_> {
         if after.approximate != approximate {
             return Err("the mark isn't what was said last, or is somebody else's");
         }
+        let names = match step {
+            Step::Renamed { at: of, words } if of == at => BTreeSet::from([words.to_owned()]),
+            _ => before.names.clone(),
+        };
+        if after.names != names {
+            return Err("the names aren't what was said last");
+        }
+        // What a pause or a mark puts off is judged once it is over.
+        let is_judged = |payment: &TransactionId| {
+            let marked = self.payment(*payment).and_then(|one| one.mark);
+            after.is_active && marked.is_none()
+        };
+        let mut resting = after.rests_on.iter();
+        let is_there = |name: &Option<String>| name.as_ref().is_some_and(|one| names.contains(one));
+        if resting.any(|(payment, name)| is_judged(payment) && !is_there(name)) {
+            return Err("a link rests on a name that its item doesn't have");
+        }
         let mut expected = before.moved(after)?;
         for (on, bill) in &mut expected {
             self.happens(at, *on, bill, step);
@@ -399,7 +428,7 @@ impl Household<'_> {
         let before = &self.before[item];
         let is_november = day.first_of_month() == date(2026, 11, 1);
         match step {
-            Step::Nothing | Step::Changed => {}
+            Step::Nothing | Step::Changed | Step::Renamed { .. } => {}
             Step::Linked {
                 payment,
                 at,
@@ -410,7 +439,6 @@ impl Household<'_> {
                     let link = Link {
                         amount_minor,
                         basis: LinkBasis::Member,
-                        name: None,
                         closes: before.is_approximate(),
                     };
                     bill.links.insert(payment, link);
@@ -530,7 +558,6 @@ impl Household<'_> {
         let Link {
             amount_minor,
             basis,
-            name,
             closes,
         } = link;
         let after = &self.after[at];
@@ -543,12 +570,10 @@ impl Household<'_> {
             && payment.mark.is_none()
             && !payment.is_a_goals
             && match basis {
-                LinkBasis::Name => {
-                    after.is_named && payment.has_name && name.as_deref() == Some(NAME)
-                }
+                LinkBasis::Name => !after.names.is_empty() && payment.has_name,
                 LinkBasis::Exact => {
                     let is_whole = after.bill(on).amount == Some(*amount_minor);
-                    is_whole && !after.is_named && after.is_of(on, payment.category)
+                    is_whole && after.names.is_empty() && after.is_of(on, payment.category)
                 }
                 LinkBasis::Member | LinkBasis::Agent => false,
             }
