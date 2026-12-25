@@ -1548,7 +1548,9 @@ When a change fails, `outcome` says what became of it:
 | `unknown` | The change may have been made, or part of it | Send it again only with its `Idempotency-Key`; otherwise read first |
 | absent | An ordinary refusal, such as a 404 or a 422, or a failed read | Do what `detail` says; a read can always be sent again |
 
-No answer at all counts as `unknown`. `not_started` comes with `request_timeout` (408: the
+No answer at all counts as `unknown`. `not_started` comes with `rate_limited`
+(429: this token already has 32 requests in progress, of which 8 run and the others wait),
+`request_timeout` (408: the
 request's body took too long to arrive), `sync_rate_limited` (429), the `busy` (503) of a change to
 a connection, or of a rule's run or its undoing, that got no place in time, and a tool refused because too many are running. Every other 5xx of
 a change is `unknown`, and so is any tool that ran out of time, one that only reads included: send

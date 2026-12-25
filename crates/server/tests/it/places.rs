@@ -502,12 +502,14 @@ async fn a_rules_run_keeps_its_places_until_it_has_ended() {
     let rule = json!({"match_kind": "contains", "pattern": "SHOP", "category": category});
     let rule = made("/api/v1/rules", rule).await;
 
-    let task = "running a rule";
-    let begun = event_signal("goes on whether or not its request does", "task", task);
+    let begun = event_signal("a rule asks for a place to work in", "rule", &rule);
+    let _ = world.server.store.take_busiest();
     let lock = world.server.store.begin().await.unwrap();
     let uri = format!("/api/v1/rules/{rule}/apply");
     let sent = world.sent(&asker, Method::POST, &uri, &Value::Null);
     tokio::time::timeout(WAIT, begun.notified()).await.unwrap();
+    // The run is in its own task by the time it waits in line to write.
+    eventually(|| world.server.store.take_busiest().writers_in_line > 0).await;
     sent.abort();
     assert!(sent.await.unwrap_err().is_cancelled());
     assert_eq!(world.entered(&asker), 1, "the rule still runs");
