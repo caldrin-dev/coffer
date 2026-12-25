@@ -48,7 +48,7 @@ impl PartialSchema for AssigneeChoice {
     fn schema() -> RefOr<Schema> {
         ObjectBuilder::new()
             .schema_type(Type::String)
-            .description(Some("an active member's id, or `automatic`"))
+            .description(Some("a member's id, or `automatic`"))
             .into()
     }
 }

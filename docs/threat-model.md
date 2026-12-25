@@ -548,7 +548,10 @@
     - *Who bought.* The `assignee` filter and spending by person answer who a purchase is shown to be by, worked out
       from the stored assignee, what a person said a bank's name for the buyer is, and whose the account is
       (`docs/superpowers/specs/2026-12-24-coffer-buyers-design.md` §2). A token with `transactions` on some accounts
-      learns that of their purchases alone. A link for the household says there which member a name is, whoever said it
+      learns that of their purchases alone. It is served as `person`, in the short answer too, and is part of the
+      `revision`: a link or a holder that changes it makes an edit decided on the old revision a 409. An agent with
+      `review` can choose a member or nobody over the bank's name, or forget with `automatic` what a person chose.
+      This is accepted: each is audited with its token, and none changes a link or a holder. A link for the household says there which member a name is, whoever said it
       and for whichever account they had in mind. Only a person links a name or sets holders, whatever a token's scope,
       and the bank's name reaches the audit log, never a log or an error.
     - *Orders.* A token with `review` can give a purchase up to 10 shop orders, an https address coffer doesn't

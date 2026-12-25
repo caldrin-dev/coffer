@@ -207,12 +207,29 @@ this?", then "Always, or since a date?".
   by account and `buyer_key`.
 - Query plans and times are checked over 20,000 purchases, most a holder's: a rare and a common person, a count, a deep
   page, spending. The unfiltered review count works out no person.
-- **Measured on 2026-12-25**, 20,000 purchases on 10 accounts with 3 holder periods each, 15% with a bank's name, 5% set
-  by hand, the medians of 5 runs of these queries alone in SQLite 3.54: a page of 50 unfiltered under 0.1 ms, of a common
-  person 0.6 ms, of a rare one (5 purchases) 14.5 ms, of nobody 0.8 ms, a deep page 0.1 ms, a count 8.9 ms, spending by
-  person over everything 14.8 ms, the unfiltered review count 0.2 ms from its index alone. The filter reads
-  purchases in the page's order (`transactions_posted_id`), and each looks up its link
-  (`buyer_links_key_account`) or its period (the primary keys): no table of links or holders is scanned.
+- **Measured on 2026-12-25** through the store's own queries, optimized (`opt-level` 3): 20,000 filed purchases on 10
+  accounts, 15% with a bank's name, 5% set by hand. After the change, 3 household links and 3 holder periods an account:
+  15,628 purchases are Ada's, 5 are Dan's. Each time is the median of 11 runs in one process on a developer's Mac that
+  other builds were using.
+
+  | | Before | After |
+  |---|---|---|
+  | Page of 50, unfiltered | 0.42 ms | 0.47 ms |
+  | Page of 200, unfiltered | 1.24 ms | 1.36 ms |
+  | Page of 50 after 15,000 others | 0.75 ms | 0.77 ms |
+  | Count, unfiltered | 0.10 ms | 0.10 ms |
+  | Count of the review queue | 0.22 ms | 0.23 ms |
+  | Spending, one month (868 purchases) | 5.6 ms | 6.3 ms |
+  | Spending, everything | 140 ms | 152 ms |
+
+  | After, narrowed to | Page of 50 | Count | Spending, everything |
+  |---|---|---|---|
+  | Ada, common | 0.48 ms (0.88 ms after 12,000 others) | 8.3 ms | 161 ms |
+  | Dan, rare | 10.5 ms | 8.1 ms | 43 ms |
+  | Nobody | 1.0 ms | 8.2 ms | 62 ms |
+
+  A count or a rare person's page works out the person of every purchase, about 0.4 µs each. The time before of a list
+  narrowed to an assignee wasn't measured.
 - Pages keep their cursor. The documentation says that a link changed between two pages can change the list.
 
 ## 9. Steps, each one pull request with a security review

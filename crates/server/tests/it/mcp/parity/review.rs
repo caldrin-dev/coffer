@@ -139,7 +139,10 @@ async fn a_review_without_an_assignee_neither_says_nobody_nor_takes_it_back() {
     assert_eq!(nobody["person"], json!({"member": null, "from": "set"}));
     review(json!({"review": "unreviewed", "splits": []})).await;
     let again = review(filing).await;
-    assert!(again["assigned_by"] == nobody["assigned_by"], "nobody stays");
+    assert!(
+        again["assigned_by"] == nobody["assigned_by"],
+        "nobody stays"
+    );
 
     let forgotten = review(json!({"assignee": "automatic"})).await;
     assert!(forgotten["assigned_by"].is_null(), "forgotten");

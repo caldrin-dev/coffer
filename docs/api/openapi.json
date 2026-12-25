@@ -15864,7 +15864,7 @@
       },
       "AssigneeChoice": {
         "type": "string",
-        "description": "an active member's id, or `automatic`"
+        "description": "a member's id, or `automatic`"
       },
       "AttributionView": {
         "type": "object",
