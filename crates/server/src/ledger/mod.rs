@@ -298,19 +298,15 @@ pub enum LedgerError {
         on: Date,
         payments: Vec<TransactionId>,
     },
-    /// A bill said to be still owed was closed by a payment that pays bills of the item on these
-    /// dates too.
+    /// A bill said to be still owed was closed by a payment that pays bills of the item on other
+    /// dates too: `dates` names the first of them and counts the others.
     #[error(
-        "a payment of the bill of {on} also pays this item's bills of {}, which would be owed \
+        "a payment of the bill of {on} also pays this item's bills of {dates}, which would be owed \
          again too: if it isn't this item's payment at all, say so in `not_paid_by`; if it only \
          didn't pay the bill of {on}, take back what was said of that bill, then say `still_owed` \
-         again",
-        .dates.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+         again"
     )]
-    PaysOtherBills {
-        on: Date,
-        dates: std::collections::BTreeSet<Date>,
-    },
+    PaysOtherBills { on: Date, dates: String },
     /// The caller decided on a version of this transaction that is no longer what it would
     /// read. Named only to a caller who may write to it.
     #[error(

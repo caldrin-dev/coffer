@@ -148,9 +148,10 @@ async fn a_month_settled_again_beside_what_settling_never_says_writes_nothing() 
         let ledger = rent.world.server.app_state().ledger;
         let (item, month) = (id(&rent.item), "2026-11".parse().unwrap());
         let kind = SettlementKind::Skipped;
+        // The other way round, "still owed" would take the settlement back.
+        rent.says(&alice, answer(NOVEMBER, said)).await.unwrap();
         let first = ledger.settle_planned_item(&alice, item, month, kind);
         let first = first.await.unwrap();
-        rent.says(&alice, answer(NOVEMBER, said)).await.unwrap();
         let before = rent.stored().await;
 
         let again = ledger.settle_planned_item(&agent, item, month, kind).await;

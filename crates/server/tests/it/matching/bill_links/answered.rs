@@ -2,9 +2,12 @@
 //! taking it back (bill matching design §6). The amounts are the design's own examples, in minor
 //! units: today is 15 November, and the rent is due on the 5th.
 
+mod paid_once;
 mod told;
 mod ways;
 mod whose;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::http::StatusCode;
 use coffer_server::ledger::bill_answers::BillAnswersInput;
@@ -205,6 +208,15 @@ async fn still_owed_takes_off_the_payment_and_taking_it_back_gives_it_back() {
     rent.pay("2026-11-06", 1_000).await;
     let before = rent.shown_of_november().await;
     let alice = &rent.world.alice;
+    let (world, category) = (&rent.world, rent.category);
+    world
+        .spend_linked(rent.checking, "2026-11-10", -1_000, category, &Value::Null)
+        .await;
+    assert_eq!(
+        rent.status(NOVEMBER).await,
+        "paid",
+        "a refund opens nothing"
+    );
 
     let said = rent.says(alice, answer(NOVEMBER, "still_owed")).await;
 
@@ -453,6 +465,8 @@ async fn members_words_last(moves: Vec<Move>) {
         rent.pay("2026-11-08", 300).await,
     ];
     let untouched = rent.shown().await["bills"].clone();
+    // The payments refused by themselves, each with whether only an agent did.
+    let mut by_itself: BTreeMap<TransactionId, bool> = BTreeMap::new();
     for one in &moves {
         let before = rent.stored().await;
         let were = rent.shown().await["bills"].clone();
@@ -473,6 +487,23 @@ async fn members_words_last(moves: Vec<Move>) {
                 });
                 shown["bills"] = bills.map(|(bill, _)| bill.clone()).collect();
                 assert_eq!(json!(view), shown);
+                let payment = payments[one.payment];
+                let mut had = before.refusals.iter();
+                let had = had.find(|had| had.transaction == payment);
+                let is_a_members = had.is_some_and(|had| had.by.agent.is_none());
+                match one.kind {
+                    0 | 2 => {
+                        by_itself.remove(&payment);
+                    }
+                    // An agent's adds nothing to a member's.
+                    1 if !(one.by_agent && is_a_members) => {
+                        by_itself.insert(payment, one.by_agent);
+                    }
+                    // A member's "still owed" takes over what agents refused of the bill, and each
+                    // payment came after the days in which it could pay November's.
+                    6 if !one.by_agent && one.on == 0 => by_itself.retain(|_, by_agent| !*by_agent),
+                    _ => {}
+                }
             }
             Err(_) => assert_eq!(after, before, "nothing is written"),
         }
@@ -483,8 +514,15 @@ async fn members_words_last(moves: Vec<Move>) {
     for on in [NOVEMBER, DECEMBER] {
         rent.takes_back(&alice, on).await.unwrap();
     }
-    let again = json!({"may_pay_again": payments});
-    rent.says(&alice, again).await.unwrap();
+    // Nothing is left of the answers, not even what "still owed" said of payments.
+    let left = rent.stored().await.refusals.into_iter();
+    let left: BTreeSet<TransactionId> = left.map(|one| one.transaction).collect();
+    let by_itself: BTreeSet<TransactionId> = by_itself.into_keys().collect();
+    assert!(left == by_itself, "only what was refused by itself stays");
+    if !by_itself.is_empty() {
+        let again = json!({"may_pay_again": by_itself});
+        rent.says(&alice, again).await.unwrap();
+    }
     assert_eq!(
         rent.shown().await["bills"],
         untouched,

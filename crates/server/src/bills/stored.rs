@@ -108,11 +108,13 @@ impl StoredBills {
         let Some(first) = first else {
             return Ok(plan.stand(bills, payments));
         };
-        let mut others = payment_rows(tx, BillPaymentScope::Since(first)).await?;
+        let since = BillPaymentScope::Since(first);
+        let mut others = tx.payments_for_bills(since).await?.rows;
         others.retain(|row| {
             let id = &row.transaction;
             !payments.rows.contains_key(id) && !plan.taken.contains(id)
         });
+        tx.read_record_texts(others.iter_mut()).await?;
         apart(move || {
             payments.add(others);
             payments.since = Some(first);

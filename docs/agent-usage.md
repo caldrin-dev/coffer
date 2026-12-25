@@ -1389,7 +1389,7 @@ other way round. Don't settle a month only to make the two agree.
 - `paid_by`: this payment paid that bill. `minor_units` links a part of it, so that one debit can pay two bills. They are linked in the order you send.
 - `not_paid_by`: this payment isn't the item's, whatever the date. `may_pay_again` takes that back.
 - `answers`: `paid_in_full` when a part was all of it, `paid_another_way`, `skipped`, or `still_owed`. `still_owed` also takes off the payments
-  that closed the bill, as after a refund.
+  that closed the bill, as after a refund, and takes back the settlement of the bill's month.
 
 coffer then matches the payments again. The answer has the item with its new `revision`, its bills of the dates you named, and every other bill, of another
 item too, whose state or payments this changed. Look at `item` of each: a payment that coffer took for another item's bill leaves that one owed.
@@ -1403,6 +1403,8 @@ Say only what the household told you or the payments show, never what a payment'
 - 409 `conflict` naming payments: they may have paid a bill you call `paid_another_way`. Say of each what it is.
 - 409 `conflict` naming bills that have the payment already: somebody linked it to them. Send at most what is left, if any is, or take back what was
   said of those bills first.
+- 409 `conflict` naming payments that somebody linked to the same bill: together they would pay it more than it asks. Send at most what is left in `minor_units`, or name in
+  `not_paid_by` what isn't the item's. An approximate bill takes one payment. What coffer linked by itself gives way without asking, and the answer tells what that changed.
 - 409 `answered_by_member`: a member spoke themselves for the bill, payment or month that `detail` names, or for a bill that rests on it. Tell them, and don't look for another way. Nothing
   you sent was written, so send the rest again without it.
 

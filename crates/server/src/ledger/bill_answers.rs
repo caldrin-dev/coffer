@@ -201,18 +201,18 @@ impl Ledger {
         writer.write_payments(asked, &stored, today).await?;
         let new = writer.clear_answers(&asked.answers).await?;
         let mut before = None;
-        if !new.is_empty() {
-            // An answer is held against the bill as the payments of this very request leave it.
-            if !writer.written.is_empty() {
-                let (first, now) = stored.again(writer.tx, month).await?;
-                before = Some(first);
-                stored = now;
-            }
-            for one in new {
-                let bill = stored.bills.get(writer.bill(one.due_on));
-                let bill = bill.ok_or(LedgerError::Invalid(NO_BILL))?;
-                writer.answer(one, bill).await?;
-            }
+        // Which payments may be a bill's own rests on every bill, so they are worked out again. For
+        // any other answer the writer knows what this very request leaves of the bill.
+        let mut said = new.iter().map(|one| one.asked.said);
+        if said.any(|said| said == BillSaid::PaidAnotherWay) && !writer.written.is_empty() {
+            let (first, now) = stored.again(writer.tx, month).await?;
+            before = Some(first);
+            stored = now;
+        }
+        for one in new {
+            let bill = stored.bills.get(writer.bill(one.asked.due_on));
+            let bill = bill.ok_or(LedgerError::Invalid(NO_BILL))?;
+            writer.answer(one, bill).await?;
         }
         let written = writer.written;
         if written.is_empty() {

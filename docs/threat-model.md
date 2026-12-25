@@ -638,15 +638,15 @@
     - an agent never changes or takes back a link, an answer or a refusal that a member gave themselves, nor a month they settled: 409
       `answered_by_member`, decided under the write lock in one place (`bills/whose.rs`), whichever way the agent comes: settling the month, another item's
       bills, a change of the plan (amount, schedule, pause, end), the mark "approximate" or deleting the item. What a member's "that was all of it" and "still owed"
-      rest on, the links and the agents' refusals, is theirs with it. A member's word replaces an agent's, by settling a month too;
+      rest on, the links and the agents' refusals, is theirs with it. A member's word replaces an agent's, by settling a month too. An agent's "still owed" takes back a month that an agent settled, never a member's;
     - what it can still do beside a member's word: link a payment to a bill a member says is still owed, which is owed until paid; refuse or link payments
       a member said nothing of; and change what a bill costs, which leaves the member's answer and whether the bill is open;
-    - it moves no money, and the links people made of a payment never add up to more than it;
+    - it moves no money, the links people made of a payment never add up to more than it, and those of a bill never pay it more than it asks together: coffer's own give way, and a second one by hand is refused;
     - an agent sends the `revision` of what it decided on, so an answer to bills that changed since is refused;
     - what an agent closes beyond what was paid is listed for 30 days, each write is audited (`bills.answer`, `bills.take_back`) with member and
       agent, and `undoBillAnswer` takes it back. A payment an agent linked by hand isn't on that list: the bill shows it with who linked it.
-    A 409 can name up to five payments, and every answer the item's payments, so both need `all` at `write`, decided before anything is read: a token
-    that doesn't see every account is refused in the same words whatever exists. The bills are worked out up to three times under the write lock, the payments read once, in
+    A 409 names at most five payments, bills or dates and counts the others, and every answer names the item's payments, so both need `all` at `write`, decided before anything is read: a token
+    that doesn't see every account is refused in the same words whatever exists. The bills are worked out twice under the write lock, three times for "paid another way", the payments and their links read once, in
     one of the few places for reports, and every other write waits meanwhile.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
