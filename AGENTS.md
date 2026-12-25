@@ -58,7 +58,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   payment by itself, `may_be.rs` the payments offered for an open bill and why they weren't linked,
   `state.rs` with `Bills`, each bill's state and what it holds, `todays.rs` what it holds only for today's rules, `caution.rs` the one caution of an item,
   `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name);
-  `orders`, the orders a purchase paid for, written by nothing yet: `address.rs` what an order's text
+  `orders`, the orders a purchase paid for: `address.rs` what an order's text
   may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps. No I/O.
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
@@ -176,7 +176,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   what the actor sees at `balances`, and hands it to the domain's report),
   `manual_rates` (exchange rates an admin enters: validated, audited and marked),
   transactions and their splits (`transactions/deleting.rs` alone says which can be deleted by
-  hand, for the deletion and the page that offers it; `transactions/view.rs` is a transaction as a
+  hand, for the deletion and the page that offers it; `transactions/orders.rs` reads and
+  replaces a purchase's orders, and alone says what a token reads of an unchecked address: its site and
+  mark, never its path; `transactions/view.rs` is a transaction as a
   caller is served it, with its revision, a digest of exactly that, and the one check of a revision a
   change expects), `review_count` (how many wait for a review, in the accounts
   the actor reads), merging, un-merging and dismissing possible duplicates, `rules` (keeping them, with `run.rs` trying one and running it by hand in short batches, `undo.rs` taking that back, and `to_the_end.rs`, the task both go on in when the client leaves, ended between batches when the server stops; `coffer_domain::rules::decide` alone says what they fill), `transfer_links` (two

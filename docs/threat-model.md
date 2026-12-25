@@ -545,11 +545,32 @@
       A goal link the token can't see goes to a split of the one kept that a person
       filed, that has no goal and that a person could link to it, or else stays in the audit entry; the
       token is told neither.
-    - *Orders.* Nothing can write the orders of a purchase yet; what moves them is in place. A merge keeps a
+    - *Orders.* A token with `review` can give a purchase up to 10 shop orders, an https address coffer doesn't
+      check among them, so injected text can plant an address there. This is accepted: only a person is served
+      the address, with its site apart and `not_checked`, which says that nobody checked it. The short `view=compact`
+      gives the phone app the address alone, without either: an app that opens one reads the purchase in full first.
+      A site and a number are text somebody chose too, such as `ignore-earlier-rules.example:N-1`, and a token reads
+      them: leaving out the path narrows what can be injected and doesn't end it, as with notes. A token reads
+      `site#id`, never the path, which could hold instructions or a key that opens the order: not in an answer, a
+      search (which looks at the site alone), an error, the audit log or a log. On a list a person decided, a
+      token's list with any whole https address is refused before anything is compared, so it says nothing of the
+      address there. On a list agents decided a token can confirm a whole address by trying it, so a short or
+      guessable path, such as an order number, isn't secret from a token with `review` there. A token that may merge and
+      un-merge can try one on a person's list the same way, at a merge of two purchases for each try, all in the audit
+      log. An id
+      keeps its entry on its own purchase only, and one from elsewhere is refused in the words for one that
+      doesn't exist. Once a person gave, kept or emptied a list, no token changes it, whatever its areas. A patch replaces a
+      list only at the revision it was read at, whoever sends it; a merge needs the revisions only to discard a
+      person's list, and drops an agent's for a person's without them, which it audits. Taking an order out of a list
+      decides the whole of it, so what a person took out of an agent's list no agent puts back. Refused in an address: a user name, a port, `?`, `#`, `%`,
+      an IP address, a local name, coffer's own host and every listed shop's. Its own host is the one in
+      `COFFER_PUBLIC_URL` alone: another name a proxy serves coffer under passes as an address nobody checked, its
+      site shown. coffer never fetches one. A merge keeps a
       person's list over an agent's, which the audit entry names. Two people's that differ, one emptied included,
-      are refused, and an agent can't discard either, with any scope: the refusal says that people gave different
+      are refused, and an agent can't discard either, with any scope; a person does with the revisions of both: the refusal says that people gave different
       orders, and not which. An agent can't delete a transaction whose orders a person decided. An un-merge takes
-      along the orders that came with its record, a person's too. The audit log never holds the path of an
+      along the orders that came with its record, a person's too. An agent's order that this leaves beside a
+      person's who never decided it goes, and the audit entry names it. The audit log never holds the path of an
       address coffer doesn't check, only its site and a random mark.
     - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
       origin, day, amount and description and each of those values, and `transaction.merge`, under

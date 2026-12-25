@@ -1,7 +1,8 @@
 //! Transactions: creating manual ones, and the fields members and agents set
 //! on any — splits, payee, notes, review and assignee — with who categorized
-//! and who reviewed. Deleting one is in `transactions/deleting.rs`, and what a caller is served
-//! of one, with the revision that says which version it read, in `transactions/view.rs`.
+//! and who reviewed. Deleting one is in `transactions/deleting.rs`, what a caller is served
+//! of one, with the revision that says which version it read, in `transactions/view.rs`, and
+//! the orders it paid for in `transactions/orders.rs`.
 
 use std::collections::HashSet;
 
@@ -27,15 +28,18 @@ use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
 
 use super::transfer_links::check_splits_on_leg;
-use super::unseen::{keep_unseen_links, splits_as_shown, view_in_tx, views_in_tx};
+use super::unseen::{Reader, keep_unseen_links, splits_as_shown, view_in_tx, views_in_tx};
 use super::{Ledger, LedgerError, audit, complete_created};
 use crate::canonical::by_hand::ask_about_entered;
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 
 mod deleting;
+mod orders;
 mod view;
 
+pub(super) use orders::as_read as orders_as_read;
+pub use orders::{OrderLink, OrderView, SentOrder};
 pub(super) use view::check_revision;
 pub use view::{
     AttributionView, Revision, SourceView, SplitView, TransactionView, TransferLinkRef,
@@ -91,7 +95,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
 pub struct TransactionPatch {
     /// The `revision` the transaction had when it was read, for a change decided on what was
     /// read: if it has changed since, this is a 409 `conflict` and nothing is written. Left
-    /// out or `null`, whatever is there now is replaced.
+    /// out or `null`, whatever is there now is replaced; `orders` can't be sent without it.
     #[schema(value_type = Option<String>)]
     pub expected_revision: Option<Revision>,
     /// 1 to 200 characters, without control characters; from then on a
@@ -118,6 +122,13 @@ pub struct TransactionPatch {
     /// a `goal` loses any link it had, unless it is one the token can't see: that
     /// stays on a split of its amount.
     pub splits: Option<Vec<SplitInput>>,
+    /// The shop orders it paid for, at most 10, replacing the whole list; `[]` removes them.
+    /// Each is `site:number`, such as `amazon.com:112-1234567-1234567`, an https address
+    /// without `?`, or one as read here, which keeps it. Needs `expected_revision`. Once a
+    /// person sent a list, an empty or an unchanged one included, a different one from an
+    /// agent token is a 409 `conflict`.
+    #[schema(value_type = Option<Vec<String>>)]
+    pub orders: Option<Vec<SentOrder>>,
 }
 
 /// One page of transactions, newest posting day first.
@@ -155,7 +166,7 @@ pub struct TransactionQueryInput {
     pub min_minor: Option<i64>,
     /// A signed amount of at most this many minor units.
     pub max_minor: Option<i64>,
-    /// Text contained in the description, payee or notes.
+    /// Text contained in the description, payee, notes, or the site or number of an order.
     pub text: Option<String>,
     pub page: PageRequest,
 }
@@ -366,17 +377,20 @@ fn text_and_review_changes(
 
 /// Applies `patch` to transaction `id` inside `tx`, writing only the
 /// fields that change and auditing them; a patch that changes nothing
-/// writes nothing. Returns the transaction as it now is.
+/// writes nothing. Returns the transaction as it now is. No order may be an address on
+/// `own_host`.
 async fn apply_patch(
     tx: &mut StoreTx,
     actor: &Actor,
-    access: &AccountAccess,
+    (access, own_host): (&Reader, &str),
     now: Timestamp,
     id: TransactionId,
     patch: TransactionPatch,
 ) -> Result<TransactionRecord, LedgerError> {
     let current = tx.get_transaction(id).await?;
     authorize_account_change(actor, access, current.account, WriteArea::Review)?;
+    let has_revision = patch.expected_revision.is_some();
+    orders::check_decided_on_a_revision(patch.orders.as_ref(), has_revision)?;
     // Before the values: one that no longer fits was decided on what is no longer there.
     check_revision(tx, access, &current, patch.expected_revision.as_ref()).await?;
     let new_payee = match &patch.payee {
@@ -428,6 +442,13 @@ async fn apply_patch(
             new_splits = Some(splits);
         }
     }
+    let mut orders_change = false;
+    if let Some(sent) = &patch.orders {
+        let others = audited.clone();
+        let by = (actor, now);
+        audited = orders::replace_orders(tx, by, own_host, &current, sent, audited).await?;
+        orders_change = audited != others;
+    }
 
     if audited.is_empty() {
         return Ok(current);
@@ -436,7 +457,8 @@ async fn apply_patch(
         || changes.notes.is_some()
         || changes.review.is_some()
         || changes.assignee.is_some();
-    if user_fields_change {
+    // Without any of these it says when the transaction was changed.
+    if user_fields_change || orders_change {
         tx.update_user_fields(id, changes).await?;
     }
     if let Some(splits) = new_splits {
@@ -572,7 +594,9 @@ impl Ledger {
     /// account; [`LedgerError::ChangedSince`] if it isn't the revision the
     /// patch expects; [`LedgerError::Invalid`] for an invalid value (text, an
     /// assignee who is not an active member, splits that do not fit, an
-    /// unknown or archived category, or a goal that can't be linked); storage
+    /// unknown or archived category, or a goal that can't be linked) and for orders
+    /// without a revision; [`LedgerError::Order`] for a text that is no order;
+    /// [`LedgerError::Conflict`] for a token's other orders where a person decided; storage
     /// failures.
     pub async fn update_transaction(
         &self,
@@ -583,7 +607,8 @@ impl Ledger {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
-        let record = apply_patch(&mut tx, actor, &access, now, id, patch).await?;
+        let reader = (&access, self.own_host.as_str());
+        let record = apply_patch(&mut tx, actor, reader, now, id, patch).await?;
         let view = view_in_tx(&mut tx, &access, &record).await?;
         tx.commit().await?;
         Ok(view)
@@ -702,7 +727,8 @@ impl Ledger {
         let mut tx = self.store.begin_for(actor, now).await?;
         let mut records = Vec::new();
         for (index, operation) in operations.into_iter().enumerate() {
-            let record = apply_patch(&mut tx, actor, &access, now, operation.id, operation.patch)
+            let reader = (&access, self.own_host.as_str());
+            let record = apply_patch(&mut tx, actor, reader, now, operation.id, operation.patch)
                 .await
                 .map_err(|error| LedgerError::operation(index, error))?;
             records.push(record);
