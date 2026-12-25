@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::bills::{Bill, BillAnswer, BillId, BillSaid, BillState};
+use coffer_domain::bills::{Bill, BillAnswer, BillId, BillSaid, BillState, Bills};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
@@ -492,10 +492,52 @@ impl<'a> Writer<'a> {
                 }
                 continue;
             }
+            let was_owed = had.is_some_and(|had| had.answer.said == BillSaid::StillOwed);
             self.delete_answer(one.due_on).await?;
+            if was_owed {
+                self.allow_owed(one.due_on).await?;
+            }
             new.push(one);
         }
         Ok(new)
+    }
+
+    /// What "still owed", said of the bill of `on`, said of payments.
+    fn refused_as_owed(&self, on: Date) -> Vec<BillRefusalRecord> {
+        let owed = self.owed.iter().filter(|(_, of)| **of == on);
+        owed.filter_map(|(payment, _)| self.refusals.get(payment).copied())
+            .collect()
+    }
+
+    /// Takes that back, but for what a member said and an agent can't change.
+    async fn allow_owed(&mut self, on: Date) -> Result<(), LedgerError> {
+        for refusal in self.refused_as_owed(on) {
+            if self.may_change(refusal.by) {
+                self.allow(refusal.transaction).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses to say that the payments of `bill` aren't the item's while they pay other bills of
+    /// it: those would open without a word.
+    async fn pays_no_other(&mut self, bill: &Bill) -> Result<(), LedgerError> {
+        let on = bill.id.on;
+        let payments: Vec<TransactionId> =
+            bill.payments.iter().map(|link| link.transaction).collect();
+        let links = self.tx.bill_payments_of(&payments).await?;
+        let others = links
+            .iter()
+            .filter(|link| link.bill.item == self.item && link.bill.on != on);
+        let dates: BTreeSet<Date> = others.map(|link| link.bill.on).collect();
+        if dates.is_empty() {
+            return Ok(());
+        }
+        // Whoever can't change the links is told that, as taking them back is no way out for them.
+        for by in links.iter().filter_map(person) {
+            self.stand_above(by)?;
+        }
+        Err(LedgerError::PaysOtherBills { on, dates })
     }
 
     async fn put_answer(&mut self, one: &BillAnswerInput) -> Result<(), LedgerError> {
@@ -520,6 +562,7 @@ impl<'a> Writer<'a> {
         let is_paid = bill.state == BillState::Paid && !bill.payments.is_empty();
         match one.said {
             BillSaid::StillOwed if is_paid => {
+                self.pays_no_other(bill).await?;
                 for link in &bill.payments {
                     self.refuse(link.transaction, Some(one.due_on)).await?;
                 }
@@ -550,10 +593,7 @@ impl<'a> Writer<'a> {
     async fn take_back(&mut self, on: Date) -> Result<(), LedgerError> {
         let links = self.links.iter().filter(|one| one.bill.on == on);
         let links: Vec<BillPaymentRecord> = links.copied().collect();
-        let owed = self.owed.iter().filter(|(_, of)| **of == on);
-        let refused: Vec<BillRefusalRecord> = owed
-            .filter_map(|(payment, _)| self.refusals.get(payment).copied())
-            .collect();
+        let refused = self.refused_as_owed(on);
         let answer = self.answers.get(&on).map(|one| one.by);
 
         let words = links.iter().filter_map(person).chain(answer);
@@ -568,11 +608,7 @@ impl<'a> Writer<'a> {
                 self.unlink(link).await?;
             }
         }
-        for refusal in refused {
-            if self.may_change(refusal.by) {
-                self.allow(refusal.transaction).await?;
-            }
-        }
+        self.allow_owed(on).await?;
         if answer.is_some_and(|by| self.may_change(by)) {
             self.delete_answer(on).await?;
         }
@@ -580,20 +616,21 @@ impl<'a> Writer<'a> {
     }
 }
 
-/// What is stored of `item`'s bills.
-async fn records_of(
+/// Every bill there is, and what is stored of `item`'s.
+async fn read(
     tx: &mut StoreTx,
     item: PlannedItemId,
+    today: Date,
     month: CalendarMonth,
-) -> Result<BillRecords, LedgerError> {
+) -> Result<(StoredBills, BillRecords), LedgerError> {
     if !tx.bill_item_ids().await?.rows.contains(&item) {
         return Err(LedgerError::NotFound);
     }
-    match tx.item_bills(item, month).await {
-        Ok(bills) => Ok(bills.records),
-        Err(error) if error.is_database_fault() => Err(error.into()),
-        Err(_) => Err(conflict(UNREADABLE)),
-    }
+    let stored = StoredBills::read(tx, today, month).await?;
+    let of = stored.items().find(|bills| bills.item.id == item);
+    let records = of.map(|bills| bills.records.clone());
+    let records = records.ok_or(conflict(UNREADABLE))?;
+    Ok((stored, records))
 }
 
 fn said_by(actor: &Actor) -> SaidBy {
@@ -629,27 +666,29 @@ impl Ledger {
         let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
         let month = month_of(today)?;
-        let records = records_of(&mut tx, item, month).await?;
-        let before = StoredBills::read(&mut tx, today, month).await?;
-        let shown = item_as_shown(&before, item)?;
+        let (mut stored, records) = read(&mut tx, item, today, month).await?;
+        let linked = asked.paid_by.iter().map(|one| one.due_on);
+        let answered = asked.answers.iter().map(|one| one.due_on);
+        let named: BTreeSet<Date> = linked.chain(answered).collect();
+        let shown = item_as_shown(&stored, item, &named, None)?;
         let sent = asked.revision.as_ref();
         if sent.is_some_and(|sent| *sent != shown.plan_item.revision) {
             return Err(conflict(CHANGED));
         }
 
         let mut writer = Writer::new(&mut tx, item, said_by(actor), now, records).await?;
-        writer.write_payments(asked, &before, today).await?;
+        writer.write_payments(asked, &stored, today).await?;
         let new = writer.clear_answers(&asked.answers).await?;
+        let mut before = None;
         if !new.is_empty() {
             // An answer is held against the bill as the payments of this very request leave it.
-            let is_as_before = writer.written.is_empty();
-            let stands = if is_as_before {
-                before
-            } else {
-                StoredBills::read(writer.tx, today, month).await?
-            };
+            if !writer.written.is_empty() {
+                let (first, now) = stored.again(writer.tx, month).await?;
+                before = Some(first);
+                stored = now;
+            }
             for one in new {
-                let bill = stands.bills.get(writer.bill(one.due_on));
+                let bill = stored.bills.get(writer.bill(one.due_on));
                 let bill = bill.ok_or(LedgerError::Invalid(NO_BILL))?;
                 writer.answer(one, bill).await?;
             }
@@ -661,7 +700,7 @@ impl Ledger {
         let action = "bills.answer";
         let changes = written.changes();
         audit(&mut tx, now, actor, action, "planned_item", item, changes).await?;
-        matched(tx, item, today, month).await
+        matched(tx, item, &named, (stored, before), month).await
     }
 
     /// Takes back what was said of `item`'s bill of `on`, and has its payments matched again. With
@@ -684,31 +723,35 @@ impl Ledger {
         let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
         let month = month_of(today)?;
-        let records = records_of(&mut tx, item, month).await?;
+        let (stored, records) = read(&mut tx, item, today, month).await?;
+        let named = BTreeSet::from([on]);
         let mut writer = Writer::new(&mut tx, item, said_by(actor), now, records).await?;
         writer.take_back(on).await?;
         let written = writer.written;
         if written.is_empty() {
-            let stored = StoredBills::read(&mut tx, today, month).await?;
-            return item_as_shown(&stored, item);
+            return item_as_shown(&stored, item, &named, None);
         }
         let action = "bills.take_back";
         let changes = written.changes();
         audit(&mut tx, now, actor, action, "planned_item", item, changes).await?;
-        matched(tx, item, today, month).await
+        matched(tx, item, &named, (stored, None), month).await
     }
 }
 
-/// Matches the payments again, and gives the item's bills as they are once that is committed.
+/// Matches the payments again, and gives the item as it is once that is committed, with its bills
+/// of the `named` dates and every bill that became something else. `stored` is the bills as they
+/// were read last, and `before` as the request found them, unless that is the same.
 async fn matched(
     mut tx: StoreTx,
     item: PlannedItemId,
-    today: Date,
+    named: &BTreeSet<Date>,
+    (stored, before): (StoredBills, Option<Bills>),
     month: CalendarMonth,
 ) -> Result<ItemBillsView, LedgerError> {
     tx.match_bills().await?;
-    let stored = StoredBills::read(&mut tx, today, month).await?;
-    let shown = item_as_shown(&stored, item)?;
+    let (last, stored) = stored.again(&mut tx, month).await?;
+    let before = before.unwrap_or(last);
+    let shown = item_as_shown(&stored, item, named, Some(&before))?;
     tx.commit().await?;
     Ok(shown)
 }

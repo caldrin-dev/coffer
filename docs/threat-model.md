@@ -642,7 +642,7 @@
     - what an agent closes beyond what was paid is listed for 30 days, each write is audited (`bills.answer`, `bills.take_back`) with member and
       agent, and `undoBillAnswer` takes it back. A payment an agent linked by hand isn't on that list: the bill shows it with who linked it.
     A 409 can name up to five payments, and every answer the item's payments, so both need `all` at `write`, decided before anything is read: a token
-    that doesn't see every account is refused in the same words whatever exists. The bills are worked out up to three times under the write lock, in
+    that doesn't see every account is refused in the same words whatever exists. The bills are worked out up to three times under the write lock, the payments read once, in
     one of the few places for reports, and every other write waits meanwhile.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on

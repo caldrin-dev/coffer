@@ -301,13 +301,17 @@ can't read the forecast.
   are divided by date only from step 9.
 - `PUT /api/v1/plan-items/{item}/bills`: answers for one item, all or nothing. It may name the `revision` it was
   decided on, and an agent must. If the bills have changed since, it is a 409 `conflict` and nothing is written.
-  It takes `paid_by`, `not_paid_by`, `may_pay_again` and `answers`, 1 to 500 things in all, and answers with the item and all its bills as the list shows them.
+  It takes `paid_by`, `not_paid_by`, `may_pay_again` and `answers`, 1 to 500 things in all, and answers with the item and its new `revision`,
+  its bills of the dates named, and every other bill, of any item, whose state or payments the write changed, each as the list shows it. So whoever takes a payment from another item's bill is told.
   A link by hand takes the place of coffer's links of that payment and of a refusal, `skipped` or `paid_another_way` of no heavier word. It never takes that of another
   link by hand: that is a 409. No answer but "still owed" is given to a bill that payments closed. What is said already writes nothing, unless a member says themselves what an agent said.
 - "Paid another way" while payments may be its own is a 409 that names them, until each is refused.
+- "Still owed" of a bill whose payment pays other dates of the item too is a 409 that names those dates, as they would open in silence: refuse the
+  payment by itself, or first take back what was said of this bill. Another answer in the place of "still owed" takes back the refusals it made.
 - `DELETE /api/v1/plan-items/{item}/bills/{date}` takes back what was said, and coffer matches again: the answer, the links by hand
   and the refusals that "still owed" made (`bill_refusals.owed_on`). A payment refused by itself stays refused until `may_pay_again`. An agent takes back what agents said, and is refused when all
   of it is a member's. On a date whose month is settled, the settlement stays, and taking that back later leaves what was said since.
+  Settling the month again the same way writes its answers again where they went or were replaced.
 
 **MCP:** `list_bills`, `answer_bills`, `undo_bill_answer`, `list_bill_names` and `set_bill_names`, each calling
 its operation's handler. The two settlement tools stay until the forecast reads the new answers (§14).

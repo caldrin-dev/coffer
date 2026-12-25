@@ -5,7 +5,7 @@
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::bills::{BillAnswer, BillId, BillSaid};
 use coffer_domain::ids::PlannedItemId;
-use coffer_domain::plan::{CalendarMonth, PlanTerms};
+use coffer_domain::plan::{CalendarMonth, PlanTerms, SettlementKind};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use sqlx::SqliteConnection;
@@ -132,6 +132,38 @@ impl StoreTx {
             }
         }
         Ok(false)
+    }
+
+    /// Whether settling a month as `kind`, whose bills of `item` are due on `dates`, would change
+    /// no answer: each has the one it gives, or one that settling leaves.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn bills_say_settled(
+        &mut self,
+        item: PlannedItemId,
+        dates: &[Date],
+        kind: SettlementKind,
+    ) -> Result<bool, StoreError> {
+        for on in dates {
+            let says_so: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM bill_answers WHERE item_id = ? AND due_on = ? \
+                 AND said IN (?, ?, ?))",
+            )
+            .bind(item.to_string())
+            .bind(on.to_string())
+            .bind(BillSaid::StillOwed.as_str())
+            .bind(BillSaid::PaidInFull.as_str())
+            .bind(BillSaid::from(kind).as_str())
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+            if !says_so {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 

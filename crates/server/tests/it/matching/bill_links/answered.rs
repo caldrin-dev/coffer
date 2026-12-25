@@ -2,6 +2,8 @@
 //! taking it back (bill matching design §6). The amounts are the design's own examples, in minor
 //! units: today is 15 November, and the rent is due on the 5th.
 
+mod told;
+
 use axum::http::StatusCode;
 use coffer_server::ledger::bill_answers::BillAnswersInput;
 use coffer_server::ledger::bills::{BillFilter, ItemBillsView};
@@ -438,11 +440,25 @@ async fn members_words_last(moves: Vec<Move>) {
     let untouched = rent.shown().await["bills"].clone();
     for one in &moves {
         let before = rent.stored().await;
+        let were = rent.shown().await["bills"].clone();
         let by = if one.by_agent { &agent } else { &alice };
         let said = one.carried_out(&rent, by, &payments).await;
         let after = rent.stored().await;
         match said {
-            Ok(view) => assert_eq!(json!(view), rent.shown().await, "as the list shows it"),
+            Ok(view) => {
+                // As the list shows it: the bill it names, and each that became something else.
+                let mut shown = rent.shown().await;
+                let named = [NOVEMBER, DECEMBER][one.on];
+                let is_named =
+                    |bill: &Value| ![1, 2].contains(&one.kind) && bill["due_on"] == named;
+                let bills = shown["bills"].as_array().unwrap().iter();
+                let bills = bills.zip(were.as_array().unwrap()).filter(|(bill, was)| {
+                    let is_same = ["state", "payments"].iter().all(|of| bill[of] == was[of]);
+                    is_named(bill) || !is_same
+                });
+                shown["bills"] = bills.map(|(bill, _)| bill.clone()).collect();
+                assert_eq!(json!(view), shown);
+            }
             Err(_) => assert_eq!(after, before, "nothing is written"),
         }
         if one.by_agent {

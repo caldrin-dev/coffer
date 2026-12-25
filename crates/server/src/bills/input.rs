@@ -193,25 +193,28 @@ pub(super) fn payments(rows: Vec<PaymentRow>, links: &[BillLink]) -> Vec<BillPay
     let linked: BTreeSet<_> = links.iter().map(|link| link.transaction).collect();
     rows.into_iter()
         .filter(|row| !row.is_a_goals || linked.contains(&row.transaction))
-        .filter_map(|row| {
-            let others = row.record_texts.iter();
-            let others = others.map(|(payee, text)| words(payee.as_deref(), text));
-            let mut words = words(row.payee.as_deref(), &row.description).beside(others);
-            if row.is_typed {
-                words = words.typed();
-            }
-            // It has a part, and its amount is above 0: only such rows are read.
-            BillPayment::new(
-                row.transaction,
-                row.posted_on,
-                row.amount,
-                words,
-                row.parts,
-                row.may_be_duplicate,
-            )
-            .ok()
-        })
+        .filter_map(|row| payment(&row))
         .collect()
+}
+
+/// The payment of `row` as the rules read it.
+pub(super) fn payment(row: &PaymentRow) -> Option<BillPayment> {
+    let others = row.record_texts.iter();
+    let others = others.map(|(payee, text)| words(payee.as_deref(), text));
+    let mut words = words(row.payee.as_deref(), &row.description).beside(others);
+    if row.is_typed {
+        words = words.typed();
+    }
+    // It has a part, and its amount is above 0: only such rows are read.
+    BillPayment::new(
+        row.transaction,
+        row.posted_on,
+        row.amount,
+        words,
+        row.parts.clone(),
+        row.may_be_duplicate,
+    )
+    .ok()
 }
 
 /// Everything the rules read of `items`, but for the payments and links, which the caller chooses.

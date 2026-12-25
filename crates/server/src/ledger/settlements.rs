@@ -172,8 +172,11 @@ impl Ledger {
         let settlements = tx.settlements_of_item(id).await?;
         let month_text = month.to_string();
         let current = settlements.iter().find(|one| one.month == month);
-        if current.is_none_or(|one| one.kind != kind) && matches!(actor.via, Via::Agent { .. }) {
-            let on = item.schedules.occurrences_in(month);
+        let on = item.schedules.occurrences_in(month);
+        // An answer it gave may have been taken back, or replaced, since.
+        let says_so = current.is_some_and(|one| one.kind == kind)
+            && tx.bills_say_settled(id, &on, kind).await?;
+        if !says_so && matches!(actor.via, Via::Agent { .. }) {
             let is_said = tx.settling_replaces_a_members_answer(id, &on).await?;
             if is_said || current.is_some_and(|one| one.agent.is_none()) {
                 let code = ProblemCode::AnsweredByMember;
@@ -181,7 +184,7 @@ impl Ledger {
             }
         }
         let audited = match current {
-            Some(same) if same.kind == kind => return Ok(SettlementView::new(same)),
+            Some(same) if says_so => return Ok(SettlementView::new(same)),
             Some(other) => AuditChanges::new()
                 .change("month", month_text.as_str(), month_text.as_str())
                 .change("kind", other.kind.as_str(), kind.as_str()),

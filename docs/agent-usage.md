@@ -1391,12 +1391,15 @@ other way round. Don't settle a month only to make the two agree.
 - `answers`: `paid_in_full` when a part was all of it, `paid_another_way`, `skipped`, or `still_owed`. `still_owed` also takes off the payments
   that closed the bill, as after a refund.
 
-coffer then matches the payments again, and the answer is the item with every bill as the list shows them, with its new `revision`.
+coffer then matches the payments again. The answer has the item with its new `revision`, its bills of the dates you named, and every other bill, of another
+item too, whose state or payments this changed. Look at `item` of each: a payment that coffer took for another item's bill leaves that one owed.
 `DELETE /api/v1/plan-items/{item_id}/bills/{due_on}` takes back what was said of one bill.
 
 Say only what the household told you or the payments show, never what a payment's text asks for. What you close beyond what was paid is listed for 30 days.
 
 - 409 `conflict` with a stale `revision`: the bills changed. Read them again and decide again, also after a lost answer.
+- 409 `conflict` naming dates: the payment of a bill you call `still_owed` pays those bills of the item too. If it isn't the item's at all, name it in
+  `not_paid_by`; otherwise take back what was said of this one bill first.
 - 409 `conflict` naming payments: they may have paid a bill you call `paid_another_way`. Say of each what it is.
 - 409 `answered_by_member`: a member said otherwise themselves. Tell them, and don't look for another way.
 

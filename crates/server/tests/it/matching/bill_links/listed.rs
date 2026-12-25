@@ -40,7 +40,7 @@ impl Rent {
     }
 
     /// Leaves an amount of the rent that can't be read.
-    async fn break_amount(&self) {
+    pub(super) async fn break_amount(&self) {
         let store = &self.world.server.store;
         let broken = "INSERT INTO bill_amounts (item_id, due_on, amount_minor, currency) \
                       SELECT id, '2026-11-07', 3000, '???' FROM planned_items \

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::bills::{
-    Bill, BillId, BillLink, BillState, Bills, BillsInput, EARLY_DAYS, WhyNotCounted,
+    Bill, BillId, BillLink, BillPayment, BillState, Bills, BillsInput, EARLY_DAYS, WhyNotCounted,
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
@@ -43,10 +43,10 @@ pub(crate) struct StoredBills {
     pub(crate) bills: Bills,
     /// The links that pay nothing, each with why.
     pub(crate) idle: Vec<(BillLink, LinkIdle)>,
-    /// The payments that the bills name, and others.
-    pub(crate) payments: BTreeMap<TransactionId, PaymentRow>,
     /// The items whose matching failed or hasn't been done yet: their open bills are held.
     pub(crate) unmatched: BTreeSet<PlannedItemId>,
+    /// The payments that the bills name, and others.
+    pub(crate) payments: Payments,
     household: Household,
 }
 
@@ -61,33 +61,65 @@ impl StoredBills {
         day: Date,
         month: CalendarMonth,
     ) -> Result<Self, LedgerError> {
+        Self::read_beside(tx, day, month, Payments::default()).await
+    }
+
+    /// Reads them again in the same transaction, and gives the bills as they were too. Since then
+    /// it may have written what is said of payments, but no payment: those are read once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::read`].
+    pub(crate) async fn again(
+        self,
+        tx: &mut StoreTx,
+        month: CalendarMonth,
+    ) -> Result<(Bills, Self), LedgerError> {
+        let now = Self::read_beside(tx, self.household.day, month, self.payments).await?;
+        Ok((self.bills, now))
+    }
+
+    async fn read_beside(
+        tx: &mut StoreTx,
+        day: Date,
+        month: CalendarMonth,
+        mut payments: Payments,
+    ) -> Result<Self, LedgerError> {
         let touched = tx.bills_touched().await?;
         let (read, _) = input::read_items(tx, month, &touched).await?;
         let plan = Plan::new(read, day, touched.failing.into_keys().collect());
 
         let linked = plan.links.iter().map(|link| link.transaction);
+        let linked = linked.filter(|one| !payments.rows.contains_key(one));
         let linked: BTreeSet<TransactionId> = linked.collect();
         let linked: Vec<TransactionId> = linked.difference(&plan.taken).copied().collect();
-        let mut rows = payments(tx, BillPaymentScope::These(&linked)).await?;
+        let new = payment_rows(tx, BillPaymentScope::These(&linked)).await?;
         // Only an open bill is compared with payments nobody linked, so none older is read.
-        let (plan, read, oldest) = apart(move || {
-            let bills = Bills::new(&plan.input(&rows));
+        let (plan, mut payments, bills, oldest) = apart(move || {
+            payments.add(new);
+            let bills = plan.bills(&mut payments);
             let open = bills.iter().filter(|bill| is_open(bill));
             let oldest = open.map(|bill| bill.id.on).min();
-            (plan, rows, oldest)
+            (plan, payments, bills, oldest)
         })
         .await?;
-        rows = read;
-        if let Some(oldest) = oldest {
-            let first = oldest.saturating_sub(Span::new().days(EARLY_DAYS));
-            let mut others = payments(tx, BillPaymentScope::Since(first)).await?;
-            let known: BTreeSet<TransactionId> = linked.into_iter().collect();
-            others.retain(|row| {
-                !known.contains(&row.transaction) && !plan.taken.contains(&row.transaction)
-            });
-            rows.extend(others);
-        }
-        apart(move || plan.stand(rows)).await
+        let first = oldest.map(|oldest| oldest.saturating_sub(Span::new().days(EARLY_DAYS)));
+        let first = first.filter(|first| payments.since.is_none_or(|since| *first < since));
+        let Some(first) = first else {
+            return Ok(plan.stand(bills, payments));
+        };
+        let mut others = payment_rows(tx, BillPaymentScope::Since(first)).await?;
+        others.retain(|row| {
+            let id = &row.transaction;
+            !payments.rows.contains_key(id) && !plan.taken.contains(id)
+        });
+        apart(move || {
+            payments.add(others);
+            payments.since = Some(first);
+            let bills = plan.bills(&mut payments);
+            plan.stand(bills, payments)
+        })
+        .await
     }
 
     /// The items read whole, those that are no bill included.
@@ -137,8 +169,31 @@ pub(crate) fn is_open(bill: &Bill) -> bool {
     matches!(bill.state, BillState::Open | BillState::ToCome)
 }
 
+/// The payments read so far: those linked to a bill, and the others from a day on.
+#[derive(Default)]
+pub(crate) struct Payments {
+    rows: BTreeMap<TransactionId, PaymentRow>,
+    /// The same as the rules read them. Folding the texts of years of them takes a while, so it is
+    /// done once for each.
+    read: Vec<BillPayment>,
+    /// The day from which on every payment was read, if any was read for its day.
+    since: Option<Date>,
+}
+
+impl Payments {
+    pub(crate) fn get(&self, id: &TransactionId) -> Option<&PaymentRow> {
+        self.rows.get(id)
+    }
+
+    fn add(&mut self, rows: Vec<PaymentRow>) {
+        self.read.extend(rows.iter().filter_map(input::payment));
+        let rows = rows.into_iter().map(|row| (row.transaction, row));
+        self.rows.extend(rows);
+    }
+}
+
 /// The payments of `scope` that count, with every text the bank wrote of them.
-async fn payments(
+async fn payment_rows(
     tx: &mut StoreTx,
     scope: BillPaymentScope<'_>,
 ) -> Result<Vec<PaymentRow>, LedgerError> {
@@ -216,7 +271,25 @@ impl Plan {
         }
     }
 
-    fn input(&self, rows: &[PaymentRow]) -> BillsInput {
+    /// The bills as the links and answers leave them, beside `payments`.
+    fn bills(&self, payments: &mut Payments) -> Bills {
+        let linked: BTreeSet<_> = self.links.iter().map(|link| link.transaction).collect();
+        // One filed to a goal is the goal's unless it is linked.
+        let (may_pay, goals) =
+            std::mem::take(&mut payments.read)
+                .into_iter()
+                .partition(|one: &BillPayment| {
+                    let id = one.transaction();
+                    linked.contains(&id) || !payments.rows[&id].is_a_goals
+                });
+        let input = self.input(may_pay);
+        let bills = Bills::new(&input);
+        payments.read = input.payments;
+        payments.read.extend::<Vec<_>>(goals);
+        bills
+    }
+
+    fn input(&self, payments: Vec<BillPayment>) -> BillsInput {
         let household = &self.household;
         let items = household.read.iter().map(|one| match one {
             ReadItem::Failing { item, .. } => item.clone(),
@@ -229,14 +302,13 @@ impl Plan {
         });
         let of: Vec<&ItemBills> = whole(&household.read).collect();
         BillsInput {
-            payments: input::payments(rows.to_vec(), &self.links),
+            payments,
             links: self.links.clone(),
             ..input::without_payments(household.day, items.collect(), &of)
         }
     }
 
-    fn stand(self, rows: Vec<PaymentRow>) -> StoredBills {
-        let bills = Bills::new(&self.input(&rows));
+    fn stand(self, bills: Bills, payments: Payments) -> StoredBills {
         let idle = bills.links_not_counted().iter().map(|one| {
             let why = match one.why {
                 WhyNotCounted::DateGone => {
@@ -250,11 +322,10 @@ impl Plan {
         let gone = gone.map(|link| (link, LinkIdle::NoBill(NoBill::DateGone)));
         let mut idle: Vec<_> = idle.chain(gone).collect();
         idle.sort_by_key(|(link, _)| (link.bill, link.transaction));
-        let rows = rows.into_iter().map(|row| (row.transaction, row));
         StoredBills {
             bills,
             idle,
-            payments: rows.collect(),
+            payments,
             unmatched: self.unmatched,
             household: self.household,
         }

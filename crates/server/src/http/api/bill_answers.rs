@@ -40,8 +40,14 @@ pub struct BillPath {
     operation_id = "answerBills",
     tag = tags::PLAN,
     description = "Says what became of one item's bills, all that is sent or none of it: 1 to 500 \
-                   things. coffer then matches the payments again, and the answer is the item with \
-                   every bill as `listBills` shows them.\n\n\
+                   things. coffer then matches the payments again. The answer is the item with its \
+                   new `revision`, its bills of the dates you named and every other bill, of \
+                   another item too, whose state or payments this changed, each as `listBills` \
+                   shows it. So look at `item` of each: a payment that coffer took for another \
+                   item's bill leaves that one owed.\n\n\
+                   `still_owed` is a 409 `conflict` when the payment that closed the bill pays the \
+                   item's bills of other dates too: `detail` names those dates and what to do. \
+                   Another answer in its place takes back what it said of payments.\n\n\
                    *What can be said.* `paid_by`: this payment paid that bill, whole or in part. \
                    It takes the place of coffer's own links of the payment, of a refusal of it and \
                    of `skipped` or `paid_another_way`. `not_paid_by`: this payment isn't the \
@@ -98,9 +104,9 @@ pub(super) async fn answer(
     tag = tags::PLAN,
     description = "Takes back all that was said of the bill of one date: its answer, the payments \
                    somebody linked to it, and what `still_owed` said of payments. coffer then \
-                   matches the payments again, and the answer is the item with every bill as \
-                   `listBills` shows them. A payment refused by itself stays refused: \
-                   `may_pay_again` of `answerBills` takes that back.\n\n\
+                   matches the payments again, and the answer is as that of `answerBills`: the item, \
+                   this bill if there is one, and every bill it changed. A payment refused by \
+                   itself stays refused: `may_pay_again` of `answerBills` takes that back.\n\n\
                    With nothing said it writes nothing and answers the same. The item needn't have \
                    a bill on that date any more. A settlement of the month stays, and only what it \
                    said of this bill goes.\n\n\
