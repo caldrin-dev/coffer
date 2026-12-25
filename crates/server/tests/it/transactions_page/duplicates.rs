@@ -258,6 +258,47 @@ async fn the_orders_a_merge_may_discard_are_on_the_page() {
     assert!(!page.contains(&format!("href=\"{PATH}")), "a link");
 }
 
+/// A person's orders given since the merge stay when a record moves out, and the page of the new
+/// purchase says where. Only then: an address made up by hand says nothing.
+#[tokio::test]
+async fn moving_a_record_out_says_that_the_orders_stayed() {
+    const STAYED: &str = "The orders stayed on";
+    let mut world = world().await;
+    let (pending, posted) = flagged_pair(&mut world).await;
+    let form = [("duplicate", pending.to_string())];
+    let form = form.each_ref().map(|(name, value)| (*name, value.as_str()));
+    let path = format!("{}/merge", detail(posted));
+    assert_redirect(&world.post(&path, &form).await, &detail(posted));
+    let without = format!("{}?orders_stayed_on={posted}", detail(posted));
+    assert!(!world.page(&without).await.body.contains(STAYED), "none");
+    give(&world.server, posted, &[], person(world.alice.member)).await;
+    assert!(!world.page(&without).await.body.contains(STAYED), "emptied");
+    give(&world.server, posted, &[X], person(world.alice.member)).await;
+    let source = world.read(posted).await["sources"][0]["id"].clone();
+    let form = [("source", source.as_str().unwrap())];
+
+    let reply = world
+        .post(&format!("{}/unmerge", detail(posted)), &form)
+        .await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let to = reply.header(axum::http::header::LOCATION).to_owned();
+    let page = world.page(&to).await.body;
+    let (_, said) = page.split_once(STAYED).unwrap();
+    assert!(said.contains(&format!("href=\"{}\"", detail(posted))));
+    assert_eq!(list(&world.server, posted).await, of("person", &[X]));
+    let plain = to.split_once('?').unwrap().0;
+    assert!(!world.page(plain).await.body.contains(STAYED));
+    let unknown = format!("{plain}?orders_stayed_on={}", TransactionId::new());
+    assert!(!world.page(&unknown).await.body.contains(STAYED));
+    let reply = world
+        .browser
+        .get(&format!("{plain}?orders_stayed_on=xyzzy"))
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert!(!reply.body.contains("xyzzy"));
+}
+
 /// The form sends back the versions the page showed, so ticking the box gives up what the person
 /// saw and nothing said since.
 #[tokio::test]
@@ -420,6 +461,53 @@ async fn deleting_a_bare_entry_in_a_merge_is_refused_as_that() {
         "was entered by hand too",
         "discard_duplicate_state",
     );
+}
+
+/// Two entered by hand that coffer asks about, neither with a bank's record, are merged on the
+/// page of either once the box is ticked.
+#[tokio::test]
+async fn two_entered_by_hand_are_merged_from_the_page() {
+    let mut world = world().await;
+    let on = date(2026, 10, 10);
+    let kept = world.manual(-1_400, "Lunch", on).await;
+    let gone = world.manual(-1_250, "Lunch", on).await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.ask_by_hand(world.cash, &[(gone, kept)]).await.unwrap();
+    tx.commit().await.unwrap();
+    let page = world.page(&detail(gone)).await;
+    assert!(page.body.contains("Keep that one, delete this one"));
+    let warns = "Both were entered by hand, so merging deletes one of the two that were typed";
+    assert!(page.body.contains(warns), "said before the first press");
+    let revision = async |world: &mut World, id| {
+        let read = world.read(id).await;
+        read["revision"].as_str().unwrap().to_owned()
+    };
+    let (of_kept, of_gone) = (
+        revision(&mut world, kept).await,
+        revision(&mut world, gone).await,
+    );
+    let duplicate = gone.to_string();
+    let path = format!("{}/merge", detail(kept));
+
+    let reply = world.post(&path, &[("duplicate", &duplicate)]).await;
+    assert_refused(
+        &reply,
+        StatusCode::CONFLICT,
+        "tick the box to discard",
+        "discard_duplicate_state",
+    );
+    let ticked = [
+        ("duplicate", duplicate.as_str()),
+        ("discard", "yes"),
+        ("expected_revision", &of_kept),
+        ("expected_duplicate_revision", &of_gone),
+    ];
+    let reply = world.post(&path, &ticked).await;
+
+    assert_redirect(&reply, &detail(kept));
+    assert!(!world.page(&detail(kept)).await.body.contains("Duplicates"));
+    let uri = format!("/api/v1/transactions/{gone}");
+    world.api(&uri, StatusCode::NOT_FOUND).await;
 }
 
 /// The page offers to delete one entered by hand again once the bank has taken back the only

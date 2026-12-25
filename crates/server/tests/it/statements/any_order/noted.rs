@@ -470,20 +470,12 @@ impl Noted {
 
     /// Checks that each question of `card` that `all` no longer asks was ended by somebody: the
     /// person, as noted, or one file that lists what each of the two shows. Two that are both the
-    /// person's own again can't be merged, so exactly those are no question any more.
+    /// person's own again are as much of a question as before.
     pub(super) fn watch(&mut self, card: usize, all: &Purchases) {
         let asked = questions(all);
-        let theirs = |(one, other): &Pair| {
-            let mut two = [one, other].into_iter();
-            two.all(|one| all[one].sources.is_empty())
-        };
-        assert!(!asked.iter().any(theirs), "nobody can answer a question");
         for two in self.open[card].difference(&asked) {
             let proven = self.lists_both(true, &all[&two.0], &all[&two.1]);
-            assert!(
-                proven || theirs(two),
-                "a question that nobody ended is gone"
-            );
+            assert!(proven, "a question that nobody ended is gone");
         }
         for one in asked
             .iter()

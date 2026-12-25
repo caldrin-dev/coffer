@@ -18,7 +18,7 @@ use coffer_store::{Attribution, StoreError, StoreTx, TransactionRecord};
 use jiff::civil::Date;
 use jiff::{Span, Timestamp};
 
-use super::{apply_imported_fields, drop_candidates};
+use super::apply_imported_fields;
 
 /// The days a purchase shown on one of `shown` may be shown on by the other side.
 fn days_around(shown: &[Shown]) -> Option<(Date, Date)> {
@@ -54,8 +54,9 @@ async fn with_near(
 /// Asks about the transactions of `account` that a person entered by hand and that a bank may
 /// report too, where one of the two is among `changed`: the later one is flagged with the
 /// earlier. Neither is in another such question, nor in one that was answered about the two,
-/// even while the answer waits for held records; the records `gone` count as deleted. Those entered before coffer asked count as changed, the
-/// first time. Returns how many weren't flagged before.
+/// even while the answer waits for held records; the records `gone` count as deleted. A question
+/// that a merge left between two entered by hand is no such one. Those entered before coffer asked
+/// count as changed, the first time. Returns how many weren't flagged before.
 ///
 /// # Errors
 ///
@@ -158,21 +159,19 @@ pub(crate) async fn hold_records(
 /// a record, which it still is: none if the caller keeps those of several apart at once
 /// ([`StoreTx::keep_each_apart`]). Appends what changed to `changes`.
 ///
-/// A question between it and another that no bank reports either is dropped, audited by `actor`:
-/// the two can't be merged, and an open question keeps each from being asked about with what a
-/// bank reports next. Returns the other side of each, to be looked at again with it.
+/// Every question about it stays, one with another that no bank reports either included: nobody
+/// answered it, and a person can still merge or dismiss the two.
 ///
 /// # Errors
 ///
 /// `NotFound` if it wasn't entered by hand; storage failures.
 pub(crate) async fn return_to_person(
     tx: &mut StoreTx,
-    actor: &AuditActor,
     transaction: &TransactionRecord,
     apart: &[TransactionId],
     changes: AuditChanges,
     by: &Attribution,
-) -> Result<(AuditChanges, Vec<TransactionId>), StoreError> {
+) -> Result<AuditChanges, StoreError> {
     let id = transaction.id;
     let entered = tx.as_entered(id).await?.ok_or(StoreError::NotFound)?;
     let changes = apply_imported_fields(tx, transaction, &entered, changes, by).await?;
@@ -180,11 +179,6 @@ pub(crate) async fn return_to_person(
     if !apart.is_empty() {
         tx.keep_apart(id, apart).await?;
     }
-    let over = tx.questions_by_hand_only(id).await?;
-    drop_candidates(tx, by.at, actor, &over).await?;
-    let others = over.into_iter();
-    let others = others.map(|(one, other)| if one == id { other } else { one });
     let (from, to) = (TransactionOrigin::Imported, TransactionOrigin::Manual);
-    let changes = changes.change("origin", from.as_str(), to.as_str());
-    Ok((changes, others.collect()))
+    Ok(changes.change("origin", from.as_str(), to.as_str()))
 }

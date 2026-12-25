@@ -14315,7 +14315,7 @@
           "transactions"
         ],
         "summary": "Merges a duplicate into a transaction.",
-        "description": "Merges `duplicate` into this transaction, of the same account: the duplicate's source records move here and the duplicate is deleted. If exactly one of the two was entered by hand (`entered_by_hand`), that one is kept whichever is named as the target, so read `id` in the answer. It keeps the member's work and shows what the bank says from then on. If both were, this transaction is kept, and the duplicate is deleted only with `discard_duplicate_state`. Two that hold no bank's record can't be merged. `unmergeTransaction` takes a bank's record out again, into a new transaction. Nothing brings back what was discarded, a duplicate entered by hand included: it is entered again from the audit log. This transaction keeps its notes, splits, review, assignee and payee, so choose the one holding them as the target; a pending target merged with a posted duplicate takes its posted fields. The duplicate's own user state is never combined: unless `discard_duplicate_state` is `true`, a duplicate that has any is refused with `merge_conflict`, and discarded values are recorded in the audit log. A transfer link is user state, and discarding it needs `write` on the other leg's account too. Its candidacies move here, and `possible_duplicate` clears once no candidate is left. So do the answers that it is not a duplicate of others, until its record is un-merged. Two transactions that each hold a posted record of the same connection are distinct purchases and are refused. The exception is a bank that may have given one purchase a new id, for two posted within 4 days of each other: it never listed them side by side, or they were asked about (the question still open, or dismissed or un-merged since) and the last answer that listed one didn't list the other. Send the `revision` you read of each as `expected_revision` and `expected_duplicate_revision`, so that a change made since is never merged away unseen. Needs `write` on the account.\n\nA token without the `everything` area merges two transactions only while one lists the other in `duplicate_candidates`: any other pair is a 403, one told apart included. It must send both revisions with `discard_duplicate_state`.",
+        "description": "Merges `duplicate` into this transaction, of the same account: the duplicate's source records move here and the duplicate is deleted. If exactly one of the two was entered by hand (`entered_by_hand`), that one is kept whichever is named as the target, so read `id` in the answer. It keeps the member's work and shows what the bank says from then on. If both were, this transaction is kept, and the duplicate is deleted only with `discard_duplicate_state`. Two of origin `manual` are merged only while one lists the other in `duplicate_candidates`, and are a 422 otherwise: delete one instead. `unmergeTransaction` takes a bank's record out again, into a new transaction. Nothing brings back what was discarded, a duplicate entered by hand included: it is entered again from the audit log. This transaction keeps its notes, splits, review, assignee and payee, so choose the one holding them as the target; a pending target merged with a posted duplicate takes its posted fields. The duplicate's own user state is never combined: unless `discard_duplicate_state` is `true`, a duplicate that has any is refused with `merge_conflict`, and discarded values are recorded in the audit log. A transfer link is user state, and discarding it needs `write` on the other leg's account too. Its candidacies move here, and `possible_duplicate` clears once no candidate is left. So do the answers that it is not a duplicate of others, until its record is un-merged. Two transactions that each hold a posted record of the same connection are distinct purchases and are refused. The exception is a bank that may have given one purchase a new id, for two posted within 4 days of each other: it never listed them side by side, or they were asked about (the question still open, or dismissed or un-merged since) and the last answer that listed one didn't list the other. Send the `revision` you read of each as `expected_revision` and `expected_duplicate_revision`, so that a change made since is never merged away unseen. Needs `write` on the account.\n\nA token without the `everything` area merges two transactions only while one lists the other in `duplicate_candidates`: any other pair is a 403, one told apart included. It must send both revisions with `discard_duplicate_state`.",
         "operationId": "mergeTransactions",
         "parameters": [
           {
@@ -14658,7 +14658,7 @@
           "transactions"
         ],
         "summary": "Moves a source record into a transaction of its own.",
-        "description": "Moves one of this transaction's source records into a new imported transaction of the same account, with the record's fields and no notes, splits, review or assignee: what a merge discarded doesn't come back, nor does a duplicate that was entered by hand. This transaction keeps its user state and shows the fields of its remaining records; a single split follows a new amount. One entered by hand can lose its only record: it is a manual transaction again, with the day, amount, description and memo that were entered. Later syncs keep the two apart, unless a provider takes back a record of one or gives it a new id. Either may come back with `possible_duplicate` set about another transaction. Needs `write` on the account. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response.",
+        "description": "Moves one of this transaction's source records into a new imported transaction of the same account, with the record's fields and no notes, splits, review or assignee: what a merge discarded doesn't come back, nor does a duplicate that was entered by hand. This transaction keeps its user state and shows the fields of its remaining records; a single split follows a new amount. One entered by hand can lose its only record: it is a manual transaction again, with the day, amount, description and memo that were entered. Later syncs keep the two apart, unless a provider takes back a record of one or gives it a new id. Either may come back with `possible_duplicate` set about another transaction. The orders that came with the record go with it. They stay if a person changed the list since, as do those an agent gave that name no bank record: `orders_stayed_on` then names this transaction. Needs `write` on the account. With an `Idempotency-Key`, a retry of the same request within 24 hours returns the first response.",
         "operationId": "unmergeTransaction",
         "parameters": [
           {
@@ -14699,7 +14699,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TransactionView"
+                  "$ref": "#/components/schemas/Unmerged"
                 }
               }
             }
@@ -26832,6 +26832,33 @@
           }
         },
         "additionalProperties": false
+      },
+      "Unmerged": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TransactionView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "orders_stayed_on"
+            ],
+            "properties": {
+              "orders_stayed_on": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TransactionId",
+                    "description": "The transaction the record left, when its orders all stayed there: a person changed them\nsince the merge, or an agent gave them and they name no bank record. `null` when orders\nwent along, or that transaction holds none now."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The transaction an un-merge made for the record."
       },
       "ViewedTransactionList": {
         "anyOf": [

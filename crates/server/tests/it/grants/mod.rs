@@ -39,7 +39,6 @@ use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::{
     CategoryKind, Description, SplitInput, TransactionFlag, TransactionOrigin,
 };
-use coffer_server::http::router;
 use coffer_server::ledger::accounts::NewAccountInput;
 use coffer_server::ledger::categories::{CategoryGroupInput, CategoryInput};
 use coffer_server::ledger::plan_items::PlannedItemInput;
@@ -437,10 +436,7 @@ impl World {
                 .unwrap(),
             None => request.body(Body::empty()).unwrap(),
         };
-        let response = router(self.server.app_state())
-            .oneshot(request)
-            .await
-            .unwrap();
+        let response = self.server.app().oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         (status, String::from_utf8(bytes.to_vec()).unwrap())
@@ -456,10 +452,7 @@ impl World {
             )
             .body(Body::empty())
             .unwrap();
-        let response = router(self.server.app_state())
-            .oneshot(request)
-            .await
-            .unwrap();
+        let response = self.server.app().oneshot(request).await.unwrap();
         let (status, headers) = (response.status(), response.headers().clone());
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         (status, headers, String::from_utf8(bytes.to_vec()).unwrap())

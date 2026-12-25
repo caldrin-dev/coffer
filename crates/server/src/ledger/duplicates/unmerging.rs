@@ -23,13 +23,15 @@ use crate::ledger::{Ledger, LedgerError, audit, complete_created};
 const SOURCE_NOT_OWN: &str = "the source is not one of the transaction's records";
 const LAST_SOURCE: &str = "a transaction keeps at least one source record";
 
-/// What an un-merge did.
-#[derive(Debug)]
+/// The transaction an un-merge made for the record.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
 pub struct Unmerged {
-    /// The transaction made for the record.
+    #[serde(flatten)]
     pub created: TransactionView,
-    /// The transaction the record left, when it took no orders along and there are some that
-    /// name no record: a person changed the list since the merge, or it never was one record's.
+    /// The transaction the record left, when its orders all stayed there: a person changed them
+    /// since the merge, or an agent gave them and they name no bank record. `null` when orders
+    /// went along, or that transaction holds none now.
+    #[schema(required)]
     pub orders_stayed_on: Option<TransactionId>,
 }
 
@@ -142,15 +144,19 @@ impl Ledger {
             changes = changes.set("orders_stayed_on", kept);
         }
         let by = attribution(actor, now);
-        let mut looked_at = vec![current.id, created.id];
+        let looked_at = [current.id, created.id];
         let changes = if let Some(fields) = kept_fields {
+            if current.entered_by_hand {
+                // An answer about two that were entered isn't about the record that leaves. One
+                // about a bank's purchase may be, so that one goes with the records.
+                let mut entered = tx.transactions_by_id(&apart).await?;
+                entered.retain(|_, one| one.entered_by_hand);
+                let entered: Vec<TransactionId> = entered.into_keys().collect();
+                tx.keep_apart(current.id, &entered).await?;
+            }
             apply_imported_fields(&mut tx, &current, &fields, changes, &by).await?
         } else {
-            let who = actor.into();
-            let (changes, asked_with) =
-                return_to_person(&mut tx, &who, &current, &apart, changes, &by).await?;
-            looked_at.extend(asked_with);
-            changes
+            return_to_person(&mut tx, &current, &apart, changes, &by).await?
         };
         tx.forget_hold(current.id).await?;
         let of_created = made(&created, current.id, moving);
@@ -162,12 +168,12 @@ impl Ledger {
         }
         look_again(&mut tx, now, moving, told, &looked_at).await?;
         let record = tx.get_transaction(created.id).await?;
-        let view = view_in_tx(&mut tx, &access, &record).await?;
-        complete_created(&mut tx, slot, &view).await?;
-        tx.commit().await?;
-        Ok(Unmerged {
-            created: view,
+        let done = Unmerged {
+            created: view_in_tx(&mut tx, &access, &record).await?,
             orders_stayed_on,
-        })
+        };
+        complete_created(&mut tx, slot, &done).await?;
+        tx.commit().await?;
+        Ok(done)
     }
 }

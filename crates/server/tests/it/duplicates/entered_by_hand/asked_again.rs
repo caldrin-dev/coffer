@@ -15,7 +15,7 @@ use crate::duplicates::{
 };
 
 /// The pairs asked about in the account of `link`, each as it is listed.
-async fn asked(world: &World, link: &Link) -> BTreeSet<(TransactionId, TransactionId)> {
+pub(super) async fn asked(world: &World, link: &Link) -> BTreeSet<(TransactionId, TransactionId)> {
     let all = transactions(world, link.account.id).await;
     let pairs = all.iter().flat_map(|one| {
         let others = one.duplicate_candidates.iter();

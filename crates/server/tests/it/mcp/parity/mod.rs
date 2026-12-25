@@ -15,7 +15,6 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
 use coffer_domain::ids::AgentTokenId;
-use coffer_server::http::router;
 use coffer_server::secrets::SecretToken;
 use coffer_server::testkit::TestServer;
 use http_body_util::BodyExt as _;
@@ -86,7 +85,7 @@ pub(super) async fn api(
             .unwrap(),
         None => builder.body(Body::empty()).unwrap(),
     };
-    let response = router(server.app_state()).oneshot(request).await.unwrap();
+    let response = server.app().oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     (

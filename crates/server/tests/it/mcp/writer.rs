@@ -8,7 +8,6 @@ use coffer_domain::ids::MemberId;
 use coffer_domain::money::Currency;
 use coffer_domain::policy::{TokenAreas, WriteArea};
 use coffer_domain::time::Clock as _;
-use coffer_server::http::router;
 use coffer_server::ledger::accounts::NewAccountInput;
 use coffer_server::secrets::SecretToken;
 use coffer_server::sync::provider::ProviderKind;
@@ -84,10 +83,7 @@ impl Writers {
             .header("idempotency-key", key)
             .body(Body::from(body.to_string()))
             .unwrap();
-        let response = router(self.server.app_state())
-            .oneshot(request)
-            .await
-            .unwrap();
+        let response = self.server.app().oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         as_answer(status, serde_json::from_slice(&bytes).unwrap())

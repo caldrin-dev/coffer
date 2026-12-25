@@ -1,6 +1,6 @@
 //! What taking a statement back does to the list of possible duplicates (the statement import
-//! design, §5 and §6): a question ends once nobody could answer it any more, or once one file
-//! lists both, and what the person entered is asked about anew when a file comes.
+//! design, §5 and §6): a question ends once somebody answers it or one file lists both, and what
+//! the person entered is asked about anew when a file comes.
 
 use coffer_domain::ids::{AccountId, TransactionId};
 use coffer_domain::transactions::{Notes, TransactionOrigin};
@@ -64,10 +64,10 @@ impl World {
     }
 }
 
-/// Neither a merge nor a file could answer it. While it stood, the next file's line was not
-/// compared with the one entered, and both counted.
+/// Nobody answered it, so it stays, and the next file's line is compared with the one entered
+/// besides, or both would count.
 #[tokio::test]
-async fn two_that_are_the_persons_again_are_asked_about_with_the_next_file_only() {
+async fn two_that_are_the_persons_again_stay_a_question_beside_the_next_file() {
     for first in [0, 1] {
         let world = world().await;
         let account = world.card(&[COFFEE]).await;
@@ -78,15 +78,11 @@ async fn two_that_are_the_persons_again_are_asked_about_with_the_next_file_only(
         assert!(world.asks(twelve, fourteen).await);
         world.undo(files[1 - first].receipt.id).await;
 
-        assert!(!world.asks(twelve, fourteen).await);
-        let mut removed = 0;
+        assert!(world.asks(twelve, fourteen).await, "nobody answered it");
         for one in entered {
             let now = world.one(one).await;
             assert_eq!(now.origin, TransactionOrigin::Manual);
-            assert_eq!(now.flags.len(), 0);
-            removed += world.candidates_removed(one).await;
         }
-        assert!(removed > 0, "it isn't in the audit log");
         let notes = world.one(twelve).await.notes;
         assert_eq!(notes.as_ref().map(Notes::as_str), Some("with Bea"));
 
@@ -101,6 +97,7 @@ async fn two_that_are_the_persons_again_are_asked_about_with_the_next_file_only(
             world.merge(entered, line.id).await;
         }
         assert_eq!(world.spent(account).await, 450 + 1_200 + 1_400);
+        assert!(world.asks(twelve, fourteen).await, "the files ended it");
     }
 }
 
@@ -157,7 +154,7 @@ async fn one_given_back_stays_apart_from_what_a_person_told_it_from() {
 
 /// The same when the person takes the lines out one by one.
 #[tokio::test]
-async fn two_whose_lines_are_taken_out_are_no_question() {
+async fn two_whose_lines_are_taken_out_stay_a_question() {
     let world = world().await;
     let account = world.card(&[COFFEE]).await;
     let (entered, _) = world.two_entered(account).await;
@@ -165,7 +162,7 @@ async fn two_whose_lines_are_taken_out_are_no_question() {
         let line = world.one(one).await.sources[0].id;
         world.part(one, line).await;
     }
-    assert!(!world.asks(entered[0], entered[1]).await);
+    assert!(world.asks(entered[0], entered[1]).await);
 }
 
 /// One that another file lists too is on the preview, so what a person does to it since is seen.

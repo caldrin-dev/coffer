@@ -202,10 +202,16 @@ async fn every_schema_stands_alone_and_is_an_object() {
     }
 }
 
-/// Whether a schema says an object, or one of several in the `view` asked for.
+/// Whether a schema says an object, one of several in the `view` asked for, or one put together
+/// of several.
 fn assert_is_an_object(schema: &Value, name: &str) {
     if let Some(target) = schema["$ref"].as_str() {
         assert_is_an_object(component(target), name);
+    } else if let Some(parts) = schema["allOf"].as_array() {
+        assert!(!parts.is_empty(), "{name}");
+        for part in parts {
+            assert_is_an_object(part, name);
+        }
     } else if let Some(views) = schema["anyOf"].as_array() {
         assert!(!views.is_empty(), "{name}");
         for view in views {

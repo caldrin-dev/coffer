@@ -344,13 +344,36 @@ impl Story<'_> {
         written.unwrap();
     }
 
-    /// Enters one of the bank's purchases by hand, with a note, unless it is there.
+    /// One of the bank's purchases that the person entered by hand, that costs another amount by
+    /// now, and that no file lists so yet: they may enter it once more.
+    fn typed_before(&self, card: usize) -> Option<usize> {
+        let bank = &self.cards[card].bank;
+        let typed_so = |at: usize, minor: i64| {
+            let mut typed = self.entered.iter();
+            typed.any(|(id, one)| *one == at && self.typed[id].1 == minor)
+        };
+        let mut before = self.entered.values().copied();
+        before.find(|at| {
+            let meant = &bank[*at];
+            let listed = meant
+                .landed
+                .is_some_and(|on| on + 1 == meant.versions.len());
+            !listed && !typed_so(*at, meant.now().2)
+        })
+    }
+
+    /// Enters one of the bank's purchases by hand, with a note, unless it is there: now and then
+    /// one entered before, at the amount it costs since.
     async fn enter(&mut self, chance: &mut Chance, card: usize) {
         let at = chance.below(self.cards[card].bank.len());
+        let again = self.typed_before(card);
+        let at = again.unwrap_or(at);
         let meant = &self.cards[card].bank[at];
-        if meant.seen || self.entered.values().any(|one| *one == at) {
+        let there = meant.seen || self.entered.values().any(|one| *one == at);
+        if again.is_none() && there {
             return;
         }
+        self.happened.typed_again += usize::from(again.is_some());
         let (_, on, minor, ..) = *meant.now();
         let id = self.world.enter(self.cards[card].account, on, minor).await;
         let note = format!("note {}", self.notes.len());

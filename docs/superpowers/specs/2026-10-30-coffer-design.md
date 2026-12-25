@@ -929,6 +929,15 @@ into another it was told apart from, asks about each side left with its next nea
   too, that is a 409 `merge_conflict`, and it is discarded only by a merge into the one entered by hand that
   says so. Of two entered by hand, the one named as the target is kept, and the other is deleted only by a
   merge that says so: an un-merge takes out bank records, never what was typed or discarded.
+- **A merge ends no question but its own.** What was asked about the bank's side is asked about the one kept,
+  another purchase entered by hand included, unless somebody told those two apart. Lunch is entered at 12.50
+  and, with its tip, at 14.00, and the bank lists its hold and its final amount: once both are merged into the
+  14.00, whether the 12.50 is that lunch too stays asked, or it would count unseen. Coffer never asks about two
+  entered by hand in any other way. Such a question, whether the two hold records or not, isn't the one that
+  each is in at most, so what a bank
+  reports of the 12.50 is asked about besides. Two coffees entered, two listed by one bank and merged crosswise:
+  the two left over are asked about together, and merging them ends the question between those entered, since
+  the bank listed both.
 - It then holds the bank's records, shows what they say, and is an imported transaction to every rule
   here. What was entered is kept (`entered_by_hand`, migration 0043) and no record that goes deletes it.
 - **When a sync withdraws its last record, it is a hold a person worked on, like any other:** it stays as
@@ -938,8 +947,9 @@ into another it was told apart from, asks about each side left with its next nea
 - Un-merging its last record or unbinding its account is a person's act: it is a manual transaction again,
   with the day, amount, description and memo that were entered, and what it was told apart from, by an
   answer that waits for held records too.
-  A question left between two that are both manual again is dropped: they can't be merged, and an open
-  question keeps each from being asked about with what a bank or a statement reports next.
+  A question left between two that are both manual again stays, since nobody answered it: they can be merged
+  or dismissed like any flagged pair. Merging deletes what was typed of one, so it has to say so. Two manual
+  ones that coffer doesn't ask about are never merged: a person deletes one.
 - Its only record can be un-merged. While it holds a record it can't be deleted by hand: it is un-merged
   first. Once the bank has withdrawn them all, so that none is left, it is deleted like any entered one,
   imported as it still is. Unbinding the account after that changes nothing of it: it stays as the bank

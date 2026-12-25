@@ -28,6 +28,8 @@ const MERGE_FINE: &str = "Merging moves the other's bank records into the one ke
     the other paid goes to the one kept, unless that one says otherwise or pays less.";
 const DISCARD: &str = "If the one deleted holds any of those, a transfer link, or something said of \
     its bills that the one kept can't hold, discard them.";
+const BOTH_ENTERED: &str = "Both were entered by hand, so merging deletes one of the two that were \
+    typed. To merge, tick the box to discard it.";
 /// The service's conflict when the box wasn't ticked, in the page's words: it names the API's
 /// field, which the page doesn't show.
 const MERGE_HOLDS: &str = "The one to delete holds a category, parts, a review, notes, an \
@@ -46,7 +48,9 @@ const MERGE_DROPS: &str = "The one to delete was entered by hand too, so what wa
     lost. To merge anyway, tick the box to discard it.";
 const CANDIDATES_GONE: &str = "The ones it may duplicate are gone.";
 const UNMERGE_FINE: &str = "Moving a record out makes it a transaction of its own, with nothing \
-    filed or reviewed. This one keeps what it holds. Later syncs keep them apart.";
+    filed or reviewed. Orders that came with the record go along. They stay if a person changed \
+    the list since, as do those an agent gave that name no bank record. This one keeps the rest of \
+    what it holds. Later syncs keep them apart.";
 
 /// The transactions `transaction` may duplicate, as the actor sees them. One gone since, merged
 /// or deleted, is left out.
@@ -215,6 +219,9 @@ fn merge_form(
             input type="hidden" name="duplicate" value=(duplicate.id);
             input type="hidden" name="expected_revision" value=(target.revision.as_str());
             input type="hidden" name="expected_duplicate_revision" value=(duplicate.revision.as_str());
+            @if target.entered_by_hand && duplicate.entered_by_hand {
+                p.fine { (BOTH_ENTERED) }
+            }
             label.choice {
                 input type="checkbox" name="discard" value="yes";
                 (DISCARD) " " (DISCARD_ORDERS)
@@ -338,12 +345,16 @@ pub(super) async fn unmerge(
         .source
         .parse()
         .map_err(|_| PageError::invalid("the form could not be read"))?;
-    let created = state
+    let done = state
         .ledger
-        .unmerge(&actor, id, source, None)
+        .unmerge_with_orders(&actor, id, source, None)
         .await
         .map_err(refused)?;
-    Ok(Redirect::to(&detail_path(created.id)))
+    let page = detail_path(done.created.id);
+    Ok(Redirect::to(&match done.orders_stayed_on {
+        Some(kept) => format!("{page}?orders_stayed_on={kept}"),
+        None => page,
+    }))
 }
 
 /// Unknown fields are refused: a forged form fails whole.

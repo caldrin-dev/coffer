@@ -169,7 +169,8 @@ file says moves with it, and never to an equal purchase.
   14.40 is taken out of it. The file is still about the second, which can't be merged with 13.20.
 
 **Purchases entered by hand.** A new line is paired with one by the rule for any bank's (M9). The preview does it, counts the
-line in `to_check`, and the import asks about exactly those pairs.
+line in `to_check`, and the import asks about exactly those pairs. Merging a line into one of them ends no question about
+another, as under M9.
 
 An earlier version let a line replace the purchase it seemed to correct, after a choice before the tap. Every serious fault
 of four reviews came from that choice, so it is gone.
@@ -271,11 +272,10 @@ For each purchase with a record that this import lists and no other does, the fi
   entry only as it was before it was merged", with the purchase, where un-merging makes it one of its own again.
 - **A question ends with a line that moves, if its file now lists both** (§5.1): the line is about a purchase it wasn't about
   before. An undo and a deletion by hand look at the questions about each purchase that a line moved to.
-- **Two purchases that are both the person's own again are no question.** 12.00 and 14.00 were entered by hand, merged with
-  the lines of two files, and asked about as one. Once both files are undone, neither a merge nor a file could answer, and an
-  open question keeps a purchase from being compared with the next file's lines, so 12.00 would count twice, unseen. The
-  question is dropped, and the next file's lines are asked about as at a first import. The same goes for a record taken out
-  by an un-merge or an unbinding.
+- **Two purchases that are both the person's own again stay a question.** 12.00 and 14.00 were entered by hand, merged with
+  a line each and asked about as one. Undoing both files answers nothing, so the question stays, and the person merges the
+  two, saying that what they typed of one goes, or dismisses it. It doesn't keep the next file's lines from being asked
+  about with the ones entered (M9).
 - **The receipt of an undone import says what it kept,** and nothing more of its lines: it proves nothing any more.
 - **An undone file proves nothing, so the undo asks again** about two purchases that it listed both, each as it is, when both
   stay, resemble each other (§5) and another file lists one of them: that file and the other purchase may be about one. Files A {12.00}, B {12.00, 14.40} and C {14.40}, imported as B, A, C: once B is undone,
