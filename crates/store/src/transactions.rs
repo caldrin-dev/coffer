@@ -370,8 +370,10 @@ fn push_filter(query: &mut QueryBuilder<Sqlite>, filter: &TransactionFilter) {
         query.push(" ESCAPE '\\' OR payee LIKE ");
         query.push_bind(pattern.clone());
         query.push(" ESCAPE '\\' OR notes LIKE ");
-        query.push_bind(pattern);
-        query.push(" ESCAPE '\\')");
+        query.push_bind(pattern.clone());
+        query.push(" ESCAPE '\\'");
+        orders::push_or_order_like(query, pattern);
+        query.push(")");
     }
 }
 

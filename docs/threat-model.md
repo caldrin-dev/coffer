@@ -536,9 +536,18 @@
       A goal link the token can't see goes to a split of the one kept that a person
       filed, that has no goal and that a person could link to it, or else stays in the audit entry; the
       token is told neither.
-    - *Orders.* Nothing can write the orders of a purchase yet; what moves them is in place. A merge keeps a
+    - *Orders.* A token with `review` can give a purchase up to 10 shop orders, an https address coffer doesn't
+      check among them, so injected text can plant an address there. This is accepted: only a person is served
+      the address, its site is always given apart, and `not_checked` says that nobody checked it. A token reads
+      `site#id`, never the path, which could hold instructions or a key that opens the order: not in an answer, a
+      search (which looks at the site alone), an error, the audit log or a log. A token that sends a whole address
+      it already knows can tell whether the purchase holds exactly that one, and nothing of one it doesn't know. An id
+      keeps its entry on its own purchase only, and one from elsewhere is refused in the words for one that
+      doesn't exist. Once a person gave, kept or emptied a list, no token changes it, whatever its areas. A list is replaced
+      only at the revision it was read at, by anyone. Refused in an address: a user name, a port, `?`, `#`, `%`,
+      an IP address, a local name, coffer's own host and every listed shop's. coffer never fetches one. A merge keeps a
       person's list over an agent's, which the audit entry names. Two people's that differ, one emptied included,
-      are refused, and an agent can't discard either, with any scope: the refusal says that people gave different
+      are refused, and an agent can't discard either, with any scope; a person does with the revisions of both: the refusal says that people gave different
       orders, and not which. An agent can't delete a transaction whose orders a person decided. An un-merge takes
       along the orders that came with its record, a person's too. The audit log never holds the path of an
       address coffer doesn't check, only its site and a random mark.

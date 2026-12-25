@@ -8,7 +8,6 @@ use coffer_domain::ids::{
     RuleId, SourceRecordId, SplitId, TransactionId, TransferLinkId,
 };
 use coffer_domain::money::Money;
-use coffer_domain::policy::AccountAccess;
 use coffer_domain::transactions::{ReviewStatus, TransactionFlag, TransactionOrigin};
 use coffer_store::{Attribution, SourceRecord, StoreTx, TransactionRecord};
 use jiff::Timestamp;
@@ -16,7 +15,8 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::ledger::unseen::{Seen, view_in_tx};
+use super::orders::OrderView;
+use crate::ledger::unseen::{Reader, Seen, view_in_tx};
 use crate::ledger::{LedgerError, digest_of};
 
 /// Who made a change: a member, possibly through one of their agent
@@ -110,13 +110,18 @@ impl Revision {
     fn of(view: &TransactionView) -> Result<Self, LedgerError> {
         digest_of(view).map(Self)
     }
+
+    /// As a form sends it back.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Refuses a change decided on another version of `current` than the one `access` would be
 /// served now. With no revision `expected`, the caller asked for no comparison.
 pub(in crate::ledger) async fn check_revision(
     tx: &mut StoreTx,
-    access: &AccountAccess,
+    access: &Reader,
     current: &TransactionRecord,
     expected: Option<&Revision>,
 ) -> Result<(), LedgerError> {
@@ -188,6 +193,13 @@ pub struct TransactionView {
     /// Who last set or cleared its assignee; `null` if nobody has.
     #[schema(required)]
     pub assigned_by: Option<AttributionView>,
+    /// The shop orders it paid for, at most 10; empty when none is known, and when a person said
+    /// that there is none, which `orders_by` tells apart.
+    pub orders: Vec<OrderView>,
+    /// Who last set its orders; `null` if nobody has. With `agent` null a person did, and then
+    /// no agent token changes them.
+    #[schema(required)]
+    pub orders_by: Option<AttributionView>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -203,6 +215,7 @@ impl TransactionView {
             minor_units,
             currency: record.currency,
         };
+        let (orders, orders_by) = seen.orders(record.id);
         let mut view = Self {
             id: record.id,
             revision: Revision::default(),
@@ -247,6 +260,8 @@ impl TransactionView {
             reviewed_by: record.reviewed.as_ref().map(AttributionView::new),
             categorized_by: record.categorized.as_ref().map(AttributionView::new),
             assigned_by: record.assigned.as_ref().map(AttributionView::new),
+            orders,
+            orders_by,
             created_at: record.created_at,
             updated_at: record.updated_at,
         };

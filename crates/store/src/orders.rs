@@ -9,11 +9,11 @@ use std::collections::{HashMap, HashSet};
 use coffer_domain::ids::{SourceRecordId, TransactionId};
 use coffer_domain::orders::{Entry, EntryMark, MAX_ORDERS, Merged, Order, OrderList, SetBy, merge};
 use jiff::Timestamp;
-use sqlx::SqliteConnection;
 use sqlx::sqlite::SqliteRow;
+use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 
 use crate::convert::{corrupt, int, parsed, parsed_opt, text_opt, time};
-use crate::{SaidBy, StoreError, StoreTx};
+use crate::{SaidBy, Store, StoreError, StoreTx};
 
 macro_rules! columns {
     () => {
@@ -137,6 +137,37 @@ async fn lists(
     }
     let lists = entries.into_iter();
     Ok(lists.map(|(id, entries)| (id, list_of(entries))).collect())
+}
+
+/// Appends ` OR <the transaction has an order whose site or number holds `pattern`>` to `query`.
+/// Of an unchecked address it looks at the site alone: a search that found its path would let a
+/// token read it piece by piece.
+pub(crate) fn push_or_order_like(query: &mut QueryBuilder<Sqlite>, pattern: String) {
+    query
+        .push(
+            " OR EXISTS (SELECT 1 FROM transaction_orders o \
+             WHERE o.transaction_id = transactions.id \
+             AND CASE WHEN o.order_text LIKE 'https://%' \
+             THEN substr(o.order_text, 9, instr(substr(o.order_text, 9), '/') - 1) \
+             ELSE o.order_text END LIKE ",
+        )
+        .push_bind(pattern)
+        .push(" ESCAPE '\\')");
+}
+
+impl Store {
+    /// As [`StoreTx::orders_of`].
+    ///
+    /// # Errors
+    ///
+    /// As [`StoreTx::orders_of`].
+    pub async fn orders_of(
+        &self,
+        ids: &[TransactionId],
+    ) -> Result<HashMap<TransactionId, StoredOrders>, StoreError> {
+        let mut conn = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
+        lists(&mut conn, ids).await
+    }
 }
 
 impl StoreTx {

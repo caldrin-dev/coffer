@@ -52,8 +52,9 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 
+use self::unseen::Readers;
 use crate::auth::{AccessResolver, AuthError, denied_message};
-use crate::config::FxProviderKind;
+use crate::config::{Config, FxProviderKind};
 use crate::household_time::HouseholdTime;
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::{Outcome, Problem, ProblemCode};
@@ -63,11 +64,13 @@ use crate::tasks::Outliving;
 pub struct Ledger {
     store: Store,
     clock: Arc<dyn Clock>,
-    access: Arc<AccessResolver>,
+    access: Readers,
     /// The household's zone and day (spec §8.7).
     time: HouseholdTime,
     /// Whether this server fetches rates at all, which is why one may be missing.
     rate_provider_configured: bool,
+    /// The name coffer is reached at, which no order's address may have.
+    own_host: String,
     /// Where rules run and are taken back, whoever still waits for the answer.
     rule_work: Outliving,
 }
@@ -79,15 +82,15 @@ impl std::fmt::Debug for Ledger {
 }
 
 impl Ledger {
-    /// The service over `store`.
+    /// The service over `store`, as `config` has it.
     #[must_use]
     pub fn new(
         store: Store,
         clock: Arc<dyn Clock>,
         access: Arc<AccessResolver>,
-        timezone: TimeZone,
-        fx_provider: FxProviderKind,
+        config: &Config,
     ) -> Self {
+        let timezone = config.default_timezone.clone();
         // Every clone of the store shares it, so a sync's writes are matched like the ledger's.
         let matcher = crate::bills::Matcher::new(Arc::clone(&clock), timezone.clone());
         store.match_bills_with(Arc::new(matcher));
@@ -95,8 +98,9 @@ impl Ledger {
             time: HouseholdTime::new(store.clone(), Arc::clone(&clock), timezone),
             store,
             clock,
-            access,
-            rate_provider_configured: fx_provider != FxProviderKind::Off,
+            access: Readers(access),
+            rate_provider_configured: config.fx_provider != FxProviderKind::Off,
+            own_host: config.public_url.host_str().unwrap_or_default().to_owned(),
             rule_work: rules::places(),
         }
     }
@@ -248,6 +252,12 @@ pub enum LedgerError {
     /// A submitted value is not acceptable; the message says which.
     #[error("{0}")]
     Invalid(&'static str),
+    /// The text at `index` of the orders sent is no order. `why` never holds the text.
+    #[error("orders[{index}]: {why}")]
+    Order {
+        index: usize,
+        why: coffer_domain::orders::OrderError,
+    },
     /// A manual rate is odd against a published one nearby and wasn't confirmed. It says both,
     /// which are validated rates, since the person has to compare them.
     #[error("{}", unusual_rate_words(*entered, *unusual))]
@@ -379,7 +389,7 @@ impl From<LedgerError> for Problem {
                     .with_detail(message)
             }
             LedgerError::NotFound => Self::not_found(),
-            LedgerError::Invalid(_) => Self::new(
+            LedgerError::Invalid(_) | LedgerError::Order { .. } => Self::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 ProblemCode::Invalid,
                 "Invalid value",

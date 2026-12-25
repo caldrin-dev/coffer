@@ -10,6 +10,8 @@ use axum::http::StatusCode;
 use coffer_domain::identity::{Actor, Scope, Via};
 use coffer_domain::ids::TransactionId;
 use coffer_server::ledger::LedgerError;
+use coffer_server::ledger::duplicates::MergedRevisions;
+use coffer_server::ledger::transactions::TransactionView;
 use coffer_server::testkit::unlimited_areas;
 use coffer_store::SaidBy;
 use serde_json::json;
@@ -73,12 +75,30 @@ impl Two {
             let code = body["code"].as_str().unwrap_or("merged").to_owned();
             return (status.as_u16(), code);
         }
-        let (ledger, alice) = (&self.world.ledger, &self.world.alice);
-        match ledger.merge(alice, self.kept, self.gone, discard).await {
-            Ok(_) => (200, "merged".to_owned()),
+        let expected = MergedRevisions {
+            target: Some(self.seen(&self.world.alice, self.kept).await.revision),
+            duplicate: Some(self.seen(&self.world.alice, self.gone).await.revision),
+        };
+        match self.merge_as_read(discard, &expected).await {
+            Ok(()) => (200, "merged".to_owned()),
             Err(LedgerError::Conflict(code, _)) => (409, code.as_str().to_owned()),
             Err(other) => panic!("{other}"),
         }
+    }
+
+    async fn seen(&self, by: &Actor, id: TransactionId) -> TransactionView {
+        self.world.ledger.get_transaction(by, id).await.unwrap()
+    }
+
+    /// The person merges, having read the two as `expected` says.
+    async fn merge_as_read(
+        &self,
+        discard: bool,
+        expected: &MergedRevisions,
+    ) -> Result<(), LedgerError> {
+        let (ledger, alice) = (&self.world.ledger, &self.world.alice);
+        let merged = ledger.merge_as_read(alice, self.kept, self.gone, discard, expected);
+        merged.await.map(drop)
     }
 
     /// Un-merges the record of the bank `provider` from the one kept: the purchase it now has,
@@ -522,7 +542,78 @@ async fn no_audit_entry_holds_the_path_of_an_unchecked_address() {
     assert!(named >= 4, "the site is named where it left and came");
 }
 
-/// Nothing writes orders through the API yet, so what a token may set is the store's to refuse.
+/// Agreeing to discard what a person said is about what they said when it was read. A merge that
+/// gives up no person's list asks for no revision, as before there were orders.
+#[tokio::test]
+async fn a_persons_list_is_discarded_only_at_both_revisions_as_they_are() {
+    for gone in [&[Y][..], &[X], &[]] {
+        let two = two().await;
+        two.give(two.kept, "person", &[X, Z]).await;
+        two.give(two.gone, "person", &[Y, Z]).await;
+        let alice = &two.world.alice;
+        let old = two.seen(alice, two.gone).await.revision;
+        two.give(two.gone, "person", gone).await;
+        let target = Some(two.seen(alice, two.kept).await.revision);
+        let duplicate = Some(two.seen(alice, two.gone).await.revision);
+        let read = |target: &Option<_>, duplicate: &Option<_>| MergedRevisions {
+            target: target.clone(),
+            duplicate: duplicate.clone(),
+        };
+        for unread in [
+            read(&None, &None),
+            read(&target, &None),
+            read(&None, &duplicate),
+        ] {
+            let refused = two.merge_as_read(true, &unread).await;
+            assert!(matches!(refused, Err(LedgerError::Invalid(_))), "unread");
+        }
+        let refused = two.merge_as_read(true, &read(&target, &Some(old))).await;
+        let stale = matches!(refused, Err(LedgerError::ChangedSince(id)) if id == two.gone);
+        assert!(stale, "changed since");
+        assert_eq!(two.list(two.gone).await, of("person", gone));
+        let merged = two.merge_as_read(true, &read(&target, &duplicate)).await;
+        merged.unwrap();
+        assert_eq!(two.list(two.kept).await, of("person", &[X, Z]));
+    }
+    for (kept, gone) in [("person", "agent"), ("agent", "person"), ("agent", "agent")] {
+        let two = two().await;
+        two.give(two.kept, kept, &[X]).await;
+        two.give(two.gone, gone, &[Y]).await;
+        let merged = two.merge_as_read(true, &MergedRevisions::default()).await;
+        assert!(merged.is_ok(), "{kept} and {gone}");
+    }
+}
+
+/// Each purchase gave the address a mark of its own, and an agent may have read either.
+#[tokio::test]
+async fn an_address_two_purchases_had_is_kept_by_either_mark() {
+    let two = two().await;
+    let agent = Actor {
+        via: Via::Agent {
+            token: two.world.write_id,
+            scope: Scope::Write,
+            areas: unlimited_areas(Scope::Write),
+        },
+        ..two.world.alice
+    };
+    let mut texts = Vec::new();
+    for id in [two.kept, two.gone] {
+        two.give(id, "agent", &[PATH]).await;
+        texts.push(two.seen(&agent, id).await.orders[0].order.clone());
+    }
+    assert!(texts[0] != texts[1], "one mark for both");
+    assert!(is(&two.merge("agent", false).await, MERGED));
+    for text in &texts {
+        let revision = two.seen(&agent, two.kept).await.revision;
+        let patch = json!({"expected_revision": revision, "orders": [text]});
+        let patch = serde_json::from_value(patch).unwrap();
+        let done = two.world.ledger.update_transaction(&agent, two.kept, patch);
+        assert_eq!(done.await.unwrap().orders.len(), 1, "shown once");
+        assert_eq!(two.list(two.kept).await, of("agent", &[PATH]));
+    }
+}
+
+/// What a token may set is refused by the store too, whatever calls it.
 #[tokio::test]
 async fn an_agent_cannot_replace_what_a_person_decided() {
     for decided in [&[X][..], &[]] {

@@ -19,7 +19,7 @@ use crate::http::pages::{PageError, PageForm, PageSession};
 use crate::http::problem::{Problem, ProblemCode};
 use crate::ledger::LedgerError;
 use crate::ledger::duplicates::{MERGE_CUTS_SAID, MERGE_DROPS_ENTRY, MERGE_INTO_ENTERED};
-use crate::ledger::transactions::TransactionView;
+use crate::ledger::transactions::{Revision, TransactionView};
 
 const MERGE_FINE: &str = "Merging moves the other's bank records into the one kept and deletes the \
     other. The one kept keeps its own category, parts, review, notes, assignee and payee, so keep \
@@ -31,7 +31,8 @@ const DISCARD: &str = "If the one deleted holds any of those, a transfer link, o
 /// The service's conflict when the box wasn't ticked, in the page's words: it names the API's
 /// field, which the page doesn't show.
 const MERGE_HOLDS: &str = "The one to delete holds a category, parts, a review, notes, an \
-    assignee, a payee of its own or a transfer link. To merge anyway, tick the box to discard them.";
+    assignee, a payee of its own, a transfer link, or other orders than a person gave the one to \
+    keep. To merge anyway, tick the box to discard them.";
 /// The same when somebody said which bill it paid, or whose it isn't.
 const MERGE_CUTS: &str = "Somebody said which bill the one to delete paid, or that it isn't a bill's, \
     and the one to keep says otherwise or pays less than that. To merge anyway, tick the box to \
@@ -175,28 +176,41 @@ fn candidate_item(
                 details.item-detail {
                     summary { "Merge" }
                     p.fine { (MERGE_FINE) }
-                    (merge_form(transaction.id, candidate.id, "Keep this one, delete that one", csrf))
-                    (merge_form(candidate.id, transaction.id, "Keep that one, delete this one", csrf))
+                    (merge_form(transaction, candidate, "Keep this one, delete that one", csrf))
+                    (merge_form(candidate, transaction, "Keep that one, delete this one", csrf))
                 }
             }
         }
     }
 }
 
-/// The form that merges `duplicate` into `target`.
-fn merge_form(target: TransactionId, duplicate: TransactionId, label: &str, csrf: &str) -> Markup {
+/// The form that merges `duplicate` into `target`, as the page shows the two.
+fn merge_form(
+    target: &TransactionView,
+    duplicate: &TransactionView,
+    label: &str,
+    csrf: &str,
+) -> Markup {
     html! {
-        form method="post" action={ (detail_path(target)) "/merge" } {
+        form method="post" action={ (detail_path(target.id)) "/merge" } {
             (csrf_field(csrf))
-            input type="hidden" name="duplicate" value=(duplicate);
+            input type="hidden" name="duplicate" value=(duplicate.id);
+            input type="hidden" name="expected_revision" value=(target.revision.as_str());
+            input type="hidden" name="expected_duplicate_revision" value=(duplicate.revision.as_str());
             label.choice {
                 input type="checkbox" name="discard" value="yes";
-                (DISCARD)
+                (DISCARD) " " (DISCARD_ORDERS)
             }
             button.btn type="submit" { (label) }
         }
     }
 }
+
+const DISCARD_ORDERS: &str = "That includes the orders a person gave it, or their word that it \
+    has none, when a person gave the one kept others.";
+/// Ticking the box agrees to lose what the page showed, not what someone changed since.
+const MERGE_STALE: &str = "One of the two changed since this page was opened, so nothing was \
+    merged. Open it again, look at both and decide again.";
 
 /// Unknown fields are refused: a forged form fails whole.
 #[derive(Deserialize)]
@@ -208,6 +222,9 @@ pub(super) struct MergeForm {
     duplicate: String,
     #[serde(default)]
     discard: String,
+    /// The versions of the two that the page showed.
+    expected_revision: Option<Revision>,
+    expected_duplicate_revision: Option<Revision>,
 }
 
 /// Merges the form's duplicate into the transaction of the path, then shows the one kept.
@@ -228,9 +245,24 @@ pub(super) async fn merge(
         "yes" => true,
         _ => return Err(PageError::invalid("not an answer the form offers")),
     };
-    match state.ledger.merge(&actor, target, duplicate, discard).await {
+    // Without the box nothing of anyone's is lost, so a change since doesn't matter.
+    let expected = if discard {
+        crate::ledger::duplicates::MergedRevisions {
+            target: form.expected_revision,
+            duplicate: form.expected_duplicate_revision,
+        }
+    } else {
+        crate::ledger::duplicates::MergedRevisions::default()
+    };
+    let ledger = &state.ledger;
+    let merged = ledger.merge_as_read(&actor, target, duplicate, discard, &expected);
+    match merged.await {
         // One entered by hand is kept, whichever way it was asked.
         Ok(kept) => Ok(Redirect::to(&detail_path(kept.id))),
+        Err(LedgerError::ChangedSince(_)) => Err(PageError(
+            Problem::new(StatusCode::CONFLICT, ProblemCode::Conflict, "Conflict")
+                .with_detail(MERGE_STALE.to_owned()),
+        )),
         Err(LedgerError::Conflict(ProblemCode::MergeConflict, MERGE_INTO_ENTERED)) => {
             Err(PageError(
                 Problem::new(StatusCode::CONFLICT, ProblemCode::MergeConflict, "Conflict")

@@ -18,10 +18,11 @@ use crate::ledger::transactions::{Revision, TransactionPage, TransactionView, Tr
 
 /// What a compact page leaves out of each transaction, and how to get it.
 const LEFT_OUT_OF_A_PAGE: &str = "Each transaction also has `transacted_on`, `origin`, \
-    `entered_by_hand`, `sources`, `reviewed_by`, `categorized_by`, `assigned_by`, `created_at` \
-    and `updated_at`: read one by its id for them, or list again with `view` set to `full`. \
-    `pending`, `payee`, `memo`, `notes`, `assignee`, `flags`, `duplicate_candidates` and \
-    `transfer_link` are here only on a transaction where they aren't false, null or empty. A \
+    `entered_by_hand`, `sources`, `reviewed_by`, `categorized_by`, `assigned_by`, `orders_by`, \
+    `created_at` and `updated_at`, and what each of its `orders` opens: read one by its id for \
+    them, or list again with `view` set to `full`. \
+    `pending`, `payee`, `memo`, `notes`, `assignee`, `flags`, `duplicate_candidates`, \
+    `transfer_link`, `orders` and `orders_settled` are here only on a transaction where they aren't false, null or empty. A \
     split's `minor_units` is in the currency of the transaction's `amount`; its `id`, and a \
     `goal` that is null, aren't here.";
 
@@ -122,6 +123,14 @@ pub struct CompactTransaction {
     /// The transfer link it is one leg of.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transfer_link: Option<TransferLinkRef>,
+    /// The shop orders it paid for, as a patch takes them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(required = false)]
+    pub orders: Vec<String>,
+    /// A person decided its orders, or that it has none: an agent token leaves them as they are.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[schema(required = false)]
+    pub orders_settled: bool,
 }
 
 impl From<TransactionView> for CompactTransaction {
@@ -151,10 +160,14 @@ impl From<TransactionView> for CompactTransaction {
             reviewed_by: _,
             categorized_by: _,
             assigned_by: _,
+            orders,
+            orders_by,
             created_at: _,
             updated_at: _,
         } = view;
         Self {
+            orders: orders.into_iter().map(|one| one.order).collect(),
+            orders_settled: orders_by.is_some_and(|by| by.agent.is_none()),
             id,
             revision,
             account,

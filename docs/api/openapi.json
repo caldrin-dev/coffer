@@ -9019,7 +9019,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "1 to 100 characters of the description, payee or notes. Case is ignored for ASCII\nletters only; `%`, `_` and `\\` match literally.",
+            "description": "1 to 100 characters of the description, payee, notes or order number. Case is ignored for\nASCII letters only; `%`, `_` and `\\` match literally.",
             "required": false,
             "schema": {
               "type": "string",
@@ -9760,7 +9760,7 @@
           "transactions"
         ],
         "summary": "Changes a transaction.",
-        "description": "Changes the fields given: payee, notes, review, assignee and splits. Marking it reviewed records who reviewed it; changing the splits records who categorized it. A patch that changes nothing records nothing. Send the `revision` you read as `expected_revision`, so that what someone changed since isn't replaced unseen. Needs `write` on its account.",
+        "description": "Changes the fields given: payee, notes, review, assignee, splits and orders. Marking it reviewed records who reviewed it; changing the splits records who categorized it. A patch that changes nothing records nothing. Send the `revision` you read as `expected_revision`, so that what someone changed since isn't replaced unseen. Needs `write` on its account.",
         "operationId": "updateTransaction",
         "parameters": [
           {
@@ -13308,6 +13308,17 @@
               "null"
             ]
           },
+          "orders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The shop orders it paid for, as a patch takes them."
+          },
+          "orders_settled": {
+            "type": "boolean",
+            "description": "A person decided its orders, or that it has none: an agent token leaves them as they are."
+          },
           "payee": {
             "type": [
               "string",
@@ -16633,7 +16644,7 @@
         "properties": {
           "discard_duplicate_state": {
             "type": "boolean",
-            "description": "Merge even though the duplicate has notes, splits, a review, an\nassignee, an edited payee, a transfer link or a bill link, discarding them\n(default `false`)."
+            "description": "Merge even though the duplicate has notes, splits, a review, an\nassignee, an edited payee, a transfer link or a bill link, discarding them\n(default `false`). When people gave the two different orders, only a person discards the\nduplicate's, and with both revisions: without them it is a 422."
           },
           "duplicate": {
             "$ref": "#/components/schemas/TransactionId",
@@ -17817,6 +17828,46 @@
           }
         },
         "additionalProperties": false
+      },
+      "OrderLink": {
+        "type": "string",
+        "description": "What can be opened for an order.",
+        "enum": [
+          "order",
+          "history",
+          "none",
+          "not_checked"
+        ]
+      },
+      "OrderView": {
+        "type": "object",
+        "description": "An order a transaction paid for.",
+        "required": [
+          "order",
+          "site",
+          "link",
+          "url"
+        ],
+        "properties": {
+          "link": {
+            "$ref": "#/components/schemas/OrderLink"
+          },
+          "order": {
+            "type": "string",
+            "description": "`site:number`, or an https address coffer didn't check. An agent token reads such an\naddress as `site#id`, never its path. Sent back in `orders`, any of them keeps the order."
+          },
+          "site": {
+            "type": "string",
+            "description": "The shop's site, or the host of the address."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What `link` opens; `null` for `none`, and for an agent token reading `not_checked`."
+          }
+        }
       },
       "Outcome": {
         "type": "string",
@@ -20770,7 +20821,7 @@
               "string",
               "null"
             ],
-            "description": "The `revision` the transaction had when it was read, for a change decided on what was\nread: if it has changed since, this is a 409 `conflict` and nothing is written. Left\nout or `null`, whatever is there now is replaced."
+            "description": "The `revision` the transaction had when it was read, for a change decided on what was\nread: if it has changed since, this is a 409 `conflict` and nothing is written. Left\nout or `null`, whatever is there now is replaced; `orders` can't be sent without it."
           },
           "notes": {
             "type": [
@@ -20778,6 +20829,16 @@
               "null"
             ],
             "description": "At most 2000 characters; newlines are the only control characters\nallowed. `null` or `\"\"` clears them."
+          },
+          "orders": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The shop orders it paid for, at most 10, replacing the whole list; `[]` removes them.\nEach is `site:number`, such as `amazon.com:112-1234567-1234567`, an https address\nwithout `?`, or one as read here, which keeps it. Needs `expected_revision`. Once a\nperson sent a list, an empty or an unchanged one included, a different one from an\nagent token is a 409 `conflict`."
           },
           "payee": {
             "type": [
@@ -20837,6 +20898,8 @@
           "reviewed_by",
           "categorized_by",
           "assigned_by",
+          "orders",
+          "orders_by",
           "created_at",
           "updated_at"
         ],
@@ -20918,6 +20981,24 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderView"
+            },
+            "description": "The shop orders it paid for, at most 10; empty when none is known, and when a person said\nthat there is none, which `orders_by` tells apart."
+          },
+          "orders_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttributionView",
+                "description": "Who last set its orders; `null` if nobody has. With `agent` null a person did, and then\nno agent token changes them."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "origin": {

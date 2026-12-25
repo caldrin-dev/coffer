@@ -97,7 +97,7 @@ A `write` or `admin` token names what it may change: one or more areas, or
 
 | Area | On the pages | Operations |
 |---|---|---|
-| `review` | Review transactions, merge flagged duplicates (not always undoable), undo merges, link and unlink transfers | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee and notes), `POST /api/v1/transactions/batch`, `POST /api/v1/transactions/{transaction_id}/merge`, `.../unmerge` and `.../dismiss-duplicate`, `POST /api/v1/transfer-links` and `DELETE /api/v1/transfer-links/{transfer_link_id}`. A merge takes only two of which one lists the other in `duplicate_candidates`, and removes the duplicate; any other pair, one told apart included, needs `everything`. Discarding a person's work needs both revisions. Not deleting a transaction. |
+| `review` | Review transactions, merge flagged duplicates (not always undoable), undo merges, link and unlink transfers | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee, notes and orders), `POST /api/v1/transactions/batch`, `POST /api/v1/transactions/{transaction_id}/merge`, `.../unmerge` and `.../dismiss-duplicate`, `POST /api/v1/transfer-links` and `DELETE /api/v1/transfer-links/{transfer_link_id}`. A merge takes only two of which one lists the other in `duplicate_candidates`, and removes the duplicate; any other pair, one told apart included, needs `everything`. Discarding a person's work needs both revisions. Not deleting a transaction. |
 | `categories` | Change categories | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}`, `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` |
 | `plan` | Change the plan | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}`, `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}`, `POST /api/v1/covers`, `DELETE /api/v1/covers/{cover_id}`, and `PATCH /api/v1/future/settings`. Not deleting a planned item. |
 | `balances` | Record balances | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` |
@@ -468,8 +468,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   - `flag`: `possible_duplicate`, `source_removed` or `split_mismatch`.
   - `min_amount` and `max_amount` (both inclusive): the signed amount in
     minor units, so `max_amount=-1` is every outflow.
-  - `q`: 1 to 100 characters searched in the description, the payee and the
-    notes. It matches text that contains it; letter case is ignored for the
+  - `q`: 1 to 100 characters searched in the description, the payee, the
+    notes and the orders: a number, its site included, or the site of an unchecked address, never its
+    path. It matches text that contains it; letter case is ignored for the
     ASCII letters `A`-`Z` only (`é` does not match `É`), and `%`, `_` and
     `\` match themselves, not as wildcards. Percent-encode `%` as `%25`.
   - `after` (the previous `next`) and `limit` (clamped to 1..200, default
@@ -505,6 +506,15 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   without a `goal` for the same amount, so sending back what it read changes
   nothing and recategorizing keeps it; divided into other amounts it is gone,
   and the audit log says so. A patch that changes nothing records nothing.
+
+  **`orders`** replaces the list of shop orders the purchase paid for: at most 10, `[]` for none. Each is
+  `site:number`, such as `amazon.com:112-1234567-1234567`, or an https address without `?`, for a shop
+  whose orders have no number. It needs `expected_revision` (422 without). Once a person sent a list, an
+  empty or unchanged one included, another one from an agent is a 409 `conflict`; the same orders change nothing.
+  Reading gives each order's `order`, `site`, `link` (`order`, `history`, `none` or `not_checked`) and `url`, and
+  `orders_by`, who set the list: a person when its `agent` is `null`. An agent reads an address coffer didn't check as
+  `site#id`, with a null `url`; sent back on the same transaction, that text keeps the entry. A text that
+  is no order is a 422 whose `detail` starts `orders[<index>]: `. `review_transactions` doesn't take `orders` yet.
 - `DELETE /api/v1/transactions/{transaction_id}` (`write`) deletes a manual
   transaction (204), or one entered by hand whose bank records were all
   withdrawn (`entered_by_hand` with empty `sources`), or an imported one no bank
@@ -1229,7 +1239,8 @@ above about money, `status`, cautions and blockers applies word for word.
 `list_review_queue` and `review_transactions` answer `view=compact`; give `view: "full"` for all of
 it. `GET /api/v1/transactions` and `POST /api/v1/transactions/batch` take the same `view` as a
 query parameter, `full` when left out. A compact page leaves out what filing a transaction doesn't
-need, and any field that is false, `null` or empty; a compact batch answers each transaction's `id`
+need, and any field that is false, `null` or empty; it has the texts of `orders` alone, and
+`"orders_settled": true` where a person decided them; a compact batch answers each transaction's `id`
 and new `revision`. `left_out` says what is missing and how to get it.
 Ask for about 100 rows at most: a client may cut a longer answer before the model reads it.
 

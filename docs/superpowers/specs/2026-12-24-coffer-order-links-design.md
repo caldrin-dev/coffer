@@ -72,7 +72,7 @@ flags the two as possible duplicates instead.
 - Two agents' lists over 10 answer `conflict`, not `merge_conflict`, since discarding doesn't help.
 - When only the one to be deleted was entered by hand, that one is kept instead. `discard_duplicate_state` then says
   nothing of the other's orders, and two people's that differ are refused.
-- Until steps 3 and 4, `orders_stayed_on` is only in the ledger's result and the audit entry of the un-merge, not in the
+- Until step 4, `orders_stayed_on` is only in the ledger's result and the audit entry of the un-merge, not in the
   API's answer or on the page.
 - The audit log says `none` for a person's emptied list, and an unchecked address as its site and mark, never its path.
 - What replaces a hold is the record matching put in its place, or one that names it, whatever the clock says. Withdrawn
@@ -81,6 +81,16 @@ flags the two as possible duplicates instead.
   its own orders, since that record may come back.
 - `transaction.orders_came` names the orders the purchase got, and as `orders_dropped` those that lost to a person's
   list. When all were refused it names only those.
+
+**Settled in step 3:**
+
+- A text read on a purchase, whole or as `site#id`, keeps its entry there even if the rules would refuse it now, such
+  as an address of a shop listed since.
+- An agent that sends a whole address it knows learns whether the purchase holds exactly that one. Nothing is found piece by piece.
+- "The same orders" ignores their order for an agent. A person's sent again by the same person changes nothing, unless a
+  merge had noted records on them, which are then forgotten (`orders_kept` in the audit log).
+- The merge page compares the revisions it showed only when its box is ticked, for all that the box discards.
+- `orders_stayed_on` is not in the API's answer yet: it comes with the page, in step 4.
 
 ## 3. Shops
 

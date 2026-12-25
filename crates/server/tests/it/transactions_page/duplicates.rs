@@ -15,6 +15,8 @@ use coffer_store::{AccountRecord, NewConnection, ProviderAccountRecord, Provider
 use jiff::civil::date;
 use serde_json::json;
 
+use crate::orders::{X, Y, Z, give, list, of, person};
+
 use super::{
     LIST, World, account, assert_redirect, assert_refused, detail, member, signed_in, world,
 };
@@ -216,6 +218,49 @@ async fn a_possible_duplicate_is_merged_and_its_record_moved_back_out() {
             .len(),
         1
     );
+}
+
+/// The form sends back the versions the page showed, so ticking the box gives up what the person
+/// saw and nothing said since.
+#[tokio::test]
+async fn a_persons_orders_are_discarded_only_as_the_page_showed_them() {
+    let mut world = world().await;
+    let (pending, posted) = flagged_pair(&mut world).await;
+    let by = person(world.alice.member);
+    give(&world.server, posted, &[X], by).await;
+    give(&world.server, pending, &[Y], by).await;
+    let duplicate = pending.to_string();
+    for case in ["changed since", "as shown"] {
+        let page = world.page(&detail(posted)).await.body;
+        // The first form keeps this one.
+        let shown = |name: &str| {
+            let (_, rest) = page
+                .split_once(&format!("name=\"{name}\" value=\""))
+                .unwrap();
+            rest.split_once('"').unwrap().0.to_owned()
+        };
+        let revisions = ["expected_revision", "expected_duplicate_revision"].map(shown);
+        if case == "changed since" {
+            give(&world.server, pending, &[Z], by).await;
+        }
+        let form = [
+            ("duplicate", duplicate.as_str()),
+            ("discard", "yes"),
+            ("expected_revision", &revisions[0]),
+            ("expected_duplicate_revision", &revisions[1]),
+        ];
+        let reply = world
+            .post(&format!("{}/merge", detail(posted)), &form)
+            .await;
+        if case == "changed since" {
+            assert_eq!(reply.status, StatusCode::CONFLICT);
+            assert!(reply.body.contains("changed since this page was opened"));
+            assert_eq!(list(&world.server, pending).await, of("person", &[Z]));
+        } else {
+            assert_redirect(&reply, &detail(posted));
+            assert_eq!(list(&world.server, posted).await, of("person", &[X]));
+        }
+    }
 }
 
 /// One entered by hand is the one kept: deleting it is refused in words that say what works,
