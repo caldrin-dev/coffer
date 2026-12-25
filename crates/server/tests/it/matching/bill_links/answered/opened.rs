@@ -133,8 +133,8 @@ impl Closed {
             Way::FilesInABatch => {
                 let other = rent.type_in("2026-11-09", 100).await;
                 let body = json!({"operations": [
-                    {"id": other, "notes": "Socks"},
-                    {"id": later, "splits": filed},
+                    {"id": other, "patch": {"notes": "Socks"}},
+                    {"id": later, "patch": {"splits": filed}},
                 ]});
                 let uri = "/api/v1/transactions/batch";
                 self.agent_sends(Method::POST, uri, &body).await
@@ -320,9 +320,9 @@ async fn an_agent_may_change_what_pays_a_members_bill_while_it_stays_paid() {
     let ended = hers.agent_sends(Method::DELETE, &uri, &Value::Null).await;
 
     assert!(ended.0.is_success());
+    assert_eq!(hers.go(Way::Files).await.0, 200);
     assert_eq!(rent.links().await, one(NOVEMBER, 920, "member"));
     assert_eq!(rent.status(NOVEMBER).await, "paid");
-    assert_eq!(hers.go(Way::Files).await.0, 200);
 }
 
 /// A token for one account can't read the plan, so the refusal doesn't say which bill it is about.

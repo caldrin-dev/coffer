@@ -284,7 +284,11 @@ listed with a way to undo it, and a member's word stands above theirs:
 - **What a member's answer rests on is theirs too.** "That was all of it" makes theirs the links that count on the bill, coffer's and an
   agent's: no agent refuses one, moves it or makes it less, for whichever item, and nothing has coffer judge it again. So is a
   payment that coffer links as the same request is matched. One that coffer links to the bill later, once hers count no more, stays coffer's, and goes if hers count again. Whoever made
-  it, no agent's answer, nor taking one back, opens a bill that a member closed so: a 409 `answered_by_member`. "Still owed" makes
+  it, no write of an agent's opens a bill that a member closed so and that was paid until then: a 409 `answered_by_member`, with nothing written. That holds for whatever the write is of: a
+  category, a merge, a deletion, a transfer, an account, a name, the plan. `StoreTx::commit` compares those bills before the agent wrote anything and once its payments are matched, reading a paused item as if it weren't.
+  Example: Alice said that 920 were all of November's rent, that payment turned out to be a transfer, and coffer linked the 1,000 of the 8th. An agent that calls those 1,000 a transfer too would leave the rent unpaid, and
+  only she knows whether it is. So a statement of fact is refused as well: closing the bill with nothing paid would hide a rent that is owed. A batch names the operation. A rule that an agent runs leaves such a payment
+  alone, counts it in `kept_for_bills` and files the others. What a bank or the server does opens the bill as §7 says. "Still owed" makes
   theirs what agents refused of the payments that could pay the bill, those from 7 days before it on. Taking the answer back
   takes these back with it, and coffer matches again.
 - **A member who settles a month says their newest word about it.** It becomes theirs, the settlement and its answers, even if an agent had said

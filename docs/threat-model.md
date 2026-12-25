@@ -639,7 +639,9 @@
       `answered_by_member`, decided under the write lock in one place (`bills/whose.rs`), whichever way the agent comes: settling the month, another item's
       bills, a change of the plan (amount, schedule, pause, end), the mark "approximate" or deleting the item. What a member's "that was all of it" and "still owed"
       rest on, the links and the agents' refusals, is theirs with it, also a link coffer makes as the request is matched. No agent's answer opens a bill that a member closed with
-      "that was all of it", even if coffer or an agent linked its payment later. Filing that later payment elsewhere, or taking off the name it was linked by, isn't held against this. A member's word replaces an agent's, by settling a month too. An agent's "still owed" takes back a month that an agent settled, never a member's;
+      "that was all of it", even if coffer or an agent linked its payment later, and no other write of an agent's does either: filing that payment, merging or deleting it, calling it a transfer, leaving
+      its account out, or changing the name it was linked by. The commit itself compares those bills before and after every agent's write (`bills/stored/whole.rs`), so a new kind of write is held to it too. The refusal names the bill
+      only to a token that sees every account; any other learns that some bill is in the way, and no more. A bank's or the server's own work isn't held to it. A member's word replaces an agent's, by settling a month too. An agent's "still owed" takes back a month that an agent settled, never a member's;
     - what it can still do beside a member's word: link a payment to a bill a member says is still owed, which is owed until paid; refuse or link payments
       a member said nothing of; and change what a bill costs, which leaves the member's answer and whether the bill is open;
     - it moves no money, the links people made of a payment never add up to more than it, and those of a bill never pay it more than it asks together: coffer's own give way, and a second one by hand is refused;

@@ -25139,7 +25139,8 @@
           "changed",
           "categorized",
           "assigned",
-          "left_alone"
+          "left_alone",
+          "kept_for_bills"
         ],
         "properties": {
           "assigned": {
@@ -25158,6 +25159,12 @@
             "type": "integer",
             "format": "int32",
             "description": "How many transactions it changed.",
+            "minimum": 0
+          },
+          "kept_for_bills": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Transactions it would have changed and left as they are, since each pays a bill of which a\nmember said that what was paid was all of it, and filing it would open that bill again.\nOnly an agent's run leaves any: tell the member. A dry run counts them in `would_change`.",
             "minimum": 0
           },
           "left_alone": {

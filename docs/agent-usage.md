@@ -1411,6 +1411,9 @@ Say only what the household told you or the payments show, never what a payment'
   said of those bills first.
 - 409 `conflict` naming payments that somebody linked to the same bill: together they would pay it more than it asks. Send at most what is left in `minor_units`, or name in
   `not_paid_by` what isn't the item's. An approximate bill takes one payment. What coffer linked by itself gives way without asking, and the answer tells what that changed.
+- 409 `answered_by_member` of any other change, such as filing a purchase, linking a transfer, merging, or changing an account: a member said that what was paid of a bill was all of it, and your change
+  would leave that bill unpaid. Nothing was written. A batch says which operation it was: send the others without it. `applyRule` leaves such a purchase as it is, files the others and counts it in `kept_for_bills`; the dry
+  run still counts it in `would_change`. Tell the member what you found and let them make the change. `detail` names the bill only if your token sees every account.
 - 409 `answered_by_member`: a member spoke themselves for the bill, payment or month that `detail` names, or for a bill that rests on it. Tell them, and don't look for another way. Nothing
   you sent was written, so send the rest again without it.
 
