@@ -43,6 +43,7 @@ mod outcomes;
 mod pages;
 mod panics;
 mod passkey_check;
+mod places;
 mod plaid_client;
 mod plaid_forget;
 mod plaid_link;

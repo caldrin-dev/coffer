@@ -60,6 +60,8 @@ pub enum ProblemCode {
     UnusualRate,
     /// The request's body took too long to arrive. Nothing was done.
     RequestTimeout,
+    /// This token, app or browser session has too many requests in progress. Nothing was done.
+    RateLimited,
     Internal,
 }
 
@@ -92,6 +94,7 @@ impl ProblemCode {
             Self::CurrencyMismatch => "currency_mismatch",
             Self::UnusualRate => "unusual_rate",
             Self::RequestTimeout => "request_timeout",
+            Self::RateLimited => "rate_limited",
             Self::Internal => "internal",
         }
     }
@@ -161,6 +164,29 @@ pub enum LateBodyProblem {
     /// `request_timeout`: the request's body took too long to arrive. Nothing was done.
     #[response(status = 408, content_type = "application/problem+json")]
     Late(ProblemBody),
+}
+
+/// The answers to a request that didn't get its places, which the API's router adds to the
+/// `responses` of every operation that takes any. Never constructed: `http::places` returns
+/// [`Problem`].
+#[derive(IntoResponses)]
+pub enum PlacesProblem {
+    /// `rate_limited`: this token already has 32 requests in progress. Nothing was done: send it
+    /// again once some have ended.
+    #[response(
+        status = 429,
+        content_type = "application/problem+json",
+        headers(("Retry-After" = u32, description = "Whole seconds to wait."))
+    )]
+    TooMany(ProblemBody),
+    /// `busy` with `outcome` `not_started`: other requests left this one no place to run for 25
+    /// seconds. Nothing was done: send it again after `Retry-After`.
+    #[response(
+        status = 503,
+        content_type = "application/problem+json",
+        headers(("Retry-After" = u32, description = "Whole seconds to wait."))
+    )]
+    NoPlace(ProblemBody),
 }
 
 /// The answer of an operation the sync rate limits refuse, for its
