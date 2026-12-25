@@ -136,7 +136,8 @@ impl StoreTx {
     pub async fn bills_touched(&mut self) -> Result<BillsTouched, StoreError> {
         let rows = sqlx::query(
             "SELECT item_id, coalesce(item_id, transaction_id) AS id, \
-             failing_since NOTNULL AS is_failing, waits FROM bills_to_match WHERE item_id NOTNULL OR failing_since NOTNULL",
+             failing_since NOTNULL AS is_failing, waits \
+             FROM bills_to_match WHERE item_id NOTNULL OR failing_since NOTNULL",
         )
         .fetch_all(&mut *self.tx)
         .await

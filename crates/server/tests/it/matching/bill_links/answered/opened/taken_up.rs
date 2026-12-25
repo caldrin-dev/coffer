@@ -162,7 +162,13 @@ async fn is_as_tried_all_along(is_by_name: bool, story: Vec<Next>) {
             }
             Next::AnotherBill => {
                 let body = outflow("Garage", 1_000, rent.category, &monthly(DECEMBER));
-                rent.world.item(&body).await;
+                let sent = hers.agent_sends(Method::POST, "/api/v1/plan-items", &body);
+                let sent = sent.await;
+                // It may be the one that would get what came for the bill Alice closed.
+                if !sent.0.is_success() {
+                    let detail = detail_of(&sent, "another bill");
+                    assert!(detail.contains(NOVEMBER), "another bill: which it opens");
+                }
             }
         }
         rent.taking_up_is_as_tried().await;
