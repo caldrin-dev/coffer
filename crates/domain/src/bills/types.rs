@@ -164,6 +164,12 @@ impl BillPayment {
             may_be_duplicate,
         })
     }
+
+    /// What was paid, above 0.
+    #[must_use]
+    pub fn amount(&self) -> Money {
+        self.amount
+    }
 }
 
 /// A part of a payment, in the payment's currency.

@@ -15,6 +15,7 @@ use coffer_domain::bills::{
     BillAnswer, BillId, BillItem, BillLink, BillPayment, BillSaid, BillState, Bills, BillsInput,
     DueDate, EARLY_DAYS, WhyNotCounted, match_payments,
 };
+use coffer_domain::forecast::BudgetOpening;
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
@@ -71,23 +72,23 @@ impl Matcher {
     /// Writes what each budget carried into the month of the upgrade. Returns whether that could be
     /// worked out: not while a row of the plan can't be read.
     async fn open_budgets(&self, store: &Store) -> Result<bool, StoreError> {
+        // Many paused budgets take long to read, so no write waits for it unless one came between.
+        let mut tx = store.begin_read().await?;
+        let before = self.moment(&mut tx, self.clock.now()).await?;
+        let read = self.read_openings(&mut tx, before.0).await?;
+        drop(tx);
+        let Some(mut openings) = read else {
+            return Ok(false);
+        };
         let mut tx = store.begin().await?;
         let now = self.clock.now();
-        let (today, _) = self.today(&mut tx, now).await?;
-        let Some(month) = tx.month_of_bills_upgrade().await? else {
-            return Ok(true);
-        };
-        let openings = match Ledger::budget_openings(&mut tx, today, month).await {
-            Ok(openings) => openings,
-            Err(error) if error.is_database_fault() => return Err(error),
-            Err(error) => {
-                tracing::error!(
-                    ?error,
-                    "what budgets carried over can't be worked out; trying again at the next start"
-                );
+        let moment = self.moment(&mut tx, now).await?;
+        if moment != before {
+            let Some(again) = self.read_openings(&mut tx, moment.0).await? else {
                 return Ok(false);
-            }
-        };
+            };
+            openings = again;
+        }
         for opening in &openings {
             if tx.put_budget_opening(opening).await? {
                 let changes = AuditChanges::new()
@@ -100,6 +101,35 @@ impl Matcher {
         tx.budgets_opened().await?;
         tx.commit().await?;
         Ok(true)
+    }
+
+    /// The household's day and the newest audit entry. With the same two nobody and no sync changed
+    /// what openings are worked out from; a rate fetched since only makes them those of just before.
+    async fn moment(&self, tx: &mut StoreTx, now: Timestamp) -> Result<(Date, i64), StoreError> {
+        let (today, _) = self.today(tx, now).await?;
+        Ok((today, tx.newest_audited().await?))
+    }
+
+    /// The openings as `tx` sees them, or `None`, logged, while something they need can't be read.
+    async fn read_openings(
+        &self,
+        tx: &mut StoreTx,
+        today: Date,
+    ) -> Result<Option<Vec<BudgetOpening>>, StoreError> {
+        let Some(month) = tx.month_of_bills_upgrade().await? else {
+            return Ok(Some(Vec::new()));
+        };
+        match Ledger::budget_openings(tx, today, month).await {
+            Ok(openings) => Ok(Some(openings)),
+            Err(error) if error.is_database_fault() => Err(error),
+            Err(error) => {
+                tracing::error!(
+                    ?error,
+                    "what budgets carried over can't be worked out; trying again at the next start"
+                );
+                Ok(None)
+            }
+        }
     }
 
     /// Matches `item` and takes it off the list, or notes that it can't be matched. Does nothing
@@ -425,7 +455,7 @@ struct Matching<'a> {
     household: &'a Household,
     /// Each with the day it posted.
     payments: BTreeMap<TransactionId, (Date, BillPayment)>,
-    /// The links there are.What they pay counts in every era.
+    /// The links there are. What they pay counts in every era.
     links: Vec<BillLink>,
     /// The bills that they pay whole today.
     paid: BTreeSet<BillId>,
@@ -528,8 +558,7 @@ impl Matching<'_> {
     }
 
     /// What the rules read of `era`: the payments posted by its end, and every link there is with
-    /// its payment, whatever day that posted. A bill that a link pays takes no other payment, or
-    /// only its rest, under whichever plan is read.
+    /// its payment, whatever day that posted, so that a bill paid in part takes only its rest.
     fn input(
         &self,
         era: &Era,
@@ -541,12 +570,6 @@ impl Matching<'_> {
         let day = days.fold(era.day, Date::max);
         let mut input = input::without_payments(day, items, &of);
         // The bills by their days then. One without a date then is left out.
-        input.answers.retain(|one| !self.paid.contains(&one.bill));
-        let paid = self.paid.iter().map(|&bill| BillAnswer {
-            bill,
-            said: BillSaid::PaidInFull,
-        });
-        input.answers.extend(paid);
         input
             .answers
             .retain_mut(|answer| match then_of.get(&answer.bill) {
@@ -574,6 +597,30 @@ impl Matching<'_> {
         input
     }
 
+    /// The bills of `items` that take no payment, by their days then: those that the links there
+    /// are pay whole today, and those that one of them pays in another currency than `items` say,
+    /// whose rest nobody knows in theirs.
+    fn settled(&self, items: &[BillItem], then_of: &BTreeMap<BillId, BillId>) -> BTreeSet<BillId> {
+        let mut currencies = BTreeMap::new();
+        for item in items {
+            for due in &item.dates {
+                let (item, on) = (item.item, due.on());
+                currencies.insert(BillId { item, on }, due.amount().currency);
+            }
+        }
+        let is_in_another = |link: &&BillLink| {
+            let then = then_of.get(&link.bill).and_then(|on| currencies.get(on));
+            let paid = self.payments.get(&link.transaction);
+            then.zip(paid)
+                .is_some_and(|(then, (_, paid))| paid.amount().currency != *then)
+        };
+        let in_another = self.links.iter().filter(is_in_another);
+        let settled = in_another.map(|link| &link.bill).chain(&self.paid);
+        settled
+            .filter_map(|bill| then_of.get(bill).copied())
+            .collect()
+    }
+
     fn go_through(&mut self, era: &Era) {
         let EraBills {
             items,
@@ -589,7 +636,14 @@ impl Matching<'_> {
             .retain(|(_, bill), _| closed.contains(bill) || before.get(bill) == says.get(bill));
         self.says = says;
 
+        let settled = self.settled(&items, &then_of);
         let mut input = self.input(era, items, &then_of);
+        input.answers.retain(|one| !settled.contains(&one.bill));
+        let settled = settled.into_iter().map(|bill| BillAnswer {
+            bill,
+            said: BillSaid::PaidAnotherWay,
+        });
+        input.answers.extend(settled);
         let new = match_payments(&input);
         input.links.extend(&new);
         for link in new {

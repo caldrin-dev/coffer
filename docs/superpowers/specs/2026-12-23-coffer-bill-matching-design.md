@@ -519,7 +519,8 @@ part of `months.rs`, about 1,000 lines. An estimate of what is added, without te
   less what the earlier months of its period spent, after the covers made in them. It is below 0 when the budget was over, and
   above the amount when more was refunded than spent. The month is the one after the oldest `owed_from`, so the two never
   disagree, and it stays that month if the job runs in a later one: the old rule still says what was carried into it, and with
-  what was spent since that gives the amounts shown today. A row is written once.
+  what was spent since that gives the amounts shown today. A row is written once. The rows are worked out before the job
+  waits for its turn to write, and once more in that turn if the audit log or the day says that something changed between.
   **A budget that is paused** when the job runs gets its row too: what the old rule would show if it alone were taken up. That changes
   no other budget's row, so a purchase may count on a paused budget's row and on that of an active one of its category.
   **What holds the rows up.** They are worked out from all that the old rule reads, so none is written while any of it can't be
@@ -533,6 +534,9 @@ part of `months.rs`, about 1,000 lines. An estimate of what is added, without te
   item's `owed_from` on, however long ago that is, and no older one: that is the first payment that can pay a bill that is owed, and older bills are history.
   Reading 12 months, as first planned, would find no other link. An item that can't be read stays on the list, is logged
   once, and is tried again at the next start.
+- **What somebody linked holds under every earlier plan.** A bill whose links pay it whole today takes no other payment. One they
+  pay in part takes, under an earlier plan, at most its rest in that plan's currency, and nothing when a link is in another
+  currency. The plan of today then reads a bill still open as on any write.
 - The household then sees one question for each item with a bill open in the last two months, and the form for names.
 - Downgrading needs the backup taken before.
 

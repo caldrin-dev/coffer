@@ -97,6 +97,20 @@ impl Store {
 }
 
 impl StoreTx {
+    /// The place of the newest audit entry, 0 without any. Every change but a fetched exchange rate
+    /// and the daily net worth writes one in its own transaction, and none is ever deleted: while
+    /// this stays the same, so does all that people and syncs wrote.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn newest_audited(&mut self) -> Result<i64, StoreError> {
+        sqlx::query_scalar("SELECT coalesce(max(rowid), 0) FROM audit_events")
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)
+    }
+
     /// Whether `item` is or was a budget.
     ///
     /// # Errors

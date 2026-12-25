@@ -1,12 +1,15 @@
 //! What each budget carried into the month of the upgrade (bill matching design §12), against what
 //! its bucket shows: as long as November spent and covered nothing, the two are the same.
 
+use std::time::{Duration, Instant};
+
+use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::CoverId;
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::CoverSource;
-use coffer_store::CoverRecord;
+use coffer_store::{CoverRecord, StoreTx};
 
-use super::first::{run_job, upgraded, waiting};
+use super::first::{run_job, twenty_thousand_payments, upgraded, waiting};
 use super::moved::{USD_10, due};
 use super::*;
 
@@ -64,8 +67,19 @@ impl Home {
 
     /// Made on 25 October.
     async fn cover(&self, from: PlannedItemId, to: PlannedItemId, minor_units: i64) {
+        let mut tx = self.rent.world.server.store.begin().await.unwrap();
+        self.cover_in(&mut tx, from, to, minor_units).await;
+        tx.commit().await.unwrap();
+    }
+
+    async fn cover_in(
+        &self,
+        tx: &mut StoreTx,
+        from: PlannedItemId,
+        to: PlannedItemId,
+        minor_units: i64,
+    ) {
         let world = &self.rent.world;
-        let mut tx = world.server.store.begin().await.unwrap();
         tx.insert_cover(&CoverRecord {
             id: CoverId::new(),
             month: "2026-10".parse().unwrap(),
@@ -82,7 +96,6 @@ impl Home {
         })
         .await
         .unwrap();
-        tx.commit().await.unwrap();
     }
 
     /// What the buckets of today's month show is left of `item`, below 0 when it is over.
@@ -279,6 +292,83 @@ async fn a_bill_made_a_budget_has_an_opening() {
         assert_eq!(home.opened(&[clothes]).await, [shown], "{is_during}");
         assert_eq!(waiting(world).await, 0, "{is_during}");
     }
+}
+
+/// The job reads what budgets carried and waits for its turn to write, while a write that has the
+/// turn covers 15.00 of October.
+#[tokio::test]
+async fn a_write_between_the_read_and_the_openings_counts() {
+    let home = Home::new().await;
+    let world = &home.rent.world;
+    let clothes = home.plan(("clothes", 30_000, "2026-10-10", 3), "budget");
+    let clothes = clothes.await;
+    let books = home.plan(("books", 10_000, "2026-10-12", 3), "budget");
+    let books = books.await;
+    let spent = &[("clothes", 4_000), ("books", 12_000)];
+    home.spend(("2026-10-21", spent)).await;
+    upgraded(world).await;
+
+    let mut tx = world.server.store.begin().await.unwrap();
+    let between = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        home.cover_in(&mut tx, clothes, books, 1_500).await;
+        let entry = AuditEntry {
+            actor: AuditActor::System {
+                reason: "system:test".to_owned(),
+            },
+            action: "cover.create".to_owned(),
+            entity_type: "cover".to_owned(),
+            entity_id: books.to_string(),
+            changes: AuditChanges::new(),
+        };
+        let now = world.server.clock.now();
+        tx.append_audit(now, &entry).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let (done, ()) = tokio::join!(run_job(world), between);
+    done.unwrap();
+
+    assert_eq!(home.opened(&[clothes, books]).await, [24_500, -500]);
+}
+
+/// How long the job takes with 20 paused yearly budgets, and how long the longest write beside it
+/// waited for its turn: the openings are worked out before the job asks for its own.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn how_long_a_write_waits_beside_the_openings() {
+    let home = Home::new().await;
+    let world = &home.rent.world;
+    let store = &world.server.store;
+    twenty_thousand_payments(&home.rent).await;
+    let filed = "INSERT INTO transaction_splits (id, transaction_id, category_id, minor_units, \
+         position) SELECT id, id, (SELECT id FROM categories WHERE name = 'clothes'), \
+         amount_minor, 0 FROM transactions WHERE ? = ''";
+    store.execute_unchecked_for_tests(filed, "").await.unwrap();
+    for _ in 0..20 {
+        let budget = home.plan(("clothes", 30_000, "2025-12-10", 12), "budget");
+        let budget = budget.await;
+        home.change(budget, &json!({"active": false})).await;
+    }
+    upgraded(world).await;
+
+    let started = Instant::now();
+    let beside = async {
+        let mut longest = Duration::ZERO;
+        while waiting(world).await > 0 {
+            let asked = Instant::now();
+            drop(store.begin().await.unwrap());
+            longest = longest.max(asked.elapsed());
+        }
+        longest
+    };
+    let (done, longest) = tokio::join!(run_job(world), beside);
+    done.unwrap();
+    println!(
+        "all: {:.1?}, the longest wait: {longest:.1?}",
+        started.elapsed()
+    );
+    assert_eq!(store.budget_openings().await.unwrap().len(), 20);
 }
 
 /// What a budget carried needs the whole plan, so it waits until all of it can be read.

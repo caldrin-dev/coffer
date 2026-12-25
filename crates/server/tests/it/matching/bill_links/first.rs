@@ -214,6 +214,74 @@ async fn a_bill_paid_whole_today_has_no_rest_under_the_plan_of_before() {
     assert_eq!(waiting(&rent.world).await, 0);
 }
 
+/// The rent goes from 10.00 USD to 9.00 EUR, and in some cases back. Somebody links a payment to
+/// November's after `linked_after` of these changes. What was paid on the 6th is what the rent cost
+/// under another of its plans, and pays nothing: the link holds the bill, in whichever currency.
+///
+/// Only the plan of today may take it, as it would on any write: with 4.00 EUR linked and the rent
+/// back at 10.00 USD, the bill is open and those 10.00 pay it.
+#[tokio::test]
+async fn a_bill_somebody_linked_takes_no_payment_in_another_currency() {
+    let (dollars, euros) = ((USD_10, "USD"), (900, "EUR"));
+    let there: &[_] = &[euros];
+    let and_back: &[_] = &[euros, dollars];
+    let mut wrong = Vec::new();
+    for (case, plans, other, linked, linked_after) in [
+        ("whole", there, dollars, euros, 1),
+        ("in part", there, dollars, (400, "EUR"), 1),
+        ("back, whole", and_back, euros, dollars, 2),
+        ("back, in part", and_back, euros, (400, "USD"), 2),
+        ("whole, then back", and_back, dollars, euros, 1),
+        ("in part, then back", and_back, dollars, (400, "EUR"), 1),
+    ] {
+        let rent = rent().await;
+        let world = &rent.world;
+        let in_euros = world.account_with("Euros", "checking", "EUR", json!({}));
+        let in_euros = in_euros.await;
+        let pay = async |on, (minor, currency)| -> TransactionId {
+            let account = if currency == "EUR" {
+                in_euros
+            } else {
+                rent.checking
+            };
+            let paid = world.spend_linked(account, on, minor, rent.category, &Value::Null);
+            let paid = id(&paid.await);
+            rent.hand_to_bank(paid).await;
+            paid
+        };
+        upgraded(world).await;
+        pay("2026-11-06", other).await;
+        for (at, (minor, currency)) in plans.iter().enumerate() {
+            let costs = json!({"amount": {"minor_units": minor, "currency": currency}});
+            rent.change(&costs).await;
+            let a_day = jiff::SignedDuration::from_hours(24);
+            world.server.clock.advance(a_day);
+            if at + 1 == linked_after {
+                let paid = pay("2026-11-10", linked).await;
+                let on = date(2026, 11, 5);
+                rent.link_by_hand(paid, on, linked.0).await;
+            }
+        }
+        let before = rent.stored().await;
+        assert_eq!(before.payments.len(), 1, "{case}");
+
+        run_job(world).await.unwrap();
+
+        if case == "in part, then back" {
+            let mut links = rent.links().await;
+            links.sort_unstable();
+            let on = "2026-11-05".to_owned();
+            let both = [(on.clone(), 400, "member"), (on, USD_10, "exact")];
+            assert_eq!(links, both, "{case}");
+            assert_eq!(rent.kept().await, [], "{case}");
+        } else if rent.stored().await != before {
+            wrong.push(case);
+        }
+        assert_eq!(waiting(world).await, 0, "{case}");
+    }
+    assert_eq!(wrong, [""; 0]);
+}
+
 /// A raise judged between two payments: 6.00 of 10.00 had posted by then, so what was linked for
 /// later doesn't make 10.00 the amount it was paid at.
 #[tokio::test]
@@ -430,7 +498,7 @@ async fn a_hundred_bills(rent: &Rent) {
 }
 
 /// 334 a month for five years, a payment of each bill among them.
-async fn twenty_thousand_payments(rent: &Rent) {
+pub(super) async fn twenty_thousand_payments(rent: &Rent) {
     let mut tx = rent.world.server.store.begin().await.unwrap();
     for month in 0..60_i32 {
         let first = date(2021, 12, 1).checked_add(month.months()).unwrap();
