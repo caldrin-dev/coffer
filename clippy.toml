@@ -63,6 +63,8 @@ disallowed-methods = [
     { path = "utoipa_axum::router::OpenApiRouter::route", reason = "API routes are added with ApiRouter::op, which asks their class" },
     { path = "utoipa_axum::router::OpenApiRouter::route_service", reason = "API routes are added with ApiRouter::op, which asks their class" },
     { path = "utoipa_axum::router::OpenApiRouter::routes", reason = "API routes are added with ApiRouter::op, which asks their class" },
+    { path = "utoipa_axum::router::OpenApiRouter::nest_service", reason = "API routes are added with ApiRouter::op, which asks their class" },
+    { path = "utoipa_axum::router::UtoipaMethodRouterExt::map", reason = "API routes are added with ApiRouter::op, which asks their class" },
     { path = "utoipa_axum::router::OpenApiRouter::nest", reason = "API routes are added with ApiRouter::op, which asks their class" },
     { path = "utoipa_axum::router::OpenApiRouter::fallback", reason = "API routes are added with ApiRouter::op, which asks their class" },
     { path = "utoipa_axum::router::OpenApiRouter::fallback_service", reason = "API routes are added with ApiRouter::op, which asks their class" },
