@@ -36,23 +36,18 @@ const REPORTED_NEAR: &str = "SELECT id, posted_on, amount_minor, raw_description
     AND posted_on <= ? AND amount_minor IN (SELECT value FROM json_each(?)) \
     AND id NOT IN (SELECT transaction_id FROM entered_by_hand)";
 
-/// Not those whose other side a person entered too, as in [`SHOWN_NOW`]: a merge left them, and
-/// they must not keep what a bank reports from being asked about.
+/// Not those whose other side a person entered too, whether it holds a bank's record now or not: a
+/// merge left them, and they must not keep what a bank reports from being asked about.
 const QUESTIONS: &str = "SELECT t.id AS entered, d.candidate_id AS other FROM transactions t \
     CROSS JOIN duplicate_candidates d ON d.transaction_id = t.id \
-    WHERE t.origin = 'manual' AND t.account_id = ?1 \
-    AND d.candidate_id NOT IN (SELECT transaction_id FROM entered_by_hand) \
+    CROSS JOIN transactions o ON o.id = d.candidate_id \
+    WHERE t.origin = 'manual' AND t.account_id = ?1 AND o.origin = 'imported' \
+    AND o.id NOT IN (SELECT transaction_id FROM entered_by_hand) \
     UNION SELECT t.id, d.transaction_id FROM transactions t \
     CROSS JOIN duplicate_candidates d ON d.candidate_id = t.id \
-    WHERE t.origin = 'manual' AND t.account_id = ?1 \
-    AND d.transaction_id NOT IN (SELECT transaction_id FROM entered_by_hand)";
-
-const QUESTIONS_BY_HAND_ONLY: &str = "SELECT d.transaction_id, d.candidate_id \
-    FROM duplicate_candidates d JOIN transactions one ON one.id = d.transaction_id \
-    JOIN transactions other ON other.id = d.candidate_id \
-    WHERE (d.transaction_id = ?1 OR d.candidate_id = ?1) \
-    AND one.origin = 'manual' AND other.origin = 'manual' \
-    ORDER BY d.transaction_id, d.candidate_id";
+    CROSS JOIN transactions o ON o.id = d.transaction_id \
+    WHERE t.origin = 'manual' AND t.account_id = ?1 AND o.origin = 'imported' \
+    AND o.id NOT IN (SELECT transaction_id FROM entered_by_hand)";
 
 /// How many of the bound pairs, one JSON text, have both sides in the bound account.
 const PAIRS_WITHIN: &str = "SELECT COUNT(*) FROM json_each(?) pair \
@@ -76,10 +71,14 @@ const QUESTIONS_AMONG: &str = "SELECT d.transaction_id, d.candidate_id FROM json
 
 /// Without the same ones as [`QUESTIONS`].
 const ASKED_AMONG: &str = "SELECT one.value AS id FROM json_each(?) one \
-    WHERE EXISTS (SELECT 1 FROM duplicate_candidates d WHERE d.transaction_id = one.value \
-        AND d.candidate_id NOT IN (SELECT transaction_id FROM entered_by_hand)) \
-    OR EXISTS (SELECT 1 FROM duplicate_candidates d WHERE d.candidate_id = one.value \
-        AND d.transaction_id NOT IN (SELECT transaction_id FROM entered_by_hand))";
+    WHERE EXISTS (SELECT 1 FROM duplicate_candidates d \
+        CROSS JOIN transactions o ON o.id = d.candidate_id \
+        WHERE d.transaction_id = one.value AND o.origin = 'imported' \
+        AND o.id NOT IN (SELECT transaction_id FROM entered_by_hand)) \
+    OR EXISTS (SELECT 1 FROM duplicate_candidates d \
+        CROSS JOIN transactions o ON o.id = d.transaction_id \
+        WHERE d.candidate_id = one.value AND o.origin = 'imported' \
+        AND o.id NOT IN (SELECT transaction_id FROM entered_by_hand))";
 
 const FORGET_PAIRS: &str = "DELETE FROM duplicate_candidates WHERE (transaction_id, candidate_id) \
     IN (SELECT value ->> 0, value ->> 1 FROM json_each(?))";
@@ -211,26 +210,6 @@ impl StoreTx {
             .map_err(StoreError::from_sqlx)?;
         rows.iter()
             .map(|row| Ok((parsed(row, "entered")?, parsed(row, "other")?)))
-            .collect()
-    }
-
-    /// The open questions about `transaction` of which neither side holds a bank's record: each
-    /// that lists a candidate, with that one.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures, or a row that no longer parses.
-    pub async fn questions_by_hand_only(
-        &mut self,
-        transaction: TransactionId,
-    ) -> Result<Vec<(TransactionId, TransactionId)>, StoreError> {
-        let rows = sqlx::query(QUESTIONS_BY_HAND_ONLY)
-            .bind(transaction.to_string())
-            .fetch_all(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        rows.iter()
-            .map(|row| Ok((parsed(row, "transaction_id")?, parsed(row, "candidate_id")?)))
             .collect()
     }
 

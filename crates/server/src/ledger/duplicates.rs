@@ -1,6 +1,6 @@
 //! Resolving possible duplicates (spec §6.2, §8.4): merging two
-//! transactions of one account, of which one at least holds a provider's
-//! record, un-merging a source record into a transaction of its own, and
+//! transactions of one account, of which one at least was imported or which
+//! coffer asks about, un-merging a source record into a transaction of its own, and
 //! dismissing a `PossibleDuplicate` flag. Each needs `Write` on every
 //! account involved and is audited, attributed to the member and the agent
 //! token they act through.
@@ -77,8 +77,8 @@ use crate::sync::{SyncError, apply};
 
 const MERGE_SELF: &str = "a transaction cannot be merged with itself";
 const MERGE_ACROSS_ACCOUNTS: &str = "only transactions of the same account can be merged";
-const MERGE_NOT_IMPORTED: &str =
-    "neither transaction holds a bank's record: delete the one entered twice by hand";
+const MERGE_NOT_IMPORTED: &str = "neither transaction holds a bank's record, and coffer doesn't ask whether the two are one: \
+     delete the one entered twice by hand";
 /// A merge the wrong way round, where discarding the duplicate's own work would not do.
 pub(crate) const MERGE_INTO_ENTERED: &str = "the transaction entered by hand is the one kept, and the other has work of its own that \
      would be lost: merge into the one entered by hand, with discard_duplicate_state to discard \
@@ -393,8 +393,8 @@ impl Ledger {
     /// either account; [`LedgerError::BeyondArea`] for a token without `everything` when
     /// neither lists the other as a possible duplicate; [`LedgerError::Invalid`] when such a
     /// token discards without both revisions, for the same transaction
-    /// twice, transactions of different accounts, two manual ones, or two
-    /// that each hold a posted record of the same connection (distinct
+    /// twice, transactions of different accounts, two manual ones of which neither lists the
+    /// other as a possible duplicate, or two that each hold a posted record of the same connection (distinct
     /// purchases), unless its bank never listed the two side by side, or
     /// someone was asked about them and it didn't list both in one answer since;
     /// [`LedgerError::Conflict`] (`merge_conflict`) when the duplicate has
@@ -445,12 +445,14 @@ impl Ledger {
         if target.account != duplicate.account {
             return Err(LedgerError::Invalid(MERGE_ACROSS_ACCOUNTS));
         }
-        let manual = TransactionOrigin::Manual;
-        if target.origin == manual && duplicate.origin == manual {
-            return Err(LedgerError::Invalid(MERGE_NOT_IMPORTED));
-        }
         let flagged = target.duplicate_candidates.contains(&duplicate.id)
             || duplicate.duplicate_candidates.contains(&target.id);
+        // Of two without a bank's record a merge deletes one, as a person can. Coffer asks about
+        // such a pair only after a merge, and then it has to be answerable.
+        let manual = TransactionOrigin::Manual;
+        if target.origin == manual && duplicate.origin == manual && !flagged {
+            return Err(LedgerError::Invalid(MERGE_NOT_IMPORTED));
+        }
         // The area answers the questions coffer asks, as they stand under this lock. Merging any
         // other pair removes a purchase nobody doubted.
         if authorize_account(actor, &access, target.account, AccountLevel::Write).is_err() {
@@ -530,6 +532,9 @@ impl Ledger {
         let held = duplicate.sources.first().or(target.sources.first());
         if let Some(source) = held {
             look_again(&mut tx, now, source, told, &looked_at).await?;
+        } else {
+            let by = apply::sync_actor();
+            ask_about_entered(&mut tx, now, &by, target.account, &looked_at, &[]).await?;
         }
         let record = tx.get_transaction(target.id).await?;
         let view = view_in_tx(&mut tx, &access, &record).await?;

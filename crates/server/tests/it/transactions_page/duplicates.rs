@@ -422,6 +422,51 @@ async fn deleting_a_bare_entry_in_a_merge_is_refused_as_that() {
     );
 }
 
+/// Two entered by hand that coffer asks about, neither with a bank's record, are merged on the
+/// page of either once the box is ticked.
+#[tokio::test]
+async fn two_entered_by_hand_are_merged_from_the_page() {
+    let mut world = world().await;
+    let on = date(2026, 10, 10);
+    let kept = world.manual(-1_400, "Lunch", on).await;
+    let gone = world.manual(-1_250, "Lunch", on).await;
+    let mut tx = world.server.store.begin().await.unwrap();
+    tx.ask_by_hand(world.cash, &[(gone, kept)]).await.unwrap();
+    tx.commit().await.unwrap();
+    let page = world.page(&detail(gone)).await;
+    assert!(page.body.contains("Keep that one, delete this one"));
+    let revision = async |world: &mut World, id| {
+        let read = world.read(id).await;
+        read["revision"].as_str().unwrap().to_owned()
+    };
+    let (of_kept, of_gone) = (
+        revision(&mut world, kept).await,
+        revision(&mut world, gone).await,
+    );
+    let duplicate = gone.to_string();
+    let path = format!("{}/merge", detail(kept));
+
+    let reply = world.post(&path, &[("duplicate", &duplicate)]).await;
+    assert_refused(
+        &reply,
+        StatusCode::CONFLICT,
+        "tick the box to discard",
+        "discard_duplicate_state",
+    );
+    let ticked = [
+        ("duplicate", duplicate.as_str()),
+        ("discard", "yes"),
+        ("expected_revision", &of_kept),
+        ("expected_duplicate_revision", &of_gone),
+    ];
+    let reply = world.post(&path, &ticked).await;
+
+    assert_redirect(&reply, &detail(kept));
+    assert!(!world.page(&detail(kept)).await.body.contains("Duplicates"));
+    let uri = format!("/api/v1/transactions/{gone}");
+    world.api(&uri, StatusCode::NOT_FOUND).await;
+}
+
 /// The page offers to delete one entered by hand again once the bank has taken back the only
 /// record it held, and not while it holds it.
 #[tokio::test]

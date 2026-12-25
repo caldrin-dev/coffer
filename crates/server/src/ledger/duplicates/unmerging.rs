@@ -142,15 +142,11 @@ impl Ledger {
             changes = changes.set("orders_stayed_on", kept);
         }
         let by = attribution(actor, now);
-        let mut looked_at = vec![current.id, created.id];
+        let looked_at = [current.id, created.id];
         let changes = if let Some(fields) = kept_fields {
             apply_imported_fields(&mut tx, &current, &fields, changes, &by).await?
         } else {
-            let who = actor.into();
-            let (changes, asked_with) =
-                return_to_person(&mut tx, &who, &current, &apart, changes, &by).await?;
-            looked_at.extend(asked_with);
-            changes
+            return_to_person(&mut tx, &current, &apart, changes, &by).await?
         };
         tx.forget_hold(current.id).await?;
         let of_created = made(&created, current.id, moving);

@@ -16,15 +16,18 @@ use crate::duplicates::{
 };
 
 /// A lunch entered as it was held, at 12.50, and again with its tip, at 14.00.
-struct Lunch {
-    world: World,
-    link: Link,
-    held: TransactionId,
-    tipped: TransactionId,
+pub(super) struct Lunch {
+    pub(super) world: World,
+    pub(super) link: Link,
+    pub(super) held: TransactionId,
+    pub(super) tipped: TransactionId,
 }
 
-const HOLD: (&str, i64, bool) = ("hold", -1_250, true);
-const FINAL: (&str, i64, bool) = ("final", -1_400, false);
+pub(super) const HOLD: (&str, i64, bool) = ("hold", -1_250, true);
+pub(super) const FINAL: (&str, i64, bool) = ("final", -1_400, false);
+
+/// Those in which the person may merge the bank's two.
+pub(super) const ORDERS: [[&str; 2]; 2] = [["final", "hold"], ["hold", "final"]];
 
 impl Lunch {
     /// The bank lists its hold and its final amount, and coffer asks about each with the one
@@ -49,49 +52,56 @@ impl Lunch {
         lunch
     }
 
-    async fn list(&self, records: &[(&str, i64, bool)]) {
+    /// The bank's two are merged into the lunch with its tip, in `order`, and whether the two
+    /// entered are one is what is asked.
+    pub(super) async fn merged(order: [&str; 2]) -> Self {
+        let lunch = Self::listed().await;
+        for id in order {
+            lunch.is_tipped(id).await;
+        }
+        assert!(lunch.asks().await == lunch.left(), "{order:?}: nobody asks");
+        lunch
+    }
+
+    pub(super) async fn list(&self, records: &[(&str, i64, bool)]) {
         let records = records.iter();
         let records = records.map(|(id, amount, pending)| record(id, 2, *amount, "CAFE", *pending));
         apply(&self.world, &self.link, records.collect()).await;
     }
 
-    async fn of(&self, id: &str) -> TransactionId {
+    pub(super) async fn of(&self, id: &str) -> TransactionId {
         holding(&self.world, &self.link, id).await.id
     }
 
     /// The person says that the record `id` is of the lunch they entered with its tip.
-    async fn is_tipped(&self, id: &str) {
+    pub(super) async fn is_tipped(&self, id: &str) {
         let other = self.of(id).await;
         let (status, _) = merge(&self.world, self.tipped, json!({"duplicate": other})).await;
         assert_eq!(status, StatusCode::OK);
     }
 
-    async fn asks(&self) -> BTreeSet<(TransactionId, TransactionId)> {
+    pub(super) async fn asks(&self) -> BTreeSet<(TransactionId, TransactionId)> {
         let asked = asked(&self.world, &self.link).await.into_iter();
         asked.map(|(one, other)| pair(one, other)).collect()
     }
 
     /// The question about the two that were entered.
-    fn left(&self) -> BTreeSet<(TransactionId, TransactionId)> {
+    pub(super) fn left(&self) -> BTreeSet<(TransactionId, TransactionId)> {
         BTreeSet::from([pair(self.held, self.tipped)])
     }
 }
 
-fn pair(one: TransactionId, other: TransactionId) -> (TransactionId, TransactionId) {
+pub(super) fn pair(one: TransactionId, other: TransactionId) -> (TransactionId, TransactionId) {
     (one.min(other), one.max(other))
 }
 
 /// Whichever of the bank's two the person merges first.
 #[tokio::test]
 async fn a_merge_into_one_entered_keeps_the_question_about_another_entered() {
-    for order in [["final", "hold"], ["hold", "final"]] {
-        let lunch = Lunch::listed().await;
-        for id in order {
-            lunch.is_tipped(id).await;
-        }
+    for order in ORDERS {
+        let lunch = Lunch::merged(order).await;
         let kept = get(&lunch.world, lunch.tipped).await;
         assert_eq!(kept.amount_minor, -1_400, "{order:?}");
-        assert!(lunch.asks().await == lunch.left(), "{order:?}: nobody asks");
         lunch.list(&[HOLD, FINAL]).await;
         assert!(lunch.asks().await == lunch.left(), "{order:?}: a sync");
     }
@@ -100,9 +110,7 @@ async fn a_merge_into_one_entered_keeps_the_question_about_another_entered() {
 /// Told that the two are two, it asks no more, not even when more of the bank's joins one.
 #[tokio::test]
 async fn two_entered_that_were_told_apart_are_never_asked_about_again() {
-    let lunch = Lunch::listed().await;
-    lunch.is_tipped("final").await;
-    lunch.is_tipped("hold").await;
+    let lunch = Lunch::merged(ORDERS[0]).await;
     let asking = get(&lunch.world, lunch.tipped).await;
     let lists = if asking.duplicate_candidates.is_empty() {
         lunch.held
@@ -128,9 +136,7 @@ async fn two_entered_that_were_told_apart_are_never_asked_about_again() {
 /// Told that the two are one, the person keeps one.
 #[tokio::test]
 async fn two_entered_that_are_one_are_merged() {
-    let lunch = Lunch::listed().await;
-    lunch.is_tipped("final").await;
-    lunch.is_tipped("hold").await;
+    let lunch = Lunch::merged(ORDERS[0]).await;
 
     let one = json!({"duplicate": lunch.held, "discard_duplicate_state": true});
     let (status, _) = merge(&lunch.world, lunch.tipped, one).await;
@@ -146,9 +152,7 @@ async fn two_entered_that_are_one_are_merged() {
 /// asked about too, or it would count unseen beside the one entered.
 #[tokio::test]
 async fn an_open_question_between_two_entered_hides_no_other() {
-    let lunch = Lunch::listed().await;
-    lunch.is_tipped("final").await;
-    lunch.is_tipped("hold").await;
+    let lunch = Lunch::merged(ORDERS[0]).await;
 
     lunch.list(&[HOLD, FINAL, ("other", -1_250, false)]).await;
 
@@ -161,9 +165,7 @@ async fn an_open_question_between_two_entered_hides_no_other() {
 /// The hold taken out again is what it was asked about with before, at once.
 #[tokio::test]
 async fn a_record_taken_out_is_asked_about_with_the_one_entered_again() {
-    let lunch = Lunch::listed().await;
-    lunch.is_tipped("final").await;
-    lunch.is_tipped("hold").await;
+    let lunch = Lunch::merged(ORDERS[0]).await;
 
     let kept = holding(&lunch.world, &lunch.link, "hold").await;
     let mut records = kept.sources.iter();

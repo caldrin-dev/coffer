@@ -580,7 +580,8 @@
     - *How it is undone.* `unmerge_transaction` takes one bank record out into a new transaction,
       with a new id and none of the discarded work. A duplicate that held no bank record, one
       entered by hand or one whose bank took its record back, can't be un-merged: it is entered
-      again by hand from the log.
+      again by hand from the log. Of two entered by hand without a bank record, the area merges one away only
+      while coffer asks about the two, which it does only after a merge left that question.
     - *Un-merge, dismiss and link.* `unmerge_transaction` takes apart any transaction that holds two
       bank records, whoever merged them, a sync included, so one purchase counts twice until a person
       or `everything` merges the two again. `dismiss_duplicate` can leave one counted twice too, with

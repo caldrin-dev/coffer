@@ -104,6 +104,48 @@ async fn a_merge_keeps_the_question_about_another_purchase_entered_by_hand() {
     }
 }
 
+/// The same two, of which the one of 14.40 holds only the line of 12.00 by now. Undoing that file
+/// hands it back, and whether the two entered are one stays asked. Shared again, the line is asked
+/// about besides.
+#[tokio::test]
+async fn an_undo_keeps_the_question_between_two_entered_by_hand() {
+    let tipped = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,14.40,Ada";
+    for order in [[-1_440, -1_200], [-1_200, -1_440]] {
+        let world = world().await;
+        let account = world.card(&[COFFEE]).await;
+        let card = Target::Account(account);
+        let day = date(2026, 11, 30);
+        let before = world.enter(account, day, -1_200).await;
+        let after = world.enter(account, day, -1_440).await;
+        let store = world.import(&file(&[STORE]), &card).await.receipt.id;
+        world.import(&file(&[tipped]), &card).await;
+        let lines = world.purchases(account).await;
+        for amount in order {
+            let mut lines = lines.iter();
+            let line = lines.find(|one| one.amount_minor == amount).unwrap();
+            world.merge(after, line.id).await;
+        }
+        let kept = world.one(after).await;
+        let mut records = kept.sources.iter();
+        let own = records.find(|one| one.fields.amount_minor == -1_440);
+        world.part(after, own.unwrap().id).await;
+        let asked = async || {
+            let two = [world.one(before).await, world.one(after).await];
+            two[0].duplicate_candidates.contains(&after)
+                || two[1].duplicate_candidates.contains(&before)
+        };
+        assert!(asked().await, "{order:?}: not asked before the undo");
+
+        world.undo(store).await;
+
+        assert!(world.one(after).await.sources.is_empty(), "{order:?}");
+        assert!(asked().await, "{order:?}: the undo ends the question");
+        let again = world.import(&file(&[STORE]), &card).await.receipt;
+        assert_eq!((again.new, again.to_check), (1, 1), "{order:?}");
+        assert!(asked().await, "{order:?}: sharing it again ends it");
+    }
+}
+
 /// 45.00 at a café became 54.00 at a café bar: nothing says that the two are one, so nothing asks,
 /// but the person is told that the file no longer has the first.
 #[tokio::test]
