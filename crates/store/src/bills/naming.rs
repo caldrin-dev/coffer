@@ -102,6 +102,7 @@ impl StoreTx {
     ///
     /// Backend failures, including an item that does not exist and a proposal without an agent.
     pub async fn set_bill_mark(&mut self, record: &BillMarkRecord) -> Result<(), StoreError> {
+        self.remember_bills(record.item).await?;
         let state = match record.state {
             BillMarkState::Proposed => PROPOSED,
             BillMarkState::Said => SAID,

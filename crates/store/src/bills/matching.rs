@@ -18,6 +18,7 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
 use super::naming::{BillMarkRecord, BillMarkState};
+use super::owing::ReachedBills;
 use super::whole::WholeBill;
 use super::{BillPaymentRecord, BillRecords, bill, payment_from_row, records};
 use crate::convert::{int, parsed, parsed_opt, text, text_opt};
@@ -75,6 +76,20 @@ pub trait BillMatcher: Debug + Send + Sync {
         agent: &'t Actor,
         day: Date,
         before: &'t [WholeBill],
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
+
+    /// Asked once what `agent` wrote is matched, with the bills that the write `reached`, on `day`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::OpensBill`] when one ends closed, or owed less, beyond what payments paid,
+    /// where nothing shows it: nothing may then be committed. Backend failures.
+    fn keep_owed<'t>(
+        &'t self,
+        tx: &'t mut StoreTx,
+        agent: &'t Actor,
+        day: Date,
+        reached: ReachedBills,
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
 }
 

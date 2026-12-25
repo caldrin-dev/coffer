@@ -8,14 +8,13 @@ use coffer_domain::bills::{BillId, BillState};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
-use coffer_domain::policy::AccountLevel;
-use coffer_store::{BillPaymentScope, OpenedBills, StoreError, StoreTx, WholeBill};
+use coffer_store::{BillHarm, BillPaymentScope, OpenedBills, StoreError, StoreTx, WholeBill};
 use jiff::civil::Date;
 
 use super::super::Matcher;
 use super::super::input::{self, ReadItem};
+use super::super::less::reads_every_account;
 use super::{Payments, Plan};
-use crate::auth::{AccessResolver, AuthError};
 
 /// Up to how many items are read one by one. For more, every item at once is as fast.
 const ONE_BY_ONE: usize = 12;
@@ -111,14 +110,10 @@ impl Matcher {
         if bills.is_empty() {
             return Ok(());
         }
-        let access = AccessResolver::resolve_in(tx, agent).await;
-        let access = access.map_err(|error| match error {
-            AuthError::Store(error) => error,
-            _ => StoreError::Invalid("the agent's grants can't be read"),
-        })?;
         Err(StoreError::OpensBill(OpenedBills {
+            harm: BillHarm::Opens,
             bills,
-            may_be_named: access.sees_every_account(AccountLevel::Transactions),
+            may_be_named: reads_every_account(tx, agent).await?,
         }))
     }
 }

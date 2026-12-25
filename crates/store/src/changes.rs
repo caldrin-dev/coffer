@@ -78,6 +78,7 @@ impl StoreTx {
             writer,
             matcher: Arc::clone(&store.matcher),
             before_agent: None,
+            reaching: None,
             must_match_bills: false,
             bells: store.bells.clone(),
             changed_before,

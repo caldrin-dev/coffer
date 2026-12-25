@@ -563,6 +563,7 @@ async fn a_rule_leaves_the_payment_that_came_during_a_pause() {
 fn a_refusal_after_a_part_was_done_says_so() {
     let refused = || {
         LedgerError::OpensBill(coffer_store::OpenedBills {
+            harm: coffer_store::BillHarm::Opens,
             bills: Vec::new(),
             may_be_named: false,
         })

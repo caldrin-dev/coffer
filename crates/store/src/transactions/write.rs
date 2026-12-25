@@ -376,6 +376,7 @@ impl StoreTx {
     /// `NotFound` if the transaction does not exist; a backend failure if a transfer link
     /// still holds it, since only a person ends one.
     pub async fn delete_transaction(&mut self, id: TransactionId) -> Result<(), StoreError> {
+        self.remember_bills_paid_by(id).await?;
         let result = sqlx::query("DELETE FROM transactions WHERE id = ?")
             .bind(id.to_string())
             .execute(&mut *self.tx)

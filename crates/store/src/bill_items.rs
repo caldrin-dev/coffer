@@ -110,6 +110,7 @@ impl StoreTx {
     ///
     /// Backend failures, including an item that does not exist.
     pub async fn put_bill_item_answer(&mut self, one: &BillItemAnswer) -> Result<(), StoreError> {
+        self.remember_bills(one.item).await?;
         let had_end_on = match one.said {
             BillItemSaid::Ended { had_end_on, .. } => had_end_on,
             BillItemSaid::PaidOutside => None,

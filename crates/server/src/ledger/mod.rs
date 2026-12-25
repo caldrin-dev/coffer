@@ -50,7 +50,7 @@ use coffer_domain::policy::{
     authorize_every_account, authorize_every_account_change,
 };
 use coffer_domain::time::Clock;
-use coffer_store::{OpenedBills, Store, StoreError, StoreTx};
+use coffer_store::{BillHarm, OpenedBills, Store, StoreError, StoreTx};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -471,9 +471,14 @@ impl From<LedgerError> for Problem {
             LedgerError::Conflict(code, _) | LedgerError::BillConflict(code, _) => {
                 Self::new(StatusCode::CONFLICT, code, "Conflict").with_detail(message)
             }
-            LedgerError::OpensBill(_) => Self::new(
+            LedgerError::OpensBill(OpenedBills { harm, .. }) => Self::new(
                 StatusCode::CONFLICT,
-                ProblemCode::AnsweredByMember,
+                match harm {
+                    BillHarm::OwesLess {
+                        is_a_members: false,
+                    } => ProblemCode::Conflict,
+                    BillHarm::Opens | BillHarm::OwesLess { .. } => ProblemCode::AnsweredByMember,
+                },
                 "Conflict",
             )
             .with_detail(message)

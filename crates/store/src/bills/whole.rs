@@ -25,6 +25,7 @@ use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::time::IanaZone;
 use jiff::civil::Date;
 
+use super::owing::Reaching;
 use crate::changes::{read_changes, rows_changed};
 use crate::convert::parsed_opt;
 use crate::{Store, StoreError, StoreTx};
@@ -37,9 +38,22 @@ pub struct WholeBill {
     pub paid_by: Vec<TransactionId>,
 }
 
-/// Bills a member closed that an agent's write would open again.
+/// What an agent's write may not do to a bill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BillHarm {
+    /// Open one that a member closed.
+    Opens,
+    /// Leave one closed, or owed less, beyond what payments paid, where no list shows it.
+    OwesLess {
+        /// Whether a member linked a payment to it or answered for it.
+        is_a_members: bool,
+    },
+}
+
+/// Bills that an agent's write would leave as no agent may.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenedBills {
+    pub harm: BillHarm,
     /// As they were before the write: never none.
     pub bills: Vec<WholeBill>,
     /// Whether the agent reads every account, and so may be told which bills these are.
@@ -109,9 +123,11 @@ impl Unmoved {
 }
 
 impl Store {
-    /// Whether a change of `payments` can open a bill of which a member said themselves that what
-    /// was paid was all of it: one of them is linked to such a bill, or the item of one is paused,
-    /// as nothing links a payment to it that came since.
+    /// Whether the commit may refuse an agent a change of `payments`. It can open a bill of which a
+    /// member said themselves that what was paid was all of it: one of them is linked to such a
+    /// bill, or the item of one is paused, as nothing links a payment to it that came since. Or it
+    /// can leave a bill owed less: one of them is linked to a bill that is paid at another amount
+    /// than is planned now, or to an item of which an agent closed a bill.
     ///
     /// # Errors
     ///
@@ -128,7 +144,15 @@ impl Store {
              WHERE answer.said = ?2 AND answer.said_by_agent IS NULL) \
              OR EXISTS (SELECT 1 FROM bill_answers AS answer \
              JOIN planned_items AS item ON item.id = answer.item_id AND item.active = 0 \
-             WHERE answer.said = ?2 AND answer.said_by_agent IS NULL)",
+             WHERE answer.said = ?2 AND answer.said_by_agent IS NULL) \
+             OR EXISTS (SELECT 1 FROM json_each(?1) AS one \
+             CROSS JOIN bill_payments AS link ON link.transaction_id = one.value \
+             WHERE EXISTS (SELECT 1 FROM bill_amounts AS kept \
+             WHERE kept.item_id = link.item_id AND kept.due_on = link.due_on) \
+             OR EXISTS (SELECT 1 FROM bill_item_answers AS said \
+             WHERE said.item_id = link.item_id AND said.said_by_agent NOTNULL) \
+             OR EXISTS (SELECT 1 FROM bill_answers AS answer \
+             WHERE answer.item_id = link.item_id AND answer.said_by_agent NOTNULL))",
         )
         .bind(list(payments))
         .bind(BillSaid::PaidInFull.as_str())
@@ -208,6 +232,7 @@ impl StoreTx {
         actor: Actor,
         last: LastKnown,
     ) -> Result<(), StoreError> {
+        self.reaching = Some(Reaching::of(actor));
         let Some(matcher) = self.matcher.get().cloned() else {
             return Ok(());
         };
@@ -234,6 +259,8 @@ impl StoreTx {
                 known
             }
         };
+        // Nor did this agent do what was matched so far, or tried out.
+        self.reaching = Some(Reaching::of(actor));
         self.before_agent = Some(BeforeAgent {
             actor,
             zone: changes.timezone,
@@ -277,9 +304,9 @@ impl StoreTx {
     /// Notes for [`Self::check_whole_bills`] what is to be matched now, before the matching takes it
     /// off its own note. Asked again once it wrote its links, which are noted as any other.
     pub(super) async fn note_reached(&mut self) -> Result<(), StoreError> {
-        let Some(before) = &mut self.before_agent else {
+        if self.before_agent.is_none() && self.reaching.is_none() {
             return Ok(());
-        };
+        }
         let rows =
             sqlx::query("SELECT item_id, transaction_id FROM bills_to_match WHERE waits = 0")
                 .fetch_all(&mut *self.tx)
@@ -287,17 +314,26 @@ impl StoreTx {
                 .map_err(StoreError::from_sqlx)?;
         for row in &rows {
             // What has an id that can't be read is matched with nothing.
-            let item = parsed_opt::<PlannedItemId>(row, "item_id");
-            before.items.extend(item.ok().flatten());
+            let item = parsed_opt::<PlannedItemId>(row, "item_id").ok().flatten();
             let payment = parsed_opt::<TransactionId>(row, "transaction_id");
-            before.payments.extend(payment.ok().flatten());
+            let payment = payment.ok().flatten();
+            if let Some(before) = &mut self.before_agent {
+                before.items.extend(item);
+                before.payments.extend(payment);
+            }
+            if let Some(reaching) = &mut self.reaching {
+                reaching.note(item, payment);
+            }
         }
         Ok(())
     }
 
-    /// Refuses an agent's write that opens a bill a member closed. Asked once nothing more is
-    /// written but the number of changes.
+    /// Refuses an agent's write that opens a bill a member closed, or that leaves one owed less than
+    /// it was, unseen. Asked once nothing more is written but the number of changes.
     pub(crate) async fn check_whole_bills(&mut self) -> Result<Option<Unmoved>, StoreError> {
+        // Taken, so that what is tried out below is nobody's write.
+        let reaching = self.reaching.take();
+        self.check_what_is_owed(reaching).await?;
         let Some(mut before) = self.before_agent.take() else {
             return Ok(None);
         };

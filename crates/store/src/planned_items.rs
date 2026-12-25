@@ -414,6 +414,7 @@ impl StoreTx {
         changes: PlannedItemChanges,
         at: Timestamp,
     ) -> Result<(), StoreError> {
+        self.remember_bills(id).await?;
         let mut query = QueryBuilder::<Sqlite>::new("UPDATE planned_items SET updated_at = ");
         query.push_bind(at.as_millisecond());
         if let Some(name) = &changes.name {
@@ -469,6 +470,7 @@ impl StoreTx {
     ///
     /// `NotFound` if the item does not exist.
     pub async fn delete_planned_item(&mut self, id: PlannedItemId) -> Result<(), StoreError> {
+        self.remember_bills(id).await?;
         let result = sqlx::query("DELETE FROM planned_items WHERE id = ?")
             .bind(id.to_string())
             .execute(&mut *self.tx)

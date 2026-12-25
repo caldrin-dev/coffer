@@ -130,6 +130,7 @@ impl StoreTx {
     ///
     /// `NotFound` for an item that does not exist; backend failures.
     pub async fn put_settlement(&mut self, record: &SettlementRecord) -> Result<(), StoreError> {
+        self.remember_bills(record.item).await?;
         let item = planned_items::fetch(&mut self.tx, record.item, record.month).await?;
         settled::let_go(&mut self.tx, record.item, record.month).await?;
         settled::write(&mut self.tx, record, &item, false).await?;

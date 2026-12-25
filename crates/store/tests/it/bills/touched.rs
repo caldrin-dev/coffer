@@ -170,6 +170,16 @@ impl BillMatcher for HalfDone {
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
         unreachable!("no agent writes here")
     }
+
+    fn keep_owed<'t>(
+        &'t self,
+        _tx: &'t mut StoreTx,
+        _agent: &'t Actor,
+        _day: Date,
+        _reached: coffer_store::ReachedBills,
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        unreachable!("no agent writes here")
+    }
 }
 
 /// Whether the matching fails, is taken back or is left behind half-way by a request that goes

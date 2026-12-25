@@ -23,6 +23,7 @@ mod matching;
 mod naming;
 mod noted;
 mod owed;
+pub(crate) mod owing;
 pub(crate) mod pauses;
 pub(crate) mod settled;
 pub(crate) mod whole;
@@ -367,6 +368,7 @@ impl StoreTx {
     /// Backend failures, including a transaction or an item that does not exist, an amount that
     /// isn't above 0, and links of the transaction that would add up to more than it.
     pub async fn put_bill_payment(&mut self, record: &BillPaymentRecord) -> Result<(), StoreError> {
+        self.remember_bills(record.bill.item).await?;
         let person = record.made_by.person();
         sqlx::query(
             "INSERT INTO bill_payments (transaction_id, item_id, due_on, minor_units, basis, \
@@ -436,6 +438,7 @@ impl StoreTx {
         transaction: TransactionId,
         bill: BillId,
     ) -> Result<(), StoreError> {
+        self.remember_bills(bill.item).await?;
         let result = sqlx::query(
             "DELETE FROM bill_payments WHERE transaction_id = ? AND item_id = ? AND due_on = ?",
         )
@@ -454,6 +457,7 @@ impl StoreTx {
     ///
     /// Backend failures, including an item that does not exist.
     pub async fn put_bill_answer(&mut self, record: &BillAnswerRecord) -> Result<(), StoreError> {
+        self.remember_bills(record.answer.bill.item).await?;
         put_answer(&mut self.tx, record, false).await
     }
 
@@ -463,6 +467,7 @@ impl StoreTx {
     ///
     /// `NotFound` if nothing was.
     pub async fn delete_bill_answer(&mut self, bill: BillId) -> Result<(), StoreError> {
+        self.remember_bills(bill.item).await?;
         let result = sqlx::query("DELETE FROM bill_answers WHERE item_id = ? AND due_on = ?")
             .bind(bill.item.to_string())
             .bind(bill.on.to_string())
@@ -617,6 +622,7 @@ impl StoreTx {
     ///
     /// `NotFound` if no amount is kept of it.
     pub async fn delete_bill_amount(&mut self, bill: BillId) -> Result<(), StoreError> {
+        self.remember_bills(bill.item).await?;
         let result = sqlx::query("DELETE FROM bill_amounts WHERE item_id = ? AND due_on = ?")
             .bind(bill.item.to_string())
             .bind(bill.on.to_string())

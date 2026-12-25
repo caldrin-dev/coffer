@@ -13,6 +13,7 @@ mod again;
 mod first;
 mod input;
 mod kept;
+mod less;
 pub(crate) mod naming;
 mod said;
 mod standing;
@@ -35,7 +36,7 @@ use coffer_domain::plan::CalendarMonth;
 use coffer_domain::time::{Clock, IanaZone};
 use coffer_store::{
     BillMatcher, BillPaymentRecord, BillPaymentScope, BillsTouched, ItemBills, LinkMadeBy,
-    PaymentRow, Store, StoreError, StoreTx, WholeBill, WhyJudged,
+    PaymentRow, ReachedBills, Store, StoreError, StoreTx, WholeBill, WhyJudged,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -103,6 +104,16 @@ impl BillMatcher for Matcher {
         before: &'t [WholeBill],
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
         Box::pin(self.still_whole(tx, agent, day, before))
+    }
+
+    fn keep_owed<'t>(
+        &'t self,
+        tx: &'t mut StoreTx,
+        agent: &'t Actor,
+        day: Date,
+        reached: ReachedBills,
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        Box::pin(less::keep_owed(tx, agent, day, reached))
     }
 }
 
