@@ -11,7 +11,7 @@ use coffer_domain::identity::{Actor, Via};
 use coffer_domain::time::IanaZone;
 use coffer_domain::transactions::CategoryGroupName;
 use coffer_store::{
-    BillMatcher, NewCategoryGroup, OpenedBills, Store, StoreError, StoreTx, WholeBill,
+    BillMatcher, NewCategoryGroup, OpenedBills, Quiet, Store, StoreError, StoreTx, WholeBill,
 };
 
 use super::*;
@@ -272,6 +272,82 @@ async fn a_transaction_that_is_not_committed_leaves_nothing_wrong_behind() {
     add_group(&mut tx).await;
     tx.try_out().await.unwrap();
     assert_eq!(closed.reads_for_a_write().await, 0);
+}
+
+/// What somebody else left to be matched is matched as the agent's transaction begins. It isn't
+/// stored before the commit, so how the bills stand by it serves nobody until then.
+#[tokio::test]
+async fn what_is_matched_first_is_known_to_others_once_it_is_committed() {
+    let closed = Closed::new().await;
+    assert_eq!(closed.reads_for_a_write().await, 1, "the first");
+    let mut tx = closed.world.store.begin().await.unwrap();
+    closed.unlink(&mut tx, 0).await;
+    tx.commit_quietly(Quiet::LastUse).await.unwrap();
+
+    let reads = || closed.matcher.read.load(Ordering::SeqCst);
+    let before = reads();
+    drop(closed.agents().await);
+    drop(closed.agents().await);
+    assert_eq!(reads() - before, 2, "neither was committed");
+    assert_eq!(closed.reads_for_a_write().await, 1, "it isn't refused");
+    assert_eq!(closed.reads_for_a_write().await, 0, "it was committed");
+}
+
+/// Whatever a member, a sync or the server's own work changes moves the number of changes, so the
+/// next write of an agent's reads the bills again: each kind of write that opens or closes a bill.
+#[tokio::test]
+async fn the_bills_are_read_again_after_each_write_that_a_bill_rests_on() {
+    let closed = Closed::new().await;
+    let store = &closed.world.store;
+    let (item, by) = (closed.items[0], closed.people.member);
+    let bill = BillId { item, on: DUE };
+    let name = BillNameRecord {
+        item,
+        name: BillName::new("landlord", false).unwrap(),
+        state: BillNameState::Confirmed,
+        by,
+        at: at(8),
+    };
+    let zone = IanaZone::parse("Pacific/Pago_Pago").unwrap();
+    closed.reads_for_a_write().await;
+    for what in [
+        "zone",
+        "settlement",
+        "answer taken back",
+        "answer",
+        "name",
+        "name taken off",
+    ] {
+        let mut tx = store.begin().await.unwrap();
+        match what {
+            "zone" => {
+                let day = TODAY.yesterday().unwrap();
+                tx.set_household_zone(Some(&zone), day).await.unwrap();
+            }
+            "settlement" => {
+                let record = settled(item, SettlementKind::Paid, by);
+                tx.put_settlement(&record).await.unwrap();
+            }
+            "answer taken back" => tx.delete_bill_answer(bill).await.unwrap(),
+            "answer" => {
+                let answer = BillAnswer {
+                    bill,
+                    said: BillSaid::PaidInFull,
+                };
+                let record = BillAnswerRecord {
+                    answer,
+                    by,
+                    at: at(8),
+                };
+                tx.put_bill_answer(&record).await.unwrap();
+            }
+            "name" => tx.put_bill_name(&name).await.unwrap(),
+            _ => tx.delete_bill_name(item, &name.name).await.unwrap(),
+        }
+        tx.commit().await.unwrap();
+        assert_eq!(closed.reads_for_a_write().await, 1, "{what}");
+        assert_eq!(closed.reads_for_a_write().await, 0, "{what}: once");
+    }
 }
 
 /// The same write is refused as often as it is sent, and nothing of it is there.

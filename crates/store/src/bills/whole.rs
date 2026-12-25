@@ -201,15 +201,23 @@ impl StoreTx {
         let Some(matcher) = self.matcher.get().cloned() else {
             return Ok(());
         };
+        // What somebody else's write left to be matched is worked off first: a bill that opens by
+        // that wasn't opened by this agent.
+        self.match_bills().await?;
+        let is_as_committed = rows_changed(&mut self.tx).await? == self.changed_before;
         let changes = read_changes(&mut *self.tx).await?;
         let (number, day) = (changes.number, matcher.day(changes.timezone.as_ref()));
-        let known = if let Some(known) = last.at(number, day) {
-            known
-        } else {
-            let bills = matcher.whole_bills(self, day).await?.into();
-            let known = Known { number, day, bills };
-            last.keep(known.clone());
-            known
+        let known = match last.at(number, day) {
+            Some(known) if is_as_committed => known,
+            _ => {
+                let bills = matcher.whole_bills(self, day).await?.into();
+                let known = Known { number, day, bills };
+                // Until the commit nobody else has what was just matched.
+                if is_as_committed {
+                    last.keep(known.clone());
+                }
+                known
+            }
         };
         self.before_agent = Some(BeforeAgent {
             actor,

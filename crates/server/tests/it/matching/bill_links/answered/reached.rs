@@ -25,10 +25,24 @@ enum Way {
     SaysItIsNotApproximate,
     ChangesTheAmount,
     ChangesTheSchedule,
+    SaysItEnded,
+    TakesTheEndBack,
+    /// From before the bill was due.
+    SaysItIsPaidElsewhere,
+    TakesPaidElsewhereBack,
+    /// What it paid of the next bill is what the item costs from then on.
+    SaysWhatItCostsNow,
+    TakesThatCostBack,
 }
 
 /// Each way, and whether it opens a bill that only an agent closed.
-const WAYS: [(Way, bool); 10] = [
+const WAYS: [(Way, bool); 16] = [
+    (Way::SaysItEnded, false),
+    (Way::TakesTheEndBack, false),
+    (Way::SaysItIsPaidElsewhere, false),
+    (Way::TakesPaidElsewhereBack, false),
+    (Way::SaysWhatItCostsNow, false),
+    (Way::TakesThatCostBack, false),
     (Way::Unmerges, true),
     (Way::DismissesADuplicate, true),
     (Way::Unbinds, true),
@@ -249,9 +263,58 @@ async fn set_up(rent: &Rent, way: Way) -> (Method, String, Value) {
             let body = json!({"schedule": monthly("2026-11-07")});
             (Method::PATCH, item, body)
         }
+        Way::SaysItEnded => {
+            rent.pay("2026-11-08", 1_000).await;
+            says_next(rent, json!({"ended_on": "2026-11-06"})).await
+        }
+        Way::TakesTheEndBack => {
+            agent_said(rent, json!({"ended_on": "2026-11-06"})).await;
+            rent.pay("2026-11-08", 1_000).await;
+            says_next(rent, json!({"ended_on": null})).await
+        }
+        Way::SaysItIsPaidElsewhere => {
+            rent.pay("2026-11-08", 1_000).await;
+            says_next(rent, json!({"paid_outside_from": "2026-11-01"})).await
+        }
+        Way::TakesPaidElsewhereBack => {
+            rent.pay("2026-11-08", 1_000).await;
+            agent_said(rent, json!({"paid_outside_from": "2026-11-01"})).await;
+            says_next(rent, json!({"paid_outside_from": null})).await
+        }
+        Way::SaysWhatItCostsNow => {
+            rent.pay("2026-11-08", 1_000).await;
+            let costs = costs_now(rent).await;
+            says_next(rent, costs).await
+        }
+        Way::TakesThatCostBack => {
+            rent.pay("2026-11-08", 1_000).await;
+            let costs = costs_now(rent).await;
+            agent_said(rent, costs).await;
+            let amount = json!({"minor_units": 1_000, "currency": "USD"});
+            let body = json!({"amount": amount, "effective_from": "next_month"});
+            (Method::PATCH, item, body)
+        }
     }
 }
 
+/// `body` as what an agent says of the bills as they are now.
+async fn says_next(rent: &Rent, mut body: Value) -> (Method, String, Value) {
+    body["revision"] = rent.revision().await;
+    (Method::PUT, rent.uri(), body)
+}
+
+async fn agent_said(rent: &Rent, body: Value) {
+    let agent = rent.agent().await;
+    rent.says(&agent, body).await.unwrap();
+}
+
+/// That a payment of 1,200 is December's, and that this is what the rent costs now.
+async fn costs_now(rent: &Rent) -> Value {
+    let paid = rent.pay("2026-11-14", 1_200).await;
+    let mut body = paid_by(DECEMBER, paid);
+    body["paid_by"][0]["becomes_planned"] = json!(true);
+    body
+}
 /// The revision of the rent's names.
 async fn revision(rent: &Rent) -> Value {
     let listed = read(rent, "/api/v1/bill-names").await;
@@ -293,6 +356,38 @@ async fn what_reaches_the_payment_of_a_members_bill_leaves_it_paid() {
             assert_eq!(november(&rent).await, state, "{case}: after");
         }
     }
+}
+
+/// Alice took off the name that the payment was linked by, and matching what that touched was left
+/// for later. An agent's next write, of another purchase, works it off: the bill opens, and not by
+/// anything the agent did.
+#[tokio::test]
+async fn what_somebody_else_left_to_be_matched_is_not_held_against_an_agent() {
+    let rent = closed(true).await;
+    rent.confirm_name().await;
+    rent.pay("2026-11-08", 900).await;
+    let clothes = rent.world.expense("Clothes").await;
+    let savings = rent.world.funded("Rainy day", 1_000).await;
+    let day = date(2026, 11, 9);
+    let other = rent.insert(savings, day, -100, "Socks").await;
+    let mut tx = rent.world.server.store.begin().await.unwrap();
+    tx.delete_bill_name(id(&rent.item), &rent.name().name)
+        .await
+        .unwrap();
+    // It matches nothing, as after a fault of the database.
+    tx.commit_quietly(coffer_store::Quiet::LastUse)
+        .await
+        .unwrap();
+    assert_eq!(rent.status(NOVEMBER).await, "paid", "it isn't matched yet");
+
+    let uri = format!("/api/v1/transactions/{other}");
+    let body = json!({"splits": [{"category": clothes, "minor_units": -100}]});
+    let token = &rent.world.admin;
+    let sent = rent.world.send(Method::PATCH, &uri, token, Some(&body));
+    let (status, _) = sent.await;
+
+    assert_eq!(status, 200);
+    assert_eq!(rent.status(NOVEMBER).await, "open");
 }
 
 /// A dry run says what the run does: the payment stays, and is in no other count. A token that only

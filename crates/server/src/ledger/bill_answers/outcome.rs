@@ -12,8 +12,8 @@ use super::refused::{
     not_as_said, not_paid_by, nothing_paid, paid_again, paid_already, paid_by_others, paid_for_less,
 };
 use super::{BillAnswerInput, NO_BILL};
-use crate::bills::stored::{StoredBills, is_open};
-use crate::bills::whose::{About, Speaker};
+use crate::bills::stored::is_open;
+use crate::bills::whose::Speaker;
 use crate::ledger::LedgerError;
 
 /// Whether payments close `bill`: they are all that it asks, or a part of it that the bill's mark,
@@ -23,38 +23,6 @@ pub(super) fn is_closed_by_payments(bill: &Bill, said: Option<BillSaid>) -> bool
         || said == Some(BillSaid::PaidInFull)
         || bill.payments.iter().any(|link| link.closes);
     bill.paid_minor > 0 && (is_all || bill.paid_minor >= bill.amount.minor_units)
-}
-
-/// The bills, of any item, that a member said were paid in full and that are, before an agent says
-/// something. Their payments may be coffer's or an agent's links by now, if the member's count no
-/// more, and still no agent opens the bill. None of it is in a member's way.
-pub(super) struct ClosedByMembers {
-    speaker: Speaker,
-    bills: Vec<BillId>,
-}
-
-impl ClosedByMembers {
-    pub(super) fn new(speaker: Speaker, stored: &StoredBills) -> Self {
-        let answers = stored.answers().filter(|_| !speaker.is_member());
-        let whole = answers.filter(|one| {
-            one.by.weight() == Weight::Member && one.answer.said == BillSaid::PaidInFull
-        });
-        let bills = whole.map(|one| one.answer.bill);
-        let bills = bills.filter(|bill| is_paid(&stored.bills, *bill));
-        Self {
-            speaker,
-            bills: bills.collect(),
-        }
-    }
-
-    /// # Errors
-    ///
-    /// [`LedgerError::BillConflict`] for the first that isn't paid any more.
-    pub(super) fn check(&self, bills: &Bills) -> Result<(), LedgerError> {
-        let mut opened = self.bills.iter().filter(|bill| !is_paid(bills, **bill));
-        let opened = opened.next().map(|bill| About::Bill(bill.on));
-        self.speaker.take_away(opened)
-    }
 }
 
 /// Refuses an agent what closes a bill of `item` by a lower amount alone: payments that were a part
@@ -82,11 +50,6 @@ pub(super) fn closes_none_for_less(
     bills
         .next()
         .map_or(Ok(()), |bill| Err(paid_for_less(bill.id.on)))
-}
-
-fn is_paid(bills: &Bills, bill: BillId) -> bool {
-    let bill = bills.get(bill);
-    bill.is_some_and(|bill| bill.state == BillState::Paid)
 }
 
 /// What a request says that a payment paid of a bill.
