@@ -148,7 +148,8 @@ impl Standing {
         let bill = self.bills.get(&on)?;
         let is_part_paid = bill.paid_minor > 0;
         let is_paid = bill.paid_minor >= bill.amount.minor_units
-            || is_part_paid && (bill.is_approximate || said == BillSaid::PaidInFull)
+            || bill.payments.iter().any(|link| link.closes)
+            || is_part_paid && said == BillSaid::PaidInFull
             || said == BillSaid::PaidAnotherWay;
         is_paid.then_some(bill.amount)
     }

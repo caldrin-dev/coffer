@@ -178,6 +178,7 @@ async fn a_bill_somebody_linked_takes_no_other_payment_of_before() {
                 bill: BillId { item: id(item), on },
                 amount_minor,
                 made_by: LinkMadeBy::Person(rent.by()),
+                closes: false,
                 created_at: world.server.clock.now(),
             };
             tx.put_bill_payment(&link).await.unwrap();

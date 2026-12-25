@@ -14,6 +14,7 @@ mod kept;
 mod marked;
 mod merged;
 mod moved;
+mod naming;
 mod noted;
 mod openings;
 mod paid;
@@ -108,6 +109,7 @@ impl Rent {
                 on,
             },
             amount_minor,
+            closes: false,
             made_by: LinkMadeBy::Person(self.by()),
             created_at: self.world.server.clock.now(),
         })
@@ -676,6 +678,7 @@ async fn said_paid(world: &super::World, transaction: TransactionId) {
             on: date(2026, 10, 9),
         },
         amount_minor: 1_250,
+        closes: false,
         made_by: LinkMadeBy::Person(SaidBy {
             member: world.alice.member,
             agent: None,

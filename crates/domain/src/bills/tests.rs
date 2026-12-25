@@ -140,7 +140,9 @@ impl Home {
 
     /// A member's link.
     fn link(&mut self, transaction: TransactionId, item: PlannedItemId, on: Date, amount: i64) {
+        let bill = self.bills().get(BillId { item, on }).cloned();
         self.input.links.push(BillLink {
+            closes: bill.is_some_and(|bill| bill.is_approximate),
             transaction,
             bill: BillId { item, on },
             amount_minor: amount,

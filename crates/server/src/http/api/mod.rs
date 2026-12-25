@@ -5,6 +5,7 @@
 mod accounts;
 mod app_sessions;
 mod audit;
+mod bill_names;
 mod buckets;
 mod categories;
 mod changes;
@@ -132,6 +133,8 @@ fn routes() -> ApiRouter {
         .op(Write, routes!(plan_items::delete))
         .op(Write, routes!(plan_items::settle))
         .op(Write, routes!(plan_items::unsettle))
+        .op(Report, routes!(bill_names::list))
+        .op(Write, routes!(bill_names::set))
         .op(Read, routes!(covers::list))
         .op(ReportingWrite, routes!(covers::create))
         .op(Write, routes!(covers::delete))
