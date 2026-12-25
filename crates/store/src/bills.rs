@@ -19,6 +19,7 @@ use crate::{Store, StoreError, StoreTx};
 
 mod first;
 mod matching;
+mod naming;
 mod noted;
 pub(crate) mod pauses;
 pub(crate) mod settled;
@@ -28,6 +29,7 @@ pub use matching::{
     BillMatcher, BillPaymentScope, BriefPayment, ItemBills, PaymentRow, Readable, ReadableBills,
     WhyJudged,
 };
+pub use naming::{BillMarkRecord, BillNaming, RefusedBillName};
 pub use noted::BillsTouched;
 pub use pauses::BillPauseRecord;
 

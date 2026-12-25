@@ -26,10 +26,10 @@ mod types;
 
 pub use budgets::BudgetSpending;
 pub use caution::{BillUnpaid, UnpaidAmount};
-pub use common_words::{CommonWord, MOST_WORDS, common_words};
+pub use common_words::{CommonWord, CommonWords, MOST_WORDS, common_words, words_since};
 pub use matching::match_payments;
 pub use may_be::{Candidate, Candidates, MOST_CANDIDATES, NotLinked};
-pub use names::{BillName, BillNameError, PaymentWords};
+pub use names::{BillName, BillNameError, MAX_NAME_CHARS, PaymentWords};
 pub use state::{Bill, BillState, Bills, PaidWith};
 pub use todays::{BudgetsOf, ByTodaysRules, Taken, TakenFromBudgets};
 pub use types::{

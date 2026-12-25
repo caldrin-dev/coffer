@@ -10,8 +10,13 @@ use std::ops::RangeInclusive;
 use unicode_normalization::UnicodeNormalization as _;
 use unicode_normalization::char::{canonical_combining_class, is_combining_mark};
 
+use crate::text::is_blank_looking;
+
 /// A name needs one word of at least this many letters.
 const MIN_LETTERS: usize = 3;
+
+/// The most characters of a name, both as it is written and as its words are kept.
+pub const MAX_NAME_CHARS: usize = 100;
 
 /// The blocks of Latin, Greek and Cyrillic letters. Banks leave out the accents of these. In other
 /// scripts a mark makes another letter: Japanese バ is no ハ.
@@ -49,7 +54,8 @@ fn words_of(text: &str) -> BTreeSet<String> {
         .filter(is_kept)
         .collect();
     folded
-        .split(|c: char| !c.is_alphanumeric() && !is_combining_mark(c))
+        // A letter that shows nothing would make two words that read alike, or a name nobody sees.
+        .split(|c: char| is_blank_looking(c) || !c.is_alphanumeric() && !is_combining_mark(c))
         .map(|word| word.trim_start_matches(is_combining_mark))
         .filter(|word| !word.is_empty() && !word.contains(char::is_numeric))
         .map(|word| word.nfc().collect())
@@ -103,6 +109,8 @@ impl PaymentWords {
 pub enum BillNameError {
     #[error("a name needs a word of three letters or more, without a digit")]
     NoWord,
+    #[error("a name is at most 100 characters")]
+    TooLong,
 }
 
 /// A name of a biller: one or more words, whatever their order.
@@ -112,18 +120,38 @@ pub struct BillName {
     sells_more: bool,
 }
 
+/// Its words, folded, in order and apart by one space: two names of the same words read alike.
+impl std::fmt::Display for BillName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (place, word) in self.words.iter().enumerate() {
+            let apart = if place == 0 { "" } else { " " };
+            write!(f, "{apart}{word}")?;
+        }
+        Ok(())
+    }
+}
+
 impl BillName {
     /// `sells_more` when the biller also sells the household other things.
     ///
     /// # Errors
-    /// [`BillNameError::NoWord`] when no word of `text` has three letters.
+    /// [`BillNameError::NoWord`] when no word of `text` has three letters, and
+    /// [`BillNameError::TooLong`] past [`MAX_NAME_CHARS`], also once folded: one character can
+    /// stand for many.
     pub fn new(text: &str, sells_more: bool) -> Result<Self, BillNameError> {
-        let words = words_of(text);
-        if words.iter().any(|word| can_be_a_name(word)) {
-            Ok(Self { words, sells_more })
-        } else {
-            Err(BillNameError::NoWord)
+        let is_long = |text: &str| text.chars().nth(MAX_NAME_CHARS).is_some();
+        if is_long(text) {
+            return Err(BillNameError::TooLong);
         }
+        let words = words_of(text);
+        if !words.iter().any(|word| can_be_a_name(word)) {
+            return Err(BillNameError::NoWord);
+        }
+        let name = Self { words, sells_more };
+        if is_long(&name.to_string()) {
+            return Err(BillNameError::TooLong);
+        }
+        Ok(name)
     }
 
     /// The words, folded, in order.

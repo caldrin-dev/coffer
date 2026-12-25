@@ -53,8 +53,13 @@ impl StoreTx {
         Ok(())
     }
 
-    /// Works off what this transaction touched, if there is anything and somebody to do it.
-    pub(crate) async fn match_bills(&mut self) -> Result<(), StoreError> {
+    /// Works off what this transaction touched, if there is anything and somebody to do it. The
+    /// commit does it by itself: only who answers with what the matching did asks for it before.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, and half a matching that can't be taken back.
+    pub async fn match_bills(&mut self) -> Result<(), StoreError> {
         let Some(matcher) = self.matcher.get().cloned() else {
             return Ok(());
         };

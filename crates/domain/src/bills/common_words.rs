@@ -8,7 +8,7 @@ use jiff::civil::Date;
 
 use super::book::{Book, Paid};
 use super::may_be::looks_like;
-use super::names::can_be_a_name;
+use super::names::{MAX_NAME_CHARS, can_be_a_name};
 use super::types::BillsInput;
 use crate::ids::PlannedItemId;
 
@@ -25,35 +25,73 @@ pub struct CommonWord {
     pub others: usize,
 }
 
-/// The most common words among the last 12 months' payments that are linked to `item` or may be
-/// its own, whether or not the bill is open: its paid bills say most about who is paid, and so do
-/// its dates of those months that owe nothing any more. A word too short to be a name by itself
-/// is left out.
+/// The first day whose payments aren't counted any more on `day`: 12 months before it.
 #[must_use]
-pub fn common_words(input: &BillsInput, item: PlannedItemId) -> Vec<CommonWord> {
-    let from = input.day.checked_sub(12.months()).unwrap_or(Date::MIN);
-    let book = Book::since(input, |item| item.owed_from.min(from));
-    let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
-    for paid in book.payments.iter().filter(|p| p.payment.posted_on > from) {
-        let is_own = is_own(&book, paid, item);
-        for word in paid.payment.words.iter().filter(|word| can_be_a_name(word)) {
-            let (own, others) = counts.entry(word).or_default();
-            *(if is_own { own } else { others }) += 1;
+pub fn words_since(day: Date) -> Date {
+    day.checked_sub(12.months()).unwrap_or(Date::MIN)
+}
+
+/// The words of the last 12 months' payments, read once for all items.
+pub struct CommonWords<'a> {
+    book: Book<'a>,
+    from: Date,
+    /// In how many of the payments each word is.
+    all: BTreeMap<&'a str, usize>,
+}
+
+/// The words that could be a name: neither too short nor longer than one may be, whatever a shop
+/// writes.
+fn words_of<'a>(paid: &Paid<'a>) -> impl Iterator<Item = &'a str> {
+    let words = paid.payment.words.iter();
+    words.filter(|word| can_be_a_name(word) && word.chars().nth(MAX_NAME_CHARS).is_none())
+}
+
+impl<'a> CommonWords<'a> {
+    #[must_use]
+    pub fn new(input: &'a BillsInput) -> Self {
+        let from = words_since(input.day);
+        let book = Book::since(input, |item| item.owed_from.min(from));
+        let mut all = BTreeMap::new();
+        for paid in book.payments.iter().filter(|p| p.payment.posted_on > from) {
+            for word in words_of(paid) {
+                *all.entry(word).or_default() += 1;
+            }
         }
+        Self { book, from, all }
     }
-    let mut words: Vec<_> = counts
-        .into_iter()
-        .filter(|(_, (own, _))| *own > 0)
-        .collect();
-    words.sort_by_key(|&(word, (own, others))| (Reverse(own), others, word));
-    let words = words.into_iter().take(MOST_WORDS);
-    words
-        .map(|(word, (own, others))| CommonWord {
+
+    /// The most common words among the payments that are linked to `item` or may be its own,
+    /// whether or not the bill is open: its paid bills say most about who is paid, and so do its
+    /// dates of those months that owe nothing any more.
+    #[must_use]
+    pub fn of(&self, item: PlannedItemId) -> Vec<CommonWord> {
+        let mut own: BTreeMap<&str, usize> = BTreeMap::new();
+        let payments = self.book.payments.iter();
+        let payments = payments.filter(|paid| paid.payment.posted_on > self.from);
+        for paid in payments.filter(|paid| is_own(&self.book, paid, item)) {
+            for word in words_of(paid) {
+                *own.entry(word).or_default() += 1;
+            }
+        }
+        let words = own.into_iter().map(|(word, own)| CommonWord {
             word: word.to_owned(),
             own,
-            others,
-        })
-        .collect()
+            others: self.all.get(word).map_or(0, |all| all - own),
+        });
+        let mut words: Vec<CommonWord> = words.collect();
+        words.sort_by(|a, b| {
+            let key = |one: &CommonWord| (Reverse(one.own), one.others);
+            key(a).cmp(&key(b)).then_with(|| a.word.cmp(&b.word))
+        });
+        words.truncate(MOST_WORDS);
+        words
+    }
+}
+
+/// [`CommonWords::of`] for one item alone.
+#[must_use]
+pub fn common_words(input: &BillsInput, item: PlannedItemId) -> Vec<CommonWord> {
+    CommonWords::new(input).of(item)
 }
 
 fn is_own(book: &Book<'_>, paid: &Paid<'_>, item: PlannedItemId) -> bool {
