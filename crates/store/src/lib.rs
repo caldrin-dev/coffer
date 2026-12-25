@@ -122,7 +122,7 @@ pub use spending::{SpendingData, SpendingFilter};
 pub use spending_comparison::{SpendingComparisonRead, WithoutSplitsData};
 pub use statements::{
     HeldElsewhere, NewStatementImport, STATEMENT_PROVIDER, StatementCounts, StatementImportRecord,
-    StatementPurchase, StatementRecord,
+    StatementLine, StatementListings, StatementPurchase, StatementRecord,
 };
 pub use sync_runs::{NewSyncRun, QueuedRun, RunCounts, SyncRunRecord};
 pub use transactions::{

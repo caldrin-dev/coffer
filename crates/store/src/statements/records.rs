@@ -1,0 +1,202 @@
+//! The statement records there are: which print each has, which purchase shows it, and which
+//! imports list it.
+//!
+//! A record's id is its print, a colon and a number, so without its digits it is the print and a
+//! colon, which a semicolon follows.
+
+use coffer_domain::ids::{ProviderAccountId, SourceRecordId, StatementImportId, TransactionId};
+use jiff::civil::Date;
+use sqlx::Row;
+use sqlx::sqlite::SqliteRow;
+
+use crate::convert::{corrupt, parsed, text};
+use crate::{StoreError, StoreTx};
+
+/// Whether the record `s` is the one that its purchase shows: the one that says all that the
+/// purchase does, buyer included, else the last one it holds.
+///
+/// The plus keeps `SQLite` from looking through every record of the feed for each purchase, which
+/// took 10 s for 5,000 purchases beside 20,000 others.
+macro_rules! is_shown {
+    () => {
+        "s.id = (SELECT x.id FROM transaction_sources x JOIN transactions t ON t.id = x.transaction_id \
+             WHERE x.transaction_id = s.transaction_id \
+             AND +x.provider_account_ref = s.provider_account_ref \
+             ORDER BY (x.posted_on = t.posted_on AND x.transacted_on IS t.transacted_on \
+                 AND x.amount_minor = t.amount_minor AND x.description = t.raw_description \
+                 AND x.buyer IS t.buyer AND x.payee IS t.imported_payee AND x.memo IS t.memo) DESC, \
+             x.id DESC LIMIT 1) AS shown"
+    };
+}
+
+/// The records of the prints that the purchases of `?1`, a JSON list, hold through the feed `?2`.
+macro_rules! of_their_prints {
+    ([$($select:tt)*], $rest:literal) => {
+        concat!(
+            "WITH prints (start) AS MATERIALIZED (SELECT DISTINCT \
+                 rtrim(h.provider_txn_id, '0123456789') FROM json_each(?1) one \
+                 CROSS JOIN transaction_sources h ON h.transaction_id = one.value \
+                 WHERE +h.provider_account_ref = ?2) SELECT ",
+            $($select)*,
+            " FROM provider_accounts p CROSS JOIN prints CROSS JOIN transaction_sources s \
+                 ON s.connection_id = p.connection_id AND s.provider_txn_id > prints.start \
+                 AND s.provider_txn_id < rtrim(prints.start, ':') || ';' ",
+            $rest
+        )
+    };
+}
+
+/// A statement record, as much as says which line it is and whose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatementRecord {
+    pub id: SourceRecordId,
+    /// The part of its id that names its print, and its number among those of that print.
+    pub print: String,
+    pub number: u32,
+    pub transaction: TransactionId,
+    /// It is what its purchase shows, and not what that showed before a person merged it.
+    pub shown: bool,
+}
+
+/// A record that an import lists, as the line it was.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StatementLine {
+    pub print: String,
+    pub made_on: Date,
+    pub cleared_on: Date,
+    pub amount_minor: i64,
+    /// This import added it.
+    pub added: bool,
+}
+
+/// Which records of some prints there are, and how many of each print every import that isn't
+/// undone lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatementListings {
+    pub records: Vec<StatementRecord>,
+    pub listed: Vec<(StatementImportId, String, usize)>,
+}
+
+/// The print and the number that a record's id names.
+fn named(record_id: &str) -> Result<(&str, u32), StoreError> {
+    record_id
+        .rsplit_once(':')
+        .and_then(|(print, number)| Some((print, number.parse().ok()?)))
+        .ok_or_else(|| corrupt("a statement record whose id isn't one"))
+}
+
+fn record(row: &SqliteRow) -> Result<StatementRecord, StoreError> {
+    let id = text(row, "provider_txn_id")?;
+    let (print, number) = named(&id)?;
+    Ok(StatementRecord {
+        id: parsed(row, "id")?,
+        print: print.to_owned(),
+        number,
+        transaction: parsed(row, "transaction_id")?,
+        shown: row.try_get("shown").map_err(StoreError::from_sqlx)?,
+    })
+}
+
+impl StoreTx {
+    /// The records of `feed` posted from `days.0` to `days.1`.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn statement_records(
+        &mut self,
+        feed: ProviderAccountId,
+        days: (Date, Date),
+    ) -> Result<Vec<StatementRecord>, StoreError> {
+        let rows = sqlx::query(concat!(
+            "SELECT s.id, s.provider_txn_id, s.transaction_id, ",
+            is_shown!(),
+            " FROM transaction_sources s \
+             WHERE s.provider_account_ref = ? AND s.posted_on BETWEEN ? AND ?",
+        ))
+        .bind(feed.to_string())
+        .bind(days.0.to_string())
+        .bind(days.1.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(record).collect()
+    }
+
+    /// Every record of `feed` of a print that one of `purchases` holds, and which imports that
+    /// aren't undone list how many of each of these prints.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn statement_listings(
+        &mut self,
+        feed: ProviderAccountId,
+        purchases: &[TransactionId],
+    ) -> Result<StatementListings, StoreError> {
+        let purchases = serde_json::to_string(purchases).map_err(StoreError::backend)?;
+        let rows = sqlx::query(of_their_prints!(
+            ["s.id, s.provider_txn_id, s.transaction_id, ", is_shown!()],
+            "WHERE p.id = ?2"
+        ))
+        .bind(&purchases)
+        .bind(feed.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let records = rows.iter().map(record).collect::<Result<_, _>>()?;
+        let rows = sqlx::query(of_their_prints!(
+            ["l.import_id, rtrim(prints.start, ':') AS print, COUNT(*) AS lines"],
+            "CROSS JOIN statement_import_records l ON l.source_id = s.id \
+             CROSS JOIN statement_imports i ON i.id = l.import_id \
+             WHERE p.id = ?2 AND i.undone_at IS NULL GROUP BY l.import_id, prints.start"
+        ))
+        .bind(&purchases)
+        .bind(feed.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let listed = rows.iter().map(|row| {
+            let lines: i64 = row.try_get("lines").map_err(StoreError::from_sqlx)?;
+            let lines = usize::try_from(lines).map_err(StoreError::backend)?;
+            Ok((parsed(row, "import_id")?, text(row, "print")?, lines))
+        });
+        Ok(StatementListings {
+            records,
+            listed: listed.collect::<Result<_, StoreError>>()?,
+        })
+    }
+
+    /// The records that `import` lists.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn statement_import_lines(
+        &mut self,
+        import: StatementImportId,
+    ) -> Result<Vec<StatementLine>, StoreError> {
+        // Every statement record has the day it was made.
+        let rows = sqlx::query(
+            "SELECT s.provider_txn_id, s.transacted_on, s.posted_on, s.amount_minor, \
+                 s.import_number IS i.number AS added \
+             FROM statement_import_records r JOIN statement_imports i ON i.id = r.import_id \
+             JOIN transaction_sources s ON s.id = r.source_id WHERE r.import_id = ?",
+        )
+        .bind(import.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let lines = rows.iter().map(|row| {
+            let id = text(row, "provider_txn_id")?;
+            Ok(StatementLine {
+                print: named(&id)?.0.to_owned(),
+                made_on: parsed(row, "transacted_on")?,
+                cleared_on: parsed(row, "posted_on")?,
+                amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,
+                added: row.try_get("added").map_err(StoreError::from_sqlx)?,
+            })
+        });
+        lines.collect()
+    }
+}

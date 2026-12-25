@@ -124,7 +124,9 @@ amount equal**, whoever bought. If the purchase's clearing date is outside the f
 reason to list it, those two must be the transaction date and the amount. A line is listed with the 8 nearest at most, in
 turn when many are alike.
 
-**Merging two statement purchases shows the line that came last,** whichever is kept: 12.00 with a note, merged with its
+**Merging two statement purchases shows the line that came last,** whichever is kept. Each import has a number, one more
+than the last one's, given under the write lock, and a record keeps the number of the import that added it. So neither a
+clock nor a clearing date says which came last, for a merge or an un-merge: 12.00 with a note, merged with its
 correction of 14.40, is 14.40 with the note. The category and the review stay as in any merge. The old record stays too, so
 the old file adds nothing when it comes again, and un-merging takes the two apart. Two purchases of a bank merge as before.
 
@@ -137,7 +139,7 @@ the old file adds nothing when it comes again, and un-merging takes the two apar
 | Two of 12.00, one with a note; then 12.00 and 14.40 | 1 added, 1 to check. The note stays where it is until a person merges | 38.40, 26.40 |
 | 3,000 lines of 1.00 without a buyer; a new export names one on each | 3,000 added, 3,000 to check | 6,000.00, 3,000.00 |
 | 4.50 coffees made on 30 Nov and 1 Dec, each in its month's file | 1 added, nothing to check | 9.00 |
-| 45.00 `CAFE` becomes 54.00 `CAFE BAR` | 1 added, **nothing to check**, until someone sees it and merges the two | 99.00, 54.00 |
+| 45.00 `CAFE` becomes 54.00 `CAFE BAR` | 1 added, nothing to check. "1 purchase isn't in this file" (§5.3) | 99.00, 54.00 |
 | 12.00 merged with its correction of 14.40; the first file again | Nothing added | 14.40 |
 | The same; then a file with 12.00 and 14.40 | Nothing added. "1 purchase in coffer is two in this file" (§5.1) | 14.40, and 26.40 once taken apart |
 | The same; then a file with 12.00 only | Nothing added. "1 entry is there as it was before" (§5.2) | 14.40, and 26.40 if it is taken apart |
@@ -151,8 +153,12 @@ owes is that each import asks about every such pair, 8 at most for a line, and t
 answers it or one file lists both.
 
 **Which purchases a file lists.** A merged purchase keeps the records of what it showed before. So a line stands first for
-a purchase that shows it, and only without one for a purchase that did. What an import lists (§3) stays the lowest-numbered
-records, whoever holds them.
+a purchase that shows it, and only without one for a purchase that did. The preview, the receipt, the refusal of a merge
+(§5.1) and the list of possible duplicates all ask one place (`statements/standing.rs`). What an import lists (§3) stays the
+lowest-numbered records, whoever holds them: that says only which import owns a line.
+
+**Purchases entered by hand.** A new line is paired with one by the rule for any bank's (M9). The preview does it, counts the
+line in `to_check`, and the import asks about exactly those pairs.
 
 An earlier version let a line replace the purchase it seemed to correct, after a choice before the tap. Every serious fault
 of four reviews came from that choice, so it is gone.
@@ -173,9 +179,11 @@ and coffer counts 12.00 instead of 24.00. Nothing is parted by itself, since a p
 receipt say "1 purchase in coffer is two in this file", and link to it, where the existing un-merge parts them. The receipt
 works this out when it is read, so it says so until it is done.
 
-**Two statement purchases can't be merged while a record of each is listed by one import.** For the provider `statement`,
-`reported_as_two` (`canonical/side_by_side.rs`) goes by that instead of the sighting times. A record that its purchase no
-longer shows doesn't count if another purchase shows an equal one that the import doesn't list. Banks keep their rules.
+**Two statement purchases can't be merged while the lines of one import stand for both.** For the provider `statement`,
+`reported_as_two` (`canonical/side_by_side.rs`) goes by that instead of the sighting times. Banks keep their rules.
+**An import also takes two purchases off the list of possible duplicates when it lists what each shows.** If it lists one
+only as it was before, the question stays: that line may be another purchase's (§5.2). A merge can make an older file prove
+two others apart. Merging those is refused, and their question stays until a person dismisses it or a new file lists both.
 
 ### 5.2 When a file lists a purchase only as it was before
 
@@ -184,6 +192,20 @@ purchase, equal to the first as it was: the lines are the same, so **coffer can'
 preview and the receipt say "1 entry is there as it was before it was merged. If it is another purchase, take it apart", and
 link to it, where the existing un-merge makes the line a purchase of its own. The receipt works this out when it is read, as
 in §5.1.
+
+### 5.3 When a file doesn't list a purchase that was there
+
+45.00 `CAFE` became 54.00 `CAFE BAR`. Nothing says that the two are one, so they aren't asked about, and both count. The
+preview and the receipt say which purchases of earlier statements, on days this file covers, it doesn't list: how many, and
+the first 5,000. **It only tells.** Nothing is merged, changed or flagged. The receipt works it out when it is read, for the
+purchases that were there before its import.
+
+**A file covers the days between its first and last,** of the days made and of the days cleared: a purchase counts when both
+of its days are between them. **On a first or last day it counts only if the file adds a line made on the same day,** in the
+same direction. So nothing is said of a file exported in the middle of its last day and shared after a later one, nor of one
+exported by the day made, whose last lines cleared in the next month beside that month's own. A line that replaces a purchase
+on such a day is new, so it is told. What isn't told: a correction that also moved the day made, on a first or last day. A
+file that a person cut by hand is told like any other.
 
 ## 6. Undo
 
@@ -230,9 +252,11 @@ lock. Then, in one `Store::begin_for(actor)`:
 3. A closed account or another currency is refused. **The same lines are active,** in any account, by a digest over the sorted prints of the final lines. In the chosen
    account: note the operation id, audit `statement.import_known` and answer that receipt. In another, or for a new one: 409, "This file is already in
    <name>. Undo that import first."
+   Then the file is read again if the household's day is no longer the one it was read on: a date may not be permitted now.
 4. Compare the preview's `plan`, **one digest, made in one place, of the preview itself and what the result depends on**:
-   the preview is part of it whole, so nothing it shows can be left out. Beside it go every line of the file, the record each
-   new line becomes, the purchases it is listed with, and for a new account the
+   the preview is part of it whole, so nothing it shows can be left out. Beside it go every line of the file by its print, each new
+   line with all of it that is stored, merchant included, the record it becomes, the purchases it is listed with, one entered
+   by hand included, and for a new account the
    accounts that take statements in the file's currency: two files previewed before there was a card never make two of them.
    The preselected card is part only if the person was shown it and chose none. If the digest differs, 409 `conflict`, and
    the phone shows the new preview.
@@ -242,8 +266,8 @@ lock. Then, in one `Store::begin_for(actor)`:
 
 **Adding doesn't go through `apply_account_batch`,** whose work is to place records among other purchases. A new function in
 `sync/apply/` calls the steps it is made of: `Apply::create` for a new line (the purchase, its record, rules and audit),
-then once for them all `ask`, for the pairs to check, and `ask_about_entered` (M9). A line already there is written
-nowhere but in the import's list. `to_check` is how many of the purchases it lists, those already there too, are flagged when the receipt is read.
+then once for them all `ask`, for the pairs to check. A line already there is written nowhere but in the import's list.
+What `to_check` counts is in §9.
 
 | Retry | Result |
 |---|---|
@@ -256,9 +280,10 @@ nowhere but in the import's list. `to_check` is how many of the purchases it lis
 
 | New | Why |
 |---|---|
-| `statement_imports`: id, provider account, member, digest of its lines (unique while not undone), first and last clearing date, the three counts, `imported_at`, `undone_at`, `undone_by` | `sync_runs` keeps its counts in a sentence, and the scheduler works it off |
+| `statement_imports`: id, `number` (§5), provider account, member, digest of its lines (unique while not undone), first and last clearing date, the three counts, `imported_at`, `undone_at`, `undone_by` | `sync_runs` keeps its counts in a sentence, and the scheduler works it off |
 | `statement_import_records`: import and source record, both the key, `ON DELETE CASCADE` on the record. An undo deletes its import's rows, but for kept purchases | Several imports list one purchase |
 | `statement_operations`: member, operation id, import, the first two the key | `idempotency_keys` expire after 24 hours |
+| `transaction_sources.import_number`: the number of the import that added the record | Which of two lines came last. It stays when that import is undone |
 | `transaction_sources.buyer`, `transactions.buyer` and its `buyer_key`, for comparing names | §10. Empty for every other provider until it reads one |
 
 **At most 500,000 rows of `statement_import_records`,** about ten years of a file every day. Then an import is refused with
@@ -278,18 +303,19 @@ token meets it, `everything` included. No MCP tool.
 A preview can also name a new account (`"into"` as in the import): `null` means the preselected one. A name that can't be an account's is refused there, not only at the import.
 
 Besides the two below, `GET /api/v1/statement-imports` and `GET .../{id}` give receipts, and `GET .../{id}/undo-preview` and
-`POST .../{id}/undo` do §6 (an import already undone answers its receipt). `to_check` is how many lines are added beside a purchase they may be a
-correction of. The phone makes `operation` at the tap, and keeps it with the file until it has a receipt or
+`POST .../{id}/undo` do §6 (an import already undone answers its receipt). **`to_check` in a preview** is how many lines would be added beside a purchase
+they may be, of an earlier statement or entered by hand. **In a receipt** it is how many of the purchases the import lists,
+those already there too, are flagged when it is read. The phone makes `operation` at the tap, and keeps it with the file until it has a receipt or
 a refusal.
 
 ```json
 POST /api/v1/statement-imports/preview    { "content": "Transaction Date,…", "account": null }
 200 { "plan": "…", "from": "2026-11-01", "until": "2026-11-30", "currency": "USD", "listed": 42, "already_there": 38,
-      "to_add": 2, "to_check": 1, "merged_but_two": [], "listed_as_before": [], "not_final": 2, "suggested": { "account": "<id>", "name": "Apple Card" }, "looks_like_another": false }
+      "to_add": 2, "to_check": 1, "merged_but_two": [], "listed_as_before": [], "not_listed": { "count": 0, "purchases": [] }, "not_final": 2, "suggested": { "account": "<id>", "name": "Apple Card" }, "looks_like_another": false }
 POST /api/v1/statement-imports    { "operation": "<uuid>", "plan": "…", "content": "…",
                                     "into": { "account": "<id>" } }        or  { "new_account": { "name": "Apple Card" } }
 201 { "id": "<id>", "account": "<id>", "listed": 42, "new": 2, "already_there": 38, "not_final": 2,
-      "to_check": 1, "merged_but_two": [], "listed_as_before": [], "kept": [], "undone_at": null, … }                    200 for a known one
+      "to_check": 1, "merged_but_two": [], "listed_as_before": [], "not_listed": { "count": 0, "purchases": [] }, "kept": [], "undone_at": null, … }                    200 for a known one
 422 { "code": "statement_refused", "reason": "sign_disagrees", "column": "Amount", "line": 17, … }
 ```
 

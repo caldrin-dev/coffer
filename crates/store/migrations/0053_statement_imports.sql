@@ -6,6 +6,9 @@
 -- `statement_import_records`.
 CREATE TABLE statement_imports (
     id                   TEXT PRIMARY KEY NOT NULL,
+    -- One more than the last import's, given under the write lock. It says which came later,
+    -- which no clock does. An import is never deleted, so no number comes again.
+    number               INTEGER NOT NULL UNIQUE CHECK (number > 0),
     provider_account_ref TEXT NOT NULL REFERENCES provider_accounts (id),
     member_id            TEXT NOT NULL REFERENCES members (id),
     -- Over the sorted prints of its lines: the same lines are the same import.
@@ -45,6 +48,10 @@ CREATE TABLE statement_operations (
     import_id    TEXT NOT NULL REFERENCES statement_imports (id),
     PRIMARY KEY (member_id, operation_id)
 ) STRICT, WITHOUT ROWID;
+
+-- The number of the import that added the record; NULL for a bank's. It stays when that import is
+-- undone and the record is kept.
+ALTER TABLE transaction_sources ADD COLUMN import_number INTEGER CHECK (import_number > 0);
 
 -- The bank's name for who bought (docs/superpowers/specs/2026-12-24-coffer-buyers-design.md §3):
 -- on the record as given, and on the transaction from the record it shows. `buyer_key` is what

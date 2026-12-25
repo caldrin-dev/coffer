@@ -80,26 +80,43 @@ pub(crate) async fn drop_candidate(
     transaction: TransactionId,
     candidate: TransactionId,
 ) -> Result<(), StoreError> {
-    tx.remove_duplicate_candidate(transaction, candidate)
-        .await?;
-    let current = tx.get_transaction(transaction).await?;
-    let mut changes = AuditChanges::new().unset("duplicate_candidate", candidate);
-    if current.duplicate_candidates.is_empty()
-        && current.flags.contains(&TransactionFlag::PossibleDuplicate)
-    {
-        tx.set_flag(transaction, TransactionFlag::PossibleDuplicate, false)
-            .await?;
-        changes = changes.change("possible_duplicate", true, false);
+    tx.get_transaction(transaction).await?;
+    drop_candidates(tx, now, actor, &[(transaction, candidate)]).await
+}
+
+/// [`drop_candidate`] for each of `pairs`, a transaction and its candidate, in a few statements
+/// for them all: thousands may go at once, under the write lock.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(crate) async fn drop_candidates(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    actor: &AuditActor,
+    pairs: &[(TransactionId, TransactionId)],
+) -> Result<(), StoreError> {
+    if pairs.is_empty() {
+        return Ok(());
     }
-    record_audit(
-        tx,
-        now,
-        actor,
-        "transaction.candidate_removed",
-        transaction,
-        changes,
-    )
-    .await
+    let mut cleared = tx.forget_questions(pairs).await?;
+    let mut audited = Vec::with_capacity(pairs.len());
+    // The last candidate of a transaction to go is the one that clears its flag.
+    for (transaction, candidate) in pairs.iter().rev() {
+        let mut changes = AuditChanges::new().unset("duplicate_candidate", *candidate);
+        if cleared.remove(transaction) {
+            changes = changes.change("possible_duplicate", true, false);
+        }
+        audited.push(AuditEntry {
+            actor: actor.clone(),
+            action: "transaction.candidate_removed".to_owned(),
+            entity_type: "transaction".to_owned(),
+            entity_id: transaction.to_string(),
+            changes,
+        });
+    }
+    audited.reverse();
+    tx.append_audits(now, &audited).await
 }
 
 /// Forgets every candidate pair involving `transaction` (either side)
@@ -118,25 +135,43 @@ pub(crate) async fn drop_stale_candidates(
     ignored: &[&HashSet<SourceRecordId>],
 ) -> Result<(), StoreError> {
     let current = tx.get_transaction(transaction).await?;
-    if posted_by(&current.sources, ignored).is_empty() {
+    let posted = posted_by(&current.sources, ignored);
+    if posted.is_empty() {
         return Ok(());
     }
-    let apart = async |tx: &mut StoreTx, other: TransactionId| -> Result<bool, StoreError> {
-        let other = tx.get_transaction(other).await?;
-        let (one, other) = (&current.sources, &other.sources);
-        reported_as_two(tx, one, other, ignored, Question::Asked).await
+    let candidates = current.duplicate_candidates.iter();
+    let mut pairs: Vec<_> = candidates.map(|one| (transaction, *one)).collect();
+    let listers = tx.listed_as_candidate(transaction).await?.into_iter();
+    pairs.extend(listers.map(|one| (one, transaction)));
+    let other_of = |(one, other): (TransactionId, TransactionId)| {
+        if one == transaction { other } else { one }
     };
-    for candidate in &current.duplicate_candidates {
-        if apart(tx, *candidate).await? {
-            drop_candidate(tx, now, actor, transaction, *candidate).await?;
+    // What statements prove is read once for them all: 5,000 lines may list one purchase.
+    let others: Vec<TransactionId> = pairs.iter().map(|pair| other_of(*pair)).collect();
+    let mut proven = HashSet::new();
+    let mut has_a_bank = false;
+    for by in posted {
+        if tx.takes_statements(by).await? {
+            let apart = crate::sync::statements::proven_apart(tx, by, transaction, &others);
+            proven.extend(apart.await?);
+        } else {
+            has_a_bank = true;
         }
     }
-    for lister in tx.listed_as_candidate(transaction).await? {
-        if apart(tx, lister).await? {
-            drop_candidate(tx, now, actor, lister, transaction).await?;
+    let mut stale = Vec::new();
+    for pair in pairs {
+        let other = other_of(pair);
+        let mut is_stale = proven.contains(&other);
+        if !is_stale && has_a_bank {
+            let other = tx.get_transaction(other).await?;
+            let (one, other) = (&current.sources, &other.sources);
+            is_stale = reported_as_two(tx, one, other, ignored, Question::Asked).await?;
+        }
+        if is_stale {
+            stale.push(pair);
         }
     }
-    Ok(())
+    drop_candidates(tx, now, actor, &stale).await
 }
 
 /// Replaces `current`'s imported fields with `fields`, appending what
@@ -400,6 +435,7 @@ mod tests {
             transacted_in: None,
             currency: None,
             took_hold: false,
+            import_number: None,
             transaction: None,
             fields: ImportedFields {
                 posted_on: date(2026, 10, 10),

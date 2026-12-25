@@ -1,55 +1,28 @@
 //! Which purchases the lines of a file stand for, among those that hold their records (the
-//! statement import design, §5). Pure.
+//! statement import design, §5). The preview, the receipt, the refusal of a merge and the list
+//! of possible duplicates all ask here.
 //!
 //! A purchase that a person merged keeps the records of what it showed before. So a line stands
 //! first for a purchase that shows it, and only without one for a purchase that did.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::num::NonZeroU32;
 
-use coffer_domain::ids::{SourceRecordId, TransactionId};
-use coffer_store::{StatementPurchase, StatementRecord};
+use coffer_domain::ids::{ProviderAccountId, StatementImportId, TransactionId};
+use coffer_store::{StatementRecord, StoreError, StoreTx};
 
-use super::internal;
-use super::types::ImportError;
-use crate::statement::Print;
+/// Statement records by their print, then by number.
+pub(super) type Held<'r> = HashMap<&'r str, BTreeMap<u32, &'r StatementRecord>>;
 
-/// Statement records by the part of their id that names the print, then by number.
-pub(super) type Held<'r> = HashMap<String, BTreeMap<u32, &'r StatementRecord>>;
+/// How many lines a file has of each print.
+pub(super) type Lines = HashMap<String, usize>;
 
-/// The part of a record's id that names its print.
-pub(super) fn key_of(print: Print) -> String {
-    let mut id = print.record_id(NonZeroU32::MIN);
-    let end = id.rfind(':').unwrap_or(id.len());
-    id.truncate(end);
-    id
-}
-
-/// The print and the number that a record's id names.
-fn named(record_id: &str) -> Result<(&str, u32), ImportError> {
-    record_id
-        .rsplit_once(':')
-        .and_then(|(print, number)| Some((print, number.parse().ok()?)))
-        .ok_or_else(|| internal("a statement record whose id isn't one"))
-}
-
-pub(super) fn by_print(records: &[StatementRecord]) -> Result<Held<'_>, ImportError> {
+pub(super) fn by_print(records: &[StatementRecord]) -> Held<'_> {
     let mut held: Held<'_> = HashMap::new();
     for record in records {
-        let (print, number) = named(&record.provider_txn_id)?;
-        let numbers = held.entry(print.to_owned()).or_default();
-        numbers.insert(number, record);
+        let numbers = held.entry(record.print.as_str()).or_default();
+        numbers.insert(record.number, record);
     }
-    Ok(held)
-}
-
-/// How many lines of each print the records with these ids are.
-pub(super) fn lines_of(record_ids: &[String]) -> Result<HashMap<String, usize>, ImportError> {
-    let mut lines = HashMap::new();
-    for id in record_ids {
-        *lines.entry(named(id)?.0.to_owned()).or_default() += 1;
-    }
-    Ok(lines)
+    held
 }
 
 /// What lines of a file stand for a purchase.
@@ -64,24 +37,18 @@ struct Stands {
 pub(super) struct Standing(BTreeMap<TransactionId, Stands>);
 
 impl Standing {
-    /// `lines` says how many the file has of each print, `held` has the records of the account,
-    /// and `purchases` those that show one of the file's days.
-    pub(super) fn of(
-        lines: &HashMap<String, usize>,
-        held: &Held<'_>,
-        purchases: &[StatementPurchase],
-    ) -> Self {
-        let shown: HashSet<SourceRecordId> = purchases.iter().map(|one| one.shown).collect();
+    /// `held` has every record of the prints in `lines`.
+    pub(super) fn of(lines: &Lines, held: &Held<'_>) -> Self {
         let mut standing: BTreeMap<TransactionId, Stands> = BTreeMap::new();
         for (print, count) in lines {
-            let records = held.get(print).into_iter().flat_map(BTreeMap::values);
-            let (now, before): (Vec<&StatementRecord>, Vec<&StatementRecord>) = records
-                .copied()
-                .partition(|record| shown.contains(&record.id));
+            let records = held.get(print.as_str()).into_iter();
+            let records = records.flat_map(BTreeMap::values).copied();
+            let (now, before): (Vec<&StatementRecord>, Vec<&StatementRecord>) =
+                records.partition(|record| record.shown);
             for record in now.into_iter().chain(before).take(*count) {
                 let stands = standing.entry(record.transaction).or_default();
                 stands.lines += 1;
-                stands.shown |= shown.contains(&record.id);
+                stands.shown |= record.shown;
             }
         }
         Self(standing)
@@ -94,6 +61,11 @@ impl Standing {
 
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Whether the file lists `purchase`, as it is or as it was before.
+    pub(super) fn lists(&self, purchase: TransactionId) -> bool {
+        self.0.contains_key(&purchase)
     }
 
     /// Whether the file lists what `purchase` shows.
@@ -115,4 +87,36 @@ impl Standing {
         let those = self.0.iter().filter(|(_, stands)| which(stands));
         those.map(|(purchase, _)| *purchase).collect()
     }
+}
+
+/// Those of `others` that a file proves another purchase than `one`, all of the account that
+/// `feed` feeds: an import that isn't undone lists both.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(crate) async fn proven_apart(
+    tx: &mut StoreTx,
+    feed: ProviderAccountId,
+    one: TransactionId,
+    others: &[TransactionId],
+) -> Result<HashSet<TransactionId>, StoreError> {
+    let mut apart = HashSet::new();
+    if others.is_empty() {
+        return Ok(apart);
+    }
+    let all: Vec<TransactionId> = others.iter().copied().chain([one]).collect();
+    let listings = tx.statement_listings(feed, &all).await?;
+    let held = by_print(&listings.records);
+    let mut files: HashMap<StatementImportId, Lines> = HashMap::new();
+    for (import, print, lines) in listings.listed {
+        files.entry(import).or_default().insert(print, lines);
+    }
+    for lines in files.values() {
+        let standing = Standing::of(lines, &held);
+        if standing.lists(one) {
+            apart.extend(others.iter().filter(|other| standing.lists(**other)));
+        }
+    }
+    Ok(apart)
 }

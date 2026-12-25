@@ -101,8 +101,21 @@ pub struct Preview {
     /// older file, or the line is another purchase, equal to what they were: only the person
     /// knows, and un-merging parts them.
     pub listed_as_before: Vec<TransactionId>,
+    /// Purchases of earlier statements on days this file covers, which it doesn't list.
+    pub not_listed: NotListed,
     /// The other cards that hold lines of this file: it may be theirs.
     pub elsewhere: Vec<Elsewhere>,
+}
+
+/// Purchases of earlier statements that a file doesn't list, though it covers their days. The
+/// bank may have changed so much of one that nothing says which line it became, and then both
+/// count: only the person knows. This only tells them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct NotListed {
+    /// All of them.
+    pub count: u32,
+    /// The first 5,000, in the order they were added.
+    pub purchases: Vec<TransactionId>,
 }
 
 /// Counts only: a `Debug` can reach a log line.
@@ -118,6 +131,8 @@ impl std::fmt::Debug for Preview {
 /// What an import did, with what is true of its purchases when the receipt is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receipt {
+    /// As in the preview: of the purchases that were there before it.
+    pub not_listed: NotListed,
     pub id: StatementImportId,
     pub account: AccountId,
     pub member: MemberId,

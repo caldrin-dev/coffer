@@ -3,7 +3,7 @@
 
 use coffer_domain::ids::{
     AccountId, ConnectionId, MemberId, ProviderAccountId, SourceRecordId, StatementImportId,
-    StatementOperationId, TransactionId,
+    StatementOperationId,
 };
 use coffer_domain::money::Currency;
 use jiff::Timestamp;
@@ -11,50 +11,15 @@ use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
-use crate::convert::{corrupt, parsed, parsed_opt, text, time, time_opt};
+use crate::convert::{corrupt, parsed, parsed_opt, time, time_opt};
 use crate::provider_accounts::ProviderAccountUpsert;
 use crate::{ProviderAccountRecord, StoreError, StoreTx};
 
 pub use around::{HeldElsewhere, StatementPurchase};
-
-/// Whether the transaction `$t` shows what its record `$s` says, all of it: a record of another
-/// buyer is another purchase's.
-macro_rules! shows {
-    ($t:literal, $s:literal) => {
-        concat!(
-            $s,
-            ".posted_on = ",
-            $t,
-            ".posted_on AND ",
-            $s,
-            ".transacted_on IS ",
-            $t,
-            ".transacted_on AND ",
-            $s,
-            ".amount_minor = ",
-            $t,
-            ".amount_minor AND ",
-            $s,
-            ".description = ",
-            $t,
-            ".raw_description AND ",
-            $s,
-            ".buyer IS ",
-            $t,
-            ".buyer AND ",
-            $s,
-            ".payee IS ",
-            $t,
-            ".imported_payee AND ",
-            $s,
-            ".memo IS ",
-            $t,
-            ".memo"
-        )
-    };
-}
+pub use records::{StatementLine, StatementListings, StatementRecord};
 
 mod around;
+mod records;
 
 /// The provider of a connection that statements feed. No bank is behind it, so
 /// [`crate::Store`]'s reads of connections and provider accounts leave it out.
@@ -102,6 +67,8 @@ pub struct StatementCounts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatementImportRecord {
     pub id: StatementImportId,
+    /// Higher than that of every import before it, whatever the clock said.
+    pub number: i64,
     pub account: AccountId,
     pub member: MemberId,
     pub lines_digest: [u8; 32],
@@ -111,14 +78,6 @@ pub struct StatementImportRecord {
     pub imported_at: Timestamp,
     /// When it was undone, and by whom.
     pub undone: Option<(Timestamp, MemberId)>,
-}
-
-/// A statement record, as much as says which line it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StatementRecord {
-    pub id: SourceRecordId,
-    pub provider_txn_id: String,
-    pub transaction: TransactionId,
 }
 
 fn import_from_row(row: &SqliteRow) -> Result<StatementImportRecord, StoreError> {
@@ -134,6 +93,7 @@ fn import_from_row(row: &SqliteRow) -> Result<StatementImportRecord, StoreError>
     };
     Ok(StatementImportRecord {
         id: parsed(row, "id")?,
+        number: row.try_get("number").map_err(StoreError::from_sqlx)?,
         account: parsed(row, "account_id")?,
         member: parsed(row, "member_id")?,
         lines_digest: digest
@@ -326,90 +286,6 @@ impl StoreTx {
         .await
     }
 
-    /// The records of `feed` posted from `days.0` to `days.1`.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures, or a row that no longer parses.
-    pub async fn statement_records(
-        &mut self,
-        feed: ProviderAccountId,
-        days: (Date, Date),
-    ) -> Result<Vec<StatementRecord>, StoreError> {
-        let rows = sqlx::query(
-            "SELECT id, provider_txn_id, transaction_id FROM transaction_sources \
-             WHERE provider_account_ref = ? AND posted_on BETWEEN ? AND ?",
-        )
-        .bind(feed.to_string())
-        .bind(days.0.to_string())
-        .bind(days.1.to_string())
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        rows.iter()
-            .map(|row| {
-                Ok(StatementRecord {
-                    id: parsed(row, "id")?,
-                    provider_txn_id: text(row, "provider_txn_id")?,
-                    transaction: parsed(row, "transaction_id")?,
-                })
-            })
-            .collect()
-    }
-
-    /// Whether one import that isn't undone lists a record of `one` and a record of `other`. A
-    /// record that its purchase no longer shows doesn't count if another purchase shows an equal
-    /// one that the import doesn't list: the line is that purchase's.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures.
-    pub async fn listed_together(
-        &mut self,
-        one: &[SourceRecordId],
-        other: &[SourceRecordId],
-    ) -> Result<bool, StoreError> {
-        if one.is_empty() || other.is_empty() {
-            return Ok(false);
-        }
-        // Without its number, a record's id is its print and a colon, which a semicolon follows.
-        let mut query = QueryBuilder::<Sqlite>::new(concat!(
-            "WITH standing AS NOT MATERIALIZED (SELECT l.import_id, l.source_id FROM statement_import_records l \
-                 JOIN statement_imports i ON i.id = l.import_id \
-                 JOIN transaction_sources s ON s.id = l.source_id \
-                 JOIN transactions t ON t.id = s.transaction_id \
-                 WHERE i.undone_at IS NULL AND ((",
-            shows!("t", "s"),
-            ") OR NOT EXISTS (SELECT 1 FROM transaction_sources e \
-                 JOIN transactions u ON u.id = e.transaction_id \
-                 WHERE e.connection_id = s.connection_id \
-                 AND e.provider_txn_id > rtrim(s.provider_txn_id, '0123456789') \
-                 AND e.provider_txn_id < \
-                     rtrim(rtrim(s.provider_txn_id, '0123456789'), ':') || ';' \
-                 AND e.transaction_id <> s.transaction_id AND ",
-            shows!("u", "e"),
-            " AND NOT EXISTS (SELECT 1 FROM statement_import_records k \
-                 WHERE k.import_id = l.import_id AND k.source_id = e.id)))) \
-             SELECT EXISTS (SELECT 1 FROM standing a \
-             JOIN standing b ON b.import_id = a.import_id WHERE a.source_id IN (",
-        ));
-        let mut listed = query.separated(", ");
-        for id in one {
-            listed.push_bind(id.to_string());
-        }
-        query.push(") AND b.source_id IN (");
-        let mut listed = query.separated(", ");
-        for id in other {
-            listed.push_bind(id.to_string());
-        }
-        query.push("))");
-        query
-            .build_query_scalar()
-            .fetch_one(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)
-    }
-
     /// How many rows say which import lists which record, over every import.
     ///
     /// # Errors
@@ -423,7 +299,8 @@ impl StoreTx {
         u64::try_from(count).map_err(StoreError::backend)
     }
 
-    /// Records an import and what it lists.
+    /// Records an import and what it lists. It gets the next number, as do those of its records
+    /// that no import listed before: it added them.
     ///
     /// # Errors
     ///
@@ -436,9 +313,11 @@ impl StoreTx {
     ) -> Result<StatementImportId, StoreError> {
         let id = StatementImportId::new();
         sqlx::query(
-            "INSERT INTO statement_imports (id, provider_account_ref, member_id, lines_digest, \
-             first_cleared_on, last_cleared_on, added, already_there, not_final, imported_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO statement_imports (id, number, provider_account_ref, member_id, \
+             lines_digest, first_cleared_on, last_cleared_on, added, already_there, not_final, \
+             imported_at) \
+             VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM statement_imports), \
+             ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.to_string())
         .bind(new.provider_account.to_string())
@@ -466,6 +345,16 @@ impl StoreTx {
                 .await
                 .map_err(StoreError::from_sqlx)?;
         }
+        sqlx::query(
+            "UPDATE transaction_sources \
+             SET import_number = (SELECT number FROM statement_imports WHERE id = ?1) \
+             WHERE import_number IS NULL \
+             AND id IN (SELECT source_id FROM statement_import_records WHERE import_id = ?1)",
+        )
+        .bind(id.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         Ok(id)
     }
 
@@ -572,25 +461,6 @@ impl StoreTx {
         u32::try_from(count).map_err(StoreError::backend)
     }
 
-    /// The provider ids of the records that `import` lists.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures.
-    pub async fn statement_import_lines(
-        &mut self,
-        import: StatementImportId,
-    ) -> Result<Vec<String>, StoreError> {
-        sqlx::query_scalar(
-            "SELECT s.provider_txn_id FROM statement_import_records r \
-             JOIN transaction_sources s ON s.id = r.source_id WHERE r.import_id = ?",
-        )
-        .bind(import.to_string())
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)
-    }
-
     /// The account of the latest import that isn't undone, among the open ones in `currency`.
     ///
     /// # Errors
@@ -605,7 +475,7 @@ impl StoreTx {
              JOIN provider_accounts p ON p.id = i.provider_account_ref \
              JOIN accounts a ON a.id = p.account_id \
              WHERE i.undone_at IS NULL AND a.closed_at IS NULL AND a.currency = ? \
-             ORDER BY i.imported_at DESC, i.id DESC LIMIT 1",
+             ORDER BY i.number DESC LIMIT 1",
         )
         .bind(currency.as_str())
         .fetch_optional(&mut *self.tx)

@@ -200,7 +200,14 @@ impl Story<'_> {
             }
         }
         let asks = questions(&self.with_entered(card).await);
-        assert!(asks.is_superset(&asked), "an import answers a question");
+        // A file answers a question only by listing both purchases, each as it is.
+        let lists = |id: &TransactionId| {
+            let one = after.get(id);
+            one.is_some_and(|one| listed.iter().any(|(_, look)| *look == says(one)))
+        };
+        let mut answered = asked.difference(&asks);
+        let proven = answered.all(|(one, other)| lists(one) && lists(other));
+        assert!(proven, "an import answers a question");
         let asks = asks.into_iter();
         self.asked
             .extend(asks.flat_map(|(one, other)| [one, other]));

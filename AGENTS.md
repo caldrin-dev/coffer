@@ -97,7 +97,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
   which the domain's one rule for the saving (`future/saving.rs`) reads, and `needs_a_look.rs`,
   the one read transaction for what needs a look (buckets, thresholds and the review count), and with
-  `statements.rs`, card statements (with `statements/around.rs`, what is there around a file's lines): the connection an account takes them through (provider `statement`, which
+  `statements.rs`, card statements (with `statements/around.rs`, what is there around a file's lines, and `statements/records.rs`, which purchase shows each record and which imports list it): the connection an account takes them through (provider `statement`, which
   `Store`'s reads of connections and provider accounts leave out), what each import lists and the operations asked for.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `listener` (how many connections are
   open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
@@ -212,7 +212,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `statements/`, the import of a card statement a person shares, once however often it is shared, which nothing
   offers yet (`mod.rs` previews and imports in one transaction, `types.rs` what it takes and answers,
   `worked.rs` works out what a file would do and the plan, a digest of the preview and all the result depends on,
-  `standing.rs` which purchases its lines stand for, merged ones included, `resembling.rs` which purchases a new line is listed with as a possible duplicate, `apply/statements.rs` adds the lines, and nothing there changes a purchase);
+  `standing.rs`, the one place that says which purchases a file's lines stand for, merged ones included, for merges and the list of possible duplicates too, `resembling.rs` which purchases a new line is listed with as a possible duplicate, `apply/statements.rs` adds the lines, and nothing there changes a purchase);
   the scheduler, whose worker performs queued runs and whose ticker queues
   scheduled ones, started by `serve`); `canonical` (changes to
   canonical transactions shared by `sync` and `ledger`: imported fields and

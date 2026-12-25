@@ -1,7 +1,7 @@
 //! What is already there around a file's lines: the purchases of the account it goes to, and the
 //! same lines on other cards.
 
-use coffer_domain::ids::{AccountId, ProviderAccountId, SourceRecordId, TransactionId};
+use coffer_domain::ids::{AccountId, ProviderAccountId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::transactions::Description;
 use jiff::civil::Date;
@@ -13,9 +13,9 @@ use crate::{StoreError, StoreTx};
 /// What a purchase that holds a statement record shows.
 #[derive(Clone, PartialEq, Eq)]
 pub struct StatementPurchase {
-    /// The record it shows, else the last one it holds.
-    pub shown: SourceRecordId,
     pub transaction: TransactionId,
+    /// The number of the first import that added a record of it.
+    pub since: i64,
     pub posted_on: Date,
     pub transacted_on: Option<Date>,
     pub amount_minor: i64,
@@ -81,19 +81,15 @@ impl StoreTx {
         feed: ProviderAccountId,
         days: (Date, Date),
     ) -> Result<Vec<StatementPurchase>, StoreError> {
-        // The plus keeps SQLite from looking through every record of the feed for each purchase,
-        // which took 10 s for 5,000 purchases beside 20,000 others.
-        let rows = sqlx::query(concat!(
-            "SELECT * FROM (SELECT t.id, t.posted_on, t.transacted_on, t.amount_minor, \
-                 t.raw_description, \
-                 (SELECT s.id FROM transaction_sources s \
-                     WHERE s.transaction_id = t.id AND +s.provider_account_ref = ?4 \
-                     ORDER BY (",
-            shows!("t", "s"),
-            ") DESC, s.id DESC LIMIT 1) AS shown \
-                 FROM transactions t WHERE t.account_id = ?1 AND t.posted_on BETWEEN ?2 AND ?3) \
-             WHERE shown IS NOT NULL ORDER BY id",
-        ))
+        // The plus keeps SQLite from looking through every record of the feed for each purchase.
+        let rows = sqlx::query(
+            "SELECT t.id, t.posted_on, t.transacted_on, t.amount_minor, t.raw_description, \
+                 COALESCE(MIN(s.import_number), 0) AS since \
+             FROM transactions t CROSS JOIN transaction_sources s \
+                 ON s.transaction_id = t.id AND +s.provider_account_ref = ?4 \
+             WHERE t.account_id = ?1 AND t.posted_on BETWEEN ?2 AND ?3 \
+             GROUP BY t.id ORDER BY t.id",
+        )
         .bind(account.to_string())
         .bind(days.0.to_string())
         .bind(days.1.to_string())
@@ -104,8 +100,8 @@ impl StoreTx {
         rows.iter()
             .map(|row| {
                 Ok(StatementPurchase {
-                    shown: parsed(row, "shown")?,
                     transaction: parsed(row, "id")?,
+                    since: row.try_get("since").map_err(StoreError::from_sqlx)?,
                     posted_on: parsed(row, "posted_on")?,
                     transacted_on: parsed_opt(row, "transacted_on")?,
                     amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,

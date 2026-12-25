@@ -27,7 +27,7 @@ macro_rules! columns {
         "id, connection_id, provider_account_ref, provider_txn_id, transaction_id, posted_on, \
          transacted_on, amount_raw, amount_minor, description, payee, memo, buyer, pending, \
          fingerprint, fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in, \
-         currency, took_hold, replaces_provider_txn_id"
+         currency, took_hold, replaces_provider_txn_id, import_number"
     };
 }
 
@@ -74,6 +74,8 @@ pub struct SourceRecord {
     pub currency: Option<Currency>,
     /// It posted a hold of its provider account, in a transaction an unbind took it out of.
     pub took_hold: bool,
+    /// The number of the statement import that added it: a higher one came later.
+    pub import_number: Option<i64>,
     pub fingerprint_version: u8,
     pub first_seen_at: Timestamp,
     pub last_seen_at: Timestamp,
@@ -194,6 +196,9 @@ fn source_from_row(row: &SqliteRow) -> Result<SourceRecord, StoreError> {
         transacted_in: zone_of(row, "transacted_in")?,
         currency: text_opt(row, "currency")?.and_then(|code| Currency::parse(&code).ok()),
         took_hold: row.try_get("took_hold").map_err(StoreError::from_sqlx)?,
+        import_number: row
+            .try_get("import_number")
+            .map_err(StoreError::from_sqlx)?,
         fingerprint_version: u8::try_from(version)
             .map_err(|_| corrupt("fingerprint version out of range"))?,
         first_seen_at: time(row, "first_seen_at")?,
@@ -757,28 +762,6 @@ impl StoreTx {
         rows.iter()
             .map(|row| parsed(row, "transaction_id"))
             .collect()
-    }
-
-    /// Forget `candidate` as one `transaction` may duplicate. Forgetting a
-    /// pair that is not recorded does nothing.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures.
-    pub async fn remove_duplicate_candidate(
-        &mut self,
-        transaction: TransactionId,
-        candidate: TransactionId,
-    ) -> Result<(), StoreError> {
-        sqlx::query(
-            "DELETE FROM duplicate_candidates WHERE transaction_id = ? AND candidate_id = ?",
-        )
-        .bind(transaction.to_string())
-        .bind(candidate.to_string())
-        .execute(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        Ok(())
     }
 
     /// Forget every duplicate candidate of `transaction`.

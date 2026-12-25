@@ -21,7 +21,7 @@ fn note(one: &TransactionRecord) -> Option<&str> {
 }
 
 impl World {
-    async fn land(&self, rows: &[&str], account: AccountId) -> Imported {
+    pub(super) async fn land(&self, rows: &[&str], account: AccountId) -> Imported {
         self.import(&file(rows), &Target::Account(account)).await
     }
 
@@ -30,7 +30,11 @@ impl World {
     }
 
     /// The purchases of `account` that cost `minor_units`, in id order.
-    async fn costing(&self, account: AccountId, minor_units: i64) -> Vec<TransactionRecord> {
+    pub(super) async fn costing(
+        &self,
+        account: AccountId,
+        minor_units: i64,
+    ) -> Vec<TransactionRecord> {
         let mut found = self.purchases(account).await;
         found.retain(|one| one.amount_minor == -minor_units);
         found.sort_by_key(|one| one.id);
@@ -326,22 +330,50 @@ async fn a_correction_dismissed_stays_a_purchase() {
 }
 
 /// Whichever of two statement purchases is kept, it shows the line that came last, though that
-/// one cleared first.
+/// one cleared first and whatever the clock says. The same once a third is taken out again.
 #[tokio::test]
 async fn merging_shows_the_line_that_came_last() {
     let corrected = "2026-11-29,2026-11-29,ACME STORE,Acme,Bought,12.00,Bea";
-    for keep_new in [false, true] {
-        let world = world().await;
-        let card = world.card(&[STORE]).await;
-        let old = world.purchases(card).await[0].id;
-        world.server.clock.advance(SignedDuration::from_mins(1));
-        let done = world.land(&[corrected], card).await;
-        assert_eq!(done.receipt.to_check, 1);
-        let both = world.purchases(card).await;
-        let new = both.iter().find(|one| one.id != old).unwrap().id;
-        let (kept, gone) = if keep_new { (new, old) } else { (old, new) };
-        world.merge(kept, gone).await;
-        let buyer = world.one(kept).await.buyer.unwrap();
-        assert_eq!(buyer.as_str(), "Bea");
+    let last = "2026-11-29,2026-11-28,ACME STORE,Acme,Bought,12.00,Cleo";
+    for minutes in [1, 0, -1] {
+        for keep_new in [false, true] {
+            let case = format!("{minutes} minutes later, keep the new one: {keep_new}");
+            let world = world().await;
+            let card = world.card(&[STORE]).await;
+            let old = world.purchases(card).await[0].id;
+            let mut kept = old;
+            for (line, name) in [(corrected, "Bea"), (last, "Cleo")] {
+                let clock = &world.server.clock;
+                clock.advance(SignedDuration::from_mins(minutes));
+                world.land(&[line], card).await;
+                let both = world.purchases(card).await;
+                let new = both.iter().find(|one| one.id != kept).unwrap().id;
+                let (stays, gone) = if keep_new { (new, kept) } else { (kept, new) };
+                world.merge(stays, gone).await;
+                kept = stays;
+                let buyer = world.one(kept).await.buyer.unwrap();
+                assert_eq!(buyer.as_str(), name, "{case}");
+            }
+
+            let records = world.one(kept).await.sources;
+            let newest = records.iter().find(|one| {
+                let buyer = one.fields.buyer.as_ref();
+                buyer.is_some_and(|buyer| buyer.as_str() == "Cleo")
+            });
+            world.part(kept, newest.unwrap().id).await;
+            let buyer = world.one(kept).await.buyer.unwrap();
+            assert_eq!(buyer.as_str(), "Bea", "{case}");
+        }
     }
+}
+
+/// The card that is proposed is the one of the last import, whatever the clock says.
+#[tokio::test]
+async fn the_card_of_the_last_import_is_proposed() {
+    let world = world().await;
+    world.card(&[STORE]).await;
+    world.server.clock.advance(SignedDuration::from_mins(-1));
+    let last = world.card(&[FARE]).await;
+    let preview = world.preview(&file(&[COFFEE]), None).await.unwrap();
+    assert_eq!(preview.account, Some(last));
 }

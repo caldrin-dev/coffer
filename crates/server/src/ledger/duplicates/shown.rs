@@ -20,13 +20,15 @@ fn imported_fields(record: &TransactionRecord) -> ImportedFields {
 
 /// The record whose fields a transaction holding `sources` shows: a posted
 /// one before any pending one (a pending record never overwrites a posted
-/// transaction), then the one seen last.
+/// transaction), then the one seen last. A statement's record is seen once, so
+/// the one of the latest import counts, by its number and not by any clock.
 pub(super) fn representative(sources: &[&SourceRecord]) -> Option<ImportedFields> {
     sources
         .iter()
         .max_by_key(|source| {
             (
                 !source.fields.pending,
+                source.import_number,
                 source.last_seen_at,
                 source.fields.posted_on,
                 source.id,

@@ -4,6 +4,7 @@
 use coffer_domain::ids::{AccountId, StatementOperationId};
 use coffer_server::ledger::accounts::AccountPatch;
 use coffer_server::sync::statements::{ImportError, ImportRequest, Imported, Preview, Target};
+use jiff::civil::date;
 
 use super::{COFFEE, LAYOUT, OPEN, REFUND, STORE, World, counts, file, new_card, world};
 
@@ -163,6 +164,67 @@ async fn a_card_the_person_chose_is_theirs_whichever_is_proposed() {
     assert!(plan_changed(&stale));
     let done = world.as_shown(&chosen, &text, &into).await;
     assert_eq!(counts(&done.unwrap()), [1, 0, 0]);
+}
+
+/// The print of a line leaves out its shop, which is stored, and by which rules and bills go.
+#[tokio::test]
+async fn another_shop_on_a_new_line_refuses_the_plan() {
+    let world = world().await;
+    let card = world.card(&[COFFEE]).await;
+    let shown = file(&[STORE, COFFEE]);
+    let other_shop = STORE.replace(",Acme,", ",Bakery,");
+    let no_shop = STORE.replace(",Acme,", ",,");
+    for into in [Target::Account(card), new_card()] {
+        let preview = world.preview(&shown, Some(&into)).await.unwrap();
+        for line in [&other_shop, &no_shop] {
+            let sent = file(&[line, COFFEE]);
+            let stale = world.as_shown(&preview, &sent, &into).await;
+            assert!(plan_changed(&stale));
+        }
+    }
+    // On a line that is there already nothing is stored, so nothing changed.
+    let into = Target::Account(card);
+    let preview = world.preview(&shown, Some(&into)).await.unwrap();
+    let sent = file(&[STORE, &COFFEE.replace(",Cup,", ",Mug,")]);
+    let done = world.as_shown(&preview, &sent, &into).await.unwrap();
+    assert_eq!(counts(&done), [1, 1, 0]);
+    let payee = &world.purchases(card).await[1].imported_payee;
+    assert_eq!(payee.as_ref().unwrap().as_str(), "Acme");
+}
+
+/// A purchase entered by hand that a new line may be is told before the tap, as is another one.
+#[tokio::test]
+async fn a_purchase_entered_by_hand_since_refuses_the_plan() {
+    let world = world().await;
+    let card = world.card(&[COFFEE]).await;
+    let into = Target::Account(card);
+    let text = file(&[STORE]);
+    let day = date(2026, 11, 30);
+    let preview = world.preview(&text, Some(&into)).await.unwrap();
+    assert_eq!(preview.to_check, 0);
+    // One that no line may be changes nothing.
+    world.enter(card, day, -999).await;
+    let same = world.preview(&text, Some(&into)).await.unwrap();
+    assert_eq!(same.plan, preview.plan);
+
+    let far = world.enter(card, date(2026, 11, 28), -1200).await;
+    let stale = world.as_shown(&preview, &text, &into).await;
+    assert!(plan_changed(&stale));
+    let preview = world.preview(&text, Some(&into)).await.unwrap();
+    assert_eq!(preview.to_check, 1);
+
+    // As many are to be checked, but with a nearer one.
+    let near = world.enter(card, day, -1200).await;
+    let stale = world.as_shown(&preview, &text, &into).await;
+    assert!(plan_changed(&stale));
+    let preview = world.preview(&text, Some(&into)).await.unwrap();
+    assert_eq!(preview.to_check, 1);
+    let done = world.as_shown(&preview, &text, &into).await.unwrap();
+    assert_eq!(done.receipt.to_check, 1);
+    let asked = |one: &coffer_store::TransactionRecord| !one.duplicate_candidates.is_empty();
+    let line = world.purchases(card).await.remove(1);
+    assert_eq!(line.duplicate_candidates, [near]);
+    assert!(!asked(&world.one(far).await) && !asked(&world.one(near).await));
 }
 
 /// As many lines are to be checked as the preview said, but not with the same purchases.

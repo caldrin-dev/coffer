@@ -14,6 +14,7 @@ mod kept;
 mod large;
 mod limits;
 mod merged;
+mod proven;
 mod races;
 mod stale;
 

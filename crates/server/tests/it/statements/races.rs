@@ -8,13 +8,17 @@ use std::time::Duration;
 
 use coffer_domain::identity::{Actor, DisplayName, Role, Username, Via};
 use coffer_domain::ids::{AccountId, MemberId, StatementOperationId};
-use coffer_domain::time::Clock as _;
+use coffer_domain::time::{Clock as _, IanaZone};
+use coffer_server::auth::AuthError;
+use coffer_server::ledger::LedgerError;
+use coffer_server::statement::Code;
 use coffer_server::sync::SyncError;
 use coffer_server::sync::statements::{
     ImportError, ImportRequest, Imported, StatementImports, Target,
 };
 use coffer_server::testkit::session_of;
 use coffer_store::{NewMember, Store};
+use jiff::civil::date;
 
 use super::guards::{BANK_FEEDS, account, bank_account, conflict, contents};
 use super::{COFFEE, LAYOUT, REFUND, STORE, World, counts, file, new_card, service, world};
@@ -263,14 +267,51 @@ async fn who_signed_out_while_it_waited_imports_nothing() {
     let mut held = world.server.store.begin().await.unwrap();
     let ended = held.delete_session(session_of(world.alice.member)).await;
     ended.unwrap();
-    let import = send(&world, &world.imports, &request);
-    let signing_out = async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        held.commit().await.unwrap();
+    let mut import = Box::pin(send(&world, &world.imports, &request));
+    in_line(&world.server.store, 1, &mut import).await;
+    held.commit().await.unwrap();
+    let Err(ImportError::Sync(SyncError::Ledger(LedgerError::Auth(refused)))) = import.await else {
+        panic!("who signed out is refused as such");
     };
-    let (refused, ()) = tokio::join!(import, signing_out);
-    assert!(matches!(refused, Err(ImportError::Sync(_))));
+    assert!(matches!(refused, AuthError::Unauthenticated));
     assert_eq!(world.accounts().await, 0);
+}
+
+/// A file with a day of tomorrow is read before the import waits for its turn. If the household's
+/// day is another by then, so is the last day a file may have.
+#[tokio::test]
+async fn a_day_no_longer_permitted_when_its_turn_comes_is_refused() {
+    let world = world().await;
+    // At the test's start it is 15 January here, and 14 January there.
+    let zones = ["Pacific/Kiritimati", "Pacific/Pago_Pago"];
+    let [here, there] = zones.map(|zone| IanaZone::parse(zone).unwrap());
+    let store = &world.server.store;
+    let mut tx = store.begin().await.unwrap();
+    let today = date(2027, 1, 15);
+    tx.set_household_zone(Some(&here), today).await.unwrap();
+    tx.commit().await.unwrap();
+    let line = |day: u8| format!("2027-01-{day},2027-01-{day},TAXI,,Bought,8.00,Ada");
+    let (kept, late) = (file(&[&line(15)]), file(&[&line(16)]));
+    let kept_plan = world.preview(&kept, None).await.unwrap().plan;
+    let late_plan = world.preview(&late, None).await.unwrap().plan;
+    let late = request(&late_plan, &late, new_card());
+
+    let mut held = store.begin().await.unwrap();
+    let mut import = Box::pin(send(&world, &world.imports, &late));
+    in_line(store, 1, &mut import).await;
+    let today = date(2027, 1, 14);
+    held.set_household_zone(Some(&there), today).await.unwrap();
+    held.commit().await.unwrap();
+    let Err(ImportError::Refused(refused)) = import.await else {
+        panic!("a day after tomorrow is refused");
+    };
+    assert_eq!((refused.code, refused.line), (Code::BadDate, Some(2)));
+    assert_eq!(world.accounts().await, 0);
+
+    // One that is still permitted lands.
+    let kept = request(&kept_plan, &kept, new_card());
+    let done = send(&world, &world.imports, &kept).await.unwrap();
+    assert_eq!(counts(&done), [1, 0, 0]);
 }
 
 #[tokio::test]

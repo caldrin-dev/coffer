@@ -2,6 +2,8 @@
 //! near a reported purchase, the questions open about them, and what one was before a bank's
 //! record was merged into it.
 
+use std::collections::HashSet;
+
 use coffer_domain::ids::{AccountId, TransactionId};
 use coffer_domain::matching::{Shown, words_of};
 use coffer_domain::transactions::{Description, Memo, TransactionOrigin};
@@ -53,6 +55,19 @@ const FLAG_FIRST_OF_PAIRS: &str = "UPDATE transactions SET flag_possible_duplica
 /// `WHERE true` tells the upsert from a join (`SQLite`'s parsing ambiguity).
 const LIST_SECOND_OF_PAIRS: &str = "INSERT INTO duplicate_candidates (transaction_id, candidate_id) \
     SELECT value ->> 0, value ->> 1 FROM json_each(?) WHERE true ON CONFLICT DO NOTHING";
+
+const OPEN_QUESTIONS: &str = "SELECT d.transaction_id, d.candidate_id FROM transactions t \
+    CROSS JOIN duplicate_candidates d ON d.transaction_id = t.id \
+    WHERE t.account_id = ? AND t.flag_possible_duplicate = 1 \
+    ORDER BY d.transaction_id, d.candidate_id";
+
+const FORGET_PAIRS: &str = "DELETE FROM duplicate_candidates WHERE (transaction_id, candidate_id) \
+    IN (SELECT value ->> 0, value ->> 1 FROM json_each(?))";
+
+const CLEAR_FIRST_OF_PAIRS: &str = "UPDATE transactions SET flag_possible_duplicate = 0 \
+    WHERE id IN (SELECT value ->> 0 FROM json_each(?)) AND flag_possible_duplicate = 1 \
+    AND NOT EXISTS (SELECT 1 FROM duplicate_candidates d WHERE d.transaction_id = transactions.id) \
+    RETURNING id";
 
 fn shown(row: &SqliteRow, changed: bool) -> Result<Shown, StoreError> {
     let description = text(row, "raw_description")?;
@@ -220,6 +235,50 @@ impl StoreTx {
             .await
             .map_err(StoreError::from_sqlx)?;
         u32::try_from(flagged.rows_affected()).map_err(StoreError::backend)
+    }
+
+    /// The open questions of `account`: each transaction that lists candidates, with each of them.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn open_questions(
+        &mut self,
+        account: AccountId,
+    ) -> Result<Vec<(TransactionId, TransactionId)>, StoreError> {
+        let rows = sqlx::query(OPEN_QUESTIONS)
+            .bind(account.to_string())
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        rows.iter()
+            .map(|row| Ok((parsed(row, "transaction_id")?, parsed(row, "candidate_id")?)))
+            .collect()
+    }
+
+    /// Forgets the second of each of `questions` as one that the first may duplicate, and clears
+    /// the flag of those that list nothing any more. Returns the latter. A question that isn't
+    /// there is fine.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn forget_questions(
+        &mut self,
+        questions: &[(TransactionId, TransactionId)],
+    ) -> Result<HashSet<TransactionId>, StoreError> {
+        let pairs = serde_json::to_string(questions).map_err(StoreError::backend)?;
+        sqlx::query(FORGET_PAIRS)
+            .bind(&pairs)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        let cleared = sqlx::query(CLEAR_FIRST_OF_PAIRS)
+            .bind(&pairs)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        cleared.iter().map(|row| parsed(row, "id")).collect()
     }
 
     /// `transaction`, entered by hand, holds a bank's record from now on, so it is an imported

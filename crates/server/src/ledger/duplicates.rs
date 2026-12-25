@@ -706,6 +706,7 @@ mod tests {
             transacted_in: None,
             currency: None,
             took_hold: false,
+            import_number: None,
             transaction: None,
             fields: ImportedFields {
                 posted_on: date(2026, 10, 10),

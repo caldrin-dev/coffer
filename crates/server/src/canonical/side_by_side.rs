@@ -18,6 +18,7 @@ use coffer_domain::matching::DATE_TOLERANCE_DAYS;
 use coffer_store::{SourceRecord, StoreError, StoreTx};
 
 use super::posted_by;
+use crate::sync::statements::proven_apart;
 
 /// Whether a person was asked if two transactions are one purchase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,14 +120,14 @@ pub(crate) async fn reported_as_two(
     for by in posted.intersection(&posted_by(other, ignored)) {
         if tx.takes_statements(*by).await? {
             // Its records are never seen again, so what says they are two is one file that
-            // lists both.
-            let its = |sources: &[SourceRecord]| -> Vec<SourceRecordId> {
-                let its = sources.iter().filter(|one| one.provider_account == *by);
-                let ids = its.map(|one| one.id);
-                ids.filter(|id| !ignored.iter().any(|set| set.contains(id)))
-                    .collect()
+            // lists both purchases. No sync takes a statement's record back.
+            let of = |sources: &[SourceRecord]| {
+                let mut its = sources.iter().filter(|one| one.provider_account == *by);
+                its.find_map(|one| one.transaction)
             };
-            if tx.listed_together(&its(one), &its(other)).await? {
+            if let (Some(one), Some(other)) = (of(one), of(other))
+                && !proven_apart(tx, *by, one, &[other]).await?.is_empty()
+            {
                 return Ok(true);
             }
             continue;

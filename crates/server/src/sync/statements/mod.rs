@@ -4,7 +4,8 @@
 //! A line has no id, so its print stands for it. For a print the file lists n times, the import
 //! lists the n lowest-numbered records of it, after adding those that are missing. An import only
 //! ever adds: it never removes a purchase and never changes one. A line that may be a correction
-//! of a purchase already there lands beside it, on the list of possible duplicates.
+//! of a purchase already there lands beside it, on the list of possible duplicates. Two purchases
+//! that the file lists both leave that list: they are two.
 //!
 //! An account fed by statements is fed by nothing else, except purchases entered by hand.
 
@@ -22,15 +23,21 @@ use coffer_store::{
     AccountRecord, NewStatementImport, StatementCounts, StatementImportRecord, Store, StoreTx,
 };
 use jiff::Timestamp;
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use tokio::sync::Mutex;
 
-use self::standing::{Standing, by_print, lines_of};
-pub use self::types::{Elsewhere, ImportError, ImportRequest, Imported, Preview, Receipt, Target};
-use self::worked::{Listing, Worked};
+pub(crate) use self::standing::proven_apart;
+use self::standing::{Lines, Standing, by_print};
+pub use self::types::{
+    Elsewhere, ImportError, ImportRequest, Imported, NotListed, Preview, Receipt, Target,
+};
+use self::worked::{Covered, Listing, Worked};
 use super::SyncError;
 use super::apply::statements::add;
+use super::apply::sync_actor;
 use crate::auth::AccessResolver;
+use crate::canonical::drop_candidates;
 use crate::household_time::HouseholdTime;
 use crate::ledger::accounts::{NewAccountInput, ValidNewAccount};
 use crate::ledger::{Ledger, LedgerError};
@@ -120,7 +127,8 @@ async fn answer_known(
     mut tx: StoreTx,
     import: &StatementImportRecord,
 ) -> Result<Imported, ImportError> {
-    let receipt = receipt(&mut tx, import).await?;
+    let found = found(&mut tx, import).await?;
+    let receipt = receipt(&mut tx, import, &found).await?;
     tx.commit().await?;
     Ok(Imported {
         receipt,
@@ -128,21 +136,50 @@ async fn answer_known(
     })
 }
 
-async fn receipt(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Receipt, ImportError> {
+/// What an import's lines are about, as things are now.
+struct Found {
+    standing: Standing,
+    not_listed: NotListed,
+}
+
+async fn found(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Found, ImportError> {
+    let days = (import.first_cleared_on, import.last_cleared_on);
+    let feed = tx.statement_feed(import.account).await?;
+    let feed = feed.ok_or_else(|| internal("an import into an account without statements"))?;
+    let listed = tx.statement_import_lines(import.id).await?;
+    let mut lines = Lines::new();
+    for one in &listed {
+        *lines.entry(one.print.clone()).or_default() += 1;
+    }
+    // What shows a line of the file shows one of its days.
+    let records = tx.statement_records(feed.id, days).await?;
+    let standing = Standing::of(&lines, &by_print(&records));
+    let mut purchases = tx
+        .statement_purchases(import.account, feed.id, days)
+        .await?;
+    purchases.retain(|one| one.since < import.number);
+    let added = listed.iter().filter(|one| one.added);
+    let covered = Covered::by(
+        listed.iter().map(|one| (one.made_on, one.cleared_on)),
+        added.map(|one| (one.made_on, one.amount_minor)),
+    );
+    let not_listed = covered.map(|days| days.not_listed(&purchases, &standing));
+    Ok(Found {
+        standing,
+        not_listed: not_listed.unwrap_or_default(),
+    })
+}
+
+async fn receipt(
+    tx: &mut StoreTx,
+    import: &StatementImportRecord,
+    found: &Found,
+) -> Result<Receipt, ImportError> {
     let StatementCounts {
         added,
         already_there,
         not_final,
     } = import.counts;
-    let days = (import.first_cleared_on, import.last_cleared_on);
-    let feed = tx.statement_feed(import.account).await?;
-    let feed = feed.ok_or_else(|| internal("an import into an account without statements"))?;
-    let feed = feed.id;
-    let lines = lines_of(&tx.statement_import_lines(import.id).await?)?;
-    let records = tx.statement_records(feed, days).await?;
-    // What shows a line of the file shows one of its days.
-    let purchases = tx.statement_purchases(import.account, feed, days).await?;
-    let standing = Standing::of(&lines, &by_print(&records)?, &purchases);
     Ok(Receipt {
         id: import.id,
         account: import.account,
@@ -154,11 +191,26 @@ async fn receipt(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Rec
         already_there,
         not_final,
         to_check: tx.flagged_in_statement(import.id).await?,
-        merged_but_two: standing.merged_but_two(),
-        listed_as_before: standing.listed_as_before(),
+        merged_but_two: found.standing.merged_but_two(),
+        listed_as_before: found.standing.listed_as_before(),
+        not_listed: found.not_listed.clone(),
         imported_at: import.imported_at,
         undone_at: import.undone.map(|(at, _)| at),
     })
+}
+
+/// Takes off the list of possible duplicates each two purchases of `account` that show a line of
+/// the file each: it proves that they are two. One that the file lists only as it was before
+/// stays asked about, since that line may be another purchase's.
+async fn settle_proven(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    account: AccountId,
+    standing: &Standing,
+) -> Result<(), ImportError> {
+    let mut proven = tx.open_questions(account).await?;
+    proven.retain(|(one, other)| standing.shows(*one) && standing.shows(*other));
+    Ok(drop_candidates(tx, now, &sync_actor(), &proven).await?)
 }
 
 /// The service that imports statements.
@@ -225,9 +277,15 @@ impl StatementImports {
         Ok(())
     }
 
-    async fn read(&self, layout: &Layout, content: &[u8]) -> Result<Statement, ImportError> {
+    /// The statement, and the household's day it was read on.
+    async fn read(
+        &self,
+        layout: &Layout,
+        content: &[u8],
+    ) -> Result<(Statement, Date), ImportError> {
         let today = self.time.today().await?;
-        read(content, layout, today).map_err(ImportError::Refused)
+        let statement = read(content, layout, today).map_err(ImportError::Refused)?;
+        Ok((statement, today))
     }
 
     /// What importing `content` into `into` would do; without one, into the account of the
@@ -247,7 +305,7 @@ impl StatementImports {
         into: Option<&Target>,
     ) -> Result<Preview, ImportError> {
         self.authorize(actor).await?;
-        let statement = self.read(layout, content).await?;
+        let (statement, _) = self.read(layout, content).await?;
         let listing = Listing::of(&statement)?;
         let currency = statement.currency;
         let mut tx = self.store.begin_read().await?;
@@ -286,7 +344,7 @@ impl StatementImports {
         request: &ImportRequest<'_>,
     ) -> Result<Imported, ImportError> {
         self.authorize(actor).await?;
-        let statement = self.read(layout, request.content).await?;
+        let (statement, read_on) = self.read(layout, request.content).await?;
         let listing = Listing::of(&statement)?;
         let currency = statement.currency;
         let _turn = tokio::time::timeout(self.wait, self.running.lock())
@@ -304,6 +362,11 @@ impl StatementImports {
         let known = known_lines(&mut tx, now, actor, operation, &listing, asked_for).await?;
         if let Some(import) = known {
             return answer_known(tx, &import).await;
+        }
+        // The household's day, and so the last day a file may have, may be another by now.
+        let today = self.time.today_seen_by(&mut tx).await?;
+        if today != read_on {
+            read(request.content, layout, today).map_err(ImportError::Refused)?;
         }
         if let Some(account) = &target {
             ensure_takes_statements(&mut tx, account).await?;
@@ -326,7 +389,9 @@ impl StatementImports {
             }
         };
         let import = carry_out(&mut tx, now, actor, &account, &listing, &worked, operation).await?;
-        let receipt = receipt(&mut tx, &import).await?;
+        let found = found(&mut tx, &import).await?;
+        settle_proven(&mut tx, now, account.id, &found.standing).await?;
+        let receipt = receipt(&mut tx, &import, &found).await?;
         tx.commit().await?;
         tracing::info!(
             import = %import.id,
@@ -453,7 +518,7 @@ async fn carry_out(
 
     // Read again rather than kept: what is listed is what is there.
     let records = tx.statement_records(feed.id, listing.days).await?;
-    let lists = listing.listed_in(&records)?;
+    let lists = listing.listed_in(&records);
     let lines = count(listing.statement.lines.len());
     if added + already_there != lines || count(lists.len()) != lines {
         return Err(internal("an import that doesn't add up"));
