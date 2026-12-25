@@ -258,8 +258,8 @@ pub struct CompactBillPage {
     /// first page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closed_by_agents: Option<ClosedByAgents>,
-    /// The items that an agent said in the last 30 days ended, or are paid where coffer can't see.
-    /// Only on the first page.
+    /// The items that an agent said in the last 30 days ended, or are paid where coffer can't see,
+    /// and what one said of how an item is paid. Only on the first page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items_by_agents: Option<ItemsByAgents>,
     /// The cursor of the next page; `null` on the last.
