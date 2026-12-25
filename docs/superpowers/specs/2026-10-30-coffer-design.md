@@ -957,9 +957,20 @@ into another it was told apart from, asks about each side left with its next nea
 - Unbound, it stays in its account; bound to another account, its record takes it along, as any
   transaction a person worked on.
 
-**What a merge kept from being asked is asked once it is undone.** A merge may end a question that nobody
-answered: a bank lists two purchases, another bank's may be either, and merged with the one it can't be the other. So an
-un-merge asks at once about what each of the two still resembles: within 4 days, of one amount or a hold and what it may
+**A question that a merge ended is asked again once the merge is undone.** A merge may end one that nobody
+answered: a bank lists two purchases, another bank's may be either, and merged with the one it can't be the other. So a
+merge writes down each question it ends without an answer, by the records and what was entered by hand that each side held
+just before (`questions_merges_ended`, migration 0062). An un-merge takes it as one still open, by the rule below, but only
+about what it was about then.
+- **It isn't asked again while merging the two would be refused, unless both hold the very records they held when it was
+  open:** then it comes back as it was, since a question can be open while the merge it asks about is refused.
+- **It is forgotten** when it is asked again, when somebody answers it, or when the last that is left of either side is deleted.
+  One that an un-merge doesn't ask again is kept for the next.
+- **What this misses:** when what ended the question goes while the merge stands, as with a statement undone, it is asked
+  again only at the un-merge. Merges from before the table wrote nothing down: theirs go by resemblance alone.
+
+**What came while the two were one was never asked about with either,** so an un-merge also asks at once about what each of
+the two still resembles: within 4 days, of one amount or a hold and what it may
 have posted as (M6). Not about two that a person told apart, nor two that one bank lists side by side, holds included. The
 nearest come first, and each of the two is brought to 8 questions at most this way. Two banks'
 purchases are asked about at once, without M7's wait for the slower one: the person is looking at these very purchases, and

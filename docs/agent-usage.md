@@ -618,7 +618,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   that has them (`null` otherwise, and when it holds none). No sync asks about the two
   again, unless a provider takes back a record of one or gives it a new id. What was answered about
   the record before a merge goes with it; an answer about the records together ends, and the
-  transaction may come back with `possible_duplicate` set. Each of the two is also asked about at once with what it
+  transaction may come back with `possible_duplicate` set. A question that a merge ended and nobody answered
+  is asked again, unless a purchase it is about holds other records since and merging the two would be refused. Each of the two is also asked about at once with what it
   still resembles, 8 at most each this way, unless a statement, a bank or a person told those apart. The question
   may be listed in the `duplicate_candidates` of a third transaction.
 

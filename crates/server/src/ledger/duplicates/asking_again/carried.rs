@@ -8,7 +8,8 @@
 //! (M8): only one answer that lists both does.
 //!
 //! A question that a merge ended without an answer is one of them, by what it was about then. It
-//! isn't asked again while a merge of the two would be refused: no answer could settle it.
+//! isn't asked again while a merge of the two would be refused, unless both hold the very records
+//! that they held when it was open: then it comes back as it was.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
