@@ -476,7 +476,9 @@ impl From<LedgerError> for Problem {
                 ProblemCode::AnsweredByMember,
                 "Conflict",
             )
-            .with_detail(message),
+            .with_detail(message)
+            // The commit refuses all of it. A rule that did a part before says so over this.
+            .with_outcome(Outcome::NotStarted),
             LedgerError::ChangedSince(_)
             | LedgerError::PartsBill(_)
             | LedgerError::MayHavePaid { .. }

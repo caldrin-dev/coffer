@@ -114,16 +114,22 @@ impl Matcher {
         }
     }
 
-    /// Matches what is noted, or changes no link. An error only when half a matching can't be
-    /// taken back: that must not be committed.
+    /// Matches what is noted, or changes no link. An error when half a matching can't be taken
+    /// back, or when `tx` may not go on without the matching: that must not be committed.
     async fn match_or_note(&self, tx: &mut StoreTx) -> Result<(), StoreError> {
         let now = self.clock.now();
+        // What went wrong isn't the request's, whatever it is: a missing row answers no 404.
+        let ends = |error: StoreError| match error {
+            fault @ StoreError::DatabaseFault(_) => fault,
+            error => StoreError::Backend(Box::new(error)),
+        };
         let begun = match tx.bills_touched().await {
             Ok(touched) => tx.begin_bill_matching().await.map(|()| touched),
             Err(error) => Err(error),
         };
         let touched = match begun {
             Ok(touched) => touched,
+            Err(error) if tx.must_match_bills() => return Err(ends(error)),
             Err(error) => {
                 // Nothing was written, and all stays noted for the next write or the job.
                 tracing::error!(?error, "what a write touched of the bills stays unmatched");
@@ -137,6 +143,9 @@ impl Matcher {
         let Err(error) = matched else {
             return Ok(());
         };
+        if tx.must_match_bills() {
+            return Err(ends(error));
+        }
         tx.undo_bill_matching().await?;
         tracing::error!(
             ?error,

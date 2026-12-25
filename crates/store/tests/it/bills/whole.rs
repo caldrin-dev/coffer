@@ -336,6 +336,39 @@ async fn what_is_tried_out_without_the_pauses_is_no_change() {
     assert_eq!(groups().await, had + 1);
 }
 
+/// While the item of such a bill is paused nothing links what would pay it, so there is nothing to go
+/// by: every write of an agent's reads the bills again and compares that item's, whatever it is of.
+#[tokio::test]
+async fn nothing_is_remembered_while_an_item_is_paused() {
+    let closed = Closed::new().await;
+    let sets_active = async |is_active: i64| {
+        // By hand, as the store changes an item only whole.
+        sqlx::query("UPDATE planned_items SET active = ? WHERE id = ?")
+            .bind(is_active)
+            .bind(closed.items[1].to_string())
+            .execute(&closed.world.pool().await)
+            .await
+            .unwrap();
+        // The next commit of anybody's counts it.
+        let mut tx = closed.world.store.begin().await.unwrap();
+        add_group(&mut tx).await;
+        tx.commit().await.unwrap();
+    };
+    assert_eq!(closed.reads_for_a_write().await, 1);
+    assert_eq!(closed.compared(), []);
+
+    sets_active(0).await;
+    for _ in 0..2 {
+        assert_eq!(closed.reads_for_a_write().await, 1, "paused");
+        assert_eq!(closed.compared(), [1], "only the paused one");
+    }
+
+    sets_active(1).await;
+    assert_eq!(closed.reads_for_a_write().await, 1, "none was kept");
+    assert_eq!(closed.reads_for_a_write().await, 0, "taken up again");
+    assert_eq!(closed.compared(), []);
+}
+
 /// Whatever a member, a sync or the server's own work changes moves the number of changes, so the
 /// next write of an agent's reads the bills again: each kind of write that opens or closes a bill.
 #[tokio::test]

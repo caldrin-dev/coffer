@@ -76,6 +76,7 @@ impl StoreTx {
             writer,
             matcher,
             before_agent: None,
+            must_match_bills: false,
             changed_before,
         })
     }

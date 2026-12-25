@@ -259,7 +259,7 @@ pub async fn reserve(
         let now = clock.now();
         let owner = owner(&actor);
         let reservation = async {
-            let mut tx = store.begin_for(&actor, now).await?;
+            let mut tx = store.begin_for_a_key(&actor, now).await?;
             let reservation = tx.reserve_idempotency(owner, &key, hash, now).await?;
             tx.commit_quietly(coffer_store::Quiet::IdempotencyKey)
                 .await?;

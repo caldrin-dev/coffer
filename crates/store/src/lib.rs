@@ -199,6 +199,7 @@ pub struct StoreTx {
     matcher: Matcher,
     /// Set for an agent's transaction, while there are bills that members closed.
     before_agent: Option<bills::whole::BeforeAgent>,
+    must_match_bills: bool,
     /// What [`changes::rows_changed`] said when it began.
     changed_before: i64,
 }

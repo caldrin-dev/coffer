@@ -302,9 +302,12 @@
   through a rule it can choose a category or an assignee from those a member set up, which is
   why a rule fills only what nobody has set, never reviews, and names itself on what it did.
   Matching is plain text in linear time, with no regular expressions, so neither side can make it
-  slow, and neither a description nor a pattern is logged. A dry run reads only what its
-  caller can read, in its list and its counts, and stops at 20,000 open transactions, since
-  `read` may ask for one. A run or an undo asks again at each batch whether its caller still may.
+  slow, and neither a description nor a pattern is logged. A dry run lists and counts only what
+  its caller can read, stops at 20,000 open transactions, since `read` may ask for one, and leaves
+  nothing written. For an agent that may run the rule it isn't only a read: where a bill that a
+  member closed may be in the way, it tries what the run would write and takes it back. It does so
+  under the write lock, in the run's own batches of 100 and with the same rest between them, so
+  it holds others up no longer than the run would. A run or an undo asks again at each batch whether its caller still may.
 - **Areas narrow what an agent token changes.** A writing token names the areas it may change
   (review, categories, plan, balances, sync, buyers) or `everything`. An area never widens scope, role
   or grants. The default is refusal: a write that names no area needs `everything`, so a new
@@ -661,8 +664,8 @@
       bills, a change of the plan (amount, schedule, pause, end), the mark "approximate" or deleting the item. What a member's "that was all of it" and "still owed"
       rest on, the links and the agents' refusals, is theirs with it, also a link coffer makes as the request is matched. No agent's answer opens a bill that a member closed with
       "that was all of it", even if coffer or an agent linked its payment later, and no other write of an agent's does either: filing that payment, merging or deleting it, calling it a transfer, leaving
-      its account out, or changing the name it was linked by. The commit itself compares those bills before and after every agent's write (`bills/stored/whole.rs`), so a new kind of write is held to it too. A paused item's bills are compared as if it weren't paused, so a pause is no way around. Not compared: a second bill of the same amount that an agent plans while the item is paused, before a payment that came since is linked. The refusal names the bill
-      only to a token that sees every account; any other learns that some bill is in the way, and no more. A bank's or the server's own work isn't held to it. A member's word replaces an agent's, by settling a month too. An agent's "still owed" takes back a month that an agent settled, never a member's;
+      its account out, or changing the name it was linked by. The commit itself compares those bills before and after every agent's write (`bills/stored/whole.rs`), so a new kind of write is held to it too. A paused item's bills are compared as if it weren't paused, after every write as long as it is paused, so a pause is no way around. If payments can't be matched, in the write or in that comparison, the write ends as a server error with nothing written. The refusal names the bill
+      only to a token that sees every account; any other learns that some bill is in the way, and no more from one refusal. **Many tries tell it more, which is accepted:** a refused write isn't audited, so a token with `write` on one account can find out which of the payments it already reads pay a bill that a member closed, and, as the one category it isn't refused is the bill's, that category too. It isn't told the bill's name, its planned amount, who closed it, or anything of another account. Not to tell would mean not to refuse. A bank's or the server's own work isn't held to it. A member's word replaces an agent's, by settling a month too. An agent's "still owed" takes back a month that an agent settled, never a member's;
     - what it can still do beside a member's word: link a payment to a bill a member says is still owed, which is owed until paid; refuse or link payments
       a member said nothing of; and change what a bill costs, which leaves the member's answer. **A lower amount can close a bill that was paid in part,** also by a payment a member linked: 400 of 1,000 are paid,
       and the agent makes the planned amount 400. The 600 are then owed no more and on no list, only in the audit log (`planned_item.update`). `answerBills` and `undoBillAnswer` refuse an agent that, unless it says

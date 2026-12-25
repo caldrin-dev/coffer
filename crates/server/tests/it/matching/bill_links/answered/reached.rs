@@ -4,6 +4,7 @@
 
 use coffer_domain::accounts::{AccountKind, ConnectionLabel};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId};
+use coffer_server::http::idempotency::{IdempotencyKey, Reserved, reserve};
 use coffer_server::sync::apply::{
     AccountBatch, Coverage, NormalizedTransaction, apply_account_batch,
 };
@@ -194,12 +195,13 @@ async fn set_up(rent: &Rent, way: Way) -> (Method, String, Value) {
         Way::DismissesADuplicate => {
             // What was typed is asked about with one purchase of the bank's at a time.
             let clothes = rent.world.expense("Clothes").await;
-            let (world, goal) = (&rent.world, Value::Null);
-            let typed = world.spend_linked(rent.checking, "2026-11-08", 1_000, clothes, &goal);
-            // Until it is filed it would pay the rent, so that is paused meanwhile.
-            rent.change(&json!({"active": false})).await;
-            let typed: TransactionId = id(&typed.await);
-            rent.change(&json!({"active": true})).await;
+            let typed = rent.type_in("2026-11-08", 1_000).await;
+            // It pays the rent until Alice says that it was for clothes, which no agent may.
+            let filed = json!({"splits": [{"category": clothes, "minor_units": -1_000}]});
+            let filed = serde_json::from_value(filed).unwrap();
+            let ledger = rent.world.server.app_state().ledger;
+            let filed = ledger.update_transaction(&rent.world.alice, typed, filed);
+            filed.await.unwrap();
             let bank = bank(rent).await;
             let same = lists(rent, &bank, "a", day, 1_000).await;
             lists(rent, &bank, "b", day, 1_000).await;
@@ -410,6 +412,44 @@ async fn what_somebody_else_left_to_be_matched_is_not_held_against_an_agent() {
 
     assert_eq!(status, 200);
     assert_eq!(rent.status(NOVEMBER).await, "open");
+}
+
+/// Reserving an idempotency key isn't counted as a change, so it matches nothing of what somebody
+/// else left: the link it took back would go uncounted, and what is remembered of the bills with it.
+#[tokio::test]
+async fn reserving_a_key_matches_nothing() {
+    let rent = closed(true).await;
+    rent.confirm_name().await;
+    rent.pay("2026-11-08", 900).await;
+    // A new token is counted, so it comes before.
+    let (state, agent) = (rent.world.server.app_state(), rent.agent().await);
+    let store = &rent.world.server.store;
+    let mut tx = store.begin().await.unwrap();
+    tx.delete_bill_name(id(&rent.item), &rent.name().name)
+        .await
+        .unwrap();
+    tx.commit_quietly(coffer_store::Quiet::LastUse)
+        .await
+        .unwrap();
+    let before = (
+        rent.stored().await,
+        store.household_changes().await.unwrap(),
+    );
+
+    let key = IdempotencyKey::parse(b"a-retry");
+    let (method, path) = (Method::POST, "/api/v1/rules");
+    let reserved = reserve(&state, &agent, key, &method, path, b"{}").await;
+
+    assert!(matches!(reserved, Ok(Reserved::Fresh(_))));
+    let after = (
+        rent.stored().await,
+        store.household_changes().await.unwrap(),
+    );
+    assert!(before == after, "a link went without being counted");
+    assert!(
+        store.bills_wait().await.unwrap(),
+        "it is still to be matched"
+    );
 }
 
 /// A dry run says what the run does: the payment stays, and is in no other count. A token that only

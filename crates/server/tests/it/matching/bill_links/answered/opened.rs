@@ -4,6 +4,8 @@
 //! closed, so each of them is a way to open one.
 
 use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
+use coffer_server::http::problem::Problem;
+use coffer_server::ledger::LedgerError;
 use coffer_server::secrets::SecretToken;
 
 use super::*;
@@ -194,6 +196,7 @@ async fn names_rent(rent: &Rent, token: &SecretToken, words: &[&str]) -> (Status
 fn detail_of((status, problem): &(StatusCode, Value), case: &str) -> String {
     assert_eq!(*status, 409, "{case}");
     assert_eq!(problem["code"], "answered_by_member", "{case}");
+    assert_eq!(problem["outcome"], "not_started", "{case}");
     problem["detail"].as_str().unwrap().to_owned()
 }
 
@@ -310,6 +313,108 @@ async fn a_payment_that_comes_during_a_pause_is_kept_for_a_members_bill() {
     assert_eq!(hers.rent.status(NOVEMBER).await, "paid");
 }
 
+/// Nothing links the payment that came during the pause, so nothing goes with it that would tell.
+#[tokio::test]
+async fn a_payment_that_came_during_a_pause_is_not_deleted() {
+    let mut hers = Closed::new(Rests::Amount, true).await;
+    hers.alice_files().await;
+    hers.agent_sets_active(false).await;
+    hers.later = hers.rent.type_in("2026-11-09", 1_000).await;
+
+    let refused = hers.go(Way::Deletes).await;
+
+    detail_of(&refused, "came during the pause");
+    hers.agent_sets_active(true).await;
+    assert_eq!(hers.rent.status(NOVEMBER).await, "paid");
+}
+
+/// An agent files the payment under the rent, which it would then pay, and back under clothes. The
+/// first step is nobody's to refuse. The second one takes what would pay Alice's bill.
+#[tokio::test]
+async fn a_payment_filed_during_a_pause_is_not_filed_back() {
+    let hers = Closed::new(Rests::Amount, true).await;
+    let rent = &hers.rent;
+    hers.alice_files().await;
+    hers.agent_sets_active(false).await;
+    let uri = format!("/api/v1/transactions/{}", hers.later);
+    let filed = json!({"splits": [{"category": rent.category, "minor_units": -1_000}]});
+    let filed = hers.agent_sends(Method::PATCH, &uri, &filed).await;
+    assert_eq!(filed.0, 200);
+
+    let refused = hers.go(Way::Files).await;
+
+    detail_of(&refused, "filed back");
+    hers.agent_sets_active(true).await;
+    assert_eq!(rent.status(NOVEMBER).await, "paid");
+}
+
+/// A second bill that an agent plans during the pause would get the payment that came meanwhile, and
+/// the rent would find it taken.
+#[tokio::test]
+async fn no_other_bill_takes_the_payment_that_came_during_a_pause() {
+    let hers = Closed::new(Rests::Amount, true).await;
+    let rent = &hers.rent;
+    hers.alice_files().await;
+    hers.agent_sets_active(false).await;
+    rent.pay("2026-11-09", 1_000).await;
+
+    let garage = outflow("Garage", 1_000, rent.category, &monthly(NOVEMBER));
+    let refused = hers.agent_sends(Method::POST, "/api/v1/plan-items", &garage);
+
+    detail_of(&refused.await, "a second bill");
+    hers.agent_sets_active(true).await;
+    assert_eq!(rent.status(NOVEMBER).await, "paid");
+}
+
+/// Matching payments may fail, in the agent's own write or while it is tried what a paused item's
+/// bills would be. Nobody can then say that Alice's bill stays paid, so nothing is written, and
+/// nothing is remembered of what was found meanwhile.
+#[tokio::test]
+async fn an_agents_write_ends_when_its_payments_cannot_be_matched() {
+    for (is_paused, breaks) in [
+        (
+            false,
+            "CREATE TRIGGER broken BEFORE DELETE ON bill_payments \
+             BEGIN SELECT RAISE(ABORT, 'injected database fault'); END",
+        ),
+        (
+            false,
+            "CREATE TRIGGER broken BEFORE DELETE ON bill_payments \
+             BEGIN SELECT RAISE(ABORT, 'no'); END",
+        ),
+        (
+            true,
+            "CREATE TRIGGER broken BEFORE INSERT ON bill_payments \
+             BEGIN SELECT RAISE(ABORT, 'injected database fault'); END",
+        ),
+        (
+            true,
+            "CREATE TRIGGER broken BEFORE INSERT ON bill_payments \
+             BEGIN SELECT RAISE(ABORT, 'no'); END",
+        ),
+    ] {
+        let case = format!("paused {is_paused}: {breaks}");
+        let mut hers = Closed::new(Rests::Amount, true).await;
+        if is_paused {
+            hers.alice_files().await;
+            hers.agent_sets_active(false).await;
+            hers.later = hers.rent.pay("2026-11-09", 1_000).await;
+        }
+        let store = &hers.rent.world.server.store;
+        store.execute_unchecked_for_tests(breaks, "").await.unwrap();
+        let before = store.get_transaction(hers.later).await.unwrap();
+
+        let (status, _) = hers.go(Way::Files).await;
+
+        assert!(status.is_server_error(), "{case}");
+        let after = store.get_transaction(hers.later).await.unwrap();
+        assert!(before == after, "{case}: something is written");
+        let mended = "DROP TRIGGER broken";
+        store.execute_unchecked_for_tests(mended, "").await.unwrap();
+        detail_of(&hers.go(Way::Files).await, &case);
+    }
+}
+
 /// Alice files the payment herself while the item is paused. Her bill opens as the item is taken up,
 /// and an agent that does that, or writes to the payment before, isn't in the way of anything.
 #[tokio::test]
@@ -384,6 +489,43 @@ async fn a_rule_leaves_the_payment_that_came_during_a_pause() {
     assert_eq!(of_both, [&run["kept_for_bills"], &run["changed"]]);
     assert_eq!(run["kept_for_bills"], 1);
     hers.agent_sets_active(true).await;
+    assert_eq!(rent.status(NOVEMBER).await, "paid");
+}
+
+/// By itself the refusal says that nothing was done. What a rule did in the batches before it stays.
+#[test]
+fn a_refusal_after_a_part_was_done_says_so() {
+    let refused = || {
+        LedgerError::OpensBill(coffer_store::OpenedBills {
+            bills: Vec::new(),
+            may_be_named: false,
+        })
+    };
+    let outcome = |error| json!(Problem::from(error).outcome);
+    assert_eq!(outcome(refused()), "not_started");
+    let partly = LedgerError::PartlyDone(Box::new(refused()));
+    assert_eq!(outcome(partly), "unknown");
+}
+
+/// Another purchase could take the place of the payment, and the rule files that one too. The run
+/// leaves one of them, and so does the dry run: it tries both at once, as the run writes them.
+#[tokio::test]
+async fn a_dry_run_tries_all_that_the_run_writes_at_once() {
+    let hers = Closed::new(Rests::AmountUnfiled, true).await;
+    let rent = &hers.rent;
+    let day = date(2026, 11, 9);
+    rent.insert(rent.checking, day, -1_000, "Purchase").await;
+    let rule = json!({"match_kind": "contains", "pattern": "purchase", "category": hers.clothes});
+    let made = hers.agent_sends(Method::POST, "/api/v1/rules", &rule).await;
+    let uri = format!("/api/v1/rules/{}", made.1["id"].as_str().unwrap());
+
+    let dry = read(rent, &format!("{uri}/dry-run")).await;
+    let uri = format!("{uri}/apply");
+    let (_, run) = hers.agent_sends(Method::POST, &uri, &Value::Null).await;
+
+    assert_eq!(run["kept_for_bills"], 1);
+    let of_both = [&dry["kept_for_bills"], &dry["would_change"]];
+    assert_eq!(of_both, [&run["kept_for_bills"], &run["changed"]]);
     assert_eq!(rent.status(NOVEMBER).await, "paid");
 }
 

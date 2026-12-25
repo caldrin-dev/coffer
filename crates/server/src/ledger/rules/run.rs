@@ -372,7 +372,12 @@ impl Ledger {
 
     /// Those of `filling` that [`Self::fill_rule_batch`] would leave as they are if `actor` ran the
     /// rule now. None for a person, and none for an agent that can't run it, which isn't told that
-    /// a bill is in the way. Few payments pay a bill that a member closed, and only those are tried.
+    /// a bill is in the way.
+    ///
+    /// It tries what the run would write in one transaction, all at once, as one payment may take
+    /// the place of another, and takes it back. So it holds the write lock no longer than the run
+    /// does, and rests as long. A batch that can open no bill, as most, isn't tried. What the run's
+    /// earlier batches would have changed isn't there for a later one.
     async fn kept_by_a_run(
         &self,
         actor: &Actor,
@@ -384,15 +389,26 @@ impl Ledger {
         if actor.agent().is_none() || !may_run || filling.is_empty() {
             return Ok(BTreeSet::new());
         }
-        let mut batch = Batch::of(self.store.may_pay_whole_bills(filling).await?);
-        while !batch.ids.is_empty() {
-            let tried = self.fill_rule_once(actor, rule.id, &batch.ids, Ends::TakenBack);
-            match tried.await {
-                Ok(_) => break,
-                Err(refused) => batch.leave_out(refused)?,
+        let mut kept = BTreeSet::new();
+        // By id, as the run reads them.
+        let filling: Vec<TransactionId> = filling.iter().copied().collect();
+        for ids in filling.chunks(WRITE_BATCH) {
+            let of_batch = ids.iter().copied().collect();
+            if !self.store.may_pay_whole_bills(&of_batch).await? {
+                continue;
             }
+            let mut batch = Batch::of(of_batch);
+            loop {
+                let tried = self.fill_rule_once(actor, rule.id, &batch.ids, Ends::TakenBack);
+                match tried.await {
+                    Ok(_) => break,
+                    Err(refused) => batch.leave_out(refused)?,
+                }
+            }
+            kept.append(&mut batch.into_kept());
+            tokio::time::sleep(PAUSE_BETWEEN_BATCHES).await;
         }
-        Ok(batch.into_kept())
+        Ok(kept)
     }
 
     /// [`Self::fill_rule_batch`], all of `batch` or, if that opens a bill, nothing.

@@ -54,6 +54,27 @@ impl Store {
     /// [`StoreError::ActorGone`] and [`StoreError::NoLongerAdmin`] when they don't; those of
     /// [`Store::begin`].
     pub async fn begin_for(&self, actor: &Actor, now: Timestamp) -> Result<StoreTx, StoreError> {
+        let mut tx = self.begin_for_a_key(actor, now).await?;
+        if actor.agent().is_some() {
+            // Boxed, as every write's future holds this one.
+            Box::pin(tx.note_whole_bills(*actor, self.whole_bills.clone())).await?;
+        }
+        Ok(tx)
+    }
+
+    /// [`Store::begin_for`], only to reserve an idempotency key and end with
+    /// [`StoreTx::commit_quietly`]. It matches nothing that somebody else left to be matched, as
+    /// that would go uncounted, and doesn't look at the bills that members closed: anything else
+    /// that is written in it isn't held to them.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Store::begin_for`].
+    pub async fn begin_for_a_key(
+        &self,
+        actor: &Actor,
+        now: Timestamp,
+    ) -> Result<StoreTx, StoreError> {
         let (writer, credential) = (Writer::Actor(actor.into()), (&actor.via).into());
         let mut tx = self.begin_as(writer, Some(credential)).await?;
         let now = now.as_millisecond();
@@ -93,10 +114,6 @@ impl Store {
             .ok_or(StoreError::ActorGone)?;
         if actor.role == Role::Admin && parsed::<Role>(&row, "role")? != Role::Admin {
             return Err(StoreError::NoLongerAdmin);
-        }
-        if actor.agent().is_some() {
-            // Boxed, as every write's future holds this one.
-            Box::pin(tx.note_whole_bills(*actor, self.whole_bills.clone())).await?;
         }
         Ok(tx)
     }

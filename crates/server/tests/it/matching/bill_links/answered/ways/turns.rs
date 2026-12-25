@@ -248,6 +248,16 @@ impl Household {
         }
     }
 
+    /// The payments that the turn deletes or merges: nothing else that was said goes with them.
+    fn payments_gone(&self, one: &Move) -> Vec<TransactionId> {
+        let other = self.payments[(one.payment + 1) % self.payments.len()];
+        match one.kind {
+            DELETES_A_PAYMENT => vec![self.payments[one.payment]],
+            MERGES => vec![self.payments[one.payment], other],
+            _ => Vec::new(),
+        }
+    }
+
     /// Writes that say nothing of any bill.
     async fn reach(&self, one: &Move, by: &Actor) -> Result<(), LedgerError> {
         let rent = &self.rent;
@@ -515,6 +525,15 @@ struct Words {
 }
 
 impl Words {
+    /// All but the links and refusals of `payments`.
+    fn without(mut self, payments: &[TransactionId]) -> Self {
+        let of_bills = &mut self.of_bills;
+        let is_gone = |payment: &TransactionId| payments.contains(payment);
+        of_bills.payments.retain(|one| !is_gone(&one.transaction));
+        of_bills.refusals.retain(|one| !is_gone(&one.transaction));
+        self
+    }
+
     /// Each, with the day of its bill as `went` says, if it has one.
     fn on_days(&self, went: impl Fn(Date) -> Option<Date>) -> Vec<String> {
         let links = self.of_bills.payments.iter().map(|one| {
@@ -558,7 +577,8 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
 
         let done = home.turn(one, by).await;
 
-        let is_failure = |error: &LedgerError| matches!(error, LedgerError::Internal(_));
+        let is_failure =
+            |error: &LedgerError| matches!(error, LedgerError::Internal(_) | LedgerError::Store(_));
         assert!(!done.as_ref().is_err_and(is_failure), "a turn failed");
         if one.kind == DELETES && done.is_ok() {
             let is_nobodys = before.on_days(Some).is_empty();
@@ -611,11 +631,11 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
             given = home.given_by_her(all_of, &given).await;
             continue;
         }
-        // Her link goes along with a payment that is merged, or goes with it.
-        if ![DELETES_A_PAYMENT, MERGES].contains(&one.kind) {
-            let words = home.words().await.on_days(Some);
-            assert!(words == before.on_days(went), "a member's word changed");
-        }
+        // What she said of a payment goes along with it as it is merged, or goes with it.
+        let gone = home.payments_gone(one);
+        let words = home.words().await.without(&gone).on_days(Some);
+        let is_as_before = words == before.without(&gone).on_days(went);
+        assert!(is_as_before, "a member's word changed");
         let now = home.given().await;
         let is_paused = home.is_paused().await;
         for (on, was) in &mut given {

@@ -7,6 +7,14 @@
 //! migration 0052 noted says which items a write reached, and only those are read again. And how
 //! the bills stand is kept in memory with the number of changes it was read at: every commit that
 //! changes a row moves that number, so while it stands, so do they.
+//!
+//! Both rest on the links: a bill is paid by what is linked to it, so a payment without a link can
+//! change nothing but by getting one, which is noted. While an item is paused nothing links its
+//! payments, so neither holds for it. As long as the item of such a bill is paused, nothing is kept
+//! in memory, and its bills are compared after every write.
+//!
+//! In such a transaction the matching may not fail and go on (`StoreTx::must_match_bills`): nobody
+//! could say then how the bills stand.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -83,7 +91,8 @@ pub(crate) struct BeforeAgent {
     zone: Option<IanaZone>,
     known: Known,
     last: LastKnown,
-    /// The items and the payments that the transaction touched so far, the matching included.
+    /// The items and the payments that the transaction touched so far, the matching included, and
+    /// the items that were paused as it began.
     items: BTreeSet<PlannedItemId>,
     payments: BTreeSet<TransactionId>,
 }
@@ -100,35 +109,32 @@ impl Unmoved {
 }
 
 impl Store {
-    /// Those of `payments` that are linked to a bill of which a member said themselves that what
-    /// was paid was all of it, whether or not they pay it now. All of them while the item of such a
-    /// bill is paused, as nothing links a payment to it that came since.
+    /// Whether a change of `payments` can open a bill of which a member said themselves that what
+    /// was paid was all of it: one of them is linked to such a bill, or the item of one is paused,
+    /// as nothing links a payment to it that came since.
     ///
     /// # Errors
     ///
-    /// Backend failures, or an id that no longer parses.
+    /// Backend failures.
     pub async fn may_pay_whole_bills(
         &self,
         payments: &BTreeSet<TransactionId>,
-    ) -> Result<BTreeSet<TransactionId>, StoreError> {
-        let rows = sqlx::query(
-            "SELECT link.transaction_id AS id FROM json_each(?1) AS one \
+    ) -> Result<bool, StoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM json_each(?1) AS one \
              CROSS JOIN bill_payments AS link ON link.transaction_id = one.value \
              JOIN bill_answers AS answer ON answer.item_id = link.item_id \
              AND answer.due_on = link.due_on \
-             WHERE answer.said = ?2 AND answer.said_by_agent IS NULL \
-             UNION SELECT value FROM json_each(?1) WHERE EXISTS (SELECT 1 FROM bill_answers AS answer \
+             WHERE answer.said = ?2 AND answer.said_by_agent IS NULL) \
+             OR EXISTS (SELECT 1 FROM bill_answers AS answer \
              JOIN planned_items AS item ON item.id = answer.item_id AND item.active = 0 \
              WHERE answer.said = ?2 AND answer.said_by_agent IS NULL)",
         )
         .bind(list(payments))
         .bind(BillSaid::PaidInFull.as_str())
-        .fetch_all(&self.pool)
+        .fetch_one(&self.pool)
         .await
-        .map_err(StoreError::from_sqlx)?;
-        let ids = rows.iter().map(|row| parsed_opt(row, "id"));
-        let ids: Vec<Option<TransactionId>> = ids.collect::<Result<_, _>>()?;
-        Ok(ids.into_iter().flatten().collect())
+        .map_err(StoreError::from_sqlx)
     }
 }
 
@@ -205,19 +211,24 @@ impl StoreTx {
         let Some(matcher) = self.matcher.get().cloned() else {
             return Ok(());
         };
+        let Some(paused) = self.paused_with_whole_bills().await? else {
+            return Ok(());
+        };
+        self.must_match_bills = true;
         // What somebody else's write left to be matched is worked off first: a bill that opens by
         // that wasn't opened by this agent.
         self.match_bills().await?;
         let is_as_committed = rows_changed(&mut self.tx).await? == self.changed_before;
         let changes = read_changes(&mut *self.tx).await?;
         let (number, day) = (changes.number, matcher.day(changes.timezone.as_ref()));
+        // Until the commit nobody else has what was just matched.
+        let may_be_kept = is_as_committed && paused.is_empty();
         let known = match last.at(number, day) {
-            Some(known) if is_as_committed => known,
+            Some(known) if may_be_kept => known,
             _ => {
                 let bills = matcher.whole_bills(self, day).await?.into();
                 let known = Known { number, day, bills };
-                // Until the commit nobody else has what was just matched.
-                if is_as_committed {
+                if may_be_kept {
                     last.keep(known.clone());
                 }
                 known
@@ -228,10 +239,39 @@ impl StoreTx {
             zone: changes.timezone,
             known,
             last,
-            items: BTreeSet::new(),
+            items: paused,
             payments: BTreeSet::new(),
         });
         Ok(())
+    }
+
+    /// The items paused now of the bills of which a member said that what was paid was all of it.
+    /// `None` while there is no such bill of any item.
+    async fn paused_with_whole_bills(
+        &mut self,
+    ) -> Result<Option<BTreeSet<PlannedItemId>>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT iif(item.active, NULL, item.id) AS paused FROM bill_answers AS answer \
+             JOIN planned_items AS item ON item.id = answer.item_id \
+             WHERE answer.said = ? AND answer.said_by_agent IS NULL",
+        )
+        .bind(BillSaid::PaidInFull.as_str())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        // An item whose id can't be read has no bill that can be.
+        let paused = rows.iter().map(|row| parsed_opt(row, "paused").ok());
+        Ok(Some(paused.flatten().flatten().collect()))
+    }
+
+    /// Whether a matching that fails ends this transaction, instead of leaving what it was about for
+    /// later: an agent's, while there are bills that members closed.
+    #[must_use]
+    pub fn must_match_bills(&self) -> bool {
+        self.must_match_bills
     }
 
     /// Notes for [`Self::check_whole_bills`] what is to be matched now, before the matching takes it
@@ -240,9 +280,6 @@ impl StoreTx {
         let Some(before) = &mut self.before_agent else {
             return Ok(());
         };
-        if before.known.bills.is_empty() {
-            return Ok(());
-        }
         let rows =
             sqlx::query("SELECT item_id, transaction_id FROM bills_to_match WHERE waits = 0")
                 .fetch_all(&mut *self.tx)
@@ -267,10 +304,6 @@ impl StoreTx {
         let Some(matcher) = self.matcher.get().cloned() else {
             return Ok(None);
         };
-        if before.known.bills.is_empty() {
-            // What it wrote wasn't noted, and reading that there is none costs the next one little.
-            return Ok(None);
-        }
         // Another zone may put today before a payment, which pays nothing until its day comes.
         let zone = read_changes(&mut *self.tx).await?.timezone;
         let is_same_zone = zone == before.zone;
@@ -285,13 +318,6 @@ impl StoreTx {
         }
         let gone = self.items_gone(&before.known).await?;
         before.items.extend(gone);
-        // One that would pay the bill of a paused item has no link to it that is stored.
-        let known = before.known.bills.iter();
-        let would_pay = known.filter(|one| {
-            let mut paid_by = one.paid_by.iter();
-            paid_by.any(|payment| before.payments.contains(payment))
-        });
-        before.items.extend(would_pay.map(|one| one.bill.item));
         let items = self.items_beside(&before.items, &before.payments).await?;
         if !items.is_empty() {
             let bills = before.known.bills.iter();
