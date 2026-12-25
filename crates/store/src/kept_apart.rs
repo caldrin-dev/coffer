@@ -39,6 +39,9 @@ pub struct KeptApart {
     /// It doesn't stand only because the records of a side are all held, since their provider
     /// account was unbound: it stands again once they are back.
     pub waits: bool,
+    /// It doesn't stand only because the two are an open question, as one that a merge brought to
+    /// a purchase with a question of its own.
+    pub asked: bool,
     /// The day and amount `transaction` shows.
     pub posted_on: Date,
     pub amount_minor: i64,
@@ -369,9 +372,10 @@ impl StoreTx {
                  t.posted_on, t.amount_minor, \
                  one.lost + other.lost > 0 AND (one.lost = 0 OR one.held) \
                      AND (other.lost = 0 OR other.held) AS waits, \
-                 one.lost + other.lost = 0 AND NOT EXISTS (SELECT 1 FROM duplicate_candidates c \
+                 one.lost + other.lost = 0 AS whole, \
+                 EXISTS (SELECT 1 FROM duplicate_candidates c \
                      WHERE (c.transaction_id = one.place AND c.candidate_id = other.place) \
-                     OR (c.transaction_id = other.place AND c.candidate_id = one.place)) AS stands \
+                     OR (c.transaction_id = other.place AND c.candidate_id = one.place)) AS open \
              FROM known one JOIN known other ON other.answer_id = one.answer_id \
                  AND other.side <> one.side AND other.place <> one.place \
              CROSS JOIN transactions t ON t.id = one.place AND t.account_id = ?1 \
@@ -385,11 +389,14 @@ impl StoreTx {
         .map_err(StoreError::from_sqlx)?;
         rows.iter()
             .map(|row| {
+                let whole: bool = row.try_get("whole").map_err(StoreError::from_sqlx)?;
+                let open: bool = row.try_get("open").map_err(StoreError::from_sqlx)?;
                 Ok(KeptApart {
                     answer: parsed(row, "answer_id")?,
                     transaction: parsed(row, "id")?,
                     from: parsed(row, "other")?,
-                    stands: row.try_get("stands").map_err(StoreError::from_sqlx)?,
+                    stands: whole && !open,
+                    asked: whole && open,
                     waits: row.try_get("waits").map_err(StoreError::from_sqlx)?,
                     posted_on: parsed(row, "posted_on")?,
                     amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,

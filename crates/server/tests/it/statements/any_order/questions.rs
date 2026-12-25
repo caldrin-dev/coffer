@@ -64,6 +64,24 @@ pub(super) fn asked_again(
     some_left && alike(one, other, inside)
 }
 
+/// Whether two purchases, of which one was just taken out of a merged one, may be one: as two that
+/// stay, but without a file left nothing says that one had no reason to list the other.
+pub(super) fn may_still_be_one(
+    one: &Says,
+    one_in: &[&Listed],
+    other: &Says,
+    other_in: &[&Listed],
+) -> bool {
+    let none_left = one_in.is_empty() && other_in.is_empty();
+    asked_again(one, one_in, other, other_in) || (none_left && alike(one, other, true))
+}
+
+/// Whether `one` is in as many questions as an un-merge brings it to.
+pub(super) fn has_the_most(asks: &BTreeSet<Pair>, one: TransactionId) -> bool {
+    let its = asks.iter().filter(|two| two.0 == one || two.1 == one);
+    its.count() >= MOST_ASKED
+}
+
 /// Checks that of the pairs `owed` an undo asks about each, or for a purchase with too many
 /// earlier ones about the most, and that it asks about no others.
 pub(super) fn assert_asked_again(asked: &BTreeSet<Pair>, owed: &BTreeSet<Pair>) {

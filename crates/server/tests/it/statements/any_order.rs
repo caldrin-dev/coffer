@@ -156,11 +156,15 @@ impl Story<'_> {
         one: TransactionId,
         record: SourceRecordId,
     ) -> TransactionRecord {
+        self.watch(card).await;
         let ledger = &self.world.server.ledger;
         let parted = ledger.unmerge(&self.world.alice, one, record, None).await;
         let parted = self.world.one(parted.unwrap().id).await;
         let left = self.world.one(one).await;
         self.noted.told_apart(card, &left, &parted);
+        let all = self.with_entered(card).await;
+        self.noted.parted(card, &all, (one, parted.id));
+        self.watch(card).await;
         parted
     }
 

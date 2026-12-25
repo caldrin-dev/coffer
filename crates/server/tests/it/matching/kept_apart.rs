@@ -379,6 +379,8 @@ async fn what_waited_is_asked_about_when_the_answer_ends() {
             .await;
         shared.tell(1, vec![fare("b-void", 1, true)]).await;
         let apart = shared.unmerge("b-void").await;
+        // Taken out, it may be the other day's fare, which is asked at once. It isn't.
+        assert_eq!(shared.dismiss_all().await, 1);
         if noted {
             note(&shared.world, apart, "for work").await;
         }

@@ -447,6 +447,63 @@ impl Noted {
         self.apart.push([Side::of(one), Side::of(other)]);
     }
 
+    /// The person took a line out of `left`, which is `parted` in `all` now. Checks that each
+    /// question about `left` is still asked, or went along with the line, or is answered. And that
+    /// each of the two is asked about with all it resembles, but for what a file or the person
+    /// tells it from, or with the most.
+    pub(super) fn parted(
+        &mut self,
+        card: usize,
+        all: &Purchases,
+        (left, parted): (TransactionId, TransactionId),
+    ) {
+        let asks = super::questions::questions(all);
+        let gone: Vec<Pair> = self.open[card].difference(&asks).copied().collect();
+        for two in gone {
+            assert!(
+                two.0 == left || two.1 == left,
+                "an un-merge ends another question"
+            );
+            let other = if two.0 == left { two.1 } else { two.0 };
+            let (one, two_are) = (&all[&left], &all[&other]);
+            let ended = asks.contains(&pair(parted, other))
+                || self.lists_both(true, one, two_are)
+                || self.are_apart(one, two_are);
+            assert!(ended, "an un-merge ends a question");
+            self.open[card].remove(&two);
+        }
+        let files = self.files(card, false);
+        let listing = |record: SourceRecordId| -> Vec<&Listed> {
+            let its = files.iter().filter(|file| file.stood.contains(&record));
+            its.map(|file| &file.listed).collect()
+        };
+        for side in [&all[&left], &all[&parted]] {
+            let Some(shows) = self.shows(side) else {
+                continue;
+            };
+            let (look, its) = (super::bank::says(side), listing(shows));
+            for other in all.values().filter(|other| other.id != side.id) {
+                let Some(theirs) = self.shows(other) else {
+                    continue;
+                };
+                if asks.contains(&pair(side.id, other.id)) {
+                    let proven = self.lists_both(true, side, other);
+                    assert!(!proven, "an un-merge leaves a question that a file answers");
+                    continue;
+                }
+                let others = listing(theirs);
+                let other_look = super::bank::says(other);
+                let owed = !self.lists_both(false, side, other)
+                    && !self.are_apart(side, other)
+                    && super::questions::may_still_be_one(&look, &its, &other_look, &others);
+                assert!(
+                    !owed || super::questions::has_the_most(&asks, side.id),
+                    "an un-merge leaves two that nothing asks about"
+                );
+            }
+        }
+    }
+
     /// The person merged `gone` into `kept`, of those `before`. What was asked about `gone` is
     /// asked about `kept`, unless the person already told that one from `kept`.
     pub(super) fn merged(

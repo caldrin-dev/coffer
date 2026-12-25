@@ -41,6 +41,7 @@
 //! (see `coffer_store`'s `kept_apart`). When a merge or an un-merge ends one,
 //! what it kept from being asked is looked at again there and then.
 
+mod asking_again;
 mod said;
 mod shown;
 mod unmerging;

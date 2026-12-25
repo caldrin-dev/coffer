@@ -654,8 +654,11 @@ pub(super) async fn merge(
                    new amount. One entered by hand can lose its only record: it is a manual \
                    transaction again, with the day, amount, description and memo that were \
                    entered. Later syncs keep the two apart, unless a provider takes back a \
-                   record of one or gives it a new id. Either may come back with \
-                   `possible_duplicate` set about another transaction. The orders that came with \
+                   record of one or gives it a new id. Each of the two is asked about at once \
+                   with what it still resembles, unless a statement, a bank or a person told \
+                   those apart: either may have `possible_duplicate` set, or be listed in the \
+                   `duplicate_candidates` of another transaction. A question that was only about \
+                   the record goes along with it. The orders that came with \
                    the record go with it. They stay if a person changed the list since, as do \
                    those an agent gave that name no bank record: `orders_stayed_on` then names \
                    this transaction. Needs `write` on the account. \

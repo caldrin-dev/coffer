@@ -17,7 +17,7 @@ const SIXTEEN: &str = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,16.00,Ada";
 
 impl World {
     /// The only purchase of `account` that costs `minor`.
-    async fn only(&self, account: AccountId, minor: i64) -> TransactionId {
+    pub(super) async fn only(&self, account: AccountId, minor: i64) -> TransactionId {
         let all = self.costing(account, minor).await;
         assert_eq!(all.len(), 1);
         all[0].id
@@ -121,6 +121,25 @@ async fn one_too_many_after_a_wrong_answer_is_told_and_not_asked_about() {
 
     assert_eq!(world.spent(account).await, 1_200 + 1_320 + 1_600);
     world.told_of(account, left, &last).await;
+}
+
+/// The file with the bank's correction comes first, and the older one after it. The line that came
+/// last is shown (§5), so merged they cost what the bank said before. Taken apart, and the older
+/// file undone, the correction alone is left.
+#[tokio::test]
+async fn an_older_file_shared_last_shows_its_line_until_it_is_undone() {
+    let world = world().await;
+    let (_, account) = world.first(&[TIPPED]).await;
+    let older = world.land(&[STORE], account).await;
+    let tipped = world.only(account, 1_440).await;
+    let twelve = world.only(account, 1_200).await;
+    assert!(world.asks(tipped, twelve).await);
+    world.merge(tipped, twelve).await;
+    assert_eq!(world.spent(account).await, 1_200);
+
+    world.take_out_twelve(account, tipped).await;
+    world.undo(older.receipt.id).await;
+    assert_eq!(world.spent(account).await, 1_440);
 }
 
 /// 12.00 and 13.20 came in one file. 13.20 became 14.00, and then 14.40, which the person merges

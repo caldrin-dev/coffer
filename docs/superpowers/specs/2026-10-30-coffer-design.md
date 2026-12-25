@@ -957,6 +957,16 @@ into another it was told apart from, asks about each side left with its next nea
 - Unbound, it stays in its account; bound to another account, its record takes it along, as any
   transaction a person worked on.
 
+**What a merge kept from being asked is asked once it is undone.** A merge may end a question that nobody
+answered: a bank lists two purchases, another bank's may be either, and merged with the one it can't be the other. So an
+un-merge asks at once about what each of the two still resembles: within 4 days, of one amount or a hold and what it may
+have posted as (M6). Not about two that a person told apart, nor two that one bank lists side by side, holds included. The
+nearest come first, and each of the two is brought to 8 questions at most this way. It doesn't wait for the other bank as M7
+does, since a person is looking at these very purchases. A question the merge had carried goes back to the record it was
+about when that resembles the other and nothing left in the transaction ever did. If either may be meant it is asked about
+both, and otherwise, or between two entered by hand, it stays where it is. Card statements have their own rule for what
+resembles ([statement import](2026-12-24-coffer-statement-import-design.md) §5.4).
+
 **What someone answered is remembered.** That two transactions are two purchases, said by dismissing
 the question or by un-merging them, is an answer about the provider records each of the two held then
 (`kept_apart_records`), stored in the transaction of that change with its audit entry.

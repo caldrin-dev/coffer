@@ -166,6 +166,7 @@ impl Ledger {
         ] {
             audit(&mut tx, now, actor, action, "transaction", id, changes).await?;
         }
+        super::asking_again::ask_again(&mut tx, now, current.id, created.id).await?;
         look_again(&mut tx, now, moving, told, &looked_at).await?;
         let record = tx.get_transaction(created.id).await?;
         let done = Unmerged {

@@ -64,7 +64,7 @@ impl StoreTx {
         records.collect()
     }
 
-    /// The imports but `except`, none of them undone, that list each of `purchases` as it is: a
+    /// The imports, but `except` if given, none of them undone, that list each of `purchases` as it is: a
     /// line of theirs stands for the record that the purchase shows.
     ///
     /// # Errors
@@ -73,18 +73,18 @@ impl StoreTx {
     pub async fn statements_showing(
         &mut self,
         purchases: &[TransactionId],
-        except: StatementImportId,
+        except: Option<StatementImportId>,
     ) -> Result<Vec<(TransactionId, StatementImportId)>, StoreError> {
         let rows = sqlx::query(concat!(
             "SELECT s.transaction_id, l.import_id FROM json_each(?1) one \
              CROSS JOIN transaction_sources s ON s.transaction_id = one.value \
              CROSS JOIN statement_import_lines l ON l.source_id = s.id \
              CROSS JOIN statement_imports i ON i.id = l.import_id \
-             WHERE i.undone_at IS NULL AND i.id <> ?2 AND ",
+             WHERE i.undone_at IS NULL AND i.id IS NOT ?2 AND ",
             shown!(),
         ))
         .bind(serde_json::to_string(purchases).map_err(StoreError::backend)?)
-        .bind(except.to_string())
+        .bind(except.map(|one| one.to_string()))
         .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
