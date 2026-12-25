@@ -172,7 +172,7 @@ places 25, the tool 30 from its start as today, and 5 to answer.
 ## 7. Every route in a class
 The class is an argument of the function that adds a route, one for each method, and axum's own function is refused by a
 lint elsewhere in the server's library. A test names every route under its class and compares that with the server, the
-OpenAPI document (90 operations) and the tools. The size of a body is a separate setting, since a tool that only reads
+OpenAPI document (91 operations) and the tools. The size of a body is a separate setting, since a tool that only reads
 still arrives in a POST.
 
 | Class | Takes, after the entry |
@@ -208,6 +208,7 @@ A **GET is Read and anything else Write**, but for these:
 - **`HEAD`** has the class of its GET. An unknown path or method is Open and its body isn't read.
 - **`/mcp`** takes an entry once the token is checked. Connecting and listing tools take nothing more.
 - **The app's held question** (`/changes`) will be Open here, with its own limit of 4 per credential and 32 in all.
+  Until it can be held, its short GET is a Read.
 
 **Signing in** is being built apart from this (branch `sign-in-places`): pending sign-ins stay in memory, a stranger's no
 longer push out a member's, and the OpenAPI document is built once. Nothing here depends on it.

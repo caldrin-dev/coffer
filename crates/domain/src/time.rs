@@ -1,5 +1,7 @@
 //! The clock abstraction. All code obtains the current time through [`Clock`].
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use jiff::Timestamp;
 use jiff::tz::{TimeZone, TimeZoneDatabase};
 
@@ -11,6 +13,11 @@ use jiff::tz::{TimeZone, TimeZoneDatabase};
 pub trait Clock: Send + Sync {
     /// The current instant, in whole milliseconds.
     fn now(&self) -> Timestamp;
+
+    /// How many times so far the clock went back: a reading was earlier than the one before it,
+    /// whoever asked for either. While this stands, whatever was read in between lies between
+    /// the first reading and the last. Ask it before the first and after the last.
+    fn times_back(&self) -> u64;
 }
 
 /// `instant` cut to whole milliseconds, the way the store keeps it.
@@ -23,9 +30,48 @@ pub fn whole_milliseconds(instant: Timestamp) -> Timestamp {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemClock;
 
+/// What the real clock last read, for the whole process: there is one such clock, however many
+/// [`SystemClock`]s.
+static LAST_READ: Mutex<LastRead> = Mutex::new(LastRead::NONE);
+
+/// A clock's last reading, and how many were earlier than the one before them.
+#[derive(Debug)]
+struct LastRead {
+    at: Timestamp,
+    times_back: u64,
+}
+
+impl LastRead {
+    const NONE: Self = Self {
+        at: Timestamp::MIN,
+        times_back: 0,
+    };
+
+    fn note(&mut self, now: Timestamp) {
+        if now < self.at {
+            self.times_back += 1;
+        }
+        self.at = now;
+    }
+}
+
+impl SystemClock {
+    fn last_read() -> MutexGuard<'static, LastRead> {
+        LAST_READ.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 impl Clock for SystemClock {
     fn now(&self) -> Timestamp {
-        whole_milliseconds(Timestamp::now())
+        // Read under the lock, or two readings could be noted in the wrong order.
+        let mut last = Self::last_read();
+        let now = whole_milliseconds(Timestamp::now());
+        last.note(now);
+        now
+    }
+
+    fn times_back(&self) -> u64 {
+        Self::last_read().times_back
     }
 }
 
@@ -94,7 +140,7 @@ mod manual {
 
     use jiff::{SignedDuration, Timestamp};
 
-    use super::{Clock, whole_milliseconds};
+    use super::{Clock, LastRead, whole_milliseconds};
 
     /// A clock that only moves when told to, for deterministic tests. Like the real clock
     /// it holds whole milliseconds: anything finer is cut off when it is set.
@@ -106,6 +152,7 @@ mod manual {
         now: Timestamp,
         /// How far each reading moves it.
         tick: SignedDuration,
+        last_read: LastRead,
     }
 
     impl Hands {
@@ -121,6 +168,7 @@ mod manual {
             Self(Mutex::new(Hands {
                 now: whole_milliseconds(start),
                 tick: SignedDuration::ZERO,
+                last_read: LastRead::NONE,
             }))
         }
 
@@ -151,7 +199,13 @@ mod manual {
             let mut hands = self.hands();
             let tick = hands.tick;
             hands.advance(tick);
-            hands.now
+            let now = hands.now;
+            hands.last_read.note(now);
+            now
+        }
+
+        fn times_back(&self) -> u64 {
+            self.hands().last_read.times_back
         }
     }
 }
@@ -160,7 +214,17 @@ mod manual {
 mod tests {
     use jiff::Timestamp;
 
-    use super::{Clock as _, SystemClock, whole_milliseconds};
+    use super::{Clock as _, LastRead, SystemClock, whole_milliseconds};
+
+    #[test]
+    fn only_a_reading_earlier_than_the_one_before_counts_as_going_back() {
+        let mut last = LastRead::NONE;
+        let counts = [5, 5, 9, 7, 8, 8, 2].map(|second| {
+            last.note(Timestamp::from_second(second).unwrap());
+            last.times_back
+        });
+        assert_eq!(counts, [0, 0, 0, 1, 1, 1, 2]);
+    }
 
     #[test]
     fn the_real_clock_hands_out_whole_milliseconds() {

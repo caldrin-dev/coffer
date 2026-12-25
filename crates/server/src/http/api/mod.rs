@@ -8,6 +8,7 @@ mod audit;
 mod bill_names;
 mod buckets;
 mod categories;
+mod changes;
 pub(crate) mod connections;
 mod covers;
 mod explain;
@@ -31,24 +32,44 @@ mod rules;
 mod server;
 mod spending;
 mod spending_comparison;
+mod state_tags;
 mod transactions;
 mod transfer_links;
 
 use axum::extract::Request;
-use axum::http::{StatusCode, header};
-use axum::middleware::Next;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse as _, Response};
 use utoipa_axum::routes;
 
 use self::router::ApiRouter;
+pub(super) use self::state_tags::TagSlot;
+use super::AppState;
+use super::extract::from_the_app;
 use super::pages::in_api;
 use super::problem::{Problem, ProblemCode};
 use super::routes::{Class, Place, Routes};
 
 /// Every API route. The application router merges nothing else under
 /// `/api`.
-pub(super) fn router() -> Routes {
-    routes().split().0
+pub(super) fn router(state: &AppState) -> Routes {
+    let tags = from_fn_with_state(state.clone(), state_tags::tag);
+    let (router, classes) = routes().split().0.into_parts();
+    Routes::classed(router.route_layer(tags), classes)
+}
+
+/// Keeps every answer to the phone app that says nothing else about it out of any cache: a
+/// refusal, a write's, and what follows the clock. An agent's answers are left as they are.
+pub(super) async fn never_stored(request: Request, next: Next) -> Response {
+    let for_the_app = in_api(request.uri()) && from_the_app(request.headers());
+    let mut response = next.run(request).await;
+    if for_the_app {
+        response
+            .headers_mut()
+            .entry(header::CACHE_CONTROL)
+            .or_insert(HeaderValue::from_static("no-store"));
+    }
+    response
 }
 
 /// Every API operation, routed and documented.
@@ -58,10 +79,11 @@ fn routes() -> ApiRouter {
     let provider = Class::Provider(Place::Taken);
 
     ApiRouter::new()
+        .op(Read, routes!(changes::get))
         .op(Open, routes!(app_sessions::create))
-        .op(Read, routes!(app_sessions::get))
+        .op_untagged(Read, routes!(app_sessions::get))
         .op(Open, routes!(app_sessions::end))
-        .op(Read, routes!(me::me))
+        .op_untagged(Read, routes!(me::me))
         .op(Read, routes!(household::get))
         .op(Write, routes!(household::update))
         .op(Write, routes!(household::set_emergency_fund))
@@ -133,7 +155,7 @@ fn routes() -> ApiRouter {
         .op(Read, routes!(fx::manual_rates))
         .op(Write, routes!(fx::set_manual_rate))
         .op(Write, routes!(fx::remove_manual_rate))
-        .op(Read, routes!(connections::list))
+        .op_untagged(Read, routes!(connections::list))
         .op(provider, routes!(connections::remove))
         .op(provider, routes!(connections::create_simplefin))
         .op(provider, routes!(connections::reconnect_simplefin))

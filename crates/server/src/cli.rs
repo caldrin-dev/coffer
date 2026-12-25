@@ -28,6 +28,7 @@ use crate::auth::{AccessResolver, AgentTokens, AuthError, Identity, Sessions};
 use crate::config::{Config, ConfigError};
 use crate::egress::{Egress, EgressError};
 use crate::fx::{self, FxService, rate_provider};
+use crate::household_state::HouseholdState;
 use crate::household_time::HouseholdTime;
 use crate::http::idempotency::RequestHasher;
 use crate::http::{self, AppState};
@@ -469,7 +470,13 @@ pub async fn open_state(config: Config) -> Result<AppState, CliError> {
         config.default_timezone.clone(),
         rate_provider(&config, &egress)?,
     ));
+    let household_state = Arc::new(HouseholdState::new(
+        store.clone(),
+        clock.clone(),
+        config.default_timezone.clone(),
+    ));
     Ok(AppState {
+        household_state,
         sessions,
         agent_tokens,
         identity,

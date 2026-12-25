@@ -364,7 +364,7 @@ impl AgentTokens {
             return Ok(());
         }
         tx.touch_agent_token(id, now).await?;
-        tx.commit().await
+        tx.commit_quietly(coffer_store::Quiet::LastUse).await
     }
 
     /// The token behind `hash` and its member, if both hold at `now`.

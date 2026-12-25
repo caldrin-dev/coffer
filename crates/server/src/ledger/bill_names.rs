@@ -19,7 +19,7 @@ use coffer_store::{
     SaidBy, StoreTx,
 };
 use jiff::civil::Date;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{Span, Timestamp};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -28,8 +28,8 @@ use crate::bills::naming::{BillsStanding, WordsRead, is_approximate, is_bill, wr
 use crate::http::problem::ProblemCode;
 use crate::tasks::Place;
 
-/// How long what an agent confirmed is listed.
-const LISTED_FOR: SignedDuration = SignedDuration::from_hours(30 * 24);
+/// How many days what an agent confirmed is listed, after the day it was.
+const LISTED_DAYS: i64 = 30;
 /// How long a page waits for its turn to have the words counted.
 const PAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 /// The most names one bill may have.
@@ -356,8 +356,11 @@ fn view(
     })
 }
 
-/// What agents confirmed of `items` since `since`, the latest first.
-fn confirmed_by_agents(items: &[BillNamesView], since: Timestamp) -> Vec<ConfirmedByAgent> {
+/// What agents confirmed of `items` at a time that `is_recent`, the latest first.
+fn confirmed_by_agents(
+    items: &[BillNamesView],
+    is_recent: impl Fn(Timestamp) -> bool,
+) -> Vec<ConfirmedByAgent> {
     let mut found = Vec::new();
     for one in items {
         let names = one.names.iter();
@@ -365,7 +368,7 @@ fn confirmed_by_agents(items: &[BillNamesView], since: Timestamp) -> Vec<Confirm
         let names = names.map(|name| (Some(name.words.clone()), name.said_by));
         let mark = one.approximate_said_by.filter(|_| one.approximate);
         let all = names.chain(mark.map(|by| (None, by)));
-        let recent = all.filter(|(_, by)| by.agent.is_some() && by.at > since);
+        let recent = all.filter(|(_, by)| by.agent.is_some() && is_recent(by.at));
         found.extend(recent.map(|(words, said_by)| ConfirmedByAgent {
             item: one.item,
             words,
@@ -648,7 +651,8 @@ impl Ledger {
     ) -> Result<BillNameList, LedgerError> {
         self.authorize_forecast(actor).await?;
         let mut tx = self.store.begin_read().await?;
-        let today = self.time.today_seen_by(&mut tx).await?;
+        let zone = self.time.applying(tx.household_zone().await?.as_ref());
+        let today = self.time.today_in(&zone);
         let month = month_of(today)?;
         let mut all = tx.every_item_bills(month).await?;
         all.retain(|one| is_bill(one) || !one.records.names.is_empty());
@@ -671,10 +675,11 @@ impl Ledger {
             view(bills, refused.remove(&item).unwrap_or_default(), words)
         });
         let items = items.collect::<Result<Vec<_>, _>>()?;
-        let since = self.clock.now().checked_sub(LISTED_FOR);
-        let since = since.unwrap_or(Timestamp::MIN);
+        // By the day, so that the list stands as long as the household's state does.
+        let since = today.saturating_sub(Span::new().days(LISTED_DAYS));
+        let is_recent = |at: Timestamp| at.to_zoned_datetime(zone.clone()).date() >= since;
         Ok(BillNameList {
-            confirmed_by_agents: confirmed_by_agents(&items, since),
+            confirmed_by_agents: confirmed_by_agents(&items, is_recent),
             items,
         })
     }

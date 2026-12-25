@@ -240,7 +240,8 @@ two bills, even while the other bill has no date yet. A one-off's moved day has 
 paid on 6 November and moved to 20 December before the job ran is left open, and coffer asks.
 
 **A database that can't do the work** is no item's failure: the write commits without new links, all stays noted, and
-the next write or a job tries again. If half a matching can't be taken back, the write isn't committed either.
+the next write or a job tries again. A commit that isn't counted as a change (app API design §4.3) or that only read matches
+nothing. If half a matching can't be taken back, the write isn't committed either.
 
 **When matching an item fails,** because one of its rows can't be read, the write still commits and every other item is matched. The failing item's links
 stay, its open bills are held however old, and a payment with its name waits. The caution `bill_matching_failed` names

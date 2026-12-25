@@ -158,10 +158,10 @@ async fn what_an_agent_confirmed_is_listed_for_30_days() {
     rent.agent_names(&[named("purchase", "confirmed")]).await;
     let clock = &rent.world.server.clock;
 
-    clock.advance(jiff::SignedDuration::from_hours(30 * 24 - 1));
+    clock.advance(jiff::SignedDuration::from_hours(30 * 24));
     let list = rent.listed().await;
     assert_eq!(list["confirmed_by_agents"].as_array().unwrap().len(), 1);
-    clock.advance(jiff::SignedDuration::from_hours(1));
+    clock.advance(jiff::SignedDuration::from_hours(24));
     let list = rent.listed().await;
 
     assert_eq!(list["confirmed_by_agents"], json!([]));
