@@ -4085,7 +4085,7 @@
           "meta"
         ],
         "summary": "Whether anything changed.",
-        "description": "One value for everything the household's answers depend on. It moves with every write, at midnight in the household's time zone and when the server restarts, and is another one for each app session and each token. The phone app's answer kept from before is current while its own `ETag` holds this value. An agent's answers have no `ETag`: ask this first, read, and read again once the value differs. It may move when no answer changed. It says nothing of `listConnections`, whose `next_sync_at` follows the clock. A token needs every account at `transactions`: for any other it would tell of changes in accounts the token can't see.\n\nWith `since` and `wait` the question is held: while the state is still `since`, the answer waits until it moves, and one second more for the changes that come together, but never longer than `wait` seconds in all. Then it gives the state as it is, changed or not. Midnight, and a command run beside the server, show only when the wait ends. It may also come early with nothing changed: at most 4 questions of an app session or token wait at once and 32 in all, one more is answered at once, and so is each when the server stops. So leave some seconds between two questions when nothing changed. A credential that ends while its question waits gets a 401.",
+        "description": "One value for everything the household's answers depend on. It moves with every write, at midnight in the household's time zone and when the server restarts, and is another one for each app session and each token. The phone app's answer kept from before is current while its own `ETag` holds this value. An agent's answers have no `ETag`: ask this first, read, and read again once the value differs. It may move when no answer changed. It says nothing of `listConnections`, whose `next_sync_at` follows the clock. A token needs every account at `transactions`: for any other it would tell of changes in accounts the token can't see.\n\nWith `since` and `wait` the question is held: while the state is still `since`, the answer waits until it moves, and one second more for the changes that come together, but never longer than `wait` seconds in all, beside the time any read takes. Then it gives the state as it is, changed or not. Midnight, and a command run beside the server, show only when the wait ends. It may also come early with nothing changed: at most 4 questions of an app session or token wait at once and 32 in all, one more is answered at once, and so is each when the server stops. So leave some seconds between two questions when nothing changed. A question that waits isn't among the requests its app session or token has in progress. It is whenever it reads, so it can be refused as they are, with a 429 or a 503, when it is asked and when its wait ends. A credential that ends while its question waits gets a 401.",
         "operationId": "getChanges",
         "parameters": [
           {
@@ -4200,8 +4200,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {

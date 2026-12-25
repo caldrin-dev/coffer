@@ -220,12 +220,18 @@
   can wait up to 25 seconds, one deadline from when it arrived. When a write wakes it and again before it answers, coffer
   checks that the credential is live and, for a token, that it still sees every account. Ending an app session or a
   token is a write, so its held question gets a 401 at once, or within a second if another change had just woken it; an
-  expiry shows at the deadline. While it waits it holds a connection and a little memory: no database connection, no turn
-  to write and none of its credential's places. At most 4 wait for a credential and 32 in all, and a place comes
-  back when the client leaves, so dropping and reopening them gains nothing. When the server stops, all
-  are answered at once. **What remains:** eight credentials can take all 32, and the others' apps then see a change only
-  when they ask again. When a question is answered tells no more than the state does, which its asker may read
-  as often as it likes.
+  expiry shows at the next write or the deadline. While it waits it holds a connection and a little memory: no database
+  connection, no turn to write and none of its credential's places. Whenever it reads, it takes the places any read
+  does, among its own credential's: 8 run and 24 more wait, and one more is refused, so asking again and again, with or
+  without waiting, slows its own credential and not the others. At most 4 wait for a credential and 32 in all, and a
+  place comes back when the client leaves, or at the deadline at the latest when coffer doesn't notice that it left, so
+  dropping and reopening them gains nothing. When the server stops, none waits any more. **What remains:**
+  - Eight credentials can take all 32, and one member can have eight, each made with their passkey. The others' apps are
+    then answered at once and fall back to asking every 5 seconds. They lose no data and get no error.
+  - A credential that expires while its question waits may learn, once and within 25 seconds, that something was
+    written: its 401 comes with that write and not at the deadline. It learns nothing else.
+  - When a question is answered tells no more than the state does, which its asker may read as often as its places
+    allow.
 - **Only the member's passkey, on coffer's own page, signs a phone app in.** The page
   (`/app/sign-in`) opens only for a request with the header `X-Coffer-App`, which a link sent to
   a member can't carry, and is sealed for 10 minutes under a key derived from the server's to

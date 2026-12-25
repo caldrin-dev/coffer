@@ -102,8 +102,12 @@ async fn a_commit_given_up_while_it_takes_effect_rings_the_bell() {
     let mut commit = Box::pin(tx.commit());
     assert!(!done_at_once(&mut commit).await);
     wait_until_held(entered).await;
+    assert!(!done_at_once(bell.rung()).await, "before it took effect");
 
     drop(commit);
+    // The task that cleans up after it has begun, and waits for SQLite.
+    tokio::task::yield_now().await;
+    assert!(!done_at_once(bell.rung()).await, "before it was over");
     drop(held);
 
     let rung = timeout(SOON, bell.rung()).await;

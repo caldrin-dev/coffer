@@ -9,7 +9,7 @@ use axum::http::request::Parts;
 use axum::{Extension, Json};
 use coffer_domain::identity::Actor;
 use coffer_domain::policy::{AccountLevel, Action, authorize, authorize_every_account};
-use coffer_store::Bell;
+use coffer_store::{Bell, Going};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
@@ -19,10 +19,11 @@ use super::extract::TypedQuery;
 use super::openapi::tags;
 use super::state_tags::TagSlot;
 use crate::auth::AuthError;
-use crate::http::AppState;
 use crate::http::extract::ApiActor;
 use crate::http::problem::{CommonProblems, Problem};
-use crate::places::credential_of;
+use crate::http::routes::Class;
+use crate::http::{AppState, busy, places};
+use crate::places::{Held, credential_of};
 
 /// The longest `wait`, in seconds. A client's own limit and a proxy's are 60 as a rule.
 const LONGEST_WAIT: u8 = 25;
@@ -79,6 +80,29 @@ impl FromRequestParts<AppState> for Arrival {
     }
 }
 
+/// What a question has while it reads, as any read does. Dropped before each wait, whole: a
+/// question that waits must not take a place from its credential's other requests, nor count
+/// among those that run.
+struct Reading {
+    _held: Held,
+    _counted: Option<Going>,
+}
+
+impl Reading {
+    /// Lets `actor`'s question read, once its credential has a place for it, and says who they
+    /// are by then. It may be refused each time, as any read is.
+    async fn begin(state: &AppState, actor: Actor) -> Result<(Actor, Self), Problem> {
+        let counted = busy::begun(state, &actor, Class::HeldRead);
+        let entry = places::enter(&state.places, &actor)?;
+        let (actor, held) = places::hold(state, entry, actor, Class::HeldRead).await?;
+        let reading = Self {
+            _held: held,
+            _counted: counted,
+        };
+        Ok((actor, reading))
+    }
+}
+
 /// Whether anything changed.
 #[utoipa::path(
     get,
@@ -97,12 +121,16 @@ impl FromRequestParts<AppState> for Arrival {
                    changes in accounts the token can't see.\n\n\
                    With `since` and `wait` the question is held: while the state is still \
                    `since`, the answer waits until it moves, and one second more for the changes \
-                   that come together, but never longer than `wait` seconds in all. Then it \
-                   gives the state as it is, changed or not. Midnight, and a command run beside \
+                   that come together, but never longer than `wait` seconds in all, beside the \
+                   time any read takes. Then it gives the state as it is, changed or not. \
+                   Midnight, and a command run beside \
                    the server, show only when the wait ends. It may also come early with nothing \
                    changed: at most 4 questions of an app session or token wait at once and 32 \
                    in all, one more is answered at once, and so is each when the server stops. \
-                   So leave some seconds between two questions when nothing changed. A \
+                   So leave some seconds between two questions when nothing changed. A question \
+                   that waits isn't among the requests its app session or token has in progress. \
+                   It is whenever it reads, so it can be refused as they are, with a 429 or a \
+                   503, when it is asked and when its wait ends. A \
                    credential that ends while its question waits gets a 401.",
     security(("bearer" = [])),
     responses(
@@ -113,7 +141,7 @@ impl FromRequestParts<AppState> for Arrival {
 pub(super) async fn get(
     Arrival { at, mut bell }: Arrival,
     State(state): State<AppState>,
-    ApiActor(mut actor): ApiActor,
+    ApiActor(actor): ApiActor,
     TypedQuery(query): TypedQuery<ChangesQuery>,
     Extension(slot): Extension<TagSlot>,
 ) -> Result<Json<ChangesView>, Problem> {
@@ -123,6 +151,7 @@ pub(super) async fn get(
         )));
     }
     let deadline = at + Duration::from_secs(query.wait.into());
+    let (mut actor, mut reading) = Reading::begin(&state, actor).await?;
     let household = &state.household_state;
     // The state of the answer's own tag, for the app.
     let mut moment = match slot.tag() {
@@ -138,31 +167,30 @@ pub(super) async fn get(
         may_ask(&state, &actor).await?;
         if household.is_still_day_of(&moment) {
             let now = household.state(&moment, &actor);
-            if !over && query.since.as_ref() == Some(&now) {
-                if place.is_none() {
-                    place = household.questions().place(credential_of(&actor));
-                }
-                over = match &mut place {
-                    // No connection, turn or other place is held from here until it is over.
-                    Some(held) => {
-                        let rung = held.rung(&mut bell, deadline).await;
-                        if let Some(settled) = rung {
-                            // What ends a credential rings too, and is answered now.
-                            may_ask(&state, &as_it_is_now(&state, &actor).await?).await?;
-                            held.settled(settled).await;
-                        }
-                        rung.is_none()
-                    }
-                    None => true,
-                };
-            } else {
+            let waits = !over && query.since.as_ref() == Some(&now);
+            if waits && place.is_none() {
+                place = household.questions().place(credential_of(&actor));
+            }
+            let Some(held) = place.as_mut().filter(|_| waits) else {
                 // The answer's tag is the state it tells.
                 slot.refill(household, &actor, moment.clone());
                 return Ok(Json(ChangesView {
                     state: now,
                     today: moment.today(),
                 }));
+            };
+            // No connection, turn or other place is held while it waits.
+            drop(reading);
+            let rung = held.rung(&mut bell, deadline).await;
+            if let Some(settled) = rung {
+                // What ends a credential rings too, and is answered now.
+                let (woken, checking) = Reading::begin(&state, actor).await?;
+                may_ask(&state, &as_it_is_now(&state, &woken).await?).await?;
+                drop(checking);
+                held.settled(settled).await;
             }
+            over = rung.is_none();
+            (actor, reading) = Reading::begin(&state, actor).await?;
         }
         // Midnight passed, and yesterday's state would have yesterday's answers taken for
         // current; or the question waited. The bell before the state, as when it arrived.

@@ -32,8 +32,10 @@ pub(crate) enum Class {
     Provider(Place),
     /// `/mcp`: each call of a tool has the class of the tool's operation.
     PerTool,
-    /// Takes nothing: signing in and out, what needs no credential, and the question that may
-    /// wait for a change, whose waiting has a limit of its own (`held_questions.rs`).
+    /// The question that may wait for a change: a [`Self::Read`] whenever it reads, and without
+    /// any place, its entry included, while it waits. Its handler takes them and gives them back.
+    HeldRead,
+    /// Takes nothing: signing in and out, and what needs no credential.
     Open,
 }
 
@@ -57,6 +59,7 @@ impl Class {
             Self::Provider(Place::Taken) => "provider",
             Self::Provider(Place::None) => "provider_without_place",
             Self::PerTool => "per_tool",
+            Self::HeldRead => "held_read",
             Self::Open => "open",
         }
     }
@@ -66,7 +69,7 @@ impl Class {
     /// minutes for a bank, so it has no running place.
     pub(crate) fn needs(self) -> Needs {
         let (turn, report, running) = match self {
-            Self::Read | Self::Long => (false, false, true),
+            Self::Read | Self::HeldRead | Self::Long => (false, false, true),
             Self::Report => (false, true, true),
             Self::Write => (true, false, true),
             Self::ReportingWrite => (true, true, true),

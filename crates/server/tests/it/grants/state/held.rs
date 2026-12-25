@@ -1,14 +1,16 @@
 //! `GET /api/v1/changes` with `since` and `wait`: what answers a question that is held, by when,
-//! how many wait at once, and that one that waits holds up nothing.
+//! how many wait at once, and that one that waits holds up nothing. What it takes of its
+//! credential's places is in `held/places.rs`.
 //!
 //! In most of these time stands still but where the test moves it, so nothing here depends on
 //! how quick the machine is.
+
+mod places;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::task::Poll;
 use std::time::Duration;
 
 use coffer_domain::plan::CurrencyThresholds;
@@ -78,6 +80,26 @@ impl World {
         state.household_state.questions().waiting()
     }
 
+    /// How many of those that wait heard a change, and wait for what comes with it.
+    fn settling(&self) -> usize {
+        let state = self.server.app_state();
+        state.household_state.questions().settling()
+    }
+
+    /// Returns once the one question that waits is in its last second.
+    async fn settles(&self) {
+        until("it heard nothing", || self.settling() == 1).await;
+    }
+
+    /// Returns once no question is in its last second and none reads: each is answered, or
+    /// waits for a change again.
+    async fn at_rest(&self) {
+        until("it still reads", || {
+            self.settling() == 0 && self.server.places.credentials() == 0
+        })
+        .await;
+    }
+
     /// Asks, for 25 seconds at most, and returns once the question waits.
     async fn hold(&self, by: &str, since: &str) -> JoinHandle<Asked> {
         let waiting = self.waiting();
@@ -91,8 +113,6 @@ impl World {
         tokio::spawn(async move { ask_of(app, Method::GET, &uri, &by, &[], None).await })
     }
 
-    /// The state for `by`, after everything woken so far had its turn: it asks the database,
-    /// and the test's thread does whatever else it can meanwhile.
     async fn state_for(&self, by: &str) -> String {
         told(&read(self, CHANGES, by, &[]).await)
     }
@@ -127,6 +147,7 @@ async fn an_agents_write_answers_a_question_already_held() {
         let question = world.hold(by, &since).await;
         let began = Instant::now();
         world.agent_writes(&agent, "New").await;
+        world.settles().await;
         let now = world.state_for(by).await;
         assert!(!question.is_finished(), "before what comes with it");
         tokio::time::advance(SECOND).await;
@@ -151,6 +172,7 @@ async fn a_write_just_before_the_deadline_does_not_put_it_off() {
     let question = world.hold(&phone, &since).await;
     tokio::time::advance(Duration::from_millis(24_500)).await;
     world.agent_writes(&agent, "New").await;
+    world.settles().await;
     let now = world.state_for(&phone).await;
     assert!(!question.is_finished());
     tokio::time::advance(Duration::from_millis(501)).await;
@@ -166,13 +188,17 @@ async fn what_rings_no_bell_shows_by_the_deadline() {
         .await
         .unwrap();
     let _still = still_time();
+    let still_waits = async |question: &JoinHandle<Asked>| {
+        write_nothing(&world).await;
+        assert_eq!(world.settling(), 0, "something rang");
+        assert!(!question.is_finished());
+    };
     let at_the_deadline = async |since: &str, meanwhile: &dyn Fn()| {
         let question = world.hold(&phone, since).await;
         meanwhile();
-        write_nothing(&world).await;
+        still_waits(&question).await;
         tokio::time::advance(SECOND * 24).await;
-        write_nothing(&world).await;
-        assert!(!question.is_finished());
+        still_waits(&question).await;
         tokio::time::advance(SECOND).await;
         answered(question).await
     };
@@ -193,9 +219,9 @@ async fn what_rings_no_bell_shows_by_the_deadline() {
 
     let question = world.hold(&phone, &second).await;
     write(&other).await;
+    still_waits(&question).await;
     tokio::time::advance(SECOND * 24).await;
-    write_nothing(&world).await;
-    assert!(!question.is_finished(), "another process rang");
+    still_waits(&question).await;
     tokio::time::advance(SECOND).await;
     let third = told(&answered(question).await);
     assert_ne!(third, second, "a write by another process");
@@ -245,7 +271,7 @@ async fn a_credential_that_ends_gets_a_401_at_once() {
     let since = world.state_for(&phones[1]).await;
     let question = world.hold(&phones[1], &since).await;
     world.agent_writes(&agent, "New").await;
-    world.state_for(&agent).await;
+    world.settles().await;
     ask(&world, Method::DELETE, current, &phones[1], &[], None).await;
     tokio::time::advance(SECOND).await;
     assert_eq!(answered(question).await.status, StatusCode::UNAUTHORIZED);
@@ -286,6 +312,7 @@ async fn thirty_commits_are_two_answers_at_most() {
         for _ in 0..15 {
             write(&world.server.store).await;
         }
+        world.settles().await;
         let last = world.state_for(&phone).await;
         tokio::time::advance(SECOND).await;
         state = told(&answered(question).await);
@@ -294,6 +321,7 @@ async fn thirty_commits_are_two_answers_at_most() {
     // Nothing is left to say.
     let question = world.hold(&phone, &state).await;
     world.state_for(&phone).await;
+    assert_eq!(world.settling(), 0);
     assert!(!question.is_finished());
 }
 
@@ -318,9 +346,6 @@ async fn past_the_limits_the_answer_comes_at_once() {
             held.push(world.hold(agent, &since).await);
         }
         at_once(agent).await;
-        // What waits takes nothing from its credential's other requests.
-        let listed = read(&world, ACCOUNTS, agent, &[]).await;
-        assert_eq!(listed.status, StatusCode::OK);
     }
     assert_eq!(world.waiting(), 32);
     at_once(&phone).await;
@@ -420,35 +445,8 @@ async fn a_write_between_the_reading_and_the_wait_is_not_missed() {
     }
 }
 
-/// Rings the bell with nothing written, as a commit does whose request went away while it was
-/// being made: it can't tell what came of it.
-async fn ring_for_nothing(store: &Store) {
-    let mut bell = store.bell();
-    let began = std::time::Instant::now();
-    // It goes away a little later each time, until that is while it commits.
-    for polls in (1..200).cycle() {
-        assert!(began.elapsed() < LIMIT, "nothing rang");
-        let mut commit = Box::pin(store.begin().await.unwrap().commit());
-        let mut left = polls;
-        std::future::poll_fn(|context| {
-            left -= 1;
-            match commit.as_mut().poll(context) {
-                Poll::Pending if left > 0 => Poll::Pending,
-                _ => Poll::Ready(()),
-            }
-        })
-        .await;
-        drop(commit);
-        // Its turn comes just before the bell of the one before.
-        drop(store.begin().await.unwrap());
-        tokio::select! {
-            biased;
-            () = bell.rung() => return,
-            () = std::future::ready(()) => {}
-        }
-    }
-}
-
+/// As for a commit whose request went away while it was being made: nobody can tell what came
+/// of it. That it rings is the store's to prove (`open_tx/tests/counting.rs`).
 #[tokio::test]
 async fn a_ring_with_nothing_written_only_goes_on_waiting() {
     let (world, mut auth) = world_with_passkey().await;
@@ -458,19 +456,18 @@ async fn a_ring_with_nothing_written_only_goes_on_waiting() {
     let question = world.hold(&phone, &since).await;
     let began = Instant::now();
     for _ in 0..2 {
-        ring_for_nothing(&world.server.store).await;
-        assert_eq!(
-            world.state_for(&phone).await,
-            since,
-            "something was written"
-        );
+        world.server.store.ring_for_tests();
+        world.settles().await;
         tokio::time::advance(SECOND).await;
-        write_nothing(&world).await;
+        world.at_rest().await;
         assert!(!question.is_finished());
+        assert_eq!(world.waiting(), 1);
     }
     // It still hears of a change.
     write(&world.server.store).await;
+    world.settles().await;
     let now = world.state_for(&phone).await;
+    assert_ne!(now, since);
     tokio::time::advance(SECOND).await;
     assert_eq!(told(&answered(question).await), now);
     assert_eq!(began.elapsed(), SECOND * 3);
@@ -519,9 +516,10 @@ async fn stopping_answers_who_waits_and_who_is_in_the_last_second() {
     let first = world.state_for(&phone).await;
     let settling = world.hold(&phone, &first).await;
     write(&world.server.store).await;
+    world.settles().await;
     let second = world.state_for(&phone).await;
     let waiting = world.hold(&phone, &second).await;
-    assert!(!settling.is_finished());
+    assert_eq!((world.waiting(), world.settling()), (2, 1));
 
     let household = world.server.app_state().household_state;
     household.questions().close_for_tests();
@@ -604,6 +602,7 @@ async fn serving_eight_agents(world: &World) -> (Serving, Vec<(String, String)>)
     (server, with_states)
 }
 
+/// Nothing is written meanwhile, so only the stop can end their 25 seconds within the limit.
 #[tokio::test]
 async fn the_server_stops_at_once_with_thirty_two_waiting() {
     let (world, _) = world_with_passkey().await;
@@ -622,15 +621,15 @@ async fn the_server_stops_at_once_with_thirty_two_waiting() {
     clients.push(server.hold(agent, since).await);
     until("not all wait", || world.waiting() == 32).await;
 
-    // Some are then in their last second.
-    write(&world.server.store).await;
+    assert_eq!(world.settling(), 0);
     server.stop.send(()).unwrap();
     let stopped = tokio::time::timeout(LIMIT, server.ended).await;
     stopped.expect("it waits for them").unwrap();
-    for mut client in clients {
+    for ((_, since), mut client) in agents.iter().cycle().zip(clients) {
         let mut answer = String::new();
         client.read_to_string(&mut answer).await.unwrap();
         assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains(since), "something was written");
     }
     assert_eq!(world.waiting(), 0);
 }

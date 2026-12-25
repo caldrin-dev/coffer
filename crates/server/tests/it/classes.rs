@@ -47,9 +47,10 @@ const OPERATIONS: &[(&str, &str)] = &[
         "provider",
         "createSimpleFinConnection reconnectSimpleFin removeConnection",
     ),
+    ("held_read", "getChanges"),
     (
         "open",
-        "getChanges createAppSession endAppSession getServer getOpenApi",
+        "createAppSession endAppSession getServer getOpenApi",
     ),
 ];
 

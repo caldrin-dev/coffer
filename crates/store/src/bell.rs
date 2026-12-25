@@ -56,4 +56,10 @@ impl Store {
     pub fn bell(&self) -> Bell {
         Bell(self.bells.0.subscribe())
     }
+
+    /// Rings with nothing written, as a commit does that failed after its request went away.
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn ring_for_tests(&self) {
+        self.bells.ring();
+    }
 }

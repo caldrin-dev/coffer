@@ -323,8 +323,8 @@ counted.
 - `requests at once`, for each credential that asked for something: its `kind` (`token`, `app` or
   `session`), its id as `credential`, how many `requests`, and how many were running and how many
   waited for their turn to write, the most (`_peak`) and the number for half of the time (`_usual`).
-  A request that waits for one of its places counts as running. `GET /api/v1/changes`, which may wait for a change, isn't
-  counted.
+  A request that waits for one of its places counts as running. `GET /api/v1/changes` counts only while it reads, once
+  each time it does, and not while it waits for a change.
 - `the store at its busiest`: the database `connections` lately needed at once, of 10, the most
   `writers_in_line`, and the longest one waited (`longest_wait_ms`).
 

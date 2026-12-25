@@ -241,7 +241,7 @@ would have to ask anyway. This is one parameter on an operation needed without i
 
 - If the state differs from `since`, it answers at once. Otherwise it waits for a change, up to `wait` seconds (0 to
   25, by default 0), and answers with the state as it is then. **One deadline,** set when the request arrives, bounds
-  everything below.
+  every wait for a change below.
 - A commit wakes the waiting requests through a `tokio` `watch` channel. The request subscribes **before** it reads
   the number, so a commit in between isn't missed. It holds no database connection while it waits.
 - Midnight and a write by another process (a command run beside the server) ring no bell. The deadline catches both.
@@ -251,17 +251,21 @@ would have to ask anyway. This is one parameter on an operation needed without i
   every account. Ending an app session is itself a write, so it wakes the request, which answers `401` at once; one
   that ends within that one second gets its `401` when the second is over. A token whose grants were narrowed meanwhile
   gets the `403` it would get without waiting. An expiry shows by the deadline.
-- When the server stops, every waiting request answers at once, even within that one second, or it would hold up the
+- When the server stops, every waiting request stops waiting at once, even within that one second, or it would hold up the
   drain.
 - At most 4 wait per credential and 32 in all. Past that it answers without waiting: a slower refresh, never an error.
 - **As built:** without `since`, or with anything that isn't the asker's state now, there is nothing to wait for and the
   answer comes at once. A `wait` over 25, or a query parameter the operation doesn't know, is refused with `400`: no
-  release has the operation yet, so no client can depend on one being ignored. The answer's `ETag` is the state it tells, as it
-  is after the wait. The operation is Open among the classes of the request limits design (§7 there), so it takes
-  none of its credential's places, isn't in the log of how busy each credential is, and is never refused for want of a
-  place. A commit whose own request went away while it was being made, or that failed, rings too, once it is
-  over, since it may have taken effect: the bell can so ring with nothing written, and the request then only goes on
-  waiting, for a change or its deadline.
+  release has the operation yet, so no client can depend on one being ignored. The answer's `ETag` is the state it
+  tells, as it is after the wait. A commit whose own request went away while it was being made, or that failed, rings
+  too, once it is over, since it may have taken effect: the bell can so ring with nothing written, and the request then
+  only goes on waiting, for a change or its deadline.
+- **It takes the places of any read whenever it reads,** and none while it waits (the request limits design, §7). So a
+  credential with 32 requests in progress gets the usual `429`, and one that finds no place in time the usual `503`,
+  when it asks or when its wait ends; the app asks again as after any refusal. The limits of 4 and 32 above never
+  refuse: they only mean that the answer comes at once.
+- **The deadline ends the wait, not the reads after it.** What remains then, at a stop too, is what any read takes: a
+  few small reads of the database, and a wait for a place before them if the credential's are all taken.
 - `wait` stays well under the 60 seconds after which `URLSession` gives up by default [8], and under common proxies'
   idle limits. `docs/configuration.md` says what a proxy must allow.
 
