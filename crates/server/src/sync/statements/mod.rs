@@ -297,7 +297,8 @@ impl StatementImports {
     }
 
     /// What importing `content` into `into` would do; without one, into the account of the
-    /// latest import that isn't undone, or else a new one. Changes nothing.
+    /// latest import that isn't undone, or if all are, of the latest; before any, into a new one.
+    /// Changes nothing.
     ///
     /// # Errors
     ///

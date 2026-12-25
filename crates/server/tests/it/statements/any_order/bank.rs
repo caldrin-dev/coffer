@@ -76,8 +76,10 @@ pub(super) fn showing(all: &Purchases, look: &Says) -> usize {
 /// A purchase as the bank knows it: all that it ever said of it, the last said last.
 pub(super) struct Meant {
     pub(super) versions: Vec<Says>,
-    /// The version that a file brought last.
+    /// The last version that a file brought, of those that weren't undone.
     pub(super) landed: Option<usize>,
+    /// Whether a file ever listed it, undone since or not.
+    pub(super) seen: bool,
 }
 
 impl Meant {
@@ -88,6 +90,31 @@ impl Meant {
     fn brought(&self) -> Option<&Says> {
         self.landed.map(|version| &self.versions[version])
     }
+
+    /// Which version says `look`: no two of one purchase say the same.
+    fn version(&self, look: &Says) -> usize {
+        let mut versions = self.versions.iter();
+        versions.position(|one| one == look).unwrap()
+    }
+
+    /// Whether no more than one correction is left to come after `version`: one that changed
+    /// twice between two files may look like nothing that was there.
+    fn follows(&self, version: usize) -> bool {
+        self.versions.len() <= version + 2
+    }
+}
+
+/// What the lines of a file say, in one order: files that say the same are one import.
+fn lines(listed: &Listed) -> Vec<&Says> {
+    let mut lines: Vec<_> = listed.iter().map(|(_, says)| says).collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// The last version of the purchase at `at` that one of `files` lists.
+fn landed<'f>(files: impl Iterator<Item = &'f Listed>, at: usize, meant: &Meant) -> Option<usize> {
+    let its = files.flatten().filter(|(one, _)| *one == at);
+    its.map(|(_, says)| meant.version(says)).max()
 }
 
 /// The purchases a file lists, by their position in the bank, and what it says of each.
@@ -107,6 +134,7 @@ impl Card {
             bank: vec![Meant {
                 versions: vec![first],
                 landed: None,
+                seen: false,
             }],
             files: Vec::new(),
         };
@@ -146,6 +174,7 @@ impl Card {
         self.bank.push(Meant {
             versions: vec![new],
             landed: None,
+            seen: false,
         });
     }
 
@@ -165,7 +194,7 @@ impl Card {
         }
         if self.is_new(&new) {
             let meant = &mut self.bank[at];
-            if meant.landed.is_none() {
+            if !meant.seen {
                 // Nobody ever saw what it said before.
                 meant.versions.clear();
             }
@@ -196,11 +225,43 @@ impl Card {
 
     /// A file that lists `listed` was imported.
     pub(super) fn land(&mut self, listed: Listed) {
-        for (at, _) in &listed {
+        for (at, says) in &listed {
             let meant = &mut self.bank[*at];
-            meant.landed = Some(meant.versions.len() - 1);
+            meant.landed = meant.landed.max(Some(meant.version(says)));
+            meant.seen = true;
         }
         self.files.push(listed);
+    }
+
+    /// Whether the bank said all of `listed` so lately that a person can tell what became of it.
+    pub(super) fn can_come(&self, listed: &Listed) -> bool {
+        let mut lines = listed.iter();
+        lines.all(|(at, says)| self.bank[*at].follows(self.bank[*at].version(says)))
+    }
+
+    /// The files that say something else than `listed`, once that one is undone.
+    fn others<'c>(&'c self, listed: &'c Listed) -> impl Iterator<Item = &'c Listed> {
+        let undone = lines(listed);
+        let files = self.files.iter();
+        files.filter(move |file| lines(file) != undone)
+    }
+
+    /// Whether without `listed` a person can tell what each correction yet to come is of.
+    pub(super) fn can_go(&self, listed: &Listed) -> bool {
+        let mut bank = self.bank.iter().enumerate();
+        bank.all(|(at, meant)| {
+            let left = landed(self.others(listed), at, meant);
+            left.is_none_or(|version| meant.follows(version))
+        })
+    }
+
+    /// The import of `listed` was undone: only the other files count from now on.
+    pub(super) fn take_back(&mut self, listed: &Listed) {
+        let left: Vec<Listed> = self.others(listed).cloned().collect();
+        self.files = left;
+        for (at, meant) in self.bank.iter_mut().enumerate() {
+            meant.landed = landed(self.files.iter(), at, meant);
+        }
     }
 
     /// How many purchases say `look`, by the files so far: as many as one file listed side by

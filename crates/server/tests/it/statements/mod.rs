@@ -17,6 +17,7 @@ mod merged;
 mod proven;
 mod races;
 mod stale;
+mod taken_back;
 mod undo;
 
 use std::time::Duration;

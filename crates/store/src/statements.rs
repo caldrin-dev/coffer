@@ -468,7 +468,8 @@ impl StoreTx {
         u32::try_from(count).map_err(StoreError::backend)
     }
 
-    /// The account of the latest import that isn't undone, among the open ones in `currency`.
+    /// The account of the latest import that isn't undone, among the open ones in `currency` that
+    /// no bank feeds, or if all are undone that of the latest: the card is still the person's.
     ///
     /// # Errors
     ///
@@ -477,19 +478,27 @@ impl StoreTx {
         &mut self,
         currency: Currency,
     ) -> Result<Option<AccountId>, StoreError> {
-        let id: Option<String> = sqlx::query_scalar(
+        // The accounts without an import that isn't undone sort last: theirs is NULL.
+        let ids: Vec<String> = sqlx::query_scalar(
             "SELECT a.id FROM statement_imports i \
              JOIN provider_accounts p ON p.id = i.provider_account_ref \
              JOIN accounts a ON a.id = p.account_id \
-             WHERE i.undone_at IS NULL AND a.closed_at IS NULL AND a.currency = ? \
-             ORDER BY i.number DESC LIMIT 1",
+             WHERE a.closed_at IS NULL AND a.currency = ? GROUP BY a.id \
+             ORDER BY MAX(CASE WHEN i.undone_at IS NULL THEN i.number END) DESC, \
+                 MAX(i.number) DESC",
         )
         .bind(currency.as_str())
-        .fetch_optional(&mut *self.tx)
+        .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        id.map(|id| id.parse().map_err(StoreError::backend))
-            .transpose()
+        for id in ids {
+            let id = id.parse().map_err(StoreError::backend)?;
+            // A bank may feed one once nothing is left of its statements.
+            if !self.fed_by_a_bank(id).await? {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
     }
 
     /// The accounts in `currency` that take statements, open or not, in id order.

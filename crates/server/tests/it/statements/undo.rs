@@ -26,13 +26,13 @@ const CAFE: &str = "2026-11-28,2026-11-29,CAFE,,Bought,12.00,Ada";
 const BAKERY: &str = "2026-11-30,2026-12-01,BAKERY,,Bought,12.00,Ada";
 
 impl World {
-    async fn undo_preview(&self, import: StatementImportId) -> UndoPreview {
+    pub(super) async fn undo_preview(&self, import: StatementImportId) -> UndoPreview {
         let preview = self.imports.undo_preview(&self.alice, import).await;
         preview.unwrap()
     }
 
     /// Previews the undo of `import`, then does it.
-    async fn undo(&self, import: StatementImportId) -> Receipt {
+    pub(super) async fn undo(&self, import: StatementImportId) -> Receipt {
         let plan = self.undo_preview(import).await.plan;
         let undone = self.imports.undo(&self.alice, import, &plan).await;
         undone.unwrap()
@@ -43,7 +43,7 @@ impl World {
         ledger.delete_transaction(&self.alice, one).await
     }
 
-    async fn first(&self, rows: &[&str]) -> (Imported, AccountId) {
+    pub(super) async fn first(&self, rows: &[&str]) -> (Imported, AccountId) {
         let done = self.import(&file(rows), &new_card()).await;
         let account = done.receipt.account;
         (done, account)

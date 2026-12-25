@@ -106,6 +106,7 @@ id is `s1:<digest in hex>:<number>`, where the number fits 32 bits: 78 character
 
 - **The card is preselected:** the account of the latest import that wasn't undone, among the open ones in the file's
   currency; before any, a new credit card account named "Apple Card". The list has every open credit card in the file's currency that takes statements.
+  If every import there was undone, it is the account of the latest of them, so undoing a file and sharing it again never proposes a second "Apple Card".
 - **The file never proves which card it is,** so its name is always shown and the tap always asked for. One hint, when the
   account has statement entries on the file's days and the file lists none: "Apple Card has others. Is it the right card?"
 - **Lines another card already holds are told:** "Old card has 2 of these entries."
