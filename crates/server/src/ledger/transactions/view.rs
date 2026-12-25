@@ -16,7 +16,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::ledger::unseen::{Seen, view_in_tx};
+use crate::ledger::unseen::{Seen, view_in_tx, views_in_tx};
 use crate::ledger::{LedgerError, digest_of};
 
 /// Who made a change: a member, possibly through one of their agent
@@ -128,6 +128,16 @@ pub(in crate::ledger) async fn check_revision(
     } else {
         Err(LedgerError::ChangedSince(current.id))
     }
+}
+
+/// The revision of each of `records` as `access` would be served it now.
+pub(crate) async fn revisions(
+    tx: &mut StoreTx,
+    access: &AccountAccess,
+    records: &[TransactionRecord],
+) -> Result<Vec<Revision>, LedgerError> {
+    let views = views_in_tx(tx, access, records).await?.into_iter();
+    Ok(views.map(|view| view.revision).collect())
 }
 
 /// A transaction.

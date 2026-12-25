@@ -37,6 +37,7 @@ mod deleting;
 mod view;
 
 pub(super) use view::check_revision;
+pub(crate) use view::revisions;
 pub use view::{
     AttributionView, Revision, SourceView, SplitView, TransactionView, TransferLinkRef,
 };

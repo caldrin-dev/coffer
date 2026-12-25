@@ -263,7 +263,15 @@ For each purchase with a record that this import lists and no other does, the fi
   take the purchases rather than a `Plan`. What a deleted one was asked about with is asked about again (M9).
 - **A line of another file may have stood for a record that goes.** That line then gets a record its own import lists and
   none of its lines stands for: there is always one, since it lists as many as it has lines. The schema refuses to delete
-  the record before, so an undo that forgets this fails and loses nothing.
+  the record before, so an undo that forgets this fails and loses nothing. The new record is chosen as an import chooses
+  (§5): one that its purchase shows first. If no purchase shows it, the undo's preview says so: "Another file lists 1
+  entry only as it was before it was merged", with the purchase, where un-merging makes it one of its own again.
+- **The receipt of an undone import says what it kept,** and nothing more of its lines: it proves nothing any more. What
+  it proved stays answered, though: two purchases that it listed both aren't asked about again.
+- **An answer that two purchases are apart doesn't keep one of them.** It goes with the purchase, and the same file later
+  asks again.
+- **A closed account's imports can be undone,** as its purchases can be deleted.
+- A line asked about with 8 purchases that all go isn't asked about a ninth: nothing works out again what a file resembles.
 
 ## 7. What happens on "Add"
 

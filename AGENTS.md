@@ -97,7 +97,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
   which the domain's one rule for the saving (`future/saving.rs`) reads, and `needs_a_look.rs`,
   the one read transaction for what needs a look (buckets, thresholds and the review count), and with
-  `statements.rs`, card statements (with `statements/around.rs`, what is there around a file's lines, and `statements/records.rs`, which purchase shows each record, which record each line of an import stood for, and what that proves of two purchases): the connection an account takes them through (provider `statement`, which
+  `statements.rs`, card statements (with `statements/around.rs`, what is there around a file's lines, and `statements/records.rs`, which purchase shows each record, which record each line of an import stood for, and what that proves of two purchases, and `statements/undo.rs`, which records only one import lists and where another's line goes when its record does): the connection an account takes them through (provider `statement`, which
   `Store`'s reads of connections and provider accounts leave out), what each import lists and the operations asked for.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `listener` (how many connections are
   open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
@@ -214,12 +214,13 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   offers yet (`mod.rs` previews and imports in one transaction, `types.rs` what it takes and answers,
   `worked.rs` works out what a file would do, which purchases on its days it doesn't list, and the plan, a digest of the preview and all the result depends on,
   `standing.rs`, the one place that chooses which record each line of a file stands for, merged purchases' included, once, for the import to store: receipts, merges and the list of possible duplicates read that and never choose again, `resembling.rs` which purchases a new line is listed with as a possible duplicate, `apply/statements.rs` adds the lines and asks about those,
-  and nothing there changes a purchase but whether it may be a duplicate; which line a merged purchase shows is `ledger/duplicates/shown.rs`'s, by the number each import gets and never by a clock);
+  `undoing.rs`, whose `Undoing` alone decides what an undo deletes, gives back and keeps, for its preview and the undo both,
+  and no import changes a purchase but whether it may be a duplicate; which line a merged purchase shows is `ledger/duplicates/shown.rs`'s, by the number each import gets and never by a clock);
   the scheduler, whose worker performs queued runs and whose ticker queues
   scheduled ones, started by `serve`); `canonical` (changes to
   canonical transactions shared by `sync` and `ledger`: imported fields and
   duplicate candidates; `canonical/side_by_side.rs` says whether one bank's two records make two
-  purchases; `canonical/by_hand.rs` asks about purchases entered by hand that a bank
+  purchases; `canonical/untouched.rs` deletes purchases nobody worked on, for an unbinding and an undo; `canonical/by_hand.rs` asks about purchases entered by hand that a bank
   reports too, paired by `coffer_domain::matching::pair_by_hand`, and gives one back to the person
   when its last record is gone); `cli` and
   the `coffer` binary (`src/main.rs`); `cli/server_key.rs` alone decides whether a key goes with

@@ -483,8 +483,9 @@ pub(super) async fn update(
                    way once no bank record explains it: it is flagged `source_removed`, its \
                    `sources` are empty, and no record of it is held for when an unbound provider \
                    account is bound again, since that bind would bring it back. One that still \
-                   holds a record is never deleted by hand: one entered by hand is un-merged \
-                   first. One in a transfer link stays until the link is removed. Send the \
+                   holds a bank's record is never deleted by hand: one entered by hand is \
+                   un-merged first. One that holds records of card statements only is deleted with \
+                   them once every import that lists one is undone. One in a transfer link stays until the link is removed. Send the \
                    `revision` you read as `expected_revision`, so that what someone wrote on it \
                    since isn't deleted unseen. Needs `write` on its account.",
     security(("bearer" = [])),

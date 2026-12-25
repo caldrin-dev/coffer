@@ -17,9 +17,11 @@ use crate::{ProviderAccountRecord, StoreError, StoreTx};
 
 pub use around::{HeldElsewhere, StatementPurchase};
 pub use records::{StatementLine, StatementProof, StatementRecord};
+pub use undo::MovedLine;
 
 mod around;
 mod records;
+mod undo;
 
 /// The provider of a connection that statements feed. No bank is behind it, so
 /// [`crate::Store`]'s reads of connections and provider accounts leave it out.

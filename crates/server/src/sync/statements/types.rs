@@ -150,7 +150,34 @@ pub struct Receipt {
     /// Its purchases that the file lists only as they were before a person merged them.
     pub listed_as_before: Vec<TransactionId>,
     pub imported_at: Timestamp,
+    /// Once it is undone, the receipt says nothing more of its lines: `to_check` counts those of
+    /// `kept`, and the lists above are empty.
     pub undone_at: Option<Timestamp>,
+    /// The purchases that stayed when it was undone, and still do, since a person had worked on
+    /// them or merged them.
+    pub kept: Vec<TransactionId>,
+}
+
+/// What undoing an import would do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UndoPreview {
+    /// To send back with the undo, which is refused if it would do something else by then, or if
+    /// one of its purchases changed. Empty for an import that is undone already.
+    pub plan: String,
+    pub import: StatementImportId,
+    pub account: AccountId,
+    /// How many purchases go: only this import lists them, and nobody worked on them.
+    pub removed: u32,
+    /// The purchases that stay since a person worked on them or merged them, though no other
+    /// import lists all of them.
+    pub kept: Vec<TransactionId>,
+    /// The purchases that a person entered by hand and that are theirs again, as entered.
+    pub returned: Vec<TransactionId>,
+    /// How many purchases stay since another import lists them.
+    pub in_another_file: u32,
+    /// The purchases that another file lists from then on only as they were before a person merged
+    /// them, since the equal one it was about goes. Un-merging makes that line a purchase again.
+    pub left_as_before: Vec<TransactionId>,
 }
 
 /// The answer to an import.
