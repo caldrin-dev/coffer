@@ -131,8 +131,8 @@ pub struct TransactionQuery {
     min_amount: Option<i64>,
     /// Only signed amounts of at most this many minor units.
     max_amount: Option<i64>,
-    /// 1 to 100 characters of the description, payee, notes or order number. Case is ignored for
-    /// ASCII letters only; `%`, `_` and `\` match literally.
+    /// 1 to 100 characters of the description, payee, notes or order number. Only ASCII
+    /// case is ignored; `%`, `_` and `\` match literally.
     #[param(value_type = Option<String>, min_length = 1, max_length = 100)]
     q: Option<SearchText>,
     /// The `next` cursor of the previous page.
@@ -243,8 +243,7 @@ pub struct MergeRequest {
     pub duplicate: TransactionId,
     /// Merge even though the duplicate has notes, splits, a review, an
     /// assignee, an edited payee, a transfer link or a bill link, discarding them
-    /// (default `false`). When people gave the two different orders, only a person discards the
-    /// duplicate's, and with both revisions: without them it is a 422.
+    /// (default `false`).
     #[serde(default)]
     pub discard_duplicate_state: bool,
     /// The `revision` the transaction named in the path had when it was read: if it has changed
@@ -609,6 +608,11 @@ pub(super) async fn batch(
                                       it. Read both again and decide again.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
+        (status = 422, description = "A submitted value is not acceptable. So is \
+                                      `discard_duplicate_state` without both revisions, from a \
+                                      token without `everything`, and from anyone, a person \
+                                      included, where it discards a person's list of orders.",
+         body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub(super) async fn merge(

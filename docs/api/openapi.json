@@ -9019,7 +9019,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "1 to 100 characters of the description, payee, notes or order number. Case is ignored for\nASCII letters only; `%`, `_` and `\\` match literally.",
+            "description": "1 to 100 characters of the description, payee, notes or order number. Only ASCII\ncase is ignored; `%`, `_` and `\\` match literally.",
             "required": false,
             "schema": {
               "type": "string",
@@ -10141,7 +10141,7 @@
             }
           },
           "422": {
-            "description": "A submitted value is not acceptable.",
+            "description": "A submitted value is not acceptable. So is `discard_duplicate_state` without both revisions, from a token without `everything`, and from anyone, a person included, where it discards a person's list of orders.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16644,7 +16644,7 @@
         "properties": {
           "discard_duplicate_state": {
             "type": "boolean",
-            "description": "Merge even though the duplicate has notes, splits, a review, an\nassignee, an edited payee, a transfer link or a bill link, discarding them\n(default `false`). When people gave the two different orders, only a person discards the\nduplicate's, and with both revisions: without them it is a 422."
+            "description": "Merge even though the duplicate has notes, splits, a review, an\nassignee, an edited payee, a transfer link or a bill link, discarding them\n(default `false`)."
           },
           "duplicate": {
             "$ref": "#/components/schemas/TransactionId",

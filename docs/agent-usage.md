@@ -562,6 +562,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   member said of it, nor a token without `everything` what anyone did.
   **A token without `everything`** merges only two of which one lists the other in `duplicate_candidates`
   (403 otherwise), and sends both revisions with `discard_duplicate_state` (422 otherwise).
+  When people gave the two different orders, only a person discards the duplicate's, with `discard_duplicate_state`
+  and both revisions: without them a person, like a token, gets a 422.
   If both were entered by hand, the one you name as the target is kept, and the other is deleted only with
   `discard_duplicate_state`. An un-merge takes out bank records alone, so what was typed can't come back.
   Two that each hold a posted record of one connection are two purchases and are refused (422), unless its
