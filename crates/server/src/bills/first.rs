@@ -396,7 +396,7 @@ async fn match_eras(
                 paying,
                 ..
             } => {
-                links.extend(left);
+                links.extend(left.iter().map(BillPaymentRecord::link));
                 taken.extend(paying);
             }
             ReadItem::Whole(bills) => {

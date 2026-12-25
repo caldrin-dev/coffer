@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use jiff::civil::Date;
 
 use super::SAID_FROM_DAYS;
-use super::book::{Book, days_from};
-use super::may_be::{Candidates, candidates};
+use super::book::days_from;
+use super::may_be::Candidates;
+use super::offers::Offers;
 use super::state::{Bill, BillState, to_minor};
 use super::types::BillId;
 use crate::ids::PlannedItemId;
@@ -38,7 +39,7 @@ pub struct UnpaidAmount {
 }
 
 pub(super) fn unpaid(
-    book: &Book<'_>,
+    offers: &mut Offers<'_, '_>,
     bills: &BTreeMap<BillId, Bill>,
     day: Date,
 ) -> Vec<BillUnpaid> {
@@ -53,13 +54,14 @@ pub(super) fn unpaid(
         if days_from(first, day) < SAID_FROM_DAYS {
             continue;
         }
+        let book = offers.book;
         let standing = bills.iter().filter_map(|bill| book.bills.get(&bill.id));
         out.push(BillUnpaid {
             item,
             dates: bills.len(),
             first,
             amounts: amounts(&bills),
-            may_be_paid_by: candidates(book, &standing.collect::<Vec<_>>()),
+            may_be_paid_by: offers.of(&standing.collect::<Vec<_>>()),
         });
     }
     out

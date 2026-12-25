@@ -9,8 +9,11 @@
 //! bill and whether it is closed, `matching` which payment pays which bill, `may_be` which
 //! payments are offered for an open bill and why they weren't linked, `state` builds [`Bills`],
 //! `caution` the one caution of an item, `budgets` what payments take off budgets (rule 7), and
-//! `common_words` the words to help choose a name.
+//! `common_words` the words to help choose a name. So that years of open bills don't each walk past
+//! every payment, `offers` finds the payments to offer and `asked` those in question by their day
+//! and amount, on the shelves of `shelf`.
 
+mod asked;
 mod book;
 mod budgets;
 mod caution;
@@ -18,6 +21,8 @@ mod common_words;
 mod matching;
 mod may_be;
 mod names;
+mod offers;
+mod shelf;
 mod state;
 #[cfg(test)]
 mod tests;

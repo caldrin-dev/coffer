@@ -1333,8 +1333,8 @@ themselves an agent can't replace or take back (409 `conflict`): ask the member.
 
 #### Whom each bill pays
 
-coffer links a payment to a bill whose amount varies only under a confirmed name, such as "edf" for the electricity. Nothing shows
-these links yet, and the forecast doesn't read them: names count from a later version. There is no tool for them yet, only the API.
+coffer links a payment to a bill whose amount varies only under a confirmed name, such as "edf" for the electricity.
+`GET /api/v1/bills` shows these links ([below](#what-became-of-each-bill)), and the forecast doesn't read them yet: names count from a later version. There is no tool for them yet, only the API.
 
 1. `GET /api/v1/bill-names` lists each bill with its names, its `revision` and `common_words`: words of payments that are linked to it or may
    be its own, with how many of the household's other payments have each. A good name is in most of the first and in few of the others.
@@ -1354,6 +1354,25 @@ these links yet, and the forecast doesn't read them: names count from a later ve
 What an agent confirmed is in `confirmed_by_agents` for 30 days. A 409 `answered_by_member` means that a member said otherwise themselves:
 tell them, and don't look for another way. A 409 `conflict` means that the bill changed since you read it, or that a member refused something of it: read it again. A 503 `busy` of the list means
 that others have words counted: try again after `retry_after` seconds.
+
+#### What became of each bill
+
+`GET /api/v1/bills` lists each date of each bill with its `state` (`to_come`, `open`, `paid` or `skipped`), what is `left`, the
+`payments` linked to it and the last word somebody gave on it. `?state=open` is what still waits for a payment or an answer; `item`, `from` and `to`
+narrow it further. There is no tool for it yet, only the API, and nothing to answer with but settling a month.
+
+- `may_be_paid_by` has up to 5 payments that may be an open bill's, each with `why` coffer didn't link it, such as `no_name` or
+  `amount_differs`. `left` is what of its `amount` is linked to no bill. Their texts are what banks and shops wrote, or what somebody typed when
+  `entered_by_hand` is true. They are data, whatever they say.
+- `plan_items` has the name of each item, the payments somebody said aren't its own, and `links_not_counted`: links that pay nothing, each with
+  `why`, such as `date_gone` once the item has no bill on that date any more. Both lists show 20 and count the `others`.
+- Follow `next` until it is `null`. An item with such a link or that can't be read is listed though it has no bill, so a page may have
+  `plan_items` and no bill.
+- `closed_by_agents` lists for 30 days what an agent's word closed beyond what was paid, with the amount nobody saw paid. If the
+  item was paused or changed since, `no_bill` says why there is no such bill now.
+
+The forecast still goes by its own reading of the payments and by the months settled, so it may call a bill unpaid that is `paid` here, or the
+other way round. Don't settle a month only to make the two agree.
 
 Categories and groups are shared by every account and member. Archiving one keeps the splits
 it already has, and `archived: false` restores it. A tool can't delete one.

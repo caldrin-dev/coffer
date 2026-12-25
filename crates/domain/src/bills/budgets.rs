@@ -14,16 +14,14 @@
 //! category share what is spent in it.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
+use super::asked::{Asked, pool};
 use super::book::{Book, Paid};
-use super::may_be::may_be;
-use super::state::Bill;
-use super::types::BillId;
 use crate::ids::{CategoryId, TransactionId};
-use crate::money::{Currency, Money};
+use crate::money::Money;
 
 /// What a payment takes off the budgets of one category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,15 +33,6 @@ pub struct BudgetSpending {
     pub amount: Money,
 }
 
-/// The spending of one category in one month, by the month's first day.
-type Pool = (Option<CategoryId>, Currency, Date);
-
-fn pool(paid: &Paid<'_>, category: Option<CategoryId>) -> Pool {
-    let payment = paid.payment;
-    let month = payment.posted_on.first_of_month();
-    (category, payment.amount.currency, month)
-}
-
 /// What a payment has in one category that is linked to nothing.
 struct Share<'a> {
     paid: &'a Paid<'a>,
@@ -53,8 +42,8 @@ struct Share<'a> {
     excess: i128,
 }
 
-pub(super) fn spending(book: &Book<'_>, bills: &BTreeMap<BillId, Bill>) -> Vec<BudgetSpending> {
-    let mut asked = Asked::new(book, bills);
+/// `asked` are the payments in question.
+pub(super) fn spending(book: &Book<'_>, mut asked: Asked) -> Vec<BudgetSpending> {
     let mut shares = shares(book, &asked.least_held);
     let mut by_excess: Vec<_> = shares.iter_mut().filter(|one| one.excess > 0).collect();
     // Equal ones stay in the order of the book.
@@ -81,39 +70,6 @@ pub(super) fn spending(book: &Book<'_>, bills: &BTreeMap<BillId, Bill>) -> Vec<B
         })
     });
     spent.collect()
-}
-
-/// The payments in question.
-struct Asked {
-    /// For the place of each, the least that a held bill it may be still holds.
-    least_held: BTreeMap<usize, i128>,
-    /// How many held bills those of each pool may be.
-    bills_in: BTreeMap<Pool, usize>,
-}
-
-impl Asked {
-    fn new(book: &Book<'_>, bills: &BTreeMap<BillId, Bill>) -> Self {
-        let mut least_held = BTreeMap::new();
-        let mut bills_in = BTreeMap::new();
-        for bill in bills.values().filter(|bill| bill.is_held) {
-            let held = i128::from(bill.held_minor);
-            let mut pools = BTreeSet::new();
-            for at in may_be(book, &book.bills[&bill.id]) {
-                let known = least_held.entry(at).or_insert(held);
-                *known = held.min(*known);
-                let paid = &book.payments[at];
-                let parts = paid.payment.parts.iter();
-                pools.extend(parts.map(|part| pool(paid, part.category)));
-            }
-            for pool in pools {
-                *bills_in.entry(pool).or_default() += 1;
-            }
-        }
-        Self {
-            least_held,
-            bills_in,
-        }
-    }
 }
 
 fn shares<'a>(book: &'a Book<'a>, least_held: &BTreeMap<usize, i128>) -> Vec<Share<'a>> {

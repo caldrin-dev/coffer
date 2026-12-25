@@ -288,7 +288,17 @@ listed with a way to undo it, and a member's word stands above theirs:
 a transaction they can't read. A token that doesn't see every account can no longer settle a month, as it already
 can't read the forecast.
 
-- `GET /api/v1/bills?state=open&item=&from=&to=`: the bills, paged, each item with a `revision`.
+- `GET /api/v1/bills?state=open&item=&from=&to=`: the bills, paged, each item with a `revision`. The bills come by item and then by date,
+  `to` leaves its own day out, and `next` is the cursor. Beside them each item of the page has what is said of it rather than of one date: its
+  `revision`, the payments refused for it and its links that count for nothing, with why. Of both
+  lists 20 are shown and the others counted. An item with such a link, one that can't be read and the item asked for are listed even when none of their
+  bills is: each then takes a bill's place on the page of its id, so `limit` bounds a page. A goal has no bills, so asking for one is a 404, as for an unknown item.
+  A payment that may be a bill's is shown with its amount and with what is `left` of it, and with whether somebody typed it in.
+  The `revision` is a digest of all that is shown of the item, of every bill of it, on the page or not, and of every stored answer, one to a date that has no bill now too: a new candidate, a date that came and
+  a bank's changed text move it too, since an answer may have rested on them. A name, a note and another item's bills don't.
+  `closed_by_agents` has what agents closed beyond what was paid, for 30 days, from their stored answers: a bill that is gone since, as its item was
+  paused or changed, stays listed with why. Those of a deleted item go with it, and the audit log has them. Whether a bill is held is said, and not yet how much of it, as covers
+  are divided by date only from step 9.
 - `PUT /api/v1/plan-items/{item}/bills`: answers for one item, all or nothing. It may name the `revision` it was
   decided on, and an agent must. If the bills have changed since, it is a 409 `conflict` and nothing is written.
 - "Paid another way" while payments may be its own is a 409 that names them, until each is refused.
@@ -613,7 +623,7 @@ Each step is one pull request. Main may release after every step but 8, which wa
 | 5. **The first matching,** as a job, and the openings of budgets | Nothing |
 | 6. **Names:** API, confirmed by a member or an agent, the list of what agents confirmed, and the form. Marking a bill approximate answers with what it closes and frees (§7). A later change of its values already keeps the mark (step 3). Security review. The new bills can now be compared with today's answers on a real household, which is a gate | The form, which says that names count from a later version |
 | 7. **Every reader reads `Bills`,** still built by today's rules: forecast, free money, projection, buckets, needs a look, closed months, rollovers, plan report. `forecast/todays_bills.rs` is the one builder, and `bills/todays.rs` holds what only today's rules say. What bills take off this month's budgets has two answers there, the forecast's and the rollovers', until step 9 | Nothing: every existing test passes unchanged |
-| 8. **Answers:** the bills API, `paid_outside_from`, whose writer refuses an agent's change of a member's link, answer or refusal, by settling a month too. Security review. **No release.** **Condition:** this is the first step that shows links, so whoever gives them to `Bills` leaves out coffer's own to dates that are gone, as the matching does. `Bills` would otherwise take their payments out of spending, where they belong until the date comes back or they pay another bill (§7). A test says so | Answers that the forecast doesn't read yet |
+| 8. **Answers:** the bills API (the reading first, then the writing: `PUT` and `DELETE`), `paid_outside_from`, whose writer refuses an agent's change of a member's link, answer or refusal, by settling a month too. Security review. **No release.** **Condition:** this is the first step that shows links, so whoever gives them to `Bills` leaves out coffer's own to dates that are gone, as the matching does. `Bills` would otherwise take their payments out of spending, where they belong until the date comes back or they pay another bill (§7). A test says so | Answers that the forecast doesn't read yet |
 | 9. **The builder is swapped:** `Bills` comes from links, answers and pauses, with covers by date (`cover_dates`). The cautions and the forecast page change, and an approximate bill says "paid 30 of about 100" (§8) (a breaking API change), and the new MCP tools replace the settlement tools. I1, I2, I4 and I6 run over the whole | The new rules |
 | 10. **Clean up.** Before the settlements' table is dropped, this step lists every row left in `settlements_to_answer`, those without an answer, those that ended before they gave one and those that can't be read, and says what becomes of each: nothing else remembers them. The old matching, the settlement endpoints and their table go, with `settlements_to_answer`, R9a to R9c are rewritten, the agent guide says how to answer | The old endpoints are gone |
 

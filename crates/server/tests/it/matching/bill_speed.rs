@@ -17,6 +17,7 @@ use coffer_domain::plan::{
 };
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::{Description, SplitInput, TransactionOrigin};
+use coffer_server::ledger::bills::BillFilter;
 use coffer_server::ledger::plan_items::PlannedItemPatch;
 use coffer_server::ledger::transactions::TransactionPatch;
 use coffer_store::{BillNameRecord, BillNameState, NewPlannedItem, NewTransaction, SaidBy};
@@ -162,6 +163,38 @@ async fn one_edit_after_five_years_of_100_bills() {
     }
     println!("a linked payment filed: {:.1?}", median(filings));
     println!("a planned amount: {:.1?}", median(plans));
+}
+
+/// The first page of 100 bills after five years and 20,000 purchases that nobody filed: with each
+/// bill paid, with 10 of them never paid, and with none paid, when each of 6,000 dates may have been
+/// paid by any purchase since. And free money beside it, which today's rules answer.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn the_bills_after_five_years() {
+    for paid in [100, 90, 0] {
+        let world = world().await;
+        let checking = account(&world).await;
+        let category = super::category(&world, "Bills").await;
+        plan(&world, category, 100, false, date(2021, 11, 10)).await;
+        history_of(60, &world, checking.id, paid, 20_000 / 60 + 1).await;
+        let all = BillFilter::default();
+        let (mut lists, mut forecasts, mut listed) = (Vec::new(), Vec::new(), 0);
+        for _ in 0..5 {
+            let started = Instant::now();
+            let page = world.ledger.list_bills(&world.alice, &all);
+            listed = page.await.unwrap().items.len();
+            lists.push(started.elapsed());
+            let started = Instant::now();
+            world.ledger.free_money(&world.alice).await.unwrap();
+            forecasts.push(started.elapsed());
+        }
+        println!(
+            "{paid} of 100 bills paid, {listed} listed: {:.1?}, free money: {:.1?}",
+            median(lists),
+            median(forecasts)
+        );
+    }
 }
 
 /// The `months` up to October 2026.

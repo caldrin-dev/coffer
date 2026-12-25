@@ -20,7 +20,9 @@ mod links;
 mod matching;
 mod names;
 mod need;
+mod plain;
 mod properties;
+mod speed;
 mod words;
 
 fn usd(minor_units: i64) -> Money {

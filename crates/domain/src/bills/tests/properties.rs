@@ -9,8 +9,8 @@ use proptest::prelude::{Just, Strategy, any, prop_oneof};
 use proptest::{collection, option, prop_assert, prop_assert_eq, proptest};
 
 use super::Home;
+use super::plain::may_be;
 use crate::bills::book::Book;
-use crate::bills::may_be::may_be;
 use crate::bills::{
     BillId, BillLink, BillSaid, BillState, BillsInput, LinkBasis, PaymentPart, SAID_FROM_DAYS,
     match_payments,
@@ -165,7 +165,7 @@ fn said() -> impl Strategy<Value = Said> {
     (0_usize..4, 0_usize..3, said)
 }
 
-fn bill_at(home: &Home, item: usize, date: usize) -> Option<BillId> {
+pub(super) fn bill_at(home: &Home, item: usize, date: usize) -> Option<BillId> {
     let item = home.input.items.get(item)?;
     Some(BillId {
         item: item.item,

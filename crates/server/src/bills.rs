@@ -16,6 +16,7 @@ mod kept;
 pub(crate) mod naming;
 mod said;
 mod standing;
+pub(crate) mod stored;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
@@ -245,6 +246,7 @@ impl Household {
         for one in &self.read {
             match one {
                 ReadItem::Failing { links, paying, .. } => {
+                    let links = links.iter().map(BillPaymentRecord::link);
                     parted.kept.extend(links);
                     parted.taken.extend(paying);
                 }

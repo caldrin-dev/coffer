@@ -1749,7 +1749,7 @@ month. The same transaction writes an answer on each date the item has in that m
 them back when somebody takes back the settlement, but not when a change of plan ends it, nor any that an earlier settlement gave, in the tables of the
 [bill matching design](2026-12-23-coffer-bill-matching-design.md) §5: `bill_payments`,
 `bill_answers`, `bill_refusals`, `bill_names` and `bill_amounts`, with each item's `owed_from`
-and `planned_item_pauses`. Nothing reads those yet. A settlement never changes the item and is deleted with it. Only a recurring bill or a one-off
+and `planned_item_pauses`. `GET /api/v1/bills` shows them, and no calculation reads them yet. A settlement never changes the item and is deleted with it. Only a recurring bill or a one-off
 going out may be settled: a budget is reduced by spending, a goal has links, and income has
 no bill to mark paid. What a bill is, is read from the version in force in the month settled,
 not today's; a one-off is read as said below. An item settled for this month can't become a budget or income in it until that
