@@ -383,6 +383,28 @@ async fn members_words_stand(is_weekly: bool, turns: Vec<Move>) {
     }
 }
 
+/// Turns that once left a link that wasn't the member's: an agent ends the rent in November, and
+/// Alice says that what paid it was all of it, that it is still owed, and at once that the payment
+/// may pay again and was all of it.
+#[tokio::test]
+async fn a_bill_owed_again_and_then_paid_in_full_is_whole_the_members() {
+    let turn = |kind, by_agent| Move {
+        kind,
+        payment: 0,
+        on: 0,
+        by_agent,
+    };
+    let still_owed = 6;
+    let ends_in_november = 17;
+    let turns = vec![
+        turn(ends_in_november, true),
+        turn(ALL_OF_IT, false),
+        turn(still_owed, false),
+        turn(ALLOWS_ALL_OF_IT, false),
+    ];
+    members_words_stand(false, turns).await;
+}
+
 // A member and an agent take turns in every way there is to say something of a bill or to change
 // what it rests on. After each of the agent's, every word of the member's is as it was, and so is
 // each bill they answered for, on the day it has since. Two tests, so that they run side by side.
