@@ -325,14 +325,12 @@ impl Household {
             unread: &unread,
         };
         let (stand, mut judged) = self.those_that_stand(judged, &beside);
-        for JudgedLink { link, name } in &stand {
-            tx.judge_link_again(link, None).await?;
-            tx.rest_link_on_name(link, name.as_ref()).await?;
+        for JudgedLink { link, name } in stand {
+            tx.judge_link_again(&link, None).await?;
+            tx.rest_link_on_name(&link, name.as_ref()).await?;
+            let is_gone = self.is_gone(&link);
+            if is_gone { &mut gone } else { &mut kept }.push(link);
         }
-        let stand = stand.into_iter().map(|one| one.link);
-        let (none, stay): (Vec<_>, Vec<_>) = stand.partition(|link| self.is_gone(link));
-        gone.extend(none);
-        kept.extend(stay);
         let again = self.paid_again(tx, &left_out, &mut kept, &mut payments, &unread);
         judged.extend(again.await?);
         let held = kept.iter().filter(|link| is_unread(link));
