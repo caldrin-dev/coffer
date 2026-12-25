@@ -2,12 +2,14 @@
 //! the OpenAPI document.
 
 use axum::http::Method;
+use axum::middleware::map_request;
 use utoipa::IntoResponses as _;
-use utoipa::openapi::path::Operation;
-use utoipa::openapi::{OpenApi, RefOr};
-use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
+use utoipa::openapi::path::{Operation, ParameterBuilder, ParameterIn, Paths};
+use utoipa::openapi::schema::Type;
+use utoipa::openapi::{Header, ObjectBuilder, OpenApi, RefOr};
+use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter, UtoipaMethodRouterExt as _};
 
-use super::openapi;
+use super::{openapi, state_tags};
 use crate::http::AppState;
 use crate::http::problem::{LateBodyProblem, PlacesProblem};
 use crate::http::routes::{Class, Classes, Routes};
@@ -33,13 +35,27 @@ impl ApiRouter {
     }
 
     /// Adds one operation of `class`: `utoipa_axum::routes!` of one handler, documented by
-    /// its `#[utoipa::path]`.
+    /// its `#[utoipa::path]`. The phone app gets a `GET`'s answer with the household's state
+    /// (`state_tags.rs`), so it may depend on what is stored and on the household's day, never
+    /// on the time of day.
     #[must_use]
+    pub(super) fn op(self, class: Class, mut routes: UtoipaMethodRouter<AppState>) -> Self {
+        document_tags(&mut routes.1);
+        self.add(class, routes)
+    }
+
+    /// As [`Self::op`], for a `GET` whose answer follows the clock or shows when a credential
+    /// was last used, or that refuses the phone app: it carries no state.
+    #[must_use]
+    pub(super) fn op_untagged(self, class: Class, routes: UtoipaMethodRouter<AppState>) -> Self {
+        self.add(class, routes.layer(map_request(state_tags::untagged)))
+    }
+
     #[expect(
         clippy::disallowed_methods,
         reason = "the one place an API operation is routed, with its class"
     )]
-    pub(super) fn op(mut self, class: Class, routes: UtoipaMethodRouter<AppState>) -> Self {
+    fn add(mut self, class: Class, routes: UtoipaMethodRouter<AppState>) -> Self {
         let mut added = 0;
         for (path, item) in &routes.1.paths {
             let operations = [
@@ -71,6 +87,43 @@ impl ApiRouter {
         document_what_layers_answer(&mut document, &self.classes);
         let classed = Routes::classed(router, self.classes);
         (classed.body_limit(BODY_LIMIT), document)
+    }
+}
+
+/// Documents the tag that one layer gives every `GET` with a credential.
+fn document_tags(paths: &mut Paths) {
+    for operation in paths
+        .paths
+        .values_mut()
+        .filter_map(|path| path.get.as_mut())
+        .filter(|operation| operation.security.is_some())
+    {
+        let responses = &mut operation.responses.responses;
+        let tag = || {
+            let mut header = Header::new(ObjectBuilder::new().schema_type(Type::String));
+            header.description = Some(
+                "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was \
+                 read. Only for the phone app, never for an agent token. Sent back in \
+                 `If-None-Match` while it still holds, it gets a `304` without a body."
+                    .to_owned(),
+            );
+            header
+        };
+        if let Some(RefOr::T(answer)) = responses.get_mut("200") {
+            answer.headers.insert("ETag".to_owned(), RefOr::T(tag()));
+        }
+        // The `304` is only in words: among the responses, a client of the last release would
+        // meet a success it doesn't know, which `api_grows.py` refuses.
+        let held = ParameterBuilder::new()
+            .name("If-None-Match")
+            .parameter_in(ParameterIn::Header)
+            .description(Some(
+                "Only for the phone app: the `ETag` of the answer it kept. While it holds, the \
+                 answer is a `304` without a body. Ignored from an agent token.",
+            ))
+            .schema(Some(ObjectBuilder::new().schema_type(Type::String)));
+        let parameters = operation.parameters.get_or_insert_default();
+        parameters.push(RefOr::T(held.build()));
     }
 }
 

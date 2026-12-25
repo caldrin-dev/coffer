@@ -25,6 +25,9 @@ pub struct BillsTouched {
     pub unreadable: BTreeSet<String>,
 }
 
+/// A row of `bills_to_match`: its item, its transaction, since when it fails and whether it waits.
+type Note = (Option<String>, Option<String>, Option<i64>, i64);
+
 impl Store {
     /// Whether anything is noted to be matched, what waits included.
     ///
@@ -40,12 +43,41 @@ impl Store {
 }
 
 impl StoreTx {
-    /// Has this transaction's commit look again at what waits.
+    /// Looks again at what waits, and says whether that changed anything. If not, drop this
+    /// transaction: its rows were written and end as they were, which a commit counts as a change.
+    ///
+    /// Every link made or taken back is audited, and what is or isn't left to match is noted, so
+    /// one of the two tells of any change an answer could show.
     ///
     /// # Errors
     ///
-    /// Backend failures.
-    pub async fn wake_waiting_bills(&mut self) -> Result<(), StoreError> {
+    /// Backend failures, or half a matching that can't be taken back.
+    pub async fn match_waiting_bills(&mut self) -> Result<bool, StoreError> {
+        let before = (self.every_note().await?, self.last_audited().await?);
+        self.wake_waiting_bills().await?;
+        self.match_bills().await?;
+        Ok((self.every_note().await?, self.last_audited().await?) != before)
+    }
+
+    async fn every_note(&mut self) -> Result<Vec<Note>, StoreError> {
+        sqlx::query_as(
+            "SELECT item_id, transaction_id, failing_since, waits FROM bills_to_match \
+             ORDER BY item_id, transaction_id",
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)
+    }
+
+    /// The audit log's last row. It only grows, so another one is last after any entry.
+    async fn last_audited(&mut self) -> Result<Option<i64>, StoreError> {
+        sqlx::query_scalar("SELECT max(rowid) FROM audit_events")
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)
+    }
+
+    async fn wake_waiting_bills(&mut self) -> Result<(), StoreError> {
         sqlx::query("UPDATE bills_to_match SET waits = 0 WHERE waits = 1")
             .execute(&mut *self.tx)
             .await

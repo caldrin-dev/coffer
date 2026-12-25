@@ -50,13 +50,7 @@ impl Store {
     pub async fn begin_read(&self) -> Result<StoreTx, StoreError> {
         let connection = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
         let tx = OpenTx::new(connection, None).begin().await?;
-        let writer = Writer::System;
-        let matcher = std::sync::Arc::clone(&self.matcher);
-        Ok(StoreTx {
-            tx,
-            writer,
-            matcher,
-        })
+        StoreTx::begun(tx, Writer::System, std::sync::Arc::clone(&self.matcher)).await
     }
 }
 

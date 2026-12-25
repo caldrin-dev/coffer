@@ -585,7 +585,8 @@ pub async fn match_first(
         .await
 }
 
-/// Matches what waits in `store`, in a transaction of its own. Takes no lock when nothing does.
+/// Matches what waits in `store`, in a transaction of its own. Takes no lock when nothing does,
+/// and commits only what changed something: the phone app loads everything again after a commit.
 ///
 /// # Errors
 ///
@@ -595,6 +596,8 @@ pub async fn look_again(store: &Store) -> Result<(), StoreError> {
         return Ok(());
     }
     let mut tx = store.begin().await?;
-    tx.wake_waiting_bills().await?;
-    tx.commit().await
+    if tx.match_waiting_bills().await? {
+        tx.commit().await?;
+    }
+    Ok(())
 }

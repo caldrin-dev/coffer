@@ -17,7 +17,7 @@ const DOCUMENT: &str = include_str!("../../../../docs/api/openapi.json");
 const OPERATIONS: &[(&str, &str)] = &[
     (
         "read",
-        "getAppSession getMe getHouseholdSettings listThresholds listMembers listAudit
+        "getChanges getAppSession getMe getHouseholdSettings listThresholds listMembers listAudit
          listAccounts getAccount listBalances listCategories listRules getRule listTransactions
          countReviewQueue getTransaction getTransferLink listTransferCandidates listPlanItems
          getPlanItem listCovers getFxCoverage getFxRates listManualRates listConnections

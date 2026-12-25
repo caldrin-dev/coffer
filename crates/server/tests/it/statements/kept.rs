@@ -267,8 +267,16 @@ async fn an_import_changes_no_balance() {
 #[tokio::test]
 async fn no_log_or_error_says_what_a_file_holds() {
     let world = world().await;
-    let secrets = ["QUOKKA", "Wombat", "Numbat", "7319", "73.19", "Bandicoot"];
-    let line = "2026-11-29,2026-11-30,QUOKKA,Wombat,Bought,73.19,Numbat";
+    // The amount is long, so that no id or time in the log holds its digits by chance.
+    let secrets = [
+        "QUOKKA",
+        "Wombat",
+        "Numbat",
+        "7319462851",
+        "73194628.51",
+        "Bandicoot",
+    ];
+    let line = "2026-11-29,2026-11-30,QUOKKA,Wombat,Bought,73194628.51,Numbat";
     let marker = log_marker();
     let text = file(&[line]);
     let into = Target::New {
