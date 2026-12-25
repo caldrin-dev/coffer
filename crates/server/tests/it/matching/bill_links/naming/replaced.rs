@@ -133,6 +133,42 @@ async fn only_a_payment_the_new_name_does_not_fit_leaves_its_bill() {
     assert!(rent.all_close().await);
 }
 
+/// Two records of one payment are merged, and the one kept shows a text that has no name of the
+/// bill. The other's record came with the link, and still says whose the payment is. A name that
+/// fits neither text opens the bill.
+#[tokio::test]
+async fn a_bill_paid_by_two_merged_records_stays_paid_under_another_name_that_fits_either() {
+    let rent = Rent::electricity(&[]).await;
+    let gone = rent.pay(NOV_1, 3_000).await;
+    rent.reads(gone, COMPANY).await;
+    let kept = rent.pay("2026-11-02", 3_000).await;
+    rent.reads(kept, "Grocer").await;
+    for one in [gone, kept] {
+        rent.keeps_record(one).await;
+    }
+    let paid = linked(&[(NOV_1, 3_000)]);
+    assert_eq!(rent.by_date().await, paid);
+    let ledger = rent.world.server.app_state().ledger;
+    let merged = ledger.merge(&rent.world.alice, kept, gone, true).await;
+    merged.unwrap();
+    assert_eq!(rent.by_date().await, paid);
+
+    let opened = rent.replace("company", true).await;
+
+    assert_eq!(opened, [] as [Value; 0]);
+    assert_eq!(rent.by_date().await, paid);
+    assert!(rent.all_close().await);
+    let link = rent.stored().await.payments[0].link();
+    assert_eq!(link.transaction, kept);
+    let mut tx = rent.world.server.store.begin_read().await.unwrap();
+    let name = tx.name_behind_link(&link).await.unwrap();
+    assert_eq!(name.as_deref(), Some("company"), "what it rests on now");
+    drop(tx);
+
+    assert_eq!(rent.replace("power", false).await, [json!(NOV_1)]);
+    assert_eq!(rent.by_date().await, []);
+}
+
 /// Another bill's name fits the payments too. New ones would be linked to neither, but nobody said
 /// that these are the other's.
 #[tokio::test]

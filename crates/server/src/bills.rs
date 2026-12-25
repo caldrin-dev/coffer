@@ -287,15 +287,14 @@ impl Household {
         let is_unread = |link: &BillLink| {
             !unreadable.is_empty() && unreadable.contains(&link.transaction.to_string())
         };
-        let (stay, judged): (Vec<_>, Vec<_>) = judged.into_iter().partition(is_unread);
+        let (stay, mut judged): (Vec<_>, Vec<_>) = judged.into_iter().partition(is_unread);
         kept.extend(stay);
         // What still stands is as if nothing had touched it, before anything is matched.
-        let stand = self.those_that_stand(&judged, &payments);
+        let stand = self.those_that_stand(tx, &judged, &payments).await?;
         for link in &stand {
             tx.judge_link_again(link, None).await?;
             self.rest_on_name(tx, link).await?;
         }
-        let mut judged = judged;
         judged.retain(|link| !stand.contains(link));
         let (none, stay): (Vec<_>, Vec<_>) = stand.into_iter().partition(|link| self.is_gone(link));
         gone.extend(none);
@@ -353,19 +352,34 @@ impl Household {
     /// Those of `judged` that stand, by what their own payment among `rows`, bill and names are now.
     /// No other link has a say in it but for how much of the bill it pays. One somebody refused
     /// doesn't stand, nor one by amount whose payment counts towards a goal.
-    fn those_that_stand(&self, judged: &[BillLink], rows: &[PaymentRow]) -> Vec<BillLink> {
+    ///
+    /// A name may fit any text the bank wrote of the payment: a merge gives a link to the one kept,
+    /// and with it the record whose text the name was read in.
+    async fn those_that_stand(
+        &self,
+        tx: &mut StoreTx,
+        judged: &[BillLink],
+        rows: &[PaymentRow],
+    ) -> Result<Vec<BillLink>, StoreError> {
         let by_name = judged.iter().filter(|link| link.basis == LinkBasis::Name);
         let by_name: Vec<BillLink> = by_name.copied().collect();
         let of: BTreeSet<_> = judged.iter().map(|link| link.transaction).collect();
-        let rows = rows.iter().filter(|row| of.contains(&row.transaction));
-        let payments = input::payments(rows.cloned().collect(), &by_name);
+        // Each payment once for each of its texts.
+        let mut read = Vec::new();
+        for row in rows.iter().filter(|row| of.contains(&row.transaction)) {
+            let texts = tx.bank_texts_of(row.transaction).await?.into_iter();
+            read.extend(texts.map(|(payee, description)| PaymentRow {
+                payee,
+                description,
+                ..row.clone()
+            }));
+        }
+        let payments = input::payments(read, &by_name);
         let stands = |link: &&BillLink| {
             let item = link.bill.item;
             let Some(bills) = whole(&self.read).find(|one| one.item.id == item) else {
                 return false;
             };
-            let mut payments = payments.iter();
-            let payment = payments.find(|one| one.transaction() == link.transaction);
             let mut refused = bills.records.refusals.iter();
             if refused.any(|one| one.transaction == link.transaction) {
                 return false;
@@ -373,13 +387,16 @@ impl Household {
             let others = bills.records.payments.iter();
             let others = others
                 .filter(|one| one.bill == link.bill && one.transaction != link.transaction)
-                .map(|one| i128::from(one.amount_minor));
+                .map(|one| i128::from(one.amount_minor))
+                .sum();
             let mut dates = self.dates[&item].iter();
             let due = dates.find(|due| due.on() == link.bill.on);
             let names = input::confirmed(&bills.records.names);
-            payment.is_some_and(|payment| still_stands(link, payment, due, &names, others.sum()))
+            // `still_stands` looks for the payment of the link itself.
+            let mut payments = payments.iter();
+            payments.any(|payment| still_stands(link, payment, due, &names, others))
         };
-        judged.iter().filter(stands).copied().collect()
+        Ok(judged.iter().filter(stands).copied().collect())
     }
 
     /// Writes the links `made`, and takes back those `judged` again that aren't among them.

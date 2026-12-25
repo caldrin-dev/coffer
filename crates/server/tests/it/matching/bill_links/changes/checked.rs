@@ -428,7 +428,18 @@ impl Household<'_> {
         let before = &self.before[item];
         let is_november = day.first_of_month() == date(2026, 11, 1);
         match step {
-            Step::Nothing | Step::Changed | Step::Renamed { .. } => {}
+            Step::Nothing | Step::Changed => {}
+            Step::Renamed { at, .. } => {
+                // A merge can give a link by name to a payment whose own text has none. These
+                // payments have no bank records, which would keep the other's text, so the new name
+                // fits nothing of it, and the link goes unless it isn't judged for now.
+                let now = self.after[item].links.get(&day);
+                bill.links.retain(|payment, link| {
+                    let has_name = self.payment(*payment).is_none_or(|one| one.has_name);
+                    let is_there = now.is_some_and(|links| links.contains_key(payment));
+                    at != item || link.basis != LinkBasis::Name || has_name || is_there
+                });
+            }
             Step::Linked {
                 payment,
                 at,

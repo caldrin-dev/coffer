@@ -4,8 +4,63 @@
 use coffer_domain::transactions::SplitInput;
 use coffer_server::ledger::transactions::TransactionPatch;
 
+use coffer_domain::accounts::{AccountKind, ConnectionLabel};
+use coffer_store::{ImportedFields, NewConnection, NewSource, ProviderAccountUpsert};
+
 use super::super::World;
 use super::*;
+
+impl Rent {
+    /// Gives `paid` the record it was made from, with the text it has now, of a bank account that
+    /// reports nothing else.
+    pub(super) async fn keeps_record(&self, paid: TransactionId) {
+        let now = self.world.server.clock.now();
+        let mut tx = self.world.server.store.begin().await.unwrap();
+        let shown = tx.get_transaction(paid).await.unwrap();
+        let connection = tx.insert_connection(NewConnection {
+            provider: "testbank",
+            label: ConnectionLabel::parse("Bank").unwrap(),
+            owner: self.world.alice.member,
+            credentials: vec![1, 2, 3],
+            created_at: now,
+        });
+        let connection = connection.await.unwrap().id;
+        let feed = tx.upsert_provider_account(ProviderAccountUpsert {
+            connection,
+            provider_account_id: "feed".to_owned(),
+            name: "Feed".to_owned(),
+            institution: None,
+            currency_raw: "USD".to_owned(),
+            kind_hint: Some(AccountKind::Checking),
+            balance: None,
+            seen_at: now,
+        });
+        let provider_account = feed.await.unwrap().id;
+        let source = tx.insert_source(NewSource {
+            connection,
+            provider_account,
+            dated_in: None,
+            transacted_in: None,
+            currency: Some(shown.currency),
+            provider_txn_id: paid.to_string(),
+            replaces: None,
+            transaction: Some(paid),
+            fields: ImportedFields {
+                posted_on: shown.posted_on,
+                transacted_on: shown.transacted_on,
+                pending: false,
+                amount_minor: shown.amount_minor,
+                description: shown.raw_description,
+                payee: shown.imported_payee,
+                memo: shown.memo,
+            },
+            amount_raw: shown.amount_minor.to_string(),
+            seen_at: now,
+        });
+        source.await.unwrap();
+        tx.commit().await.unwrap();
+    }
+}
 
 /// A one-off of 12.50 on 9 October.
 async fn bill(world: &World) -> PlannedItemId {

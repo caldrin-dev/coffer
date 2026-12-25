@@ -595,8 +595,35 @@ impl StoreTx {
         Ok(())
     }
 
+    /// The payee and the description of each text the bank wrote of `transaction`: what it shows,
+    /// then those of its records, with the ones a merge brought.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn bank_texts_of(
+        &mut self,
+        transaction: TransactionId,
+    ) -> Result<Vec<(Option<String>, String)>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT 0 AS place, id, imported_payee AS payee, raw_description AS description \
+             FROM transactions WHERE id = ?1 \
+             UNION ALL SELECT 1, id, payee, description \
+             FROM transaction_sources WHERE transaction_id = ?1 ORDER BY place, id",
+        )
+        .bind(transaction.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let texts = rows.iter();
+        texts
+            .map(|row| Ok((text_opt(row, "payee")?, text(row, "description")?)))
+            .collect()
+    }
+
     /// Notes that coffer's `link` by name rests on the first of `names`, those its item has
-    /// confirmed, that fits what the bank wrote of the payment.
+    /// confirmed, that fits what the bank wrote of the payment, in the order of
+    /// [`Self::bank_texts_of`].
     ///
     /// # Errors
     ///
@@ -606,15 +633,11 @@ impl StoreTx {
         link: &BillLink,
         names: &[BillName],
     ) -> Result<(), StoreError> {
-        let row =
-            sqlx::query("SELECT imported_payee, raw_description FROM transactions WHERE id = ?")
-                .bind(link.transaction.to_string())
-                .fetch_one(&mut *self.tx)
-                .await
-                .map_err(StoreError::from_sqlx)?;
-        let payee = text_opt(&row, "imported_payee")?;
-        let words = PaymentWords::new(payee.as_deref(), Some(&text(&row, "raw_description")?));
-        let name = BillName::deciding(names, &words);
+        let texts = self.bank_texts_of(link.transaction).await?;
+        let name = texts.iter().find_map(|(payee, description)| {
+            let words = PaymentWords::new(payee.as_deref(), Some(description));
+            BillName::deciding(names, &words)
+        });
         self.set_name_behind_link(link, name.map(super::words_of).as_deref())
             .await
     }
