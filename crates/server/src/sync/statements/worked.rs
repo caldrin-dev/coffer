@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use coffer_domain::accounts::AccountName;
+use coffer_domain::bills::PaymentWords;
 use coffer_domain::ids::{AccountId, SourceRecordId, TransactionId};
-use coffer_domain::transactions::Buyer;
+use coffer_domain::transactions::{Buyer, Description};
 use coffer_store::{AccountRecord, HeldElsewhere, StatementPurchase, StatementRecord, StoreTx};
 use jiff::civil::Date;
 use serde::Serialize;
@@ -43,23 +44,41 @@ fn key_of(print: Print) -> String {
 pub(super) struct Covered {
     made: (Date, Date),
     cleared: (Date, Date),
-    /// The days that the lines it adds cleared on, by the day they were made and whether they are
-    /// money out.
-    added: HashMap<(Date, bool), BTreeSet<Date>>,
+    /// The lines it adds, by the day they were made and whether they are money out: the days that
+    /// those cleared on whose description has a word.
+    added: HashMap<(Date, bool), HashMap<String, BTreeSet<Date>>>,
+}
+
+/// A line that a file adds, as it is stored.
+pub(super) struct Added {
+    pub(super) made_on: Date,
+    pub(super) cleared_on: Date,
+    pub(super) amount_minor: i64,
+    pub(super) description: Description,
+}
+
+/// The words of a description that may name who was paid, as the names of bills read them.
+fn words_of(description: &Description) -> PaymentWords {
+    PaymentWords::new(None, Some(description.as_str()))
 }
 
 impl Covered {
-    /// `lines` are the days each line was made and cleared on, `added` the same with the amount
-    /// of those that weren't there. `None` for a file without a line.
+    /// `lines` are the days each line was made and cleared on, `those_added` the lines that
+    /// weren't there. `None` for a file without a line.
     pub(super) fn by(
         lines: impl Iterator<Item = (Date, Date)> + Clone,
-        those_added: impl Iterator<Item = (Date, Date, i64)>,
+        those_added: impl Iterator<Item = Added>,
     ) -> Option<Self> {
         let made = lines.clone().map(|(made, _)| made);
         let cleared = lines.map(|(_, cleared)| cleared);
-        let mut added: HashMap<(Date, bool), BTreeSet<Date>> = HashMap::new();
-        for (made, cleared, minor) in those_added {
-            added.entry((made, minor < 0)).or_default().insert(cleared);
+        let mut added: HashMap<_, HashMap<String, BTreeSet<Date>>> = HashMap::new();
+        for one in those_added {
+            let by_word = added.entry((one.made_on, one.amount_minor < 0));
+            let by_word = by_word.or_default();
+            for word in words_of(&one.description).names() {
+                let days = by_word.entry(word.to_owned()).or_default();
+                days.insert(one.cleared_on);
+            }
         }
         Some(Self {
             made: made.clone().min().zip(made.max())?,
@@ -74,8 +93,9 @@ impl Covered {
     /// made has lines that cleared in the next month, where others do too.
     ///
     /// Outside its days, a line it adds may still be what `purchase` became, if that was made the
-    /// same day and cleared at most [`MOST_DAYS_APART`] days from it: both count until somebody
-    /// looks, so it is told too.
+    /// same day, cleared at most [`MOST_DAYS_APART`] days from it and shares a word of its
+    /// description: both count until somebody looks, so it is told too. Without the word, two
+    /// purchases of one day that cleared in two months would be told of at each month's end.
     fn has(&self, purchase: &StatementPurchase) -> bool {
         // Every statement record has the day it was made.
         let made_on = purchase.transacted_on.unwrap_or(purchase.posted_on);
@@ -84,15 +104,20 @@ impl Covered {
         if each.all(|(day, (first, last))| first < day && day < last) {
             return true;
         }
-        let Some(cleared) = self.added.get(&(made_on, purchase.amount_minor < 0)) else {
+        let Some(by_word) = self.added.get(&(made_on, purchase.amount_minor < 0)) else {
             return false;
         };
         let within = days
             .iter()
             .all(|(day, (first, last))| first <= day && day <= last);
+        if within {
+            return true;
+        }
         let near = later(purchase.posted_on, -MOST_DAYS_APART)
             ..=later(purchase.posted_on, MOST_DAYS_APART);
-        within || cleared.range(near).next().is_some()
+        let words = words_of(&purchase.description);
+        let mut alike = words.names().filter_map(|word| by_word.get(word));
+        alike.any(|cleared| cleared.range(near.clone()).next().is_some())
     }
 
     /// Those of `purchases`, all of earlier statements, on days it covers that the file doesn't
@@ -292,8 +317,12 @@ impl<'a> Worked<'a> {
                 .lines
                 .iter()
                 .map(|one| (one.made_on, one.cleared_on)),
-            new.iter()
-                .map(|one| (one.made_on, one.cleared_on, one.amount.minor_units)),
+            new.iter().map(|one| Added {
+                made_on: one.made_on,
+                cleared_on: one.cleared_on,
+                amount_minor: one.amount.minor_units,
+                description: Description::from_provider(&one.description),
+            }),
         );
         let not_listed = covered.map(|days| days.not_listed(&purchases, &standing));
         purchases.retain(|one| !standing.shows(one.transaction));

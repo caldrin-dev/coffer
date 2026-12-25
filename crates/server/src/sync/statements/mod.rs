@@ -33,7 +33,7 @@ pub(crate) use self::standing::{Proof, proven_apart};
 pub use self::types::{
     Elsewhere, ImportError, ImportRequest, Imported, NotListed, Preview, Receipt, Target,
 };
-use self::worked::{Covered, Listing, Worked};
+use self::worked::{Added, Covered, Listing, Worked};
 use super::SyncError;
 use super::apply::statements::add;
 use super::apply::sync_actor;
@@ -163,7 +163,12 @@ async fn found(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Found
     let added = listed.iter().filter(|one| one.added);
     let covered = Covered::by(
         listed.iter().map(|one| (one.made_on, one.cleared_on)),
-        added.map(|one| (one.made_on, one.cleared_on, one.amount_minor)),
+        added.map(|one| Added {
+            made_on: one.made_on,
+            cleared_on: one.cleared_on,
+            amount_minor: one.amount_minor,
+            description: one.description.clone(),
+        }),
     );
     let not_listed = covered.map(|days| days.not_listed(&purchases, &standing));
     Ok(Found {

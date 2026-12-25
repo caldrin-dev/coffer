@@ -165,15 +165,36 @@ async fn ordinary_files_raise_no_false_alarm_at_their_edges() {
     }
 }
 
+/// What a case is, the lines there, those of the file, and how many purchases it doesn't list.
+type Edge<'a> = (&'a str, &'a [&'a str], &'a [&'a str], u32);
+
+/// The preview and the receipt tell of as many as `expected`, and that is all they do.
+async fn tells_of((case, there, rows, expected): Edge<'_>) {
+    let world = world().await;
+    let card = world.card(there).await;
+    let into = Target::Account(card);
+    let text = file(rows);
+    let preview = world.preview(&text, Some(&into)).await.unwrap();
+    assert_eq!(preview.not_listed.count, expected, "{case}");
+    let before = world.spent(card).await;
+    let done = world.import(&text, &into).await.receipt;
+    assert_eq!(done.not_listed, preview.not_listed, "{case}");
+    let all = world.purchases(card).await;
+    assert!(all.iter().all(|one| one.flags.is_empty()), "{case}");
+    let new = usize::try_from(done.new).unwrap();
+    assert_eq!(all.len(), there.len() + new, "{case}");
+    assert!(done.new == 0 || world.spent(card).await != before, "{case}");
+}
+
 /// 45.00 at a café became 54.00 at a café bar and cleared on another day than before, outside the
-/// file's days. Only a line that the file adds, made the same day in the same direction and
-/// cleared at most 4 days apart, says that the first is gone.
+/// file's days. Only a line that the file adds, made the same day in the same direction, cleared
+/// at most 4 days apart and sharing a word of 3 letters, says that the first is gone.
 #[tokio::test]
 async fn a_purchase_just_outside_the_files_days_is_told_beside_a_new_line() {
     let taxi = "2026-11-27,2026-11-28,TAXI,,Bought,8.00,Ada";
     let old = "2026-11-29,2026-11-30,CAFE,,Bought,45.00,Ada";
     let new = "2026-11-29,2026-11-29,CAFE BAR,,Bought,54.00,Ada";
-    let cases: [(&str, &[&str], &[&str], u32); 9] = [
+    let cases: [Edge<'_>; 8] = [
         (
             "cleared after the file's days",
             &[taxi, old],
@@ -217,30 +238,62 @@ async fn a_purchase_just_outside_the_files_days_is_told_beside_a_new_line() {
             &[taxi, "2026-11-29,2026-11-29,CAFE BAR,,Returned,-54.00,Ada"],
             0,
         ),
-        // Coffer can't tell these from a correction, so it says so.
+    ];
+    for case in cases {
+        tells_of(case).await;
+    }
+}
+
+/// 45.00 at a café cleared on the last day of a month. The next month's file adds a purchase of
+/// the same day: it may be what the first became only if they share a word of 3 letters.
+#[tokio::test]
+async fn at_a_months_end_only_a_purchase_that_shares_a_word_is_told() {
+    let taxi = "2026-11-27,2026-11-28,TAXI,,Bought,8.00,Ada";
+    let old = "2026-11-29,2026-11-30,CAFE,,Bought,45.00,Ada";
+    let cases: [Edge<'_>; 6] = [
         (
-            "two of one day that cleared in two months, each in its month's file",
+            "two of one day that cleared in two months",
             &[taxi, old],
             &["2026-11-29,2026-12-01,BAKERY,,Bought,6.00,Ada"],
+            0,
+        ),
+        (
+            "the shared word is only another line's of the file",
+            &[taxi, old],
+            &[
+                "2026-11-29,2026-12-01,BAKERY,,Bought,6.00,Ada",
+                "2026-11-30,2026-12-01,CAFE,,Bought,7.00,Ada",
+            ],
+            0,
+        ),
+        (
+            "the shared word is of 2 letters",
+            &[taxi, "2026-11-29,2026-11-30,LE CAFE,,Bought,45.00,Ada"],
+            &["2026-11-29,2026-12-01,LE FOURNIL,,Bought,6.00,Ada"],
+            0,
+        ),
+        (
+            "the shared letters are part of a word",
+            &[taxi, old],
+            &["2026-11-29,2026-12-01,CAFETERIA,,Bought,6.00,Ada"],
+            0,
+        ),
+        (
+            "the shared word is in another case",
+            &[taxi, old],
+            &["2026-11-29,2026-12-01,Café-Bar 12,,Bought,54.00,Ada"],
+            1,
+        ),
+        // Coffer can't tell these from a correction, so it says so.
+        (
+            "two of one shop and day that cleared in two months",
+            &[taxi, old],
+            &["2026-11-29,2026-12-01,CAFE,,Bought,6.00,Ada"],
             1,
         ),
     ];
-    for (case, there, rows, expected) in cases {
-        let world = world().await;
-        let card = world.card(there).await;
-        let into = Target::Account(card);
-        let text = file(rows);
-        let preview = world.preview(&text, Some(&into)).await.unwrap();
-        assert_eq!(preview.not_listed.count, expected, "{case}");
-        let before = world.spent(card).await;
-        let done = world.import(&text, &into).await.receipt;
-        assert_eq!(done.not_listed, preview.not_listed, "{case}");
-        // It only tells.
-        let all = world.purchases(card).await;
-        assert!(all.iter().all(|one| one.flags.is_empty()), "{case}");
-        let new = usize::try_from(done.new).unwrap();
-        assert_eq!(all.len(), there.len() + new, "{case}");
-        assert!(done.new == 0 || world.spent(card).await != before, "{case}");
+    for case in cases {
+        tells_of(case).await;
     }
 }
 

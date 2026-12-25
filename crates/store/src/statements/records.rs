@@ -5,6 +5,7 @@
 //! colon, which a semicolon follows.
 
 use coffer_domain::ids::{ProviderAccountId, SourceRecordId, StatementImportId, TransactionId};
+use coffer_domain::transactions::Description;
 use jiff::civil::Date;
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
@@ -67,6 +68,7 @@ pub struct StatementLine {
     pub made_on: Date,
     pub cleared_on: Date,
     pub amount_minor: i64,
+    pub description: Description,
     /// This import added it.
     pub added: bool,
 }
@@ -198,7 +200,7 @@ impl StoreTx {
         // Every statement record has the day it was made.
         let rows = sqlx::query(
             "SELECT s.provider_txn_id, s.transacted_on, s.posted_on, s.amount_minor, \
-                 s.import_number IS i.number AS added \
+                 s.description, s.import_number IS i.number AS added \
              FROM statement_import_records r JOIN statement_imports i ON i.id = r.import_id \
              JOIN transaction_sources s ON s.id = r.source_id WHERE r.import_id = ?",
         )
@@ -213,6 +215,8 @@ impl StoreTx {
                 made_on: parsed(row, "transacted_on")?,
                 cleared_on: parsed(row, "posted_on")?,
                 amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,
+                description: Description::parse(&text(row, "description")?)
+                    .map_err(StoreError::backend)?,
                 added: row.try_get("added").map_err(StoreError::from_sqlx)?,
             })
         });

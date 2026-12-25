@@ -214,10 +214,17 @@ exported by the day made, whose last lines cleared in the next month beside that
 on such a day is new, so it is told. What isn't told: a correction that also moved the day made, on a first or last day. A
 file that a person cut by hand is told like any other.
 
-**Outside the file's days it counts beside a line that the file adds,** made on the same day in the same direction and
-cleared at most 4 days from it. 45.00 `CAFE` cleared 30 Nov and became 54.00 `CAFE BAR`, cleared 29 Nov, the file's last day.
-Coffer can't tell that from two purchases of one day that cleared on both sides of a month's end, each in its month's file:
-those are told too.
+**Outside the file's days it counts only beside a line that the file adds and that it may have become:** made on the same
+day in the same direction, cleared at most 4 days from it, and **with a word of 3 letters or more in both descriptions.**
+Words are read as in the names of bills ([bill matching](2026-12-23-coffer-bill-matching-design.md) §4): whole, whatever
+their case and accents, and never one with a digit in it. 45.00 `CAFE` cleared 30 Nov and became 54.00 `CAFE BAR`, cleared
+29 Nov, the file's last day: it is told. 45.00 `CAFE` cleared 30 Nov and 6.00 `BAKERY`, made the same day, cleared 1 Dec and
+is in December's file: nothing is said, or a person who shares a file every month would be told at each month's end.
+
+- **What this misses:** a correction at a month's edge that changes the amount and every such word of the description. Both
+  count, and nobody is told. The same goes for a name without such a word, `H&M`, and for a correction that moved the day made.
+- **What it tells for nothing:** two purchases of one day at one shop, or with any word in common, that cleared on both sides
+  of a month's end. Coffer can't tell those from a correction.
 
 ## 6. Undo
 

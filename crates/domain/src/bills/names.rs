@@ -90,6 +90,11 @@ impl PaymentWords {
         }
     }
 
+    /// Those of its words that are long enough to be a name by themselves, folded, in order.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.iter().filter(|word| can_be_a_name(word))
+    }
+
     pub(super) fn is_typed(&self) -> bool {
         self.is_typed
     }
