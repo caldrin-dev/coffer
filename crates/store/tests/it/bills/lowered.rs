@@ -51,10 +51,10 @@ fn writers(source: &str) -> Vec<(String, bool)> {
         let words = part.replace(['\\', '"', '(', ')', ','], " ");
         let words: Vec<&str> = words.split_whitespace().collect();
         let is_writer = words.windows(3).any(|three| {
-            let table = match three {
-                ["INSERT", "INTO", table] | ["DELETE", "FROM", table] => table,
-                ["UPDATE", table, "SET"] => table,
-                _ => return false,
+            let (["INSERT", "INTO", table] | ["DELETE", "FROM", table] | ["UPDATE", table, "SET"]) =
+                three
+            else {
+                return false;
             };
             TABLES.contains(table) || three == ["DELETE", "FROM", "transactions"]
         });

@@ -88,6 +88,19 @@ pub(in crate::ledger) async fn change_in(
         };
         audited = pauses::record(tx, id, (this_month, act), active, audited).await?;
     }
+    if speaker.is_member() {
+        // What the bills cost and their days are this member's word from then on.
+        let says_cost = |(month, new): &(CalendarMonth, PlanValues)| {
+            let cost = |values: &PlanValues| (values.amount, values.direction, values.spending);
+            (cost(new) != cost(&current.values_in(*month))).then_some(*month)
+        };
+        let since = versions.iter().filter_map(says_cost);
+        let since = since.chain(schedule.as_ref().map(|new| new.asked)).min();
+        let every = changes.schedule.is_some().then_some(Date::ZERO);
+        if let Some(from) = every.or(since.map(CalendarMonth::first_day)) {
+            tx.end_lowered_bills(id, from, now).await?;
+        }
+    }
     tx.update_planned_item(id, changes, now).await?;
     if let Some(new) = schedule {
         let from = EffectiveFrom::Month(new.asked);

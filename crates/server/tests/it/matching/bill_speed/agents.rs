@@ -78,6 +78,70 @@ async fn sent(
     took
 }
 
+/// The first page of the bills, and an agent's changes of what an item costs that write such an entry,
+/// before there are 200 bills that agents left owed for less, and beside them.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn the_bills_beside_200_that_agents_lowered() {
+    let world = world().await;
+    let checking = account(&world).await;
+    let bills = super::super::category(&world, "Bills").await;
+    let plan = plan(&world, bills, 100, false, date(2021, 11, 10)).await;
+    history_of(MONTHS, &world, checking.id, 100, 20_000 / MONTHS + 1).await;
+    let token = agent(&world).await;
+    let app = world.server.app();
+    for entries in [0, 200] {
+        let agents = world
+            .server
+            .store
+            .list_agent_tokens(Some(world.alice.member))
+            .await;
+        let agent = agents.unwrap().first().map(|one| one.id);
+        let mut tx = world.server.store.begin().await.unwrap();
+        for at in 0..entries {
+            let on = date(2026, 9, 5).checked_sub((at / 100).months()).unwrap();
+            let item = plan[usize::try_from(at % 100).unwrap()];
+            let entry = coffer_store::LoweredBill {
+                bill: BillId { item, on },
+                place: 0,
+                item_name: "A bill".to_owned(),
+                before: usd(900_000),
+                after: usd(1),
+                by: SaidBy {
+                    member: world.alice.member,
+                    agent,
+                },
+                at: world.server.clock.now(),
+                item_said_at: None,
+            };
+            tx.add_lowered_bill(&entry).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        let (mut lists, mut cuts) = (Vec::new(), Vec::new());
+        for at in 0..TIMES {
+            let all = BillFilter::default();
+            let started = Instant::now();
+            let page = world.ledger.list_bills(&world.alice, &all).await.unwrap();
+            lists.push(started.elapsed());
+            assert!(page.lowered_by_agents.shown.len() >= usize::from(entries > 0));
+            // Cut and given back in turn.
+            let minor_units = 4_000 + 1_000 * (at % 2);
+            let amount = json!({
+                "amount": {"minor_units": minor_units, "currency": "USD"},
+                "effective_from": "this_month",
+            });
+            let uri = format!("/api/v1/plan-items/{}", plan[0]);
+            cuts.push(sent(&app, &token, (Method::PATCH, &uri), &amount).await);
+        }
+        println!(
+            "{entries} entries: the list {:.2?}, an agent's change of an amount {:.2?}",
+            median(lists),
+            median(cuts)
+        );
+    }
+}
+
 /// A note right after a member wrote something, as then the bills are read again, and one after that;
 /// a purchase filed and a batch of 100 filed. None of them pays a bill.
 #[tokio::test]

@@ -684,16 +684,20 @@
       only to a token that sees every account; any other learns that some bill is in the way, and no more from one refusal. **Many tries tell it more, which is accepted:** a refused write isn't audited, so a token with `write` on one account can find out which of the payments it already reads pay a bill that a member closed, and, as the one category it isn't refused is the bill's, that category too. It isn't told the bill's name, its planned amount, who closed it, or anything of another account. Not to tell would mean not to refuse. A bank's or the server's own work isn't held to it. A member's word replaces an agent's, by settling a month too. An agent's "still owed" takes back a month that an agent settled, never a member's;
     - what it can still do beside a member's word: link a payment to a bill a member says is still owed, which is owed until paid; refuse or link payments
       a member said nothing of; and change what a bill costs, which leaves the member's answer. **A lower amount can close a bill that was paid in part,** also by a payment a member linked: 400 of 1,000 are paid,
-      and the agent makes the planned amount 400. The 600 are then owed no more and on no list, only in the audit log (`planned_item.update`). `answerBills` and `undoBillAnswer` refuse an agent that, unless it says
-      `paid_in_full`, which is listed. A plain change of the item's `amount` isn't guarded yet (cof-1bz.32);
-    - **two sequences of allowed steps still close a bill paid in part, and aren't guarded yet** (cof-1bz.32). A member linked 400 of 1,000. *Through a pause:* the agent says `paid_in_full` and plans 400, pauses the item,
+      and the agent makes the planned amount 400. The 600 are then owed no more, and `lowered_by_agents` of the bills lists that for 30 days. `answerBills` and `undoBillAnswer` refuse an agent that, unless it says
+      `paid_in_full`, which is listed. A plain change of the item's `amount` is allowed and listed;
+    - **whatever an agent's write leaves owed for less, beyond what payments paid, is shown and not refused.** The commit compares each bill the write reached before and after (`bills/stored/lowered.rs`), so it needs to know
+      no way to lower one, and writes what it finds in the same transaction. An agent can't take an entry off but by giving back what it took. What isn't listed: bills of later months that nothing is linked to and nobody answered
+      for, which are the agent's to plan; and a bill paid at more than an agent plans since, whose payment the bank takes back later: it opens at the lower amount, by no agent's write. Nobody is told beyond that list,
+      and after 30 days only the audit log has it;
+    - **two sequences of allowed steps close a bill paid in part, and are listed like the rest.** A member linked 400 of 1,000. *Through a pause:* the agent says `paid_in_full` and plans 400, pauses the item,
       takes its answer back and resumes the item, and the 400 are then all of the bill. *Through "paid outside":* it links another payment of 600, says `paid_outside_from`, which nothing refuses as the bill is
-      paid, and takes its own link back. The 600 are then on no list as unpaid. The audit log has each step, and the forecast doesn't read these answers until step 9 of the design;
-    - **an end that an agent gives by a plain change of the item's `schedule` isn't guarded:** unlike `ended_on` it is on no list, and only the audit log says who set it. It can't end a bill that somebody linked a payment to, nor
+      paid, and takes its own link back. Either way `lowered_by_agents` has the 600. The audit log has each step, and the forecast doesn't read these answers until step 9 of the design;
+    - **an end that an agent gives by a plain change of the item's `schedule`** isn't listed as an end, as `ended_on` is: the unpaid bills it takes away are, up to this month's, and the audit log says who set it. It can't end a bill that somebody linked a payment to, nor
       change the schedule while a member's own end stands;
     - an item doesn't end over a bill since that was paid, even in part, or take bills from a settled month or give it any, whoever asks. An agent changes neither what a member said of the item nor its schedule while a member's end
-      stands, and doesn't say that it is paid outside over an open bill since that a member answered for or linked a payment to. Its end and "paid outside" are listed for 30 days (`items_by_agents`) and
-      can be taken back. A new planned amount isn't listed: the plan and the audit log (`planned_item.update`) have it, as when the agent changes the plan itself, which the same area allows;
+      stands, and doesn't say that it is paid outside over an open bill since that a member answered for or linked a payment to. Its end, "paid outside" and its pauses are listed for 30 days (`items_by_agents`) and
+      can be taken back. A new planned amount is listed only for the bills it leaves owed for less: the plan and the audit log (`planned_item.update`) have the rest;
     - it moves no money, the links people made of a payment never add up to more than it, and those of a bill never pay it more than it asks together: coffer's own give way, and a second one by hand is refused;
     - an agent sends the `revision` of what it decided on, so an answer to bills that changed since is refused;
     - what an agent closes beyond what was paid is listed for 30 days, each write is audited (`bills.answer`, `bills.take_back`) with member and

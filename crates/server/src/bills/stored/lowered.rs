@@ -295,33 +295,30 @@ fn lowered(
         // A one-off that goes to a later month is owed no more now, and is the agent's to plan there.
         let now = now.filter(|(_, to)| !is_one_off || is_later(on) || !is_later(*to));
         let now = now.and_then(|(after, to)| Some((after, after.get(to)?)));
-        let (on, was, is) = match now {
-            Some((after, now)) => {
-                let counted = before.may_have_counted(on, touched);
-                let was = before.comes_to(bill, counted);
-                let mut is = after.comes_to(now, 0);
-                // The agent gave the bill a day that a member's "paid outside" is about, which said
-                // nothing of the day it had.
-                if let (unpaid, LetGoBy::Member) = after.let_go(now) {
-                    let is_a_members = |by: coffer_store::SaidBy| by.weight() == Weight::Member;
-                    let mut said = before.said_of_item(on);
-                    let was_said = said
-                        .any(|one| one.said == BillItemSaid::PaidOutside && is_a_members(one.by));
-                    let answer = after.answer(now.id.on);
-                    if !was_said && !answer.is_some_and(|one| is_a_members(one.by)) {
-                        is.minor_units = now.amount.minor_units.saturating_sub(unpaid);
-                    }
+        let (on, was, is) = if let Some((after, now)) = now {
+            let counted = before.may_have_counted(on, touched);
+            let was = before.comes_to(bill, counted);
+            let mut is = after.comes_to(now, 0);
+            // The agent gave the bill a day that a member's "paid outside" is about, which said
+            // nothing of the day it had.
+            if let (unpaid, LetGoBy::Member) = after.let_go(now) {
+                let is_a_members = |by: coffer_store::SaidBy| by.weight() == Weight::Member;
+                let mut said = before.said_of_item(on);
+                let was_said =
+                    said.any(|one| one.said == BillItemSaid::PaidOutside && is_a_members(one.by));
+                let answer = after.answer(now.id.on);
+                if !was_said && !answer.is_some_and(|one| is_a_members(one.by)) {
+                    is.minor_units = now.amount.minor_units.saturating_sub(unpaid);
                 }
-                (now.id.on, was, is)
             }
-            None => {
-                let paid = bill.paid_minor.min(bill.amount.minor_units);
-                let is = Money {
-                    minor_units: paid,
-                    ..bill.amount
-                };
-                (on, before.came_to(bill, since), is)
-            }
+            (now.id.on, was, is)
+        } else {
+            let paid = bill.paid_minor.min(bill.amount.minor_units);
+            let is = Money {
+                minor_units: paid,
+                ..bill.amount
+            };
+            (on, before.came_to(bill, since), is)
         };
         let is_less = was.currency != is.currency || is.minor_units < was.minor_units;
         let item_said = after.and_then(|after| {

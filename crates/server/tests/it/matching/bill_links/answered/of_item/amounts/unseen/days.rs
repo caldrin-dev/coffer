@@ -107,7 +107,7 @@ async fn a_bill_moved_under_a_members_word_is_listed() {
 
 /// Once Alice says what the bills cost or when they are due, that is her word, and nothing that she
 /// takes off is the agent's: not after the agent's own cut, nor once the agent gave back what it cut.
-/// A new name says nothing of a bill.
+/// A new name says nothing of a bill, and what December costs says nothing of November's.
 #[tokio::test]
 async fn what_a_member_takes_off_is_not_the_agents() {
     let rent = super::rent().await;
@@ -115,6 +115,8 @@ async fn what_a_member_takes_off_is_not_the_agents() {
     rent.a_second_goes_by();
     rent.change(&json!({"name": "Rent", "notes": "Paid on Fridays"}))
         .await;
+    assert_eq!(rent.lowered().await, november(1_000, 700));
+    rent.change(&plans(300, "next_month")).await;
     assert_eq!(rent.lowered().await, november(1_000, 700));
     rent.change(&plans(400, "this_month")).await;
     assert_eq!(rent.lowered().await, []);

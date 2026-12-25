@@ -1473,9 +1473,12 @@ narrow it further. Over MCP it is `list_bills`. `view=compact`, the tool's defau
   `why`, such as `date_gone` once the item has no bill on that date any more. Both lists show 20 and count the `others`.
 - Follow `next` until it is `null`. An item with such a link or that can't be read is listed though it has no bill, so a page may have
   `plan_items` and no bill.
-- `items_by_agents` lists for 30 days the items that an agent said ended or are paid where coffer can't see.
+- `items_by_agents` lists for 30 days the items that an agent said ended or are paid where coffer can't see, and those it paused.
 - `closed_by_agents` lists for 30 days what an agent's word closed beyond what was paid, with the amount nobody saw paid. If the
   item was paused or changed since, `no_bill` says why there is no such bill now.
+- `lowered_by_agents` lists for 30 days the bills that an agent left owed for less in any other way, by more than payments paid, with what each
+  came to `before` and `after`: it lowered the amount, took the date away or deleted the item. If you change a plan, tell the person what it
+  does to bills that aren't paid yet: they see it there.
 
 The forecast still goes by its own reading of the payments and by the months settled, so it may call a bill unpaid that is `paid` here, or the
 other way round. Don't settle a month only to make the two agree.
