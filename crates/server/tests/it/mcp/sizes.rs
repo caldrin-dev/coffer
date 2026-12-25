@@ -1,6 +1,6 @@
-//! What the tools cost an agent to read, in characters: each limit is a little over what it
-//! measures today, so growing past one is a choice and not an accident. A
-//! failure says the size.
+//! What the tools cost an agent to read, in characters, so that growing past a limit is a choice
+//! and not an accident. The limits of the list leave room for the tools still to come, and are
+//! not raised. A failure says the size.
 
 use axum::http::{Method, StatusCode};
 use coffer_server::secrets::SecretToken;
@@ -14,6 +14,8 @@ use super::rpc;
 const LIST_LIMIT: usize = 95_000;
 /// The same without the descriptions: names, annotations and the schemas of the arguments.
 const LIST_WITHOUT_DESCRIPTIONS_LIMIT: usize = 65_000;
+/// One tool's schema, in bytes: Codex rewrites a longer one before its model reads it.
+const SCHEMA_LIMIT: usize = 5_000;
 /// The longest page there is, 200 categorized transactions.
 const PAGE_LIMIT: usize = 85_000;
 /// The answer to filing 40 transactions.
@@ -52,6 +54,10 @@ async fn the_tool_list_stays_small() {
         bare <= LIST_WITHOUT_DESCRIPTIONS_LIMIT,
         "without descriptions: {bare}"
     );
+    for tool in &tools {
+        let schema = tool["inputSchema"].to_string().len();
+        assert!(schema <= SCHEMA_LIMIT, "{}: {schema}", tool["name"]);
+    }
 }
 
 #[tokio::test]

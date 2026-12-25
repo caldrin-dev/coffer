@@ -1,13 +1,21 @@
 //! A tool's JSON Schemas, read from the `OpenAPI` document, so a tool can't describe an
 //! operation differently from the API. `OpenAPI` 3.1 schemas are JSON Schema 2020-12, the
 //! dialect MCP assumes. All that changes is where they live: a tool's schema has to stand
-//! alone, so what it refers to moves under its own `$defs`.
+//! alone, so what it refers to moves under its own `$defs`. [`shorter`] then writes it in fewer
+//! characters, for a model to read, accepting the same.
+
+mod shorter;
+mod words;
 
 use std::sync::LazyLock;
 
 use rmcp::model::JsonObject;
 use serde_json::{Map, Value, json};
 use utoipa::ToSchema;
+
+pub(super) use shorter::shorter;
+#[cfg(test)]
+pub(super) use shorter::unused_words;
 
 use crate::http::api::openapi;
 
@@ -161,11 +169,11 @@ impl Operation {
         Ok(input)
     }
 
-    /// Whether what the operation answers, its `200`, `201` or `202`, holds a money amount;
-    /// a `204` holds nothing.
-    pub(super) fn answers_amounts(&self) -> Result<bool, MissingFromDocument> {
+    /// What amounts the operation's answer holds, its `200`, `201` or `202`; a `204` holds
+    /// nothing.
+    pub(super) fn answers_amounts(&self) -> Result<Amounts, MissingFromDocument> {
         if !self.body["responses"]["204"].is_null() {
-            return Ok(false);
+            return Ok(Amounts::None);
         }
         let status = if self.creates() {
             "201"
@@ -178,11 +186,28 @@ impl Operation {
         if schema.is_null() {
             return Err(MissingFromDocument(format!("answer of {}", self.id)));
         }
-        let answer = standalone(schema.clone())?;
-        Ok(answer
-            .values()
-            .any(|part| part.to_string().contains("\"minor_units\"")))
+        let answer = Value::Object(standalone(schema.clone())?);
+        Ok(if !answer.to_string().contains("\"minor_units\"") {
+            Amounts::None
+        } else if answer["$defs"].get(PLANNED_ITEM).is_some() {
+            Amounts::WithPlannedItems
+        } else {
+            Amounts::Signed
+        })
     }
+}
+
+/// The schema of what every answer naming a planned item holds.
+const PLANNED_ITEM: &str = "PlannedItemId";
+
+/// The amounts of an answer, by how a model has to read them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Amounts {
+    None,
+    /// None of them is about a planned item: negative is money out or owed.
+    Signed,
+    /// It names planned items, whose amounts are positive whichever way the money goes.
+    WithPlannedItems,
 }
 
 /// The arguments of a tool narrower than its operation, from a type of the tool's own.

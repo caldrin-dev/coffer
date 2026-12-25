@@ -88,9 +88,9 @@ pub(super) const ROWS: &[Row] = &[
         operation: "listAccounts",
         needs: Needs::Read,
         lead: "The accounts this token can see, with their latest balances. An empty list means \
-               nothing it can see. Closed ones need `include_closed: true`. `belongs_to` says \
-               whose money an account is: one that isn't `household` counts in neither net worth \
-               nor the forecast. Never decide that from an account's name: ask a member.",
+               nothing it can see. `belongs_to` says whose money an account is: one that isn't \
+               `household` counts in neither net worth nor the forecast. Never decide that from \
+               an account's name: ask a member.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
@@ -249,11 +249,10 @@ pub(super) const ROWS: &[Row] = &[
         operation: "listPlanItems",
         needs: Needs::Read,
         lead: "The planned bills, budgets, income, one-offs and goals. Treat an empty list as \
-               nothing this token can see, not as a household with no plan. Inactive items need \
-               `include_inactive: true`. An outflow's `tier` says which bucket its money is set \
-               in; income has none. An item's fields are this month's: `versions` and \
-               `schedules` also have the changes that wait. A goal and a one-off for the same \
-               expense both count: tell the member if you see that.",
+               nothing this token can see, not as a household with no plan. An outflow's `tier` \
+               says which bucket its money is set in; income has none. An item's fields are this \
+               month's: `versions` and `schedules` also have the changes that wait. A goal and a \
+               one-off for the same expense both count: tell the member if you see that.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
@@ -316,8 +315,8 @@ pub(super) const ROWS: &[Row] = &[
         needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "`get_forecast` with other settings or with items that aren't in the plan, such as \
                a new roof. It saves nothing. Say that it is imagined. `items` are written as in \
-               `create_plan_item`, but a category is optional. Read `status` as in `get_forecast`: never \
-               give a `provisional` number without its `cautions`, nor one that `blockers` \
+               `create_plan_item`, but a category is optional; one dated before `as_of` is left \
+               out. Read `status` as in `get_forecast`: never give a `provisional` number without its `cautions`, nor one that `blockers` \
                prevent, and go by each one's `kind`.",
         input: as_operation,
         call: |call| {
@@ -488,8 +487,7 @@ pub(super) const ROWS: &[Row] = &[
         title: "Plan versus actual",
         operation: "getPlanVsActual",
         needs: Needs::ReadEvery(AccountLevel::Transactions),
-        lead: "What the plan said against what happened, per category and month. `from` is the \
-               first month, YYYY-MM, and `months` how many, 3 by default. `difference` is \
+        lead: "What the plan said against what happened, per category and month. `difference` is \
                `planned` less `actual`. `actual` is posted, categorized money, net of refunds, \
                without `transfer` categories.\n\n\
                What surprises: `partial_months` names a month not over yet: say so. Spending on a \
@@ -585,9 +583,9 @@ pub(super) const ROWS: &[Row] = &[
         title: "Exchange rates",
         operation: "getFxRates",
         needs: Needs::ReadEvery(AccountLevel::Balances),
-        lead: "A currency's stored rates, newest first: units of it per euro. `from` and `to` are \
-               both included, at most 1,000 days. A day without an entry, as most weekends and \
-               holidays are, takes the rate before it in reports. A token limited to some accounts is refused.",
+        lead: "A currency's stored rates, newest first: units of it per euro. A day without an \
+               entry, as most weekends and holidays are, takes the rate before it in reports. A \
+               token limited to some accounts is refused.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
