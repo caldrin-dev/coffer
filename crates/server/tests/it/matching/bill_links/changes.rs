@@ -64,6 +64,7 @@ struct Life {
     payments: Vec<Payment>,
     replanned: LinksOf,
     renamed: LinksOf,
+    left_out: LinksOf,
 }
 
 impl Life {
@@ -98,6 +99,7 @@ impl Life {
             payments: Vec::new(),
             replanned: LinksOf::new(),
             renamed: LinksOf::new(),
+            left_out: LinksOf::new(),
         }
     }
 
@@ -294,7 +296,7 @@ impl Life {
                 one.is_refiled = gone.is_refiled;
             }
         }
-        for links in [&mut self.replanned, &mut self.renamed] {
+        for links in [&mut self.replanned, &mut self.renamed, &mut self.left_out] {
             for at in 0..2 {
                 if links.remove(&(at, gone.id)) {
                     links.insert((at, kept.id));
@@ -511,6 +513,7 @@ impl Life {
             payments: &self.payments,
             replanned: &self.replanned,
             renamed: &self.renamed,
+            left_out: &self.left_out,
         };
         let wrong = household.wrong(step);
         // All is judged by now, unless a paused item or a mark puts it off.
@@ -519,6 +522,13 @@ impl Life {
         for links in [&mut self.replanned, &mut self.renamed] {
             links.retain(|(at, payment)| !after[*at].is_active || marked.contains(payment));
         }
+        // One whose bill has no date is asked about once that is back.
+        for (at, item) in after.iter().enumerate() {
+            let out = marked.iter().filter(|one| item.has_coffers(**one, false));
+            self.left_out.extend(out.map(|one| (at, *one)));
+        }
+        self.left_out
+            .retain(|(at, one)| after[*at].has_coffers(*one, !marked.contains(one)));
         if after.iter().all(|item| item.is_active) {
             for one in &mut self.payments {
                 one.is_refiled &= one.mark.is_some();

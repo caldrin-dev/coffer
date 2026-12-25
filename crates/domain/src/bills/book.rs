@@ -57,16 +57,24 @@ impl Standing<'_> {
 
     /// Whether links or an answer closed it (rule 1).
     pub fn closed(&self) -> Option<Closed> {
-        let closes = self.due.is_approximate || self.links.iter().any(|link| link.closes);
-        if closes && self.paid_minor > 0 || self.paid_minor >= self.amount() {
+        if self.is_paid_by(|_| true) {
             return Some(Closed::Paid);
         }
         match self.said? {
             BillSaid::PaidAnotherWay => Some(Closed::Paid),
-            BillSaid::PaidInFull => (self.paid_minor > 0).then_some(Closed::Paid),
             BillSaid::Skipped => Some(Closed::Skipped),
-            BillSaid::StillOwed => None,
+            BillSaid::PaidInFull | BillSaid::StillOwed => None,
         }
+    }
+
+    /// Whether those of its links that `counts` says would close it alone.
+    pub fn is_paid_by(&self, counts: impl Fn(&BillLink) -> bool) -> bool {
+        let links = || self.links.iter().filter(|link| counts(link));
+        let paid: i128 = links().map(|link| i128::from(link.amount_minor)).sum();
+        let is_all = self.due.is_approximate
+            || self.said == Some(BillSaid::PaidInFull)
+            || links().any(|link| link.closes);
+        is_all && paid > 0 || paid >= self.amount()
     }
 
     /// What is left to pay, 0 once closed.

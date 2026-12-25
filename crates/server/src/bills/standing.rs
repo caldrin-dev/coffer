@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::bills::{
-    BillId, BillLink, BillPayment, JudgedLink, LinkBasis, paid_minor, still_stands,
+    BillId, BillLink, BillPayment, BillsInput, JudgedLink, LinkBasis, paid_minor, still_stands,
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_store::{ItemBills, PaymentRow};
@@ -84,10 +84,27 @@ impl Household {
         items: &BTreeSet<PlannedItemId>,
         beside: &Beside<'_>,
     ) -> BTreeMap<BillId, i128> {
-        let of_these = beside.kept.iter();
+        let read = self.as_paid(items, beside.kept, beside.rows);
+        let mut paid = paid_minor(&read);
+        let unread = read.links.iter();
+        for link in unread.filter(|link| beside.unread.contains(&link.transaction)) {
+            *paid.entry(link.bill).or_default() += i128::from(link.amount_minor);
+        }
+        paid
+    }
+
+    /// The bills of `items`, with those of `links` that pay them, and all else that these payments
+    /// pay. `rows` has the payments.
+    pub(super) fn as_paid(
+        &self,
+        items: &BTreeSet<PlannedItemId>,
+        links: &[BillLink],
+        rows: &[PaymentRow],
+    ) -> BillsInput {
+        let of_these = links.iter();
         let of_these = of_these.filter(|link| items.contains(&link.bill.item));
         let paying: BTreeSet<_> = of_these.map(|link| link.transaction).collect();
-        let links = beside.kept.iter();
+        let links = links.iter();
         let links = links.filter(|link| paying.contains(&link.transaction));
         let links: Vec<BillLink> = links.copied().collect();
 
@@ -100,14 +117,9 @@ impl Household {
             item
         });
         let mut read = input::without_payments(self.day, own.collect(), &of);
-        read.payments = input::payments(those(beside.rows, &paying), &links);
+        read.payments = input::payments(those(rows, &paying), &links);
         read.links = links;
-        let mut paid = paid_minor(&read);
-        let unread = read.links.iter();
-        for link in unread.filter(|link| beside.unread.contains(&link.transaction)) {
-            *paid.entry(link.bill).or_default() += i128::from(link.amount_minor);
-        }
-        paid
+        read
     }
 }
 

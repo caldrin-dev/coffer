@@ -5,8 +5,11 @@
 //! `Matcher` works that off in the same transaction, right before it commits. So a link is never
 //! behind what it rests on, and nothing is left to make good after a crash. `input` reads what the
 //! domain's rules need, `kept` what a change of plan leaves of bills already paid, and `said` what
-//! people said of a payment that is merged or deleted, or of an item that is deleted.
+//! people said of a payment that is merged or deleted, or of an item that is deleted. `standing`
+//! says which links stand once something they rest on changed, and `again` which go because their
+//! payment counts again and their bill was paid meanwhile.
 
+mod again;
 mod first;
 mod input;
 mod kept;
@@ -37,6 +40,7 @@ use jiff::{Span, Timestamp};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use self::again::LeftOut;
 use self::input::ReadItem;
 use self::kept::{Standing, is_coffers};
 use self::standing::Beside;
@@ -289,6 +293,8 @@ impl Household {
             may.extend(gone.iter().map(|link: &BillLink| link.transaction));
         }
         may.extend(judged.iter().map(|link| link.transaction));
+        let left_out = LeftOut::read(tx, self.day).await?;
+        may.extend(left_out.payments_back());
         if may.is_empty() {
             return Ok(());
         }
@@ -327,6 +333,8 @@ impl Household {
         let (none, stay): (Vec<_>, Vec<_>) = stand.partition(|link| self.is_gone(link));
         gone.extend(none);
         kept.extend(stay);
+        let again = self.paid_again(tx, &left_out, &mut kept, &mut payments, &unread);
+        judged.extend(again.await?);
         let held = kept.iter().filter(|link| is_unread(link));
         let held: BTreeSet<BillId> = held.map(|link| link.bill).collect();
 

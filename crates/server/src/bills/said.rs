@@ -162,9 +162,18 @@ impl Carried {
     }
 }
 
-/// coffer's own links of a transaction that is merged away, each with why it was to be judged
-/// again, if it was, and the words of the name it rests on.
-pub(crate) struct Matched(Vec<(BillPaymentRecord, Option<WhyJudged>, Option<String>)>);
+/// coffer's own links of a transaction that is merged away.
+pub(crate) struct Matched(Vec<MatchedLink>);
+
+struct MatchedLink {
+    record: BillPaymentRecord,
+    /// Why it was to be judged again, if it was.
+    again: Option<WhyJudged>,
+    /// The words of the name it rests on.
+    name: Option<String>,
+    /// Whether its payment counted for nothing.
+    is_left_out: bool,
+}
 
 impl Matched {
     /// # Errors
@@ -181,10 +190,13 @@ impl Matched {
         }
         let changed = tx.links_to_judge_again().await?;
         let mut matched = Vec::new();
-        for one in links {
-            let again = changed.get(&(transaction, one.bill)).copied();
-            let name = tx.name_behind_link(&one.link()).await?;
-            matched.push((one, again, name));
+        for record in links {
+            matched.push(MatchedLink {
+                again: changed.get(&(transaction, record.bill)).copied(),
+                name: tx.name_behind_link(&record.link()).await?,
+                is_left_out: tx.is_link_left_out(&record.link()).await?,
+                record,
+            });
         }
         Ok(Self(matched))
     }
@@ -210,7 +222,8 @@ impl Matched {
         let pays = |one: &TransactionRecord| (one.amount_minor, one.currency);
         let mut room = kept.amount_minor.saturating_neg();
         let mut given = Vec::new();
-        for (one, again, name) in self.0 {
+        for matched in self.0 {
+            let one = matched.record;
             let amount_minor = one.amount_minor.min(room);
             if amount_minor <= 0 || refused.iter().any(|other| other.item == one.bill.item) {
                 continue;
@@ -225,9 +238,12 @@ impl Matched {
                 ..one
             };
             tx.put_bill_payment(&one).await?;
-            let why = again.max(is_other.then_some(WhyJudged::Itself));
+            let why = matched.again.max(is_other.then_some(WhyJudged::Itself));
             tx.judge_link_again(&one.link(), why).await?;
-            tx.set_name_behind_link(&one.link(), name.as_deref())
+            tx.set_name_behind_link(&one.link(), matched.name.as_deref())
+                .await?;
+            // The one kept may count, and another payment have paid the bill meanwhile.
+            tx.leave_link_out(kept.id, one.bill, matched.is_left_out)
                 .await?;
             given.push(one);
         }

@@ -16,7 +16,7 @@ fn ended() -> Value {
 
 impl Rent {
     /// Which payment each bill has, by the bill's date.
-    async fn paying(&self) -> Vec<(String, TransactionId)> {
+    pub(super) async fn paying(&self) -> Vec<(String, TransactionId)> {
         let stored = self.stored().await;
         let links = stored.payments.iter();
         let mut paying: Vec<_> = links

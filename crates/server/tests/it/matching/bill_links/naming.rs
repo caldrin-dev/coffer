@@ -64,7 +64,7 @@ impl Rent {
         saved
     }
 
-    async fn agent_marks(&self, approximate: bool) -> (StatusCode, Value) {
+    pub(super) async fn agent_marks(&self, approximate: bool) -> (StatusCode, Value) {
         let names = self.listed_rent().await["names"].clone();
         let names = names.as_array().unwrap().iter();
         let names = names.map(|one| named(one["words"].as_str().unwrap(), "confirmed"));

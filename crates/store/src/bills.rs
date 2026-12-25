@@ -18,6 +18,7 @@ use crate::members::expect_one;
 use crate::{Store, StoreError, StoreTx};
 
 mod first;
+mod left_out;
 mod matching;
 mod naming;
 mod noted;
@@ -25,6 +26,7 @@ pub(crate) mod pauses;
 pub(crate) mod settled;
 
 pub use first::AwaitsFirstMatching;
+pub use left_out::LinkLeftOut;
 pub use matching::{
     BillMatcher, BillPaymentScope, BriefPayment, ItemBills, PaymentRow, Readable, ReadableBills,
     WhyJudged,
@@ -375,7 +377,7 @@ impl StoreTx {
              minor_units = excluded.minor_units, basis = excluded.basis, \
              made_by_member = excluded.made_by_member, made_by_agent = excluded.made_by_agent, \
              created_at = excluded.created_at, closes = excluded.closes, judge_again = 0, \
-             by_name = NULL",
+             by_name = NULL, left_out = 0",
         )
         .bind(record.transaction.to_string())
         .bind(record.bill.item.to_string())

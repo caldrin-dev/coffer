@@ -78,8 +78,8 @@ pub use bills::{
     AwaitsFirstMatching, BillAmountRecord, BillAnswerRecord, BillMarkRecord, BillMarkState,
     BillMatcher, BillNameRecord, BillNameState, BillPauseRecord, BillPaymentRecord,
     BillPaymentScope, BillRecords, BillRefusalRecord, BillsTouched, BriefPayment, ItemBills,
-    LATEST_REFUSED, LinkMadeBy, PaymentRow, Readable, ReadableBills, RefusedBillName, SaidBy,
-    WhyJudged,
+    LATEST_REFUSED, LinkLeftOut, LinkMadeBy, PaymentRow, Readable, ReadableBills, RefusedBillName,
+    SaidBy, WhyJudged,
 };
 pub use busy::{AtOnce, Busiest, BusyCredential, Credential, Going};
 pub use categories::{

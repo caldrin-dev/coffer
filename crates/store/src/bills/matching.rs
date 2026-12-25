@@ -80,7 +80,7 @@ pub struct Readable<T> {
 
 impl<T> Readable<T> {
     /// Reads each of `rows`, whose ids are in the column `id`, with `read`.
-    fn of(
+    pub(super) fn of(
         rows: &[SqliteRow],
         mut read: impl FnMut(&SqliteRow) -> Result<T, StoreError>,
     ) -> Result<Self, StoreError> {
