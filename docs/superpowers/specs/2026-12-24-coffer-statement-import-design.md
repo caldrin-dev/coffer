@@ -169,7 +169,8 @@ file says moves with it, and never to an equal purchase.
   14.40 is taken out of it. The file is still about the second, which can't be merged with 13.20.
 
 **Purchases entered by hand.** A new line is paired with one by the rule for any bank's (M9). The preview does it, counts the
-line in `to_check`, and the import asks about exactly those pairs.
+line in `to_check`, and the import asks about exactly those pairs. Merging a line into one of them ends no question about
+another, as under M9.
 
 An earlier version let a line replace the purchase it seemed to correct, after a choice before the tap. Every serious fault
 of four reviews came from that choice, so it is gone.

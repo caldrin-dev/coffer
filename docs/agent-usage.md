@@ -591,6 +591,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   `id` in the answer. It keeps the
   member's work and follows the bank from then on. If the bank's one holds work too, only a merge into the
   one entered by hand, with `discard_duplicate_state`, can discard it: the other way round is always a 409.
+  If the bank's one was asked about with another purchase entered by hand, that question stays, now about the two
+  that were entered: read `duplicate_candidates` in the answer, and ask the member if they entered one purchase twice.
   Un-merge the bank's record, or unbind the account, and the one kept is as it was entered. The bank's record
   then has a new transaction, without the work the merge discarded. If the bank takes the
   record back instead, it stays as the bank last showed it, flagged `source_removed`, for the next record to

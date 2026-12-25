@@ -36,12 +36,16 @@ const REPORTED_NEAR: &str = "SELECT id, posted_on, amount_minor, raw_description
     AND posted_on <= ? AND amount_minor IN (SELECT value FROM json_each(?)) \
     AND id NOT IN (SELECT transaction_id FROM entered_by_hand)";
 
+/// Not those whose other side a person entered too, as in [`SHOWN_NOW`]: a merge left them, and
+/// they must not keep what a bank reports from being asked about.
 const QUESTIONS: &str = "SELECT t.id AS entered, d.candidate_id AS other FROM transactions t \
     CROSS JOIN duplicate_candidates d ON d.transaction_id = t.id \
     WHERE t.origin = 'manual' AND t.account_id = ?1 \
+    AND d.candidate_id NOT IN (SELECT transaction_id FROM entered_by_hand) \
     UNION SELECT t.id, d.transaction_id FROM transactions t \
     CROSS JOIN duplicate_candidates d ON d.candidate_id = t.id \
-    WHERE t.origin = 'manual' AND t.account_id = ?1";
+    WHERE t.origin = 'manual' AND t.account_id = ?1 \
+    AND d.transaction_id NOT IN (SELECT transaction_id FROM entered_by_hand)";
 
 const QUESTIONS_BY_HAND_ONLY: &str = "SELECT d.transaction_id, d.candidate_id \
     FROM duplicate_candidates d JOIN transactions one ON one.id = d.transaction_id \
@@ -70,9 +74,12 @@ const QUESTIONS_AMONG: &str = "SELECT d.transaction_id, d.candidate_id FROM json
     WHERE +d.candidate_id IN (SELECT value FROM json_each(?1)) \
     ORDER BY d.transaction_id, d.candidate_id";
 
+/// Without the same ones as [`QUESTIONS`].
 const ASKED_AMONG: &str = "SELECT one.value AS id FROM json_each(?) one \
-    WHERE EXISTS (SELECT 1 FROM duplicate_candidates d WHERE d.transaction_id = one.value) \
-    OR EXISTS (SELECT 1 FROM duplicate_candidates d WHERE d.candidate_id = one.value)";
+    WHERE EXISTS (SELECT 1 FROM duplicate_candidates d WHERE d.transaction_id = one.value \
+        AND d.candidate_id NOT IN (SELECT transaction_id FROM entered_by_hand)) \
+    OR EXISTS (SELECT 1 FROM duplicate_candidates d WHERE d.candidate_id = one.value \
+        AND d.transaction_id NOT IN (SELECT transaction_id FROM entered_by_hand))";
 
 const FORGET_PAIRS: &str = "DELETE FROM duplicate_candidates WHERE (transaction_id, candidate_id) \
     IN (SELECT value ->> 0, value ->> 1 FROM json_each(?))";
@@ -187,7 +194,8 @@ impl StoreTx {
     }
 
     /// The open questions of `account` about a transaction entered by hand that holds no
-    /// bank's record: that one, and the other of the pair, whichever lists the other.
+    /// bank's record and one that nobody entered: that one, and the other of the pair, whichever
+    /// lists the other.
     ///
     /// # Errors
     ///
@@ -270,7 +278,8 @@ impl StoreTx {
         u32::try_from(flagged.rows_affected()).map_err(StoreError::backend)
     }
 
-    /// Those of `transactions` that a question is open about, whichever of the two lists the other.
+    /// Those of `transactions` that a question is open about with one that nobody entered by hand,
+    /// whichever of the two lists the other.
     ///
     /// # Errors
     ///

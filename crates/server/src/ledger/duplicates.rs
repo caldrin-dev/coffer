@@ -32,7 +32,8 @@
 //! possible duplicate now, and discards only at both revisions it read.
 //! - The duplicate's candidacies move to the target: its own candidates
 //!   become the target's, and transactions listing it list the target
-//!   instead, unless someone said that one isn't the target.
+//!   instead, unless someone said that one isn't the target. That both were
+//!   entered by hand is no such answer.
 //!
 //! Stale candidate pairs are forgotten after a merge; see
 //! [`crate::canonical`]. Dismissing a pair and un-merging one are remembered
@@ -250,25 +251,21 @@ async fn delete_into(
     let mut answered = tx.told_apart_from(target.id).await?;
     let asking = tx.listed_as_candidate(target.id).await?;
     let listing = tx.listed_as_candidate(duplicate.id).await?;
-    let mut never = answered.clone();
-    if target.entered_by_hand {
-        // It is asked about with what a bank reports, never with another one entered by hand.
-        let others = duplicate.duplicate_candidates.iter().chain(&listing);
-        let others: Vec<TransactionId> = others.copied().collect();
-        let others = tx.shown_now(target.account, &others).await?.into_iter();
-        let entered = others.filter(|(origin, _)| *origin == TransactionOrigin::Manual);
-        never.extend(entered.map(|(_, one)| one.transaction));
-    }
+    // Only what someone answered ends a question here. Two entered by hand are asked about no other
+    // way, but the bank's side of a question about the one may be the other's by now.
     let listers: Vec<(TransactionId, bool)> = listing
         .into_iter()
         .filter(|lister| *lister != target.id)
-        .map(|lister| (lister, asking.contains(&lister) || never.contains(&lister)))
+        .map(|lister| {
+            let only_loses = asking.contains(&lister) || answered.contains(&lister);
+            (lister, only_loses)
+        })
         .collect();
     let inherited: Vec<TransactionId> = duplicate
         .duplicate_candidates
         .iter()
         .copied()
-        .filter(|candidate| *candidate != target.id && !never.contains(candidate))
+        .filter(|candidate| *candidate != target.id && !answered.contains(candidate))
         .collect();
     for source in &duplicate.sources {
         attach_source(tx, now, by, source.id, target.id).await?;

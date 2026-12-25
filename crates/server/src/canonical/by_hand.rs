@@ -54,8 +54,9 @@ async fn with_near(
 /// Asks about the transactions of `account` that a person entered by hand and that a bank may
 /// report too, where one of the two is among `changed`: the later one is flagged with the
 /// earlier. Neither is in another such question, nor in one that was answered about the two,
-/// even while the answer waits for held records; the records `gone` count as deleted. Those entered before coffer asked count as changed, the
-/// first time. Returns how many weren't flagged before.
+/// even while the answer waits for held records; the records `gone` count as deleted. A question
+/// that a merge left between two entered by hand is no such one. Those entered before coffer asked
+/// count as changed, the first time. Returns how many weren't flagged before.
 ///
 /// # Errors
 ///
