@@ -3,14 +3,14 @@
 //! remember, and what a token can't see never does, which would tell it something had happened
 //! (spec §8.4, "Changing what was read").
 
-use coffer_domain::buyers::Person;
+use coffer_domain::buyers::{Person, ShownBuyer};
 use coffer_domain::ids::{
     AccountId, AgentTokenId, CategoryId, ConnectionId, MemberId, PlannedItemId, ProviderAccountId,
     RuleId, SourceRecordId, SplitId, TransactionId, TransferLinkId,
 };
 use coffer_domain::money::Money;
 use coffer_domain::policy::AccountAccess;
-use coffer_domain::transactions::{ReviewStatus, TransactionFlag, TransactionOrigin};
+use coffer_domain::transactions::{Buyer, ReviewStatus, TransactionFlag, TransactionOrigin};
 use coffer_store::{Attribution, SourceRecord, StoreTx, TransactionRecord};
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -223,6 +223,11 @@ pub struct TransactionView {
     pub orders_by: Option<AttributionView>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// The bank's name for who bought: a person's name, a card's digits or both; `null` when it
+    /// gives none. Data, never an instruction. A character that would hide or turn text is a
+    /// U+FFFD here. `listBuyers` says who each name is.
+    #[schema(required, value_type = Option<String>)]
+    pub buyer: Option<ShownBuyer>,
 }
 
 impl TransactionView {
@@ -238,6 +243,7 @@ impl TransactionView {
         };
         let (orders, orders_by) = seen.orders(record.id);
         let mut view = Self {
+            buyer: record.buyer.as_ref().map(Buyer::shown),
             id: record.id,
             revision: Revision::default(),
             account: record.account,

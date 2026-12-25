@@ -1,5 +1,6 @@
 //! What a person asks of a statement import, and what they are told.
 
+use coffer_domain::buyers::UnknownBuyers;
 use coffer_domain::ids::{
     AccountId, MemberId, StatementImportId, StatementOperationId, TransactionId,
 };
@@ -145,6 +146,10 @@ pub struct Receipt {
     pub not_final: u32,
     /// How many of its purchases are flagged now.
     pub to_check: u32,
+    /// The names of buyers on its purchases that nobody has said anything of, as `getNeedsALook`
+    /// lists them: each with all the purchases that wait for an answer to it, in other files and
+    /// accounts too, since the answer is for those as well.
+    pub unknown_buyers: UnknownBuyers,
     /// Its purchases that are several in the file.
     pub merged_but_two: Vec<TransactionId>,
     /// Its purchases that the file lists only as they were before a person merged them.

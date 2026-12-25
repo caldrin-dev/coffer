@@ -311,17 +311,17 @@ async fn what_is_tried_out_without_the_pauses_is_no_change() {
     let (before, had) = (number().await, groups().await);
 
     let mut tx = store.begin().await.unwrap();
-    let pauses = tx.bill_records().await.unwrap().pauses;
-    assert_eq!(pauses.len(), 1);
+    let at_first = tx.bill_records().await.unwrap().pauses;
+    assert_eq!(at_first.len(), 1);
     let none = tx.without_pauses(&BTreeSet::from([active])).await.unwrap();
     assert!(none.is_none(), "it isn't paused");
     for _ in 0..2 {
         let without = tx.without_pauses(&BTreeSet::from([paused])).await.unwrap();
-        assert!(tx.bill_records().await.unwrap().pauses.is_empty());
+        assert_eq!(tx.bill_records().await.unwrap().pauses.len(), 0);
         add_group(&mut tx).await;
         tx.put_pauses_back(without.unwrap()).await.unwrap();
     }
-    assert_eq!(tx.bill_records().await.unwrap().pauses, pauses);
+    assert_eq!(tx.bill_records().await.unwrap().pauses, at_first);
     tx.commit().await.unwrap();
     assert_eq!(number().await, before, "nothing changed");
     assert_eq!(groups().await, had, "nothing is left of it");

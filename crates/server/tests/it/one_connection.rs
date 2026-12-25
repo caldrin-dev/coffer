@@ -148,6 +148,12 @@ fn the_phone_app() {
     passes("app_sessions::sign_in::an_app_");
 }
 
+/// The names banks give for buyers, and saying who they are.
+#[test]
+fn who_bought() {
+    passes("grants::buyers::");
+}
+
 #[test]
 fn a_rule_and_trying_it() {
     passes("rules::access::");

@@ -199,6 +199,7 @@ pub(crate) fn area_words(area: WriteArea) -> &'static str {
         WriteArea::Plan => "change the plan",
         WriteArea::Balances => "record balances",
         WriteArea::Sync => "ask for a sync",
+        WriteArea::Buyers => "say who bought",
     }
 }
 

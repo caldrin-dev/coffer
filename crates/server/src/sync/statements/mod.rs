@@ -18,7 +18,7 @@ use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, StatementImportId, StatementOperationId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::policy::{
-    AccountAccess, AccountLevel, Action, authorize, authorize_every_account,
+    AccountAccess, AccountLevel, AccountScope, Action, authorize, authorize_every_account,
 };
 use coffer_domain::time::Clock;
 use coffer_store::{
@@ -51,6 +51,7 @@ use crate::auth::AccessResolver;
 use crate::canonical::drop_candidates;
 use crate::household_time::HouseholdTime;
 use crate::ledger::accounts::{NewAccountInput, ValidNewAccount};
+use crate::ledger::buyers::unknown_buyers;
 use crate::ledger::{Ledger, LedgerError};
 use crate::statement::{Layout, Statement, read};
 
@@ -188,7 +189,11 @@ async fn receipt(
         not_final,
     } = import.counts;
     let about = [found.standing.listed(), found.kept.clone()].concat();
+    // Whoever imports sees every account, or is refused before anything is read.
+    let names = tx.buyer_names(&AccountScope::All).await?;
+    let on_these = tx.buyer_keys_of(&about).await?;
     Ok(Receipt {
+        unknown_buyers: unknown_buyers(&names, Some(&on_these)),
         id: import.id,
         account: import.account,
         member: import.member,

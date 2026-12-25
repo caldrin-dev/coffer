@@ -90,11 +90,15 @@ async fn whose_a_card_is_and_who_a_name_is_are_nobodys_work_to_an_undo() {
     let (done, account) = world.first(&rows).await;
     let (ledger, alice) = (&world.server.ledger, &world.alice);
     let holders = BTreeSet::from([alice.member]);
-    let held = ledger.set_holders(alice, account, holders, HeldFrom::TheStart);
+    let change = coffer_server::ledger::buyers::HoldersChange::Held {
+        members: holders,
+        from: HeldFrom::TheStart,
+    };
+    let held = ledger.set_holders(alice, account, change, &[]);
     held.await.unwrap();
     let (scope, ada) = (BuyerScope::Account(account), Buyer::parse("ADA").unwrap());
     let no_member = Some(BuyerIs::NotAMember);
-    let linked = ledger.set_buyer(alice, scope, &ada, no_member).await;
+    let linked = ledger.set_buyer(alice, scope, &ada, no_member, None).await;
     linked.unwrap();
     let from = |one: &TransactionRecord| one.person.from;
     let (holder, buyer) = (Some(PersonFrom::Holder), Some(PersonFrom::Buyer));

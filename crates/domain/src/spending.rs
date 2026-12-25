@@ -15,13 +15,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
+use crate::buyers::ShownBuyer;
 use crate::forecast::{ForecastError, money};
 use crate::fx::RateBook;
 use crate::ids::{BuyerLinkId, CategoryGroupId, CategoryId, MemberId, TransactionId};
 use crate::money::{Currency, Money};
 use crate::plan::CalendarMonth;
 use crate::plan_report::{ReportCaution, rate_cautions};
-use crate::transactions::{Buyer, CategoryKind};
+use crate::transactions::CategoryKind;
 use crate::transfer_rate::CrossCurrencyLink;
 
 /// What a line stands for.
@@ -102,7 +103,7 @@ pub enum SpendingPerson {
     Member(MemberId, String),
     /// Somebody said that the bank's name for the buyer is no member's: what they said, and the
     /// name. Each such answer has a line of its own.
-    NotAMember(BuyerLinkId, Buyer),
+    NotAMember(BuyerLinkId, ShownBuyer),
 }
 
 /// Posted splits in `expense` and `income` categories, linked to no goal, on accounts that

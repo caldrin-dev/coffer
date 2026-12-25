@@ -87,7 +87,7 @@ pub use bills::{
     whole::{OpenedBills, WholeBill},
 };
 pub use busy::{AtOnce, Busiest, BusyCredential, Credential, Going};
-pub use buyers::BuyerLinkRecord;
+pub use buyers::{AccountHolding, BuyerLinkRecord, BuyerNames, FoundBuyer, SeenBuyer, TakenBack};
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
     NewCategoryGroup,

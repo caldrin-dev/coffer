@@ -4,12 +4,18 @@
 //! expression for every reader, and its tests compare the two.
 
 mod holders;
+mod unknown;
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 pub use holders::{HolderError, HolderHistory, HolderPeriod, MAX_HOLDER_PERIODS};
+pub use unknown::{
+    BuyerCandidate, Likeness, MOST_UNKNOWN_LISTED, MemberNamed, ShownBuyer, UnknownBuyer,
+    UnknownBuyers, likeness,
+};
 
 use crate::ids::{AccountId, MemberId};
 use crate::transactions::Buyer;
@@ -56,9 +62,12 @@ pub struct Person {
     pub from: Option<PersonFrom>,
 }
 
-/// What somebody said a bank's name for a buyer is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// What somebody said a bank's name for a buyer is: `{"member": "<id>"}`, or `"not_a_member"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum BuyerIs {
+    /// The member it is.
     Member(MemberId),
     /// Such as a child with a card: nobody is shown, whatever rules and holders say.
     NotAMember,
@@ -123,8 +132,15 @@ pub enum BankSays {
 }
 
 /// What people said of the banks' names, by scope and [`Buyer::key`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct BuyerLinks(BTreeMap<(BuyerScope, String), BuyerIs>);
+
+/// How many alone: a key is the bank's name in lowercase.
+impl fmt::Debug for BuyerLinks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "BuyerLinks({})", self.0.len())
+    }
+}
 
 impl BuyerLinks {
     /// Says that `key` is `is` in `scope`, in place of what was said there.
@@ -272,6 +288,7 @@ mod tests {
         }
         assert_eq!(links.of(card, Some("b/ada")), BankSays::AnUnknownName);
         assert_eq!(links.of(card, None), BankSays::Nothing);
+        assert_eq!(format!("{links:?}"), "BuyerLinks(2)", "it holds a name");
     }
 
     #[test]

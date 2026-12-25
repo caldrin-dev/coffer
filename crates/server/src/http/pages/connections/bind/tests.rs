@@ -33,6 +33,8 @@ fn view() -> AccountView {
         belongs_to: BelongsTo::SomeoneElse,
         belongs_to_overridden: false,
         beneficiary: Some("Child A".to_owned()),
+        holders: Vec::new(),
+        holders_said_by: None,
     }
 }
 

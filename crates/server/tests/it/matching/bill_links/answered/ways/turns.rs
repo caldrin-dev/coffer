@@ -26,15 +26,22 @@ fn days_of(schedule: &Value) -> Vec<Date> {
 }
 
 /// Where the bill of `on` went as the days of `before` became those of `after`: the first of a month
-/// to its first, the second to its second. One that has no day any more is left on the one it had.
-fn went(on: Date, before: &[Date], after: &[Date]) -> Date {
+/// to its first, the second to its second. `None` for one that has no day of its own any more: what
+/// was said of it is about no other bill, even one that comes to its day. What was said of a day
+/// that had no bill before either waits on it, unless another bill comes there.
+fn went(on: Date, before: &[Date], after: &[Date]) -> Option<Date> {
     let in_month = |days: &[Date]| -> Vec<Date> {
         let days = days.iter().copied();
         days.filter(|day| day.first_of_month() == on.first_of_month())
             .collect()
     };
-    let place = in_month(before).iter().position(|day| *day == on);
-    place.map_or(on, |at| in_month(after).get(at).copied().unwrap_or(on))
+    let (before, after) = (in_month(before), in_month(after));
+    let place = |days: &[Date]| days.iter().position(|day| *day == on);
+    if let Some(at) = place(&before) {
+        return after.get(at).copied();
+    }
+    let is_anothers = place(&after).is_some_and(|at| at < before.len());
+    (!is_anothers).then_some(on)
 }
 
 /// The kind of turn that says what paid a bill was all of it.
@@ -104,11 +111,12 @@ fn turns() -> impl Strategy<Value = Vec<Move>> {
     agents.extend((FILES_BACK..=LAST).chain(FILES_BACK..=LAST));
     let turn = |kinds: Vec<usize>, by_agent: bool| {
         let kinds = proptest::sample::select(kinds);
-        // The last is of December in a weekly schedule too.
+        // Of a weekly schedule, 3 is the last of November and 4 is of December.
         let on = prop_oneof![
             3 => Just(0_usize),
             2 => Just(1_usize),
             1 => Just(2_usize),
+            2 => Just(3_usize),
             1 => Just(4_usize),
         ];
         (kinds, 0..3_usize, on).prop_map(move |(kind, payment, on)| Move {
@@ -507,15 +515,15 @@ struct Words {
 }
 
 impl Words {
-    /// Each, with the day of its bill as `went` says.
-    fn on_days(&self, went: impl Fn(Date) -> Date) -> Vec<String> {
+    /// Each, with the day of its bill as `went` says, if it has one.
+    fn on_days(&self, went: impl Fn(Date) -> Option<Date>) -> Vec<String> {
         let links = self.of_bills.payments.iter().map(|one| {
             let (paid, by) = (one.amount_minor, one.made_by);
-            format!("{} {} {paid} {by:?}", one.transaction, went(one.bill.on))
+            format!("{} {:?} {paid} {by:?}", one.transaction, went(one.bill.on))
         });
         let answers = self.of_bills.answers.iter().map(|one| {
             let (said, on) = (one.answer.said, went(one.answer.bill.on));
-            format!("{said:?} {on} {:?} {}", one.by, one.at)
+            format!("{said:?} {on:?} {:?} {}", one.by, one.at)
         });
         let refusals = self.of_bills.refusals.iter().map(|one| format!("{one:?}"));
         let settled = self.settled.iter().map(|one| format!("{one:?}"));
@@ -553,7 +561,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         let is_failure = |error: &LedgerError| matches!(error, LedgerError::Internal(_));
         assert!(!done.as_ref().is_err_and(is_failure), "a turn failed");
         if one.kind == DELETES && done.is_ok() {
-            let is_nobodys = before.on_days(|on| on).is_empty();
+            let is_nobodys = before.on_days(Some).is_empty();
             assert!(!one.by_agent || is_nobodys, "a member's word is gone");
             return;
         }
@@ -579,7 +587,9 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
             assert!(is_kept, "an end changed the bills of a settled month");
         }
         let went = |on| went(on, &had, &home.days);
-        let moved = given.into_iter().map(|(on, bill)| (went(on), bill));
+        // Only her own change leaves a bill she answered for without a day. Then none is as it was.
+        let moved = given.into_iter();
+        let moved = moved.filter_map(|(on, bill)| Some((went(on)?, bill)));
         given = moved.collect();
         // Her pause and its end say nothing of any bill either, so what agents did meanwhile opens
         // none as she takes the item up. Her pause does free what she said is owed.
@@ -603,7 +613,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         }
         // Her link goes along with a payment that is merged, or goes with it.
         if ![DELETES_A_PAYMENT, MERGES].contains(&one.kind) {
-            let words = home.words().await.on_days(|on| on);
+            let words = home.words().await.on_days(Some);
             assert!(words == before.on_days(went), "a member's word changed");
         }
         let now = home.given().await;
@@ -641,6 +651,47 @@ async fn a_bill_owed_again_and_then_paid_in_full_is_whole_the_members() {
         turn(ALLOWS_ALL_OF_IT, false),
     ];
     members_words_stand(false, false, turns).await;
+}
+
+/// Turns that once dropped an answer of the member's: she settles November, whose four bills are then
+/// paid in the same words, and says that the first is still owed. An agent has the weeks begin a week
+/// later, so the last bill has no day, and the one before it comes to its day with the same answer.
+#[tokio::test]
+async fn an_answer_isnt_dropped_for_another_in_the_same_words() {
+    let turn = |kind, by_agent| Move {
+        kind,
+        payment: 0,
+        on: 0,
+        by_agent,
+    };
+    let (links, still_owed, settles) = (0, 6, 8);
+    let begins_a_week_later = 22;
+    let turns = vec![
+        turn(settles, false),
+        turn(still_owed, false),
+        turn(links, true),
+        turn(begins_a_week_later, true),
+    ];
+    members_words_stand(true, false, turns).await;
+}
+
+/// Alice skips the last bill of November, and an agent the one before it. The agent has the weeks
+/// begin a week later: her word would stand on the same day, for the bill before hers.
+#[tokio::test]
+async fn an_answer_never_stands_for_the_bill_that_comes_to_its_day() {
+    let turn = |kind, on, by_agent| Move {
+        kind,
+        payment: 0,
+        on,
+        by_agent,
+    };
+    let (skips, begins_a_week_later) = (5, 22);
+    let turns = vec![
+        turn(skips, 3, false),
+        turn(skips, 2, true),
+        turn(begins_a_week_later, 0, true),
+    ];
+    members_words_stand(true, false, turns).await;
 }
 
 // A member and an agent take turns in every way there is to say something of a bill or to change

@@ -520,6 +520,25 @@ async fn seed_rules(
     uris
 }
 
+/// Where `body` holds `held_back`, with what is around it. A currency code counts only as a word of
+/// its own: the random letters of a revision hold any three now and then.
+fn revealed(body: &str, held_back: &str) -> Option<String> {
+    let is_code = held_back.len() == 3;
+    let mut found = body.match_indices(held_back).map(|(at, _)| {
+        let (before, rest) = body.split_at(at);
+        (before, &rest[held_back.len()..])
+    });
+    let (before, after) = found.find(|(before, after)| {
+        let beside = [before.chars().next_back(), after.chars().next()];
+        !is_code || !beside.iter().flatten().any(char::is_ascii_alphanumeric)
+    })?;
+    let mut start: Vec<char> = before.chars().rev().take(40).collect();
+    start.reverse();
+    let start = String::from_iter(start);
+    let end: String = after.chars().take(40).collect();
+    Some(format!("{start}{held_back}{end}"))
+}
+
 /// Every one of `uris` answers without a server error and holds nothing of `hidden`.
 async fn check_no_body_reveals(
     world: &World,
@@ -531,10 +550,8 @@ async fn check_no_body_reveals(
         let (status, body) = world.send(Method::GET, uri, token, None, None).await;
         proptest::prop_assert!(status != StatusCode::INTERNAL_SERVER_ERROR);
         for held_back in hidden {
-            proptest::prop_assert!(
-                !body.contains(held_back.as_str()),
-                "a response reveals something hidden"
-            );
+            let around = revealed(&body, held_back);
+            proptest::prop_assert!(around.is_none(), "{held_back} is revealed: {around:?}");
         }
     }
     Ok(())
