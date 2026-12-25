@@ -60,6 +60,12 @@ are `Secure`. Requirements for the proxy:
   can reach.
 - End idle connections to coffer before 5 minutes, or the proxy may send a request on one
   coffer is closing. See [Connections that go silent](#connections-that-go-silent).
+- Wait at least 60 seconds for an answer to begin, as nginx (`proxy_read_timeout`) does by default. While the
+  phone app is open, it asks `GET /api/v1/changes` whether anything changed, and coffer holds that question for up to
+  25 seconds, sending nothing until it answers. A proxy that gives up sooner costs only a slower refresh, as long as
+  it doesn't send the question again by itself.
+- Close the connection to coffer when the client goes away, as most do. Otherwise a question nobody waits for keeps its
+  place until its 25 seconds are over. At most 4 of an app or token wait, and 32 in all; one more is answered at once.
 
 A Tailscale Service is one way to do this: run coffer on the host, expose it
 with a Tailscale Service whose name gives `https://coffer.<tailnet>.ts.net`,
@@ -317,7 +323,8 @@ counted.
 - `requests at once`, for each credential that asked for something: its `kind` (`token`, `app` or
   `session`), its id as `credential`, how many `requests`, and how many were running and how many
   waited for their turn to write, the most (`_peak`) and the number for half of the time (`_usual`).
-  A request that waits for one of its places counts as running.
+  A request that waits for one of its places counts as running. `GET /api/v1/changes`, which may wait for a change, isn't
+  counted.
 - `the store at its busiest`: the database `connections` lately needed at once, of 10, the most
   `writers_in_line`, and the longest one waited (`longest_wait_ms`).
 

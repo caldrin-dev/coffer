@@ -98,6 +98,12 @@ fn the_state_of_every_write_and_read() {
     passes("grants::areas::state::");
 }
 
+/// Questions that wait for a change, while others write and read on the only connection.
+#[test]
+fn a_question_that_waits() {
+    passes("grants::state::held::");
+}
+
 /// Listing the tools for each kind of token. Left out are the tests that then call every tool
 /// with each token: [`every_tool`] and [`every_write`] make those calls.
 #[test]

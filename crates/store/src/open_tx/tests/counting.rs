@@ -68,6 +68,50 @@ async fn a_commit_given_up_during_the_count_keeps_neither() {
 }
 
 #[tokio::test]
+async fn the_bell_rings_for_a_counted_commit_and_nothing_else() {
+    let world = World::new().await;
+    let mut bell = world.store.bell();
+    let mut dropped = world.transaction().await;
+    write(&mut dropped).await;
+    drop(dropped);
+    world.assert_next_writer_can_begin().await;
+    let mut quiet = world.transaction().await;
+    write(&mut quiet).await;
+    // As `StoreTx::commit_quietly` ends.
+    quiet.tx.commit().await.unwrap();
+    world.transaction().await.commit().await.unwrap();
+    assert!(!done_at_once(bell.rung()).await);
+
+    let mut tx = world.transaction().await;
+    write(&mut tx).await;
+    tx.commit().await.unwrap();
+    assert!(done_at_once(bell.rung()).await);
+}
+
+/// Whoever wrote is gone, but not who waits for what it wrote.
+#[tokio::test]
+async fn a_commit_given_up_while_it_takes_effect_rings_the_bell() {
+    let world = World::new().await;
+    let mut bell = world.store.bell();
+    let mut tx = world.transaction().await;
+    write(&mut tx).await;
+    let (hook, entered, held) = hold();
+    let mut handle = tx.tx.lock_handle().await.unwrap();
+    handle.set_commit_hook(hook);
+    drop(handle);
+    let mut commit = Box::pin(tx.commit());
+    assert!(!done_at_once(&mut commit).await);
+    wait_until_held(entered).await;
+
+    drop(commit);
+    drop(held);
+
+    let rung = timeout(SOON, bell.rung()).await;
+    rung.expect("nobody was told");
+    assert_eq!(standing(&world).await.1, 1);
+}
+
+#[tokio::test]
 async fn a_commit_given_up_while_it_takes_effect_keeps_both() {
     let world = World::new().await;
     let before = standing(&world).await;

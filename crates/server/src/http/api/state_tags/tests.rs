@@ -98,7 +98,7 @@ async fn an_answer_read_past_midnight_before_the_clock_is_put_right_has_no_tag()
     let last_second = "2027-01-15T23:59:59Z".parse().unwrap();
     server.clock.set(last_second);
     let ledger = Arc::clone(&server.app_state().ledger);
-    let read_on = Arc::new(OnceLock::new());
+    let read_on = Arc::new(std::sync::OnceLock::new());
     let (clock, day) = (Arc::clone(&server.clock), Arc::clone(&read_on));
     let tag = tag_of(&server, &token, move || {
         let (ledger, clock, day) = (Arc::clone(&ledger), Arc::clone(&clock), Arc::clone(&day));

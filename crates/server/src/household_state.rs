@@ -20,6 +20,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use zeroize::Zeroizing;
 
+use crate::held_questions::HeldQuestions;
 use crate::household_time::HouseholdTime;
 
 /// How much of the digest is kept: enough that no two states are ever the same by chance.
@@ -51,6 +52,7 @@ pub struct HouseholdState {
     time: HouseholdTime,
     /// Made at each start, and never stored.
     key: Zeroizing<[u8; blake3::KEY_LEN]>,
+    questions: HeldQuestions,
 }
 
 impl std::fmt::Debug for HouseholdState {
@@ -78,7 +80,14 @@ impl HouseholdState {
             clock,
             store,
             key,
+            questions: HeldQuestions::default(),
         }
+    }
+
+    /// The questions that wait for the state to move.
+    #[must_use]
+    pub fn questions(&self) -> &HeldQuestions {
+        &self.questions
     }
 
     /// What the state is made of now. Ask it before reading the answer it goes with, and

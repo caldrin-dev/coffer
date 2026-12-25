@@ -661,11 +661,14 @@ pub async fn serve_within(
     let connections_stop = stopped.clone();
     let serving = async {
         let (stopping, rules) = (Arc::clone(&sync), Arc::clone(&ledger));
+        let household = Arc::clone(&state.household_state);
         let service = listener::service(http::router_within(state, limits.body));
         let listener = BoundedListener::new(listener, limits, connections_stop);
         let served = axum::serve(listener, service)
             .with_graceful_shutdown(async move {
                 shutdown.await;
+                // Each question that waits for a change is answered now, and none waits any more.
+                household.questions().close();
                 // Before anything is waited for: a token not yet spent stays unspent.
                 stopping.close_connection_places();
                 // A rule being run ends at its next batch, and its request with it.

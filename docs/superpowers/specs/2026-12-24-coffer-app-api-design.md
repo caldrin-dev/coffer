@@ -247,13 +247,20 @@ would have to ask anyway. This is one parameter on an operation needed without i
 - Midnight and a write by another process (a command run beside the server) ring no bell. The deadline catches both.
 - After waking it waits one second more, never past the deadline, so a sync that commits thirty times is an answer or
   two.
-- It checks the credential on waking and again before answering: that it is live. Ending an app session is itself a write, so it wakes the request, which answers `401` at once. An
-  expiry shows by the deadline.
+- It checks the credential on waking and again before answering: that it is live and, for a token, that it still sees
+  every account. Ending an app session is itself a write, so it wakes the request, which answers `401` at once; one
+  that ends within that one second is answered when the second is over. An expiry shows by the deadline.
 - When the server stops, every waiting request answers at once, even within that one second, or it would hold up the
   drain.
 - At most 4 wait per credential and 32 in all. Past that it answers without waiting: a slower refresh, never an error.
+- **As built:** without `since`, or with anything that isn't the asker's state now, there is nothing to wait for and the
+  answer comes at once. A `wait` over 25 is refused as any field is. The answer's `ETag` is the state it tells, as it
+  is after the wait. The operation is Open among the classes of the request limits design (§7 there), so it takes
+  none of its credential's places, isn't in the log of how busy each credential is, and is never refused for want of a
+  place. A commit whose own request went away while it was being made rings too, once it is over, since it may have
+  taken effect: the bell can so ring for nothing, and the request then goes on waiting until its deadline.
 - `wait` stays well under the 60 seconds after which `URLSession` gives up by default [8], and under common proxies'
-  idle limits. `docs/configuration.md` will say what a proxy must allow.
+  idle limits. `docs/configuration.md` says what a proxy must allow.
 
 ### 5.3 In the app
 

@@ -32,7 +32,8 @@ pub(crate) enum Class {
     Provider(Place),
     /// `/mcp`: each call of a tool has the class of the tool's operation.
     PerTool,
-    /// Takes nothing: signing in and out, and what needs no credential.
+    /// Takes nothing: signing in and out, what needs no credential, and the question that may
+    /// wait for a change, whose waiting has a limit of its own (`held_questions.rs`).
     Open,
 }
 

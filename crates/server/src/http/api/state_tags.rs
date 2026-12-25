@@ -12,7 +12,7 @@
 //!   refuses stays refused, whichever tag came with the request. What a `304` spares is the
 //!   sending; `GET /api/v1/changes` is the question that is cheap to answer.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -26,7 +26,7 @@ use crate::http::AppState;
 /// Where the state of a request's answer waits while the answer is made. A request without one
 /// gets no tag.
 #[derive(Debug, Clone, Default)]
-pub(in crate::http) struct TagSlot(Arc<OnceLock<Tag>>);
+pub(in crate::http) struct TagSlot(Arc<Mutex<Option<Tag>>>);
 
 /// The state an answer goes with.
 #[derive(Debug, Clone)]
@@ -38,17 +38,30 @@ pub(super) struct Tag {
 impl TagSlot {
     /// Keeps the state at `moment` for `actor`, if they are the phone app.
     pub(in crate::http) fn fill(&self, household: &HouseholdState, actor: &Actor, moment: Moment) {
+        // Filled already by the same request: the first is the older, and stands.
+        if self.tag().is_none() {
+            self.refill(household, actor, moment);
+        }
+    }
+
+    /// Keeps the state at `moment` for `actor`, if they are the phone app, in place of an older
+    /// one. Only for an answer that is that state: any other may have been read before it.
+    pub(super) fn refill(&self, household: &HouseholdState, actor: &Actor, moment: Moment) {
         if actor.app().is_none() {
             return;
         }
         let state = household.state(&moment, actor);
-        // Filled already by the same request: the first is the older, and stands.
-        let _ = self.0.set(Tag { state, moment });
+        *self.kept() = Some(Tag { state, moment });
     }
 
     /// The state kept, if any.
-    pub(super) fn tag(&self) -> Option<&Tag> {
-        self.0.get()
+    pub(super) fn tag(&self) -> Option<Tag> {
+        self.kept().clone()
+    }
+
+    fn kept(&self) -> MutexGuard<'_, Option<Tag>> {
+        // Set whole or not at all, whatever panicked.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

@@ -17,6 +17,7 @@ pub mod cli;
 pub mod config;
 pub mod egress;
 pub mod fx;
+pub mod held_questions;
 pub mod household_state;
 pub mod household_time;
 pub mod http;
