@@ -582,6 +582,7 @@ impl Apply<'_> {
                 raw_description: fields.description.clone(),
                 imported_payee: fields.payee.clone(),
                 memo: fields.memo.clone(),
+                buyer: fields.buyer.clone(),
                 notes: None,
                 created_at: self.now,
             })
@@ -605,6 +606,13 @@ impl Apply<'_> {
             .set("description", created.raw_description.as_str())
             .set("payee", created.payee.as_ref().map(Payee::as_str))
             .set("memo", created.memo.as_ref().map(Memo::as_str))
+            .set(
+                "buyer",
+                fields
+                    .buyer
+                    .as_ref()
+                    .map(coffer_domain::transactions::Buyer::as_str),
+            )
             .set("source", source)
             .set("provider_account", self.provider_account);
         if !others.is_empty() {

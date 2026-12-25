@@ -82,7 +82,7 @@ async fn a_bill_paid_in_part_is_judged_at_the_plan_that_came_after() {
 }
 
 impl Rent {
-    async fn refuse(&self, transaction: TransactionId, item: PlannedItemId) {
+    pub(super) async fn refuse(&self, transaction: TransactionId, item: PlannedItemId) {
         let mut tx = self.world.server.store.begin().await.unwrap();
         let refusal = BillRefusalRecord {
             transaction,
@@ -521,6 +521,7 @@ pub(super) async fn twenty_thousand_payments(rent: &Rent) {
                 raw_description: Description::parse(&text).unwrap(),
                 imported_payee: None,
                 memo: None,
+                buyer: None,
                 notes: None,
                 created_at: rent.world.server.clock.now(),
             };

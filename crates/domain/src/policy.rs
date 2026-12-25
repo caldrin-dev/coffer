@@ -32,6 +32,7 @@
 //! | Read a connection's sync runs            | `Transactions`                |
 //! | Create an account                        | `Write`                       |
 //! | Bind a provider account                  | `Write`                       |
+//! | Import a card statement or preview one   | `Write`                       |
 //! | Trigger a sync                           | `Write`                       |
 //! | Add, reconnect or remove a connection    | `Write`                       |
 //! | Create or change a category or group     | `Write`                       |
@@ -454,6 +455,9 @@ pub enum Action {
     /// Add or reconnect a connection, trigger a sync, bind provider
     /// accounts.
     ManageConnections,
+    /// Import a card statement, or preview one. A person checks what a file would do before it
+    /// does, in a browser or in the app: never an agent token's, whatever it holds.
+    ImportStatements,
     /// Remove or reconnect the connection `owner` added.
     RemoveConnection {
         owner: MemberId,
@@ -556,6 +560,8 @@ fn decide(actor: &Actor, action: Action, area: Option<WriteArea>) -> Result<(), 
             Requirement::Scope(Scope::Write)
         }
         Action::RemoveConnection { .. } => Requirement::Scope(Scope::Admin),
+        Action::ImportStatements if actor.is_person() => Requirement::Scope(Scope::Write),
+        Action::ImportStatements => Requirement::Never(DenyReason::SessionRequired),
         Action::ForgetConnection { owner } if owner == actor.member => {
             Requirement::SessionWithScope(Scope::Write)
         }

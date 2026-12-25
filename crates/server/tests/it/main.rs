@@ -59,6 +59,7 @@ mod sessions;
 mod silent_clients;
 mod simplefin;
 mod staging_seed;
+mod statements;
 mod sync_engine;
 mod thresholds;
 mod transactions_api;

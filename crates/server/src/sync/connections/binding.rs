@@ -24,6 +24,8 @@ use crate::sync::engine::{Judged, SyncService, ensure_not_removed, judge_reporte
 
 const ALREADY_BOUND: &str = "the provider account is already bound";
 const ACCOUNT_CLOSED: &str = "the account is closed";
+const STATEMENTS_FEED: &str = "Statements feed this account. Undo its imports and delete what \
+     they kept, or choose another account.";
 const ACCOUNT_ALREADY_FED: &str =
     "another provider account of this connection is already bound to the account";
 const KIND_REQUIRED: &str = "kind is required: the provider gives no kind for this account";
@@ -165,7 +167,7 @@ impl SyncService {
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
         let current = tx.get_provider_account(provider_account).await?;
-        if !visible(&access, &current) {
+        if !visible(&access, &current) || tx.takes_statements(current.id).await? {
             return Err(SyncError::NotFound);
         }
         if current.account.is_some() {
@@ -259,7 +261,7 @@ async fn bind_in(
     account: AccountId,
 ) -> Result<(BoundView, Option<BalanceSnapshot>), SyncError> {
     let current = tx.get_provider_account(provider_account).await?;
-    if !visible(access, &current) {
+    if !visible(access, &current) || tx.takes_statements(current.id).await? {
         return Err(SyncError::NotFound);
     }
     if current.account.is_some() {
@@ -269,6 +271,9 @@ async fn bind_in(
     let target = tx.get_account(account).await?;
     if target.closed_at.is_some() {
         return Err(SyncError::Conflict(ACCOUNT_CLOSED));
+    }
+    if tx.has_statement_records(account).await? {
+        return Err(SyncError::Conflict(STATEMENTS_FEED));
     }
     ensure_feeds_alone(tx, &current, account).await?;
     let currency =

@@ -194,6 +194,7 @@ async fn imported_transaction(
             raw_description: Description::parse("CORNER SHOP 0042").unwrap(),
             imported_payee: Some(Payee::parse("Corner shop").unwrap()),
             memo: None,
+            buyer: None,
             notes: None,
             created_at: world.server.clock.now(),
         })

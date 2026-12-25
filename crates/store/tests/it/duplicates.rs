@@ -56,6 +56,7 @@ pub(crate) async fn new_transaction(tx: &mut StoreTx, account: AccountId) -> Tra
         raw_description: Description::parse("CORNER SHOP 0042").unwrap(),
         imported_payee: None,
         memo: None,
+        buyer: None,
         notes: None,
         created_at: at(5),
     })

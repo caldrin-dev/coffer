@@ -329,7 +329,7 @@ the plan says something else of it.
 | Its account is unbound, or the bank's record goes | A transaction with a member's or an agent's link or refusal is someone's, so it stays, as a reviewed one does. Step 4 makes it so, before anything writes a link |
 | A merge | The one kept keeps its link, or takes the other's, coffer's own included however the one kept is filed: only another amount has that judged again. If both have one by hand, one is refused for the other's item, or the one kept pays less than the links say, it is a `merge_conflict`: an agent never drops a member's word, a token without `everything` drops nobody's, and anyone else has to say that it is discarded. What fits is kept, and the entry of the one kept says what it received |
 | An un-merge | The link stays with the transaction that keeps its id. The new one is matched |
-| It may be a duplicate | coffer doesn't link it, and coffer's own link counts for nothing while flagged. The link stays, and so does the amount its bill was paid at, whatever the plan becomes meanwhile |
+| It may be a duplicate | coffer doesn't link it, and coffer's own link counts for nothing while flagged. The link stays, and so does the amount its bill was paid at, whatever the plan becomes meanwhile. coffer links no other payment for what that one paid: told apart, the two would pay the bill twice |
 | Its splits or category change | A link by name or by hand stays. One by exact amount is judged again once the payment is filed to other categories or goals, not for another edit of its splits |
 | The bank changes the amount | A link by hand stays, for at most the new amount. coffer's is judged again |
 | It becomes a transfer between counted accounts | The link counts for nothing while that stands (T6), and stays as for a duplicate |
@@ -576,6 +576,7 @@ part of `months.rs`, about 1,000 lines. An estimate of what is added, without te
 - **What somebody linked holds under every earlier plan.** A bill whose links pay it whole today takes no other payment. One they
   pay in part takes, under an earlier plan, at most its rest in that plan's currency, and nothing when a link is in another
   currency. The plan of today then reads a bill still open as on any write.
+- **What a possible duplicate paid stays paid here too** (§7): while it is flagged its link holds the bill, and it takes no other.
 - The household then sees one question for each item with a bill open in the last two months, and the form for names.
 - Downgrading needs the backup taken before.
 

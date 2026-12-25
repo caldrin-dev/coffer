@@ -155,6 +155,7 @@ impl World {
                 raw_description: Description::parse("CARD 0042").unwrap(),
                 imported_payee: Some(Payee::parse(payee).unwrap()),
                 memo: None,
+                buyer: None,
                 notes: None,
                 created_at: self.server.clock.now(),
             })

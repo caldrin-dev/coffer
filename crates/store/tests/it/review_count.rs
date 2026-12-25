@@ -83,6 +83,7 @@ async fn transaction(store: &Store, account: &AccountRecord, reviewer: Option<Me
             raw_description: Description::parse("CORNER SHOP").unwrap(),
             imported_payee: None,
             memo: None,
+            buyer: None,
             notes: None,
             created_at: at(5),
         })

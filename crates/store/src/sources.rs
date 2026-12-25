@@ -11,7 +11,7 @@ use coffer_domain::ids::{
 use coffer_domain::matching::{FINGERPRINT_VERSION, fingerprint};
 use coffer_domain::money::Currency;
 use coffer_domain::time::IanaZone;
-use coffer_domain::transactions::{Description, Memo, Payee, TransactionFlag};
+use coffer_domain::transactions::{Buyer, Description, Memo, Payee, TransactionFlag};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
@@ -25,9 +25,9 @@ use crate::{StoreError, StoreTx};
 macro_rules! columns {
     () => {
         "id, connection_id, provider_account_ref, provider_txn_id, transaction_id, posted_on, \
-         transacted_on, amount_raw, amount_minor, description, payee, memo, pending, \
+         transacted_on, amount_raw, amount_minor, description, payee, memo, buyer, pending, \
          fingerprint, fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in, \
-         currency, took_hold, replaces_provider_txn_id"
+         currency, took_hold, replaces_provider_txn_id, import_number"
     };
 }
 
@@ -44,6 +44,8 @@ pub struct ImportedFields {
     pub description: Description,
     pub payee: Option<Payee>,
     pub memo: Option<Memo>,
+    /// The bank's name for who bought.
+    pub buyer: Option<Buyer>,
 }
 
 /// A stored source record.
@@ -72,6 +74,8 @@ pub struct SourceRecord {
     pub currency: Option<Currency>,
     /// It posted a hold of its provider account, in a transaction an unbind took it out of.
     pub took_hold: bool,
+    /// The number of the statement import that added it: a higher one came later.
+    pub import_number: Option<i64>,
     pub fingerprint_version: u8,
     pub first_seen_at: Timestamp,
     pub last_seen_at: Timestamp,
@@ -184,6 +188,7 @@ fn source_from_row(row: &SqliteRow) -> Result<SourceRecord, StoreError> {
                 .map_err(StoreError::backend)?,
             payee: label(row, "payee", Payee::parse)?,
             memo: label(row, "memo", Memo::parse)?,
+            buyer: label(row, "buyer", Buyer::parse)?,
         },
         amount_raw: text(row, "amount_raw")?,
         fingerprint: text(row, "fingerprint")?,
@@ -191,6 +196,9 @@ fn source_from_row(row: &SqliteRow) -> Result<SourceRecord, StoreError> {
         transacted_in: zone_of(row, "transacted_in")?,
         currency: text_opt(row, "currency")?.and_then(|code| Currency::parse(&code).ok()),
         took_hold: row.try_get("took_hold").map_err(StoreError::from_sqlx)?,
+        import_number: row
+            .try_get("import_number")
+            .map_err(StoreError::from_sqlx)?,
         fingerprint_version: u8::try_from(version)
             .map_err(|_| corrupt("fingerprint version out of range"))?,
         first_seen_at: time(row, "first_seen_at")?,
@@ -323,10 +331,10 @@ impl StoreTx {
         sqlx::query(
             "INSERT INTO transaction_sources (id, connection_id, provider_account_ref, \
              provider_txn_id, transaction_id, posted_on, transacted_on, amount_raw, \
-             amount_minor, description, payee, memo, pending, fingerprint, \
+             amount_minor, description, payee, memo, buyer, pending, fingerprint, \
              fingerprint_version, first_seen_at, last_seen_at, dated_in, transacted_in, currency, \
              replaces_provider_txn_id) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.to_string())
         .bind(new.connection.to_string())
@@ -340,6 +348,7 @@ impl StoreTx {
         .bind(fields.description.as_str())
         .bind(fields.payee.as_ref().map(Payee::as_str))
         .bind(fields.memo.as_ref().map(Memo::as_str))
+        .bind(fields.buyer.as_ref().map(Buyer::as_str))
         .bind(fields.pending)
         .bind(fingerprint(
             fields.amount_minor,
@@ -390,7 +399,7 @@ impl StoreTx {
         let fields = &update.fields;
         let result = sqlx::query(
             "UPDATE transaction_sources SET posted_on = ?, transacted_on = ?, amount_raw = ?, \
-             amount_minor = ?, description = ?, payee = ?, memo = ?, pending = ?, \
+             amount_minor = ?, description = ?, payee = ?, memo = ?, buyer = ?, pending = ?, \
              fingerprint = ?, fingerprint_version = ?, last_seen_at = ?, dated_in = ?, \
              transacted_in = ?, currency = ?, \
              replaces_provider_txn_id = COALESCE(?, replaces_provider_txn_id) WHERE id = ?",
@@ -402,6 +411,7 @@ impl StoreTx {
         .bind(fields.description.as_str())
         .bind(fields.payee.as_ref().map(Payee::as_str))
         .bind(fields.memo.as_ref().map(Memo::as_str))
+        .bind(fields.buyer.as_ref().map(Buyer::as_str))
         .bind(fields.pending)
         .bind(fingerprint(
             fields.amount_minor,
@@ -656,7 +666,7 @@ impl StoreTx {
              posted_on = ?, transacted_on = ?, pending = ?, amount_minor = ?, \
              raw_description = ?, imported_payee = ?, \
              payee = CASE WHEN payee_edited = 1 THEN payee ELSE ? END, memo = ?, \
-             updated_at = ? WHERE id = ?",
+             buyer = ?, buyer_key = ?, updated_at = ? WHERE id = ?",
         )
         .bind(fields.pending)
         .bind(fields.posted_on.to_string())
@@ -667,6 +677,8 @@ impl StoreTx {
         .bind(payee)
         .bind(payee)
         .bind(fields.memo.as_ref().map(Memo::as_str))
+        .bind(fields.buyer.as_ref().map(Buyer::as_str))
+        .bind(fields.buyer.as_ref().map(Buyer::key))
         .bind(at.as_millisecond())
         .bind(id.to_string())
         .execute(&mut *self.tx)
@@ -750,28 +762,6 @@ impl StoreTx {
         rows.iter()
             .map(|row| parsed(row, "transaction_id"))
             .collect()
-    }
-
-    /// Forget `candidate` as one `transaction` may duplicate. Forgetting a
-    /// pair that is not recorded does nothing.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures.
-    pub async fn remove_duplicate_candidate(
-        &mut self,
-        transaction: TransactionId,
-        candidate: TransactionId,
-    ) -> Result<(), StoreError> {
-        sqlx::query(
-            "DELETE FROM duplicate_candidates WHERE transaction_id = ? AND candidate_id = ?",
-        )
-        .bind(transaction.to_string())
-        .bind(candidate.to_string())
-        .execute(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        Ok(())
     }
 
     /// Forget every duplicate candidate of `transaction`.

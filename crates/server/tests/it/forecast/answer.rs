@@ -473,6 +473,7 @@ pub(crate) async fn insert_pending(
             raw_description: coffer_domain::transactions::Description::parse("Pending").unwrap(),
             imported_payee: None,
             memo: None,
+            buyer: None,
             notes: None,
             created_at: now,
         })

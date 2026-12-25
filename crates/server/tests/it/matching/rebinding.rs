@@ -24,6 +24,7 @@ use super::{
 
 mod any_order;
 mod batches;
+mod buyers;
 mod lasting;
 mod merged;
 mod named;
@@ -158,6 +159,7 @@ impl Fed {
             raw_description: Description::parse("FROM CHECKING").unwrap(),
             imported_payee: None,
             memo: None,
+            buyer: None,
             notes: None,
             created_at: self.world.server.clock.now(),
         };

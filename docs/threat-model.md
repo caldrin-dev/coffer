@@ -695,8 +695,33 @@
   computed when read, for a member to confirm, and is never stored, logged or audited,
   and never applied by itself.
 
+- **A card statement is untrusted input that a person hands in.** Its size, lines, fields and days are bounded before
+  anything is stored, it is read with no guess, and an error names a column and a line, never a value. The file is neither
+  kept nor logged: its lines are, as a bank's records are. Only a member imports or previews one, signed in in a
+  browser or in the phone app (`Action::ImportStatements`), never an agent token, and it needs write access to every account. How many entries of the
+  account an import or a preview compares it with is bounded too, since an import holds the write lock. The answer to a file or
+  an operation that is known already has no such bound: it is worked out once the write lock is given up, so it holds up
+  nobody's change, and may take seconds after many files of the same days. A merge of two statement purchases reads, under the write lock,
+  only the imports whose lines stood for the records they hold, and those of what they are asked about with; what all
+  imports may list bounds that. Each import is audited, and so is a
+  known file sent again. The file doesn't prove which card it is from: a person confirms the card. No route offers this yet.
+  **What a preview and a receipt tell** is counts, the ids of purchases of that card (those merged that may be two, those listed only as
+  they were, and up to 5,000 that the file doesn't list) and, in a preview, the names of the other cards that hold its lines.
+  The refusal of a file that is in another account already names that account. All go only to who may import, who reads every account anyway. No log line holds any of it but the ids of the import and the
+  account and two counts.
+- **Which statement line came last goes by a number,** given to each import under the write lock, one more than the last, and
+  not by a clock. So a clock that is wrong or set back can't make a merge show an amount that was corrected since. It is
+  the order of the imports, not the age of the files, which no file tells: if an older export is shared after a newer one, a
+  line it adds counts as the later, and a merge shows its amount. The number
+  tells how many imports there were and nothing else. An agent with the `review` area can merge a pair that coffer
+  flagged, and the purchase then shows the later line's amount; un-merging takes that back, and both are audited.
+
 ## Accepted residual risks
 
+- **The name of who bought stays in the audit log.** A statement names the buyer, who may be a child. The name goes with the
+  purchase's description and amount into the audit entries of an import, a merge and an un-merge, and stays there
+  after the purchase is deleted. Whoever reads the audit log reads it: members, and tokens with `transactions` on every
+  account. No log line, error or `Debug` holds it.
 - **A server killed while it stores new credentials loses them.** Between the provider's answer and
   the commit they exist only in memory, never on disk in clear, so a crash, a power cut or a stop
   that outlasts the container's grace period leaves a SimpleFin setup token spent for nothing, or a

@@ -24,7 +24,7 @@ use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId, SourceRecordId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::rules::Rule;
-use coffer_domain::transactions::{TransactionFlag, TransactionOrigin};
+use coffer_domain::transactions::{Buyer, TransactionFlag, TransactionOrigin};
 use coffer_store::{
     AccountRecord, Attribution, ConnectionStatus, ImportedFields, KeptApart, NewSource,
     ProviderAccountRecord, SourceRecord, StoreTx, TransactionRecord,
@@ -54,6 +54,7 @@ mod rejoining;
 mod relisted;
 mod renamed;
 mod retiring;
+pub(super) mod statements;
 
 /// The reason every sync change is attributed to.
 pub const SYNC_REASON: &str = "system:sync";
@@ -124,6 +125,8 @@ pub struct NormalizedTransaction {
     pub description: String,
     pub payee: Option<String>,
     pub memo: Option<String>,
+    /// The bank's name for who bought.
+    pub buyer: Option<Buyer>,
     pub pending: bool,
     /// The provider id of an earlier record this one replaces (such as the
     /// pending form of a posted record), when the provider says.
