@@ -14,8 +14,8 @@ use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
     CalendarMonth, EffectiveFrom, InvalidMonth, MAX_PLAN_ITEMS, MonthSpan, PlanDirection,
-    PlanError, PlanSchedule, PlanSpending, PlanTier, PlanValues, PlannedItemName, ScheduleSpan,
-    resolved_tier, spending_applies, validate_amount,
+    PlanError, PlanSchedule, PlanSpending, PlanTier, PlannedItemName, ScheduleSpan, resolved_tier,
+    spending_applies, validate_amount,
 };
 use coffer_domain::policy::{
     AccountAccess, AccountLevel, Action, WriteArea, authorize, authorize_every_account,
@@ -31,19 +31,21 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use self::patch::{CheckedPatch, Planned};
-use super::settlements::{SettlementView, end_outdated, settlements_value};
+use super::settlements::{SettlementView, settlements_value};
 use super::transactions::{Patch, notes};
 use super::{Ledger, LedgerError, audit, complete_created};
+use crate::bills::ItemSaid;
 use crate::bills::whose::{About, Speaker};
-use crate::bills::{ItemSaid, PlanBefore};
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 
+mod changing;
 mod patch;
 mod pauses;
 mod progress;
 
+pub(super) use self::changing::{Changed, change_in};
+pub(super) use self::patch::CheckedPatch;
 pub use self::progress::GoalProgress;
 
 const ENTITY: &str = "planned_item";
@@ -540,83 +542,16 @@ impl Ledger {
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
-        let this_month = CalendarMonth::of(today).map_err(invalid_month)?;
-        let current = tx.get_planned_item(id, this_month).await?;
-        let Planned {
-            changes,
-            versions,
-            schedule,
-            mut audited,
-        } = patch.changes(&mut tx, &current, today).await?;
-        let settlements = tx.settlements_of_item(id).await?;
-        // Whoever may change the plan reads every account, so the progress is theirs to see.
-        if audited.is_empty() {
-            let used = tx.goals_used(today).await?;
-            let goal = GoalProgress::of(&current, &used, today);
-            return Ok(PlannedItemView::new(&current, views_of(&settlements), goal));
-        }
-        // A new name, note, hint or tier changes no bill, and needs none of them read.
-        let changes_a_bill = |(month, new): &(CalendarMonth, PlanValues)| {
-            let says = |values: &PlanValues| {
-                let kind = (values.direction, values.spending);
-                (values.amount, values.category, kind)
-            };
-            says(new) != says(&current.values_in(*month))
-        };
-        let changes_bills = schedule.is_some()
-            || changes.schedule.is_some()
-            || changes.active.is_some()
-            || versions.iter().any(changes_a_bill);
-        let before = if changes_bills {
-            Some(PlanBefore::read(&mut tx, id, today, this_month).await?)
-        } else {
-            None
-        };
-        if let Some(active) = changes.active {
-            audited = pauses::record(&mut tx, id, this_month, active, audited).await?;
-        }
-        tx.update_planned_item(id, changes, now).await?;
-        if let Some(new) = schedule {
-            let from = EffectiveFrom::Month(new.asked);
-            tx.add_plan_schedule(id, today, from, new.schedule, new.of_budget)
-                .await?;
-        }
-        for (month, values) in versions {
-            if month > this_month.next() {
-                tx.add_waiting_plan_version(id, today, month, values)
-                    .await?;
-            } else {
-                tx.add_plan_version(id, today, EffectiveFrom::Month(month), values)
-                    .await?;
-            }
-        }
-        let speaker = Speaker::of(actor);
-        if let Some(before) = before {
-            audited = before.keep(&mut tx, now, speaker, audited).await?;
-        }
-        let record = tx.get_planned_item(id, this_month).await?;
-        // A settlement was made on what its month then owed and when, so a change to either ends
-        // it. It errs toward counting, and the member can settle again.
-        let (settlements, ended) =
-            end_outdated(&mut tx, speaker, settlements, this_month, &current, &record).await?;
-        if !ended.is_empty() {
-            audited = audited.unset("settlements", settlements_value(&ended)?);
-        }
-        audit(
-            &mut tx,
-            now,
-            actor,
-            "planned_item.update",
-            ENTITY,
-            id,
-            audited,
-        )
-        .await?;
+        let changed = change_in(&mut tx, actor, (now, today), id, patch).await?;
         // Read after the change: what was spent by the start depends on the start as it now is.
+        // Whoever may change the plan reads every account, so the progress is theirs to see.
         let used = tx.goals_used(today).await?;
-        tx.commit().await?;
-        let goal = GoalProgress::of(&record, &used, today);
-        Ok(PlannedItemView::new(&record, views_of(&settlements), goal))
+        if changed.is_new {
+            tx.commit().await?;
+        }
+        let goal = GoalProgress::of(&changed.record, &used, today);
+        let settlements = views_of(&changed.settlements);
+        Ok(PlannedItemView::new(&changed.record, settlements, goal))
     }
 
     /// What was taken from the goals, for an actor holding `access` that reads every account's

@@ -70,12 +70,6 @@ impl Rent {
         store.settlements_of_item(id(&self.item)).await.unwrap()
     }
 
-    /// What the forecast says is needed and left.
-    async fn forecast(&self) -> Value {
-        let forecast = read(self, "/api/v1/forecast").await;
-        json!([forecast["needed"], forecast["surplus"]])
-    }
-
     /// All that is stored of what was said, and what follows from it.
     async fn all(&self) -> (BillRecords, Vec<SettlementRecord>, Value, Value) {
         let bills = self.shown().await["bills"].clone();

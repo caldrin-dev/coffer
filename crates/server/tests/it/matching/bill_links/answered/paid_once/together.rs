@@ -99,7 +99,7 @@ async fn no_agent_pauses_a_bill_still_owed_whose_payment_counts_no_more() {
     let savings = rent.world.funded("Savings", 1_000).await;
     let mark = rent.mark_transfer(paid, savings, 1_000).await;
     assert_eq!(rent.bill_on(NOVEMBER).await["state"], "open");
-    let before = rent.needed().await;
+    let before = rent.forecast().await;
 
     let pause = json!({"active": false});
 
@@ -107,7 +107,7 @@ async fn no_agent_pauses_a_bill_still_owed_whose_payment_counts_no_more() {
 
     assert_eq!(sent.0, 409);
     assert_eq!(sent.1["code"], "answered_by_member");
-    assert_eq!(rent.needed().await, before);
+    assert_eq!(rent.forecast().await, before);
     assert_eq!(rent.bill_on(NOVEMBER).await["state"], "open");
     // Once it counts again the bill is paid, and a pause frees nothing.
     rent.clear(paid, mark).await;

@@ -26,8 +26,8 @@ use std::time::Duration;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::bills::{
-    BillId, BillLink, BillName, DueDate, EARLY_DAYS, JudgedLink, LinkBasis, SAME_AMOUNT_DAYS,
-    judge_payments,
+    BillId, BillLink, BillName, BillsInput, DueDate, EARLY_DAYS, JudgedLink, LinkBasis,
+    SAME_AMOUNT_DAYS, judge_payments,
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
@@ -44,7 +44,7 @@ use tokio::task::JoinHandle;
 
 use self::again::LeftOut;
 use self::input::ReadItem;
-use self::kept::{Standing, is_coffers};
+use self::kept::{LinkKey, Standing, is_coffers};
 use self::standing::Beside;
 use crate::tasks::{Backoff, pause, supervise};
 
@@ -149,14 +149,19 @@ impl Matcher {
         touched: &BillsTouched,
     ) -> Result<(), StoreError> {
         let (day, month) = self.today(tx, now).await?;
-        let (read, mut unreadable) = input::read_items(tx, month, touched).await?;
-        // Those of before are read by themselves, as nothing below may reach them.
-        let before = tx.payments_for_bills(BillPaymentScope::Unreadable).await?;
-        unreadable.extend(before.unreadable);
-        let household = Household::new(read, day);
-        household
-            .match_touched(tx, now, touched, &mut unreadable)
-            .await?;
+        // A bill that is open again costs what is planned, and all is read again with that before
+        // any payment is offered to it. Each round but the last takes off an amount that was kept.
+        let (household, mut unreadable) = loop {
+            let (read, mut unreadable) = input::read_items(tx, month, touched).await?;
+            // Those of before are read by themselves, as nothing below may reach them.
+            let before = tx.payments_for_bills(BillPaymentScope::Unreadable).await?;
+            unreadable.extend(before.unreadable);
+            let household = Household::new(read, day);
+            let matched = household.match_touched(tx, now, touched, &mut unreadable);
+            if matched.await? {
+                break (household, unreadable);
+            }
+        };
         // Said once: it is tried again every few minutes.
         for id in unreadable.difference(&touched.unreadable) {
             tracing::error!(?id, "a payment or an item can't be read, and is left out");
@@ -273,13 +278,16 @@ impl Household {
     ///
     /// One that can't be read is left out and added to `unreadable`. Nobody knows whether it still
     /// pays its bill, so a link it has stays, and that bill takes no other payment.
+    ///
+    /// Answers whether it did. If a bill opened that a kept amount was read of, that amount goes
+    /// instead and no link changes: the household is to be read again first.
     async fn match_touched(
         &self,
         tx: &mut StoreTx,
         now: Timestamp,
         touched: &BillsTouched,
         unreadable: &mut BTreeSet<String>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
         let Parted {
             mut kept,
             mut gone,
@@ -299,7 +307,8 @@ impl Household {
         let left_out = LeftOut::read(tx, self.day).await?;
         may.extend(left_out.payments_back());
         if may.is_empty() {
-            return Ok(());
+            let repriced = self.reprice_open_bills(tx, touched, &judged);
+            return Ok(!repriced.await?);
         }
         may.extend(kept.iter().map(|link| link.transaction));
 
@@ -336,6 +345,9 @@ impl Household {
         }
         let again = self.paid_again(tx, &left_out, &mut kept, &mut payments, &unread);
         judged.extend(again.await?);
+        if self.reprice_open_bills(tx, touched, &judged).await? {
+            return Ok(false);
+        }
         let held = kept.iter().filter(|link| is_unread(link));
         let held: BTreeSet<BillId> = held.map(|link| link.bill).collect();
 
@@ -352,8 +364,28 @@ impl Household {
         let mut input = input::without_payments(self.day, items.collect(), &of);
         input.payments = input::payments(payments, &kept);
         input.links = kept;
+        let read = (may, since.unwrap_or(Date::MAX));
+        let made = self.judge_all(tx, input, read, &taken, unreadable).await?;
+        // The payment of a bill that is gone pays another one now.
+        let paying: BTreeSet<_> = made.iter().map(|one| one.link.transaction).collect();
+        gone.retain(|link| paying.contains(&link.transaction));
+        judged.extend(gone);
+        Self::write(tx, now, judged, made).await?;
+        Ok(true)
+    }
+
+    /// The links the domain's rules make of `input`, whose payments are those of `may`, with every
+    /// one that may pay a bill from the day beside them on. Reads older ones as far as a link leaves
+    /// a bill to them, but for those `taken`.
+    async fn judge_all(
+        &self,
+        tx: &mut StoreTx,
+        mut input: BillsInput,
+        (mut may, mut since): (BTreeSet<TransactionId>, Date),
+        taken: &BTreeSet<TransactionId>,
+        unreadable: &mut BTreeSet<String>,
+    ) -> Result<Vec<JudgedLink>, StoreError> {
         let mut made: Vec<JudgedLink> = Vec::new();
-        let mut since = since.unwrap_or(Date::MAX);
         loop {
             let new = judge_payments(&input);
             // Under names, a bill that is paid can leave one bill to a payment that had none: to
@@ -376,16 +408,35 @@ impl Household {
             if more.is_empty() {
                 break;
             }
-            let mut read = read_payments(tx, &more, &taken, unreadable).await?;
+            let mut read = read_payments(tx, &more, taken, unreadable).await?;
             tx.read_record_texts(read.iter_mut()).await?;
             input.payments.extend(input::payments(read, &[]));
             may.extend(more);
         }
-        // The payment of a bill that is gone pays another one now.
-        let paying: BTreeSet<_> = made.iter().map(|one| one.link.transaction).collect();
-        gone.retain(|link| paying.contains(&link.transaction));
-        judged.extend(gone);
-        Self::write(tx, now, judged, made).await
+        Ok(made)
+    }
+
+    /// Takes off the amounts kept of bills that nothing closes any more once the links of `judged`,
+    /// which no longer stand, are gone, and says whether there were any. Only the bills of what a
+    /// write touched can have opened.
+    async fn reprice_open_bills(
+        &self,
+        tx: &mut StoreTx,
+        touched: &BillsTouched,
+        judged: &[BillLink],
+    ) -> Result<bool, StoreError> {
+        let mut are_any = false;
+        let fallen = keys(judged);
+        let all = tx.is_linked_one_touched(self.day).await?;
+        let of = whole(&self.read).filter(|bills| {
+            let is_touched = all || touched.awake.contains(&bills.item.id);
+            is_touched && !bills.awaits_first_matching && !bills.records.amounts.is_empty()
+        });
+        for bills in of {
+            let of_item = (bills, &self.dates[&bills.item.id][..]);
+            are_any |= kept::reprice_open_bills(tx, of_item, self.day, &fallen).await?;
+        }
+        Ok(are_any)
     }
 
     /// Writes the links `made`, and takes back those `judged` again that aren't among them.
@@ -476,7 +527,6 @@ impl Household {
     }
 }
 
-/// What tells each of `links` from every other.
 /// The links there are before anything is matched.
 #[derive(Default)]
 struct Parted {
@@ -490,7 +540,8 @@ struct Parted {
     taken: BTreeSet<TransactionId>,
 }
 
-fn keys(links: &[BillLink]) -> BTreeSet<(TransactionId, BillId)> {
+/// What tells each of `links` from every other.
+fn keys(links: &[BillLink]) -> BTreeSet<LinkKey> {
     let links = links.iter();
     links.map(|one| (one.transaction, one.bill)).collect()
 }
