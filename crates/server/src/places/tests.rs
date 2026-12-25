@@ -109,7 +109,10 @@ async fn a_task_started_by_the_work_holds_its_places_until_it_ends() {
     let (places, one) = (places(), token());
     let (release, released) = oneshot::channel::<()>();
     let held = held(&places, one, WRITE).await;
-    let outliving = holding(held, async { tokio::spawn(carried(released)) }).await;
+    let (started, start) = oneshot::channel();
+    let starting = async { started.send(tokio::spawn(carried(released))).unwrap() };
+    holding(held, starting).await;
+    let outliving = start.await.unwrap();
     assert_eq!(places.credentials_now(), 1, "the work goes on");
     release.send(()).unwrap();
     outliving.await.unwrap().unwrap();

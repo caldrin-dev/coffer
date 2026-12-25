@@ -465,14 +465,9 @@ mod tests {
     where
         F: Future<Output = Result<Value, Problem>> + Send + 'static,
     {
-        let problem = guarded(
-            held(places).await,
-            std::future::pending(),
-            TOOL_LIMIT,
-            work,
-        )
-        .await
-        .unwrap_err();
+        let problem = guarded(held(places).await, std::future::pending(), TOOL_LIMIT, work)
+            .await
+            .unwrap_err();
         serde_json::to_string(&problem.body()).unwrap()
     }
 

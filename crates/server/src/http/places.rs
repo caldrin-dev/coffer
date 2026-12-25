@@ -13,7 +13,6 @@ use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use coffer_domain::identity::{Actor, Via};
-use coffer_store::Credential;
 use http_body::{Frame, SizeHint};
 
 use super::extract::{CheckedSession, CheckedToken, session_actor, token_actor};

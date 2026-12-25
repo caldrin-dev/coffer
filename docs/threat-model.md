@@ -579,15 +579,19 @@
     nothing to hijack or fix, and the token is read on every request: revoking it or disabling
     its member applies at the next one. There is no stream to leave open.
   - *Limits.* A body may be 256 KiB, as on the API, and is counted as it arrives. A tool has
-    30 seconds and a whole request 45, of which its body may take 20, as on every route. At most 16 tools run at once,
-    across all tokens, and a call past that is refused at once and does nothing, so a holder of
-    any token can make others' tool calls busy, though not the API or the pages. A panic in a tool
+    30 seconds from when it starts and a whole request 80: 20 for its body, as on every route, 25 to wait for its
+    places, the tool's 30 and 5 to answer. A tool takes places among its own token's, as the API does: 8 requests of a
+    credential run and 24 more wait, whichever way they came, one of them writes and one or two work out reports, and
+    a 33rd is refused at once and does nothing. Everyone shares 2 or 3 report places and the write line, and no
+    credential can take every report place, so a runaway token slows others' reports and writes but doesn't stop them. A
+    member with many tokens has as many shares; making one takes a passkey. Only a credential found good gets a record
+    in memory, gone when nothing of it runs or waits. A panic in a tool
     gets the fixed answer and logs no message.
   - *An answer of "too long" doesn't mean nothing happened.* The MCP library runs a tool on a task of
     its own, which outlives the request. So a tool is dropped on its own limit, and also when the
-    library says the request is over, a client having gone away or the 45 seconds having run out,
+    library says the request is over, a client having gone away or the 80 seconds having run out,
     and an unfinished write rolls back. But any writing tool may have committed just before,
-    or the 45 seconds may end as it commits, so both the 503 and the 408 say `outcome` `unknown` and tell the agent to read it
+    or the 80 seconds may end as it commits, so both the 503 and the 408 say `outcome` `unknown` and tell the agent to read it
     back. A batch is atomic, so what it finds is all of it or none. A create retried without its
     `idempotency_key` adds twice. That the library's signal
     reaches a tool is read from its source, and tested only as far as the tool's own side.

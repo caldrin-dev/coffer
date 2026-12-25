@@ -3,7 +3,7 @@
 Status: proposed 2026-12-24, rewritten the same day after a cold review. Nothing here is built.
 
 ## 1. The short version
-- **Each token or browser session gets places, not a quota.** 4 of its requests run and 12 more wait. Only a 17th at
+- **Each token or browser session gets places, not a quota.** 8 of its requests run and 24 more wait. Only a 33rd at
   once, or one that waited 25 seconds, is refused.
 - **Reports share a small number of places,** so one agent can't slow everyone down with them.
 - **Writes wait in one fair line** that holds no database connection. Today each waiting write holds one of 10.
@@ -32,25 +32,27 @@ doesn't slow that person's phone. "Work" is the task that does what was asked.
 | Permit | How many | Taken | Owner | Given back |
 |---|---|---|---|---|
 | Connection | 256 in all | Before accepting | The connection's stream | When the stream is dropped |
-| Entry | 16 per credential | Once the credential is checked. **Never waited for:** none free is a refusal | The request, then the work | When the work ends |
+| Entry | 32 per credential | Once the credential is checked. **Never waited for:** none free is a refusal | The request, then the work | When the work ends |
 | Write turn | 1 per credential | After the body. Waits | The work | When the work ends |
 | Report share | The server's report places less one, at least 1, per credential | After the write turn. Waits | The work | When the work ends |
-| Running place | 4 per credential | After those two. Waits | The work | When the work ends |
-| Report place | Processor cores less one, from 1 to 3, in all | Last. Waits | The work | When the work ends |
+| Running place | 8 per credential | After those two. Waits | The work | When the work ends |
+| Report place | Processor cores less one, from 2 to 3, in all | Last. Waits | The work | When the work ends |
 | Provider place | 4 for claiming setup tokens, 4 for other changes, as today | In the handler, before the provider is asked. Waits | The task that outlives the request, as today | When that task ends |
 | Write line | 1 in all, in `Store` | At each write transaction, before a connection | The transaction | Once it is committed or rolled back |
 
 - **The order is fixed, so two requests can't wait for each other.** The work itself waits only for a provider place,
   the write line and a database connection, and none of their holders waits for a permit above them in the table.
-- **Places that wait don't block the rest.** At most 1 write and 2 reports of a credential can hold or wait in its 4
-  running places, so one stays for plain reads, unless the credential also runs rules by hand.
-- **The permits are one guard, passed to the handler in the request.** Work that starts a task of its own moves the
-  guard in: every MCP tool, the provider work in `Outliving`, a rule's run (§5). So places come back when the work
+- **Places that wait don't block the rest.** At most 1 write and 2 reports of a credential can hold or wait in its 8
+  running places, so 5 stay for plain reads, unless the credential also runs rules by hand.
+- **The permits are one guard, kept with the task that does the work** (`places.rs`: a task-local value, so no handler
+  can forget to pass it on). Work that starts a task of its own takes the guard along: every MCP tool, the provider work in `Outliving`, a rule's run (§5). So places come back when the work
   really stops, not when the client leaves, and on a panic or an abort too.
 
 ### 3.2 One deadline for all waiting
 **25 seconds, set once, when the body has arrived.** The write turn, report share, running place, report place and
-provider place all wait against it. It replaces the 10 s a provider place has of its own today.
+provider place all wait against it. It replaces the 10 s a provider place had of its own, and the 25 s
+of a rule's run. **Whoever had to wait is looked up again before it runs:** a token ended, or a member disabled,
+meanwhile gets nothing.
 
 Why 25: a write behind a sync may wait 15 s for the lock, and the credential's next write waits for that one's turn. It
 must not be refused before the first has had its 15 s and done its work. If the lock is held longer than that, the
@@ -130,9 +132,9 @@ connections that go silent, but it can't stop a flood: that is for a firewall."
   run or its taking back (below) says it on any refusal or failure after it had changed something, a 401, 403 or 404
   included, with the status and code unchanged.
 
-The new refusals: a 17th request at once is a 429 `rate_limited` (new code) with `retry_after` 1; no place within 25 s
+The new refusals: a 33rd request at once is a 429 `rate_limited` (new code) with `retry_after` 1; no place within 25 s
 is a 503 `busy` with 5; a late body is a 408 `request_timeout` (new code). All three are `not_started`. The `detail` and
-the error page say it in words: "Nothing was done. This token already has 16 requests in progress. Wait for some to
+the error page say it in words: "Nothing was done. This token already has 32 requests in progress. Wait for some to
 finish, then send this again." Or: "Your change may have been made. Look before you try again."
 
 **What no time limit may drop.** The API and pages get no limit on running work: dropping it frees little and creates
@@ -152,7 +154,7 @@ unknown outcomes. Two kinds need more, since a client may leave or its connectio
 Every tool today is one transaction, its key's reservation apart, so its 30 s limit drops neither kind.
 
 ## 6. MCP's deadlines
-Today's 45 s for a request would be less than what it holds. The parts now add up to **80 s:** the body 20, waiting for
+The 45 s a request had would be less than what it holds. The parts now add up to **80 s:** the body 20, waiting for
 places 25, the tool 30 from its start as today, and 5 to answer.
 
 - A tool takes the class of the operation it calls, from the same credential's places as the API. The 16 tools at once
@@ -194,6 +196,8 @@ A **GET is Read and anything else Write**, but for these:
   They are bounded by the 256 connections. Signing out, the app's (`endAppSession`) too, is there because ending
   access must never be refused. `createAppSession` takes no credential, being how the app signs in, and `getServer`
   answers a fixed text without one.
+- **Settling a bill from the forecast page and changing a rule on its page are Writes.** Both answer with a redirect or
+  a short error page, and compute no report: the page they lead to is a GET of its own.
 - **`syncConnection` and `/connections/{id}/forget` are Writes:** neither asks a provider.
 - **`HEAD`** has the class of its GET. An unknown path or method is Open and its body isn't read.
 - **`/mcp`** takes an entry once the token is checked. Connecting and listing tools take nothing more.
@@ -203,10 +207,10 @@ A **GET is Read and anything else Write**, but for these:
 longer push out a member's, and the OpenAPI document is built once. Nothing here depends on it.
 
 ## 8. What to expect in normal use
-Recorded agents had at most 5 calls side by side (72 runs, 343 calls, read from the order of events: the recordings hold
-no times). So some requests wait, and none should be refused:
+Step 3 measured it: the app's opening has 7 requests running at once, an agent 5 and sometimes 6, and at most 1 waits to
+write. With 8 running places none of them waits for one, and none should be refused:
 
-- **An agent with 5 calls side by side:** at least 1 waits for another, and its writes go one after the other. Three
+- **An agent with 5 calls side by side:** none waits for another, but its writes go one after the other. Three
   such agents meet only in the report places, the write line and the database.
 - **The app opening with 5 reports:** 2 run on a machine of 4 cores or more, 1 on a smaller one. The others wait.
 - **A script that creates 5,000 transactions one by one:** no pace holds it back.

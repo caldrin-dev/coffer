@@ -97,7 +97,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   with `saving_ledger.rs`, the year of transactions it sums by account, link and category,
   which the domain's one rule for the saving (`future/saving.rs`) reads, and `needs_a_look.rs`,
   the one read transaction for what needs a look (buckets, thresholds and the review count).
-- `coffer-server` (`crates/server`): `config` and `secrets`; `listener` (how many connections are
+- `coffer-server` (`crates/server`): `config` and `secrets`; `places` (the places requests run in, so many for each
+  credential and so many reports for all; `http/places.rs` takes them by the route's class, before the handler, and work
+  that starts a task takes them along); `listener` (how many connections are
   open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per

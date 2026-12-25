@@ -72,12 +72,9 @@ impl Outliving {
             // First, so that a place freed while the server stops goes to nobody.
             biased;
             () = stopped(&mut closed) => None,
-            held = timeout_at(deadline, free) => match held {
-                Ok(held) => held.ok().map(|held| Place { _held: held }),
-                Err(_) => {
-                    places::no_place();
-                    None
-                }
+            held = timeout_at(deadline, free) => {
+                let held = held.inspect_err(|_| places::no_place());
+                held.ok()?.ok().map(|held| Place { _held: held })
             }
         }
     }

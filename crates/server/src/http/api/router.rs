@@ -69,8 +69,8 @@ impl ApiRouter {
     pub(super) fn split(self) -> (Routes, OpenApi) {
         let (router, mut document) = self.router.split_for_parts();
         document_what_layers_answer(&mut document, &self.classes);
-        let routes = Routes::classed(router, self.classes).body_limit(BODY_LIMIT);
-        (routes, document)
+        let classed = Routes::classed(router, self.classes);
+        (classed.body_limit(BODY_LIMIT), document)
     }
 }
 
