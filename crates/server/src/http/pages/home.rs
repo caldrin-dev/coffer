@@ -5,10 +5,9 @@
 
 mod sparkline;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, get};
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
 use coffer_domain::money::Money;
 use coffer_domain::net_worth::{
     MIN_VALUE_DATE, NetWorthBlocker, NetWorthCaution, NetWorthInterval, NetWorthPoint,
@@ -33,8 +32,8 @@ use sparkline::sparkline;
 /// What the sparkline shows. A month with nothing to value has no point in it.
 const SPARKLINE_LABEL: &str = "Net worth at the end of each month with a value this past year";
 
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/", get(home_page))
+pub fn routes() -> Routes {
+    Routes::new().route("/", get(Class::Report, home_page))
 }
 
 /// A year of month ends, this month's so far last: from the first day of the month twelve

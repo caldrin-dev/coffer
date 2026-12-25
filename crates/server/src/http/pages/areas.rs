@@ -4,10 +4,9 @@
 use std::collections::BTreeMap;
 use std::str::FromStr as _;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, post};
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse as _, Response};
-use axum::routing::post;
 use coffer_domain::identity::Scope;
 use coffer_domain::ids::AgentTokenId;
 use coffer_domain::policy::{EVERYTHING, TokenAreas, WriteArea};
@@ -24,8 +23,11 @@ use super::{PageError, PageForm, PageSession};
 use crate::auth::{AuthError, Guarded};
 use crate::http::AppState;
 
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/account/tokens/{id}/areas", post(set_token_areas))
+pub fn routes() -> Routes {
+    Routes::new().route(
+        "/account/tokens/{id}/areas",
+        post(Class::Write, set_token_areas),
+    )
 }
 
 /// What the name of every area's checkbox starts with.

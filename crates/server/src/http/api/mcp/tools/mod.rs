@@ -42,6 +42,7 @@ use super::schema::{MissingFromDocument, Operation};
 use crate::http::AppState;
 use crate::http::extract::ApiActor;
 use crate::http::problem::Problem;
+use crate::http::routes::{Class, Classes};
 
 /// Closes every tool's description: a model reading a bank's text may meet text written
 /// for it. Every tool repeats it, so it is short; the server's instructions say it in full.
@@ -111,6 +112,21 @@ fn rows() -> impl Iterator<Item = &'static Row> {
 #[cfg(feature = "testkit")]
 pub(super) fn operations_for_tests() -> Vec<(&'static str, &'static str)> {
     rows().map(|row| (row.name, row.operation)).collect()
+}
+
+/// The class of a call of the tool `name`: that of the operation it calls, among the
+/// classes of the `api`.
+pub(super) fn class_of(name: &str, api: &Classes) -> Option<Class> {
+    let row = rows().find(|row| row.name == name)?;
+    api.of_operation(row.operation)
+}
+
+/// Each tool's name with its class.
+#[cfg(feature = "testkit")]
+pub(super) fn classes_for_tests(api: &Classes) -> Vec<(&'static str, &'static str)> {
+    rows()
+        .filter_map(|row| Some((row.name, class_of(row.name, api)?.word())))
+        .collect()
 }
 
 /// Every tool's definition, built once: they hold nothing that changes while serving.

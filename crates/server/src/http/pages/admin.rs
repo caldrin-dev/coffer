@@ -5,10 +5,9 @@
 
 use std::str::FromStr as _;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, get, post};
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::{get, post};
 use coffer_domain::identity::{Actor, DisplayName, Role};
 use coffer_domain::ids::{AgentTokenId, InviteId, MemberId};
 use coffer_domain::policy::{Action, TokenGrant, authorize};
@@ -29,15 +28,24 @@ use crate::http::AppState;
 use crate::ledger::accounts::AccountView;
 use crate::themes::Look;
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/admin/members", get(members))
-        .route("/admin/members/{id}/role", post(set_role))
-        .route("/admin/members/{id}/disable", post(disable))
-        .route("/admin/members/{id}/reenroll", post(reenroll))
-        .route("/admin/tokens/{id}/revoke", post(revoke_token))
-        .route("/admin/invites", get(invites).post(create_invite))
-        .route("/admin/invites/{id}/revoke", post(revoke_invite))
+pub fn routes() -> Routes {
+    Routes::new()
+        .route("/admin/members", get(Class::Read, members))
+        .route("/admin/members/{id}/role", post(Class::Write, set_role))
+        .route("/admin/members/{id}/disable", post(Class::Write, disable))
+        .route("/admin/members/{id}/reenroll", post(Class::Write, reenroll))
+        .route(
+            "/admin/tokens/{id}/revoke",
+            post(Class::Write, revoke_token),
+        )
+        .route(
+            "/admin/invites",
+            get(Class::Read, invites).post(Class::Write, create_invite),
+        )
+        .route(
+            "/admin/invites/{id}/revoke",
+            post(Class::Write, revoke_invite),
+        )
 }
 
 async fn members(

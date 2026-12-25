@@ -12,6 +12,7 @@ mod audit_range;
 mod browser_reports;
 mod categories;
 mod categories_page;
+mod classes;
 mod cli;
 mod connections;
 mod connections_api;

@@ -4,11 +4,11 @@ mod app;
 
 use std::str::FromStr as _;
 
+use crate::http::routes::{Class, Routes, get, post};
+use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::{get, post};
-use axum::{Json, Router};
 use coffer_domain::identity::Username;
 use maud::html;
 use serde::Deserialize;
@@ -21,13 +21,13 @@ use crate::auth::{AuthError, CeremonyId, clear_session_cookie};
 use crate::http::AppState;
 use crate::http::problem::Problem;
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
+pub fn routes() -> Routes {
+    Routes::new()
         .merge(app::routes())
-        .route("/login", get(login_page))
-        .route("/auth/login/begin", post(begin))
-        .route("/auth/login/finish", post(finish))
-        .route("/logout", post(logout))
+        .route("/login", get(Class::Open, login_page))
+        .route("/auth/login/begin", post(Class::Open, begin))
+        .route("/auth/login/finish", post(Class::Open, finish))
+        .route("/logout", post(Class::Open, logout))
 }
 
 async fn login_page(State(state): State<AppState>) -> Response {

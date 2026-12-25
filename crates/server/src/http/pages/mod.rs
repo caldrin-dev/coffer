@@ -34,12 +34,12 @@ mod word_checks;
 
 use axum::body::Body;
 use axum::extract::rejection::{FormRejection, JsonRejection};
-use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, MatchedPath, Request, State};
+use axum::extract::{FromRequest, FromRequestParts, MatchedPath, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::{Extension, Form, Json, Router};
+use axum::{Extension, Form, Json};
 use coffer_domain::identity::Actor;
 use coffer_store::Member;
 use serde::de::DeserializeOwned;
@@ -50,6 +50,7 @@ use super::browser_reports;
 use super::extract::session_cookie_value;
 use super::outcome::look_first_after;
 use super::problem::{Outcome, Problem, ProblemCode, set_retry_after};
+use super::routes::Routes;
 use crate::auth::{AuthError, SignedIn, session_cookie};
 use crate::config::Config;
 use crate::ledger::LedgerError;
@@ -66,13 +67,13 @@ const BODY_LIMIT: usize = 64 * 1024;
 
 /// Pages and ceremony endpoints, to be merged into the application router.
 /// The Plaid Link routes exist only when `config` enables Plaid.
-pub fn router(config: &Config) -> Router<AppState> {
+pub fn router(config: &Config) -> Routes {
     let plaid = if config.plaid.is_some() {
         plaid::routes()
     } else {
-        Router::new()
+        Routes::new()
     };
-    Router::new()
+    Routes::new()
         .merge(setup::routes())
         .merge(login::routes())
         .merge(account::routes())
@@ -91,7 +92,7 @@ pub fn router(config: &Config) -> Router<AppState> {
         .merge(home::routes())
         .merge(more::routes())
         .merge(plaid)
-        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .body_limit(BODY_LIMIT)
 }
 
 pub(super) async fn security_headers(mut response: Response) -> Response {

@@ -2,10 +2,9 @@
 //! no amount and no name but the viewer's, and links to the household's pages only for
 //! whoever may open them.
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, get};
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
 use maud::{Markup, html};
 
 use super::PageSession;
@@ -13,8 +12,8 @@ use super::account::viewer;
 use super::layout::{Frame, Nav, Viewer, page};
 use crate::http::AppState;
 
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/more", get(more_page))
+pub fn routes() -> Routes {
+    Routes::new().route("/more", get(Class::Read, more_page))
 }
 
 /// A destination: where it goes, what it is called and what it holds.

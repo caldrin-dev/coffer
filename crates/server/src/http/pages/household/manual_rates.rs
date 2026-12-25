@@ -1,11 +1,10 @@
 //! The exchange rates an admin enters by hand (spec §8.10 N16): through the service the API
 //! uses, so they are audited and checked the same. Every refusal is fixed text.
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, post};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::post;
 use coffer_domain::fx::FxRate;
 use coffer_domain::money::Currency;
 use coffer_domain::plan::strict_date;
@@ -29,10 +28,10 @@ use crate::ledger::manual_rates::ManualRateList;
 const ENTER: &str = "/admin/household/manual-rates";
 const REMOVE: &str = "/admin/household/manual-rates/remove";
 
-pub(super) fn routes() -> Router<AppState> {
-    Router::new()
-        .route(ENTER, post(enter))
-        .route(REMOVE, post(remove))
+pub(super) fn routes() -> Routes {
+    Routes::new()
+        .route(ENTER, post(Class::Write, enter))
+        .route(REMOVE, post(Class::Write, remove))
 }
 
 /// What the household page says of them, and its forms.

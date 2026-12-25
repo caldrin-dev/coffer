@@ -1,10 +1,9 @@
 //! The cash forecast's settings (money redesign §4.4): saved through the ledger call the API
 //! makes, so they are audited and checked the same. Every refusal is fixed text.
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, post};
 use axum::extract::State;
 use axum::response::Redirect;
-use axum::routing::post;
 use coffer_domain::plan::{MAX_HORIZON_MONTHS, MAX_STALE_AFTER_DAYS};
 use coffer_domain::policy::{Action, authorize};
 use maud::{Markup, html};
@@ -20,8 +19,8 @@ const SAVE: &str = "/admin/household/forecast";
 /// Where the form sends the admin back to.
 const BACK: &str = "/admin/household#forecast";
 
-pub(super) fn routes() -> Router<AppState> {
-    Router::new().route(SAVE, post(save))
+pub(super) fn routes() -> Routes {
+    Routes::new().route(SAVE, post(Class::Write, save))
 }
 
 /// The form, filled with what the settings hold now.
