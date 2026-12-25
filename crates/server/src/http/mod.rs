@@ -109,10 +109,10 @@ where
 {
     let read = routes::get(routes::Class::Read, handler.clone());
     let report = routes::get(routes::Class::Report, handler);
-    let routes = routes(&state)
+    let (router, classes) = routes(&state)
         .route(TEST_READ, read)
-        .route(TEST_REPORT, report);
-    let (router, classes) = routes.into_parts();
+        .route(TEST_REPORT, report)
+        .into_parts();
     layered(router, classes, state, BODY_TIME)
 }
 
