@@ -277,11 +277,7 @@ fn links_are_worked_out_from_the_table() {
         order("apple.com:MADEUP0001").link(),
         Link::History("https://reportaproblem.apple.com")
     );
-    for text in [
-        "amazon.com:000-0000001-0000002",
-        "walmart.com:0000001",
-        "shop.example:0000001",
-    ] {
+    for text in ["walmart.com:0000001", "shop.example:0000001"] {
         assert_eq!(order(text).link(), Link::None, "{text}");
     }
     let address = "https://shop.example/112";
@@ -289,26 +285,17 @@ fn links_are_worked_out_from_the_table() {
     assert_eq!(order(address).stored_text(), address);
 }
 
+/// The address is worked out from what is stored, so an order kept before coffer opened Amazon's
+/// opens too.
 #[test]
-fn amazon_has_an_order_page_that_is_not_opened_yet() {
+fn amazon_opens_the_page_of_a_number_of_its_shape_alone() {
     let Some(amazon) = Shop::named("amazon.com") else {
         panic!("Amazon is listed");
     };
     let page =
         format!("https://www.amazon.com/gp/your-account/order-details?orderID={AMAZON_NUMBER}");
-    assert_eq!(amazon.order_address(AMAZON_NUMBER), Some(page.clone()));
-    assert_eq!(amazon.link(AMAZON_NUMBER), Link::None);
-    let Opens::OrderPage { before_number, .. } = amazon.opens else {
-        panic!("Amazon has an order page");
-    };
-    let enabled = Shop {
-        opens: Opens::OrderPage {
-            before_number,
-            enabled: true,
-        },
-        ..*amazon
-    };
-    assert_eq!(enabled.link(AMAZON_NUMBER), Link::Order(page));
+    let kept = Order::from_stored(&format!("amazon.com:{AMAZON_NUMBER}"));
+    assert_eq!(kept.map(|kept| kept.link()), Some(Link::Order(page)));
     for other in [
         "D01-0000001-0000002",
         "000-000001-0000002",
@@ -317,8 +304,7 @@ fn amazon_has_an_order_page_that_is_not_opened_yet() {
         "000000000010000002",
         "000-0000001-0000002&a=1",
     ] {
-        assert_eq!(amazon.order_address(other), None, "{other}");
-        assert_eq!(enabled.link(other), Link::None, "{other}");
+        assert_eq!(amazon.link(other), Link::None, "{other}");
     }
 }
 

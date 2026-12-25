@@ -1,18 +1,23 @@
 //! One transaction's page: what `GET /api/v1/transactions/{id}` answers, in words, with the
-//! forms that review it, file or split it, edit its payee, notes and assignee, link it with its
-//! other leg, merge or dismiss its possible duplicates, and delete one no bank record explains.
+//! forms that review it, file or split it, edit its payee, notes and assignee, give or keep its
+//! orders, link it with its other leg, merge or dismiss its possible duplicates, and delete one no
+//! bank record explains.
 
-use axum::extract::{Path, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use coffer_domain::ids::TransactionId;
 use coffer_domain::transactions::{ReviewStatus, TransactionOrigin};
 use maud::{Markup, html};
+use serde::Deserialize;
 
 use super::links::LinkState;
+use super::orders::OrdersState;
 use super::splits::{category_form, splits_form};
 use super::{
-    LIST, Names, chips, detail_path, duplicates, filed_as, links, refused, title, transaction_id,
+    LIST, Names, chips, detail_path, duplicates, filed_as, links, orders, refused, title,
+    transaction_id,
 };
 use crate::http::AppState;
 use crate::http::pages::account::viewer;
@@ -21,12 +26,22 @@ use crate::http::pages::layout::{Frame, Nav, csrf_field, page as frame_page};
 use crate::http::pages::{PageError, PageSession};
 use crate::ledger::transactions::TransactionView;
 
+/// What an un-merge tells the page of the transaction it made.
+#[derive(Deserialize)]
+pub(super) struct Asked {
+    /// Where the orders stayed.
+    orders_stayed_on: Option<TransactionId>,
+}
+
 pub(super) async fn page(
     State(state): State<AppState>,
     session: PageSession,
     Path(id): Path<String>,
+    asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, PageError> {
-    render(&state, &session, transaction_id(&id)?, None).await
+    let Query(asked) = asked.map_err(|_| PageError::not_found())?;
+    let id = transaction_id(&id)?;
+    draw(&state, &session, id, None, asked.orders_stayed_on).await
 }
 
 /// The page as the transaction is now; with `notice`, a 409 that says it above everything.
@@ -36,6 +51,16 @@ pub(super) async fn render(
     id: TransactionId,
     notice: Option<&str>,
 ) -> Result<Response, PageError> {
+    draw(state, session, id, notice, None).await
+}
+
+async fn draw(
+    state: &AppState,
+    session: &PageSession,
+    id: TransactionId,
+    notice: Option<&str>,
+    orders_stayed_on: Option<TransactionId>,
+) -> Result<Response, PageError> {
     let actor = session.actor();
     let transaction = state
         .ledger
@@ -43,6 +68,7 @@ pub(super) async fn render(
         .await
         .map_err(refused)?;
     let names = Names::read(state, &actor).await?;
+    let orders = OrdersState::read(state, session, &transaction, orders_stayed_on).await?;
     let link = LinkState::read(state, session, &transaction).await?;
     let candidates = duplicates::candidates(state, session, &transaction).await?;
     let deletable = state.ledger.deletable_by_hand(&actor, id);
@@ -54,15 +80,13 @@ pub(super) async fn render(
         current: Some(Nav::Activity),
         narrow: false,
     };
-    let content = content(
-        &transaction,
-        &link,
-        &candidates,
+    let around = Around {
+        orders,
+        link,
+        candidates,
         deletable,
-        &names,
-        &viewer.csrf,
-        notice,
-    );
+    };
+    let content = content(&transaction, &around, &names, &viewer.csrf, notice);
     let page = frame_page(&frame, title(&transaction), &content);
     Ok(match notice {
         Some(_) => (StatusCode::CONFLICT, page).into_response(),
@@ -70,19 +94,31 @@ pub(super) async fn render(
     })
 }
 
-/// The page, with `candidates` the transactions it may duplicate and `deletable` whether no
-/// bank record keeps it from being deleted. Forms the service would
-/// refuse, for an actor who can't change the transaction's account, are left out, and what they
-/// hold is shown as text.
+/// What the page shows beside the transaction itself.
+struct Around {
+    orders: OrdersState,
+    link: LinkState,
+    /// The transactions it may duplicate.
+    candidates: Vec<TransactionView>,
+    /// Whether no bank record keeps it from being deleted.
+    deletable: bool,
+}
+
+/// The page. Forms the service would refuse, for an actor who can't change the transaction's
+/// account, are left out, and what they hold is shown as text.
 fn content(
     transaction: &TransactionView,
-    link: &LinkState,
-    candidates: &[TransactionView],
-    deletable: bool,
+    around: &Around,
     names: &Names,
     csrf: &str,
     notice: Option<&str>,
 ) -> Markup {
+    let Around {
+        orders,
+        link,
+        candidates,
+        deletable,
+    } = around;
     let writes = names.may_write(transaction.account);
     html! {
         p { a href=(LIST) { "All transactions" } }
@@ -112,9 +148,10 @@ fn content(
         } @else {
             (details_text(transaction, names))
         }
+        (orders::card(transaction, orders, names, csrf))
         (links::card(transaction, link, names, csrf))
         (duplicates::card(transaction, candidates, names, csrf))
-        @if writes && deletable {
+        @if writes && *deletable {
             (delete_card(transaction, csrf))
         }
     }

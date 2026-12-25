@@ -426,6 +426,18 @@ async fn a_list_holds_ten_orders() {
     assert_eq!(one.rows().await.len(), 10);
 }
 
+/// Looking for the other purchases with an order reads the orders asked for, not the table.
+#[tokio::test]
+async fn the_other_purchases_of_an_order_are_found_by_an_index() {
+    let (_dir, store) = open().await;
+    let steps = store.explain_purchases_with_orders_for_tests().await;
+    let steps = steps.unwrap();
+    let scanned = steps.iter().any(|step| step.starts_with("SCAN o"));
+    assert!(!scanned, "{steps:?}");
+    let searched = steps.iter().any(|step| step.contains("(order_text=?"));
+    assert!(searched, "{steps:?}");
+}
+
 #[tokio::test]
 async fn orders_go_with_their_purchase() {
     let one = one().await;

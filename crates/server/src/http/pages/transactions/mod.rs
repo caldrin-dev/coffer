@@ -15,6 +15,7 @@ mod guesses;
 mod links;
 mod list;
 mod manual;
+mod orders;
 mod splits;
 
 use crate::http::routes::{Class, Routes, get, post};
@@ -68,6 +69,22 @@ pub fn routes() -> Routes {
         .route(
             "/transactions/{id}/delete",
             post(Class::Write, manual::delete),
+        )
+        .route(
+            "/transactions/{id}/orders",
+            post(Class::Write, orders::edit),
+        )
+        .route(
+            "/transactions/{id}/orders/keep",
+            post(Class::Write, orders::keep),
+        )
+        .route(
+            "/transactions/{id}/orders/{mark}",
+            get(Class::Read, orders::warning),
+        )
+        .route(
+            "/transactions/{id}/orders/{mark}/remove",
+            post(Class::Write, orders::remove),
         )
         .route("/transactions/{id}/link", post(Class::Write, links::link))
         .route(

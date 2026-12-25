@@ -28,7 +28,7 @@ use crate::http::AppState;
 use crate::http::extract::ApiActor;
 use crate::http::idempotency::{self, CreateRequest, IdempotencyKey};
 use crate::http::problem::{CommonProblems, Problem, ProblemBody};
-use crate::ledger::duplicates::MergedRevisions;
+use crate::ledger::duplicates::{MergedRevisions, Unmerged};
 use crate::ledger::review_count::ReviewCount;
 use crate::ledger::transactions::{
     BatchOperation, NewManualTransactionInput, Revision, TransactionPatch, TransactionQueryInput,
@@ -654,8 +654,10 @@ pub(super) async fn merge(
                    transaction again, with the day, amount, description and memo that were \
                    entered. Later syncs keep the two apart, unless a provider takes back a \
                    record of one or gives it a new id. Either may come back with \
-                   `possible_duplicate` set about another transaction. Needs `write` on the \
-                   account. \
+                   `possible_duplicate` set about another transaction. The orders that came with \
+                   the record go with it. They stay if a person changed the list since, as do \
+                   those an agent gave that name no bank record: `orders_stayed_on` then names \
+                   this transaction. Needs `write` on the account. \
                    With an `Idempotency-Key`, a retry of the same request within 24 hours \
                    returns the first response.",
     security(("bearer" = [])),
@@ -669,7 +671,7 @@ pub(super) async fn merge(
     responses(
         (status = 201, description = "The new transaction, created now or by an earlier \
                                       request with the same `Idempotency-Key`.",
-         body = TransactionView),
+         body = Unmerged),
         (status = 409, description = "The record is the only one of a transaction that wasn't \
                                       entered by hand, or a request with this `Idempotency-Key` is still in \
                                       progress.",
@@ -702,7 +704,7 @@ pub(super) async fn unmerge(
     idempotency::create(&state, &actor, request, authorize, async |slot| {
         state
             .ledger
-            .unmerge(&actor, transaction, value.source, slot)
+            .unmerge_with_orders(&actor, transaction, value.source, slot)
             .await
     })
     .await
