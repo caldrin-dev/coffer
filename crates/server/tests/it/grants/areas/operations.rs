@@ -200,7 +200,14 @@ async fn plan_writes(world: &World, full: &SecretToken, category: CategoryId) ->
     let cover = json!({"from": {"kind": "emergency_fund"}, "to": cafes, "confirmed": true,
                        "amount": {"minor_units": 50, "currency": "USD"}});
     let made = created(world, full, "covers", cover.clone()).await;
+    let (_, listed) = world
+        .call(Method::GET, "/api/v1/bill-names", full, None)
+        .await;
+    let revision = listed["items"][0]["revision"].clone();
+    let names = [json!({"words": "Water works", "sells_more": false, "state": "confirmed"})];
+    let named = json!({"operations": [{"item": item, "revision": revision, "names": names}]});
     vec![
+        row("setBillNames", Area(Plan), "PUT bill-names", named),
         row("createCover", Area(Plan), "POST covers", cover),
         row(
             "deleteCover",

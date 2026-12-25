@@ -6,6 +6,7 @@
 
 pub mod accounts;
 mod balances;
+pub mod bill_names;
 pub mod buckets;
 pub mod categories;
 pub mod covers;

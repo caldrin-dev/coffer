@@ -9,8 +9,8 @@ use coffer_domain::audit::AuditChanges;
 use coffer_domain::bills::Weight;
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_store::{
-    BillNameState, BillPaymentRecord, BillRecords, BillRefusalRecord, StoreError, StoreTx,
-    TransactionRecord, WhyJudged,
+    BillMarkRecord, BillNameState, BillNaming, BillPaymentRecord, BillRecords, BillRefusalRecord,
+    StoreError, StoreTx, TransactionRecord, WhyJudged,
 };
 
 /// The links and refusals of one transaction that a member or an agent made.
@@ -234,15 +234,22 @@ impl Matched {
 }
 
 /// All that is said of an item's bills. `None` when a row of it can't be read.
-pub(crate) struct ItemSaid(Option<BillRecords>);
+pub(crate) struct ItemSaid(Option<(BillRecords, BillNaming)>);
 
 impl ItemSaid {
     /// # Errors
     ///
     /// A database that can't do the work.
     pub(crate) async fn read(tx: &mut StoreTx, item: PlannedItemId) -> Result<Self, StoreError> {
-        match tx.bill_records_of_item(item).await {
-            Ok(records) => Ok(Self(Some(records))),
+        let read = match tx.bill_records_of_item(item).await {
+            Ok(records) => {
+                let naming = tx.bill_naming(Some(item)).await;
+                naming.map(|naming| (records, naming))
+            }
+            Err(error) => Err(error),
+        };
+        match read {
+            Ok(said) => Ok(Self(Some(said))),
             Err(error) if error.is_database_fault() => Err(error),
             Err(error) => {
                 tracing::error!(%item, ?error, "what was said of an item's bills can't be read");
@@ -254,9 +261,14 @@ impl ItemSaid {
     /// Whether a member said any of it themselves, which no agent takes back. So it is when nobody
     /// can tell.
     pub(crate) fn is_a_members(&self) -> bool {
-        let Some(said) = &self.0 else {
+        let Some((said, naming)) = &self.0 else {
             return true;
         };
+        // Only a member's own word refuses a name.
+        let is_a_members = |mark: &BillMarkRecord| mark.by.weight() == Weight::Member;
+        if !naming.refused.is_empty() || naming.marks.iter().any(is_a_members) {
+            return true;
+        }
         let links = said.payments.iter().map(|one| one.link().basis.weight());
         let answers = said.answers.iter().map(|one| one.by.weight());
         let refusals = said.refusals.iter().map(|one| one.by.weight());
@@ -271,9 +283,13 @@ impl ItemSaid {
 
     /// Records in `changes` what goes with the item, coffer's own links included.
     pub(crate) fn unset(&self, mut changes: AuditChanges) -> AuditChanges {
-        let Some(said) = &self.0 else {
+        let Some((said, naming)) = &self.0 else {
             return changes.set("bills_unreadable", true);
         };
+        if let Some(mark) = naming.marks.first() {
+            changes = changes.unset("approximate", mark.approximate);
+        }
+        let refused = naming.refused.iter().map(|one| one.words.clone());
         let links = said.payments.iter().map(|one| {
             let basis = one.link().basis.as_str();
             format!(
@@ -292,6 +308,7 @@ impl ItemSaid {
             ("bill_answers", answers.collect()),
             ("bill_refusals", refusals.collect()),
             ("bill_names", names.collect()),
+            ("bill_names_refused", refused.collect()),
         ] {
             if !all.is_empty() {
                 changes = changes.unset(field, all.join(","));

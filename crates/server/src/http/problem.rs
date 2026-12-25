@@ -31,6 +31,8 @@ pub enum ProblemCode {
     /// A merge would discard the duplicate's user state, and the request
     /// did not ask to.
     MergeConflict,
+    /// An agent would change or take back what a member said of a bill themselves.
+    AnsweredByMember,
     InviteUnusable,
     CeremonyExpired,
     Busy,
@@ -76,6 +78,7 @@ impl ProblemCode {
             Self::InvalidCursor => "invalid_cursor",
             Self::Conflict => "conflict",
             Self::MergeConflict => "merge_conflict",
+            Self::AnsweredByMember => "answered_by_member",
             Self::InviteUnusable => "invite_unusable",
             Self::CeremonyExpired => "ceremony_expired",
             Self::Busy => "busy",

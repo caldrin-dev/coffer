@@ -5,6 +5,7 @@
 mod accounts;
 mod app_sessions;
 mod audit;
+mod bill_names;
 mod buckets;
 mod categories;
 pub(crate) mod connections;
@@ -100,6 +101,7 @@ fn routes() -> ApiRouter {
             plan_items::delete
         ))
         .op(routes!(plan_items::settle, plan_items::unsettle))
+        .op(routes!(bill_names::list, bill_names::set))
         .op(routes!(covers::list, covers::create))
         .op(routes!(covers::delete))
         .op(routes!(forecast::get))

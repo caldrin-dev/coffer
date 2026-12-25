@@ -32,6 +32,8 @@ pub(super) struct Standing {
     elsewhere: BTreeSet<(TransactionId, Date)>,
     /// The payments that don't count for now, but for those somebody refused for the item.
     waiting: BTreeSet<TransactionId>,
+    /// What `bills` holds, as the domain answers it.
+    read: Bills,
 }
 
 impl Standing {
@@ -121,7 +123,39 @@ impl Standing {
             paid,
             elsewhere,
             waiting,
+            read,
         })
+    }
+
+    /// The day of the first bill that nothing closed.
+    pub(super) fn first_open(&self) -> Option<Date> {
+        self.open.first().copied()
+    }
+
+    /// From which day on `item` can stop being approximate, asked for from `from` on.
+    pub(super) fn exact_from(&self, item: PlannedItemId, from: Date) -> Date {
+        self.read.exact_from(item, from)
+    }
+
+    /// The days of the bills that were paid, as `before` says, and are open now.
+    pub(super) fn opened_since(&self, before: &Self) -> Vec<Date> {
+        let opened = self.open.iter().copied();
+        opened.filter(|on| before.paid.contains_key(on)).collect()
+    }
+
+    /// The bills that were paid in part, as `before` says, and are closed now, each with what was
+    /// left of it.
+    pub(super) fn closed_since(&self, before: &Self) -> Vec<(Date, Money)> {
+        let was_open = before.open.iter().filter(|on| !self.open.contains(on));
+        let closed = was_open.filter_map(|on| {
+            let bill = before.bills.get(on).filter(|bill| bill.paid_minor > 0)?;
+            let left = Money {
+                minor_units: bill.left_minor,
+                currency: bill.amount.currency,
+            };
+            Some((*on, left))
+        });
+        closed.collect()
     }
 
     /// Whether coffer judges its own `link` again for `why`. Every path asks this, and one that has

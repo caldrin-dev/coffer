@@ -8,6 +8,7 @@ mod change;
 mod delete;
 mod edit;
 mod form;
+mod names;
 mod waiting;
 mod words;
 
@@ -43,6 +44,7 @@ const PAGE: &str = "/plan";
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(PAGE, get(plan_page).post(edit::create))
+        .route("/plan/bill-names", post(names::save))
         .route("/plan/{id}", get(edit::edit_page).post(change::update))
         .route("/plan/{id}/active", post(edit::set_active))
         .route("/plan/{id}/planned-later/drop", post(waiting::drop_waiting))
@@ -203,7 +205,10 @@ async fn plan_page(
     let frame = frame(&state, &session, &viewer).await;
     let csrf = csrf_if_writer(&state, &actor, &viewer).await;
     let names = Names::new(&loaded, this_month(&state).await?);
-    let content = content(frame.look, &items, &names, &goals, &loaded.choices(), csrf);
+    let content = html! {
+        (content(frame.look, &items, &names, &goals, &loaded.choices(), csrf))
+        @if let Some(csrf) = csrf { (names::card(&state, &actor, csrf).await) }
+    };
     Ok(page(&frame, "Plan", &content).into_response())
 }
 
