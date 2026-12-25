@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, header};
+use axum::http::{HeaderValue, Method, Request, StatusCode, header};
 use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
 use coffer_domain::ids::AgentTokenId;
 use coffer_server::auth::{COOKIE_NAME, Check, NewToken};
@@ -608,6 +608,46 @@ async fn an_entry_is_kept_until_the_providers_work_has_ended() {
     assert_eq!(world.entered(&asker), 1, "the bank is still asked");
     gate.release();
     world.all_given_back().await;
+}
+
+/// A create that failed, or whose client left while it waited to write, frees its key in the line
+/// everyone shares: until then it is the credential's one write, client or not.
+#[tokio::test]
+async fn a_key_is_freed_with_the_places_of_its_create() {
+    let groups = "/api/v1/category-groups";
+    for (case, name) in [("refused", ""), ("dropped", "Home")] {
+        let world = world().await;
+        let (asker, store) = (world.asker().await, &world.server.store);
+        let create = |name| {
+            let mut request = asker.request(Method::POST, groups, &json!({"name": name}));
+            let key = HeaderValue::from_static("once");
+            request.headers_mut().insert("idempotency-key", key);
+            tokio::spawn(answer(world.app(), request))
+        };
+        let lock = store.begin().await.unwrap();
+        let first = create(name);
+        writers_in_line(store, 1).await;
+        // Next in line, so the key is reserved and then all else waits.
+        let next = tokio::spawn({
+            let store = store.clone();
+            async move { store.begin().await.unwrap() }
+        });
+        writers_in_line(store, 2).await;
+        drop(lock);
+        let lock = next.await.unwrap();
+        writers_in_line(store, 1).await;
+
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        assert_eq!(world.entered(&asker), 1, "{case}: the key isn't free yet");
+        let second = create("Home");
+        eventually(|| world.entered(&asker) == 2).await;
+        writers_in_line(store, 1).await;
+        drop(lock);
+        let (status, _) = tokio::time::timeout(WAIT, second).await.unwrap().unwrap();
+        assert_eq!(status, StatusCode::CREATED, "{case}");
+        world.all_given_back().await;
+    }
 }
 
 #[tokio::test]

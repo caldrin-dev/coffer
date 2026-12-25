@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
 use tracing::Instrument as _;
 
 use crate::places::{self, carried};
@@ -72,9 +72,11 @@ impl Outliving {
             // First, so that a place freed while the server stops goes to nobody.
             biased;
             () = stopped(&mut closed) => None,
-            held = timeout_at(deadline, free) => {
-                let held = held.inspect_err(|_| places::no_place());
-                held.ok()?.ok().map(|held| Place { _held: held })
+            held = places::before(deadline, free) => {
+                if held.is_none() {
+                    places::no_place();
+                }
+                held?.ok().map(|held| Place { _held: held })
             }
         }
     }

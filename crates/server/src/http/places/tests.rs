@@ -4,20 +4,21 @@ use std::pin::pin;
 use std::time::Duration;
 
 use axum::Router;
-use axum::http::{Method, header};
+use axum::http::{HeaderName, Method, header};
 use coffer_domain::identity::{Role, Scope, TokenName, Via};
 use coffer_domain::ids::AgentTokenId;
 use coffer_store::Credential;
 use secrecy::ExposeSecret as _;
+use tokio::sync::oneshot;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::auth::{Check, NewToken};
+use crate::auth::{COOKIE_NAME, Check, NewToken};
 use crate::http::busy::log_now_and_then;
 use crate::http::{BODY_TIME, router_within};
 use crate::places::Limits;
 use crate::secrets::{SecretToken, TokenKind, mint};
-use crate::testkit::{TestServer, captured_log_text, session_of, unlimited_areas};
+use crate::testkit::{TEST_PUBLIC_URL, TestServer, captured_log_text, session_of, unlimited_areas};
 
 const GROUPS: &str = "/api/v1/category-groups";
 
@@ -36,15 +37,23 @@ impl HttpBody for Endless {
     }
 }
 
-/// A token of an admin's that writes, used once.
-async fn token(server: &TestServer) -> (AgentTokenId, SecretToken) {
+/// The first admin.
+async fn alice(server: &TestServer) -> Actor {
     let link = server.identity.bootstrap_link().await.unwrap().unwrap();
     let member = server.authenticator().enroll(&link, "alice", "Alice").await;
-    let alice = Actor {
+    Actor {
         member,
         role: Role::Admin,
         via: Via::Session(session_of(member)),
-    };
+    }
+}
+
+/// A token of an admin's that writes.
+async fn token(server: &TestServer) -> (AgentTokenId, SecretToken) {
+    token_of(server, &alice(server).await).await
+}
+
+async fn token_of(server: &TestServer, alice: &Actor) -> (AgentTokenId, SecretToken) {
     let new = NewToken {
         name: TokenName::parse("planner").unwrap(),
         scope: Scope::Write,
@@ -54,7 +63,7 @@ async fn token(server: &TestServer) -> (AgentTokenId, SecretToken) {
     };
     let made = server
         .agent_tokens
-        .create(&alice, Check::AssumedForTests, new);
+        .create(alice, Check::AssumedForTests, new);
     let (record, token) = made.await.unwrap();
     (record.id, token)
 }
@@ -119,6 +128,117 @@ async fn a_body_on_its_way_has_an_entry_and_keeps_nobody_from_running() {
         _ = &mut slow => panic!("the body never ends"),
     };
     assert_eq!(answered, StatusCode::CREATED);
+}
+
+/// A body that arrives whole once the test says so.
+struct OnceTold {
+    told: oneshot::Receiver<()>,
+    whole: Option<Bytes>,
+}
+
+impl HttpBody for OnceTold {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        if self.whole.is_some() && Pin::new(&mut self.told).poll(cx).is_pending() {
+            return Poll::Pending;
+        }
+        Poll::Ready(self.whole.take().map(|whole| Ok(Frame::data(whole))))
+    }
+}
+
+/// A person or program that sends its body slowly.
+struct Sender {
+    header: (HeaderName, String),
+    uri: &'static str,
+    kind: &'static str,
+    body: &'static str,
+}
+
+impl Sender {
+    fn request(&self, body: Body) -> Request {
+        let (name, value) = &self.header;
+        Request::builder()
+            .method(Method::POST)
+            .uri(self.uri)
+            .header(header::HOST, "coffer.test")
+            .header(header::ORIGIN, TEST_PUBLIC_URL)
+            .header(header::CONTENT_TYPE, self.kind)
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header(name, value)
+            .body(body)
+            .unwrap()
+    }
+
+    /// What it is answered when its body ends 2 s after it began, `meanwhile` done before that.
+    async fn slowly(&self, server: &TestServer, meanwhile: impl Future<Output = ()>) -> StatusCode {
+        let app = router_within(server.app_state(), BODY_TIME);
+        let (tell, told) = oneshot::channel();
+        let whole = Some(Bytes::from_static(self.body.as_bytes()));
+        let request = self.request(Body::new(OnceTold { told, whole }));
+        let sent = tokio::spawn(app.oneshot(request));
+        while server.places.credentials() == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        meanwhile.await;
+        // It waits for its body alone, and nothing for the database.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(2)).await;
+        tokio::time::resume();
+        tell.send(()).unwrap();
+        sent.await.unwrap().unwrap().status()
+    }
+}
+
+#[tokio::test]
+async fn a_credential_ended_while_the_body_arrived_gets_nothing() {
+    let server = TestServer::new().await;
+    let alice = alice(&server).await;
+    let list = r#"{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}"#;
+    // The page is refused later for its missing CSRF token, unless it leads to `/login`.
+    let cases = [
+        ("/api/v1/forecast/what-if", "{}", StatusCode::OK, 401),
+        ("/mcp", list, StatusCode::OK, 401),
+        ("/categories", "name=Home", StatusCode::FORBIDDEN, 303),
+    ];
+    let (mut found, mut expected) = (Vec::new(), Vec::new());
+    for (uri, body, kept, ended) in cases {
+        for ends in [false, true] {
+            let (id, token) = token_of(&server, &alice).await;
+            let cookie = server.sessions.create(alice.member).await.unwrap();
+            let by_session = !(in_api(&uri.parse().unwrap()) || uri == "/mcp");
+            let sender = Sender {
+                header: if by_session {
+                    let cookie = format!("{COOKIE_NAME}={}", cookie.expose_secret());
+                    (header::COOKIE, cookie)
+                } else {
+                    let bearer = format!("Bearer {}", token.expose_secret());
+                    (header::AUTHORIZATION, bearer)
+                },
+                uri,
+                kind: if by_session {
+                    "application/x-www-form-urlencoded"
+                } else {
+                    "application/json"
+                },
+                body,
+            };
+            let meanwhile = async {
+                if ends {
+                    server.agent_tokens.revoke(&alice, id).await.unwrap();
+                    let ended = server.sessions.logout(cookie.expose_secret());
+                    ended.await.unwrap();
+                }
+            };
+            found.push((uri, ends, sender.slowly(&server, meanwhile).await.as_u16()));
+            expected.push((uri, ends, if ends { ended } else { kept.as_u16() }));
+        }
+    }
+    assert_eq!(found, expected);
 }
 
 /// The lines about the refused in which `id` was refused most.

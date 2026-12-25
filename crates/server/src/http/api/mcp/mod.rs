@@ -14,7 +14,6 @@ mod arguments;
 mod schema;
 mod tools;
 
-use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -35,14 +34,16 @@ use rmcp::service::{RequestContext, RoleServer};
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use serde_json::Value;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use super::router::BODY_LIMIT;
 use crate::http::extract::ApiActor;
-use crate::http::late_body::{BODY_TIME, Lateness};
+use crate::http::late_body::BODY_TIME;
 use crate::http::problem::{Outcome, Problem, ProblemCode};
 use crate::http::routes::Classes;
 use crate::http::{AppState, busy, places};
-use crate::places::{Entry, Held, Refusal, WAIT, holding};
+use crate::places::{Entry, Held, WAIT, holding};
 
 /// The endpoint. It answers `POST` alone: with no session and nothing to push there is no
 /// stream to `GET` and nothing to `DELETE`, which the protocol lets a server answer 405.
@@ -163,17 +164,19 @@ async fn answer(
         Ok(entry) => entry,
         Err(problem) => return problem.into_response(),
     };
-    parts.extensions.insert(actor);
-    parts.extensions.insert(Arc::clone(&entry));
-    let lateness = parts.extensions.get::<Lateness>().cloned();
-    let handled = service.handle(Request::from_parts(parts, body));
-    match tokio::time::timeout(REQUEST_LIMIT, handled).await {
+    let ends = Instant::now() + REQUEST_LIMIT;
+    let request = Request::from_parts(parts, body);
+    // Here and not by the library, so that parsing it is already part of the wait for places.
+    let received = places::received(state, &entry, actor, request, BODY_LIMIT).await;
+    let (actor, mut request) = match received {
+        Ok(received) => received,
+        Err(problem) => return problem.into_response(),
+    };
+    request.extensions_mut().insert(actor);
+    request.extensions_mut().insert(entry);
+    match tokio::time::timeout_at(ends, service.handle(request)).await {
         Ok(response) => {
-            // The library answers 500 to a late body, which is the client's and becomes a 408.
-            let late = lateness.is_some_and(|lateness| lateness.is_late());
-            if late {
-                entry.refuse(Refusal::LateBody);
-            } else if response.status().is_server_error() {
+            if response.status().is_server_error() {
                 tracing::warn!(status = response.status().as_u16(), "an MCP request failed");
             }
             response.map(Body::new)
@@ -305,19 +308,17 @@ impl rmcp::ServerHandler for Handler {
         let entry = put_by_answer::<Arc<Entry>>(&context)?;
         let class = tools::class_of(&request.name, &self.classes).ok_or_else(no_such_tool)?;
         tracing::debug!(class = class.word(), "a tool call's class");
-        let mut cancelled = pin!(context.ct.cancelled());
-        let placed = tokio::select! {
-            placed = places::hold(&self.state, entry, actor, class) => placed,
-            () = &mut cancelled => {
-                return Err(ErrorData::internal_error("the client went away", None));
-            }
-        };
+        let placed = places::hold(&self.state, entry, actor, class);
+        let placed = unless_gone(context.ct.cancelled(), placed)
+            .await
+            .ok_or_else(|| ErrorData::internal_error("the client went away", None))?;
         let answer = match placed {
             Ok((actor, held)) => {
                 let state = self.state.clone();
                 let work = tools::prepare(&request.name, state, ApiActor(actor), request.arguments)
                     .ok_or_else(no_such_tool)?;
-                guarded(held, cancelled, TOOL_LIMIT, work).await
+                let gone = context.ct.clone().cancelled_owned();
+                guarded(held, gone, TOOL_LIMIT, work).await
             }
             Err(problem) => Err(problem),
         };
@@ -364,35 +365,52 @@ fn internal_problem() -> Problem {
     )
 }
 
+/// What `work` gives, unless the client is `gone`: that is looked at first each time, so work
+/// ready to go on, or to begin, doesn't once nobody waits for it.
+async fn unless_gone<F: Future>(gone: impl Future<Output = ()>, work: F) -> Option<F::Output> {
+    tokio::select! {
+        biased;
+        () = gone => None,
+        done = work => Some(done),
+    }
+}
+
+/// A task that ends when this is dropped.
+struct Owned<T>(JoinHandle<T>);
+
+impl<T> Drop for Owned<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// Runs `work` on its own task, which owns what the call `held`, so a panic becomes a fixed
-/// answer rather than a request nothing ever answers. It is dropped past `limit` or
-/// once `cancelled`, which the transport does when the client goes away or the request
-/// runs out of time, as dropping a handler does on the API. An unfinished write rolls back
-/// with its transaction; one that had committed stays, which the answer warns of.
+/// answer rather than a request nothing ever answers. It is dropped past `limit`, with its
+/// caller, or once the client is `gone`, which the transport says when the client goes away or
+/// the request runs out of time, as dropping a handler does on the API. The task itself looks at
+/// that, so it doesn't begin the work of a client that left before. An unfinished write rolls
+/// back with its transaction; one that had committed stays, which the answer warns of.
 async fn guarded<F>(
     held: Held,
-    cancelled: impl Future<Output = ()>,
+    gone: impl Future<Output = ()> + Send + 'static,
     limit: Duration,
     work: F,
 ) -> Result<Value, Problem>
 where
     F: Future<Output = Result<Value, Problem>> + Send + 'static,
 {
-    let mut task = tokio::spawn(holding(held, work));
-    tokio::select! {
-        finished = &mut task => match finished {
-            Ok(answer) => answer,
-            Err(error) => {
-                tracing::error!(panicked = error.is_panic(), "a tool ended without an answer");
-                Err(internal_problem())
-            }
-        },
-        () = cancelled => {
-            task.abort();
-            Err(took_too_long())
+    let mut task = Owned(tokio::spawn(holding(held, unless_gone(gone, work))));
+    match tokio::time::timeout(limit, &mut task.0).await {
+        Ok(Ok(Some(answer))) => answer,
+        Ok(Ok(None)) => Err(took_too_long()),
+        Ok(Err(error)) => {
+            tracing::error!(
+                panicked = error.is_panic(),
+                "a tool ended without an answer"
+            );
+            Err(internal_problem())
         }
-        () = tokio::time::sleep(limit) => {
-            task.abort();
+        Err(_) => {
             tracing::warn!("a tool ran past its time limit");
             Err(took_too_long())
         }
@@ -422,10 +440,16 @@ fn agents_only(actor: &Actor) -> Result<(), Problem> {
 
 #[cfg(test)]
 mod tests {
+    use std::future::poll_fn;
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::Poll;
+
     use coffer_domain::identity::{Role, Scope, Via};
     use coffer_domain::ids::{AgentTokenId, AppSessionId, MemberId};
     use coffer_domain::policy::TokenAreas;
     use coffer_store::Credential;
+    use tokio::sync::oneshot;
 
     use super::*;
     use crate::places::Places;
@@ -509,6 +533,64 @@ mod tests {
         .unwrap_err();
         assert!(problem.body().detail.unwrap().contains("read it back"));
         all_given_back(&places).await;
+    }
+
+    /// A call of a tool of `places` whose client leaves once told to, and whose work never ends.
+    /// Looked at once, so its task is there but hasn't run. With it, whether the work began.
+    async fn called(
+        places: &Arc<Places>,
+        left: oneshot::Receiver<()>,
+    ) -> (
+        Pin<Box<impl Future<Output = Result<Value, Problem>>>>,
+        Arc<AtomicBool>,
+    ) {
+        let began = Arc::new(AtomicBool::new(false));
+        let work = {
+            let began = Arc::clone(&began);
+            async move {
+                began.store(true, Ordering::SeqCst);
+                std::future::pending().await
+            }
+        };
+        let gone = async move { left.await.unwrap() };
+        let mut call = Box::pin(guarded(held(places).await, gone, TOOL_LIMIT, work));
+        let first = poll_fn(|cx| Poll::Ready(call.as_mut().poll(cx))).await;
+        assert!(first.is_pending());
+        (call, began)
+    }
+
+    /// By chance it would be let in about every other time.
+    #[tokio::test]
+    async fn a_client_that_left_as_its_place_came_free_is_not_let_in() {
+        for _ in 0..64 {
+            let left = std::future::ready(());
+            assert!(unless_gone(left, async {}).await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tool_whose_client_left_before_it_began_never_begins() {
+        let places = Arc::default();
+        let (leave, left) = oneshot::channel();
+        let (call, began) = called(&places, left).await;
+        leave.send(()).unwrap();
+        // Its task runs before its caller sees that the client left.
+        tokio::task::yield_now().await;
+        assert!(!began.load(Ordering::SeqCst));
+        assert!(call.await.is_err());
+        all_given_back(&places).await;
+    }
+
+    #[tokio::test]
+    async fn a_tool_ends_when_its_caller_is_dropped() {
+        let places = Arc::default();
+        let (_stays, left) = oneshot::channel();
+        let (call, began) = called(&places, left).await;
+        tokio::task::yield_now().await;
+        assert!(began.load(Ordering::SeqCst));
+        drop(call);
+        tokio::task::yield_now().await;
+        assert_eq!(places.credentials(), 0);
     }
 
     #[tokio::test]

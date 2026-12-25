@@ -6,6 +6,7 @@
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::{MatchedPath, Request, State};
@@ -14,6 +15,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use coffer_domain::identity::{Actor, Via};
 use http_body::{Frame, SizeHint};
+use tokio::time::Instant;
 
 use super::extract::{CheckedSession, CheckedToken, session_actor, token_actor};
 use super::late_body::Lateness;
@@ -27,6 +29,9 @@ use crate::places::{Entry, Held, Places, Refusal, credential_of, holding};
 const TOO_MANY_RETRY_SECONDS: u32 = 1;
 /// The `Retry-After` of a request that waited its 25 seconds.
 const NO_PLACE_RETRY_SECONDS: u32 = 5;
+/// A body that takes longer is a wait, after which the credential is read again. Most come with
+/// their head, so a normal request isn't read twice.
+const QUICK_BODY: Duration = Duration::from_secs(1);
 
 /// What [`take`] needs to know.
 #[derive(Clone)]
@@ -85,8 +90,23 @@ async fn placed(
     body_limit: usize,
 ) -> Result<(Actor, Held, Request), Problem> {
     let entry = enter(&state.places, &actor)?;
+    let (actor, request) = received(state, &entry, actor, request, body_limit).await?;
+    let (actor, held) = hold(state, entry, actor, class).await?;
+    Ok((actor, held, request))
+}
+
+/// The request with its body read, and `actor` as it is by then: one ended while a body took
+/// longer than [`QUICK_BODY`] counts. The time to wait for places begins once it has arrived.
+pub(super) async fn received(
+    state: &AppState,
+    entry: &Entry,
+    actor: Actor,
+    request: Request,
+    body_limit: usize,
+) -> Result<(Actor, Request), Problem> {
     let late = request.extensions().get::<Lateness>().cloned();
     let (parts, body) = request.into_parts();
+    let began = Instant::now();
     let body = arrived(body, body_limit).await;
     if late.is_some_and(|late| late.is_late()) {
         entry.refuse(Refusal::LateBody);
@@ -98,8 +118,19 @@ async fn placed(
         )
         .with_outcome(Outcome::NotStarted));
     }
-    let (actor, held) = hold(state, entry, actor, class).await?;
-    Ok((actor, held, Request::from_parts(parts, body)))
+    entry.body_arrived();
+    let actor = if began.elapsed() > QUICK_BODY {
+        as_it_is_now(state, &actor).await?
+    } else {
+        actor
+    };
+    Ok((actor, Request::from_parts(parts, body)))
+}
+
+/// `actor` read again after a wait: a token ended, a member disabled or a right taken away
+/// meanwhile counts.
+async fn as_it_is_now(state: &AppState, actor: &Actor) -> Result<Actor, Problem> {
+    Ok(state.access.current(actor, state.clock.now()).await?)
 }
 
 /// Lets in one more request of `actor`, whose credential was just found good.
@@ -129,8 +160,7 @@ fn word_for(via: &Via) -> &'static str {
     }
 }
 
-/// Waits for what `class` needs, and answers it with `actor` as it is by then: a token ended, a
-/// member disabled or a right taken away while it waited counts.
+/// Waits for what `class` needs, and answers it with `actor` as it is by then.
 pub(super) async fn hold(
     state: &AppState,
     entry: Arc<Entry>,
@@ -158,8 +188,7 @@ pub(super) async fn hold(
         .with_outcome(Outcome::NotStarted)
     })?;
     let actor = if waited {
-        let now = state.clock.now();
-        state.access.current(&actor, now).await?
+        as_it_is_now(state, &actor).await?
     } else {
         actor
     };

@@ -11,7 +11,7 @@
 //! has really stopped, not when its client leaves.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::available_parallelism;
 use std::time::Duration;
 
@@ -183,6 +183,7 @@ impl Places {
             places: Arc::clone(self),
             credential,
             share,
+            deadline: OnceLock::new(),
         }))
     }
 
@@ -241,17 +242,29 @@ pub struct Entry {
     places: Arc<Places>,
     credential: Credential,
     share: Arc<Share>,
+    /// Until when the request may wait, for places of every kind. Set once.
+    deadline: OnceLock<Instant>,
 }
 
 impl Entry {
-    /// Waits for what a request `needs`, first come first served. Dropped before it answers, it
-    /// gives back what it had. The deadline begins now, so call it once the body has arrived.
+    /// The request's body has arrived: its time to wait begins now, if it hasn't yet.
+    pub(crate) fn body_arrived(&self) {
+        self.deadline();
+    }
+
+    fn deadline(&self) -> Instant {
+        let from_now = || Instant::now() + self.places.limits.wait;
+        *self.deadline.get_or_init(from_now)
+    }
+
+    /// Waits for what a request `needs`, first come first served, until its deadline. Dropped
+    /// before it answers, it gives back what it had.
     ///
     /// # Errors
     ///
     /// [`Refusal::NoPlace`] when it isn't free in time.
     pub async fn hold(self: Arc<Self>, needs: Needs) -> Result<Held, Refusal> {
-        let deadline = Instant::now() + self.places.limits.wait;
+        let deadline = self.deadline();
         let share = &self.share;
         // Whoever has one of these waits only for those after it.
         let taking = async {
@@ -264,7 +277,7 @@ impl Entry {
                 entry: Arc::clone(&self),
             })
         };
-        if let Ok(Some(held)) = timeout_at(deadline, taking).await {
+        if let Some(Some(held)) = before(deadline, taking).await {
             Ok(held)
         } else {
             self.refuse(Refusal::NoPlace);
@@ -288,6 +301,14 @@ impl Drop for Entry {
             }
         }
     }
+}
+
+/// What `taking` a place gives, if it does before `deadline`. The clock is read again after it:
+/// `tokio` looks at a place before the time, so one that came free too late would still be taken
+/// by who was looked at late.
+pub(crate) async fn before<F: Future>(deadline: Instant, taking: F) -> Option<F::Output> {
+    let taken = timeout_at(deadline, taking).await.ok()?;
+    (Instant::now() < deadline).then_some(taken)
 }
 
 /// `Some` with what was asked for, once it is free. `None` never happens: nothing closes them.
@@ -323,9 +344,23 @@ pub fn holding<F: Future>(held: Held, work: F) -> impl Future<Output = F::Output
 
 /// `work`, to run in a task of its own, holding what the request that starts it holds.
 pub(crate) fn carried<F: Future>(work: F) -> impl Future<Output = F::Output> {
-    let held = HELD.try_with(Arc::clone).ok();
-    async move {
-        match held {
+    kept().during(work)
+}
+
+/// What the request this work is for holds, if a request asked for it: kept by what may have to
+/// start more work once it is dropped, wherever that is.
+pub(crate) fn kept() -> Kept {
+    Kept(HELD.try_with(Arc::clone).ok())
+}
+
+/// See [`kept`].
+#[derive(Debug, Clone)]
+pub(crate) struct Kept(Option<Arc<Held>>);
+
+impl Kept {
+    /// `work`, holding this until it ends or is dropped.
+    pub(crate) async fn during<F: Future>(self, work: F) -> F::Output {
+        match self.0 {
             Some(held) => HELD.scope(held, work).await,
             None => work.await,
         }

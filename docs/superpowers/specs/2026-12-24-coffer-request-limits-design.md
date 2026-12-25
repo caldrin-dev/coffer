@@ -45,14 +45,18 @@ doesn't slow that person's phone. "Work" is the task that does what was asked.
 - **Places that wait don't block the rest.** At most 1 write and 2 reports of a credential can hold or wait in its 8
   running places, so 5 stay for plain reads, unless the credential also runs rules by hand.
 - **The permits are one guard, kept with the task that does the work** (`places.rs`: a task-local value, so no handler
-  can forget to pass it on). Work that starts a task of its own takes the guard along: every MCP tool, the provider work in `Outliving`, a rule's run (§5). So places come back when the work
+  can forget to pass it on). Work that starts a task of its own takes the guard along: every MCP tool, the provider work in `Outliving`, a rule's run (§5),
+  and freeing the idempotency key of a create that failed or was dropped, which waits in the write line too. So places come back when the work
   really stops, not when the client leaves, and on a panic or an abort too.
 
 ### 3.2 One deadline for all waiting
 **25 seconds, set once, when the body has arrived.** The write turn, report share, running place, report place and
 provider place all wait against it. It replaces the 10 s a provider place had of its own, and the 25 s
-of a rule's run. **Whoever had to wait is looked up again before it runs:** a token ended, or a member disabled,
-meanwhile gets nothing.
+of a rule's run. For `/mcp` too it starts there, before the call is parsed. **No place is taken past it,** even one that
+is free by then. **Whoever had to wait is looked up again before it runs:** a token ended, or a member disabled,
+meanwhile gets nothing. A body that took more than **1 second** to arrive is such a wait, on `/mcp` before anything is
+answered. Most bodies come with their head, so a normal request is looked up once, and one that isn't slow can be
+answered a second at most after its token ended.
 
 Why 25: a write behind a sync may wait 15 s for the lock, and the credential's next write waits for that one's turn. It
 must not be refused before the first has had its 15 s and done its work. If the lock is held longer than that, the
@@ -159,7 +163,9 @@ places 25, the tool 30 from its start as today, and 5 to answer.
 
 - A tool takes the class of the operation it calls, from the same credential's places as the API. The 16 tools at once
   for everybody go away.
-- The tool's own task waits for the places and owns them. When the client leaves, it is aborted, as now.
+- The call waits for the places and hands them to the tool's own task, which ends when the client leaves or the call is
+  dropped. Whether the client left is looked at before a place is taken, and by the task before the tool begins, so a
+  client that is gone never gets its tool started.
 - The instructions gain: "If a refusal has `outcome` `not_started`, nothing was done: wait `retry_after` seconds and make
   the same call again. If it is `unknown`, read before you repeat a change."
 

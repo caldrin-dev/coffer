@@ -1,6 +1,11 @@
+use std::future::poll_fn;
+use std::pin::{Pin, pin};
+use std::task::Poll;
+
 use coffer_domain::ids::AgentTokenId;
 use tokio::sync::oneshot;
 use tokio::task::yield_now;
+use tokio::time::advance;
 
 use super::*;
 use crate::tasks::Outliving;
@@ -33,6 +38,11 @@ fn places() -> Arc<Places> {
 async fn held(places: &Arc<Places>, credential: Credential, needs: Needs) -> Held {
     let entry = places.enter(credential).unwrap();
     entry.hold(needs).await.unwrap()
+}
+
+/// What looking at `work` once gives.
+async fn polled<F: Future>(mut work: Pin<&mut F>) -> Poll<F::Output> {
+    poll_fn(|cx| Poll::Ready(work.as_mut().poll(cx))).await
 }
 
 #[test]
@@ -75,6 +85,19 @@ async fn all_waiting_has_one_deadline() {
     assert_eq!(places.credentials_now(), 0);
 }
 
+/// What happens between the two, such as reading a tool's name, comes out of the same time.
+#[tokio::test(start_paused = true)]
+async fn the_time_to_wait_begins_when_the_body_has_arrived() {
+    let (places, one) = (places(), token());
+    let _writing = held(&places, one, WRITE).await;
+    let entry = places.enter(one).unwrap();
+    let began = Instant::now();
+    entry.body_arrived();
+    advance(Duration::from_secs(20)).await;
+    assert_eq!(entry.hold(WRITE).await.unwrap_err(), Refusal::NoPlace);
+    assert_eq!(began.elapsed(), WAIT);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_providers_place_is_waited_for_until_the_same_deadline() {
     let (places, one, outliving) = (places(), token(), Outliving::default());
@@ -100,8 +123,8 @@ async fn a_providers_place_is_waited_for_until_the_same_deadline() {
 async fn reports_that_wait_leave_a_place_to_read_in() {
     let (places, one) = (places(), token());
     let _report = held(&places, one, REPORT).await;
-    let _waits = tokio::spawn(places.enter(one).unwrap().hold(REPORT));
-    yield_now().await;
+    let mut waits = pin!(places.enter(one).unwrap().hold(REPORT));
+    assert!(polled(waits.as_mut()).await.is_pending());
     let reading = places.enter(one).unwrap().hold(READ);
     timeout_at(Instant::now() + Duration::from_secs(5), reading)
         .await
@@ -112,18 +135,50 @@ async fn reports_that_wait_leave_a_place_to_read_in() {
 #[tokio::test]
 async fn what_waited_and_left_gives_everything_back() {
     let (places, one) = (places(), token());
-    let reading = [
-        held(&places, one, READ).await,
-        held(&places, one, READ).await,
-    ];
-    // It has the turn and waits for a running place.
-    let waits = tokio::spawn(places.enter(one).unwrap().hold(WRITE));
-    yield_now().await;
-    waits.abort();
-    assert!(waits.await.unwrap_err().is_cancelled());
+    let reading = held(&places, one, READ).await;
+    let another = held(&places, one, READ).await;
+    let turns = || reading.entry.share.turn.available_permits();
+    let mut waits = Box::pin(places.enter(one).unwrap().hold(WRITE));
+    assert!(polled(waits.as_mut()).await.is_pending());
+    assert_eq!(turns(), 0, "it has the turn and waits for a running place");
+    drop(waits);
+    assert_eq!(turns(), 1);
+    // The first reader stays, so these are the same places.
+    drop(another);
+    let mut write = pin!(places.enter(one).unwrap().hold(WRITE));
+    assert!(polled(write.as_mut()).await.is_ready());
     drop(reading);
-    held(&places, one, WRITE).await;
     assert_eq!(places.credentials_now(), 0);
+}
+
+/// Who waits may be looked at only long after its place came free, on a machine that is busy.
+#[tokio::test(start_paused = true)]
+async fn a_place_that_comes_free_past_the_deadline_is_not_taken() {
+    let past = WAIT + Duration::from_secs(1);
+    let (places, one) = (places(), token());
+    let writing = held(&places, one, WRITE).await;
+    let mut waits = pin!(places.enter(one).unwrap().hold(WRITE));
+    assert!(polled(waits.as_mut()).await.is_pending());
+    advance(past).await;
+    drop(writing);
+    assert_eq!(waits.await.unwrap_err(), Refusal::NoPlace);
+    held(&places, one, WRITE).await;
+    assert_eq!(places.take_refused().unwrap().no_place, 1);
+
+    // A provider's and a rule's.
+    let (outliving, mut taken) = (Outliving::default(), Vec::new());
+    while outliving.has_room() {
+        taken.extend(outliving.place().await);
+    }
+    let held = held(&places, one, READ).await;
+    let asks = async { outliving.place().await.is_some() };
+    let mut waits = pin!(holding(held, asks));
+    assert!(polled(waits.as_mut()).await.is_pending());
+    advance(past).await;
+    taken.pop();
+    assert!(!waits.await);
+    assert!(outliving.has_room(), "it is free for another");
+    assert_eq!(places.take_refused().unwrap().no_place, 1);
 }
 
 #[tokio::test]
