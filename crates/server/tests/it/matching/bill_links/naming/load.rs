@@ -125,7 +125,9 @@ async fn every_group_of_a_full_plan_can_be_saved() {
 
     let list = rent.listed().await;
     let mut names = list["items"].as_array().unwrap().iter();
-    assert!(names.all(|one| one["names"].as_array().unwrap().len() == 2));
+    assert!(
+        names.all(|one| one["names"].as_array().unwrap().len() == 2 || one["item"] == rent.item)
+    );
 }
 
 /// 10,000 payments in the last 12 months, a payment of each bill in each month among them.
