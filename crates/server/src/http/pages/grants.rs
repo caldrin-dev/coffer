@@ -4,10 +4,9 @@
 use std::collections::BTreeMap;
 use std::str::FromStr as _;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, post};
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse as _, Redirect, Response};
-use axum::routing::post;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, AgentTokenId};
 use coffer_domain::policy::{
@@ -26,8 +25,11 @@ use crate::auth::Guarded;
 use crate::http::AppState;
 use crate::ledger::accounts::AccountView;
 
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/account/tokens/{id}/grants", post(set_token_grants))
+pub fn routes() -> Routes {
+    Routes::new().route(
+        "/account/tokens/{id}/grants",
+        post(Class::Write, set_token_grants),
+    )
 }
 
 /// The form field and option of no grant.

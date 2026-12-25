@@ -12,11 +12,10 @@ mod detail;
 mod edit;
 pub(super) mod fields;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, get, post};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use coffer_domain::accounts::{BelongsTo, LiquidityClass};
 use coffer_domain::forecast::{CountingFacts, NotCountedReason, left_out_of_forecast};
 use maud::{Markup, html};
@@ -34,12 +33,21 @@ use fields::{beneficiaries, form_words, kind_label, whose_words};
 
 const LIST: &str = "/accounts";
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route(LIST, get(list).post(create::create))
-        .route("/accounts/{id}", get(detail::account_page).post(edit::edit))
-        .route("/accounts/{id}/closing", post(edit::closing))
-        .route("/accounts/{id}/balances", post(balance::record))
+pub fn routes() -> Routes {
+    Routes::new()
+        .route(
+            LIST,
+            get(Class::Read, list).post(Class::Write, create::create),
+        )
+        .route(
+            "/accounts/{id}",
+            get(Class::Read, detail::account_page).post(Class::Write, edit::edit),
+        )
+        .route("/accounts/{id}/closing", post(Class::Write, edit::closing))
+        .route(
+            "/accounts/{id}/balances",
+            post(Class::Write, balance::record),
+        )
 }
 
 /// Where one account's page is.

@@ -1,14 +1,13 @@
 //! Liveness and readiness in one: the process is up and the database answers.
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, get};
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::get;
 
 use super::AppState;
 
-pub(super) fn router() -> Router<AppState> {
-    Router::new().route("/healthz", get(healthz))
+pub(super) fn router() -> Routes {
+    Routes::new().route("/healthz", get(Class::Open, healthz))
 }
 
 async fn healthz(State(state): State<AppState>) -> (StatusCode, &'static str) {

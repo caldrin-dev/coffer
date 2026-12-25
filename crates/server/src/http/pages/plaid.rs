@@ -13,11 +13,11 @@
 //! requests here call Plaid.
 
 use axum::Json;
-use axum::Router;
+
+use crate::http::routes::{Class, Place, Routes, get, post};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use coffer_domain::accounts::ConnectionLabel;
 use coffer_domain::ids::ConnectionId;
 use maud::{Markup, html};
@@ -60,12 +60,21 @@ fn plaid_link_csp(environment: PlaidEnvironment, nonce: &str) -> String {
     )
 }
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/connections/plaid/new", get(new_page))
-        .route(EXCHANGE_PATH, post(exchange))
-        .route("/connections/{id}/plaid/reconnect", get(reconnect_page))
-        .route("/connections/{id}/plaid/reconnected", post(reconnected))
+pub fn routes() -> Routes {
+    Routes::new()
+        .route(
+            "/connections/plaid/new",
+            get(Class::Provider(Place::None), new_page),
+        )
+        .route(EXCHANGE_PATH, post(Class::Provider(Place::Taken), exchange))
+        .route(
+            "/connections/{id}/plaid/reconnect",
+            get(Class::Provider(Place::None), reconnect_page),
+        )
+        .route(
+            "/connections/{id}/plaid/reconnected",
+            post(Class::Provider(Place::Taken), reconnected),
+        )
 }
 
 /// What a Link page is for.

@@ -17,13 +17,12 @@ mod tools;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, post};
 use axum::body::Body;
 use axum::extract::{FromRequestParts as _, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
-use axum::routing::post;
 use coffer_domain::identity::Actor;
 use coffer_domain::policy::AccountAccess;
 use rmcp::model::{
@@ -42,6 +41,7 @@ use crate::http::AppState;
 use crate::http::extract::ApiActor;
 use crate::http::late_body::Lateness;
 use crate::http::problem::{Outcome, Problem, ProblemCode};
+use crate::http::routes::Classes;
 
 /// The endpoint. It answers `POST` alone: with no session and nothing to push there is no
 /// stream to `GET` and nothing to `DELETE`, which the protocol lets a server answer 405.
@@ -89,10 +89,17 @@ pub(in crate::http) fn operations_for_tests() -> Vec<(&'static str, &'static str
     tools::operations_for_tests()
 }
 
-/// The router of the endpoint.
-pub(in crate::http) fn router(state: &AppState) -> Router<AppState> {
+/// Each tool's name with the class a call of it has.
+#[cfg(feature = "testkit")]
+pub(in crate::http) fn classes_for_tests(api: &Classes) -> Vec<(&'static str, &'static str)> {
+    tools::classes_for_tests(api)
+}
+
+/// The router of the endpoint. `api` holds the classes of the operations its tools call.
+pub(in crate::http) fn router(state: &AppState, api: &Classes) -> Routes {
     let handler = Handler {
         state: state.clone(),
+        classes: Arc::new(api.clone()),
         running: Arc::new(Semaphore::new(MAX_RUNNING_TOOLS)),
     };
     let service = Arc::new(StreamableHttpService::new(
@@ -100,12 +107,15 @@ pub(in crate::http) fn router(state: &AppState) -> Router<AppState> {
         Arc::new(NeverSessionManager::default()),
         transport_config(),
     ));
-    Router::new().route(
+    Routes::new().route(
         PATH,
-        post(move |State(state): State<AppState>, request: Request| {
-            let service = Arc::clone(&service);
-            async move { answer(&state, &service, request).await }
-        }),
+        post(
+            Class::PerTool,
+            move |State(state): State<AppState>, request: Request| {
+                let service = Arc::clone(&service);
+                async move { answer(&state, &service, request).await }
+            },
+        ),
     )
 }
 
@@ -184,6 +194,8 @@ fn origin_allowed(headers: &HeaderMap, public_origin: &str) -> bool {
 struct Handler {
     state: AppState,
     running: Arc<Semaphore>,
+    /// The API's, where each tool's class is read.
+    classes: Arc<Classes>,
 }
 
 /// The actor [`answer`] authenticated for this request.
@@ -286,6 +298,9 @@ impl rmcp::ServerHandler for Handler {
         ) else {
             return Err(ErrorData::invalid_params("no such tool", None));
         };
+        if let Some(class) = tools::class_of(&request.name, &self.classes) {
+            tracing::debug!(class = class.word(), "a tool call's class");
+        }
         let result = match guarded(&self.running, context.ct.cancelled(), TOOL_LIMIT, work).await {
             Ok(value) => answered(&value),
             Err(problem) => {

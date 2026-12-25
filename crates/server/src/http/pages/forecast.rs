@@ -5,10 +5,9 @@
 mod settle;
 mod words;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, get, post};
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use coffer_domain::forecast::{Caution, CurrencyTotals, Forecast, ForecastStatus, MonthBucket};
 use coffer_domain::identity::Actor;
 use coffer_domain::money::{Currency, Money};
@@ -26,16 +25,16 @@ use words::{
     rule_filed_transfers_sentence, settled_budget_sentence, settled_sentence,
 };
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/forecast", get(forecast_page))
+pub fn routes() -> Routes {
+    Routes::new()
+        .route("/forecast", get(Class::Report, forecast_page))
         .route(
             "/forecast/items/{id}/settlements/{month}",
-            post(settle::settle),
+            post(Class::Write, settle::settle),
         )
         .route(
             "/forecast/items/{id}/settlements/{month}/undo",
-            post(settle::undo),
+            post(Class::Write, settle::undo),
         )
 }
 

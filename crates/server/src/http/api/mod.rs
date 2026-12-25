@@ -34,7 +34,6 @@ mod spending_comparison;
 mod transactions;
 mod transfer_links;
 
-use axum::Router;
 use axum::extract::Request;
 use axum::http::{StatusCode, header};
 use axum::middleware::Next;
@@ -42,99 +41,113 @@ use axum::response::{IntoResponse as _, Response};
 use utoipa_axum::routes;
 
 use self::router::ApiRouter;
-use super::AppState;
 use super::pages::in_api;
 use super::problem::{Problem, ProblemCode};
+use super::routes::{Class, Place, Routes};
 
 /// Every API route. The application router merges nothing else under
 /// `/api`.
-pub(super) fn router() -> Router<AppState> {
+pub(super) fn router() -> Routes {
     routes().split().0
 }
 
 /// Every API operation, routed and documented.
 fn routes() -> ApiRouter {
+    use Class::{Long, Open, Read, Report, ReportingWrite, Write};
+    // Asks a provider and changes a connection, so it takes one of the provider's places.
+    let provider = Class::Provider(Place::Taken);
+
     ApiRouter::new()
-        .op(routes!(app_sessions::create))
-        .op(routes!(app_sessions::get, app_sessions::end))
-        .op(routes!(me::me))
-        .op(routes!(household::get, household::update))
-        .op(routes!(
-            household::set_emergency_fund,
-            household::remove_emergency_fund
-        ))
-        .op(routes!(household::list_thresholds))
-        .op(routes!(household::set_thresholds))
-        .op(routes!(members::list))
-        .op(routes!(audit::list))
-        .op(routes!(accounts::list, accounts::create))
-        .op(routes!(accounts::get, accounts::update))
-        .op(routes!(accounts::list_balances))
-        .op(routes!(accounts::set_balance, accounts::remove_balance))
-        .op(routes!(categories::list, categories::create))
-        .op(routes!(categories::update))
-        .op(routes!(categories::create_group))
-        .op(routes!(categories::update_group))
-        .op(routes!(rules::list, rules::create))
-        .op(routes!(rules::get, rules::update, rules::delete))
-        .op(routes!(rules::dry_run))
-        .op(routes!(rules::apply))
-        .op(routes!(rules::undo))
-        .op(routes!(transactions::list, transactions::create))
-        .op(routes!(transactions::review_count))
-        .op(routes!(transactions::batch))
-        .op(routes!(transactions::merge))
-        .op(routes!(transactions::unmerge))
-        .op(routes!(transactions::dismiss_duplicate))
-        .op(routes!(
-            transactions::get,
-            transactions::update,
-            transactions::delete
-        ))
-        .op(routes!(transfer_links::create))
-        .op(routes!(transfer_links::get, transfer_links::remove))
-        .op(routes!(transfer_links::candidates))
-        .op(routes!(plan_items::list, plan_items::create))
-        .op(routes!(
-            plan_items::get,
-            plan_items::update,
-            plan_items::delete
-        ))
-        .op(routes!(plan_items::settle, plan_items::unsettle))
-        .op(routes!(bill_names::list, bill_names::set))
-        .op(routes!(covers::list, covers::create))
-        .op(routes!(covers::delete))
-        .op(routes!(forecast::get))
-        .op(routes!(forecast::what_if))
-        .op(routes!(free_money::get))
-        .op(routes!(buckets::get))
-        .op(routes!(needs_a_look::get))
-        .op(routes!(projection::get))
-        .op(routes!(future::get))
-        .op(routes!(future::update_settings))
-        .op(routes!(reports::plan_vs_actual))
-        .op(routes!(reports::net_worth))
-        .op(routes!(spending::get))
-        .op(routes!(spending_comparison::get))
-        .op(routes!(fx::coverage))
-        .op(routes!(fx::rates))
-        .op(routes!(fx::manual_rates))
-        .op(routes!(fx::set_manual_rate, fx::remove_manual_rate))
-        .op(routes!(connections::list))
-        .op(routes!(connections::remove))
-        .op(routes!(connections::create_simplefin))
-        .op(routes!(connections::reconnect_simplefin))
-        .op(routes!(connections::sync))
-        .op(routes!(connections::list_runs))
-        .op(routes!(provider_accounts::list))
-        .op(routes!(provider_accounts::bind))
-        .op(routes!(provider_accounts::unbind_preview))
-        .op(routes!(provider_accounts::unbind))
-        .op(routes!(provider_accounts::create_account))
-        .op(routes!(provider_accounts::dismiss))
-        .op(routes!(provider_accounts::restore))
-        .op(routes!(server::get))
-        .op(routes!(openapi::serve))
+        .op(Open, routes!(app_sessions::create))
+        .op(Read, routes!(app_sessions::get))
+        .op(Open, routes!(app_sessions::end))
+        .op(Read, routes!(me::me))
+        .op(Read, routes!(household::get))
+        .op(Write, routes!(household::update))
+        .op(Write, routes!(household::set_emergency_fund))
+        .op(Write, routes!(household::remove_emergency_fund))
+        .op(Read, routes!(household::list_thresholds))
+        .op(Write, routes!(household::set_thresholds))
+        .op(Read, routes!(members::list))
+        .op(Read, routes!(audit::list))
+        .op(Read, routes!(accounts::list))
+        .op(Write, routes!(accounts::create))
+        .op(Read, routes!(accounts::get))
+        .op(Write, routes!(accounts::update))
+        .op(Read, routes!(accounts::list_balances))
+        .op(Write, routes!(accounts::set_balance))
+        .op(Write, routes!(accounts::remove_balance))
+        .op(Read, routes!(categories::list))
+        .op(Write, routes!(categories::create))
+        .op(Write, routes!(categories::update))
+        .op(Write, routes!(categories::create_group))
+        .op(Write, routes!(categories::update_group))
+        .op(Read, routes!(rules::list))
+        .op(Write, routes!(rules::create))
+        .op(Read, routes!(rules::get))
+        .op(Write, routes!(rules::update))
+        .op(Write, routes!(rules::delete))
+        .op(Report, routes!(rules::dry_run))
+        .op(Long, routes!(rules::apply))
+        .op(Long, routes!(rules::undo))
+        .op(Read, routes!(transactions::list))
+        .op(Write, routes!(transactions::create))
+        .op(Read, routes!(transactions::review_count))
+        .op(Write, routes!(transactions::batch))
+        .op(Write, routes!(transactions::merge))
+        .op(Write, routes!(transactions::unmerge))
+        .op(Write, routes!(transactions::dismiss_duplicate))
+        .op(Read, routes!(transactions::get))
+        .op(Write, routes!(transactions::update))
+        .op(Write, routes!(transactions::delete))
+        .op(Write, routes!(transfer_links::create))
+        .op(Read, routes!(transfer_links::get))
+        .op(Write, routes!(transfer_links::remove))
+        .op(Read, routes!(transfer_links::candidates))
+        .op(Read, routes!(plan_items::list))
+        .op(Write, routes!(plan_items::create))
+        .op(Read, routes!(plan_items::get))
+        .op(Write, routes!(plan_items::update))
+        .op(Write, routes!(plan_items::delete))
+        .op(Write, routes!(plan_items::settle))
+        .op(Write, routes!(plan_items::unsettle))
+        .op(Report, routes!(bill_names::list))
+        .op(Write, routes!(bill_names::set))
+        .op(Read, routes!(covers::list))
+        .op(ReportingWrite, routes!(covers::create))
+        .op(Write, routes!(covers::delete))
+        .op(Report, routes!(forecast::get))
+        .op(Report, routes!(forecast::what_if))
+        .op(Report, routes!(free_money::get))
+        .op(Report, routes!(buckets::get))
+        .op(Report, routes!(needs_a_look::get))
+        .op(Report, routes!(projection::get))
+        .op(Report, routes!(future::get))
+        .op(Write, routes!(future::update_settings))
+        .op(Report, routes!(reports::plan_vs_actual))
+        .op(Report, routes!(reports::net_worth))
+        .op(Report, routes!(spending::get))
+        .op(Report, routes!(spending_comparison::get))
+        .op(Read, routes!(fx::coverage))
+        .op(Read, routes!(fx::rates))
+        .op(Read, routes!(fx::manual_rates))
+        .op(Write, routes!(fx::set_manual_rate))
+        .op(Write, routes!(fx::remove_manual_rate))
+        .op(Read, routes!(connections::list))
+        .op(provider, routes!(connections::remove))
+        .op(provider, routes!(connections::create_simplefin))
+        .op(provider, routes!(connections::reconnect_simplefin))
+        .op(Write, routes!(connections::sync))
+        .op(Read, routes!(connections::list_runs))
+        .op(Read, routes!(provider_accounts::list))
+        .op(Write, routes!(provider_accounts::bind))
+        .op(Read, routes!(provider_accounts::unbind_preview))
+        .op(Write, routes!(provider_accounts::unbind))
+        .op(Write, routes!(provider_accounts::create_account))
+        .op(Write, routes!(provider_accounts::dismiss))
+        .op(Write, routes!(provider_accounts::restore))
+        .op(Open, routes!(server::get))
+        .op(Open, routes!(openapi::serve))
 }
 
 /// Gives every routing failure under `/api` (no such route, wrong method) a

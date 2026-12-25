@@ -8,12 +8,11 @@ mod words;
 
 use std::collections::BTreeMap;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, get};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
 use coffer_domain::ids::AccountId;
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::net_worth::{
@@ -47,8 +46,8 @@ const SHORT_TABLE: usize = 30;
 /// On a longer one, a gap in this many of the newest rows opens it.
 const RECENT_PERIODS: usize = 3;
 
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/net-worth", get(net_worth_page))
+pub fn routes() -> Routes {
+    Routes::new().route("/net-worth", get(Class::Report, net_worth_page))
 }
 
 /// The ranges the page offers. There are no free dates.

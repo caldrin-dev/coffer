@@ -7,19 +7,17 @@
 //! `%2e%2e` or any other decoded path outside the list is not found; nothing
 //! is ever read from the file system.
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, get};
 use axum::extract::Path;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
-use axum::routing::get;
 
-use super::AppState;
 use crate::assets::{ALL, ICONS_FAVICON_ICO};
 
-pub(super) fn router() -> Router<AppState> {
-    Router::new()
-        .route("/static/{*path}", get(serve))
-        .route("/favicon.ico", get(favicon))
+pub(super) fn router() -> Routes {
+    Routes::new()
+        .route("/static/{*path}", get(Class::Open, serve))
+        .route("/favicon.ico", get(Class::Open, favicon))
 }
 
 /// The unhashed `/favicon.ico` that browsers request by convention; its URL

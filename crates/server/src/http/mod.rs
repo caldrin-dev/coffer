@@ -20,6 +20,7 @@ mod outcome;
 mod pages;
 mod panic_answer;
 pub mod problem;
+pub(crate) mod routes;
 mod static_files;
 
 use std::sync::Arc;
@@ -32,6 +33,7 @@ use coffer_store::Store;
 
 use self::idempotency::RequestHasher;
 pub(crate) use self::late_body::BODY_TIME;
+use self::routes::{Classes, Routes};
 use crate::appearance::Appearance;
 use crate::auth::{AccessResolver, AgentTokens, Identity, Sessions};
 use crate::config::Config;
@@ -73,14 +75,16 @@ pub fn router(state: AppState) -> Router {
 
 /// The application router, giving a request's body `body_time` to arrive.
 pub(crate) fn router_within(state: AppState, body_time: Duration) -> Router {
-    layered(routes(&state), state, body_time)
+    let (router, classes) = routes(&state).into_parts();
+    layered(router, classes, state, body_time)
 }
 
 /// The application router with `extra` routes among its own, under the same
 /// layers: how a test reaches a route production must never have.
 #[cfg(feature = "testkit")]
 pub fn router_with_test_routes(state: AppState, extra: Router<AppState>) -> Router {
-    layered(routes(&state).merge(extra), state, BODY_TIME)
+    let (router, classes) = routes(&state).into_parts();
+    layered(router.merge(extra), classes, state, BODY_TIME)
 }
 
 /// Each MCP tool's name with the `operationId` of the operation it calls, read from the
@@ -91,10 +95,28 @@ pub fn mcp_tool_operations() -> Vec<(&'static str, &'static str)> {
     api::mcp::operations_for_tests()
 }
 
-fn routes(state: &AppState) -> Router<AppState> {
-    Router::new()
-        .merge(api::router())
-        .merge(api::mcp::router(state))
+/// Every route's method, path and class, as the server routes them.
+#[cfg(feature = "testkit")]
+#[must_use]
+pub fn route_classes(state: &AppState) -> Vec<(String, String, &'static str)> {
+    routes(state)
+        .classes()
+        .all()
+        .map(|(path, method, class)| (method.to_string(), path.to_owned(), class.word()))
+        .collect()
+}
+
+/// Each MCP tool's name with the class a call of it has.
+#[cfg(feature = "testkit")]
+#[must_use]
+pub fn mcp_tool_classes(state: &AppState) -> Vec<(&'static str, &'static str)> {
+    api::mcp::classes_for_tests(routes(state).classes())
+}
+
+fn routes(state: &AppState) -> Routes {
+    let api = api::router();
+    let mcp = api::mcp::router(state, api.classes());
+    api.merge(mcp)
         .merge(health::router())
         .merge(browser_reports::routes(state))
         .merge(pages::router(&state.config))
@@ -102,8 +124,13 @@ fn routes(state: &AppState) -> Router<AppState> {
         .fallback(pages::fallback)
 }
 
-fn layered(routes: Router<AppState>, state: AppState, body_time: Duration) -> Router {
-    routes
+fn layered(
+    router: Router<AppState>,
+    classes: Classes,
+    state: AppState,
+    body_time: Duration,
+) -> Router {
+    router
         // Innermost, so a request refused by its origin isn't waited for, and a late body gets
         // the error page or problem of its path.
         .layer(axum::middleware::from_fn_with_state(
@@ -121,7 +148,10 @@ fn layered(routes: Router<AppState>, state: AppState, body_time: Duration) -> Ro
             pages::render_error_pages,
         ))
         .layer(axum::middleware::from_fn(api::problem_bodies))
-        .layer(axum::middleware::from_fn(busy::count))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new(classes),
+            busy::count,
+        ))
         // Around every other layer, so a panic in one of them is caught too.
         .layer(panic_answer::catch_panics())
         .layer(axum::middleware::from_fn(panic_answer::answer))

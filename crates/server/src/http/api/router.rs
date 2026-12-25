@@ -3,6 +3,7 @@
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use axum::http::Method;
 use utoipa::IntoResponses as _;
 use utoipa::openapi::OpenApi;
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
@@ -10,34 +11,67 @@ use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
 use super::openapi;
 use crate::http::AppState;
 use crate::http::problem::LateBodyProblem;
+use crate::http::routes::{Class, Classes, Routes};
 
 /// The largest request body any `/api/v1` operation accepts.
 pub(super) const BODY_LIMIT: usize = 256 * 1024;
 
-/// API routes and their OpenAPI operations, built together.
-pub struct ApiRouter(OpenApiRouter<AppState>);
+/// API routes, their classes and their OpenAPI operations, built together.
+pub struct ApiRouter {
+    router: OpenApiRouter<AppState>,
+    classes: Classes,
+}
 
 impl ApiRouter {
     /// No routes yet; the document's info, servers, tags and security
     /// scheme are set.
     #[must_use]
     pub fn new() -> Self {
-        Self(OpenApiRouter::with_openapi(openapi::base()))
+        Self {
+            router: OpenApiRouter::with_openapi(openapi::base()),
+            classes: Classes::default(),
+        }
     }
 
-    /// Adds the routes of one `utoipa_axum::routes!` invocation, documented
-    /// by their `#[utoipa::path]`.
+    /// Adds one operation of `class`: `utoipa_axum::routes!` of one handler, documented by
+    /// its `#[utoipa::path]`.
     #[must_use]
-    pub fn op(self, routes: UtoipaMethodRouter<AppState>) -> Self {
-        Self(self.0.routes(routes))
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one place an API operation is routed, with its class"
+    )]
+    pub(super) fn op(mut self, class: Class, routes: UtoipaMethodRouter<AppState>) -> Self {
+        let mut added = 0;
+        for (path, item) in &routes.1.paths {
+            let operations = [
+                (Method::GET, &item.get),
+                (Method::PUT, &item.put),
+                (Method::POST, &item.post),
+                (Method::PATCH, &item.patch),
+                (Method::DELETE, &item.delete),
+            ];
+            for (method, operation) in operations {
+                if let Some(id) = operation
+                    .as_ref()
+                    .and_then(|operation| operation.operation_id.as_deref())
+                {
+                    self.classes.add_operation(path, method, id, class);
+                    added += 1;
+                }
+            }
+        }
+        debug_assert_eq!(added, 1, "one class is for one operation");
+        self.router = self.router.routes(routes);
+        self
     }
 
-    /// The router, limited to [`BODY_LIMIT`] bytes of body, and the
-    /// document describing it.
-    pub fn split(self) -> (Router<AppState>, OpenApi) {
-        let (router, mut document) = self.0.split_for_parts();
+    /// The routes, limited to [`BODY_LIMIT`] bytes of body, and the document describing
+    /// them.
+    pub(super) fn split(self) -> (Routes, OpenApi) {
+        let (router, mut document) = self.router.split_for_parts();
         document_late_bodies(&mut document);
-        (router.layer(DefaultBodyLimit::max(BODY_LIMIT)), document)
+        let router: Router<AppState> = router.layer(DefaultBodyLimit::max(BODY_LIMIT));
+        (Routes::classed(router, self.classes), document)
     }
 }
 

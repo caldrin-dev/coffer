@@ -13,10 +13,9 @@ mod words;
 
 use std::collections::BTreeMap;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, get, post};
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, CategoryId, MemberId};
 use coffer_domain::money::Currency;
@@ -36,15 +35,21 @@ use words::{amount_words, fills_words, match_words};
 
 const PAGE: &str = "/rules";
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route(PAGE, get(rules_page).post(form::create))
-        .route("/rules/{id}", get(detail::rule_page).post(change::update))
-        .route("/rules/{id}/apply", post(runs::apply))
-        .route("/rules/{id}/ran", get(runs::ran))
-        .route("/rules/{id}/undo", post(runs::undo))
-        .route("/rules/{id}/taken-back", get(runs::taken_back))
-        .route("/rules/{id}/delete", post(detail::delete))
+pub fn routes() -> Routes {
+    Routes::new()
+        .route(
+            PAGE,
+            get(Class::Read, rules_page).post(Class::Write, form::create),
+        )
+        .route(
+            "/rules/{id}",
+            get(Class::Report, detail::rule_page).post(Class::Write, change::update),
+        )
+        .route("/rules/{id}/apply", post(Class::Long, runs::apply))
+        .route("/rules/{id}/ran", get(Class::Read, runs::ran))
+        .route("/rules/{id}/undo", post(Class::Long, runs::undo))
+        .route("/rules/{id}/taken-back", get(Class::Read, runs::taken_back))
+        .route("/rules/{id}/delete", post(Class::Write, detail::delete))
 }
 
 fn refused(err: LedgerError) -> PageError {
