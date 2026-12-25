@@ -84,8 +84,15 @@ impl Story<'_> {
         let gone: BTreeSet<_> = questions(&before).difference(&asks).copied().collect();
         let ended_by_it = gone.iter().any(|two| open.contains(two));
         assert!(!ended_by_it, "what passes through ends a question");
+        // What the merge ended is asked again, but for two that can't be merged, since a file lists
+        // the one beside a line of the other, or that an answer stands about (§5.4).
+        let all = self.with_entered(card).await;
+        let asked_again = gone.iter().all(|(a, b)| {
+            let (a, b) = (&all[a], &all[b]);
+            self.noted.lists_both(false, a, b) || self.noted.are_apart(a, b)
+        });
         assert!(
-            gone.is_empty() || has_the_most(&asks, one),
+            asked_again || has_the_most(&asks, one),
             "a question that the merge ended isn't asked again"
         );
         self.happened.parted += 1;

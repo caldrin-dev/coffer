@@ -156,12 +156,12 @@ async fn the_nearest_come_before_what_the_other_is_asked_about() {
 }
 
 /// How long an un-merge holds the write lock where 5,000 equal purchases may be either of the
-/// two, and where 2,000 imports each list a purchase like them.
+/// two, and where 400 imports each list a purchase like them.
 #[tokio::test]
 #[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
 #[expect(clippy::print_stdout, reason = "the times are what it is run for")]
 async fn an_unmerge_among_thousands_measured() {
-    for (name, rows, files) in [("purchases", 5_000, 0), ("imports", 1, 2_000)] {
+    for (name, rows, files) in [("purchases", 5_000, 0), ("imports", 1, 400)] {
         let world = world().await;
         let account = world.card(&vec![STORE; rows]).await;
         for file in 0..files {
