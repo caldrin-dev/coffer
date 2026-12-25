@@ -72,7 +72,7 @@ async fn an_agent_cannot_find_a_persons_address_by_trying() {
     }
     assert!(world.read(id).await == before, "something changed");
 
-    let kept = world.send(id, &[&mark]).await;
+    let kept = world.send(id, &[mark]).await;
     assert!(kept == (200, before), "its mark keeps it");
 }
 
