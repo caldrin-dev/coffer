@@ -8,7 +8,7 @@ use coffer_domain::ids::{CategoryId, PlannedItemId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::{
     CalendarMonth, EffectiveFrom, PlanDirection, PlanError, PlanItemType, PlanSchedule, PlanTier,
-    PlanValues, PlanVersion, PlanVersions, spending_applies, validate_amount,
+    PlanValues, PlanVersion, PlanVersions, ScheduleChange, spending_applies, validate_amount,
 };
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
@@ -242,6 +242,23 @@ impl StoreTx {
         }
         self.append_version(id, today, starts, values, &schedule)
             .await
+    }
+
+    /// The schedule an item began with and every change of it, in the order they were written.
+    /// `None` for one whose schedule never changed.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including an item that does not exist and a row that no longer parses.
+    pub async fn plan_schedule_history(
+        &mut self,
+        id: PlannedItemId,
+    ) -> Result<Option<(PlanSchedule, Vec<ScheduleChange>)>, StoreError> {
+        let changes = super::schedules::load_one(&mut self.tx, id).await?;
+        if changes.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some((self.first_schedule(id).await?, changes)))
     }
 
     async fn first_schedule(&mut self, id: PlannedItemId) -> Result<PlanSchedule, StoreError> {

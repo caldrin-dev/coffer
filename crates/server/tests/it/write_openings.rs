@@ -74,6 +74,9 @@ fn every_write_for_nobody_is_known() {
             // Links that nobody asked for: the job that matches again the payments and bills whose
             // matching failed, or whose day hadn't come.
             ("bills.rs", 1),
+            // The first matching of the items there were at an upgrade, and what each budget
+            // carried into its month.
+            ("bills/first.rs", 2),
             // Which server key the database goes with, and the operator's replacement of a
             // lost one, both from the host.
             ("cli/server_key.rs", 2),
