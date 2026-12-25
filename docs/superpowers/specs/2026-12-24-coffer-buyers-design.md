@@ -251,17 +251,20 @@ this?", then "Always, or since a date?".
   narrowed to an assignee wasn't measured.
 - **Step 4, measured on 2026-12-25** through the router (`grants/buyers_measured.rs`), coffer's crates at `opt-level` 3:
   20,000 purchases waiting for a review on 10 accounts, 3,000 of them with one of 200 names nobody has said anything of,
-  each on 3 accounts. The median of 11 readings in one run, on a developer's Mac that other builds were using.
+  each on 3 accounts. Ten rounds, before and after in turn, each the median of 11 readings; the table has the median
+  round. On a developer's Mac that other builds were using.
 
   | | Before | After |
   |---|---|---|
-  | `GET /api/v1/needs-a-look` | 9.0 ms | 13.1 ms |
-  | Page of 50 purchases, unfiltered | 0.74 ms | 0.72 ms |
-  | Page of 200, unfiltered | 1.8 ms | 2.8 ms |
-  | `GET /api/v1/buyers` | | 2.9 ms |
-  | Its second page | | 2.7 ms |
+  | `GET /api/v1/needs-a-look` | 8.3 ms | 10.0 ms |
+  | Page of 50 purchases, unfiltered | 0.60 ms | 0.64 ms |
+  | Page of 200, unfiltered | 1.62 ms | 1.64 ms |
+  | `GET /api/v1/buyers` | | 1.6 ms |
+  | Its second page | | 1.6 ms |
 
-  What needs a look now also reads and groups every name, the work `GET /api/v1/buyers` does in 2.9 ms.
+  What needs a look now also reads and groups every name, the work `GET /api/v1/buyers` does in 1.6 ms. The names are
+  counted from the index `transactions_account_buyer` alone. A page of purchases reads nothing more for a purchase than
+  before; it only serves the name too.
 - Pages keep their cursor. The documentation says that a link changed between two pages can change the list.
 
 ## 9. Steps, each one pull request with a security review

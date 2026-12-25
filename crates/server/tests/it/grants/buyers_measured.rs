@@ -103,6 +103,8 @@ async fn readings_among_thousands_measured() {
         }
         times.sort_unstable();
         let shown = uri.split("after=").next().unwrap();
-        println!("{shown}: {status}, {:.2?}", times[RUNS / 2]);
+        // Other programs only ever make a reading slower, so the fastest compares best.
+        let (median, fastest) = (times[RUNS / 2], times[0]);
+        println!("{shown}: {status}, {median:.2?}, the fastest {fastest:.2?}");
     }
 }
