@@ -293,6 +293,49 @@ async fn what_is_matched_first_is_known_to_others_once_it_is_committed() {
     assert_eq!(closed.reads_for_a_write().await, 0, "it was committed");
 }
 
+/// The pauses are taken away to try out a matching, and what that writes is taken back with them.
+/// None of it moves the number of changes, and a real change beside it does.
+#[tokio::test]
+async fn what_is_tried_out_without_the_pauses_is_no_change() {
+    let world = world().await;
+    let paused = world
+        .insert(NewPlannedItem {
+            active: false,
+            ..world.new_item(one_off())
+        })
+        .await;
+    let active = world.insert(world.new_item(one_off())).await;
+    let store = &world.store;
+    let number = async || store.household_changes().await.unwrap().number;
+    let groups = async || store.list_categories().await.unwrap().len();
+    let (before, had) = (number().await, groups().await);
+
+    let mut tx = store.begin().await.unwrap();
+    let pauses = tx.bill_records().await.unwrap().pauses;
+    assert_eq!(pauses.len(), 1);
+    let none = tx.without_pauses(&BTreeSet::from([active])).await.unwrap();
+    assert!(none.is_none(), "it isn't paused");
+    for _ in 0..2 {
+        let without = tx.without_pauses(&BTreeSet::from([paused])).await.unwrap();
+        assert!(tx.bill_records().await.unwrap().pauses.is_empty());
+        add_group(&mut tx).await;
+        tx.put_pauses_back(without.unwrap()).await.unwrap();
+    }
+    assert_eq!(tx.bill_records().await.unwrap().pauses, pauses);
+    tx.commit().await.unwrap();
+    assert_eq!(number().await, before, "nothing changed");
+    assert_eq!(groups().await, had, "nothing is left of it");
+
+    let mut tx = store.begin().await.unwrap();
+    add_group(&mut tx).await;
+    let without = tx.without_pauses(&BTreeSet::from([paused])).await.unwrap();
+    add_group(&mut tx).await;
+    tx.put_pauses_back(without.unwrap()).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(number().await, before + 1, "the change beside it");
+    assert_eq!(groups().await, had + 1);
+}
+
 /// Whatever a member, a sync or the server's own work changes moves the number of changes, so the
 /// next write of an agent's reads the bills again: each kind of write that opens or closes a bill.
 #[tokio::test]

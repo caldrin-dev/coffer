@@ -343,32 +343,41 @@ async fn november(rent: &Rent) -> Value {
     bills.find(of_month).unwrap()["state"].clone()
 }
 
+/// An agent goes every way there is to a bill that `by_member` closed, or else an agent.
+async fn goes_every_way(by_member: bool) {
+    for (way, opens) in WAYS {
+        let case = format!("{way:?}, by a member: {by_member}");
+        let rent = closed(by_member).await;
+        let (method, uri, body) = set_up(&rent, way).await;
+        assert_eq!(november(&rent).await, "paid", "{case}: at first");
+        let stored = rent.stored().await;
+
+        let body = (!body.is_null()).then_some(&body);
+        let token = &rent.world.admin;
+        let (status, text) = rent.world.send(method, &uri, token, body).await;
+
+        if opens && by_member {
+            assert_eq!(status, 409, "{case}");
+            let problem: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(problem["code"], "answered_by_member", "{case}");
+            assert!(rent.stored().await == stored, "{case}: it wrote something");
+        } else {
+            assert!(status.is_success(), "{case}: it is allowed");
+        }
+        let state = if opens && !by_member { "open" } else { "paid" };
+        assert_eq!(november(&rent).await, state, "{case}: after");
+    }
+}
+
 #[tokio::test]
 async fn what_reaches_the_payment_of_a_members_bill_leaves_it_paid() {
-    for (way, opens) in WAYS {
-        for by_member in [false, true] {
-            let case = format!("{way:?}, by a member: {by_member}");
-            let rent = closed(by_member).await;
-            let (method, uri, body) = set_up(&rent, way).await;
-            assert_eq!(november(&rent).await, "paid", "{case}: at first");
-            let stored = rent.stored().await;
+    goes_every_way(true).await;
+}
 
-            let body = (!body.is_null()).then_some(&body);
-            let token = &rent.world.admin;
-            let (status, text) = rent.world.send(method, &uri, token, body).await;
-
-            if opens && by_member {
-                assert_eq!(status, 409, "{case}");
-                let problem: Value = serde_json::from_str(&text).unwrap();
-                assert_eq!(problem["code"], "answered_by_member", "{case}");
-                assert!(rent.stored().await == stored, "{case}: it wrote something");
-            } else {
-                assert!(status.is_success(), "{case}: it is allowed");
-            }
-            let state = if opens && !by_member { "open" } else { "paid" };
-            assert_eq!(november(&rent).await, state, "{case}: after");
-        }
-    }
+/// Without this one, a way that opens no bill at all would pass the test above.
+#[tokio::test]
+async fn what_reaches_the_payment_of_an_agents_bill_may_open_it() {
+    goes_every_way(false).await;
 }
 
 /// Alice took off the name that the payment was linked by, and matching what that touched was left

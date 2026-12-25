@@ -78,13 +78,19 @@ async fn sent(
     took
 }
 
-/// A note, a purchase filed and a batch of 100 filed, none of which pays a bill, and the payment of a
-/// bill nobody closed filed as before.
+/// A note right after a member wrote something, as then the bills are read again, and one after that;
+/// a purchase filed and a batch of 100 filed. None of them pays a bill.
 #[tokio::test]
 #[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
 #[expect(clippy::print_stdout, reason = "the times are what it is run for")]
 async fn an_agents_writes_beside_bills_that_members_closed() {
-    for closed in [0, 1, 50, 500] {
+    for (closed, is_one_paused) in [
+        (0, false),
+        (50, false),
+        (50, true),
+        (500, false),
+        (500, true),
+    ] {
         let world = world().await;
         let checking = account(&world).await;
         let bills = super::super::category(&world, "Bills").await;
@@ -92,6 +98,13 @@ async fn an_agents_writes_beside_bills_that_members_closed() {
         let plan = plan(&world, bills, ITEMS, false, date(2021, 11, 10)).await;
         history_of(MONTHS, &world, checking.id, ITEMS, 20_000 / MONTHS + 1).await;
         close(&world, &plan, closed).await;
+        if is_one_paused {
+            let pause = serde_json::from_value(json!({"active": false})).unwrap();
+            let paused = world
+                .ledger
+                .update_planned_item(&world.alice, plan[0], pause);
+            paused.await.unwrap();
+        }
         let mut purchases = transactions(&world, checking.id).await;
         purchases.retain(|one| one.raw_description.as_str().starts_with("SHOP"));
         let bought = &purchases[purchases.len() - 101..];
@@ -103,7 +116,15 @@ async fn an_agents_writes_beside_bills_that_members_closed() {
         let app = world.server.app();
         let one = format!("/api/v1/transactions/{}", bought[100].id);
         let (mut notes, mut filings, mut batches) = (Vec::new(), Vec::new(), Vec::new());
+        let mut firsts = Vec::new();
         for at in 0..TIMES {
+            let hers = serde_json::from_value(json!({"notes": format!("Shoes {at}")})).unwrap();
+            let hers = world
+                .ledger
+                .update_transaction(&world.alice, bought[0].id, hers);
+            hers.await.unwrap();
+            let note = json!({"notes": format!("A pair of socks {at}")});
+            firsts.push(sent(&app, &token, (Method::PATCH, &one), &note).await);
             let note = json!({"notes": format!("Socks {at}")});
             notes.push(sent(&app, &token, (Method::PATCH, &one), &note).await);
             let file = json!({"splits": filed(at, &bought[100])});
@@ -117,7 +138,9 @@ async fn an_agents_writes_beside_bills_that_members_closed() {
             batches.push(sent(&app, &token, (Method::POST, uri), &batch).await);
         }
         println!(
-            "{closed} closed: a note {:.2?}, one filed {:.2?}, 100 filed {:.2?}",
+            "{closed} closed, one item paused {is_one_paused}: a note after a member's write {:.2?}, \
+             the next {:.2?}, one filed {:.2?}, 100 filed {:.2?}",
+            median(firsts),
             median(notes),
             median(filings),
             median(batches)

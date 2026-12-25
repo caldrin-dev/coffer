@@ -197,17 +197,23 @@ fn detail_of((status, problem): &(StatusCode, Value), case: &str) -> String {
     problem["detail"].as_str().unwrap().to_owned()
 }
 
-/// Each way opens a bill that only an agent closed, and is refused, with nothing written, for one that
-/// Alice closed.
+/// Without this one, a way that opens no bill at all would pass the test after it.
 #[tokio::test]
-async fn no_write_of_an_agents_opens_a_bill_that_a_member_closed() {
+async fn every_way_opens_a_bill_that_only_an_agent_closed() {
     for (way, rests) in EVERY_WAY {
         let case = format!("{way:?} {rests:?}");
         let by_agent = Closed::new(rests, false).await;
         let done = by_agent.go(way).await;
         assert!(done.0.is_success(), "{case}: nobody's word is in the way");
         assert_eq!(by_agent.rent.status(NOVEMBER).await, "open", "{case}");
+    }
+}
 
+/// Each way is refused, with nothing written, for a bill that Alice closed.
+#[tokio::test]
+async fn no_write_of_an_agents_opens_a_bill_that_a_member_closed() {
+    for (way, rests) in EVERY_WAY {
+        let case = format!("{way:?} {rests:?}");
         let hers = Closed::new(rests, true).await;
         let links = hers.rent.links().await;
         let refused = hers.go(way).await;

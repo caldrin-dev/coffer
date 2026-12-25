@@ -332,7 +332,7 @@ impl Household {
     }
 
     /// Whatever happened to a bill before, an open one costs what is planned for its month.
-    async fn open_bills_cost_what_is_planned(&self, bills: &[Value]) {
+    async fn open_bills_cost_what_is_planned(&self, shown: &Value) {
         let month = NOVEMBER_MONTH.parse().unwrap();
         let mut tx = self.rent.world.server.store.begin().await.unwrap();
         let item = tx.get_planned_item(id(&self.rent.item), month).await;
@@ -340,7 +340,7 @@ impl Household {
         let open = |bill: &&Value| ["open", "to_come"].contains(&bill["state"].as_str().unwrap());
         // A payment that doesn't count for now, as its account is left out or its day hasn't come,
         // ends nothing: the bill that it closed keeps the amount it was paid at (§7).
-        let idle = self.rent.shown().await["plan_item"]["links_not_counted"]["shown"].clone();
+        let idle = &shown["plan_item"]["links_not_counted"]["shown"];
         let idle = idle.as_array().unwrap();
         let is_closed_but_for_now = |bill: &&Value| {
             let idle = idle.iter().filter(|link| {
@@ -356,7 +356,7 @@ impl Household {
             let is_paid = bill["amount"]["minor_units"].as_i64().unwrap() <= would_pay;
             !idle.is_empty() && (is_all_of_it || is_paid)
         };
-        let open = bills.iter().filter(open);
+        let open = shown["bills"].as_array().unwrap().iter().filter(open);
         for bill in open.filter(|one| !is_closed_but_for_now(one)) {
             let on: Date = bill["due_on"].as_str().unwrap().parse().unwrap();
             let month = coffer_domain::plan::CalendarMonth::of(on).unwrap();
@@ -368,9 +368,9 @@ impl Household {
 
     /// How each bill stands that a member answered for, by its day.
     async fn given(&self) -> BTreeMap<Date, Given> {
-        let bills = self.rent.shown().await["bills"].clone();
-        let bills = bills.as_array().unwrap();
-        self.open_bills_cost_what_is_planned(bills).await;
+        let shown = self.rent.shown().await;
+        self.open_bills_cost_what_is_planned(&shown).await;
+        let bills = shown["bills"].as_array().unwrap();
         let answers = members_words(self.rent.stored().await).answers;
         let answers = answers.iter().filter_map(|one| {
             let on = one.answer.bill.on;
@@ -645,27 +645,36 @@ async fn a_bill_owed_again_and_then_paid_in_full_is_whole_the_members() {
 
 // A member and an agent take turns in every way there is to say something of a bill or to change
 // what it rests on. After each of the agent's, every word of the member's is as it was, and so is
-// each bill they answered for, on the day it has since. Two tests, so that they run side by side.
+// each bill they answered for, on the day it has since. Four tests of 10 cases each, so that they
+// run side by side.
 proptest! {
-    #![proptest_config(Config::with_cases(20))]
+    #![proptest_config(Config::with_cases(10))]
 
-    /// The rent is due every month when the turns begin.
+    /// The rent is due every month when the turns begin, in November.
     #[test]
-    fn no_turn_of_an_agents_changes_a_members_word_on_monthly_bills(
-        is_over in proptest::bool::ANY,
-        turns in turns(),
-    ) {
+    fn no_turn_of_an_agents_changes_a_members_word_on_monthly_bills(turns in turns()) {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(members_words_stand(false, is_over, turns));
+        runtime.block_on(members_words_stand(false, false, turns));
     }
 
-    /// The rent is due every week when the turns begin.
+    /// The same once November is over and settled.
     #[test]
-    fn no_turn_of_an_agents_changes_a_members_word_on_weekly_bills(
-        is_over in proptest::bool::ANY,
-        turns in turns(),
-    ) {
+    fn no_turn_of_an_agents_changes_a_members_word_on_settled_monthly_bills(turns in turns()) {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(members_words_stand(true, is_over, turns));
+        runtime.block_on(members_words_stand(false, true, turns));
+    }
+
+    /// The rent is due every week when the turns begin, in November.
+    #[test]
+    fn no_turn_of_an_agents_changes_a_members_word_on_weekly_bills(turns in turns()) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(members_words_stand(true, false, turns));
+    }
+
+    /// The same once November is over and settled.
+    #[test]
+    fn no_turn_of_an_agents_changes_a_members_word_on_settled_weekly_bills(turns in turns()) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(members_words_stand(true, true, turns));
     }
 }

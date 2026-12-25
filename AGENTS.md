@@ -77,7 +77,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
   bills (`bill_items.rs`: what was said once of an item, that it ended or is paid outside; `bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/naming.rs` whether a bill is approximate, the only place of that mark (what it closed is each link's `closes`), how often a bill's names changed, and the names a member took off, in `bills/settled.rs` the
   answers each settlement writes and takes back, and their copy when the server first starts on an upgraded database, in
-  `bills/owed.rs` which refusals "still owed" made, and in `bills/pauses.rs` the months an item was paused through), the household settings (with the
+  `bills/owed.rs` which refusals "still owed" made, and in `bills/pauses.rs` the months an item was paused through and the pauses taken away for the time being, to try out a matching), the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   the phone app's sessions (`app_sessions.rs`, those waiting for their code included, with how long one lasts),
