@@ -715,11 +715,9 @@ impl<'a> Shown<'a> {
     }
 
     fn items_by_agents(&self, asked: &Asked<'_>, is_recent: IsRecent<'_>) -> ItemsByAgents {
-        let said = self.items.values().flat_map(|bills| &bills.of_item);
-        let today = self.stored.day();
-        let ways = self.items.values();
-        let ways = ways.flat_map(|bills| self.ways.by_agents(&bills.item, today, is_recent));
-        ItemsByAgents::of(said, ways, asked, is_recent)
+        let (stored, ways) = (self.stored, self.ways);
+        let ways = ways.by_agents(&stored.one_offs(), stored.day(), is_recent);
+        ItemsByAgents::of(stored.said_of_items(), ways.into_iter(), asked, is_recent)
     }
 
     fn page(

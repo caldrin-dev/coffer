@@ -171,6 +171,37 @@ async fn an_account_lists_what_it_pays_and_will_pay() {
     assert_eq!(unknown.await.0, 404);
 }
 
+/// What agents said of a recurring bill and of a one-off stays listed, by account too, when an
+/// amount kept for each bill can't be read any more.
+#[tokio::test]
+async fn what_agents_said_is_listed_of_an_item_that_cant_be_read() {
+    let rent = Rent::weekly().await;
+    let by = json!({"account": rent.checking});
+    let mut said = how(json!({"autopay": true, "paid_from": by, "from": SECOND}));
+    said["paid_outside_from"] = json!(NEXT_MONTH);
+    assert_eq!(rent.agent_tells(said).await.0, 200);
+    let once = json!({"type": "one_off", "on": "2026-12-20"});
+    let boiler = outflow("Boiler", 50_000, rent.category, &once);
+    let rent = rent.with_item(&boiler).await;
+    let said = how(json!({"autopay": false, "paid_from": by}));
+    assert_eq!(rent.agent_tells(said).await.0, 200);
+    let of_checking = format!("/api/v1/bills?paid_from={}", rent.checking);
+    let before = rent.items_by_agents().await;
+    assert_eq!(before["shown"].as_array().unwrap().len(), 5);
+
+    let broken = "INSERT INTO bill_amounts (item_id, due_on, amount_minor, currency) \
+                  SELECT id, '2026-11-05', 3000, ? FROM planned_items";
+    rent.plant(broken, "???").await;
+
+    let page = read(&rent, &of_checking).await;
+    let items = page["plan_items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let is_failing = |one: &Value| one["name"].is_null() && one["matching_failed"] == true;
+    assert!(items.iter().all(is_failing), "an item can be read");
+    assert_eq!(page["items_by_agents"], before, "by account");
+    assert_eq!(rent.items_by_agents().await, before);
+}
+
 /// What agents said in the last 30 days that holds today or waits: not what was replaced, what a
 /// later word followed, or what a member took over.
 #[tokio::test]

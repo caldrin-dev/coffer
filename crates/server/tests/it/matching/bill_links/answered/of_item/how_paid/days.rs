@@ -2,9 +2,12 @@
 //! §3.4). The design's March is November here, and its April December.
 
 use coffer_domain::identity::Role;
+use coffer_domain::time::IanaZone;
 use coffer_server::auth::Check;
+use tokio::time::timeout;
 
 use super::*;
+use crate::write_line::{SOON, writers_in_line};
 use By::{Agent, Alice};
 use Then::{Nothing, Refused, Written};
 
@@ -374,6 +377,54 @@ async fn the_day_goes_by_the_households_when_it_is_written() {
             ("2027-02-01", false),
         ] {
             assert_eq!(says(&from(day)).await.is_ok(), is_allowed, "{day}");
+        }
+    }
+}
+
+/// Sent on 30 November, it waits for another write, and it is 1 December once that is done: because
+/// midnight went by, or because that write put the household's clocks ahead. The day it goes by is
+/// the one when it is written.
+#[tokio::test]
+async fn the_day_goes_by_the_households_when_its_turn_to_write_comes() {
+    for by_zone in [false, true] {
+        for (from, holds_from) in [
+            (None, Some(NEXT_MONTH)),
+            (Some(NEXT_MONTH), Some(NEXT_MONTH)),
+            (Some("2027-01-31"), Some("2027-01-31")),
+            (Some("2026-10-31"), None),
+        ] {
+            let case = format!("by zone {by_zone}, from {from:?}");
+            let rent = Rent::weekly().await;
+            rent.days_go_by(15);
+            let mut said = json!({"autopay": true});
+            if let Some(from) = from {
+                said["from"] = json!(from);
+            }
+            let store = &rent.world.server.store;
+            let mut other = store.begin().await.unwrap();
+            let goes_by = async {
+                writers_in_line(store, 1).await;
+                if by_zone {
+                    let ahead = IanaZone::parse("Pacific/Kiritimati").unwrap();
+                    let today = date(2026, 12, 1);
+                    let set = other.set_household_zone(Some(&ahead), today);
+                    set.await.unwrap();
+                } else {
+                    rent.days_go_by(1);
+                }
+                other.commit().await.unwrap();
+            };
+            let both = async { tokio::join!(rent.says(&rent.world.alice, how(said)), goes_by) };
+
+            let (said, ()) = timeout(SOON, both).await.unwrap();
+
+            assert_eq!(said.is_ok(), holds_from.is_some(), "{case}");
+            let words = &rent.how_paid().await["autopay"];
+            let waiting = words["waiting"].as_array().unwrap().first();
+            let word = words["now"].as_object().map(|_| &words["now"]);
+            let word = word.or(waiting);
+            let day = word.map(|word| word["from"].as_str().unwrap().to_owned());
+            assert_eq!(day.as_deref(), holds_from, "{case}");
         }
     }
 }

@@ -106,6 +106,49 @@ async fn an_agent_says_how_a_bill_is_paid_and_it_stays_said() {
     assert!(rent.everything().await == as_said, "said again, it writes");
 }
 
+/// Whatever is said of how a bill is paid, a word that waits or one with another author too, moves
+/// the revision by itself: an agent that decided on the one before is refused, and writes nothing.
+#[tokio::test]
+async fn a_fact_alone_moves_the_revision() {
+    let rent = Rent::weekly().await;
+    let autopay = json!({"autopay": true, "from": THIS_MONTH});
+    for (case, by_member, said) in [
+        ("autopay", false, autopay.clone()),
+        ("another author", true, autopay),
+        (
+            "what pays",
+            false,
+            json!({"paid_from": other("Green card"), "from": THIS_MONTH}),
+        ),
+        (
+            "another card",
+            false,
+            json!({"paid_from": other("Red card"), "from": THIS_MONTH}),
+        ),
+        (
+            "one that waits",
+            false,
+            json!({"paid_from": null, "from": NEXT_MONTH}),
+        ),
+    ] {
+        let decided_on = rent.revision().await;
+        if by_member {
+            rent.alice_tells(how(said)).await;
+        } else {
+            assert_eq!(rent.agent_tells(how(said)).await.0, 200, "{case}");
+        }
+        assert_ne!(rent.revision().await, decided_on, "{case}");
+
+        let before = rent.everything().await;
+        let mut late = how(json!({"paid_from": other("Blue card"), "from": SECOND}));
+        late["revision"] = decided_on;
+        let late = rent.put(&late).await;
+        assert_eq!(late.0, 409, "{case}");
+        assert_eq!(late.1["code"], "conflict", "{case}");
+        assert!(rent.everything().await == before, "{case}: it wrote");
+    }
+}
+
 /// Facts alone have no payment matched: a database that refuses to note an item for the matching
 /// takes them, and refuses an answer.
 #[tokio::test]

@@ -73,6 +73,23 @@ pub(crate) async fn read(
     conn: &mut SqliteConnection,
     item: Option<PlannedItemId>,
 ) -> Result<Vec<BillItemAnswer>, StoreError> {
+    let rows = rows(conn, item).await?;
+    rows.iter().map(from_row).collect()
+}
+
+/// What was said of `item`, but for what no longer parses.
+pub(crate) async fn read_readable(
+    conn: &mut SqliteConnection,
+    item: PlannedItemId,
+) -> Result<Vec<BillItemAnswer>, StoreError> {
+    let rows = rows(conn, Some(item)).await?;
+    Ok(rows.iter().map(from_row).filter_map(Result::ok).collect())
+}
+
+async fn rows(
+    conn: &mut SqliteConnection,
+    item: Option<PlannedItemId>,
+) -> Result<Vec<SqliteRow>, StoreError> {
     let mut query = QueryBuilder::<Sqlite>::new(
         "SELECT said.*, said.schedules IS NOT (SELECT COALESCE(MAX(seq), 0) \
          FROM planned_item_schedules AS one WHERE one.item_id = said.item_id) AS schedule_changed \
@@ -85,8 +102,7 @@ pub(crate) async fn read(
     }
     query.push(" ORDER BY said.item_id, said.said");
     let rows = query.build().fetch_all(conn).await;
-    let rows = rows.map_err(StoreError::from_sqlx)?;
-    rows.iter().map(from_row).collect()
+    rows.map_err(StoreError::from_sqlx)
 }
 
 impl StoreTx {

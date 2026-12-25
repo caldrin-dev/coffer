@@ -794,7 +794,7 @@ async fn agent(world: &super::World) -> Actor {
     agent_of(&world.server, &world.alice).await
 }
 
-async fn agent_of(server: &TestServer, member: &Actor) -> Actor {
+pub(super) async fn agent_of(server: &TestServer, member: &Actor) -> Actor {
     let scope = Scope::Admin;
     let token = server.agent_tokens.create(
         member,

@@ -206,3 +206,75 @@ async fn a_word_that_cant_be_read_stops_no_list_and_no_other_word_takes_its_plac
     let deleted = rent.agent_asks(Method::DELETE, None).await;
     assert_eq!(deleted.0, 409, "nobody can tell whose it was");
 }
+
+/// One row that can't be read hides nothing else of a deleted item from the audit log, which says
+/// that there was such a row. Nobody can tell whose it was, so no agent deletes the item.
+#[tokio::test]
+async fn a_deleted_item_leaves_all_that_can_be_read_of_it() {
+    let audited = ["bill_answers", "bill_links", "bill_refusals"];
+    let every = ["bill_names", "bill_autopay", "bill_paid_from"];
+    let every = [&audited[..], &every, &["bill_item_answers"]].concat();
+    for (case, broken, lost) in [
+        ("nothing", None, None),
+        (
+            "what pays it",
+            Some("UPDATE bill_ways SET other = 'Red card ' || ? WHERE fact = 'paid_from'"),
+            Some("bill_paid_from"),
+        ),
+        (
+            "an answer",
+            Some("UPDATE bill_answers SET due_on = '2026-11-31' WHERE ? <> ''"),
+            Some("bill_answers"),
+        ),
+        (
+            "a link",
+            Some("UPDATE bill_payments SET due_on = '2026-11-31' WHERE ? <> ''"),
+            Some("bill_links"),
+        ),
+        (
+            "what was said of the item",
+            Some("UPDATE bill_item_answers SET from_on = '2026-11-31' WHERE ? <> ''"),
+            Some("bill_item_answers"),
+        ),
+        (
+            "an amount",
+            Some(
+                "INSERT INTO bill_amounts (item_id, due_on, amount_minor, currency) \
+                 SELECT id, '2026-11-05', ?, '???' FROM planned_items",
+            ),
+            None,
+        ),
+    ] {
+        let rent = Rent::weekly().await;
+        rent.confirm_name().await;
+        rent.pay(FIRST, 1_000).await;
+        let theirs = rent.pay(SECOND, 700).await;
+        let mut said = answer(SECOND, "skipped");
+        said["not_paid_by"] = json!([theirs]);
+        said["paid_outside_from"] = json!(NEXT_MONTH);
+        said["how_paid"] = json!({"autopay": true, "paid_from": other("Green card")});
+        rent.alice_tells(said).await;
+        if let Some(broken) = broken {
+            rent.plant(broken, "44171").await;
+            let deleted = rent.agent_asks(Method::DELETE, None).await;
+            assert_eq!(deleted.0, 409, "{case}");
+        }
+
+        let ledger = rent.world.server.app_state().ledger;
+        let deleted = ledger.delete_planned_item(&rent.world.alice, id(&rent.item));
+        deleted.await.unwrap();
+
+        let audit = read(&rent, "/api/v1/audit").await;
+        let entry = &audit["items"][0];
+        assert_eq!(entry["action"], "planned_item.delete", "{case}");
+        let changes = &entry["changes"];
+        for field in &every {
+            let is_kept = changes[*field]["before"].is_string();
+            assert_eq!(is_kept, lost != Some(*field), "{case}: {field}");
+        }
+        let marker = &changes["bills_unreadable"]["after"];
+        assert_eq!(*marker == true, broken.is_some(), "{case}: the marker");
+        let hers = json!([kept(json!(true), THIS_MONTH, false)]);
+        assert_eq!(words_in(&changes["bill_autopay"]["before"]), hers, "{case}");
+    }
+}

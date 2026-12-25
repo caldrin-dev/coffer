@@ -13,7 +13,8 @@ use coffer_domain::bills::{
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
 use coffer_store::{
-    BillAnswerRecord, BillPaymentRecord, BillPaymentScope, ItemBills, PaymentRow, StoreTx,
+    BillAnswerRecord, BillItemAnswer, BillPaymentRecord, BillPaymentScope, ItemBills, PaymentRow,
+    StoreTx,
 };
 use jiff::Span;
 use jiff::civil::Date;
@@ -156,6 +157,28 @@ impl StoredBills {
             ReadItem::Whole(bills) => &bills.records.answers,
             ReadItem::Failing { answers, .. } => answers,
         })
+    }
+
+    /// Everything said of an item as a whole that can be read, whether or not its item can.
+    pub(crate) fn said_of_items(&self) -> impl Iterator<Item = &BillItemAnswer> {
+        self.household.read.iter().flat_map(|one| match one {
+            ReadItem::Whole(bills) => &bills.of_item,
+            ReadItem::Failing { of_item, .. } => of_item,
+        })
+    }
+
+    /// The date of the one bill of each one-off whose plan can be read.
+    pub(crate) fn one_offs(&self) -> BTreeMap<PlannedItemId, Date> {
+        let read = self.household.read.iter();
+        let dates = read.filter_map(|one| match one {
+            ReadItem::Whole(bills) => {
+                Some((bills.item.id, input::one_off_on(&bills.item.schedule)?))
+            }
+            ReadItem::Failing {
+                item, one_off_on, ..
+            } => Some((item.item, (*one_off_on)?)),
+        });
+        dates.collect()
     }
 
     /// Why `bill` isn't among `bills`.

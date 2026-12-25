@@ -7,10 +7,10 @@ use coffer_domain::bills::{
     PaymentWords, SAME_AMOUNT_DAYS, Weight,
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
-use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanItemType, PlanSpending};
+use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanItemType, PlanSchedule, PlanSpending};
 use coffer_store::{
-    BillAnswerRecord, BillNameState, BillPauseRecord, BillPaymentRecord, ItemBills, PaymentRow,
-    StoreError, StoreTx,
+    BillAnswerRecord, BillItemAnswer, BillNameState, BillPauseRecord, BillPaymentRecord, ItemBills,
+    PaymentRow, StoreError, StoreTx,
 };
 use jiff::Span;
 use jiff::civil::Date;
@@ -26,7 +26,19 @@ pub(super) enum ReadItem {
         /// What a link that can't be read is of.
         paying: BTreeSet<TransactionId>,
         answers: Vec<BillAnswerRecord>,
+        /// What was said of the item as a whole.
+        of_item: Vec<BillItemAnswer>,
+        /// The date of a one-off's bill, if its plan can be read.
+        one_off_on: Option<Date>,
     },
+}
+
+/// The date of the bill of an item with this `schedule`, if it has only one.
+pub(super) fn one_off_on(schedule: &PlanSchedule) -> Option<Date> {
+    match schedule {
+        PlanSchedule::OneOff { on } => Some(*on),
+        PlanSchedule::Recurring { .. } | PlanSchedule::Goal { .. } => None,
+    }
 }
 
 /// Every item with its bills, and the ids that can't be read of any. An item that can't be read
@@ -77,7 +89,14 @@ pub(super) async fn read_each(
                     tracing::error!(%item, ?error, "the bills of an item can't be matched");
                 }
                 let left = tx.readable_bills_of(item).await?;
+                let one_off_on = match tx.get_planned_item(item, month).await {
+                    Ok(plan) => one_off_on(&plan.schedule),
+                    Err(error) if error.is_database_fault() => return Err(error),
+                    Err(_) => None,
+                };
                 ReadItem::Failing {
+                    one_off_on,
+                    of_item: left.of_item,
                     item: BillItem {
                         item,
                         dates: Vec::new(),

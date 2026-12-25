@@ -45,7 +45,7 @@ fn name_of(fact: BillFact) -> &'static str {
     }
 }
 
-fn from_row(row: &SqliteRow) -> Result<BillWayRecord, StoreError> {
+pub(super) fn from_row(row: &SqliteRow) -> Result<BillWayRecord, StoreError> {
     let way = match text(row, "fact")?.as_str() {
         "autopay" => {
             let is_on: Option<i64> = row.try_get("autopay").map_err(StoreError::from_sqlx)?;

@@ -6,8 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::bills::{BillFact, BillWay, PaidFrom, in_force, last_paid_from};
 use coffer_domain::ids::{AccountId, PlannedItemId};
-use coffer_domain::plan::PlanSchedule;
-use coffer_store::{AccountRecord, BillWayRecord, PlannedItemRecord, StoreTx};
+use coffer_store::{AccountRecord, BillWayRecord, StoreTx};
 use jiff::civil::Date;
 use serde::Serialize;
 use serde_json::json;
@@ -295,32 +294,32 @@ impl Ways {
         words.collect::<Vec<_>>()
     }
 
-    /// What agents said lately of how `item` is paid that holds `today` or waits.
+    /// What agents said lately of how items are paid that holds `today` or waits, whether or not
+    /// anything else of the item can be read. `one_offs` are the dates of the one-offs' bills: a
+    /// word of one without a date there has no day to be listed with.
     pub(super) fn by_agents(
         &self,
-        item: &PlannedItemRecord,
+        one_offs: &BTreeMap<PlannedItemId, Date>,
         today: Date,
         is_recent: IsRecent<'_>,
     ) -> Vec<ItemByAgent> {
-        let one_offs = match item.schedule {
-            PlanSchedule::OneOff { on } => Some(on),
-            PlanSchedule::Recurring { .. } | PlanSchedule::Goal { .. } => None,
-        };
         let facts = [
             (BillFact::Autopay, ItemWord::Autopay),
             (BillFact::PaidFrom, ItemWord::PaidFrom),
         ];
+        let items = self.words.keys();
         let mut found = Vec::new();
-        for (fact, said) in facts {
-            let (now, waiting) = self.standing(item.id, fact, today);
+        for (item, (fact, said)) in items.flat_map(|item| facts.map(|fact| (*item, fact))) {
+            let (now, waiting) = self.standing(item, fact, today);
             for one in now.into_iter().chain(waiting) {
                 let is_an_agents = one.by.agent.is_some() && is_recent(one.at);
-                let Some(from) = one.from.or(one_offs).filter(|_| is_an_agents) else {
+                let from = one.from.or(one_offs.get(&item).copied());
+                let Some(from) = from.filter(|_| is_an_agents) else {
                     continue;
                 };
                 let (autopay, paid_from) = self.values(&one.way);
                 found.push(ItemByAgent {
-                    item: item.id,
+                    item,
                     said,
                     from,
                     said_by: BillSaidBy::new(one.by, one.at),
