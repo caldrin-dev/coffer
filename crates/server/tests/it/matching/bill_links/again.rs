@@ -207,6 +207,42 @@ async fn a_payment_that_counts_again_pays_its_bill_if_nobody_else_did() {
     }
 }
 
+/// It is the 16th in UTC and still the 15th in Los Angeles, whose zone the household takes. Nothing
+/// is written when the day of the first payment comes, so only the job can see it.
+#[tokio::test]
+async fn a_payment_of_a_day_to_come_again_does_not_pay_a_bill_a_second_time() {
+    for named in [false, true] {
+        let home = Paid::new(named).await;
+        let rent = &home.rent;
+        let due = json!({"schedule": monthly("2026-11-15")});
+        rent.change(&due).await;
+        let clock = &rent.world.server.clock;
+        clock.set("2026-11-16T01:00:00Z".parse().unwrap());
+        let on_the_15th = |paid: &[TransactionId]| -> Vec<_> {
+            let all = november(paid).into_iter();
+            all.map(|(_, one)| ("2026-11-15".to_owned(), one)).collect()
+        };
+        let first = home.pay_jointly(16, USD_10).await;
+        assert_eq!(rent.paying().await, on_the_15th(&[first]), "named {named}");
+
+        let west = json!({"timezone": "America/Los_Angeles"});
+        let settings = "/api/v1/household/settings";
+        rent.world.admin_send(Method::PATCH, settings, &west).await;
+        let second = rent.pay("2026-11-15", USD_10).await;
+        let both = on_the_15th(&[first, second]);
+        assert_eq!(rent.paying().await, both, "named {named}, out");
+        home.look_again().await;
+        assert_eq!(rent.paying().await, both, "named {named}, still out");
+        clock.advance(jiff::SignedDuration::from_hours(24));
+        home.look_again().await;
+
+        let left = on_the_15th(&[second]);
+        assert_eq!(rent.paying().await, left, "named {named}, its day came");
+        let waits = rent.world.server.store.bills_wait().await.unwrap();
+        assert!(!waits, "named {named}: nothing is left to look at");
+    }
+}
+
 /// What a member said the payment was for stands, and so the bill is paid twice, as they say.
 #[tokio::test]
 async fn a_members_link_stays_when_its_payment_counts_again() {
@@ -403,6 +439,28 @@ async fn a_payment_that_cannot_be_read_takes_no_link_from_another() {
     home.rent.plant(judged, &text).await;
     home.look_again().await;
     assert_eq!(home.rent.paying().await, november(&[second]), "mended");
+}
+
+/// The link goes to a payment that is a transfer itself, and that nothing else is written of. Once
+/// it is one no more, another has paid the bill.
+#[tokio::test]
+async fn a_merge_into_a_payment_left_out_does_not_pay_a_bill_twice_either() {
+    let home = Paid::new(true).await;
+    let rent = &home.rent;
+    let first = home.pay_jointly(6, USD_10).await;
+    let kept = home.pay_jointly(6, USD_10).await;
+    let transfer = home.moved(kept, USD_10).await;
+    let world = &rent.world;
+    let ledger = world.server.app_state().ledger;
+    let merged = ledger.merge(&world.alice, kept, first, true).await;
+    merged.unwrap();
+    assert_eq!(rent.paying().await, november(&[kept]), "merged");
+    let second = rent.pay("2026-11-07", USD_10).await;
+    assert_eq!(rent.paying().await, november(&[kept, second]), "out");
+
+    home.end_transfers(&[transfer]).await;
+
+    assert_eq!(rent.paying().await, november(&[second]), "back");
 }
 
 /// The link goes to the payment that is kept, which counts, while a member's pays the bill.

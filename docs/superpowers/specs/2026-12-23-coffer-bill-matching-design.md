@@ -319,7 +319,10 @@ keeps its link from counting while it stands. Whether a bill was paid, and at wh
 link that is to be judged again waits until its payment counts again. Only somebody's refusal takes it off at once.
 
 **A payment that counts again pays its bill only if no others closed it meanwhile.** If they did, coffer's own link of it goes and it is
-spending, matched like any other. A link that a person or an agent made never goes by itself.
+spending, matched like any other. A link that a person or an agent made never goes by itself. The matching looks for such payments
+among those the write noted, those of the items it noted, those already marked `left_out` and those dated after today, never
+among all links: a change to an account notes every item, so it does look at them all. A payment that is left out as its day hasn't come, by the
+bank's date or because the household's zone went back a day, waits in `bills_to_match`, and the job looks at it when that day comes.
 
 An edit that changes no bill (a name, a note, a hint, a tier) reads none, so a row of the item that can't be read doesn't stop it. One
 that changes what the item owes, or when, is refused while such a row is there: nobody could say what was paid.
