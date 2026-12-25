@@ -82,7 +82,7 @@ fn routes() -> ApiRouter {
     let provider = Class::Provider(Place::Taken);
 
     ApiRouter::new()
-        .op(Read, routes!(changes::get))
+        .op(Class::HeldRead, routes!(changes::get))
         .op(Open, routes!(app_sessions::create))
         .op_untagged(Read, routes!(app_sessions::get))
         .op(Open, routes!(app_sessions::end))

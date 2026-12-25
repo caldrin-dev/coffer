@@ -250,6 +250,8 @@ async fn a_running_request_takes_the_places_of_its_routes_class() {
             format!("/api/v1/connections/{NOWHERE}"),
             "e",
         ),
+        (Method::GET, "/api/v1/changes".into(), "re"),
+        (Method::HEAD, "/api/v1/changes?since=x&wait=25".into(), "re"),
         (Method::GET, "/api/v1/server".into(), ""),
         (Method::GET, "/api/v1/nowhere".into(), ""),
     ] {

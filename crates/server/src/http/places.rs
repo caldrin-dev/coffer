@@ -1,7 +1,8 @@
 //! Has every request take its places before it runs (limits spec §3, §7): checks its credential,
 //! once, reads its body, then waits for what its class needs. A route's class says how much; one
-//! that is `Open` takes nothing, and `/mcp` calls [`enter`] and [`hold`] itself, a tool having
-//! the class of its operation.
+//! that is `Open` takes nothing. Two call [`enter`] and [`hold`] themselves: `/mcp`, a tool
+//! having the class of its operation, and the question that may wait for a change, which has
+//! places only while it reads (`api/changes.rs`).
 
 use std::pin::{Pin, pin};
 use std::sync::Arc;
@@ -50,7 +51,7 @@ pub(super) async fn take(
     let path = path.map(MatchedPath::as_str);
     let class = classes.of(request.method(), path);
     let body_limit = classes.body_limit(path);
-    if matches!(class, Class::Open | Class::PerTool) {
+    if matches!(class, Class::Open | Class::PerTool | Class::HeldRead) {
         return next.run(request).await;
     }
     let by_token = in_api(request.uri());

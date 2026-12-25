@@ -351,12 +351,12 @@ async fn what_is_tried_out_with_an_item_taken_up_is_no_change() {
     assert!(none.is_none(), "it isn't paused");
     for _ in 0..2 {
         let taken_up = tx.take_up_to_try(&paused, month, at(9)).await.unwrap();
-        let pauses = tx.bill_records().await.unwrap().pauses;
+        let tried = tx.bill_records().await.unwrap().pauses;
         let ended = BillPauseRecord {
             resumed_in: Some(month),
             ..at_first[0]
         };
-        assert_eq!(pauses, [ended]);
+        assert_eq!(tried, [ended]);
         add_group(&mut tx).await;
         tx.put_pauses_back(taken_up.unwrap()).await.unwrap();
     }

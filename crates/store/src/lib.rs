@@ -6,6 +6,7 @@ mod agent_tokens;
 mod app_sessions;
 mod audit;
 mod balances;
+mod bell;
 mod bill_items;
 mod bills;
 mod busy;
@@ -79,6 +80,8 @@ pub use app_sessions::{
 };
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
+pub use bell::Bell;
+use bell::Bells;
 pub use bill_items::{BillItemAnswer, BillItemSaid};
 pub use bills::{
     AwaitsFirstMatching, BillAmountRecord, BillAnswerRecord, BillMarkRecord, BillMarkState,
@@ -187,6 +190,8 @@ pub struct Store {
     matcher: Matcher,
     /// How the bills that members closed stood last, for the next write of an agent.
     whole_bills: bills::whole::LastKnown,
+    /// What rings after each commit that counted.
+    bells: Bells,
 }
 
 /// Shared by every clone of a [`Store`], and set once.
@@ -202,6 +207,7 @@ pub struct StoreTx {
     /// Set for an agent's transaction, while there are bills that members closed.
     before_agent: Option<bills::whole::BeforeAgent>,
     must_match_bills: bool,
+    bells: Bells,
     /// What [`changes::rows_changed`] said when it began.
     changed_before: i64,
 }
@@ -273,6 +279,7 @@ impl Store {
             rebuild_claim: Path::new(&rebuild_claim).into(),
             matcher: Matcher::default(),
             whole_bills: bills::whole::LastKnown::default(),
+            bells: Bells::default(),
         })
     }
 
@@ -330,7 +337,7 @@ impl Store {
         let tx = OpenTx::new(connection, Some(turn))
             .begin_with("BEGIN IMMEDIATE")
             .await?;
-        StoreTx::begun(tx, writer, Arc::clone(&self.matcher)).await
+        StoreTx::begun(tx, writer, self).await
     }
 
     /// Run the fixed statement `sql` with one bound text value while CHECK constraints are
