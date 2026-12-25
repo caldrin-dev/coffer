@@ -109,7 +109,7 @@ async fn a_run_is_refused_after_25_seconds_with_nothing_done_and_then_works() {
     assert_eq!(problem["outcome"], "not_started");
     assert_eq!(problem["retry_after"], 5);
     assert!(ran(&world).await.is_empty(), "nothing was done");
-    assert!(world.stored(rules[0].fills).await.splits.is_empty());
+    assert_eq!(world.stored(rules[0].fills).await.splits.len(), 0);
 
     drop(taken);
     let done = world.run(&rules[0].id).await;
@@ -123,8 +123,8 @@ async fn a_token_ended_while_its_run_waits_runs_nothing() {
     let sent = send_and_wait(&world, &rules[0]).await;
 
     let tokens = &world.server.agent_tokens;
-    let token = tokens.list_own(&world.alice).await.unwrap()[0].id;
-    tokens.revoke(&world.alice, token).await.unwrap();
+    let ended = tokens.list_own(&world.alice).await.unwrap()[0].id;
+    tokens.revoke(&world.alice, ended).await.unwrap();
     drop(taken);
 
     let (status, _) = tokio::time::timeout(WAIT, sent).await.unwrap().unwrap();
