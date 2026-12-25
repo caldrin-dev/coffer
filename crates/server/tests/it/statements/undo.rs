@@ -215,7 +215,7 @@ async fn a_merged_purchase_stays_whole() {
         let preview = world.undo_preview(import.receipt.id).await;
         assert_eq!((preview.removed, &*preview.kept), (0, &[whole.id][..]));
         assert_eq!(world.undo(import.receipt.id).await.kept, [whole.id]);
-        assert!(world.one(whole.id).await == whole);
+        assert_eq!(world.one(whole.id).await, whole);
     }
     assert_eq!(world.spent(account).await, 1_200);
     // Taken apart, each can be deleted by hand, as the whole could.
