@@ -181,13 +181,13 @@ pub(super) async fn net_worth(
                    its parts add up to `total` exactly, and what isn't known is in \
                    `not_explained`, never in another part.\n\n\
                    `saved` is income less spending as filed, without what sits on investments, \
-                   loans, homes and the like, less what loans were paid by a transfer link, plus \
-                   what reached investments filed as a transfer with no link, such as a \
-                   contribution taken from pay. Such a transfer is saved only beyond what other \
-                   accounts leave unexplained the other way within 5 days of the period, since they \
-                   may have sent it. It isn't the monthly saving of `getFuture`, which \
-                   averages 12 whole months and can count loan payments as saved: here they are \
-                   `paid_down`, how much less loans and mortgages owe. `earned` is what \
+                   loans, homes and the like, less what loans were paid by a transfer link. It \
+                   isn't the monthly saving of `getFuture`, which averages 12 whole months and can \
+                   count loan payments as saved: here they are `paid_down`, how much less loans and \
+                   mortgages owe. `paid_in_unlinked` is what transfers with no link brought into \
+                   investments, less what they took out: nothing says where from, so none of it is \
+                   in `saved`. Link such a transfer and it leaves this part; a contribution from \
+                   pay stays, and is new money. `earned` is what \
                    investments changed by less what was paid in, as far as it is sure, an estimate. \
                    `revalued` is homes, vehicles and the like. `exchange_rates` is what rates did \
                    to the opening balances and, since the day it posted, to money moved between \
