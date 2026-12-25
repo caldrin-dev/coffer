@@ -654,6 +654,9 @@
       a member said nothing of; and change what a bill costs, which leaves the member's answer. **A lower amount can close a bill that was paid in part,** also by a payment a member linked: 400 of 1,000 are paid,
       and the agent makes the planned amount 400. The 600 are then owed no more and on no list, only in the audit log (`planned_item.update`). `answerBills` and `undoBillAnswer` refuse an agent that, unless it says
       `paid_in_full`, which is listed. A plain change of the item's `amount` isn't guarded yet (cof-1bz.32);
+    - **two sequences of allowed steps still close a bill paid in part, and aren't guarded yet** (cof-1bz.32). A member linked 400 of 1,000. *Through a pause:* the agent says `paid_in_full` and plans 400, pauses the item,
+      takes its answer back and resumes the item, and the 400 are then all of the bill. *Through "paid outside":* it links another payment of 600, says `paid_outside_from`, which nothing refuses as the bill is
+      paid, and takes its own link back. The 600 are then on no list as unpaid. The audit log has each step, and the forecast doesn't read these answers until step 9 of the design;
     - **an end that an agent gives by a plain change of the item's `schedule` isn't guarded:** unlike `ended_on` it is on no list, and only the audit log says who set it. It can't end a bill that somebody linked a payment to, nor
       change the schedule while a member's own end stands;
     - an item doesn't end over a bill since that was paid, even in part, or take bills from a settled month or give it any, whoever asks. An agent changes neither what a member said of the item nor its schedule while a member's end

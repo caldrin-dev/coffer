@@ -54,6 +54,30 @@ async fn an_end_changes_no_bill_of_a_past_month_that_was_settled() {
     assert_eq!(rent.due_days().await, days);
 }
 
+/// The item is of before the upgrade: its bills are owed from December on, and November's are history
+/// that no payment is matched with. November was settled all the same, and keeps its days.
+#[tokio::test]
+async fn an_end_changes_no_settled_month_of_before_the_first_bill_owed() {
+    let rent = Rent::weekly().await;
+    rent.alice_skips_november().await;
+    rent.days_go_by(20);
+    let store = &rent.world.server.store;
+    let since = "UPDATE planned_items SET owed_from = ?";
+    let since = store.execute_unchecked_for_tests(since, "2026-12-01");
+    since.await.unwrap();
+    assert_eq!(rent.due_days().await[0], "2026-12-03", "as after it");
+    rent.november_stays(ended(SECOND), "ends").await;
+    rent.alice_unsettles_november().await;
+    rent.alice_tells(ended(SECOND)).await;
+
+    rent.alice_skips_november().await;
+    rent.november_stays(ended(Value::Null), "goes on").await;
+    rent.november_stays(ended(THIRD), "ends later").await;
+    rent.alice_unsettles_november().await;
+    rent.alice_tells(ended(Value::Null)).await;
+    assert_eq!(rent.plan().await["schedule"]["end_on"], Value::Null);
+}
+
 /// The insurance of 1,000 is due once a year and was paid. Whatever a member then changes of its
 /// plan, now or from next month on, an agent that read it before decides again: it would put back
 /// what the member changed.

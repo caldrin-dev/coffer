@@ -59,7 +59,8 @@ impl ClosedByMembers {
 
 /// Refuses an agent what closes a bill of `item` by a lower amount alone: payments that were a part
 /// of what it cost `before` are all of what it costs `now`, and nobody said that they were all.
-/// It is on no list of what agents closed, so nobody would hear of the rest.
+/// It is on no list of what agents closed, so nobody would hear of the rest. A bill of which nothing
+/// was paid `before` may find a payment of its new amount.
 ///
 /// # Errors
 ///
@@ -74,9 +75,9 @@ pub(super) fn closes_none_for_less(
         return Ok(());
     }
     let mut bills = now.of(item).filter(|bill| {
-        let had = before.get(bill.id).map(|had| had.amount.minor_units);
+        let had = before.get(bill.id).filter(|had| had.paid_minor > 0);
         let is_all = bill.paid_minor > 0 && bill.paid_minor >= bill.amount.minor_units;
-        is_all && had.is_some_and(|had| bill.paid_minor < had)
+        is_all && had.is_some_and(|had| bill.paid_minor < had.amount.minor_units)
     });
     bills
         .next()

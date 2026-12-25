@@ -81,11 +81,13 @@ pub struct BillPath {
                    would get bills back.\n\n\
                    `becomes_planned` of a payment makes what it paid of its bill the planned \
                    amount, from the bill's month or this one, whichever is later. For a bill after \
-                   next month it is a 422, unless that amount is planned already. An agent gets a \
-                   409 `conflict` when the payments are only a part of the bill, or when the new \
-                   amount would close another bill of the item that was paid in part: `detail` names \
+                   next month it is a 422, unless that amount is planned already. A one-off has one \
+                   bill, so its amount may change however far ahead it is due, and is a 422 once its \
+                   month is over. An agent gets a 409 `conflict` when the new amount would close a \
+                   bill that was paid only in part, this one or another of the item: `detail` names \
                    the bill, and `paid_in_full` of it in the same request says that the part was \
-                   all of it.\n\n\
+                   all of it. A bill of a past month stays as it is, so a part of it may be the new \
+                   amount.\n\n\
                    An agent can't change what a member said of the item, \
                    nor its schedule while a member's end stands, nor say `paid_outside_from` over \
                    an open bill that a member answered for or linked a payment to. An end and \

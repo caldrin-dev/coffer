@@ -153,10 +153,8 @@ impl OfItem<'_> {
         let mut month = of_bill.max(self.month);
         let is_paid = is_closed_by_payments(bill, self.said(one.due_on));
         let item = self.billed(month).await?;
-        if !is_paid && !self.speaker().is_member() {
-            return Err(paid_for_less(one.due_on));
-        }
-        // A one-off has one amount for every month.
+        // A one-off has one bill, so no other changes with it, and one amount for every month. It
+        // keeps that once its own is over, which the change of the plan refuses.
         if item.schedule.item_type() == PlanItemType::OneOff {
             month = self.month;
         } else if month > self.month.next() {
@@ -164,6 +162,10 @@ impl OfItem<'_> {
                 return Ok(false);
             }
             return Err(LedgerError::Invalid(TOO_FAR));
+        }
+        // The bill of a past month still costs what was planned then, and stays open.
+        if of_bill >= self.month && !is_paid && !self.speaker().is_member() {
+            return Err(paid_for_less(one.due_on));
         }
         let changed = self.change(PlannedItemPatch {
             amount: Some(amount),

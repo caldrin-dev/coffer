@@ -73,8 +73,10 @@ pub struct BillPaidByInput {
     /// Whether what it paid of this bill is what the item costs from now on. The planned amount
     /// then changes from the month of this bill on, but from this month at the earliest: what was
     /// planned in a past month stays, and so does the amount of every bill already paid. Refused of
-    /// a bill after next month, unless that is planned already. An agent whose payments are only a
-    /// part of the bill says `paid_in_full` of it too. At most one payment of a request says so.
+    /// a bill after next month, unless that is planned already, but not of a one-off's only bill,
+    /// however far ahead. A one-off whose month is over keeps its amount. An agent whose payments
+    /// are only a part of a bill of this month or a later one says `paid_in_full` of it too. At most
+    /// one payment of a request says so.
     #[serde(default)]
     pub becomes_planned: bool,
 }

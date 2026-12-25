@@ -212,7 +212,9 @@ paid with 100 on the 3rd, and the plan is then raised to 112 from January: Janua
 of each paid bill from that month on, and leaves its links alone. The rules can't do this by themselves: they read links and today's
 plan, and 100 paid of 112 looks the same whether the plan was raised before the payment or after. The amount is
 kept only while something closes the bill. If the payment goes later, or the word that closed it is taken back or replaced, its row in
-`bill_amounts` goes too: the bill is open again at what the plan says now, and coffer's links to it are judged again. A payment that only
+`bill_amounts` goes too: the bill is open again at what the plan says now, and coffer's links to it are judged again. That comes before any payment is offered to it:
+1,000 were planned and the bill was "paid another way", 1,200 is planned since, and a payment of 1,000 came. Once the answer is taken back, 1,200 is owed and that payment
+pays none of it by itself. The same holds when the matching itself takes off the link that closed the bill, as when its payment is filed elsewhere. A payment that only
 doesn't count for now still closes it (§7), and a bill whose date is gone keeps its amount for when the date comes back.
 
 A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
@@ -332,14 +334,15 @@ can't read the forecast.
   - `ended_on`: the schedule ends the day before, so the forecast counts it at once. A bill since that was paid, even in part, or settled shows that the item hadn't ended: a 409 that names
     the bills or months, and nobody's payment is touched. The day must be after the first date of the item's latest schedule, else a 409 that says so: each bill then gets its own answer. So an item
     whose day was changed in September can't be ended in June. It never makes an item go on for longer than planned. `null` gives back the end there was before, and is a 409 once somebody changed the schedule since.
-    Neither takes bills from a settled month nor gives it any, a past month too: a 409 that names the months, and for an agent `answered_by_member` when a member settled one. An end that the schedule has
+    Neither takes bills from a settled month nor gives it any, a past month too, also one before `owed_from`: a 409 that names the months, and for an agent `answered_by_member` when a member settled one. An end that the schedule has
     already is kept as said all the same, so that a member's word is theirs. An end that an agent gives by a plain change of the `schedule` isn't one of these: it is on no list, and only the audit log has it.
   - `paid_outside_from`: its bills are paid once their day is over, unless one is said to be still owed. The forecast reads it from step 9 on, and until then holds them as before. `null` takes it back.
   - `becomes_planned` of one payment in `paid_by`: what it pays of its bill is the planned amount from the bill's month on, or from this month if that one is over. The forecast counts it at once. Paid bills keep the
     amount they were paid at. It isn't on a list for 30 days: the plan shows it, and the audit log has it. Of a bill after next month it is a 422, as the amount would change the bills in between, unless
-    that amount is planned already.
+    that amount is planned already. A one-off has one bill, so its amount changes however far ahead that is due. Once its month is over it is a 422, as a change of the plan is.
   - **No agent's answer closes a bill by a lower amount alone,** since what nobody paid would be on no list: 400 of 1,000 are paid, and 400 becomes the planned amount. A 409 `conflict` that asks for `paid_in_full`
-    of the bill, which is listed with the 600, in two cases: `becomes_planned` of a bill paid in part, and an answer whose new amount would close another bill of the item that was paid in part. Taking back a
+    of the bill, which is listed with the 600, in two cases: `becomes_planned` of a bill paid in part, and an answer whose new amount would close another bill of the item that was paid in part before the request. A bill of a past month keeps what was planned
+    then, so a part of it may become the planned amount and the bill stays open. A bill of which nothing was paid may find a payment of the new amount. Taking back a
     `paid_in_full` whose bill would then be closed at the lower amount is a 409 as well, and stays with the member. A member can do all three. An agent's plain change of the `amount` still closes such a bill (cof-1bz.32).
   - The end and the amount go through the one path that changes a plan. The item shows `ended` and `paid_outside`, which its `revision` covers, and `items_by_agents` of the list has what agents said in the last 30 days.
   - An agent changes neither what a member said of the item, nor its schedule while a member's end stands, nor says that it is paid outside over an open bill since that a member answered for or

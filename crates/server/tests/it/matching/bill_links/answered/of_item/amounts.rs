@@ -2,6 +2,7 @@
 //! closes any more costs what is planned, and no agent closes one for less without saying so. The
 //! rent of 1,000 is due on 5 November, and today is 15 November.
 
+use super::super::super::moved::{due, one_off};
 use super::*;
 
 /// What a payment paid of the bill of `on` is what the item costs now.
@@ -74,6 +75,68 @@ async fn a_bill_that_is_open_again_costs_what_is_planned() {
         let bill = &said["bills"][0];
         assert_eq!(bill["left"]["minor_units"], 1_000, "{case}: it says so");
     }
+}
+
+/// The bill was closed at 1,000 and 1,200 is planned since. A payment of 1,000 that came meanwhile
+/// isn't what it costs once it is open again, so it closes nothing by itself.
+#[tokio::test]
+async fn a_bill_that_opens_again_takes_no_payment_of_the_amount_it_had() {
+    for case in ["undone", "owed", "outside", "refused"] {
+        let rent = rent().await;
+        let first = match case {
+            "outside" => {
+                rent.alice_tells(outside(NOVEMBER)).await;
+                None
+            }
+            "refused" => Some(rent.pay("2026-11-06", 1_000).await),
+            _ => {
+                rent.alice_tells(answer(NOVEMBER, "paid_another_way")).await;
+                None
+            }
+        };
+        rent.agent_plans(1_200).await;
+        rent.pay("2026-11-07", 1_000).await;
+        let paid = json!(["paid", 1_000, 0]);
+        assert_eq!(rent.stands(NOVEMBER).await, paid, "{case}");
+
+        let alice = rent.world.alice;
+        match case {
+            "undone" => {
+                rent.takes_back(&alice, NOVEMBER).await.unwrap();
+            }
+            "owed" => rent.alice_tells(answer(NOVEMBER, "still_owed")).await,
+            "outside" => rent.alice_tells(outside(Value::Null)).await,
+            _ => rent.alice_tells(json!({"not_paid_by": [first]})).await,
+        }
+
+        let open = json!(["open", 1_200, 1_200]);
+        assert_eq!(rent.stands(NOVEMBER).await, open, "{case}");
+        assert_eq!(rent.links().await, [], "{case}");
+        // One of the planned amount does.
+        rent.pay("2026-11-08", 1_200).await;
+        let paid = json!(["paid", 1_200, 0]);
+        assert_eq!(rent.stands(NOVEMBER).await, paid, "{case}");
+    }
+}
+
+/// The payment that closed the bill is filed elsewhere, so coffer's link goes as the payments are
+/// matched and not before. The other payment of 1,000 doesn't take its place either.
+#[tokio::test]
+async fn a_bill_whose_link_goes_takes_no_payment_of_the_amount_it_had() {
+    let rent = rent().await;
+    let paid = rent.pay("2026-11-06", 1_000).await;
+    rent.agent_plans(1_200).await;
+    rent.pay("2026-11-07", 1_000).await;
+    assert_eq!(rent.stands(NOVEMBER).await, json!(["paid", 1_000, 0]));
+
+    let clothes = rent.world.expense("Clothes").await;
+    let filed = json!({"splits": [{"category": clothes, "minor_units": -1_000}]});
+    let uri = format!("/api/v1/transactions/{paid}");
+    rent.world.admin_send(Method::PATCH, &uri, &filed).await;
+
+    let open = json!(["open", 1_200, 1_200]);
+    assert_eq!(rent.stands(NOVEMBER).await, open);
+    assert_eq!(rent.links().await, []);
 }
 
 /// A bill that payments paid keeps what it was paid at, until they pay it no more.
@@ -167,12 +230,92 @@ async fn no_agent_closes_another_bill_of_the_month_by_a_new_amount() {
     assert!(rent.everything().await == before, "refused, it wrote");
 }
 
+/// Nothing was paid of the second bill before. A payment of 500 fits it to the cent once 500 is
+/// planned, and coffer links it: that closes no bill for less than was paid.
+#[tokio::test]
+async fn an_agents_new_amount_may_find_another_bill_its_payment() {
+    let rent = Rent::weekly().await;
+    let first = rent.pay("2026-11-06", 500).await;
+    rent.pay("2026-11-13", 500).await;
+    assert_eq!(rent.stands(SECOND).await, json!(["open", 1_000, 1_000]));
+
+    let whole = all_of_it(costs_now(FIRST, first), FIRST);
+    assert_eq!(rent.agent_tells(whole).await.0, 200);
+
+    assert_eq!(rent.stands(FIRST).await, json!(["paid", 1_000, 0]));
+    assert_eq!(rent.stands(SECOND).await, json!(["paid", 500, 0]));
+}
+
+/// It is December, and 400 of November's 1,000 were paid. That month's plan doesn't change, so its
+/// bill stays open and an agent needn't say that the 400 were all of it.
+#[tokio::test]
+async fn a_part_of_a_past_bill_may_become_the_planned_amount() {
+    for is_linked_before in [true, false] {
+        let rent = rent().await;
+        let part = rent.pay("2026-11-06", 400).await;
+        if is_linked_before {
+            rent.alice_tells(paid_by(NOVEMBER, part)).await;
+        }
+        rent.days_go_by(20);
+
+        assert_eq!(rent.agent_tells(costs_now(NOVEMBER, part)).await.0, 200);
+
+        let open = json!(["open", 1_000, 600]);
+        assert_eq!(rent.stands(NOVEMBER).await, open);
+        assert_eq!(rent.stands(DECEMBER).await[1], 400);
+    }
+}
+
+/// A one-off has one bill, so no other changes with it however far ahead it is due, and a change of
+/// the plan takes a new amount of it too. Once its month is over neither does.
+#[tokio::test]
+async fn a_one_off_takes_a_new_amount_as_a_change_of_the_plan_does() {
+    const JANUARY: &str = "2027-01-20";
+    let rent = due(1_000, &one_off(JANUARY)).await;
+    rent.agent_plans(900).await;
+    assert_eq!(rent.plan().await["amount"]["minor_units"], 900);
+
+    let paid = rent.pay("2026-11-14", 1_120).await;
+    let said = rent.agent_tells(costs_now(JANUARY, paid)).await;
+    assert_eq!(said.0, 200);
+    assert_eq!(rent.plan().await["amount"]["minor_units"], 1_120);
+    assert_eq!(rent.stands(JANUARY).await, json!(["paid", 900, 0]));
+
+    let rent = due(1_000, &one_off(JANUARY)).await;
+    let part = rent.pay("2026-11-14", 400).await;
+    let before = rent.everything().await;
+    let said = rent.agent_tells(costs_now(JANUARY, part)).await;
+    refused(&said, "conflict", "`paid_in_full`", "a part of it");
+    assert!(rent.everything().await == before, "refused, it wrote");
+
+    // In February the plan refuses it, and this in the same words.
+    rent.days_go_by(80);
+    let before = rent.everything().await;
+    let amount = json!({"amount": {"minor_units": 400, "currency": "USD"}});
+    let by_plan = rent.agent_asks(Method::PATCH, Some(&amount)).await;
+    assert_eq!(by_plan.0, 422);
+    for body in [
+        costs_now(JANUARY, part),
+        all_of_it(costs_now(JANUARY, part), JANUARY),
+    ] {
+        let (status, problem) = rent.agent_tells(body).await;
+        assert_eq!(status, 422);
+        assert_eq!(problem["detail"], by_plan.1["detail"]);
+    }
+    assert!(rent.everything().await == before, "refused, it wrote");
+}
+
 /// The amount changes from this month or the next. From a later one it would change December, of
-/// which nobody spoke, so that is refused, with what to do. An amount that is planned already
-/// changes nothing.
+/// which nobody spoke, so that is refused, with what to do, whether or not the payment is all of the
+/// bill. An amount that is planned already changes nothing.
 #[tokio::test]
 async fn a_bill_after_next_month_sets_no_amount() {
     const JANUARY: &str = "2027-01-05";
+    let part = rent().await;
+    let paid = part.pay("2026-11-14", 400).await;
+    let said = part.agent_tells(costs_now(JANUARY, paid)).await;
+    assert_eq!(said.0, 422, "`paid_in_full` wouldn't help");
+
     let rent = rent().await;
     let paid = rent.pay("2026-11-14", 1_120).await;
     let before = rent.everything().await;
