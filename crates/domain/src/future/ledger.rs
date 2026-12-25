@@ -104,10 +104,6 @@ impl SavingAccount {
     }
 
     pub(super) fn is_loan(&self) -> bool {
-        self.liquidity == LiquidityClass::LongTermLiability
-            || matches!(
-                self.kind,
-                AccountKind::Loan | AccountKind::Mortgage | AccountKind::OtherLiability
-            )
+        super::is_loan(self.liquidity, self.kind)
     }
 }
