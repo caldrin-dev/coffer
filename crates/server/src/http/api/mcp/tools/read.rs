@@ -390,7 +390,7 @@ pub(super) const ROWS: &[Row] = &[
                - `needs_a_source`: overspent past what free money absorbs. Tell the member its \
                `sources`; never choose for them. Send their choice to \
                `create_cover` with its `takes` as the amount, and `confirmed: true` only after \
-               a yes to one that `needs_confirmation`. Read the list again before \
+               a yes to one that `needs_confirmation`; read the list again before \
                the next cover: two entries can offer the same money. With no `sources`, a member \
                can leave it, or take back a cover this item gave (`list_covers`, \
                `remove_cover`), which uncovers as much elsewhere. Never do that unasked.\n\
